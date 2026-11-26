@@ -360,6 +360,10 @@ app-header {
   justify-content: center;
 }
 
+.desk-search-toggle {
+  display: none;
+}
+
 .desk-control {
   height: var(--touch-target);
   min-width: var(--touch-target);
@@ -1081,6 +1085,51 @@ app-header {
     flex: 1 1 100%;
     max-width: none;
     order: 3;
+  }
+}
+
+@media (max-width: 390px) {
+  .desk-header {
+    position: relative;
+  }
+
+  .desk-header-left {
+    flex: 0 0 auto;
+  }
+
+  .desk-search {
+    flex: 0 0 auto;
+    order: 0;
+    width: auto;
+    max-width: none;
+  }
+
+  .desk-search-toggle {
+    display: inline-flex;
+  }
+
+  .desk-search:not(.is-open) .desk-search-input,
+  .desk-search:not(.is-open) > app-icon,
+  .desk-search:not(.is-open) .desk-kbd,
+  .desk-search:not(.is-open) .desk-search-clear {
+    display: none;
+  }
+
+  .desk-search.is-open {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    top: 8px;
+    z-index: 30;
+    max-width: none;
+  }
+
+  .desk-search.is-open .desk-search-toggle {
+    display: none;
+  }
+
+  .desk-search.is-open .desk-search-input {
+    padding-right: 40px;
   }
 }
 

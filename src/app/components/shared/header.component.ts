@@ -27,7 +27,17 @@ import { RoleSwitcherModalComponent } from './role-switcher-modal.component';
           <app-icon name="menu-lines" [size]="18"></app-icon>
         </button>
 
-        <div class="desk-search">
+        <div class="desk-search" [class.is-open]="searchOpen()">
+          <button
+            type="button"
+            class="desk-search-toggle desk-icon-btn"
+            (click)="openSearch()"
+            aria-label="Search"
+            aria-controls="global-search"
+            [attr.aria-expanded]="searchOpen()"
+          >
+            <app-icon name="search" [size]="18"></app-icon>
+          </button>
           <app-icon name="search" [size]="16"></app-icon>
           <input
             #searchInput
@@ -216,6 +226,7 @@ export class HeaderComponent {
   showNotifications = signal(false);
   showUserMenu = signal(false);
   showRoleDropdown = signal(false);
+  searchOpen = signal(false);
 
   constructor(
     public hospitality: HospitalityService,
@@ -228,14 +239,23 @@ export class HeaderComponent {
   onSearchShortcut(event: KeyboardEvent) {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
-      this.searchInput?.nativeElement.focus();
+      this.searchOpen.set(true);
+      setTimeout(() => this.searchInput?.nativeElement.focus(), 0);
       return;
     }
     if (event.key === 'Escape') {
       this.showNotifications.set(false);
       this.showUserMenu.set(false);
       this.showRoleDropdown.set(false);
+      if (this.searchOpen() && window.matchMedia('(max-width: 390px)').matches) {
+        this.searchOpen.set(false);
+      }
     }
+  }
+
+  openSearch() {
+    this.searchOpen.update((open) => !open);
+    if (this.searchOpen()) setTimeout(() => this.searchInput?.nativeElement.focus(), 0);
   }
 
   @HostListener('document:click', ['$event'])
