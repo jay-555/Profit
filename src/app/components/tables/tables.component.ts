@@ -53,7 +53,7 @@ import { ToastService } from '../../services/toast.service';
             <span class="floor-tile-no tabular">{{ table.tableNumber }}</span>
             <span class="floor-tile-meta">{{ table.capacity }} seats · {{ table.zone }}</span>
             @if (table.reservedFor) {
-              <span class="floor-tile-guest">{{ table.reservedFor }}</span>
+              <span class="floor-tile-guest">{{ table.reservedFor.guestName }}</span>
             }
           </button>
         }
