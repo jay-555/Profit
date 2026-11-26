@@ -213,9 +213,31 @@ export class HospitalityService {
   }
 
   toggleSuperAdmin() {
+    if (!this.role.isManager()) {
+      this.toast.error('Not permitted', 'Only a manager can open the platform desk.');
+      return;
+    }
     this.isSuperAdmin.update((v) => !v);
     const mode = this.isSuperAdmin() ? 'Super Admin Portal' : 'HospitalityOS Restaurant Portal';
     this.toast.info('View Switched', `Now in ${mode}`);
+  }
+
+  setTenantStatus(tenantId: string, status: Tenant['status']) {
+    if (!this.role.isManager() || !this.isSuperAdmin()) {
+      this.toast.error('Not permitted', 'Open the platform desk before changing a tenant.');
+      return;
+    }
+    let name = '';
+    this.tenants.update((list) => {
+      const updated = list.map((tenant) => {
+        if (tenant.id !== tenantId) return tenant;
+        name = tenant.name;
+        return { ...tenant, status };
+      });
+      this.saveToStorage('tenants', updated);
+      return updated;
+    });
+    if (name) this.toast.info('Tenant Status Changed', `${name} is now ${status}`);
   }
 
   // --- ORDER MANAGEMENT ACTIONS ---

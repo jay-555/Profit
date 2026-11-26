@@ -1,9 +1,10 @@
-import { Component, signal } from '@angular/core';
+import { Component, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { NavigationEnd, Router } from '@angular/router';
 import { HospitalityService } from '../../services/hospitality.service';
 import { EntitlementsService } from '../../services/entitlements.service';
-import { FeatureEntitlement, Tenant } from '../../models/hospitality.model';
+import { Tenant } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
 import { ToastService } from '../../services/toast.service';
 
@@ -84,23 +85,30 @@ import { ToastService } from '../../services/toast.service';
       <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
         <div class="flex items-center gap-1 text-xs font-semibold">
           <button
-            (click)="activeTab.set('entitlements')"
+            (click)="openTab('entitlements')"
             class="px-4 py-2 rounded-xl transition-all"
             [ngClass]="activeTab() === 'entitlements' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
           >
             ★ Feature Entitlement Matrix
           </button>
           <button
-            (click)="activeTab.set('tenants')"
+            (click)="openTab('tenants')"
             class="px-4 py-2 rounded-xl transition-all"
             [ngClass]="activeTab() === 'tenants' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
           >
             Tenant Organizations ({{ hospitality.tenants().length }})
           </button>
           <button
-            (click)="activeTab.set('audit')"
+            (click)="openTab('plans')"
             class="px-4 py-2 rounded-xl transition-all"
-            [ngClass]="activeTab() === 'audit' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
+            [ngClass]="activeTab() === 'plans' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
+          >
+            Plans
+          </button>
+          <button
+            (click)="openTab('analytics')"
+            class="px-4 py-2 rounded-xl transition-all"
+            [ngClass]="activeTab() === 'analytics' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
           >
             Platform Audit Trail
           </button>
@@ -291,7 +299,15 @@ import { ToastService } from '../../services/toast.service';
       }
 
       <!-- TAB 3: PLATFORM AUDIT TRAIL -->
-      @if (activeTab() === 'audit') {
+      @if (activeTab() === 'plans') {
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-3 text-sm">
+          <h3 class="font-bold text-slate-900">SaaS plans</h3>
+          <p>Starter ₹2,499 / month · Growth ₹6,999 / month · Enterprise ₹18,999 / month</p>
+          <p class="text-xs text-slate-500">Feature checkboxes for each plan live on the entitlements tab.</p>
+        </div>
+      }
+
+      @if (activeTab() === 'analytics') {
         <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-3">
           <h3 class="font-bold text-sm text-slate-900 mb-2">Immutable Security & Governance Audit Logs</h3>
           <div class="space-y-2 text-xs font-mono">
@@ -317,17 +333,37 @@ import { ToastService } from '../../services/toast.service';
     </div>
   `,
 })
-export class SuperAdminComponent {
-  activeTab = signal<'entitlements' | 'tenants' | 'audit'>('entitlements');
+export class SuperAdminComponent implements OnInit {
+  activeTab = signal<'entitlements' | 'tenants' | 'plans' | 'analytics'>('entitlements');
 
   constructor(
     public hospitality: HospitalityService,
     public entitlements: EntitlementsService,
-    public toast: ToastService
+    public toast: ToastService,
+    private router: Router
   ) {}
 
+  ngOnInit() {
+    this.syncTab(this.router.url);
+    this.router.events.subscribe((event) => {
+      if (event instanceof NavigationEnd) this.syncTab(event.urlAfterRedirects);
+    });
+  }
+
+  openTab(tab: 'entitlements' | 'tenants' | 'plans' | 'analytics') {
+    this.router.navigateByUrl(tab === 'entitlements' ? '/super-admin/entitlements' : `/super-admin/${tab}`);
+  }
+
+  private syncTab(url: string) {
+    const path = url.split('?')[0];
+    if (path.endsWith('/tenants')) this.activeTab.set('tenants');
+    else if (path.endsWith('/plans')) this.activeTab.set('plans');
+    else if (path.endsWith('/analytics')) this.activeTab.set('analytics');
+    else this.activeTab.set('entitlements');
+  }
+
   toggleTenantStatus(tenant: Tenant) {
-    tenant.status = tenant.status === 'Active' ? 'Suspended' : 'Active';
-    this.toast.info('Tenant Status Changed', `${tenant.name} is now ${tenant.status}`);
+    const next = tenant.status === 'Active' ? 'Suspended' : 'Active';
+    this.hospitality.setTenantStatus(tenant.id, next);
   }
 }
