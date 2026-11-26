@@ -283,7 +283,7 @@ export class DashboardComponent {
 
   private readonly book = computed(() => this.hospitality.filteredOrders().filter((order) => order.status !== 'cancelled'));
 
-  readonly tickets = computed(() => this.book());
+  readonly tickets = computed(() => this.book().filter((order) => order.paymentStatus !== 'paid' && order.status !== 'completed'));
 
   readonly metrics = computed(() => {
     const orders = this.book();
