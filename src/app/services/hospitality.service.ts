@@ -14,6 +14,13 @@ import {
   OrderType,
   Outlet,
   PaymentMethod,
+  BillRounding,
+  CapabilityId,
+  CAPABILITY_IDS,
+  FssaiStatus,
+  SETUP_STEP_IDS,
+  SetupProgress,
+  SetupStepId,
   Room,
   RoomStatus,
   HousekeepingStatus,
@@ -36,12 +43,34 @@ import {
 import { ToastService } from './toast.service';
 import { RoleService } from './role.service';
 
+/**
+ * One row per tenant. Field names match a future business_profile table:
+ * brand_name, legal_entity, gstin, gst_percent, service_charge_percent,
+ * capabilities, fssai_status, fssai_number, rounding, bill_prefix, wizard_completed.
+ * setupProgress is the child setup_progress table.
+ */
 export interface HouseProfile {
   brandName: string;
   legalEntity: string;
   gstin: string;
   gstPercent: number;
   serviceChargePercent: number;
+  capabilities: CapabilityId[];
+  fssaiStatus: FssaiStatus;
+  fssaiNumber: string;
+  setupProgress: SetupProgress;
+  rounding: BillRounding;
+  billPrefix: string;
+  wizardCompleted: boolean;
+}
+
+export const DEMO_CAPABILITIES: CapabilityId[] = ['dine-in', 'takeaway-delivery', 'bar', 'rooms'];
+
+function openSetupProgress(): SetupProgress {
+  return SETUP_STEP_IDS.reduce((progress, step) => {
+    progress[step] = 'open';
+    return progress;
+  }, {} as SetupProgress);
 }
 
 const DEFAULT_HOUSE_PROFILE: HouseProfile = {
@@ -50,6 +79,13 @@ const DEFAULT_HOUSE_PROFILE: HouseProfile = {
   gstin: '08AAACH7489M1Z8',
   gstPercent: 5,
   serviceChargePercent: 5,
+  capabilities: [...DEMO_CAPABILITIES],
+  fssaiStatus: 'pending',
+  fssaiNumber: '',
+  setupProgress: openSetupProgress(),
+  rounding: 'paise',
+  billPrefix: 'HOS',
+  wizardCompleted: false,
 };
 
 export interface PosCartItem {
@@ -85,7 +121,7 @@ export class HospitalityService {
   readonly rooms = signal<Room[]>(this.loadFromStorage('rooms', INITIAL_ROOMS));
   readonly reservations = signal<HotelReservation[]>(this.loadFromStorage('reservations', INITIAL_HOTEL_RESERVATIONS));
   readonly tenants = signal<Tenant[]>(this.loadFromStorage('tenants', INITIAL_TENANTS));
-  readonly houseProfile = signal<HouseProfile>(this.loadFromStorage('house-profile', DEFAULT_HOUSE_PROFILE));
+  readonly houseProfile = signal<HouseProfile>(this.loadHouseProfile());
 
   // POS State
   readonly cartItems = signal<PosCartItem[]>([]);
@@ -184,7 +220,9 @@ export class HospitalityService {
     const disc = this.cartDiscount();
     const tax = this.cartTax();
     const sc = this.cartServiceCharge();
-    return Math.round((sub - disc + tax + sc) * 100) / 100;
+    const raw = sub - disc + tax + sc;
+    if (this.houseProfile().rounding === 'rupee') return Math.round(raw);
+    return Math.round(raw * 100) / 100;
   });
 
   constructor(
@@ -196,6 +234,42 @@ export class HospitalityService {
   private withStations(items: MenuItem[]): MenuItem[] {
     const seeded = new Map(INITIAL_MENU_ITEMS.map((item) => [item.id, item.station]));
     return items.map((item) => ({ ...item, station: item.station || seeded.get(item.id) || DEFAULT_KITCHEN_STATION }));
+  }
+
+  private loadHouseProfile(): HouseProfile {
+    return this.normalizeHouse(this.loadFromStorage<Partial<HouseProfile>>('house-profile', DEFAULT_HOUSE_PROFILE));
+  }
+
+  private normalizeHouse(raw: Partial<HouseProfile>): HouseProfile {
+    const capabilities = this.reconcileCapabilities(raw.capabilities ?? DEFAULT_HOUSE_PROFILE.capabilities);
+    const progress = openSetupProgress();
+    for (const step of SETUP_STEP_IDS) {
+      progress[step] = raw.setupProgress?.[step] === 'done' ? 'done' : 'open';
+    }
+    const rounding: BillRounding = raw.rounding === 'rupee' ? 'rupee' : 'paise';
+    const fssaiStatus: FssaiStatus = raw.fssaiStatus === 'provided' ? 'provided' : 'pending';
+    return {
+      brandName: (raw.brandName || DEFAULT_HOUSE_PROFILE.brandName).trim(),
+      legalEntity: (raw.legalEntity || DEFAULT_HOUSE_PROFILE.legalEntity).trim(),
+      gstin: (raw.gstin || DEFAULT_HOUSE_PROFILE.gstin).trim(),
+      gstPercent: Math.min(28, Math.max(0, Math.round(Number(raw.gstPercent ?? DEFAULT_HOUSE_PROFILE.gstPercent) || 0))),
+      serviceChargePercent: Math.min(20, Math.max(0, Math.round(Number(raw.serviceChargePercent ?? DEFAULT_HOUSE_PROFILE.serviceChargePercent) || 0))),
+      capabilities,
+      fssaiStatus,
+      fssaiNumber: (raw.fssaiNumber || '').trim(),
+      setupProgress: progress,
+      rounding,
+      billPrefix: (raw.billPrefix || DEFAULT_HOUSE_PROFILE.billPrefix).trim().toUpperCase() || 'HOS',
+      wizardCompleted: raw.wizardCompleted === true,
+    };
+  }
+
+  /** Cloud kitchen turns off the dining room and the counter. Delivery can stay. */
+  private reconcileCapabilities(ids: readonly string[]): CapabilityId[] {
+    const known = ids.filter((id): id is CapabilityId => (CAPABILITY_IDS as readonly string[]).includes(id));
+    const unique = [...new Set(known)];
+    if (!unique.includes('cloud')) return unique;
+    return unique.filter((id) => id !== 'dine-in' && id !== 'counter');
   }
 
   private loadFromStorage<T>(key: string, fallback: T): T {
@@ -257,22 +331,55 @@ export class HospitalityService {
     if (name) this.toast.info('Tenant Status Changed', `${name} is now ${status}`);
   }
 
-  saveHouseProfile(next: HouseProfile): boolean {
+  saveHouseProfile(next: Pick<HouseProfile, 'brandName' | 'legalEntity' | 'gstin' | 'gstPercent' | 'serviceChargePercent'> & Partial<HouseProfile>): boolean {
     if (!this.role.isManager()) {
       this.toast.error('Not permitted', 'Only a manager can save outlet settings.');
       return false;
     }
-    const saved: HouseProfile = {
+    const current = this.houseProfile();
+    const saved = this.normalizeHouse({
+      ...current,
       brandName: next.brandName.trim() || DEFAULT_HOUSE_PROFILE.brandName,
       legalEntity: next.legalEntity.trim() || DEFAULT_HOUSE_PROFILE.legalEntity,
       gstin: next.gstin.trim() || DEFAULT_HOUSE_PROFILE.gstin,
       gstPercent: Math.min(28, Math.max(0, Math.round(Number(next.gstPercent) || 0))),
       serviceChargePercent: Math.min(20, Math.max(0, Math.round(Number(next.serviceChargePercent) || 0))),
-    };
+      capabilities: next.capabilities ?? current.capabilities,
+      fssaiStatus: next.fssaiStatus ?? current.fssaiStatus,
+      fssaiNumber: next.fssaiNumber ?? current.fssaiNumber,
+      setupProgress: next.setupProgress ?? current.setupProgress,
+      rounding: next.rounding ?? current.rounding,
+      billPrefix: next.billPrefix ?? current.billPrefix,
+      wizardCompleted: next.wizardCompleted ?? current.wizardCompleted,
+    });
     this.houseProfile.set(saved);
     this.saveToStorage('house-profile', saved);
     this.toast.success('Settings Saved', 'Business profile and tax parameters updated.');
     return true;
+  }
+
+  /** Setup and Settings write this same house profile. */
+  saveBusinessProfile(patch: Partial<Pick<HouseProfile, 'capabilities' | 'fssaiStatus' | 'fssaiNumber' | 'setupProgress' | 'rounding' | 'billPrefix' | 'wizardCompleted' | 'brandName' | 'legalEntity' | 'gstin'>>): boolean {
+    if (!this.role.isManager()) {
+      this.toast.error('Not permitted', 'Only a manager can change setup.');
+      return false;
+    }
+    const current = this.houseProfile();
+    const saved = this.normalizeHouse({
+      ...current,
+      ...patch,
+      capabilities: patch.capabilities !== undefined ? this.reconcileCapabilities(patch.capabilities) : current.capabilities,
+      setupProgress: patch.setupProgress ? { ...current.setupProgress, ...patch.setupProgress } : current.setupProgress,
+      billPrefix: patch.billPrefix !== undefined ? patch.billPrefix.trim().toUpperCase() || current.billPrefix : current.billPrefix,
+      fssaiNumber: patch.fssaiNumber !== undefined ? patch.fssaiNumber.trim() : current.fssaiNumber,
+    });
+    this.houseProfile.set(saved);
+    this.saveToStorage('house-profile', saved);
+    return true;
+  }
+
+  markSetupStep(step: SetupStepId, status: 'open' | 'done' = 'done'): boolean {
+    return this.saveBusinessProfile({ setupProgress: { ...this.houseProfile().setupProgress, [step]: status } });
   }
 
   // --- ORDER MANAGEMENT ACTIONS ---
@@ -1045,8 +1152,9 @@ export class HospitalityService {
     this.rooms.set(INITIAL_ROOMS);
     this.reservations.set(INITIAL_HOTEL_RESERVATIONS);
     this.tenants.set(INITIAL_TENANTS);
-    this.houseProfile.set(DEFAULT_HOUSE_PROFILE);
-    this.saveToStorage('house-profile', DEFAULT_HOUSE_PROFILE);
+    const freshHouse = this.normalizeHouse({ ...DEFAULT_HOUSE_PROFILE, capabilities: [...DEMO_CAPABILITIES], setupProgress: openSetupProgress() });
+    this.houseProfile.set(freshHouse);
+    this.saveToStorage('house-profile', freshHouse);
     this.selectedOutletId.set('all');
     this.clearCart();
     this.toast.success('Demo Data Reset', 'All database tables restored to pristine demonstration state.');

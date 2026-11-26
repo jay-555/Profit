@@ -210,6 +210,20 @@ export interface Reservation {
 
 export type HotelReservation = Reservation;
 
+export const CAPABILITY_IDS = ['dine-in', 'counter', 'takeaway-delivery', 'bar', 'rooms', 'cloud'] as const;
+export type CapabilityId = (typeof CAPABILITY_IDS)[number];
+
+export const SETUP_STEP_IDS = ['business', 'outlet', 'floor', 'tax', 'menu', 'printers', 'staff', 'review'] as const;
+export type SetupStepId = (typeof SETUP_STEP_IDS)[number];
+export type SetupStepStatus = 'open' | 'done';
+
+/** One row per step. Maps to setup_progress (tenant_id, step_id, status). */
+export type SetupProgress = Record<SetupStepId, SetupStepStatus>;
+
+export type FssaiStatus = 'provided' | 'pending';
+/** paise keeps the current bill maths. rupee is the later whole-rupee option. */
+export type BillRounding = 'paise' | 'rupee';
+
 export interface Outlet {
   id: string;
   name: string;
