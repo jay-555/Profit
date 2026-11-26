@@ -185,12 +185,12 @@ import { IconComponent } from '../shared/icon.component';
                 @if (hospitality.cartDiscount() > 0) {
                   <div class="is-discount"><span>Promo</span><span class="tabular">-₹{{ hospitality.cartDiscount() | number:'1.2-2' }}</span></div>
                 }
-                <div><span>GST (2.5% CGST + 2.5% SGST)</span><span class="tabular">₹{{ hospitality.cartTax() | number:'1.2-2' }}</span></div>
+                <div><span>GST ({{ hospitality.houseProfile().gstPercent }}%, split CGST and SGST)</span><span class="tabular">₹{{ hospitality.cartTax() | number:'1.2-2' }}</span></div>
                 @if (hospitality.posOrderType() === 'dine-in') {
                   <div>
                     <label>
                       <input type="checkbox" [ngModel]="hospitality.posApplyServiceCharge()" (ngModelChange)="hospitality.posApplyServiceCharge.set($event)" />
-                      <span>Service charge (5%)</span>
+                      <span>Service charge ({{ hospitality.houseProfile().serviceChargePercent }}%)</span>
                     </label>
                     <span class="tabular">₹{{ hospitality.cartServiceCharge() | number:'1.2-2' }}</span>
                   </div>

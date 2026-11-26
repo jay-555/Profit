@@ -1,312 +1,198 @@
-import { Component, signal } from '@angular/core';
+import { Component, computed, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
 import { HospitalityService } from '../../services/hospitality.service';
 import { RoleService } from '../../services/role.service';
-import { IconComponent } from '../shared/icon.component';
+import { Order } from '../../models/hospitality.model';
 import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
 import { ExportService } from '../../services/export.service';
+
+const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
+  'Jaipur Central - MI Road': { location: 'MI Road, Jaipur', rating: '4.8 / 5' },
+  'Malviya Nagar - WTP Mall': { location: 'JLN Marg, Jaipur', rating: '4.7 / 5' },
+  'Vaishali Nagar - Queens Road': { location: 'Amrapali Marg, Jaipur', rating: '4.6 / 5' },
+};
 
 @Component({
   selector: 'app-reports',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent, RoleGuardGateComponent],
+  imports: [CommonModule, RoleGuardGateComponent],
+  styles: [`
+    :host { display: block; min-width: 0; max-width: 100%; }
+    .book-page, .book-filters { min-width: 0; max-width: 100%; }
+    .cat-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cat-pills button { min-height: 44px; }
+    .cat-pills button.is-active { background: var(--ink-primary); color: var(--bg-surface); border-color: var(--ink-primary); }
+    .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .stat { padding: 12px; border: 1px solid var(--border-hairline); border-radius: 8px; background: var(--bg-surface); min-width: 0; }
+    .stat span, .bar-label { display: block; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); }
+    .bar { display: flex; flex-direction: column; gap: 6px; }
+    .bar-top { display: flex; justify-content: space-between; gap: 12px; }
+    .track { height: 8px; border-radius: 999px; background: var(--bg-muted); overflow: hidden; }
+    .track i { display: block; height: 100%; background: var(--ink-primary); }
+    .book-card h2 { margin: 0; font-size: 1.15rem; }
+    .ledger { display: inline-flex; align-items: center; min-height: 28px; padding: 0 8px; border-radius: 999px; background: #E7F6EE; color: #14532D; border: 1px solid #BBF7D0; font-size: 13px; }
+    .tax-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    @media (max-width: 1024px) {
+      .stat-grid, .tax-grid { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 640px) {
+      .stat-grid, .tax-grid { grid-template-columns: 1fr; }
+    }
+  `],
   template: `
     @if (!roleService.hasPermission('canViewReports')) {
       <app-role-guard-gate requiredRole="Cashier or General Manager"></app-role-guard-gate>
     } @else {
-      <div class="space-y-6">
-        <!-- Header -->
-        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-slate-200">
+      <div class="book-page">
+        <header class="book-bar">
           <div>
-            <div class="flex items-center gap-2">
-              <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Executive Reports & Analytics</h1>
-              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-                Tax & P&L Reconciled
-              </span>
-              <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full border bg-emerald-50 text-emerald-900 border-emerald-200">
-                {{ roleService.currentUser().name }} ({{ roleService.currentRole() | uppercase }})
-              </span>
-            </div>
-          <p class="text-sm text-slate-500 mt-0.5">
-            Cross-outlet sales performance, menu profitability margins, tax compliance and guest retention.
-          </p>
-        </div>
-
-        <div class="flex items-center gap-2.5">
-          <button
-            (click)="exportCurrentReport()"
-            class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm transition-all shadow-sm cursor-pointer"
-          >
-            <app-icon name="download" [size]="15" class="text-emerald-400"></app-icon>
-            <span>Export Executive Report (CSV)</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Date Range & Report Category Selector -->
-      <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <!-- Report Types -->
-        <div class="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-semibold text-slate-600 overflow-x-auto">
-          <button
-            (click)="activeReport.set('sales')"
-            class="px-3 py-1.5 rounded-lg transition-all whitespace-nowrap"
-            [ngClass]="activeReport() === 'sales' ? 'bg-white text-slate-900 shadow-xs' : 'hover:text-slate-900'"
-          >
-            Sales Performance
-          </button>
-          <button
-            (click)="activeReport.set('outlets')"
-            class="px-3 py-1.5 rounded-lg transition-all whitespace-nowrap"
-            [ngClass]="activeReport() === 'outlets' ? 'bg-white text-slate-900 shadow-xs' : 'hover:text-slate-900'"
-          >
-            Outlet Comparison
-          </button>
-          <button
-            (click)="activeReport.set('tax')"
-            class="px-3 py-1.5 rounded-lg transition-all whitespace-nowrap"
-            [ngClass]="activeReport() === 'tax' ? 'bg-white text-slate-900 shadow-xs' : 'hover:text-slate-900'"
-          >
-            GST & Taxes (5%/18%)
-          </button>
-          <button
-            (click)="activeReport.set('products')"
-            class="px-3 py-1.5 rounded-lg transition-all whitespace-nowrap"
-            [ngClass]="activeReport() === 'products' ? 'bg-white text-slate-900 shadow-xs' : 'hover:text-slate-900'"
-          >
-            Dish Profitability
-          </button>
-        </div>
-
-        <!-- Date Filter Buttons -->
-        <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-1 text-xs font-medium text-slate-600">
-          <button
-            (click)="timeframe.set('today')"
-            class="px-2.5 py-1 rounded-lg transition-all"
-            [ngClass]="timeframe() === 'today' ? 'bg-white font-bold text-slate-900 shadow-xs' : ''"
-          >
-            Today
-          </button>
-          <button
-            (click)="timeframe.set('week')"
-            class="px-2.5 py-1 rounded-lg transition-all"
-            [ngClass]="timeframe() === 'week' ? 'bg-white font-bold text-slate-900 shadow-xs' : ''"
-          >
-            Last 7 Days
-          </button>
-          <button
-            (click)="timeframe.set('month')"
-            class="px-2.5 py-1 rounded-lg transition-all"
-            [ngClass]="timeframe() === 'month' ? 'bg-white font-bold text-slate-900 shadow-xs' : ''"
-          >
-            This Month
-          </button>
-        </div>
-      </div>
-
-      <!-- REPORT 1: SALES PERFORMANCE -->
-      @if (activeReport() === 'sales') {
-        <div class="space-y-6">
-          <!-- Summary Cards -->
-          <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
-            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-              <span class="text-xs text-slate-500 font-medium">Gross Dining Revenue</span>
-              <div class="text-xl font-bold text-slate-900 mt-1">₹1,84,500.00</div>
-              <span class="text-[11px] text-emerald-600 font-semibold">+14.2% vs target</span>
-            </div>
-            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-              <span class="text-xs text-slate-500 font-medium">Hotel Room Revenue</span>
-              <div class="text-xl font-bold text-slate-900 mt-1">₹1,75,950.00</div>
-              <span class="text-[11px] text-indigo-600 font-semibold">88% occupancy</span>
-            </div>
-            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-              <span class="text-xs text-slate-500 font-medium">Combined Turnover</span>
-              <div class="text-xl font-bold text-emerald-600 mt-1">₹3,60,450.00</div>
-              <span class="text-[11px] text-slate-400">Total blended gross</span>
-            </div>
-            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-              <span class="text-xs text-slate-500 font-medium">Net Profit (EBITDA Est)</span>
-              <div class="text-xl font-bold text-slate-900 mt-1">₹1,18,940.00</div>
-              <span class="text-[11px] text-emerald-600 font-semibold">33.0% net margin</span>
-            </div>
+            <p class="book-kicker">Tax and profit on the book · {{ roleService.currentUser().name }}</p>
+            <h1 class="book-title">Reports</h1>
           </div>
+          <div class="book-actions">
+            <button type="button" class="book-primary" (click)="exportCurrentReport()">Export report</button>
+          </div>
+        </header>
 
-          <!-- Trend Bar Chart -->
-          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-            <h3 class="text-sm font-bold text-slate-900 mb-1">Sales Breakdown by Outlet (Today)</h3>
-            <p class="text-xs text-slate-500 mb-6">Real-time revenue split across Jaipur units</p>
+        <div class="book-filters">
+          <div class="cat-pills" role="tablist" aria-label="Report">
+            <button type="button" role="tab" [class.is-active]="activeReport() === 'sales'" [attr.aria-selected]="activeReport() === 'sales'" (click)="activeReport.set('sales')">Sales</button>
+            <button type="button" role="tab" [class.is-active]="activeReport() === 'outlets'" [attr.aria-selected]="activeReport() === 'outlets'" (click)="activeReport.set('outlets')">Outlets</button>
+            <button type="button" role="tab" [class.is-active]="activeReport() === 'tax'" [attr.aria-selected]="activeReport() === 'tax'" (click)="activeReport.set('tax')">GST</button>
+            <button type="button" role="tab" [class.is-active]="activeReport() === 'products'" [attr.aria-selected]="activeReport() === 'products'" (click)="activeReport.set('products')">Dishes</button>
+          </div>
+          <div class="cat-pills" role="tablist" aria-label="Timeframe">
+            <button type="button" role="tab" [class.is-active]="timeframe() === 'today'" [attr.aria-selected]="timeframe() === 'today'" (click)="timeframe.set('today')">Today</button>
+            @if (hasHistory()) {
+              <button type="button" role="tab" [class.is-active]="timeframe() === 'week'" [attr.aria-selected]="timeframe() === 'week'" (click)="timeframe.set('week')">Last 7 days</button>
+              <button type="button" role="tab" [class.is-active]="timeframe() === 'month'" [attr.aria-selected]="timeframe() === 'month'" (click)="timeframe.set('month')">This month</button>
+            }
+          </div>
+        </div>
 
-            <div class="space-y-4 text-xs">
-              <div>
-                <div class="flex justify-between font-bold mb-1">
-                  <span>Jaipur Central - MI Road</span>
-                  <span class="text-slate-900">₹98,400 (53.3%)</span>
+        @if (activeReport() === 'sales') {
+          <section class="stat-grid" aria-label="Sales">
+            <div class="stat"><span>Dining</span><strong class="tabular">₹{{ sales().dining | number:'1.0-0' }}</strong><p class="book-muted">{{ sales().covers }} tickets</p></div>
+            <div class="stat"><span>Rooms</span><strong class="tabular">₹{{ sales().rooms | number:'1.0-0' }}</strong><p class="book-muted">{{ sales().occupancy }}% occupied</p></div>
+            <div class="stat"><span>Combined</span><strong class="tabular">₹{{ sales().combined | number:'1.0-0' }}</strong><p class="book-muted">Dining plus stays</p></div>
+            <div class="stat"><span>Net estimate</span><strong class="tabular">₹{{ sales().profit | number:'1.0-0' }}</strong><p class="book-muted">33% of combined</p></div>
+          </section>
+          <section class="book-card">
+            <h2>Sales by outlet</h2>
+            <p class="book-muted">{{ timeframeLabel() }} · dining tickets only</p>
+            @for (row of outletRows(); track row.name) {
+              <div class="bar">
+                <div class="bar-top">
+                  <span>{{ row.name }}</span>
+                  <span class="tabular">₹{{ row.revenue | number:'1.0-0' }} ({{ row.share }}%)</span>
                 </div>
-                <div class="w-full bg-slate-100 h-3 rounded-full overflow-hidden">
-                  <div class="bg-slate-900 h-full rounded-full" style="width: 53.3%"></div>
-                </div>
+                <div class="track"><i [style.width.%]="row.share"></i></div>
               </div>
+            }
+          </section>
+        }
 
-              <div>
-                <div class="flex justify-between font-bold mb-1">
-                  <span>Malviya Nagar - WTP Mall</span>
-                  <span class="text-slate-900">₹54,600 (29.6%)</span>
-                </div>
-                <div class="w-full bg-slate-100 h-3 rounded-full overflow-hidden">
-                  <div class="bg-emerald-500 h-full rounded-full" style="width: 29.6%"></div>
-                </div>
-              </div>
-
-              <div>
-                <div class="flex justify-between font-bold mb-1">
-                  <span>Vaishali Nagar - Queens Road</span>
-                  <span class="text-slate-900">₹31,500 (17.1%)</span>
-                </div>
-                <div class="w-full bg-slate-100 h-3 rounded-full overflow-hidden">
-                  <div class="bg-amber-500 h-full rounded-full" style="width: 17.1%"></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      }
-
-      <!-- REPORT 2: OUTLET COMPARISON -->
-      @if (activeReport() === 'outlets') {
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div class="p-5 border-b border-slate-100">
-            <h3 class="font-bold text-sm text-slate-900">Outlet Performance Matrix</h3>
-            <p class="text-xs text-slate-500">Benchmark sales, covers, average ticket size and staff capacity</p>
-          </div>
-          <table class="w-full text-left text-xs text-slate-600">
-            <thead class="bg-slate-50 text-[11px] uppercase font-bold text-slate-500 border-b border-slate-200">
-              <tr>
-                <th class="px-5 py-3">Outlet Unit</th>
-                <th class="px-5 py-3">Location</th>
-                <th class="px-5 py-3">Tables</th>
-                <th class="px-5 py-3">Staff Strength</th>
-                <th class="px-5 py-3">Today Revenue</th>
-                <th class="px-5 py-3">Avg Order Value</th>
-                <th class="px-5 py-3">Satisfaction Rating</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-              <tr class="hover:bg-slate-50/60">
-                <td class="px-5 py-3.5 font-bold text-slate-900">Jaipur Central - MI Road</td>
-                <td class="px-5 py-3.5 text-slate-500">MI Road, Jaipur</td>
-                <td class="px-5 py-3.5 font-semibold text-slate-800">24 Tables</td>
-                <td class="px-5 py-3.5">38 Staff Members</td>
-                <td class="px-5 py-3.5 font-bold text-emerald-600">₹98,400</td>
-                <td class="px-5 py-3.5 font-semibold text-slate-900">₹812</td>
-                <td class="px-5 py-3.5 font-bold text-amber-500">★ 4.8 / 5.0</td>
-              </tr>
-              <tr class="hover:bg-slate-50/60">
-                <td class="px-5 py-3.5 font-bold text-slate-900">Malviya Nagar - WTP Mall</td>
-                <td class="px-5 py-3.5 text-slate-500">JLN Marg, Jaipur</td>
-                <td class="px-5 py-3.5 font-semibold text-slate-800">18 Tables</td>
-                <td class="px-5 py-3.5">26 Staff Members</td>
-                <td class="px-5 py-3.5 font-bold text-emerald-600">₹54,600</td>
-                <td class="px-5 py-3.5 font-semibold text-slate-900">₹695</td>
-                <td class="px-5 py-3.5 font-bold text-amber-500">★ 4.7 / 5.0</td>
-              </tr>
-              <tr class="hover:bg-slate-50/60">
-                <td class="px-5 py-3.5 font-bold text-slate-900">Vaishali Nagar - Queens Road</td>
-                <td class="px-5 py-3.5 text-slate-500">Amrapali Marg, Jaipur</td>
-                <td class="px-5 py-3.5 font-semibold text-slate-800">16 Tables</td>
-                <td class="px-5 py-3.5">22 Staff Members</td>
-                <td class="px-5 py-3.5 font-bold text-emerald-600">₹31,500</td>
-                <td class="px-5 py-3.5 font-semibold text-slate-900">₹620</td>
-                <td class="px-5 py-3.5 font-bold text-amber-500">★ 4.6 / 5.0</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      }
-
-      <!-- REPORT 3: TAX & GST COMPLIANCE -->
-      @if (activeReport() === 'tax') {
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
-          <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-            <div>
-              <h3 class="font-bold text-sm text-slate-900">GST Compliance & Tax Ledger</h3>
-              <p class="text-xs text-slate-500">Detailed breakdown of Central GST (CGST) and State GST (SGST)</p>
-            </div>
-            <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-mono font-bold text-xs">
-              GSTR-1 Ready
-            </span>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
-              <span class="text-xs text-slate-500 font-medium">Food & Beverage (5% GST)</span>
-              <div class="text-lg font-bold text-slate-900 mt-1">₹8,785.70</div>
-              <span class="text-[11px] text-slate-400">CGST ₹4,392.85 | SGST ₹4,392.85</span>
-            </div>
-            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
-              <span class="text-xs text-slate-500 font-medium">Hotel Stays (12% / 18% GST)</span>
-              <div class="text-lg font-bold text-slate-900 mt-1">₹26,392.50</div>
-              <span class="text-[11px] text-slate-400">CGST ₹13,196.25 | SGST ₹13,196.25</span>
-            </div>
-            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
-              <span class="text-xs text-slate-500 font-medium">Total Tax Collected</span>
-              <div class="text-lg font-bold text-indigo-700 mt-1">₹35,178.20</div>
-              <span class="text-[11px] text-emerald-600 font-semibold">100% verified against invoices</span>
-            </div>
-          </div>
-        </div>
-      }
-
-      <!-- REPORT 4: DISH PROFITABILITY -->
-      @if (activeReport() === 'products') {
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div class="p-5 border-b border-slate-100">
-            <h3 class="font-bold text-sm text-slate-900">Menu Engineering & Margin Analysis</h3>
-            <p class="text-xs text-slate-500">Stars, Workhorses, Puzzles and Dogs analysis</p>
-          </div>
-          <table class="w-full text-left text-xs text-slate-600">
-            <thead class="bg-slate-50 text-[11px] uppercase font-bold text-slate-500 border-b border-slate-200">
-              <tr>
-                <th class="px-5 py-3">Menu Dish</th>
-                <th class="px-5 py-3">Category</th>
-                <th class="px-5 py-3">Price</th>
-                <th class="px-5 py-3">Cost</th>
-                <th class="px-5 py-3">Gross Margin</th>
-                <th class="px-5 py-3">Classification</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-              @for (item of hospitality.menuItems(); track item.id) {
-                <tr class="hover:bg-slate-50/60">
-                  <td class="px-5 py-3.5 font-bold text-slate-900">{{ item.name }}</td>
-                  <td class="px-5 py-3.5 uppercase text-[10px]">{{ item.category }}</td>
-                  <td class="px-5 py-3.5 font-semibold text-slate-900">₹{{ item.price }}</td>
-                  <td class="px-5 py-3.5 text-slate-500">₹{{ item.costPrice }}</td>
-                  <td class="px-5 py-3.5 font-bold text-emerald-600">
-                    {{ Math.round(((item.price - item.costPrice) / item.price) * 100) }}%
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <span
-                      class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase"
-                      [ngClass]="item.isBestseller ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'"
-                    >
-                      {{ item.isBestseller ? '★ Star Menu Item' : 'Solid Contributor' }}
-                    </span>
-                  </td>
+        @if (activeReport() === 'outlets') {
+          <div class="book-table-wrap">
+            <table class="book-table">
+              <thead>
+                <tr>
+                  <th>Outlet</th>
+                  <th>Location</th>
+                  <th class="is-num">Tables</th>
+                  <th class="is-num">Staff</th>
+                  <th class="is-num">Revenue</th>
+                  <th class="is-num">Average ticket</th>
+                  <th>Rating</th>
                 </tr>
-              }
-            </tbody>
-          </table>
-        </div>
-      }
-    </div>
-  }
+              </thead>
+              <tbody>
+                @for (row of outletRows(); track row.name) {
+                  <tr>
+                    <td>{{ row.name }}</td>
+                    <td>{{ row.location }}</td>
+                    <td class="is-num tabular">{{ row.tables }}</td>
+                    <td class="is-num tabular">{{ row.staff }}</td>
+                    <td class="is-num tabular">₹{{ row.revenue | number:'1.0-0' }}</td>
+                    <td class="is-num tabular">₹{{ row.average | number:'1.0-0' }}</td>
+                    <td>{{ row.rating }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <div class="book-cards">
+            @for (row of outletRows(); track row.name) {
+              <article class="book-card">
+                <div class="book-card-top"><strong>{{ row.name }}</strong><span>{{ row.rating }}</span></div>
+                <p class="book-muted">{{ row.location }}</p>
+                <p class="tabular">{{ row.tables }} tables · {{ row.staff }} staff · ₹{{ row.revenue | number:'1.0-0' }} · avg ₹{{ row.average | number:'1.0-0' }}</p>
+              </article>
+            }
+          </div>
+        }
+
+        @if (activeReport() === 'tax') {
+          <section class="book-card">
+            <div class="book-card-top">
+              <div>
+                <h2>GST ledger</h2>
+                <p class="book-muted">Dining tax is the GST on tickets. Stay tax is 12% of room revenue in this window. CGST and SGST split each half.</p>
+              </div>
+              <span class="ledger">GSTR-1 ready</span>
+            </div>
+            <div class="tax-grid">
+              <div class="stat"><span>Food and beverage</span><strong class="tabular">₹{{ tax().dining | number:'1.2-2' }}</strong><p class="book-muted">CGST ₹{{ tax().diningHalf | number:'1.2-2' }} · SGST ₹{{ tax().diningHalf | number:'1.2-2' }}</p></div>
+              <div class="stat"><span>Hotel stays</span><strong class="tabular">₹{{ tax().stay | number:'1.2-2' }}</strong><p class="book-muted">CGST ₹{{ tax().stayHalf | number:'1.2-2' }} · SGST ₹{{ tax().stayHalf | number:'1.2-2' }}</p></div>
+              <div class="stat"><span>Tax collected</span><strong class="tabular">₹{{ tax().total | number:'1.2-2' }}</strong><p class="book-muted">Dining plus stays</p></div>
+            </div>
+          </section>
+        }
+
+        @if (activeReport() === 'products') {
+          <div class="book-table-wrap">
+            <table class="book-table">
+              <thead>
+                <tr>
+                  <th>Dish</th>
+                  <th>Category</th>
+                  <th class="is-num">Price</th>
+                  <th class="is-num">Cost</th>
+                  <th class="is-num">Margin</th>
+                  <th>Class</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (item of hospitality.menuItems(); track item.id) {
+                  <tr>
+                    <td>{{ item.name }}</td>
+                    <td>{{ item.category }}</td>
+                    <td class="is-num tabular">₹{{ item.price }}</td>
+                    <td class="is-num tabular">₹{{ item.costPrice }}</td>
+                    <td class="is-num tabular">{{ margin(item.price, item.costPrice) }}%</td>
+                    <td>{{ item.isBestseller ? 'Star' : 'Contributor' }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <div class="book-cards">
+            @for (item of hospitality.menuItems(); track item.id) {
+              <article class="book-card">
+                <div class="book-card-top"><strong>{{ item.name }}</strong><span>{{ item.isBestseller ? 'Star' : 'Contributor' }}</span></div>
+                <p class="book-muted">{{ item.category }}</p>
+                <p class="tabular">₹{{ item.price }} · cost ₹{{ item.costPrice }} · {{ margin(item.price, item.costPrice) }}% margin</p>
+              </article>
+            }
+          </div>
+        }
+      </div>
+    }
   `,
 })
 export class ReportsComponent {
   activeReport = signal<'sales' | 'outlets' | 'tax' | 'products'>('sales');
   timeframe = signal<'today' | 'week' | 'month'>('today');
-
-  readonly Math = Math;
 
   constructor(
     public hospitality: HospitalityService,
@@ -314,16 +200,131 @@ export class ReportsComponent {
     private exporter: ExportService
   ) {}
 
+  readonly hasHistory = computed(() => {
+    const days = new Set(this.hospitality.orders().map((order) => this.dayKey(order.createdAt)));
+    return days.size > 1;
+  });
+
+  readonly rangedOrders = computed(() => {
+    const frame = this.hasHistory() ? this.timeframe() : 'today';
+    return this.hospitality.orders().filter((order) => order.status !== 'cancelled' && this.inFrame(order, frame));
+  });
+
+  readonly sales = computed(() => {
+    const dining = this.rangedOrders().reduce((sum, order) => sum + order.total, 0);
+    const rooms = this.roomRevenue();
+    const combined = dining + rooms;
+    const occupied = this.hospitality.rooms().filter((room) => room.status === 'occupied').length;
+    const keys = this.hospitality.rooms().length;
+    return {
+      dining,
+      rooms,
+      combined,
+      profit: Math.round(combined * 0.33),
+      covers: this.rangedOrders().length,
+      occupancy: keys ? Math.round((occupied / keys) * 100) : 0,
+    };
+  });
+
+  readonly outletRows = computed(() => {
+    const orders = this.rangedOrders();
+    const dining = orders.reduce((sum, order) => sum + order.total, 0);
+    return this.hospitality.outlets().map((outlet) => {
+      const mine = orders.filter((order) => order.outletName === outlet.name || order.outletId === outlet.id);
+      const revenue = mine.reduce((sum, order) => sum + order.total, 0);
+      const note = OUTLET_NOTES[outlet.name] || { location: outlet.location, rating: '—' };
+      return {
+        name: outlet.name,
+        location: note.location,
+        tables: outlet.tablesCount,
+        staff: outlet.staffCount,
+        revenue,
+        average: mine.length ? revenue / mine.length : 0,
+        share: dining ? Math.round((revenue / dining) * 1000) / 10 : 0,
+        rating: note.rating,
+      };
+    });
+  });
+
+  readonly tax = computed(() => {
+    const dining = this.rangedOrders().reduce((sum, order) => sum + order.tax, 0);
+    const stay = Math.round(this.roomRevenue() * 0.12 * 100) / 100;
+    return {
+      dining,
+      diningHalf: dining / 2,
+      stay,
+      stayHalf: stay / 2,
+      total: Math.round((dining + stay) * 100) / 100,
+    };
+  });
+
+  timeframeLabel(): string {
+    if (!this.hasHistory() || this.timeframe() === 'today') return 'Today';
+    return this.timeframe() === 'week' ? 'Last 7 days' : 'This month';
+  }
+
+  margin(price: number, cost: number): number {
+    if (!price) return 0;
+    return Math.round(((price - cost) / price) * 100);
+  }
+
   exportCurrentReport() {
-    const headers = ['Category', 'Metric', 'Value (INR)', 'Growth Indicator'];
+    const sales = this.sales();
+    const tax = this.tax();
+    const headers = ['Category', 'Metric', 'Value (INR)', 'Window'];
+    const window = this.timeframeLabel();
     const rows = [
-      ['Gross Dining Revenue', 'Total Dining Sales', 184500, '+14.2%'],
-      ['Hotel Rooms Revenue', 'Total Stay Sales', 175950, '88% Occupancy'],
-      ['Combined Gross Turnover', 'Total Turn', 360450, 'Reconciled'],
-      ['Net Profit Estimate', 'EBITDA (33%)', 118940, '+2.4% margin'],
-      ['Central GST (CGST)', 'Tax collected', 17589.1, 'GSTIN Verified'],
-      ['State GST (SGST)', 'Tax collected', 17589.1, 'GSTIN Verified'],
+      ['Gross Dining Revenue', 'Total Dining Sales', sales.dining, window],
+      ['Hotel Rooms Revenue', 'Total Stay Sales', sales.rooms, `${sales.occupancy}% occupied`],
+      ['Combined Gross Turnover', 'Total Turn', sales.combined, window],
+      ['Net Profit Estimate', 'EBITDA (33%)', sales.profit, window],
+      ['Central GST (CGST)', 'Tax collected', Math.round((tax.diningHalf + tax.stayHalf) * 100) / 100, 'GSTIN Verified'],
+      ['State GST (SGST)', 'Tax collected', Math.round((tax.diningHalf + tax.stayHalf) * 100) / 100, 'GSTIN Verified'],
     ];
     this.exporter.downloadCsv('HospitalityOS-Executive-Report', headers, rows);
+  }
+
+  private roomRevenue(): number {
+    const frame = this.hasHistory() ? this.timeframe() : 'today';
+    return this.hospitality.reservations()
+      .filter((stay) => stay.status !== 'cancelled' && this.stayInFrame(stay.checkIn, stay.checkOut, frame))
+      .reduce((sum, stay) => sum + stay.totalAmount, 0);
+  }
+
+  private inFrame(order: Order, frame: 'today' | 'week' | 'month'): boolean {
+    const key = this.dayKey(order.createdAt);
+    if (key === 'today') return true;
+    return this.dateInFrame(key, frame);
+  }
+
+  private stayInFrame(checkIn: string, checkOut: string, frame: 'today' | 'week' | 'month'): boolean {
+    const today = this.iso(new Date());
+    if (frame === 'today') return checkIn <= today && checkOut > today;
+    const start = new Date();
+    if (frame === 'week') start.setDate(start.getDate() - 6);
+    else start.setDate(1);
+    const startKey = this.iso(start);
+    return checkOut > startKey && checkIn <= today;
+  }
+
+  private dateInFrame(key: string, frame: 'today' | 'week' | 'month'): boolean {
+    const today = new Date();
+    const todayKey = this.iso(today);
+    if (frame === 'today') return key === todayKey;
+    if (frame === 'month') return key.slice(0, 7) === todayKey.slice(0, 7) && key <= todayKey;
+    const start = new Date();
+    start.setDate(start.getDate() - 6);
+    return key >= this.iso(start) && key <= todayKey;
+  }
+
+  private dayKey(createdAt: string): string {
+    const dated = createdAt.match(/\d{4}-\d{2}-\d{2}/);
+    return dated ? dated[0] : 'today';
+  }
+
+  private iso(date: Date): string {
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${date.getFullYear()}-${month}-${day}`;
   }
 }

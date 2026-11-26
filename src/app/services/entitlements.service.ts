@@ -108,5 +108,6 @@ export class EntitlementsService {
       localStorage.removeItem(this.STORAGE_KEY);
       localStorage.removeItem(this.PLAN_STORAGE_KEY);
     } catch (e) {}
+    this.toast.success('Entitlements Reset', 'Matrix restored to default.');
   }
 }

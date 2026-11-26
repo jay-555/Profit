@@ -1,345 +1,238 @@
 import { Component, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
 import { NavigationEnd, Router } from '@angular/router';
 import { HospitalityService } from '../../services/hospitality.service';
 import { EntitlementsService } from '../../services/entitlements.service';
-import { Tenant } from '../../models/hospitality.model';
+import { FeatureEntitlement, Tenant } from '../../models/hospitality.model';
+import { RoleService } from '../../services/role.service';
 import { IconComponent } from '../shared/icon.component';
-import { ToastService } from '../../services/toast.service';
+import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
 
 @Component({
   selector: 'app-super-admin',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent],
+  imports: [CommonModule, IconComponent, RoleGuardGateComponent],
+  styles: [`
+    :host { display: block; min-width: 0; max-width: 100%; }
+    .book-page, .cat-pills { min-width: 0; max-width: 100%; }
+    .cat-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cat-pills button {
+      min-height: 44px; padding: 0 12px; border-radius: var(--radius-pill);
+      border: 1px solid var(--border-hairline); background: var(--bg-surface); color: var(--ink-secondary); font: inherit; cursor: pointer;
+    }
+    .cat-pills button.is-active { background: var(--ink-primary); color: var(--bg-surface); border-color: var(--ink-primary); }
+    .stat-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+    .stat { padding: 12px; border: 1px solid var(--border-hairline); border-radius: 8px; background: var(--bg-surface); min-width: 0; }
+    .stat span { display: block; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); }
+    .matrix-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--border-hairline); border-radius: 10px; background: var(--bg-surface); }
+    .matrix { border-collapse: separate; border-spacing: 0; min-width: 760px; width: 100%; font-size: 13px; }
+    .matrix th, .matrix td { padding: 10px; border-bottom: 1px solid var(--border-hairline); text-align: left; vertical-align: top; }
+    .matrix th:first-child, .matrix td:first-child { position: sticky; left: 0; background: var(--bg-surface); min-width: 180px; box-shadow: 1px 0 0 var(--border-hairline); }
+    .toggle { min-width: 44px; min-height: 44px; border-radius: 8px; border: 1px solid var(--border-hairline); background: var(--bg-canvas); color: var(--ink-primary); }
+    .toggle.is-on { background: #E7F6EE; color: #14532D; border-color: #BBF7D0; }
+    .plan-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .plan { padding: 16px; border: 1px solid var(--border-hairline); border-radius: 10px; background: var(--bg-surface); }
+    .plan ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+    .log { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border-hairline); }
+    .feature-cards { display: none; }
+    @media (max-width: 1024px) {
+      .stat-grid, .plan-grid { grid-template-columns: 1fr 1fr; }
+      .matrix-scroll { display: none; }
+      .feature-cards { display: flex; flex-direction: column; gap: 10px; }
+    }
+    @media (max-width: 640px) { .stat-grid, .plan-grid { grid-template-columns: 1fr; } }
+  `],
   template: `
-    <div class="space-y-6">
-      <!-- Super Admin Header -->
-      <div class="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-3xl p-6 shadow-md relative overflow-hidden">
-        <div class="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div class="space-y-1">
-            <div class="flex items-center gap-2">
-              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-indigo-500 text-white tracking-wider">
-                PLATFORM SUPER ADMIN CONTROL PLANE
-              </span>
-              <span class="text-xs text-slate-300">HospitalityOS Global Fleet Management</span>
-            </div>
-            <h1 class="text-2xl font-black tracking-tight">SaaS Command Center & Entitlements</h1>
-            <p class="text-xs text-slate-300 max-w-xl">
-              Control SaaS tenant provisioning, live feature matrix toggles, billing MRR, and global platform telemetry.
-            </p>
+    @if (!roleService.isManager()) {
+      <app-role-guard-gate requiredRole="General Manager"></app-role-guard-gate>
+    } @else if (!hospitality.isSuperAdmin()) {
+      <div class="book-page">
+        <header class="book-bar">
+          <div>
+            <p class="book-kicker">Restaurant desk</p>
+            <h1 class="book-title">Platform</h1>
           </div>
-
-          <div class="flex items-center gap-2.5">
-            <button
-              (click)="hospitality.toggleSuperAdmin()"
-              class="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 transition-all flex items-center gap-2"
-            >
-              <app-icon name="store" [size]="14"></app-icon>
-              <span>Switch to Restaurant View</span>
-            </button>
+          <div class="book-actions">
+            <button type="button" class="book-primary" (click)="hospitality.toggleSuperAdmin()">Open platform desk</button>
           </div>
-        </div>
+        </header>
+        <p class="book-empty">Tenants, plans, and feature switches stay on the platform desk.</p>
       </div>
+    } @else {
+      <div class="book-page">
+        <header class="book-bar">
+          <div>
+            <p class="book-kicker">Platform desk · {{ roleService.currentUser().name }}</p>
+            <h1 class="book-title">{{ title() }}</h1>
+          </div>
+          <div class="book-actions">
+            <button type="button" (click)="hospitality.toggleSuperAdmin()">Restaurant view</button>
+          </div>
+        </header>
 
-      <!-- Platform Fleet Metrics -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-          <span class="text-xs text-slate-500 font-medium">Total Tenants</span>
-          <div class="text-2xl font-extrabold text-slate-900 mt-1">48</div>
-          <span class="text-[11px] text-emerald-600 font-semibold">+4 this month</span>
+        <div class="cat-pills" role="tablist" aria-label="Platform">
+          <button type="button" role="tab" [class.is-active]="activeTab() === 'entitlements'" [attr.aria-selected]="activeTab() === 'entitlements'" (click)="openTab('entitlements')">Entitlements</button>
+          <button type="button" role="tab" [class.is-active]="activeTab() === 'tenants'" [attr.aria-selected]="activeTab() === 'tenants'" (click)="openTab('tenants')">Tenants {{ hospitality.tenants().length }}</button>
+          <button type="button" role="tab" [class.is-active]="activeTab() === 'plans'" [attr.aria-selected]="activeTab() === 'plans'" (click)="openTab('plans')">Plans</button>
+          <button type="button" role="tab" [class.is-active]="activeTab() === 'analytics'" [attr.aria-selected]="activeTab() === 'analytics'" (click)="openTab('analytics')">Analytics</button>
         </div>
 
-        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-          <span class="text-xs text-slate-500 font-medium">Active Subs</span>
-          <div class="text-2xl font-extrabold text-emerald-600 mt-1">44</div>
-          <span class="text-[11px] text-slate-400">91.6% paying</span>
-        </div>
-
-        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-          <span class="text-xs text-slate-500 font-medium">Monthly MRR</span>
-          <div class="text-2xl font-extrabold text-indigo-700 mt-1">₹3,42,000</div>
-          <span class="text-[11px] text-emerald-600 font-semibold">↑ 18.2% ARR run-rate</span>
-        </div>
-
-        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-          <span class="text-xs text-slate-500 font-medium">Total Outlets</span>
-          <div class="text-2xl font-extrabold text-slate-900 mt-1">142</div>
-          <span class="text-[11px] text-slate-400">Across 12 cities</span>
-        </div>
-
-        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-          <span class="text-xs text-slate-500 font-medium">Platform Users</span>
-          <div class="text-2xl font-extrabold text-slate-900 mt-1">890</div>
-          <span class="text-[11px] text-slate-400">Captains, Chefs, GMs</span>
-        </div>
-
-        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-          <span class="text-xs text-slate-500 font-medium">Trial Accounts</span>
-          <div class="text-2xl font-extrabold text-amber-600 mt-1">4</div>
-          <span class="text-[11px] text-amber-700 font-semibold">14-day trials active</span>
-        </div>
-      </div>
-
-      <!-- Navigation Tabs -->
-      <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
-        <div class="flex items-center gap-1 text-xs font-semibold">
-          <button
-            (click)="openTab('entitlements')"
-            class="px-4 py-2 rounded-xl transition-all"
-            [ngClass]="activeTab() === 'entitlements' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
-          >
-            ★ Feature Entitlement Matrix
-          </button>
-          <button
-            (click)="openTab('tenants')"
-            class="px-4 py-2 rounded-xl transition-all"
-            [ngClass]="activeTab() === 'tenants' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
-          >
-            Tenant Organizations ({{ hospitality.tenants().length }})
-          </button>
-          <button
-            (click)="openTab('plans')"
-            class="px-4 py-2 rounded-xl transition-all"
-            [ngClass]="activeTab() === 'plans' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
-          >
-            Plans
-          </button>
-          <button
-            (click)="openTab('analytics')"
-            class="px-4 py-2 rounded-xl transition-all"
-            [ngClass]="activeTab() === 'analytics' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'"
-          >
-            Platform Audit Trail
-          </button>
-        </div>
-      </div>
-
-      <!-- TAB 1: FEATURE ENTITLEMENT MATRIX (THE HERO SUPER ADMIN SCREEN) -->
-      @if (activeTab() === 'entitlements') {
-        <div class="space-y-4">
-          <div class="bg-indigo-50/70 border border-indigo-200/80 p-4 rounded-2xl flex items-center justify-between text-xs">
-            <div class="flex items-center gap-3">
-              <div class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold">
-                <app-icon name="lock" [size]="16"></app-icon>
+        @if (activeTab() === 'analytics') {
+          <section class="stat-grid" aria-label="Fleet">
+            <div class="stat"><span>Tenants</span><strong class="tabular">48</strong><p class="book-muted">+4 this month</p></div>
+            <div class="stat"><span>Paying</span><strong class="tabular">44</strong><p class="book-muted">91.6% paying</p></div>
+            <div class="stat"><span>MRR</span><strong class="tabular">₹3,42,000</strong><p class="book-muted">18.2% run-rate</p></div>
+            <div class="stat"><span>Outlets</span><strong class="tabular">142</strong><p class="book-muted">12 cities</p></div>
+            <div class="stat"><span>Users</span><strong class="tabular">890</strong><p class="book-muted">Captains, chefs, managers</p></div>
+            <div class="stat"><span>Trials</span><strong class="tabular">4</strong><p class="book-muted">14-day trials</p></div>
+          </section>
+          <section class="book-card">
+            <h2>Audit</h2>
+            @for (line of audit; track line.event) {
+              <div class="log">
+                <span>{{ line.event }}</span>
+                <span class="book-muted">{{ line.source }}</span>
               </div>
-              <div>
-                <h4 class="font-bold text-indigo-950">Live SaaS Entitlement Controller</h4>
-                <p class="text-indigo-700 mt-0.5">
-                  Toggling any feature checkbox immediately locks or unlocks that capability in the tenant's app view.
-                </p>
-              </div>
-            </div>
+            }
+          </section>
+        }
 
-            <button
-              (click)="entitlements.resetEntitlements(); toast.success('Entitlements Reset', 'Matrix restored to default.')"
-              class="px-3 py-1.5 rounded-xl border border-indigo-300 bg-white text-indigo-900 font-semibold hover:bg-indigo-50"
-            >
-              Reset to Standard Defaults
-            </button>
-          </div>
-
-          <!-- Feature Matrix Table Grouped by Module -->
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div class="overflow-x-auto">
-              <table class="w-full text-left text-xs text-slate-600">
-                <thead class="bg-slate-50 text-[11px] uppercase font-bold text-slate-500 border-b border-slate-200">
-                  <tr>
-                    <th class="px-5 py-3.5">Platform Capability / Feature</th>
-                    <th class="px-5 py-3.5">Module Group</th>
-                    <th class="px-5 py-3.5 text-center">Starter Plan (₹2.4k)</th>
-                    <th class="px-5 py-3.5 text-center">Growth Plan (₹6.9k)</th>
-                    <th class="px-5 py-3.5 text-center">Enterprise Plan (₹18.9k)</th>
-                    <th class="px-5 py-3.5 text-right">Live Preview Test</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
-                  @for (feat of entitlements.entitlements(); track feat.id) {
-                    <tr class="hover:bg-slate-50/60 transition-colors">
-                      <td class="px-5 py-3.5">
-                        <div class="font-bold text-slate-900 text-xs">{{ feat.name }}</div>
-                        <span class="text-[11px] text-slate-400 block max-w-sm leading-tight">{{ feat.description }}</span>
-                      </td>
-                      <td class="px-5 py-3.5">
-                        <span
-                          class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider"
-                          [ngClass]="{
-                            'bg-blue-100 text-blue-800': feat.module === 'Restaurant',
-                            'bg-purple-100 text-purple-800': feat.module === 'Hotel',
-                            'bg-emerald-100 text-emerald-800': feat.module === 'CRM',
-                            'bg-slate-100 text-slate-800': feat.module === 'Platform'
-                          }"
-                        >
-                          {{ feat.module }}
-                        </span>
-                      </td>
-
-                      <!-- Starter Toggle -->
-                      <td class="px-5 py-3.5 text-center">
-                        <button
-                          (click)="entitlements.toggleFeatureForPlan(feat.id, 'starter')"
-                          class="w-7 h-7 rounded-lg inline-flex items-center justify-center transition-all cursor-pointer"
-                          [ngClass]="feat.starter ? 'bg-emerald-500 text-white shadow-2xs' : 'bg-slate-100 text-slate-300 hover:bg-slate-200'"
-                        >
-                          <app-icon [name]="feat.starter ? 'check' : 'x'" [size]="14"></app-icon>
-                        </button>
-                      </td>
-
-                      <!-- Growth Toggle -->
-                      <td class="px-5 py-3.5 text-center">
-                        <button
-                          (click)="entitlements.toggleFeatureForPlan(feat.id, 'growth')"
-                          class="w-7 h-7 rounded-lg inline-flex items-center justify-center transition-all cursor-pointer"
-                          [ngClass]="feat.growth ? 'bg-emerald-500 text-white shadow-2xs' : 'bg-slate-100 text-slate-300 hover:bg-slate-200'"
-                        >
-                          <app-icon [name]="feat.growth ? 'check' : 'x'" [size]="14"></app-icon>
-                        </button>
-                      </td>
-
-                      <!-- Enterprise Toggle -->
-                      <td class="px-5 py-3.5 text-center">
-                        <button
-                          (click)="entitlements.toggleFeatureForPlan(feat.id, 'enterprise')"
-                          class="w-7 h-7 rounded-lg inline-flex items-center justify-center transition-all cursor-pointer"
-                          [ngClass]="feat.enterprise ? 'bg-indigo-600 text-white shadow-2xs' : 'bg-slate-100 text-slate-300 hover:bg-slate-200'"
-                        >
-                          <app-icon [name]="feat.enterprise ? 'check' : 'x'" [size]="14"></app-icon>
-                        </button>
-                      </td>
-
-                      <!-- Status & Impersonate -->
-                      <td class="px-5 py-3.5 text-right">
-                        <span
-                          class="text-[11px] font-bold"
-                          [ngClass]="entitlements.isFeatureEnabled(feat.id) ? 'text-emerald-600' : 'text-rose-500'"
-                        >
-                          {{ entitlements.isFeatureEnabled(feat.id) ? '● Active on Current Plan' : '🔒 Locked (Upgrade Screen)' }}
-                        </span>
-                      </td>
-                    </tr>
+        @if (activeTab() === 'plans') {
+          <section class="plan-grid">
+            @for (plan of plans; track plan.id) {
+              <article class="plan">
+                <p class="book-kicker">{{ plan.name }}</p>
+                <h2 class="tabular">₹{{ plan.price | number:'1.0-0' }} <span class="book-muted">/ month</span></h2>
+                <ul>
+                  @for (feature of featuresFor(plan.id); track feature.id) {
+                    <li>{{ feature.name }}</li>
                   }
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      }
+                </ul>
+              </article>
+            }
+          </section>
+        }
 
-      <!-- TAB 2: TENANT MANAGEMENT -->
-      @if (activeTab() === 'tenants') {
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div class="p-5 border-b border-slate-100 flex items-center justify-between">
-            <div>
-              <h3 class="font-bold text-sm text-slate-900">Provisioned Hospitality Brands</h3>
-              <p class="text-xs text-slate-500">Corporate entities, subscribed plans, outlet footprints and MRR</p>
+        @if (activeTab() === 'entitlements') {
+          <section class="book-card">
+            <div class="book-card-top">
+              <div>
+                <h2>Feature matrix</h2>
+                <p class="book-muted">A switch locks or opens that feature for the plan. The live column follows the restaurant's current plan.</p>
+              </div>
+              <button type="button" (click)="entitlements.resetEntitlements()">Reset defaults</button>
             </div>
-          </div>
-
-          <table class="w-full text-left text-xs text-slate-600">
-            <thead class="bg-slate-50 text-[11px] uppercase font-bold text-slate-500 border-b border-slate-200">
-              <tr>
-                <th class="px-5 py-3.5">Organization / Tenant</th>
-                <th class="px-5 py-3.5">Plan Tier</th>
-                <th class="px-5 py-3.5">Outlets Licensed</th>
-                <th class="px-5 py-3.5">Active Staff</th>
-                <th class="px-5 py-3.5">MRR Contribution</th>
-                <th class="px-5 py-3.5">Status</th>
-                <th class="px-5 py-3.5 text-right">Admin Controls</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-              @for (tenant of hospitality.tenants(); track tenant.id) {
-                <tr class="hover:bg-slate-50/60 transition-colors">
-                  <td class="px-5 py-3.5">
-                    <div class="font-bold text-slate-900 text-xs">{{ tenant.name }}</div>
-                    <span class="text-[10px] text-slate-400 block">{{ tenant.legalEntity }} · {{ tenant.contactEmail }}</span>
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <span
-                      class="px-2 py-0.5 rounded font-bold text-[10px] uppercase"
-                      [ngClass]="{
-                        'bg-slate-100 text-slate-800': tenant.plan === 'Starter',
-                        'bg-emerald-100 text-emerald-800': tenant.plan === 'Growth',
-                        'bg-indigo-100 text-indigo-800': tenant.plan === 'Enterprise'
-                      }"
-                    >
-                      {{ tenant.plan }}
-                    </span>
-                  </td>
-                  <td class="px-5 py-3.5 font-bold text-slate-800">
-                    {{ tenant.outletsCount }} Outlets
-                  </td>
-                  <td class="px-5 py-3.5 font-medium text-slate-700">
-                    {{ tenant.activeUsers }} Users
-                  </td>
-                  <td class="px-5 py-3.5 font-extrabold text-slate-900">
-                    ₹{{ tenant.mrr | number:'1.0-0' }} / mo
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <span
-                      class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase"
-                      [ngClass]="tenant.status === 'Active' ? 'bg-emerald-50 text-emerald-700' : tenant.status === 'Trial' ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'"
-                    >
-                      {{ tenant.status }}
-                    </span>
-                  </td>
-                  <td class="px-5 py-3.5 text-right">
-                    <button
-                      (click)="toggleTenantStatus(tenant)"
-                      class="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 font-semibold hover:bg-slate-100 text-[11px]"
-                    >
-                      {{ tenant.status === 'Active' ? 'Suspend' : 'Activate' }}
-                    </button>
-                  </td>
+          </section>
+          <div class="matrix-scroll">
+            <table class="matrix">
+              <thead>
+                <tr>
+                  <th>Feature</th>
+                  <th>Module</th>
+                  <th>Starter</th>
+                  <th>Growth</th>
+                  <th>Enterprise</th>
+                  <th>This plan</th>
                 </tr>
-              }
-            </tbody>
-          </table>
-        </div>
-      }
-
-      <!-- TAB 3: PLATFORM AUDIT TRAIL -->
-      @if (activeTab() === 'plans') {
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-3 text-sm">
-          <h3 class="font-bold text-slate-900">SaaS plans</h3>
-          <p>Starter ₹2,499 / month · Growth ₹6,999 / month · Enterprise ₹18,999 / month</p>
-          <p class="text-xs text-slate-500">Feature checkboxes for each plan live on the entitlements tab.</p>
-        </div>
-      }
-
-      @if (activeTab() === 'analytics') {
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-3">
-          <h3 class="font-bold text-sm text-slate-900 mb-2">Immutable Security & Governance Audit Logs</h3>
-          <div class="space-y-2 text-xs font-mono">
-            <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
-              <span class="text-slate-800">[2026-11-24 13:14:02] SuperAdmin Lucky Jain toggled feature feat-kds -> ENABLED for Growth Tier</span>
-              <span class="text-slate-400">IP: 103.24.188.12 (Jaipur, IN)</span>
-            </div>
-            <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
-              <span class="text-slate-800">[2026-11-24 12:48:19] Order #HOS-2481 settled for ₹1,265 via UPI (Ref: 432890123)</span>
-              <span class="text-slate-400">POS-TERMINAL-01</span>
-            </div>
-            <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
-              <span class="text-slate-800">[2026-11-24 11:30:45] Tenant The Royal Amber Group upgraded subscription to Growth Plan</span>
-              <span class="text-slate-400">Gateway: Razorpay Subscriptions</span>
-            </div>
-            <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
-              <span class="text-slate-800">[2026-11-24 09:15:00] Daily Night Audit & Housekeeping Reset completed across 32 Rooms</span>
-              <span class="text-slate-400">PMS-CRON-ENGINE</span>
-            </div>
+              </thead>
+              <tbody>
+                @for (feature of entitlements.entitlements(); track feature.id) {
+                  <tr>
+                    <td>
+                      <strong>{{ feature.name }}</strong>
+                      <div class="book-muted">{{ feature.description }}</div>
+                    </td>
+                    <td>{{ feature.module }}</td>
+                    <td><button type="button" class="toggle" [class.is-on]="feature.starter" [attr.aria-pressed]="feature.starter" [attr.aria-label]="'Starter ' + feature.name" (click)="entitlements.toggleFeatureForPlan(feature.id, 'starter')"><app-icon [name]="feature.starter ? 'check' : 'x'" [size]="14"></app-icon></button></td>
+                    <td><button type="button" class="toggle" [class.is-on]="feature.growth" [attr.aria-pressed]="feature.growth" [attr.aria-label]="'Growth ' + feature.name" (click)="entitlements.toggleFeatureForPlan(feature.id, 'growth')"><app-icon [name]="feature.growth ? 'check' : 'x'" [size]="14"></app-icon></button></td>
+                    <td><button type="button" class="toggle" [class.is-on]="feature.enterprise" [attr.aria-pressed]="feature.enterprise" [attr.aria-label]="'Enterprise ' + feature.name" (click)="entitlements.toggleFeatureForPlan(feature.id, 'enterprise')"><app-icon [name]="feature.enterprise ? 'check' : 'x'" [size]="14"></app-icon></button></td>
+                    <td>{{ entitlements.isFeatureEnabled(feature.id) ? 'On' : 'Locked' }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
           </div>
-        </div>
-      }
-    </div>
+          <div class="feature-cards">
+            @for (feature of entitlements.entitlements(); track feature.id) {
+              <article class="book-card">
+                <div class="book-card-top"><strong>{{ feature.name }}</strong><span>{{ feature.module }}</span></div>
+                <p class="book-muted">{{ feature.description }}</p>
+                <p>{{ entitlements.isFeatureEnabled(feature.id) ? 'On this plan' : 'Locked on this plan' }}</p>
+                <div class="book-row-actions">
+                  <button type="button" (click)="entitlements.toggleFeatureForPlan(feature.id, 'starter')">Starter {{ feature.starter ? 'on' : 'off' }}</button>
+                  <button type="button" (click)="entitlements.toggleFeatureForPlan(feature.id, 'growth')">Growth {{ feature.growth ? 'on' : 'off' }}</button>
+                  <button type="button" (click)="entitlements.toggleFeatureForPlan(feature.id, 'enterprise')">Enterprise {{ feature.enterprise ? 'on' : 'off' }}</button>
+                </div>
+              </article>
+            }
+          </div>
+        }
+
+        @if (activeTab() === 'tenants') {
+          <div class="book-table-wrap">
+            <table class="book-table">
+              <thead>
+                <tr>
+                  <th>Tenant</th>
+                  <th>Plan</th>
+                  <th class="is-num">Outlets</th>
+                  <th class="is-num">Staff</th>
+                  <th class="is-num">MRR</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (tenant of hospitality.tenants(); track tenant.id) {
+                  <tr>
+                    <td>
+                      <div>{{ tenant.name }}</div>
+                      <div class="book-muted">{{ tenant.legalEntity }} · {{ tenant.contactEmail }}</div>
+                    </td>
+                    <td>{{ tenant.plan }}</td>
+                    <td class="is-num tabular">{{ tenant.outletsCount }}</td>
+                    <td class="is-num tabular">{{ tenant.activeUsers }}</td>
+                    <td class="is-num tabular">₹{{ tenant.mrr | number:'1.0-0' }}</td>
+                    <td>{{ tenant.status }}</td>
+                    <td class="book-row-actions"><button type="button" (click)="toggleTenantStatus(tenant)">{{ tenant.status === 'Active' ? 'Suspend' : 'Activate' }}</button></td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <div class="book-cards">
+            @for (tenant of hospitality.tenants(); track tenant.id) {
+              <article class="book-card">
+                <div class="book-card-top"><strong>{{ tenant.name }}</strong><span>{{ tenant.status }}</span></div>
+                <p class="book-muted">{{ tenant.legalEntity }} · {{ tenant.plan }}</p>
+                <p class="tabular">{{ tenant.outletsCount }} outlets · {{ tenant.activeUsers }} staff · ₹{{ tenant.mrr | number:'1.0-0' }} / month</p>
+                <div class="book-row-actions"><button type="button" (click)="toggleTenantStatus(tenant)">{{ tenant.status === 'Active' ? 'Suspend' : 'Activate' }}</button></div>
+              </article>
+            }
+          </div>
+        }
+      </div>
+    }
   `,
 })
 export class SuperAdminComponent implements OnInit {
   activeTab = signal<'entitlements' | 'tenants' | 'plans' | 'analytics'>('entitlements');
+  readonly plans = [
+    { id: 'starter' as const, name: 'Starter', price: 2499 },
+    { id: 'growth' as const, name: 'Growth', price: 6999 },
+    { id: 'enterprise' as const, name: 'Enterprise', price: 18999 },
+  ];
+  readonly audit = [
+    { event: '[2026-11-24 13:14:02] SuperAdmin Lucky Jain toggled feature feat-kds -> ENABLED for Growth Tier', source: 'IP: 103.24.188.12 (Jaipur, IN)' },
+    { event: '[2026-11-24 12:48:19] Order #HOS-2481 settled for ₹1,265 via UPI (Ref: 432890123)', source: 'POS-TERMINAL-01' },
+    { event: '[2026-11-24 11:30:45] Tenant The Royal Amber Group upgraded subscription to Growth Plan', source: 'Gateway: Razorpay Subscriptions' },
+    { event: '[2026-11-24 09:15:00] Daily Night Audit & Housekeeping Reset completed across 32 Rooms', source: 'PMS-CRON-ENGINE' },
+  ];
 
   constructor(
     public hospitality: HospitalityService,
     public entitlements: EntitlementsService,
-    public toast: ToastService,
+    public roleService: RoleService,
     private router: Router
   ) {}
 
@@ -350,8 +243,24 @@ export class SuperAdminComponent implements OnInit {
     });
   }
 
+  title(): string {
+    if (this.activeTab() === 'tenants') return 'Tenants';
+    if (this.activeTab() === 'plans') return 'Plans';
+    if (this.activeTab() === 'analytics') return 'Analytics';
+    return 'Entitlements';
+  }
+
+  featuresFor(plan: 'starter' | 'growth' | 'enterprise'): FeatureEntitlement[] {
+    return this.entitlements.entitlements().filter((feature) => feature[plan]);
+  }
+
   openTab(tab: 'entitlements' | 'tenants' | 'plans' | 'analytics') {
-    this.router.navigateByUrl(tab === 'entitlements' ? '/super-admin/entitlements' : `/super-admin/${tab}`);
+    this.router.navigateByUrl(`/super-admin/${tab}`);
+  }
+
+  toggleTenantStatus(tenant: Tenant) {
+    const next = tenant.status === 'Active' ? 'Suspended' : 'Active';
+    this.hospitality.setTenantStatus(tenant.id, next);
   }
 
   private syncTab(url: string) {
@@ -360,10 +269,5 @@ export class SuperAdminComponent implements OnInit {
     else if (path.endsWith('/plans')) this.activeTab.set('plans');
     else if (path.endsWith('/analytics')) this.activeTab.set('analytics');
     else this.activeTab.set('entitlements');
-  }
-
-  toggleTenantStatus(tenant: Tenant) {
-    const next = tenant.status === 'Active' ? 'Suspended' : 'Active';
-    this.hospitality.setTenantStatus(tenant.id, next);
   }
 }

@@ -35,6 +35,22 @@ import {
 import { ToastService } from './toast.service';
 import { RoleService } from './role.service';
 
+export interface HouseProfile {
+  brandName: string;
+  legalEntity: string;
+  gstin: string;
+  gstPercent: number;
+  serviceChargePercent: number;
+}
+
+const DEFAULT_HOUSE_PROFILE: HouseProfile = {
+  brandName: 'The Royal Amber Hospitality',
+  legalEntity: 'Amber Heritage Dining Pvt Ltd',
+  gstin: '08AAACH7489M1Z8',
+  gstPercent: 5,
+  serviceChargePercent: 5,
+};
+
 export interface PosCartItem {
   id: string; // unique cart entry key
   menuItem: MenuItem;
@@ -68,6 +84,7 @@ export class HospitalityService {
   readonly rooms = signal<Room[]>(this.loadFromStorage('rooms', INITIAL_ROOMS));
   readonly reservations = signal<HotelReservation[]>(this.loadFromStorage('reservations', INITIAL_HOTEL_RESERVATIONS));
   readonly tenants = signal<Tenant[]>(this.loadFromStorage('tenants', INITIAL_TENANTS));
+  readonly houseProfile = signal<HouseProfile>(this.loadFromStorage('house-profile', DEFAULT_HOUSE_PROFILE));
 
   // POS State
   readonly cartItems = signal<PosCartItem[]>([]);
@@ -151,15 +168,14 @@ export class HospitalityService {
   });
 
   readonly cartTax = computed(() => {
-    // 5% GST for restaurant dining / takeaway
     const discounted = Math.max(0, this.cartSubtotal() - this.cartDiscount());
-    return Math.round(discounted * 0.05 * 100) / 100;
+    return Math.round(discounted * (this.houseProfile().gstPercent / 100) * 100) / 100;
   });
 
   readonly cartServiceCharge = computed(() => {
     if (!this.posApplyServiceCharge() || this.posOrderType() !== 'dine-in') return 0;
     const discounted = Math.max(0, this.cartSubtotal() - this.cartDiscount());
-    return Math.round(discounted * 0.05 * 100) / 100;
+    return Math.round(discounted * (this.houseProfile().serviceChargePercent / 100) * 100) / 100;
   });
 
   readonly cartTotal = computed(() => {
@@ -238,6 +254,24 @@ export class HospitalityService {
       return updated;
     });
     if (name) this.toast.info('Tenant Status Changed', `${name} is now ${status}`);
+  }
+
+  saveHouseProfile(next: HouseProfile): boolean {
+    if (!this.role.isManager()) {
+      this.toast.error('Not permitted', 'Only a manager can save outlet settings.');
+      return false;
+    }
+    const saved: HouseProfile = {
+      brandName: next.brandName.trim() || DEFAULT_HOUSE_PROFILE.brandName,
+      legalEntity: next.legalEntity.trim() || DEFAULT_HOUSE_PROFILE.legalEntity,
+      gstin: next.gstin.trim() || DEFAULT_HOUSE_PROFILE.gstin,
+      gstPercent: Math.min(28, Math.max(0, Math.round(Number(next.gstPercent) || 0))),
+      serviceChargePercent: Math.min(20, Math.max(0, Math.round(Number(next.serviceChargePercent) || 0))),
+    };
+    this.houseProfile.set(saved);
+    this.saveToStorage('house-profile', saved);
+    this.toast.success('Settings Saved', 'Business profile and tax parameters updated.');
+    return true;
   }
 
   // --- ORDER MANAGEMENT ACTIONS ---
@@ -1010,6 +1044,8 @@ export class HospitalityService {
     this.rooms.set(INITIAL_ROOMS);
     this.reservations.set(INITIAL_HOTEL_RESERVATIONS);
     this.tenants.set(INITIAL_TENANTS);
+    this.houseProfile.set(DEFAULT_HOUSE_PROFILE);
+    this.saveToStorage('house-profile', DEFAULT_HOUSE_PROFILE);
     this.selectedOutletId.set('all');
     this.clearCart();
     this.toast.success('Demo Data Reset', 'All database tables restored to pristine demonstration state.');
