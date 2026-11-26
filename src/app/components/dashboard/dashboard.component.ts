@@ -258,7 +258,7 @@ interface PaceBar {
                       <img [src]="dish.image" [alt]="dish.name" width="42" height="42" />
                       <div class="ops-dish-copy">
                         <span class="ops-dish-name">
-                          <i class="ops-diet" [class.is-veg]="dish.isVeg" [class.is-nonveg]="!dish.isVeg" [attr.aria-label]="dish.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></i>
+                          <i class="ops-diet" role="img" [class.is-veg]="dish.isVeg" [class.is-nonveg]="!dish.isVeg" [attr.aria-label]="dish.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></i>
                           {{ dish.name }}
                         </span>
                         <span class="ops-muted tabular">{{ dish.qty }} portions</span>

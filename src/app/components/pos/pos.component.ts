@@ -82,7 +82,7 @@ import { IconComponent } from '../shared/icon.component';
                     <article class="term-tile">
                       <div class="term-photo">
                         <img [src]="item.image" [alt]="item.name" width="320" height="160" loading="lazy" />
-                        <span class="ops-diet" [class.is-veg]="item.isVeg" [class.is-nonveg]="!item.isVeg" [attr.aria-label]="item.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></span>
+                        <span class="ops-diet" role="img" [class.is-veg]="item.isVeg" [class.is-nonveg]="!item.isVeg" [attr.aria-label]="item.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></span>
                         @if (item.isBestseller) {
                           <span class="term-best">Bestseller</span>
                         }

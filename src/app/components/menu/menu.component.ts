@@ -104,7 +104,7 @@ import { ToastService } from '../../services/toast.service';
                 <tr>
                   <td>
                     <div class="cat-dish">
-                      <span class="ops-diet" [class.is-veg]="item.isVeg" [class.is-nonveg]="!item.isVeg" [attr.aria-label]="item.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></span>
+                      <span class="ops-diet" role="img" [class.is-veg]="item.isVeg" [class.is-nonveg]="!item.isVeg" [attr.aria-label]="item.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></span>
                       <div>
                         <div class="cat-name">{{ item.name }}</div>
                         <div class="book-muted">{{ item.preparationTime }}m · {{ variantCount(item) }}</div>
@@ -134,7 +134,7 @@ import { ToastService } from '../../services/toast.service';
             <article class="book-card">
               <div class="book-card-top">
                 <div class="cat-dish">
-                  <span class="ops-diet" [class.is-veg]="item.isVeg" [class.is-nonveg]="!item.isVeg" [attr.aria-label]="item.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></span>
+                  <span class="ops-diet" role="img" [class.is-veg]="item.isVeg" [class.is-nonveg]="!item.isVeg" [attr.aria-label]="item.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></span>
                   <strong>{{ item.name }}</strong>
                 </div>
                 <span class="tabular">₹{{ item.price }}</span>

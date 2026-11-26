@@ -173,10 +173,10 @@ import { RoleSwitcherModalComponent } from './role-switcher-modal.component';
             type="button"
             class="desk-control"
             (click)="toggleUserMenu()"
-            aria-label="Account menu"
             [attr.aria-expanded]="showUserMenu()"
           >
             <span class="desk-avatar" aria-hidden="true">{{ roleService.currentUser().avatarText }}</span>
+            <span class="sr-only">{{ roleService.currentUser().name }}, {{ roleService.currentRole() }}</span>
             <span class="desk-profile-copy">
               <span class="desk-profile-name">{{ roleService.currentUser().name }}</span>
               <span class="desk-profile-role">{{ roleService.currentRole() }}</span>

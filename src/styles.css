@@ -1864,7 +1864,7 @@ app-header {
     border-right: 0;
     border-bottom: 1px solid var(--term-border);
   }
-  .term-cat { width: auto; white-space: nowrap; }
+  .term-cat { width: auto; flex: 0 0 auto; gap: 8px; white-space: nowrap; }
   .term-ticket {
     position: fixed;
     top: 0;
