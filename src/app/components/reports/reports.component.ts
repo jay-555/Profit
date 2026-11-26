@@ -80,7 +80,7 @@ const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
             <div class="stat"><span>Dining</span><strong class="tabular">₹{{ sales().dining | number:'1.0-0' }}</strong><p class="book-muted">{{ sales().covers }} tickets</p></div>
             <div class="stat"><span>Rooms</span><strong class="tabular">₹{{ sales().rooms | number:'1.0-0' }}</strong><p class="book-muted">{{ sales().occupancy }}% occupied</p></div>
             <div class="stat"><span>Combined</span><strong class="tabular">₹{{ sales().combined | number:'1.0-0' }}</strong><p class="book-muted">Dining plus stays</p></div>
-            <div class="stat"><span>Net estimate</span><strong class="tabular">₹{{ sales().profit | number:'1.0-0' }}</strong><p class="book-muted">33% of combined</p></div>
+            <div class="stat"><span>Estimated net</span><strong class="tabular">₹{{ sales().profit | number:'1.0-0' }}</strong><p class="book-muted">33% of combined</p></div>
           </section>
           <section class="book-card">
             <h2>Sales by outlet</h2>
@@ -291,7 +291,7 @@ export class ReportsComponent {
       ['Gross Dining Revenue', 'Total Dining Sales', sales.dining, window],
       ['Hotel Rooms Revenue', 'Total Stay Sales', sales.rooms, `${sales.occupancy}% occupied`],
       ['Combined Gross Turnover', 'Total Turn', sales.combined, window],
-      ['Net Profit Estimate', 'EBITDA (33%)', sales.profit, window],
+      ['Estimated net', '33% of combined', sales.profit, window],
       ['Central GST (CGST)', 'Tax collected', Math.round((tax.diningHalf + tax.stayHalf) * 100) / 100, 'GSTIN Verified'],
       ['State GST (SGST)', 'Tax collected', Math.round((tax.diningHalf + tax.stayHalf) * 100) / 100, 'GSTIN Verified'],
     ];

@@ -78,6 +78,7 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
         </div>
 
         @if (activeTab() === 'analytics') {
+          <p class="book-muted">Demonstration figures. Not counted from the tenant list below.</p>
           <section class="stat-grid" aria-label="Fleet">
             <div class="stat"><span>Tenants</span><strong class="tabular">48</strong><p class="book-muted">+4 this month</p></div>
             <div class="stat"><span>Paying</span><strong class="tabular">44</strong><p class="book-muted">91.6% paying</p></div>

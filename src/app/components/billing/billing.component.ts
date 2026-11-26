@@ -67,6 +67,7 @@ interface InvoiceRow {
           <p class="book-kicker">Current tier · renews by UPI autopay</p>
           <h2>{{ entitlements.currentPlan() }}</h2>
           <p>Dining, the kitchen pass, stock, and guest rewards for the Jaipur outlets.</p>
+          <p class="book-muted">Demonstration figures. Not counted from this outlet's book.</p>
           <div class="usage" aria-label="Usage">
             <div>
               <div class="usage-top"><span>Licensed outlets</span><strong class="tabular">3 of 5</strong></div>
