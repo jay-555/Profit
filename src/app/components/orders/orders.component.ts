@@ -5,13 +5,14 @@ import { HospitalityService } from '../../services/hospitality.service';
 import { RoleService } from '../../services/role.service';
 import { Order, OrderStatus, OrderType, PaymentMethod } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
+import { BookStateComponent } from '../shared/book-state.component';
 import { ToastService } from '../../services/toast.service';
 import { ExportService } from '../../services/export.service';
 
 @Component({
   selector: 'app-orders',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent],
+  imports: [CommonModule, FormsModule, IconComponent, BookStateComponent],
   template: `
     <div class="book-page">
       <header class="book-bar">
@@ -52,6 +53,13 @@ import { ExportService } from '../../services/export.service';
         <button type="button" (click)="resetFilters()">Clear</button>
       </div>
 
+      @if (phase() === 'loading') {
+        <app-book-state icon="clock" line="Reading tickets." actionLabel="Show the book" (action)="phase.set('ready')"></app-book-state>
+      } @else if (phase() === 'error') {
+        <app-book-state icon="alert-circle" line="Tickets did not load." actionLabel="Try again" (action)="phase.set('ready')"></app-book-state>
+      } @else if (filteredOrders().length === 0) {
+        <app-book-state icon="orders" line="No tickets match these filters." actionLabel="Clear filters" (action)="resetFilters()"></app-book-state>
+      } @else {
       <div class="book-table-wrap">
         <table class="book-table">
           <thead>
@@ -90,10 +98,6 @@ import { ExportService } from '../../services/export.service';
                   <button type="button" (click)="confirmCancelOrder(order)">Cancel</button>
                 </td>
               </tr>
-            } @empty {
-              <tr>
-                <td colspan="6" class="book-empty">No tickets match these filters.</td>
-              </tr>
             }
           </tbody>
         </table>
@@ -125,10 +129,9 @@ import { ExportService } from '../../services/export.service';
               <button type="button" (click)="confirmCancelOrder(order)">Cancel</button>
             </div>
           </article>
-        } @empty {
-          <p class="book-empty">No tickets match these filters.</p>
         }
       </div>
+      }
 
       @if (selectedOrder(); as order) {
         <div class="book-scrim" (click)="selectedOrder.set(null)">
@@ -270,6 +273,7 @@ import { ExportService } from '../../services/export.service';
   `,
 })
 export class OrdersComponent {
+  phase = signal<'ready' | 'loading' | 'error'>('ready');
   searchFilter = signal('');
   typeFilter = signal<string>('all');
   statusFilter = signal<string>('all');

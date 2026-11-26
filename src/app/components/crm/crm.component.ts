@@ -5,6 +5,7 @@ import { HospitalityService } from '../../services/hospitality.service';
 import { RoleService } from '../../services/role.service';
 import { Customer, CustomerSegment, LoyaltyTier, Order } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
+import { BookStateComponent } from '../shared/book-state.component';
 import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
 import { ToastService } from '../../services/toast.service';
 import { ExportService } from '../../services/export.service';
@@ -12,7 +13,7 @@ import { ExportService } from '../../services/export.service';
 @Component({
   selector: 'app-crm',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent, RoleGuardGateComponent],
+  imports: [CommonModule, FormsModule, IconComponent, BookStateComponent, RoleGuardGateComponent],
   styles: [`
     :host { display: block; min-width: 0; max-width: 100%; }
     .book-page, .book-filters { min-width: 0; max-width: 100%; }
@@ -69,8 +70,12 @@ import { ExportService } from '../../services/export.service';
           </label>
         </div>
 
-        @if (filteredCustomers().length === 0) {
-          <p class="book-empty">No guests match. Clear the segment or the search.</p>
+        @if (phase() === 'loading') {
+          <app-book-state icon="clock" line="Reading the guest book." actionLabel="Show the book" (action)="phase.set('ready')"></app-book-state>
+        } @else if (phase() === 'error') {
+          <app-book-state icon="alert-circle" line="The guest book did not load." actionLabel="Try again" (action)="phase.set('ready')"></app-book-state>
+        } @else if (filteredCustomers().length === 0) {
+          <app-book-state icon="customers" line="No guests match." actionLabel="Clear filters" (action)="clearGuestFilters()"></app-book-state>
         } @else {
           <div class="book-table-wrap">
             <table class="book-table">
@@ -261,8 +266,14 @@ export class CrmComponent {
     { id: 'At Risk', label: 'At risk' },
   ];
 
+  phase = signal<'ready' | 'loading' | 'error'>('ready');
   selectedSegment = signal<'all' | CustomerSegment>('all');
   searchQuery = signal('');
+
+  clearGuestFilters() {
+    this.selectedSegment.set('all');
+    this.searchQuery.set('');
+  }
   selectedCustomer = signal<Customer | null>(null);
   showAddModal = signal(false);
   awardAmount = 100;

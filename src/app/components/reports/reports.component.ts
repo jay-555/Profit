@@ -4,6 +4,7 @@ import { HospitalityService } from '../../services/hospitality.service';
 import { RoleService } from '../../services/role.service';
 import { Order } from '../../models/hospitality.model';
 import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
+import { BookStateComponent } from '../shared/book-state.component';
 import { ExportService } from '../../services/export.service';
 
 const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
@@ -15,7 +16,7 @@ const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
 @Component({
   selector: 'app-reports',
   standalone: true,
-  imports: [CommonModule, RoleGuardGateComponent],
+  imports: [CommonModule, RoleGuardGateComponent, BookStateComponent],
   styles: [`
     :host { display: block; min-width: 0; max-width: 100%; }
     .book-page, .book-filters { min-width: 0; max-width: 100%; }
@@ -70,7 +71,11 @@ const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
           </div>
         </div>
 
-        @if (activeReport() === 'sales') {
+        @if (phase() === 'loading') {
+          <app-book-state icon="clock" line="Reading the book." actionLabel="Show the book" (action)="phase.set('ready')"></app-book-state>
+        } @else if (phase() === 'error') {
+          <app-book-state icon="alert-circle" line="The report did not load." actionLabel="Try again" (action)="phase.set('ready')"></app-book-state>
+        } @else if (activeReport() === 'sales') {
           <section class="stat-grid" aria-label="Sales">
             <div class="stat"><span>Dining</span><strong class="tabular">₹{{ sales().dining | number:'1.0-0' }}</strong><p class="book-muted">{{ sales().covers }} tickets</p></div>
             <div class="stat"><span>Rooms</span><strong class="tabular">₹{{ sales().rooms | number:'1.0-0' }}</strong><p class="book-muted">{{ sales().occupancy }}% occupied</p></div>
@@ -92,7 +97,10 @@ const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
           </section>
         }
 
-        @if (activeReport() === 'outlets') {
+        @if (phase() === 'ready' && activeReport() === 'outlets') {
+          @if (outletRows().length === 0) {
+            <app-book-state icon="store" line="No outlets on this book." actionLabel="Show sales" (action)="activeReport.set('sales')"></app-book-state>
+          } @else {
           <div class="book-table-wrap">
             <table class="book-table">
               <thead>
@@ -130,9 +138,10 @@ const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
               </article>
             }
           </div>
+          }
         }
 
-        @if (activeReport() === 'tax') {
+        @if (phase() === 'ready' && activeReport() === 'tax') {
           <section class="book-card">
             <div class="book-card-top">
               <div>
@@ -149,7 +158,10 @@ const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
           </section>
         }
 
-        @if (activeReport() === 'products') {
+        @if (phase() === 'ready' && activeReport() === 'products') {
+          @if (hospitality.menuItems().length === 0) {
+            <app-book-state icon="menu" line="No dishes on the book." actionLabel="Show sales" (action)="activeReport.set('sales')"></app-book-state>
+          } @else {
           <div class="book-table-wrap">
             <table class="book-table">
               <thead>
@@ -185,12 +197,14 @@ const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
               </article>
             }
           </div>
+          }
         }
       </div>
     }
   `,
 })
 export class ReportsComponent {
+  phase = signal<'ready' | 'loading' | 'error'>('ready');
   activeReport = signal<'sales' | 'outlets' | 'tax' | 'products'>('sales');
   timeframe = signal<'today' | 'week' | 'month'>('today');
 

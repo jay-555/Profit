@@ -5,12 +5,13 @@ import { HospitalityService } from '../../services/hospitality.service';
 import { RoleService } from '../../services/role.service';
 import { KITCHEN_STATIONS, KitchenStation, MenuCategory, MenuItem, MenuItemVariant, MenuModifierGroup } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
+import { BookStateComponent } from '../shared/book-state.component';
 import { ToastService } from '../../services/toast.service';
 
 @Component({
   selector: 'app-menu',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent],
+  imports: [CommonModule, FormsModule, IconComponent, BookStateComponent],
   styles: [`
     :host { display: block; min-width: 0; max-width: 100%; }
     .book-page, .book-filters { min-width: 0; max-width: 100%; }
@@ -79,8 +80,12 @@ import { ToastService } from '../../services/toast.service';
         </label>
       </div>
 
-      @if (filteredItems().length === 0) {
-        <p class="book-empty">No dishes match. Clear the category, diet, or 86 filter.</p>
+      @if (phase() === 'loading') {
+        <app-book-state icon="clock" line="Reading the menu." actionLabel="Show the book" (action)="phase.set('ready')"></app-book-state>
+      } @else if (phase() === 'error') {
+        <app-book-state icon="alert-circle" line="The menu did not load." actionLabel="Try again" (action)="phase.set('ready')"></app-book-state>
+      } @else if (filteredItems().length === 0) {
+        <app-book-state icon="menu" line="No dishes match. Clear the category, diet, or 86 filter." actionLabel="Clear filters" (action)="clearMenuFilters()"></app-book-state>
       } @else {
         <div class="book-table-wrap">
           <table class="book-table">
@@ -280,10 +285,18 @@ export class MenuComponent {
     { id: 'desserts', name: 'Desserts' },
   ];
 
+  phase = signal<'ready' | 'loading' | 'error'>('ready');
   activeCategory = signal<MenuCategory>('all');
   dietFilter = signal<'all' | 'veg' | 'nonveg'>('all');
   searchQuery = signal('');
   filterOnly86 = signal(false);
+
+  clearMenuFilters() {
+    this.activeCategory.set('all');
+    this.dietFilter.set('all');
+    this.searchQuery.set('');
+    this.filterOnly86.set(false);
+  }
   showItemModal = signal(false);
   editingItem = signal<MenuItem | null>(null);
 

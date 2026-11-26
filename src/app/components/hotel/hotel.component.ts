@@ -6,13 +6,14 @@ import { EntitlementsService } from '../../services/entitlements.service';
 import { RoleService } from '../../services/role.service';
 import { Room } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
+import { BookStateComponent } from '../shared/book-state.component';
 import { LockedFeatureComponent } from '../shared/locked-feature.component';
 import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
 
 @Component({
   selector: 'app-hotel',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent, LockedFeatureComponent, RoleGuardGateComponent],
+  imports: [CommonModule, FormsModule, IconComponent, BookStateComponent, LockedFeatureComponent, RoleGuardGateComponent],
   styles: [`
     :host { display: block; min-width: 0; max-width: 100%; }
     .book-page, .book-filters { min-width: 0; max-width: 100%; }
@@ -96,7 +97,14 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
           <button type="button" role="tab" [class.is-active]="activeTab() === 'housekeeping'" [attr.aria-selected]="activeTab() === 'housekeeping'" (click)="activeTab.set('housekeeping')">Housekeeping</button>
         </div>
 
-        @if (activeTab() === 'rooms') {
+        @if (phase() === 'loading') {
+          <app-book-state icon="clock" line="Reading the room rack." actionLabel="Show the book" (action)="phase.set('ready')"></app-book-state>
+        } @else if (phase() === 'error') {
+          <app-book-state icon="alert-circle" line="The room rack did not load." actionLabel="Try again" (action)="phase.set('ready')"></app-book-state>
+        } @else if (activeTab() === 'rooms') {
+          @if (hospitality.rooms().length === 0) {
+            <app-book-state icon="hotel" line="No rooms on the rack." actionLabel="Walk-in check-in" (action)="openWalkIn()"></app-book-state>
+          } @else {
           <div class="room-grid">
             @for (room of hospitality.rooms(); track room.id) {
               <article class="room-card">
@@ -134,9 +142,10 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
               </article>
             }
           </div>
+          }
         }
 
-        @if (activeTab() === 'timeline') {
+        @if (phase() === 'ready' && activeTab() === 'timeline') {
           <div class="rack-scroll">
             <table class="rack-table">
               <thead>
@@ -166,9 +175,9 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
           </div>
         }
 
-        @if (activeTab() === 'reservations') {
+        @if (phase() === 'ready' && activeTab() === 'reservations') {
           @if (hospitality.reservations().length === 0) {
-            <p class="book-empty">No bookings yet.</p>
+            <app-book-state icon="calendar" line="No bookings yet." actionLabel="Book a room" (action)="openBook()"></app-book-state>
           } @else {
             <div class="book-table-wrap">
               <table class="book-table">
@@ -231,7 +240,7 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
           }
         }
 
-        @if (activeTab() === 'housekeeping') {
+        @if (phase() === 'ready' && activeTab() === 'housekeeping') {
           <div class="hk-grid">
             @for (room of hospitality.rooms(); track room.id) {
               <article class="room-card">
@@ -316,6 +325,7 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
   `,
 })
 export class HotelComponent {
+  phase = signal<'ready' | 'loading' | 'error'>('ready');
   activeTab = signal<'rooms' | 'timeline' | 'reservations' | 'housekeeping'>('rooms');
   showWalkInModal = signal(false);
   showBook = signal(false);
@@ -414,15 +424,15 @@ export class HotelComponent {
     this.openWalkIn(event);
   }
 
-  openWalkIn(event: Event) {
-    this.trigger = event.currentTarget as HTMLElement;
+  openWalkIn(event?: Event) {
+    this.trigger = (event?.currentTarget as HTMLElement) ?? null;
     this.showBook.set(false);
     this.showWalkInModal.set(true);
     setTimeout(() => document.querySelector<HTMLElement>('#room-walk input')?.focus(), 50);
   }
 
-  openBook(event: Event) {
-    this.trigger = event.currentTarget as HTMLElement;
+  openBook(event?: Event) {
+    this.trigger = (event?.currentTarget as HTMLElement) ?? null;
     this.showWalkInModal.set(false);
     const open = this.hospitality.rooms().find((room) => room.status === 'available');
     if (open) this.walkInRoom = open.roomNumber;

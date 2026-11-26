@@ -6,6 +6,7 @@ import { EntitlementsService } from '../../services/entitlements.service';
 import { RoleService } from '../../services/role.service';
 import { InventoryItem } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
+import { BookStateComponent } from '../shared/book-state.component';
 import { LockedFeatureComponent } from '../shared/locked-feature.component';
 import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
 import { ExportService } from '../../services/export.service';
@@ -13,7 +14,7 @@ import { ExportService } from '../../services/export.service';
 @Component({
   selector: 'app-inventory',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent, LockedFeatureComponent, RoleGuardGateComponent],
+  imports: [CommonModule, FormsModule, IconComponent, BookStateComponent, LockedFeatureComponent, RoleGuardGateComponent],
   styles: [`
     :host { display: block; min-width: 0; max-width: 100%; }
     .book-page, .book-filters { min-width: 0; max-width: 100%; }
@@ -74,8 +75,12 @@ import { ExportService } from '../../services/export.service';
           </label>
         </div>
 
-        @if (filteredInventory().length === 0) {
-          <p class="book-empty">Nothing in this store matches. Clear the search or stock filter.</p>
+        @if (phase() === 'loading') {
+          <app-book-state icon="clock" line="Reading the pantry." actionLabel="Show the book" (action)="phase.set('ready')"></app-book-state>
+        } @else if (phase() === 'error') {
+          <app-book-state icon="alert-circle" line="The pantry did not load." actionLabel="Try again" (action)="phase.set('ready')"></app-book-state>
+        } @else if (filteredInventory().length === 0) {
+          <app-book-state icon="inventory" line="Nothing in this store matches." actionLabel="Clear filters" (action)="clearPantryFilters()"></app-book-state>
         } @else {
           <div class="book-table-wrap">
             <table class="book-table">
@@ -140,9 +145,16 @@ import { ExportService } from '../../services/export.service';
   `,
 })
 export class InventoryComponent {
+  phase = signal<'ready' | 'loading' | 'error'>('ready');
   statusFilter = signal<'all' | 'healthy' | 'low' | 'critical'>('all');
   categoryFilter = signal('all');
   searchQuery = signal('');
+
+  clearPantryFilters() {
+    this.statusFilter.set('all');
+    this.categoryFilter.set('all');
+    this.searchQuery.set('');
+  }
 
   readonly shortCount = computed(() => this.hospitality.inventory().filter((item) => item.status !== 'healthy').length);
   readonly valuation = computed(() => Math.round(this.hospitality.inventory().reduce((sum, item) => sum + item.currentStock * item.unitCost, 0)));
