@@ -76,6 +76,12 @@ Terracotta stays the bump / primary action on the dark pass, with white label te
 
 5. **KDS is part of the sample.** Dark kitchen mode, same kitchen tokens. At 1440px and 1024px the board is three pass columns — New, Preparing, Ready — plus an 86 list. Bump moves a ticket along the pass. Restore puts an 86’d dish back on the menu. Below 900px the columns stack so 768px and 390px do not overflow.
 
+## Design rules
+
+- Newsreader is the page title on the sign-in screen and the operations dashboard only. Every other desk title stays in Plus Jakarta Sans.
+- Plan cards stay equal columns, and the current plan is marked on its card.
+- Demonstration figures on Billing and the platform desk stay labelled as demonstration. They are not sums from this outlet's book.
+
 ## Sample scope
 
 Included: tokens, app shell, manager dashboard, POS terminal, kitchen display.
