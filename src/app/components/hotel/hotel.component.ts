@@ -8,7 +8,6 @@ import { Room } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
 import { LockedFeatureComponent } from '../shared/locked-feature.component';
 import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
-import { ToastService } from '../../services/toast.service';
 
 @Component({
   selector: 'app-hotel',
@@ -350,8 +349,7 @@ export class HotelComponent {
   constructor(
     public hospitality: HospitalityService,
     public entitlements: EntitlementsService,
-    public roleService: RoleService,
-    private toast: ToastService
+    public roleService: RoleService
   ) {}
 
   statusIcon(status: Room['status']): string {
@@ -448,7 +446,6 @@ export class HotelComponent {
     const stay = this.hospitality.reservations().find((reservation) => reservation.roomNumber === room.roomNumber && reservation.status === 'checked-in');
     if (stay) this.hospitality.checkOutGuest(stay.id);
     else this.hospitality.updateRoomStatus(room.id, 'available', 'dirty');
-    this.toast.info('Guest Checked-Out', `Room ${room.roomNumber} folio settled. Room flagged dirty for housekeeping.`);
   }
 
   @HostListener('document:keydown', ['$event'])

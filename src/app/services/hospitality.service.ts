@@ -689,7 +689,7 @@ export class HospitalityService {
   }
 
   // --- HOTEL ACTIONS ---
-  updateRoomStatus(roomId: string, status: RoomStatus, housekeeping?: HousekeepingStatus) {
+  updateRoomStatus(roomId: string, status: RoomStatus, housekeeping?: HousekeepingStatus, quiet = false) {
     if (!this.role.hasPermission('canAccessHotelPms')) {
       this.toast.error('Not permitted', 'This role cannot change a room.');
       return;
@@ -709,7 +709,7 @@ export class HospitalityService {
       this.saveToStorage('rooms', updated);
       return updated;
     });
-    this.toast.success('Room Updated', `Room status updated successfully.`);
+    if (!quiet) this.toast.success('Room Updated', `Room status updated successfully.`);
   }
 
   checkInGuest(reservationId: string) {
@@ -720,7 +720,7 @@ export class HospitalityService {
     this.reservations.update((list) => {
       const updated = list.map((res) => {
         if (res.id === reservationId) {
-          this.updateRoomStatus(res.roomNumber, 'occupied', 'clean');
+          this.updateRoomStatus(res.roomNumber, 'occupied', 'clean', true);
           this.rooms.update((rooms) => {
             const next = rooms.map((room) =>
               room.roomNumber === res.roomNumber
@@ -760,7 +760,7 @@ export class HospitalityService {
     this.reservations.update((list) => {
       const updated = list.map((res) => {
         if (res.id === reservationId) {
-          this.updateRoomStatus(res.roomNumber, 'available', 'dirty');
+          this.updateRoomStatus(res.roomNumber, 'available', 'dirty', true);
           return { ...res, status: 'checked-out' as const };
         }
         return res;
