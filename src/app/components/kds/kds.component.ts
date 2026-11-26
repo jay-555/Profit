@@ -357,15 +357,15 @@ export class KdsComponent {
   });
 
   readonly newOrders = computed(() => {
-    return this.orders().filter((o) => o.status === 'pending' || o.status === 'accepted');
+    return this.orders().filter((o) => (o.status === 'pending' || o.status === 'accepted') && this.matchesStation(o));
   });
 
   readonly preparingOrders = computed(() => {
-    return this.orders().filter((o) => o.status === 'preparing');
+    return this.orders().filter((o) => o.status === 'preparing' && this.matchesStation(o));
   });
 
   readonly readyOrders = computed(() => {
-    return this.orders().filter((o) => o.status === 'ready');
+    return this.orders().filter((o) => o.status === 'ready' && this.matchesStation(o));
   });
 
   constructor() {}
@@ -385,5 +385,28 @@ export class KdsComponent {
 
   bellChime() {
     this.toast.info('Kitchen Chime', 'KDS notification alert sounded across line displays.');
+  }
+
+  private matchesStation(order: Order): boolean {
+    const station = this.selectedStation();
+    if (station === 'All Stations') return true;
+    return order.items.some((item) => this.itemStation(item.menuItemId, item.name) === station);
+  }
+
+  private itemStation(menuItemId: string, name: string): string {
+    const menu = this.hospitality.menuItems().find((item) => item.id === menuItemId);
+    const label = name.toLowerCase();
+    if (menu?.category === 'beverages' || menu?.category === 'desserts') return 'Beverages & Desserts';
+    if (
+      menu?.category === 'pizza' ||
+      label.includes('naan') ||
+      label.includes('biryani') ||
+      label.includes('dosa') ||
+      label.includes('rice')
+    ) {
+      return 'Breads & Rice';
+    }
+    if (menu?.category === 'starters' || menu?.category === 'burgers') return 'Tandoor & Starters';
+    return 'Curry & Gravy';
   }
 }
