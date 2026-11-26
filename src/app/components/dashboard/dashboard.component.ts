@@ -82,8 +82,10 @@ interface PaceBar {
               </div>
               <div class="ops-segments" role="tablist" aria-label="Chart timeframe">
                 <button type="button" class="ops-segment" role="tab" [class.is-active]="chartTimeframe() === 'hourly'" [attr.aria-selected]="chartTimeframe() === 'hourly'" (click)="chartTimeframe.set('hourly')">Today</button>
-                <button type="button" class="ops-segment" role="tab" [class.is-active]="chartTimeframe() === 'weekly'" [attr.aria-selected]="chartTimeframe() === 'weekly'" (click)="chartTimeframe.set('weekly')">7 days</button>
-                <button type="button" class="ops-segment" role="tab" [class.is-active]="chartTimeframe() === 'monthly'" [attr.aria-selected]="chartTimeframe() === 'monthly'" (click)="chartTimeframe.set('monthly')">MTD</button>
+                @if (hasHistory()) {
+                  <button type="button" class="ops-segment" role="tab" [class.is-active]="chartTimeframe() === 'weekly'" [attr.aria-selected]="chartTimeframe() === 'weekly'" (click)="chartTimeframe.set('weekly')">7 days</button>
+                  <button type="button" class="ops-segment" role="tab" [class.is-active]="chartTimeframe() === 'monthly'" [attr.aria-selected]="chartTimeframe() === 'monthly'" (click)="chartTimeframe.set('monthly')">MTD</button>
+                }
               </div>
             </div>
             <div class="ops-panel-body">
@@ -309,9 +311,14 @@ export class DashboardComponent {
     };
   });
 
+  readonly hasHistory = computed(() => {
+    const days = new Set(this.book().map((order) => this.dayKey(order.createdAt)));
+    return days.size > 1;
+  });
+
   readonly pace = computed(() => {
     const orders = this.book();
-    const frame = this.chartTimeframe();
+    const frame = this.hasHistory() ? this.chartTimeframe() : 'hourly';
     let rows: { label: string; value: number; orders: number }[] = [];
 
     if (frame === 'hourly') {
@@ -475,6 +482,11 @@ export class DashboardComponent {
     if (index > -1 && index < sequence.length - 1) {
       this.hospitality.updateOrderStatus(order.id, sequence[index + 1]);
     }
+  }
+
+  private dayKey(createdAt: string): string {
+    const dated = createdAt.match(/\d{4}-\d{2}-\d{2}/);
+    return dated ? dated[0] : 'today';
   }
 
   private hourOf(createdAt: string): number | null {
