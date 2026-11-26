@@ -20,7 +20,6 @@
     "@fontsource/jetbrains-mono": "^5.2.8",
     "@fontsource/newsreader": "^5.2.8",
     "@fontsource/plus-jakarta-sans": "^5.2.8",
-    "chart.js": "^4.4.7",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0",
     "zone.js": "~0.15.0"

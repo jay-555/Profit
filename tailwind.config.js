@@ -4,13 +4,6 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        // Existing screen palette. Leave these literal so current utilities keep resolving.
-        brand: {
-          navy: '#172B4D',
-          emerald: '#10B981',
-          amber: '#F59E0B',
-          bg: '#F7F8FA',
-        },
         // Approved tokens. Utilities read the CSS variables in src/styles.css.
         canvas: 'var(--bg-canvas)',
         surface: 'var(--bg-surface)',
@@ -81,8 +74,7 @@ module.exports = {
         },
       },
       fontFamily: {
-        // font-sans stays Inter until screens are redesigned.
-        sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+        sans: ['"Plus Jakarta Sans"', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'monospace'],
         display: ['Newsreader', 'Georgia', '"Times New Roman"', 'serif'],
         ui: ['"Plus Jakarta Sans"', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],

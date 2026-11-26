@@ -13,7 +13,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Approved tokens from design-sample/tokens.css. Screens still use brand/slate until rollout. */
+/* Approved tokens from design-sample/tokens.css. */
 :root {
   --font-display: "Newsreader", Georgia, "Times New Roman", serif;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -137,9 +137,9 @@
   html, body {
     height: 100%;
     margin: 0;
-    font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background-color: #F7F8FA;
-    color: #1E293B;
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -155,20 +155,20 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #CBD5E1;
+  background: var(--border-strong);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94A3B8;
+  background: var(--ink-muted);
 }
 
 :focus-visible {
-  outline: 2px solid #172B4D;
+  outline: 2px solid var(--border-focus);
   outline-offset: 1px;
 }
 
-/* Approved desk shell. Page content inside .desk-viewport keeps the legacy Inter / slate styling. */
+/* Approved desk shell. */
 app-sidebar,
 app-header {
   display: contents;
@@ -231,7 +231,7 @@ app-header {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans);
 }
 
 .desk-header {
