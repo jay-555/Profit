@@ -238,6 +238,13 @@ export interface Outlet {
   staffCount: number;
 }
 
+/** One row per printer. Maps to printers (name, address). */
+export interface Printer {
+  id: string;
+  name: string;
+  address: string;
+}
+
 export interface Tenant {
   id: string;
   name: string;

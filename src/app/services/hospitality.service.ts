@@ -14,6 +14,7 @@ import {
   OrderType,
   Outlet,
   PaymentMethod,
+  Printer,
   BillRounding,
   CapabilityId,
   CAPABILITY_IDS,
@@ -112,6 +113,7 @@ export class HospitalityService {
 
   // Core Collections
   readonly outlets = signal<Outlet[]>(this.loadOutlets());
+  readonly printers = signal<Printer[]>(this.loadPrinters());
   private readonly demoResetHooks: Array<() => void> = [];
   private outletCap: () => number | null = () => 5;
   private seatCap: () => number | null = () => 20;
@@ -237,6 +239,20 @@ export class HospitalityService {
   private withStations(items: MenuItem[]): MenuItem[] {
     const seeded = new Map(INITIAL_MENU_ITEMS.map((item) => [item.id, item.station]));
     return items.map((item) => ({ ...item, station: item.station || seeded.get(item.id) || DEFAULT_KITCHEN_STATION }));
+  }
+
+  private loadPrinters(): Printer[] {
+    try {
+      const data = localStorage.getItem(this.STORAGE_PREFIX + 'printers');
+      if (!data) return [];
+      const parsed = JSON.parse(data) as Printer[];
+      return parsed
+        .map((printer) => ({ id: printer.id, name: (printer.name || '').trim(), address: (printer.address || '').trim() }))
+        .filter((printer) => printer.id && printer.name && printer.address);
+    } catch (e) {
+      console.warn('Failed to parse printers from localStorage', e);
+      return [];
+    }
   }
 
   private loadOutlets(): Outlet[] {
@@ -462,6 +478,26 @@ export class HospitalityService {
     this.outlets.set(updated);
     this.saveToStorage('outlets', updated);
     this.toast.success('Outlet saved', `${next.name} is on the book.`);
+    return true;
+  }
+
+  savePrinter(draft: { id?: string; name: string; address: string }): boolean {
+    if (!this.role.isManager()) {
+      this.toast.error('Not permitted', 'Only a manager can save a printer.');
+      return false;
+    }
+    const name = draft.name.trim();
+    const address = draft.address.trim();
+    if (!name || !address) {
+      this.toast.error('Printer needs a name and address', 'Add both before saving.');
+      return false;
+    }
+    const existing = draft.id ? this.printers().find((printer) => printer.id === draft.id) : undefined;
+    const next: Printer = { id: existing?.id || 'printer-' + Date.now(), name, address };
+    const updated = existing ? this.printers().map((printer) => (printer.id === existing.id ? next : printer)) : [...this.printers(), next];
+    this.printers.set(updated);
+    this.saveToStorage('printers', updated);
+    this.toast.success('Printer saved', `${next.name} is on the book.`);
     return true;
   }
 
@@ -1299,6 +1335,7 @@ export class HospitalityService {
     this.reservations.set(INITIAL_HOTEL_RESERVATIONS);
     this.tenants.set(INITIAL_TENANTS);
     this.outlets.set(INITIAL_OUTLETS.map((outlet) => this.normalizeOutlet(outlet)));
+    this.printers.set([]);
     const freshHouse = this.normalizeHouse({ ...DEFAULT_HOUSE_PROFILE, capabilities: [...DEMO_CAPABILITIES], setupProgress: openSetupProgress() });
     this.houseProfile.set(freshHouse);
     this.saveToStorage('house-profile', freshHouse);
