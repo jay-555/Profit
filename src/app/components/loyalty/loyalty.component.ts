@@ -102,14 +102,14 @@ import { ToastService } from '../../services/toast.service';
         </section>
 
         <section class="book-card">
-          <h2 class="book-title" style="font-size: 1.35rem">Redeem a code</h2>
-          <p class="book-muted">Records one redemption on the desk. The register still applies the same active code when the bill is settled.</p>
+          <h2 class="book-title" style="font-size: 1.35rem">Record a redemption</h2>
+          <p class="book-muted">Logs a use and does not change a bill.</p>
           <form class="redeem" (submit)="$event.preventDefault(); redeem()">
             <label>
               Code
               <input [(ngModel)]="redeemCode" name="redeem" placeholder="FESTIVE15" class="tabular" />
             </label>
-            <button type="submit" class="book-primary">Redeem</button>
+            <button type="submit" class="book-primary">Record redemption</button>
           </form>
         </section>
 
