@@ -27,6 +27,7 @@ import { IconComponent } from './icon.component';
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 my-5">
             @for (staff of roleService.allStaff(); track staff.id) {
+              @if (staff.active !== false) {
               <button
                 type="button"
                 class="desk-role-card"
@@ -46,6 +47,7 @@ import { IconComponent } from './icon.component';
                 <p class="text-xs text-[var(--ink-secondary)] leading-relaxed">{{ staff.description }}</p>
                 <p class="mt-3 font-mono text-[11px] text-[var(--ink-muted)]">PIN {{ staff.pin }}</p>
               </button>
+              }
             }
           </div>
 

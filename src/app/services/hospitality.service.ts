@@ -233,7 +233,10 @@ export class HospitalityService {
   constructor(
     private toast: ToastService,
     private role: RoleService
-  ) {}
+  ) {
+    this.role.registerSeatCap(() => this.staffSeatCap());
+    this.role.registerWizardFlag(() => this.houseProfile().wizardCompleted);
+  }
 
   // Helper for localStorage
   private withStations(items: MenuItem[]): MenuItem[] {
@@ -421,6 +424,17 @@ export class HospitalityService {
     this.houseProfile.set(saved);
     this.saveToStorage('house-profile', saved);
     return true;
+  }
+
+  /** Marks the wizard finished and forces a new manager PIN. The demo tenant does not call this. */
+  completeWizard(): boolean {
+    if (!this.role.isManager()) {
+      this.toast.error('Not permitted', 'Only a manager can finish setup.');
+      return false;
+    }
+    const saved = this.saveBusinessProfile({ wizardCompleted: true });
+    if (!saved) return false;
+    return this.role.requirePinChange();
   }
 
   markSetupStep(step: SetupStepId, status: 'open' | 'done' = 'done'): boolean {
@@ -1325,6 +1339,7 @@ export class HospitalityService {
   // --- RESET ALL DEMO DATA ---
   resetAllDemoData() {
     localStorage.clear();
+    this.role.restoreDemoStaff();
     this.orders.set(INITIAL_ORDERS);
     this.menuItems.set(INITIAL_MENU_ITEMS);
     this.tables.set(INITIAL_TABLES);

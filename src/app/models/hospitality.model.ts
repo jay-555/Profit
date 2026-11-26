@@ -290,6 +290,7 @@ export interface StaffUser {
   name: string;
   role: UserRole;
   title: string;
+  /** The only place a PIN is stored. Hash this server-side when a backend exists. */
   pin: string;
   avatarText: string;
   outletId: string;
@@ -297,5 +298,7 @@ export interface StaffUser {
   description: string;
   allowedRoutes: string[];
   permissions: StaffPermissions;
+  active: boolean;
+  pinChangeRequired: boolean;
 }
 

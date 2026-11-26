@@ -81,6 +81,7 @@ Terracotta stays the bump / primary action on the dark pass, with white label te
 - Newsreader is the page title on the sign-in screen and the operations dashboard only. Every other desk title stays in Plus Jakarta Sans.
 - Plan cards stay equal columns, and the current plan is marked on its card.
 - Demonstration figures on Billing and the platform desk stay labelled as demonstration. They are not sums from this outlet's book.
+- A staff PIN lives in one field, `StaffUser.pin`. Do not copy it into another store, a toast, or a log. When a backend exists, hash the PIN server-side before it is stored. The browser copy is only the demonstration stand-in.
 
 ## Sample scope
 
