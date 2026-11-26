@@ -45,7 +45,7 @@ import { ExportService } from '../../services/export.service';
       <div class="book-page">
         <header class="book-bar">
           <div>
-            <p class="book-kicker">{{ shortCount() }} short · shelf ₹{{ valuation() | number: '1.0-0' }}</p>
+            <p class="book-kicker">{{ shortCount() | number:'1.0-0' }} short · shelf ₹{{ valuation() | number:'1.0-0' }}</p>
             <h1 class="book-title">Pantry</h1>
           </div>
           <div class="book-actions">
@@ -103,8 +103,8 @@ import { ExportService } from '../../services/export.service';
                       <div class="book-muted">Last in {{ item.lastRestocked }}</div>
                     </td>
                     <td>{{ item.category }}</td>
-                    <td class="is-num tabular">{{ item.currentStock }} {{ item.unit }}</td>
-                    <td class="is-num tabular">{{ item.minStock }} {{ item.unit }}</td>
+                    <td class="is-num tabular">{{ item.currentStock | number:'1.0-1' }} {{ item.unit }}</td>
+                    <td class="is-num tabular">{{ item.minStock | number:'1.0-1' }} {{ item.unit }}</td>
                     <td>{{ item.supplierName }}</td>
                     <td>
                       <span class="pantry-level" [attr.data-level]="item.status">
@@ -132,9 +132,9 @@ import { ExportService } from '../../services/export.service';
                   </span>
                 </div>
                 <p class="book-muted">{{ item.category }} · {{ item.supplierName }}</p>
-                <p class="tabular">{{ item.currentStock }} {{ item.unit }} on hand · par {{ item.minStock }}</p>
+                <p class="tabular">{{ item.currentStock | number:'1.0-1' }} {{ item.unit }} on hand · par {{ item.minStock | number:'1.0-1' }}</p>
                 <div class="book-row-actions">
-                  <button type="button" class="book-primary" (click)="restock(item)">Restock {{ item.minStock }} {{ item.unit }}</button>
+                  <button type="button" class="book-primary" (click)="restock(item)">Restock {{ item.minStock | number:'1.0-1' }} {{ item.unit }}</button>
                 </div>
               </article>
             }

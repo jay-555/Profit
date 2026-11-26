@@ -72,7 +72,7 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
 
         <div class="cat-pills" role="tablist" aria-label="Platform">
           <button type="button" role="tab" [class.is-active]="activeTab() === 'entitlements'" [attr.aria-selected]="activeTab() === 'entitlements'" (click)="openTab('entitlements')">Entitlements</button>
-          <button type="button" role="tab" [class.is-active]="activeTab() === 'tenants'" [attr.aria-selected]="activeTab() === 'tenants'" (click)="openTab('tenants')">Tenants {{ hospitality.tenants().length }}</button>
+          <button type="button" role="tab" [class.is-active]="activeTab() === 'tenants'" [attr.aria-selected]="activeTab() === 'tenants'" (click)="openTab('tenants')">Tenants {{ hospitality.tenants().length | number:'1.0-0' }}</button>
           <button type="button" role="tab" [class.is-active]="activeTab() === 'plans'" [attr.aria-selected]="activeTab() === 'plans'" (click)="openTab('plans')">Plans</button>
           <button type="button" role="tab" [class.is-active]="activeTab() === 'analytics'" [attr.aria-selected]="activeTab() === 'analytics'" (click)="openTab('analytics')">Analytics</button>
         </div>
@@ -191,8 +191,8 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
                       <div class="book-muted">{{ tenant.legalEntity }} · {{ tenant.contactEmail }}</div>
                     </td>
                     <td>{{ tenant.plan }}</td>
-                    <td class="is-num tabular">{{ tenant.outletsCount }}</td>
-                    <td class="is-num tabular">{{ tenant.activeUsers }}</td>
+                    <td class="is-num tabular">{{ tenant.outletsCount | number:'1.0-0' }}</td>
+                    <td class="is-num tabular">{{ tenant.activeUsers | number:'1.0-0' }}</td>
                     <td class="is-num tabular">₹{{ tenant.mrr | number:'1.0-0' }}</td>
                     <td>{{ tenant.status }}</td>
                     <td class="book-row-actions"><button type="button" (click)="toggleTenantStatus(tenant)">{{ tenant.status === 'Active' ? 'Suspend' : 'Activate' }}</button></td>
@@ -206,7 +206,7 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
               <article class="book-card">
                 <div class="book-card-top"><strong>{{ tenant.name }}</strong><span>{{ tenant.status }}</span></div>
                 <p class="book-muted">{{ tenant.legalEntity }} · {{ tenant.plan }}</p>
-                <p class="tabular">{{ tenant.outletsCount }} outlets · {{ tenant.activeUsers }} staff · ₹{{ tenant.mrr | number:'1.0-0' }} / month</p>
+                <p class="tabular">{{ tenant.outletsCount | number:'1.0-0' }} outlets · {{ tenant.activeUsers | number:'1.0-0' }} staff · ₹{{ tenant.mrr | number:'1.0-0' }} / month</p>
                 <div class="book-row-actions"><button type="button" (click)="toggleTenantStatus(tenant)">{{ tenant.status === 'Active' ? 'Suspend' : 'Activate' }}</button></div>
               </article>
             }

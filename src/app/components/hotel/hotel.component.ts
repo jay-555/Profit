@@ -201,7 +201,7 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
                         <div class="book-muted tabular">{{ stay.guestPhone }}</div>
                       </td>
                       <td>{{ stay.roomNumber }} · {{ stay.roomType }}</td>
-                      <td>{{ stay.checkIn }} → {{ stay.checkOut }}<div class="book-muted">{{ stay.nights }} nights</div></td>
+                      <td>{{ stay.checkIn }} → {{ stay.checkOut }}<div class="book-muted">{{ stay.nights | number:'1.0-0' }} nights</div></td>
                       <td class="is-num tabular">₹{{ stay.totalAmount | number: '1.0-0' }}<div class="book-muted">{{ stay.paymentStatus }}</div></td>
                       <td>{{ stay.status }}</td>
                       <td class="book-row-actions">

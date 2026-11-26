@@ -52,7 +52,7 @@ import { ToastService } from '../../services/toast.service';
     <div class="book-page">
       <header class="book-bar">
         <div>
-          <p class="book-kicker">{{ filteredItems().length }} of {{ hospitality.menuItems().length }} dishes · {{ soldOutCount() }} on the 86 list</p>
+          <p class="book-kicker">{{ filteredItems().length | number:'1.0-0' }} of {{ hospitality.menuItems().length | number:'1.0-0' }} dishes · {{ soldOutCount() | number:'1.0-0' }} on the 86 list</p>
           <h1 class="book-title">Menu</h1>
         </div>
         <div class="book-actions">
@@ -113,7 +113,7 @@ import { ToastService } from '../../services/toast.service';
                   </td>
                   <td>{{ categoryName(item.category) }}</td>
                   <td>{{ item.station }}</td>
-                  <td class="is-num tabular">₹{{ item.price }}</td>
+                  <td class="is-num tabular">₹{{ item.price | number:'1.0-0' }}</td>
                   <td>
                     <button type="button" class="cat-status" [attr.data-state]="item.isAvailable ? 'on' : 'off'" [disabled]="!canToggle86()" [attr.aria-pressed]="!item.isAvailable" (click)="toggle86(item)">
                       <app-icon [name]="item.isAvailable ? 'check' : 'alert-circle'" [size]="14"></app-icon>
@@ -137,7 +137,7 @@ import { ToastService } from '../../services/toast.service';
                   <span class="ops-diet" role="img" [class.is-veg]="item.isVeg" [class.is-nonveg]="!item.isVeg" [attr.aria-label]="item.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></span>
                   <strong>{{ item.name }}</strong>
                 </div>
-                <span class="tabular">₹{{ item.price }}</span>
+                <span class="tabular">₹{{ item.price | number:'1.0-0' }}</span>
               </div>
               <p class="book-muted">{{ categoryName(item.category) }} · {{ item.station }} · {{ item.preparationTime }}m</p>
               <div class="book-row-actions">

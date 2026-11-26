@@ -112,9 +112,9 @@ import { ExportService } from '../../services/export.service';
                       <div class="book-muted">{{ guest.email }}</div>
                     </td>
                     <td>{{ guest.segment }}</td>
-                    <td class="is-num tabular">{{ guest.totalVisits }}</td>
-                    <td class="is-num tabular">₹{{ guest.totalSpent | number: '1.0-0' }}</td>
-                    <td class="is-num tabular">{{ guest.loyaltyPoints }}</td>
+                    <td class="is-num tabular">{{ guest.totalVisits | number:'1.0-0' }}</td>
+                    <td class="is-num tabular">₹{{ guest.totalSpent | number:'1.0-0' }}</td>
+                    <td class="is-num tabular">{{ guest.loyaltyPoints | number:'1.0-0' }}</td>
                     <td>{{ guest.lastVisitDate }}</td>
                     <td class="book-row-actions">
                       <button type="button" (click)="openGuest(guest, $event)">Profile</button>
@@ -139,7 +139,7 @@ import { ExportService } from '../../services/export.service';
                   <span>{{ guest.segment }}</span>
                 </div>
                 <p class="book-muted">{{ guest.tier }} · {{ guest.phone }}</p>
-                <p class="tabular">{{ guest.totalVisits }} visits · ₹{{ guest.totalSpent | number: '1.0-0' }} · {{ guest.loyaltyPoints }} pts</p>
+                <p class="tabular">{{ guest.totalVisits | number:'1.0-0' }} visits · ₹{{ guest.totalSpent | number:'1.0-0' }} · {{ guest.loyaltyPoints | number:'1.0-0' }} pts</p>
                 <div class="book-row-actions">
                   <button type="button" (click)="openGuest(guest, $event)">Profile</button>
                 </div>
@@ -166,9 +166,9 @@ import { ExportService } from '../../services/export.service';
               </div>
               <p class="book-muted">{{ guest.tier }} member · {{ guest.segment }}</p>
               <div class="guest-stats">
-                <div class="guest-stat"><span>Spend</span><strong class="tabular">₹{{ guest.totalSpent | number: '1.0-0' }}</strong></div>
-                <div class="guest-stat"><span>Visits</span><strong class="tabular">{{ guest.totalVisits }}</strong></div>
-                <div class="guest-stat"><span>Points</span><strong class="tabular">{{ guest.loyaltyPoints }}</strong></div>
+                <div class="guest-stat"><span>Spend</span><strong class="tabular">₹{{ guest.totalSpent | number:'1.0-0' }}</strong></div>
+                <div class="guest-stat"><span>Visits</span><strong class="tabular">{{ guest.totalVisits | number:'1.0-0' }}</strong></div>
+                <div class="guest-stat"><span>Points</span><strong class="tabular">{{ guest.loyaltyPoints | number:'1.0-0' }}</strong></div>
               </div>
               <div class="book-meta">
                 <div><span>Phone</span><span class="tabular">{{ guest.phone }}</span></div>
@@ -189,7 +189,7 @@ import { ExportService } from '../../services/export.service';
                     @for (order of visits(guest); track order.id) {
                       <li>
                         <span>{{ order.orderNumber }} · {{ order.createdAt }}</span>
-                        <span class="tabular">₹{{ order.total }}</span>
+                        <span class="tabular">₹{{ order.total | number:'1.0-0' }}</span>
                       </li>
                     }
                   </ul>

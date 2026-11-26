@@ -56,7 +56,7 @@ import { IconComponent } from '../shared/icon.component';
                 (click)="selectedCategory.set(cat.id)"
               >
                 <span>{{ cat.name }}</span>
-                <span class="term-count">{{ getItemCountForCategory(cat.id) }}</span>
+                <span class="term-count">{{ getItemCountForCategory(cat.id) | number:'1.0-0' }}</span>
               </button>
             }
           </div>
@@ -90,7 +90,7 @@ import { IconComponent } from '../shared/icon.component';
                       <h2 class="term-dish">{{ item.name }}</h2>
                       <p class="term-meta">{{ item.preparationTime }}m prep{{ item.variants?.length ? ' · ' + item.variants!.length + ' sizes' : '' }}</p>
                       <div class="term-foot">
-                        <span class="tabular">₹{{ item.price }}</span>
+                        <span class="tabular">₹{{ item.price | number:'1.0-0' }}</span>
                         <button type="button" class="term-add" [disabled]="!item.isAvailable" (click)="openItemConfig(item, $event)">
                           @if (item.isAvailable) {
                             <app-icon name="plus" [size]="14"></app-icon>
@@ -148,13 +148,13 @@ import { IconComponent } from '../shared/icon.component';
                     @if (cartItem.specialInstructions) {
                       <div class="term-line-note">{{ cartItem.specialInstructions }}</div>
                     }
-                    <div class="term-line-math tabular">₹{{ cartItem.unitPrice }} × {{ cartItem.quantity }} = ₹{{ cartItem.unitPrice * cartItem.quantity | number:'1.0-2' }}</div>
+                    <div class="term-line-math tabular">₹{{ cartItem.unitPrice | number:'1.0-2' }} × {{ cartItem.quantity | number:'1.0-0' }} = ₹{{ cartItem.unitPrice * cartItem.quantity | number:'1.0-2' }}</div>
                   </div>
                   <div class="term-stepper">
                     <button type="button" (click)="hospitality.updateCartQuantity(cartItem.id, -1)" aria-label="Decrease quantity">
                       <app-icon name="minus" [size]="14"></app-icon>
                     </button>
-                    <span class="tabular">{{ cartItem.quantity }}</span>
+                    <span class="tabular">{{ cartItem.quantity | number:'1.0-0' }}</span>
                     <button type="button" (click)="hospitality.updateCartQuantity(cartItem.id, 1)" aria-label="Increase quantity">
                       <app-icon name="plus" [size]="14"></app-icon>
                     </button>
@@ -275,7 +275,7 @@ import { IconComponent } from '../shared/icon.component';
                   @for (variant of configuringItem()!.variants; track variant.name) {
                     <button type="button" [class.is-active]="selectedVariant === variant.name" (click)="selectedVariant = variant.name">
                       <span>{{ variant.name }}</span>
-                      <span class="tabular">₹{{ variant.price }}</span>
+                      <span class="tabular">₹{{ variant.price | number:'1.0-0' }}</span>
                     </button>
                   }
                 </div>
@@ -291,7 +291,7 @@ import { IconComponent } from '../shared/icon.component';
                         <input type="checkbox" [checked]="isModifierSelected(option.name)" (change)="toggleModifier(option.name)" />
                         {{ option.name }}
                       </span>
-                      <span class="tabular">{{ option.price > 0 ? '+₹' + option.price : 'Free' }}</span>
+                      <span class="tabular">@if (option.price > 0) { +₹{{ option.price | number:'1.0-0' }} } @else { Free }</span>
                     </label>
                   }
                 </fieldset>
@@ -302,7 +302,7 @@ import { IconComponent } from '../shared/icon.component';
               <input type="text" aria-label="Kitchen instructions" placeholder="Less spicy, extra lemon" [(ngModel)]="customInstructions" />
             </label>
             <div class="term-modal-foot">
-              <span class="tabular">₹{{ calculateConfiguredPrice() }}</span>
+              <span class="tabular">₹{{ calculateConfiguredPrice() | number:'1.0-0' }}</span>
               <button type="button" class="term-settle" (click)="addConfiguredItemToCart()">Add to ticket</button>
             </div>
           </div>

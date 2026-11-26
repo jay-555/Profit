@@ -77,7 +77,7 @@ const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
           <app-book-state icon="alert-circle" line="The report did not load." actionLabel="Try again" (action)="phase.set('ready')"></app-book-state>
         } @else if (activeReport() === 'sales') {
           <section class="stat-grid" aria-label="Sales">
-            <div class="stat"><span>Dining</span><strong class="tabular">₹{{ sales().dining | number:'1.0-0' }}</strong><p class="book-muted">{{ sales().covers }} tickets</p></div>
+            <div class="stat"><span>Dining</span><strong class="tabular">₹{{ sales().dining | number:'1.0-0' }}</strong><p class="book-muted">{{ sales().covers | number:'1.0-0' }} tickets</p></div>
             <div class="stat"><span>Rooms</span><strong class="tabular">₹{{ sales().rooms | number:'1.0-0' }}</strong><p class="book-muted">{{ sales().occupancy }}% occupied</p></div>
             <div class="stat"><span>Combined</span><strong class="tabular">₹{{ sales().combined | number:'1.0-0' }}</strong><p class="book-muted">Dining plus stays</p></div>
             <div class="stat"><span>Estimated net</span><strong class="tabular">₹{{ sales().profit | number:'1.0-0' }}</strong><p class="book-muted">33% of combined</p></div>
@@ -119,8 +119,8 @@ const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
                   <tr>
                     <td>{{ row.name }}</td>
                     <td>{{ row.location }}</td>
-                    <td class="is-num tabular">{{ row.tables }}</td>
-                    <td class="is-num tabular">{{ row.staff }}</td>
+                    <td class="is-num tabular">{{ row.tables | number:'1.0-0' }}</td>
+                    <td class="is-num tabular">{{ row.staff | number:'1.0-0' }}</td>
                     <td class="is-num tabular">₹{{ row.revenue | number:'1.0-0' }}</td>
                     <td class="is-num tabular">₹{{ row.average | number:'1.0-0' }}</td>
                     <td>{{ row.rating }}</td>
@@ -134,7 +134,7 @@ const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
               <article class="book-card">
                 <div class="book-card-top"><strong>{{ row.name }}</strong><span>{{ row.rating }}</span></div>
                 <p class="book-muted">{{ row.location }}</p>
-                <p class="tabular">{{ row.tables }} tables · {{ row.staff }} staff · ₹{{ row.revenue | number:'1.0-0' }} · avg ₹{{ row.average | number:'1.0-0' }}</p>
+                <p class="tabular">{{ row.tables | number:'1.0-0' }} tables · {{ row.staff | number:'1.0-0' }} staff · ₹{{ row.revenue | number:'1.0-0' }} · avg ₹{{ row.average | number:'1.0-0' }}</p>
               </article>
             }
           </div>
@@ -179,8 +179,8 @@ const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
                   <tr>
                     <td>{{ item.name }}</td>
                     <td>{{ item.category }}</td>
-                    <td class="is-num tabular">₹{{ item.price }}</td>
-                    <td class="is-num tabular">₹{{ item.costPrice }}</td>
+                    <td class="is-num tabular">₹{{ item.price | number:'1.0-0' }}</td>
+                    <td class="is-num tabular">₹{{ item.costPrice | number:'1.0-0' }}</td>
                     <td class="is-num tabular">{{ margin(item.price, item.costPrice) }}%</td>
                     <td>{{ item.isBestseller ? 'Star' : 'Contributor' }}</td>
                   </tr>
@@ -193,7 +193,7 @@ const OUTLET_NOTES: Record<string, { location: string; rating: string }> = {
               <article class="book-card">
                 <div class="book-card-top"><strong>{{ item.name }}</strong><span>{{ item.isBestseller ? 'Star' : 'Contributor' }}</span></div>
                 <p class="book-muted">{{ item.category }}</p>
-                <p class="tabular">₹{{ item.price }} · cost ₹{{ item.costPrice }} · {{ margin(item.price, item.costPrice) }}% margin</p>
+                <p class="tabular">₹{{ item.price | number:'1.0-0' }} · cost ₹{{ item.costPrice | number:'1.0-0' }} · {{ margin(item.price, item.costPrice) }}% margin</p>
               </article>
             }
           </div>

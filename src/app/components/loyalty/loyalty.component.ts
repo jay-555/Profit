@@ -6,6 +6,7 @@ import { RoleService } from '../../services/role.service';
 import { IconComponent } from '../shared/icon.component';
 import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
 import { ToastService } from '../../services/toast.service';
+import { formatIn } from '../../in-number';
 
 @Component({
   selector: 'app-loyalty',
@@ -50,7 +51,7 @@ import { ToastService } from '../../services/toast.service';
       <div class="book-page">
         <header class="book-bar">
           <div>
-            <p class="book-kicker">{{ activeCoupons() }} live codes · {{ redemptions() }} redemptions on file</p>
+            <p class="book-kicker">{{ activeCoupons() | number:'1.0-0' }} live codes · {{ redemptions() | number:'1.0-0' }} redemptions on file</p>
             <h1 class="book-title">Loyalty</h1>
           </div>
           <div class="book-actions">
@@ -59,10 +60,10 @@ import { ToastService } from '../../services/toast.service';
         </header>
 
         <section class="guest-stats" aria-label="Programme">
-          <div class="guest-stat"><span>Members</span><strong class="tabular">{{ hospitality.customers().length }}</strong></div>
-          <div class="guest-stat"><span>Points on books</span><strong class="tabular">{{ pointsOnBooks() }}</strong></div>
-          <div class="guest-stat"><span>Redeemed codes</span><strong class="tabular">{{ redemptions() }}</strong></div>
-          <div class="guest-stat"><span>Active codes</span><strong class="tabular">{{ activeCoupons() }}</strong></div>
+          <div class="guest-stat"><span>Members</span><strong class="tabular">{{ hospitality.customers().length | number:'1.0-0' }}</strong></div>
+          <div class="guest-stat"><span>Points on books</span><strong class="tabular">{{ pointsOnBooks() | number:'1.0-0' }}</strong></div>
+          <div class="guest-stat"><span>Redeemed codes</span><strong class="tabular">{{ redemptions() | number:'1.0-0' }}</strong></div>
+          <div class="guest-stat"><span>Active codes</span><strong class="tabular">{{ activeCoupons() | number:'1.0-0' }}</strong></div>
         </section>
 
         <section>
@@ -135,10 +136,10 @@ import { ToastService } from '../../services/toast.service';
                   <tr>
                     <td class="tabular">{{ coupon.code }}</td>
                     <td>{{ coupon.description }}</td>
-                    <td class="is-num tabular">{{ coupon.discountType === 'percentage' ? coupon.discountValue + '%' : '₹' + coupon.discountValue }}</td>
-                    <td class="is-num tabular">₹{{ coupon.minSpend }}</td>
+                    <td class="is-num tabular">@if (coupon.discountType === 'percentage') { {{ coupon.discountValue | number:'1.0-0' }}% } @else { ₹{{ coupon.discountValue | number:'1.0-0' }} }</td>
+                    <td class="is-num tabular">₹{{ coupon.minSpend | number:'1.0-0' }}</td>
                     <td>{{ coupon.validUntil }}</td>
-                    <td class="is-num tabular">{{ coupon.usageCount }}</td>
+                    <td class="is-num tabular">{{ coupon.usageCount | number:'1.0-0' }}</td>
                     <td>{{ coupon.isActive ? 'Active' : 'Paused' }}</td>
                     <td class="book-row-actions"><button type="button" (click)="copyCode(coupon.code)">Copy</button></td>
                   </tr>
@@ -154,7 +155,7 @@ import { ToastService } from '../../services/toast.service';
                   <span>{{ coupon.isActive ? 'Active' : 'Paused' }}</span>
                 </div>
                 <p>{{ coupon.description }}</p>
-                <p class="tabular">{{ coupon.discountType === 'percentage' ? coupon.discountValue + '% off' : '₹' + coupon.discountValue + ' off' }} · min ₹{{ coupon.minSpend }} · {{ coupon.usageCount }} used</p>
+                <p class="tabular">@if (coupon.discountType === 'percentage') { {{ coupon.discountValue | number:'1.0-0' }}% off } @else { ₹{{ coupon.discountValue | number:'1.0-0' }} off } · min ₹{{ coupon.minSpend | number:'1.0-0' }} · {{ coupon.usageCount | number:'1.0-0' }} used</p>
                 <div class="book-row-actions"><button type="button" (click)="copyCode(coupon.code)">Copy</button></div>
               </article>
             }
@@ -243,7 +244,7 @@ export class LoyaltyComponent {
     }
     this.hospitality.addCoupon({
       code: this.newCode.toUpperCase(),
-      description: this.newDescription || `Special promotional offer: ${this.newValue}${this.newType === 'percentage' ? '%' : '₹'} off.`,
+      description: this.newDescription || `Special promotional offer: ${formatIn(this.newValue)}${this.newType === 'percentage' ? '%' : '₹'} off.`,
       discountType: this.newType,
       discountValue: this.newValue,
       minSpend: this.newMinSpend,

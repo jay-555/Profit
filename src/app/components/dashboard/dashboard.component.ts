@@ -49,11 +49,11 @@ interface PaceBar {
           <div class="ops-kpi">
             <div class="ops-kpi-label"><span>Gross revenue</span><span class="ops-tag">Today</span></div>
             <div class="ops-kpi-value tabular">₹{{ metrics().revenue | number:'1.0-0' }}</div>
-            <p class="ops-kpi-meta">{{ metrics().settled }} settled · {{ metrics().open }} still open</p>
+            <p class="ops-kpi-meta">{{ metrics().settled | number:'1.0-0' }} settled · {{ metrics().open | number:'1.0-0' }} still open</p>
           </div>
           <div class="ops-kpi">
             <div class="ops-kpi-label"><span>Tickets</span></div>
-            <div class="ops-kpi-value tabular">{{ metrics().count }}</div>
+            <div class="ops-kpi-value tabular">{{ metrics().count | number:'1.0-0' }}</div>
             <p class="ops-kpi-meta tabular">Avg {{ metrics().avgTurn }}m on the floor</p>
           </div>
           <div class="ops-kpi">
@@ -63,13 +63,13 @@ interface PaceBar {
           </div>
           <div class="ops-kpi">
             <div class="ops-kpi-label"><span>Floor occupancy</span></div>
-            <div class="ops-kpi-value tabular">{{ metrics().occupied }} / {{ metrics().tables }}</div>
+            <div class="ops-kpi-value tabular">{{ metrics().occupied | number:'1.0-0' }} / {{ metrics().tables | number:'1.0-0' }}</div>
             <p class="ops-kpi-meta"><span class="ops-warn tabular">{{ metrics().occupancy }}%</span> · {{ metrics().billing }} billing</p>
           </div>
           <div class="ops-kpi">
             <div class="ops-kpi-label"><span>Repeat guests</span></div>
             <div class="ops-kpi-value tabular">{{ metrics().repeatRate }}%</div>
-            <p class="ops-kpi-meta tabular">{{ metrics().newGuests }} new on file</p>
+            <p class="ops-kpi-meta tabular">{{ metrics().newGuests | number:'1.0-0' }} new on file</p>
           </div>
         </section>
 
@@ -95,7 +95,7 @@ interface PaceBar {
                 <div class="ops-chart" role="img" [attr.aria-label]="paceLabel()">
                   @for (bar of pace().bars; track bar.label) {
                     <div class="ops-col" [class.is-peak]="bar.peak">
-                      <span class="ops-tip tabular">{{ bar.label }} · ₹{{ bar.value | number:'1.0-0' }} · {{ bar.orders }}</span>
+                      <span class="ops-tip tabular">{{ bar.label }} · ₹{{ bar.value | number:'1.0-0' }} · {{ bar.orders | number:'1.0-0' }}</span>
                       <div class="ops-track"><div class="ops-fill" [style.height.%]="bar.pct"></div></div>
                       <span class="ops-xlabel">{{ bar.label }}</span>
                     </div>
@@ -128,7 +128,7 @@ interface PaceBar {
                     <div class="ops-metric">
                       <div class="ops-metric-top">
                         <span>{{ row.label }}</span>
-                        <span class="tabular">{{ row.count }} · {{ row.pct }}%</span>
+                        <span class="tabular">{{ row.count | number:'1.0-0' }} · {{ row.pct }}%</span>
                       </div>
                       <div class="ops-progress"><div [style.width.%]="row.pct" [style.background]="channelColor(i)"></div></div>
                     </div>
@@ -238,15 +238,15 @@ interface PaceBar {
               <div class="ops-pass" aria-label="Kitchen counts">
                 <div>
                   <span>New</span>
-                  <strong class="tabular">{{ pass().fresh }}</strong>
+                  <strong class="tabular">{{ pass().fresh | number:'1.0-0' }}</strong>
                 </div>
                 <div class="is-prep">
                   <span>Preparing</span>
-                  <strong class="tabular">{{ pass().preparing }}</strong>
+                  <strong class="tabular">{{ pass().preparing | number:'1.0-0' }}</strong>
                 </div>
                 <div class="is-ready">
                   <span>Ready</span>
-                  <strong class="tabular">{{ pass().ready }}</strong>
+                  <strong class="tabular">{{ pass().ready | number:'1.0-0' }}</strong>
                 </div>
               </div>
               @if (topDishes().length === 0) {
@@ -261,7 +261,7 @@ interface PaceBar {
                           <i class="ops-diet" role="img" [class.is-veg]="dish.isVeg" [class.is-nonveg]="!dish.isVeg" [attr.aria-label]="dish.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></i>
                           {{ dish.name }}
                         </span>
-                        <span class="ops-muted tabular">{{ dish.qty }} portions</span>
+                        <span class="ops-muted tabular">{{ dish.qty | number:'1.0-0' }} portions</span>
                       </div>
                       <strong class="tabular">₹{{ dish.revenue | number:'1.0-0' }}</strong>
                     </li>

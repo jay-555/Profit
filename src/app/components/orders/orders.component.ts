@@ -160,7 +160,7 @@ import { ExportService } from '../../services/export.service';
             <ul class="book-lines">
               @for (item of order.items; track item.id) {
                 <li>
-                  <span>{{ item.quantity }} × {{ item.name }}</span>
+                  <span>{{ item.quantity | number:'1.0-0' }} × {{ item.name }}</span>
                   <span class="tabular">₹{{ item.price * item.quantity | number:'1.0-2' }}</span>
                 </li>
               }
@@ -199,7 +199,7 @@ import { ExportService } from '../../services/export.service';
             <ul class="book-lines">
               @for (item of bill.items; track item.id) {
                 <li>
-                  <span>{{ item.quantity }} × {{ item.name }}</span>
+                  <span>{{ item.quantity | number:'1.0-0' }} × {{ item.name }}</span>
                   <span class="tabular">₹{{ item.price * item.quantity | number:'1.0-2' }}</span>
                 </li>
               }
@@ -253,7 +253,7 @@ import { ExportService } from '../../services/export.service';
             <label>Dish
               <select [(ngModel)]="newOrderDishId">
                 @for (item of hospitality.menuItems(); track item.id) {
-                  <option [value]="item.id">{{ item.name }} — ₹{{ item.price }}</option>
+                  <option [value]="item.id">{{ item.name }} — ₹{{ item.price | number:'1.0-0' }}</option>
                 }
               </select>
             </label>

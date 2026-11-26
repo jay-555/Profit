@@ -82,7 +82,7 @@ import { ToastService } from '../../services/toast.service';
                       <ul class="kds-lines">
                         @for (item of ticket.items; track item.id) {
                           <li>
-                            <span class="kds-qty tabular">{{ item.quantity }}</span>
+                            <span class="kds-qty tabular">{{ item.quantity | number:'1.0-0' }}</span>
                             <span>
                               {{ item.name }}
                               @if (item.variant) {

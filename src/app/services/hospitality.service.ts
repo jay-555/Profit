@@ -1,4 +1,5 @@
 import { Injectable, signal, computed } from '@angular/core';
+import { formatIn } from '../in-number';
 import {
   Customer,
   HotelReservation,
@@ -364,7 +365,7 @@ export class HospitalityService {
       this.updateTableStatus(newOrder.tableNumber, 'occupied', newOrder.id, newOrder.total);
     }
 
-    this.toast.success('New Order Created', `${newOrder.orderNumber} for ₹${newOrder.total} placed successfully!`);
+    this.toast.success('New Order Created', `${newOrder.orderNumber} for ₹${formatIn(newOrder.total, 0, 2)} placed successfully!`);
     return newOrder;
   }
 
@@ -452,7 +453,7 @@ export class HospitalityService {
       return false;
     }
     if (this.cartSubtotal() < found.minSpend) {
-      this.toast.warning('Minimum Spend Required', `Coupon requires min spend of ₹${found.minSpend}.`);
+      this.toast.warning('Minimum Spend Required', `Coupon requires min spend of ₹${formatIn(found.minSpend)}.`);
       return false;
     }
     this.posAppliedCoupon.set(found);
@@ -741,7 +742,7 @@ export class HospitalityService {
       this.saveToStorage('inventory', updated);
       return updated;
     });
-    this.toast.success('Stock Adjusted', `Stock adjusted by ${adjustmentAmount > 0 ? '+' : ''}${adjustmentAmount} (${reason}).`);
+    this.toast.success('Stock Adjusted', `Stock adjusted by ${adjustmentAmount > 0 ? '+' : ''}${formatIn(adjustmentAmount, 0, 1)} (${reason}).`);
   }
 
   // --- HOTEL ACTIONS ---
@@ -857,7 +858,7 @@ export class HospitalityService {
       this.saveToStorage('customers', updated);
       return updated;
     });
-    this.toast.success('Points awarded', `${award} points added to the guest ledger.`);
+    this.toast.success('Points awarded', `${formatIn(award)} points added to the guest ledger.`);
   }
 
   addCoupon(couponData: Omit<LoyaltyCoupon, 'id' | 'usageCount' | 'isActive'>) {
@@ -1023,7 +1024,7 @@ export class HospitalityService {
       this.toast.error('No folio', 'Check the guest in before posting a charge.');
       return;
     }
-    this.toast.success('Folio updated', `₹${charge} posted to room ${roomNumber}.`);
+    this.toast.success('Folio updated', `₹${formatIn(charge)} posted to room ${roomNumber}.`);
   }
 
   private dayKey(date: Date): string {
