@@ -249,6 +249,32 @@ export class KdsComponent implements OnInit, OnDestroy {
     if (event.key === 'Escape') {
       event.preventDefault();
       this.close86();
+      return;
+    }
+    if (event.key === 'Tab') this.trap(event, 'kds-86');
+  }
+
+  private trap(event: KeyboardEvent, rootId: string) {
+    const root = document.getElementById(rootId);
+    if (!root) return;
+    const nodes = Array.from(root.querySelectorAll<HTMLElement>('button, [href], input, select, textarea')).filter(
+      (node) => !node.hasAttribute('disabled') && node.tabIndex !== -1
+    );
+    if (!nodes.length) return;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || !root.contains(active)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
+    if (event.shiftKey && active === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
     }
   }
 

@@ -247,9 +247,38 @@ export class TablesComponent {
 
   @HostListener('document:keydown', ['$event'])
   onKeydown(event: KeyboardEvent) {
+    if (event.key === 'Tab') {
+      if (this.showReservationModal()) this.trap(event, 'floor-reserve');
+      else if (this.showTransferModal()) this.trap(event, 'floor-transfer');
+      return;
+    }
     if (event.key !== 'Escape') return;
     if (this.showReservationModal()) this.showReservationModal.set(false);
     else if (this.showTransferModal()) this.showTransferModal.set(false);
     else if (this.selectedTable()) this.selectedTable.set(null);
+  }
+
+  private trap(event: KeyboardEvent, rootId: string) {
+    const root = document.getElementById(rootId);
+    if (!root) return;
+    const nodes = Array.from(root.querySelectorAll<HTMLElement>('button, [href], input, select, textarea')).filter(
+      (node) => !node.hasAttribute('disabled') && node.tabIndex !== -1
+    );
+    if (!nodes.length) return;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || !root.contains(active)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
+    if (event.shiftKey && active === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 }
