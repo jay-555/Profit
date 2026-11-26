@@ -17,11 +17,15 @@ import { ManagerPinModalComponent } from './components/shared/manager-pin-modal.
 export class AppComponent implements OnInit {
   title = 'HospitalityOS';
   navOpen = signal(false);
+  onLogin = signal(false);
 
   @ViewChild(HeaderComponent) header?: HeaderComponent;
 
   constructor(private router: Router) {
-    this.router.events.pipe(filter((event) => event instanceof NavigationEnd)).subscribe(() => {
+    this.onLogin.set(this.router.url.split('?')[0] === '/login');
+    this.router.events.pipe(filter((event) => event instanceof NavigationEnd)).subscribe((event) => {
+      const url = (event as NavigationEnd).urlAfterRedirects;
+      this.onLogin.set(url.split('?')[0] === '/login');
       if (this.navOpen()) this.closeNav(false);
     });
   }

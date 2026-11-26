@@ -13,9 +13,11 @@ import { ReportsComponent } from './components/reports/reports.component';
 import { BillingComponent } from './components/billing/billing.component';
 import { SettingsComponent } from './components/settings/settings.component';
 import { SuperAdminComponent } from './components/super-admin/super-admin.component';
+import { LoginComponent } from './components/login/login.component';
 
 export const routes: Routes = [
   { path: '', redirectTo: 'dashboard', pathMatch: 'full' },
+  { path: 'login', component: LoginComponent },
   { path: 'dashboard', component: DashboardComponent },
   { path: 'orders', component: OrdersComponent },
   { path: 'pos', component: PosComponent },
