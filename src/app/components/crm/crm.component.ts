@@ -20,6 +20,12 @@ import { ExportService } from '../../services/export.service';
     .cat-pills button { min-height: 40px; }
     .cat-pills button.is-active { background: var(--ink-primary); color: var(--bg-surface); border-color: var(--ink-primary); }
     .guest-name { font-weight: 650; }
+    .guest-id { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .guest-face {
+      width: 40px; height: 40px; flex: 0 0 40px; border-radius: 8px; object-fit: cover;
+      display: grid; place-items: center; overflow: hidden; background: var(--bg-muted);
+      color: var(--ink-primary); font-size: 13px; font-weight: 650;
+    }
     .book-drawer label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-secondary); }
     .book-drawer input, .book-drawer select {
       min-height: 40px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-hairline);
@@ -84,8 +90,17 @@ import { ExportService } from '../../services/export.service';
                 @for (guest of filteredCustomers(); track guest.id) {
                   <tr>
                     <td>
-                      <div class="guest-name">{{ guest.name }}</div>
-                      <div class="book-muted">{{ guest.tier }} · {{ guest.notes }}</div>
+                      <div class="guest-id">
+                        @if (showPortrait(guest)) {
+                          <img class="guest-face" [src]="guest.avatar" alt="" (error)="hidePortrait(guest.id)" />
+                        } @else {
+                          <span class="guest-face" aria-hidden="true">{{ initials(guest.name) }}</span>
+                        }
+                        <div>
+                          <div class="guest-name">{{ guest.name }}</div>
+                          <div class="book-muted">{{ guest.tier }} · {{ guest.notes }}</div>
+                        </div>
+                      </div>
                     </td>
                     <td>
                       <div class="tabular">{{ guest.phone }}</div>
@@ -108,7 +123,14 @@ import { ExportService } from '../../services/export.service';
             @for (guest of filteredCustomers(); track guest.id) {
               <article class="book-card">
                 <div class="book-card-top">
-                  <strong>{{ guest.name }}</strong>
+                  <div class="guest-id">
+                    @if (showPortrait(guest)) {
+                      <img class="guest-face" [src]="guest.avatar" alt="" (error)="hidePortrait(guest.id)" />
+                    } @else {
+                      <span class="guest-face" aria-hidden="true">{{ initials(guest.name) }}</span>
+                    }
+                    <strong>{{ guest.name }}</strong>
+                  </div>
                   <span>{{ guest.segment }}</span>
                 </div>
                 <p class="book-muted">{{ guest.tier }} · {{ guest.phone }}</p>
@@ -125,7 +147,14 @@ import { ExportService } from '../../services/export.service';
           <div class="book-scrim" (click)="closeGuest(true)">
             <aside id="guest-profile" class="book-drawer" role="dialog" aria-modal="true" aria-labelledby="guest-profile-title" (click)="$event.stopPropagation()">
               <div class="book-card-top">
-                <h2 id="guest-profile-title">{{ guest.name }}</h2>
+                <div class="guest-id">
+                  @if (showPortrait(guest)) {
+                    <img class="guest-face" [src]="guest.avatar" alt="" (error)="hidePortrait(guest.id)" />
+                  } @else {
+                    <span class="guest-face" aria-hidden="true">{{ initials(guest.name) }}</span>
+                  }
+                  <h2 id="guest-profile-title">{{ guest.name }}</h2>
+                </div>
                 <button type="button" (click)="closeGuest(true)" aria-label="Close guest profile">
                   <app-icon name="x" [size]="16"></app-icon>
                 </button>
@@ -244,6 +273,7 @@ export class CrmComponent {
   newCustTier: LoyaltyTier = 'Silver';
   newCustNotes = '';
   private trigger: HTMLElement | null = null;
+  private hiddenPortraits = signal<Record<string, true>>({});
 
   readonly filteredCustomers = computed(() => {
     const segment = this.selectedSegment();
@@ -254,6 +284,21 @@ export class CrmComponent {
       return guest.name.toLowerCase().includes(query) || guest.phone.toLowerCase().includes(query) || guest.email.toLowerCase().includes(query) || guest.notes.toLowerCase().includes(query);
     });
   });
+
+  showPortrait(guest: Customer): boolean {
+    return !!guest.avatar && !this.hiddenPortraits()[guest.id];
+  }
+
+  hidePortrait(id: string) {
+    this.hiddenPortraits.update((current) => ({ ...current, [id]: true }));
+  }
+
+  initials(name: string): string {
+    const parts = name.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return '?';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
 
   countSegment(segment: CustomerSegment): number {
     return this.hospitality.customers().filter((guest) => guest.segment === segment).length;
