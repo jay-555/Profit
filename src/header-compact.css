@@ -1,0 +1,14 @@
+/* Below 1440px the role switcher is an icon chip so the outlet, bell, and profile still fit. */
+@media (max-width: 1439px) {
+  .desk-role-copy,
+  .desk-header .desk-control app-icon:last-child {
+    display: none;
+  }
+
+  .desk-header .desk-control {
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
+    gap: 0;
+  }
+}
