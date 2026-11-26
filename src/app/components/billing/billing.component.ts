@@ -1,6 +1,7 @@
 import { Component } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { EntitlementsService } from '../../services/entitlements.service';
+import { formatIn } from '../../in-number';
 import { RoleService } from '../../services/role.service';
 import { IconComponent } from '../shared/icon.component';
 import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
@@ -70,16 +71,16 @@ interface InvoiceRow {
           <p class="book-muted">Demonstration figures. Not counted from this outlet's book.</p>
           <div class="usage" aria-label="Usage">
             <div>
-              <div class="usage-top"><span>Licensed outlets</span><strong class="tabular">3 of 5</strong></div>
-              <div class="track"><i style="width: 60%"></i></div>
+              <div class="usage-top"><span>Licensed outlets</span><strong class="tabular">{{ demoUsage.outlets | number:'1.0-0' }} of {{ capLabel(entitlements.limitsFor().outlets) }}</strong></div>
+              <div class="track"><i [style.width.%]="meter(demoUsage.outlets, entitlements.limitsFor().outlets)"></i></div>
             </div>
             <div>
-              <div class="usage-top"><span>Staff seats</span><strong class="tabular">14 of 20</strong></div>
-              <div class="track"><i style="width: 70%"></i></div>
+              <div class="usage-top"><span>Staff seats</span><strong class="tabular">{{ demoUsage.staffSeats | number:'1.0-0' }} of {{ capLabel(entitlements.limitsFor().staffSeats) }}</strong></div>
+              <div class="track"><i [style.width.%]="meter(demoUsage.staffSeats, entitlements.limitsFor().staffSeats)"></i></div>
             </div>
             <div>
-              <div class="usage-top"><span>Dining orders this month</span><strong class="tabular">1,842 of 5,000</strong></div>
-              <div class="track"><i style="width: 37%"></i></div>
+              <div class="usage-top"><span>Dining orders this month</span><strong class="tabular">{{ demoUsage.monthlyOrders | number:'1.0-0' }} of {{ capLabel(entitlements.limitsFor().monthlyOrders) }}</strong></div>
+              <div class="track"><i [style.width.%]="meter(demoUsage.monthlyOrders, entitlements.limitsFor().monthlyOrders)"></i></div>
             </div>
           </div>
         </section>
@@ -176,6 +177,8 @@ interface InvoiceRow {
   `,
 })
 export class BillingComponent {
+  /** Labelled demonstration usage. The caps come from PLAN_LIMITS. */
+  readonly demoUsage = { outlets: 3, staffSeats: 14, monthlyOrders: 1842 };
   readonly invoices: InvoiceRow[] = [
     { number: 'INV-2026-11-042', period: '14 Nov 2026 – 13 Dec 2026', plan: 'Growth Plan (5 Outlets)', amount: 6999, status: 'Paid' },
     { number: 'INV-2026-10-039', period: '14 Oct 2026 – 13 Nov 2026', plan: 'Growth Plan (5 Outlets)', amount: 6999, status: 'Paid' },
@@ -186,6 +189,15 @@ export class BillingComponent {
     public roleService: RoleService,
     private toast: ToastService
   ) {}
+
+  capLabel(limit: number | null): string {
+    return limit == null ? 'Unlimited' : formatIn(limit, 0, 0);
+  }
+
+  meter(used: number, limit: number | null): number {
+    if (!limit) return 100;
+    return Math.min(100, Math.round((used / limit) * 100));
+  }
 
   upgradeToEnterprise() {
     this.entitlements.setPlan('Enterprise');

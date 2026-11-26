@@ -224,11 +224,16 @@ export type FssaiStatus = 'provided' | 'pending';
 /** paise keeps the current bill maths. rupee is the later whole-rupee option. */
 export type BillRounding = 'paise' | 'rupee';
 
+/** One row per outlet. Maps to outlets (address, phone, opens, closes, timezone). */
 export interface Outlet {
   id: string;
   name: string;
   location: string;
+  address: string;
   phone: string;
+  opens: string;
+  closes: string;
+  timezone: string;
   tablesCount: number;
   staffCount: number;
 }

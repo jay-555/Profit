@@ -4,6 +4,20 @@ import { INITIAL_ENTITLEMENTS } from './hospitality-data';
 import { HospitalityService } from './hospitality.service';
 import { RoleService } from './role.service';
 import { ToastService } from './toast.service';
+export type PlanName = 'Starter' | 'Growth' | 'Enterprise';
+
+/** Caps for a plan. null means the plan does not cap that column. */
+export interface PlanLimits {
+  outlets: number | null;
+  staffSeats: number | null;
+  monthlyOrders: number | null;
+}
+
+export const PLAN_LIMITS: Record<PlanName, PlanLimits> = {
+  Starter: { outlets: 1, staffSeats: 5, monthlyOrders: 1000 },
+  Growth: { outlets: 5, staffSeats: 20, monthlyOrders: 5000 },
+  Enterprise: { outlets: null, staffSeats: null, monthlyOrders: null },
+};
 
 @Injectable({
   providedIn: 'root',
@@ -13,7 +27,7 @@ export class EntitlementsService {
   private readonly PLAN_STORAGE_KEY = 'hospitalityos_current_plan_v1';
 
   // Current tenant subscription plan
-  readonly currentPlan = signal<'Starter' | 'Growth' | 'Enterprise'>('Growth');
+  readonly currentPlan = signal<PlanName>('Growth');
 
   // List of all platform features with their plan matrix
   readonly entitlements = signal<FeatureEntitlement[]>(this.loadEntitlements());
@@ -24,6 +38,13 @@ export class EntitlementsService {
 
   constructor() {
     this.loadSavedPlan();
+    this.hospitality.registerDemoReset(() => this.currentPlan.set('Growth'));
+    this.hospitality.registerOutletCap(() => this.limitsFor().outlets);
+    this.hospitality.registerSeatCap(() => this.limitsFor().staffSeats);
+  }
+
+  limitsFor(plan: PlanName = this.currentPlan()): PlanLimits {
+    return PLAN_LIMITS[plan];
   }
 
   private canManagePlan(): boolean {
@@ -61,7 +82,8 @@ export class EntitlementsService {
     }
   }
 
-  setPlan(plan: 'Starter' | 'Growth' | 'Enterprise') {
+  /** Changes the plan only. Stored outlets, rooms, tables, and staff stay as they are. */
+  setPlan(plan: PlanName) {
     if (!this.canManagePlan()) return;
     this.currentPlan.set(plan);
     try {

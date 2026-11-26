@@ -2,7 +2,8 @@ import { Component, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { NavigationEnd, Router } from '@angular/router';
 import { HospitalityService } from '../../services/hospitality.service';
-import { EntitlementsService } from '../../services/entitlements.service';
+import { EntitlementsService, PLAN_LIMITS } from '../../services/entitlements.service';
+import { formatIn } from '../../in-number';
 import { FeatureEntitlement, Tenant } from '../../models/hospitality.model';
 import { RoleService } from '../../services/role.service';
 import { IconComponent } from '../shared/icon.component';
@@ -104,6 +105,7 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
               <article class="plan">
                 <p class="book-kicker">{{ plan.name }}</p>
                 <h2 class="tabular">₹{{ plan.price | number:'1.0-0' }} <span class="book-muted">/ month</span></h2>
+                <p class="book-muted">{{ planLimits(plan.id) }}</p>
                 <ul>
                   @for (feature of featuresFor(plan.id); track feature.id) {
                     <li>{{ feature.name }}</li>
@@ -249,6 +251,13 @@ export class SuperAdminComponent implements OnInit {
     if (this.activeTab() === 'plans') return 'Plans';
     if (this.activeTab() === 'analytics') return 'Analytics';
     return 'Entitlements';
+  }
+
+  planLimits(id: 'starter' | 'growth' | 'enterprise'): string {
+    const plan = id === 'starter' ? 'Starter' : id === 'growth' ? 'Growth' : 'Enterprise';
+    const limits = PLAN_LIMITS[plan];
+    const cap = (value: number | null) => (value == null ? 'Unlimited' : formatIn(value, 0, 0));
+    return `${cap(limits.outlets)} outlets · ${cap(limits.staffSeats)} staff seats · ${cap(limits.monthlyOrders)} orders a month`;
   }
 
   featuresFor(plan: 'starter' | 'growth' | 'enterprise'): FeatureEntitlement[] {

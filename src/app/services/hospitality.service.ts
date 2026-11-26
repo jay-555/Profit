@@ -111,7 +111,10 @@ export class HospitalityService {
   readonly searchQuery = signal<string>('');
 
   // Core Collections
-  readonly outlets = signal<Outlet[]>(INITIAL_OUTLETS);
+  readonly outlets = signal<Outlet[]>(this.loadOutlets());
+  private readonly demoResetHooks: Array<() => void> = [];
+  private outletCap: () => number | null = () => 5;
+  private seatCap: () => number | null = () => 20;
   readonly orders = signal<Order[]>(this.loadFromStorage('orders', INITIAL_ORDERS));
   readonly menuItems = signal<MenuItem[]>(this.withStations(this.loadFromStorage('menu', INITIAL_MENU_ITEMS)));
   readonly tables = signal<TableItem[]>(this.loadFromStorage('tables', INITIAL_TABLES));
@@ -234,6 +237,32 @@ export class HospitalityService {
   private withStations(items: MenuItem[]): MenuItem[] {
     const seeded = new Map(INITIAL_MENU_ITEMS.map((item) => [item.id, item.station]));
     return items.map((item) => ({ ...item, station: item.station || seeded.get(item.id) || DEFAULT_KITCHEN_STATION }));
+  }
+
+  private loadOutlets(): Outlet[] {
+    try {
+      const data = localStorage.getItem(this.STORAGE_PREFIX + 'outlets');
+      if (data) return (JSON.parse(data) as Outlet[]).map((outlet) => this.normalizeOutlet(outlet));
+    } catch (e) {
+      console.warn('Failed to parse outlets from localStorage', e);
+    }
+    return INITIAL_OUTLETS.map((outlet) => this.normalizeOutlet(outlet));
+  }
+
+  private normalizeOutlet(outlet: Outlet): Outlet {
+    const location = (outlet.location || outlet.address || '').trim();
+    return {
+      id: outlet.id,
+      name: (outlet.name || '').trim(),
+      location,
+      address: (outlet.address || location).trim(),
+      phone: (outlet.phone || '').trim(),
+      opens: outlet.opens || '11:00',
+      closes: outlet.closes || '23:00',
+      timezone: outlet.timezone || 'Asia/Kolkata',
+      tablesCount: Number(outlet.tablesCount) || 0,
+      staffCount: Number(outlet.staffCount) || 0,
+    };
   }
 
   private loadHouseProfile(): HouseProfile {
@@ -380,6 +409,60 @@ export class HospitalityService {
 
   markSetupStep(step: SetupStepId, status: 'open' | 'done' = 'done'): boolean {
     return this.saveBusinessProfile({ setupProgress: { ...this.houseProfile().setupProgress, [step]: status } });
+  }
+
+  registerDemoReset(hook: () => void) {
+    this.demoResetHooks.push(hook);
+  }
+
+  registerOutletCap(reader: () => number | null) {
+    this.outletCap = reader;
+  }
+
+  registerSeatCap(reader: () => number | null) {
+    this.seatCap = reader;
+  }
+
+  staffSeatCap(): number | null {
+    return this.seatCap();
+  }
+
+  saveOutlet(draft: { id?: string; name: string; address: string; phone: string; opens: string; closes: string; timezone: string }): boolean {
+    if (!this.role.isManager()) {
+      this.toast.error('Not permitted', 'Only a manager can save an outlet.');
+      return false;
+    }
+    const name = draft.name.trim();
+    const address = draft.address.trim();
+    if (!name || !address) {
+      this.toast.error('Outlet needs a name and address', 'Add both before saving.');
+      return false;
+    }
+    const existing = draft.id ? this.outlets().find((outlet) => outlet.id === draft.id) : undefined;
+    if (!existing) {
+      const cap = this.outletCap();
+      if (cap !== null && this.outlets().length >= cap) {
+        this.toast.error('Outlet limit reached', `This plan allows ${cap} ${cap === 1 ? 'outlet' : 'outlets'}. Nothing already saved was removed.`);
+        return false;
+      }
+    }
+    const next = this.normalizeOutlet({
+      id: existing?.id || 'outlet-' + Date.now(),
+      name,
+      location: address,
+      address,
+      phone: draft.phone,
+      opens: draft.opens,
+      closes: draft.closes,
+      timezone: draft.timezone || 'Asia/Kolkata',
+      tablesCount: existing?.tablesCount ?? 0,
+      staffCount: existing?.staffCount ?? 0,
+    });
+    const updated = existing ? this.outlets().map((outlet) => (outlet.id === existing.id ? next : outlet)) : [...this.outlets(), next];
+    this.outlets.set(updated);
+    this.saveToStorage('outlets', updated);
+    this.toast.success('Outlet saved', `${next.name} is on the book.`);
+    return true;
   }
 
   // --- ORDER MANAGEMENT ACTIONS ---
@@ -1152,11 +1235,13 @@ export class HospitalityService {
     this.rooms.set(INITIAL_ROOMS);
     this.reservations.set(INITIAL_HOTEL_RESERVATIONS);
     this.tenants.set(INITIAL_TENANTS);
+    this.outlets.set(INITIAL_OUTLETS.map((outlet) => this.normalizeOutlet(outlet)));
     const freshHouse = this.normalizeHouse({ ...DEFAULT_HOUSE_PROFILE, capabilities: [...DEMO_CAPABILITIES], setupProgress: openSetupProgress() });
     this.houseProfile.set(freshHouse);
     this.saveToStorage('house-profile', freshHouse);
     this.selectedOutletId.set('all');
     this.clearCart();
+    this.demoResetHooks.forEach((hook) => hook());
     this.toast.success('Demo Data Reset', 'All database tables restored to pristine demonstration state.');
   }
 }
