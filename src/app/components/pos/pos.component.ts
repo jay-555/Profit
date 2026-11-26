@@ -1,7 +1,8 @@
-import { Component, ElementRef, HostListener, OnInit, AfterViewInit, signal, computed, ViewChild } from '@angular/core';
+import { Component, ElementRef, HostListener, OnInit, AfterViewInit, signal, computed, ViewChild, effect } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HospitalityService } from '../../services/hospitality.service';
+import { EntitlementsService } from '../../services/entitlements.service';
 import { RoleService } from '../../services/role.service';
 import { MenuCategory, MenuItem } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
@@ -20,9 +21,13 @@ import { IconComponent } from '../shared/icon.component';
           <div class="term-bar-left">
             <h1 class="term-title">{{ registerTitle() }}</h1>
             <div class="term-segments" role="tablist" aria-label="Order type">
-              <button type="button" role="tab" [class.is-active]="hospitality.posOrderType() === 'dine-in'" [attr.aria-selected]="hospitality.posOrderType() === 'dine-in'" (click)="hospitality.posOrderType.set('dine-in')">Dine-in</button>
-              <button type="button" role="tab" [class.is-active]="hospitality.posOrderType() === 'takeaway'" [attr.aria-selected]="hospitality.posOrderType() === 'takeaway'" (click)="hospitality.posOrderType.set('takeaway')">Takeaway</button>
-              <button type="button" role="tab" [class.is-active]="hospitality.posOrderType() === 'delivery'" [attr.aria-selected]="hospitality.posOrderType() === 'delivery'" (click)="hospitality.posOrderType.set('delivery')">Delivery</button>
+              @if (entitlements.isModuleEnabled('tables')) {
+                <button type="button" role="tab" [class.is-active]="hospitality.posOrderType() === 'dine-in'" [attr.aria-selected]="hospitality.posOrderType() === 'dine-in'" (click)="hospitality.posOrderType.set('dine-in')">Dine-in</button>
+              }
+              @if (entitlements.isModuleEnabled('takeaway-delivery')) {
+                <button type="button" role="tab" [class.is-active]="hospitality.posOrderType() === 'takeaway'" [attr.aria-selected]="hospitality.posOrderType() === 'takeaway'" (click)="hospitality.posOrderType.set('takeaway')">Takeaway</button>
+                <button type="button" role="tab" [class.is-active]="hospitality.posOrderType() === 'delivery'" [attr.aria-selected]="hospitality.posOrderType() === 'delivery'" (click)="hospitality.posOrderType.set('delivery')">Delivery</button>
+              }
             </div>
             @if (hospitality.posOrderType() === 'dine-in') {
               <label class="term-table">
@@ -358,8 +363,17 @@ export class PosComponent implements OnInit, AfterViewInit {
 
   constructor(
     public hospitality: HospitalityService,
-    public roleService: RoleService
-  ) {}
+    public roleService: RoleService,
+    public entitlements: EntitlementsService
+  ) {
+    effect(() => {
+      const dine = this.entitlements.isModuleEnabled('tables');
+      const away = this.entitlements.isModuleEnabled('takeaway-delivery');
+      const current = this.hospitality.posOrderType();
+      if (current === 'dine-in' && !dine && away) this.hospitality.posOrderType.set('takeaway');
+      if ((current === 'takeaway' || current === 'delivery') && !away && dine) this.hospitality.posOrderType.set('dine-in');
+    });
+  }
 
   ngOnInit() {
     this.drawerQuery = window.matchMedia('(max-width: 768px)');

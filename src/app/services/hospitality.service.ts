@@ -117,6 +117,7 @@ export class HospitalityService {
   private readonly demoResetHooks: Array<() => void> = [];
   private outletCap: () => number | null = () => 5;
   private seatCap: () => number | null = () => 20;
+  private moduleGate: (moduleId: 'tables' | 'rooms') => 'enabled' | 'hidden' | 'locked' | 'role' = () => 'enabled';
   readonly orders = signal<Order[]>(this.loadFromStorage('orders', INITIAL_ORDERS));
   readonly menuItems = signal<MenuItem[]>(this.withStations(this.loadFromStorage('menu', INITIAL_MENU_ITEMS)));
   readonly tables = signal<TableItem[]>(this.loadFromStorage('tables', INITIAL_TABLES));
@@ -455,6 +456,18 @@ export class HospitalityService {
 
   staffSeatCap(): number | null {
     return this.seatCap();
+  }
+
+  registerModuleGate(reader: (moduleId: 'tables' | 'rooms') => 'enabled' | 'hidden' | 'locked' | 'role') {
+    this.moduleGate = reader;
+  }
+
+  /** True when a write must stop. Hidden and locked modules keep their stored rows. */
+  private keepStored(moduleId: 'tables' | 'rooms'): boolean {
+    const access = this.moduleGate(moduleId);
+    if (access === 'enabled') return false;
+    if (access !== 'role') this.toast.error(access === 'locked' ? 'Locked' : 'Hidden', 'Stored records stay as they are.');
+    return true;
   }
 
   saveOutlet(draft: { id?: string; name: string; address: string; phone: string; opens: string; closes: string; timezone: string }): boolean {
@@ -868,6 +881,7 @@ export class HospitalityService {
       this.toast.error('Not permitted', 'Only a manager can add tables.');
       return false;
     }
+    if (this.keepStored('tables')) return false;
     const section = sectionName.trim();
     const howMany = Math.floor(Number(count));
     const capacity = Math.floor(Number(seats));
@@ -927,6 +941,7 @@ export class HospitalityService {
   }
 
   updateTableStatus(tableNumberOrId: string, status: TableStatus, orderId?: string, amount?: number) {
+    if (this.moduleGate('tables') !== 'enabled') return;
     this.tables.update((list) => {
       const updated = list.map((t) => {
         if (t.id === tableNumberOrId || t.tableNumber === tableNumberOrId) {
@@ -947,6 +962,7 @@ export class HospitalityService {
   }
 
   transferTable(sourceTableNumber: string, targetTableNumber: string) {
+    if (this.keepStored('tables')) return;
     const source = this.tables().find((t) => t.tableNumber === sourceTableNumber);
     if (!source) return;
 
@@ -1054,6 +1070,7 @@ export class HospitalityService {
       this.toast.error('Not permitted', 'This role cannot change a room.');
       return;
     }
+    if (this.keepStored('rooms')) return;
     this.rooms.update((list) => {
       const updated = list.map((rm) => {
         if (rm.id === roomId || rm.roomNumber === roomId) {
@@ -1077,6 +1094,7 @@ export class HospitalityService {
       this.toast.error('Not permitted', 'This role cannot check a guest in.');
       return;
     }
+    if (this.keepStored('rooms')) return;
     this.reservations.update((list) => {
       const updated = list.map((res) => {
         if (res.id === reservationId) {
@@ -1117,6 +1135,7 @@ export class HospitalityService {
       this.toast.error('Not permitted', 'This role cannot check a guest out.');
       return;
     }
+    if (this.keepStored('rooms')) return;
     this.reservations.update((list) => {
       const updated = list.map((res) => {
         if (res.id === reservationId) {
@@ -1208,6 +1227,7 @@ export class HospitalityService {
       this.toast.error('Not permitted', 'This role cannot book a room.');
       return null;
     }
+    if (this.keepStored('rooms')) return null;
     const room = this.rooms().find((entry) => entry.roomNumber === input.roomNumber && entry.status === 'available');
     if (!room || !input.guestName.trim()) {
       this.toast.error('Room unavailable', 'Choose an open room and a guest name.');
@@ -1251,6 +1271,7 @@ export class HospitalityService {
       this.toast.error('Not permitted', 'This role cannot check a guest in.');
       return false;
     }
+    if (this.keepStored('rooms')) return false;
     const room = this.rooms().find((entry) => entry.roomNumber === roomNumber);
     if (!room || (room.status !== 'available' && room.status !== 'reserved')) {
       this.toast.error('Room unavailable', 'That room is not ready for a walk-in.');
@@ -1311,6 +1332,7 @@ export class HospitalityService {
       this.toast.error('Not permitted', 'This role cannot post a folio charge.');
       return;
     }
+    if (this.keepStored('rooms')) return;
     const charge = Math.max(0, Math.round(amount));
     if (!charge) return;
     let posted = false;

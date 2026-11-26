@@ -19,6 +19,9 @@ export const PLAN_LIMITS: Record<PlanName, PlanLimits> = {
   Enterprise: { outlets: null, staffSeats: null, monthlyOrders: null },
 };
 
+export type ModuleId = 'tables' | 'rooms' | 'takeaway-delivery' | 'counter' | 'bar';
+export type ModuleAccess = 'enabled' | 'hidden' | 'locked' | 'role';
+
 @Injectable({
   providedIn: 'root',
 })
@@ -41,6 +44,44 @@ export class EntitlementsService {
     this.hospitality.registerDemoReset(() => this.currentPlan.set('Growth'));
     this.hospitality.registerOutletCap(() => this.limitsFor().outlets);
     this.hospitality.registerSeatCap(() => this.limitsFor().staffSeats);
+    this.hospitality.registerModuleGate((moduleId) => this.moduleAccess(moduleId));
+  }
+
+  /**
+   * Role first, then the house profile, then the plan.
+   * Profile off is hidden. Profile on and plan off is locked. Both on, and the role allows it, is enabled.
+   */
+  moduleAccess(moduleId: ModuleId): ModuleAccess {
+    if (!this.roleAllows(moduleId)) return 'role';
+    if (!this.profileHas(moduleId)) return 'hidden';
+    if (!this.planHas(moduleId)) return 'locked';
+    return 'enabled';
+  }
+
+  isModuleEnabled(moduleId: ModuleId): boolean {
+    return this.moduleAccess(moduleId) === 'enabled';
+  }
+
+  private roleAllows(moduleId: ModuleId): boolean {
+    if (this.role.isManager()) return true;
+    if (moduleId === 'rooms') return this.role.hasPermission('canAccessHotelPms');
+    if (moduleId === 'tables') return this.role.canAccessRoute('/tables');
+    return this.role.canAccessRoute('/pos');
+  }
+
+  private profileHas(moduleId: ModuleId): boolean {
+    const capabilities = this.hospitality.houseProfile().capabilities;
+    if (moduleId === 'tables') return capabilities.includes('dine-in');
+    if (moduleId === 'rooms') return capabilities.includes('rooms');
+    if (moduleId === 'takeaway-delivery') return capabilities.includes('takeaway-delivery');
+    if (moduleId === 'counter') return capabilities.includes('counter');
+    return capabilities.includes('bar');
+  }
+
+  private planHas(moduleId: ModuleId): boolean {
+    if (moduleId === 'tables') return this.isFeatureEnabled('feat-tables');
+    if (moduleId === 'rooms') return this.isFeatureEnabled('feat-pms-rooms');
+    return true;
   }
 
   limitsFor(plan: PlanName = this.currentPlan()): PlanLimits {

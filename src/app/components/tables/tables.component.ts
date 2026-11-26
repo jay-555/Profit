@@ -3,16 +3,26 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { HospitalityService } from '../../services/hospitality.service';
+import { EntitlementsService } from '../../services/entitlements.service';
 import { RoleService } from '../../services/role.service';
 import { TableItem, TableStatus } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
+import { LockedFeatureComponent } from '../shared/locked-feature.component';
+import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
 import { ToastService } from '../../services/toast.service';
 
 @Component({
   selector: 'app-tables',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent],
+  imports: [CommonModule, FormsModule, IconComponent, LockedFeatureComponent, RoleGuardGateComponent],
   template: `
+    @if (entitlements.moduleAccess('tables') === 'role') {
+      <app-role-guard-gate requiredRole="Floor"></app-role-guard-gate>
+    } @else if (entitlements.moduleAccess('tables') === 'locked') {
+      <app-locked-feature featureTitle="Floor and tables" planRequirement="Starter" description="The floor plan is not on this plan. Tables already on the book stay stored."></app-locked-feature>
+    } @else if (entitlements.moduleAccess('tables') === 'hidden') {
+      <p class="floor-kicker">Tables are off for this house.</p>
+    } @else {
     <div class="floor-page">
       <header class="floor-bar">
         <div>
@@ -150,10 +160,12 @@ import { ToastService } from '../../services/toast.service';
         </div>
       }
     </div>
+    }
   `,
 })
 export class TablesComponent {
   hospitality = inject(HospitalityService);
+  entitlements = inject(EntitlementsService);
   roleService = inject(RoleService);
   private toast = inject(ToastService);
   private router = inject(Router);

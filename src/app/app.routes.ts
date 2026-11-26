@@ -14,6 +14,7 @@ import { BillingComponent } from './components/billing/billing.component';
 import { SettingsComponent } from './components/settings/settings.component';
 import { SuperAdminComponent } from './components/super-admin/super-admin.component';
 import { LoginComponent } from './components/login/login.component';
+import { moduleGuard } from './guards/module.guard';
 
 export const routes: Routes = [
   { path: '', redirectTo: 'dashboard', pathMatch: 'full' },
@@ -22,12 +23,12 @@ export const routes: Routes = [
   { path: 'orders', component: OrdersComponent },
   { path: 'pos', component: PosComponent },
   { path: 'kds', component: KdsComponent },
-  { path: 'tables', component: TablesComponent },
+  { path: 'tables', component: TablesComponent, canActivate: [moduleGuard], data: { module: 'tables' } },
   { path: 'menu', component: MenuComponent },
   { path: 'inventory', component: InventoryComponent },
   { path: 'customers', component: CrmComponent },
   { path: 'loyalty', component: LoyaltyComponent },
-  { path: 'hotel', component: HotelComponent },
+  { path: 'hotel', component: HotelComponent, canActivate: [moduleGuard], data: { module: 'rooms' } },
   { path: 'reports', component: ReportsComponent },
   { path: 'billing', component: BillingComponent },
   { path: 'settings', component: SettingsComponent },

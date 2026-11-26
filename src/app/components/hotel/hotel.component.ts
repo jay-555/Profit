@@ -61,14 +61,16 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
     @media (max-width: 768px) { .guest-stats { grid-template-columns: 1fr 1fr; } }
   `],
   template: `
-    @if (!roleService.hasPermission('canAccessHotelPms')) {
+    @if (entitlements.moduleAccess('rooms') === 'role') {
       <app-role-guard-gate requiredRole="General Manager / Front Desk"></app-role-guard-gate>
-    } @else if (!entitlements.isFeatureEnabled('feat-pms-rooms')) {
+    } @else if (entitlements.moduleAccess('rooms') === 'locked') {
       <app-locked-feature
         featureTitle="Hotel Management (PMS & Front Desk)"
         planRequirement="Growth"
         description="Comprehensive property management: visual room timeline, reservations, folio billing, keycard check-in, and housekeeping dispatch."
       ></app-locked-feature>
+    } @else if (entitlements.moduleAccess('rooms') === 'hidden') {
+      <p class="book-muted">Rooms are off for this house.</p>
     } @else {
       <div class="book-page">
         <header class="book-bar">

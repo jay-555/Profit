@@ -36,8 +36,10 @@ export class LockedFeatureComponent {
   ) {}
 
   upgradePlan() {
-    this.entitlements.setPlan('Enterprise');
-    this.toast.success('Plan Upgraded', 'Your organization is now upgraded to the Enterprise tier! All modules unlocked.');
+    const named = (['Starter', 'Growth', 'Enterprise'] as const).find((plan) => plan === this.planRequirement);
+    const plan = named || 'Enterprise';
+    this.entitlements.setPlan(plan);
+    this.toast.success('Plan upgraded', `The house is now on ${plan}.`);
   }
 
   contactSupport() {

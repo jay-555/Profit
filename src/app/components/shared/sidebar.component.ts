@@ -70,10 +70,16 @@ import { IconComponent } from './icon.component';
               <span class="desk-badge">Waiter</span>
             </div>
             <div class="desk-link-list">
+              @if (entitlements.moduleAccess('tables') === 'enabled' || entitlements.moduleAccess('tables') === 'locked') {
               <a class="desk-link" routerLink="/tables" routerLinkActive="is-active" aria-label="Floor and tables" data-tooltip="Floor & Tables">
                 <span class="desk-link-main"><app-icon name="tables" [size]="18"></app-icon><span class="desk-nav-label">Floor & Tables</span></span>
-                <span class="desk-badge">Seat</span>
+                @if (entitlements.moduleAccess('tables') === 'locked') {
+                  <span class="desk-badge">Upgrade</span>
+                } @else {
+                  <span class="desk-badge">Seat</span>
+                }
               </a>
+              }
               <a class="desk-link" routerLink="/pos" routerLinkActive="is-active" aria-label="Punch order" data-tooltip="Punch Order">
                 <span class="desk-link-main"><app-icon name="pos" [size]="18"></app-icon><span class="desk-nav-label">Punch Order (KOT)</span></span>
                 <span class="desk-badge">Fast</span>
@@ -127,9 +133,14 @@ import { IconComponent } from './icon.component';
                 <span class="desk-link-main"><app-icon name="orders" [size]="18"></app-icon><span class="desk-nav-label">Billing & Settlements</span></span>
                 <span class="desk-badge">Print</span>
               </a>
+              @if (entitlements.moduleAccess('tables') === 'enabled' || entitlements.moduleAccess('tables') === 'locked') {
               <a class="desk-link" routerLink="/tables" routerLinkActive="is-active" aria-label="Floor billing status" data-tooltip="Floor Billing">
                 <span class="desk-link-main"><app-icon name="tables" [size]="18"></app-icon><span class="desk-nav-label">Floor Billing Status</span></span>
+                @if (entitlements.moduleAccess('tables') === 'locked') {
+                  <span class="desk-badge">Upgrade</span>
+                }
               </a>
+              }
               <a class="desk-link" routerLink="/reports" routerLinkActive="is-active" aria-label="Shift sales and register" data-tooltip="Shift Sales">
                 <span class="desk-link-main"><app-icon name="billing" [size]="18"></app-icon><span class="desk-nav-label">Shift Sales & Register</span></span>
               </a>
@@ -158,9 +169,14 @@ import { IconComponent } from './icon.component';
                   <span class="desk-link-main"><app-icon name="kds" [size]="18"></app-icon><span class="desk-nav-label">Kitchen (KDS)</span></span>
                   <span class="desk-live" aria-hidden="true"></span>
                 </a>
+                @if (entitlements.moduleAccess('tables') === 'enabled' || entitlements.moduleAccess('tables') === 'locked') {
                 <a class="desk-link" routerLink="/tables" routerLinkActive="is-active" aria-label="Floor and tables" data-tooltip="Floor & Tables">
                   <span class="desk-link-main"><app-icon name="tables" [size]="18"></app-icon><span class="desk-nav-label">Floor & Tables</span></span>
+                  @if (entitlements.moduleAccess('tables') === 'locked') {
+                    <span class="desk-badge">Upgrade</span>
+                  }
                 </a>
+                }
                 <a class="desk-link" routerLink="/menu" routerLinkActive="is-active" aria-label="Menu and pricing" data-tooltip="Menu & Pricing">
                   <span class="desk-link-main"><app-icon name="menu" [size]="18"></app-icon><span class="desk-nav-label">Menu & Pricing</span></span>
                 </a>
@@ -172,6 +188,7 @@ import { IconComponent } from './icon.component';
             }
           </div>
 
+          @if (entitlements.moduleAccess('rooms') === 'enabled' || entitlements.moduleAccess('rooms') === 'locked') {
           <div>
             <button type="button" class="desk-section-toggle" (click)="hotelCollapsed.set(!hotelCollapsed())" [attr.aria-expanded]="!hotelCollapsed()">
               <span>Hotel</span>
@@ -181,10 +198,14 @@ import { IconComponent } from './icon.component';
               <div class="desk-link-list">
                 <a class="desk-link" routerLink="/hotel" routerLinkActive="is-active" aria-label="Rooms and front desk" data-tooltip="Rooms & Front Desk">
                   <span class="desk-link-main"><app-icon name="bed" [size]="18"></app-icon><span class="desk-nav-label">Rooms & Front Desk</span></span>
+                  @if (entitlements.moduleAccess('rooms') === 'locked') {
+                    <span class="desk-badge">Upgrade</span>
+                  }
                 </a>
               </div>
             }
           </div>
+          }
 
           <div>
             <button type="button" class="desk-section-toggle" (click)="crmCollapsed.set(!crmCollapsed())" [attr.aria-expanded]="!crmCollapsed()">
