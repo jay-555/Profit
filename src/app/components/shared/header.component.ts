@@ -1,4 +1,4 @@
-import { Component, signal, ViewChild } from '@angular/core';
+import { Component, ElementRef, HostListener, signal, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HospitalityService } from '../../services/hospitality.service';
@@ -23,6 +23,7 @@ import { RoleSwitcherModalComponent } from './role-switcher-modal.component';
             class="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
           ></app-icon>
           <input
+            #searchInput
             type="text"
             placeholder="Search orders, dishes, tables, guests... (Cmd+K)"
             [ngModel]="hospitality.searchQuery()"
@@ -255,6 +256,7 @@ import { RoleSwitcherModalComponent } from './role-switcher-modal.component';
 })
 export class HeaderComponent {
   @ViewChild('roleModal') roleModal!: RoleSwitcherModalComponent;
+  @ViewChild('searchInput') searchInput?: ElementRef<HTMLInputElement>;
 
   showNotifications = signal(false);
   showUserMenu = signal(false);
@@ -266,6 +268,13 @@ export class HeaderComponent {
     public roleService: RoleService,
     private toast: ToastService
   ) {}
+
+  @HostListener('document:keydown', ['$event'])
+  onSearchShortcut(event: KeyboardEvent) {
+    if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+    event.preventDefault();
+    this.searchInput?.nativeElement.focus();
+  }
 
   toggleNotifications() {
     this.showNotifications.update((v) => !v);
