@@ -177,7 +177,8 @@ export class HospitalityService {
 
   // Helper for localStorage
   private withStations(items: MenuItem[]): MenuItem[] {
-    return items.map((item) => ({ ...item, station: item.station || DEFAULT_KITCHEN_STATION }));
+    const seeded = new Map(INITIAL_MENU_ITEMS.map((item) => [item.id, item.station]));
+    return items.map((item) => ({ ...item, station: item.station || seeded.get(item.id) || DEFAULT_KITCHEN_STATION }));
   }
 
   private loadFromStorage<T>(key: string, fallback: T): T {
@@ -313,6 +314,10 @@ export class HospitalityService {
 
   // --- POS CART ACTIONS ---
   addToCart(item: MenuItem, variantName?: string, modifiers: string[] = [], instructions?: string) {
+    if (!item.isAvailable) {
+      this.toast.error('86', `${item.name} is off the menu.`);
+      return;
+    }
     let unitPrice = item.price;
     if (variantName && item.variants) {
       const v = item.variants.find((vr) => vr.name === variantName);

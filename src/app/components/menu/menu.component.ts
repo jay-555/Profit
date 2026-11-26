@@ -1,9 +1,9 @@
-import { Component, signal, computed, inject } from '@angular/core';
+import { Component, HostListener, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HospitalityService } from '../../services/hospitality.service';
 import { RoleService } from '../../services/role.service';
-import { MenuCategory, MenuItem } from '../../models/hospitality.model';
+import { KITCHEN_STATIONS, KitchenStation, MenuCategory, MenuItem, MenuItemVariant, MenuModifierGroup } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
 import { ToastService } from '../../services/toast.service';
 
@@ -11,281 +11,254 @@ import { ToastService } from '../../services/toast.service';
   selector: 'app-menu',
   standalone: true,
   imports: [CommonModule, FormsModule, IconComponent],
+  styles: [`
+    :host { display: block; min-width: 0; max-width: 100%; }
+    .book-page, .book-filters { min-width: 0; max-width: 100%; }
+    .book-search { min-width: min(100%, 220px); }
+    .cat-pills { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+    .cat-pills button, .book-filters > button { min-height: 40px; }
+    .cat-pills button.is-active, .book-filters > button.is-active { background: var(--ink-primary); color: var(--bg-surface); border-color: var(--ink-primary); }
+    .cat-dish { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .cat-name { font-weight: 650; }
+    .cat-status {
+      display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px;
+      border-radius: 999px; border: 1px solid var(--border-hairline); background: var(--bg-surface);
+      color: var(--ink-primary); font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .cat-status:disabled { cursor: default; }
+    .cat-status[data-state="on"] { background: #E7F6EE; color: #14532D; border-color: #BBF7D0; }
+    .cat-status[data-state="off"] { background: #F8E8E8; color: #7F1D1D; border-color: #E7C1C1; }
+    .book-drawer label, .book-drawer fieldset { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-secondary); }
+    .book-drawer input, .book-drawer select, .book-drawer textarea {
+      min-height: 40px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-hairline);
+      background: var(--bg-surface); color: var(--ink-primary); color-scheme: light; font: inherit;
+    }
+    .book-drawer textarea { min-height: 72px; }
+    .book-drawer select option { background: #FCFBF8; color: #191714; }
+    .cat-set { margin: 0; padding: 10px; border: 1px solid var(--border-hairline); border-radius: 8px; }
+    .cat-set legend { padding: 0 4px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); }
+    .cat-group { display: flex; flex-direction: column; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border-hairline); }
+    .cat-line { display: grid; grid-template-columns: minmax(0, 1fr) 88px auto; gap: 8px; align-items: center; }
+    @media (max-width: 480px) {
+      .cat-line { grid-template-columns: minmax(0, 1fr); }
+      .cat-line button { justify-self: start; }
+    }
+    .cat-check { flex-direction: row; align-items: center; }
+    .cat-check input { width: 18px; min-height: 18px; }
+    .book-drawer .book-row-actions button { min-height: 44px; }
+  `],
   template: `
-    <div class="space-y-6">
-      <!-- Header -->
-      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-slate-200">
+    <div class="book-page">
+      <header class="book-bar">
         <div>
-          <div class="flex items-center gap-2">
-            <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Menu & Recipe Engineering</h1>
-            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
-              {{ hospitality.menuItems().length }} Active Items
-            </span>
-            <!-- Role badge -->
-            <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full border"
-              [ngClass]="{
-                'bg-blue-50 text-blue-900 border-blue-200': roleService.isChef(),
-                'bg-amber-50 text-amber-900 border-amber-200': roleService.isWaiter(),
-                'bg-emerald-50 text-emerald-900 border-emerald-200': roleService.isCashier(),
-                'bg-purple-50 text-purple-900 border-purple-200': roleService.isManager()
-              }">
-              {{ roleService.currentUser().name }} ({{ roleService.currentRole() | uppercase }})
-            </span>
-          </div>
-          <p class="text-sm text-slate-500 mt-0.5">
-            @if (roleService.isChef()) {
-              Chef Kitchen View · Instant 86 item / sold-out toggle when raw materials deplete. Pricing edits require Manager PIN (1234).
-            } @else if (roleService.isWaiter()) {
-              Captain Menu Guide · Read-only dietary & allergen handbook for guest queries. Pricing edits locked.
-            } @else if (roleService.isCashier()) {
-              Cashier Price Directory · POS pricing references and active discount status.
-            } @else {
-              Master Recipe Engineering · Configure prices, food cost margins, portions and outlet availability.
-            }
-          </p>
+          <p class="book-kicker">{{ filteredItems().length }} of {{ hospitality.menuItems().length }} dishes · {{ soldOutCount() }} on the 86 list</p>
+          <h1 class="book-title">Menu</h1>
         </div>
-
-        <div class="flex items-center gap-2.5">
-          @if (roleService.isChef()) {
-            <button
-              (click)="filterOnly86.set(!filterOnly86())"
-              class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer"
-              [ngClass]="filterOnly86() ? 'bg-rose-600 text-white border-rose-600 shadow-xs' : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'"
-            >
-              <span class="w-2 h-2 rounded-full" [ngClass]="filterOnly86() ? 'bg-white' : 'bg-rose-500'"></span>
-              <span>{{ filterOnly86() ? 'Showing 86ed Dishes' : 'View 86 List (' + soldOutCount() + ')' }}</span>
-            </button>
-          }
-          <button
-            (click)="openAddItemModal()"
-            class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm transition-all shadow-sm cursor-pointer"
-          >
-            <app-icon name="plus" [size]="16" class="text-emerald-400"></app-icon>
-            <span>Add Menu Item</span>
-          </button>
+        <div class="book-actions">
+          <button type="button" class="book-primary" (click)="openAddItemModal($event)">Add dish</button>
         </div>
-      </div>
+      </header>
 
-      <!-- Categories & Search Bar -->
-      <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <!-- Categories Pills -->
-        <div class="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-semibold text-slate-600 overflow-x-auto">
-          @for (c of categories; track c.id) {
-            <button
-              (click)="activeCategory.set(c.id)"
-              class="px-3.5 py-1.5 rounded-lg transition-all whitespace-nowrap"
-              [ngClass]="{ 'bg-white text-slate-900 shadow-xs': activeCategory() === c.id }"
-            >
-              {{ c.name }}
+      <div class="book-filters" role="group" aria-label="Menu filters">
+        <div class="cat-pills" role="group" aria-label="Category">
+          @for (category of categories; track category.id) {
+            <button type="button" [class.is-active]="activeCategory() === category.id" [attr.aria-pressed]="activeCategory() === category.id" (click)="activeCategory.set(category.id)">
+              {{ category.name }}
             </button>
           }
         </div>
-
-        <!-- Search & Filter -->
-        <div class="flex items-center gap-3">
-          <div class="relative w-64">
-            <app-icon name="search" [size]="14" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></app-icon>
-            <input
-              type="text"
-              placeholder="Search dishes or recipes..."
-              [(ngModel)]="searchQuery"
-              class="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 focus:bg-white rounded-xl border border-slate-200 focus:outline-none"
-            />
-          </div>
-
-          <label class="flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
-            <input type="checkbox" [(ngModel)]="vegOnly" class="rounded text-emerald-600 focus:ring-0" />
-            <span>Veg Only</span>
-          </label>
+        <div class="cat-pills" role="group" aria-label="Diet">
+          <button type="button" [class.is-active]="dietFilter() === 'all'" [attr.aria-pressed]="dietFilter() === 'all'" (click)="dietFilter.set('all')">All diets</button>
+          <button type="button" [class.is-active]="dietFilter() === 'veg'" [attr.aria-pressed]="dietFilter() === 'veg'" (click)="dietFilter.set('veg')">Veg</button>
+          <button type="button" [class.is-active]="dietFilter() === 'nonveg'" [attr.aria-pressed]="dietFilter() === 'nonveg'" (click)="dietFilter.set('nonveg')">Non-veg</button>
         </div>
+        <button type="button" [class.is-active]="filterOnly86()" [attr.aria-pressed]="filterOnly86()" (click)="filterOnly86.set(!filterOnly86())">86 list</button>
+        <label class="book-search">
+          <span>Search</span>
+          <input [ngModel]="searchQuery()" (ngModelChange)="searchQuery.set($event)" placeholder="Dish, station, category" />
+        </label>
       </div>
 
-      <!-- Items Table -->
-      <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div class="overflow-x-auto">
-          <table class="w-full text-left text-xs text-slate-600">
-            <thead class="bg-slate-50/80 text-[11px] uppercase font-bold text-slate-500 border-b border-slate-100">
+      @if (filteredItems().length === 0) {
+        <p class="book-empty">No dishes match. Clear the category, diet, or 86 filter.</p>
+      } @else {
+        <div class="book-table-wrap">
+          <table class="book-table">
+            <thead>
               <tr>
-                <th class="px-5 py-3.5">Item & Visual</th>
-                <th class="px-5 py-3.5">Category</th>
-                <th class="px-5 py-3.5">Selling Price</th>
-                <th class="px-5 py-3.5">Food Cost & Margin</th>
-                <th class="px-5 py-3.5">Preparation Time</th>
-                <th class="px-5 py-3.5">Availability</th>
-                <th class="px-5 py-3.5 text-right">Actions</th>
+                <th>Dish</th>
+                <th>Category</th>
+                <th>Station</th>
+                <th class="is-num">Price</th>
+                <th>Pass</th>
+                <th></th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-slate-100">
+            <tbody>
               @for (item of filteredItems(); track item.id) {
-                <tr class="hover:bg-slate-50/60 transition-colors">
-                  <td class="px-5 py-3.5">
-                    <div class="flex items-center gap-3">
-                      <img [src]="item.image" [alt]="item.name" class="w-12 h-12 rounded-xl object-cover border border-slate-200 shadow-2xs" />
+                <tr>
+                  <td>
+                    <div class="cat-dish">
+                      <span class="ops-diet" [class.is-veg]="item.isVeg" [class.is-nonveg]="!item.isVeg" [attr.aria-label]="item.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></span>
                       <div>
-                        <div class="font-bold text-slate-900 flex items-center gap-1.5">
-                          <span class="w-2.5 h-2.5 rounded-full" [ngClass]="item.isVeg ? 'bg-emerald-500' : 'bg-rose-500'"></span>
-                          {{ item.name }}
-                          @if (item.isBestseller) {
-                            <span class="text-[9px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.2 rounded">Bestseller</span>
-                          }
-                        </div>
-                        <p class="text-[11px] text-slate-400 line-clamp-1 max-w-xs mt-0.5">{{ item.description }}</p>
+                        <div class="cat-name">{{ item.name }}</div>
+                        <div class="book-muted">{{ item.preparationTime }}m · {{ variantCount(item) }}</div>
                       </div>
                     </div>
                   </td>
-                  <td class="px-5 py-3.5">
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase bg-slate-100 text-slate-700">
-                      {{ item.category }}
-                    </span>
-                  </td>
-                  <td class="px-5 py-3.5 font-bold text-slate-900 text-sm">
-                    ₹{{ item.price }}
-                    @if (item.variants && item.variants.length > 0) {
-                      <span class="text-[10px] text-slate-400 font-normal block">{{ item.variants.length }} portions</span>
-                    }
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <div class="font-semibold text-slate-800">Cost: ₹{{ item.costPrice }}</div>
-                    <div class="text-[11px] text-emerald-600 font-bold">
-                      {{ calculateMargin(item) }}% Gross Margin
-                    </div>
-                  </td>
-                  <td class="px-5 py-3.5 font-medium text-slate-700">
-                    ⏱️ {{ item.preparationTime }} mins
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <button
-                      (click)="hospitality.toggleItemAvailability(item.id)"
-                      class="px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer flex items-center gap-1.5"
-                      [ngClass]="item.isAvailable ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'"
-                    >
-                      <span class="w-1.5 h-1.5 rounded-full" [ngClass]="item.isAvailable ? 'bg-emerald-500' : 'bg-rose-500'"></span>
-                      {{ item.isAvailable ? 'In Stock (Live)' : 'Sold Out' }}
+                  <td>{{ categoryName(item.category) }}</td>
+                  <td>{{ item.station }}</td>
+                  <td class="is-num tabular">₹{{ item.price }}</td>
+                  <td>
+                    <button type="button" class="cat-status" [attr.data-state]="item.isAvailable ? 'on' : 'off'" [disabled]="!canToggle86()" [attr.aria-pressed]="!item.isAvailable" (click)="toggle86(item)">
+                      <app-icon [name]="item.isAvailable ? 'check' : 'alert-circle'" [size]="14"></app-icon>
+                      <span>{{ item.isAvailable ? 'Live' : '86' }}</span>
                     </button>
                   </td>
-                  <td class="px-5 py-3.5 text-right">
-                    <div class="flex items-center justify-end gap-1.5">
-                      <button
-                        (click)="openEditModal(item)"
-                        class="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                        title="Edit Item"
-                      >
-                        <app-icon name="edit" [size]="14"></app-icon>
-                      </button>
-                      <button
-                        (click)="deleteItem(item)"
-                        class="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"
-                        title="Delete Item"
-                      >
-                        <app-icon name="trash" [size]="14"></app-icon>
-                      </button>
-                    </div>
+                  <td class="book-row-actions">
+                    <button type="button" (click)="openEditModal(item, $event)">Edit</button>
                   </td>
                 </tr>
               }
             </tbody>
           </table>
         </div>
-      </div>
 
-      <!-- ADD / EDIT MENU ITEM MODAL -->
+        <div class="book-cards">
+          @for (item of filteredItems(); track item.id) {
+            <article class="book-card">
+              <div class="book-card-top">
+                <div class="cat-dish">
+                  <span class="ops-diet" [class.is-veg]="item.isVeg" [class.is-nonveg]="!item.isVeg" [attr.aria-label]="item.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></span>
+                  <strong>{{ item.name }}</strong>
+                </div>
+                <span class="tabular">₹{{ item.price }}</span>
+              </div>
+              <p class="book-muted">{{ categoryName(item.category) }} · {{ item.station }} · {{ item.preparationTime }}m</p>
+              <div class="book-row-actions">
+                <button type="button" class="cat-status" [attr.data-state]="item.isAvailable ? 'on' : 'off'" [disabled]="!canToggle86()" [attr.aria-pressed]="!item.isAvailable" (click)="toggle86(item)">
+                  <app-icon [name]="item.isAvailable ? 'check' : 'alert-circle'" [size]="14"></app-icon>
+                  <span>{{ item.isAvailable ? 'Live' : '86' }}</span>
+                </button>
+                <button type="button" (click)="openEditModal(item, $event)">Edit</button>
+              </div>
+            </article>
+          }
+        </div>
+      }
+
       @if (showItemModal()) {
-        <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 text-xs max-h-[90vh] overflow-y-auto">
-            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 class="text-base font-bold text-slate-900">
-                {{ editingItem() ? 'Edit Dish: ' + editingItem()!.name : 'Add New Menu Item' }}
-              </h3>
-              <button (click)="showItemModal.set(false)" class="text-slate-400 hover:text-slate-600">
+        <div class="book-scrim" (click)="closeEditor(true)">
+          <form id="menu-editor" class="book-drawer" role="dialog" aria-modal="true" aria-labelledby="menu-editor-title" (click)="$event.stopPropagation()" (submit)="$event.preventDefault(); saveMenuItem()">
+            <div class="book-card-top">
+              <h2 id="menu-editor-title">{{ editingItem() ? 'Edit dish' : 'New dish' }}</h2>
+              <button type="button" (click)="closeEditor(true)" aria-label="Close dish editor">
                 <app-icon name="x" [size]="16"></app-icon>
               </button>
             </div>
 
-            <div class="space-y-4 my-4">
-              <div>
-                <label class="font-semibold text-slate-700 block mb-1">Dish Name</label>
-                <input type="text" [(ngModel)]="formName" placeholder="e.g. Saffron Malai Kofta" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200" />
-              </div>
+            <label>
+              Dish name
+              <input [(ngModel)]="formName" name="dishName" required />
+            </label>
+            <div class="floor-pair">
+              <label>
+                Category
+                <select [(ngModel)]="formCategory" name="category">
+                  @for (category of categories; track category.id) {
+                    @if (category.id !== 'all') {
+                      <option [value]="category.id">{{ category.name }}</option>
+                    }
+                  }
+                </select>
+              </label>
+              <label>
+                Station
+                <select [(ngModel)]="formStation" name="station">
+                  @for (station of stations; track station) {
+                    <option [value]="station">{{ station }}</option>
+                  }
+                </select>
+              </label>
+            </div>
+            <div class="floor-pair">
+              <label>
+                Diet
+                <select [(ngModel)]="formIsVeg" name="diet">
+                  <option [ngValue]="true">Vegetarian</option>
+                  <option [ngValue]="false">Non-vegetarian</option>
+                </select>
+              </label>
+              <label>
+                Menu price
+                <input type="number" min="0" [(ngModel)]="formPrice" name="price" class="tabular" />
+              </label>
+            </div>
+            <div class="floor-pair">
+              <label>
+                Food cost
+                <input type="number" min="0" [(ngModel)]="formCost" name="cost" class="tabular" />
+              </label>
+              <label>
+                Prep minutes
+                <input type="number" min="1" [(ngModel)]="formPrepTime" name="prep" />
+              </label>
+            </div>
+            <label>
+              Description
+              <textarea rows="2" [(ngModel)]="formDescription" name="description"></textarea>
+            </label>
 
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Category</label>
-                  <select [(ngModel)]="formCategory" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200">
-                    <option value="starters">Starters</option>
-                    <option value="main-course">Main Course</option>
-                    <option value="pizza">Pizza</option>
-                    <option value="burgers">Burgers</option>
-                    <option value="beverages">Beverages</option>
-                    <option value="desserts">Desserts</option>
-                  </select>
+            <fieldset class="cat-set">
+              <legend>Variants</legend>
+              @for (variant of formVariants; track $index) {
+                <div class="cat-line">
+                  <input [(ngModel)]="variant.name" [name]="'variant-name-' + $index" placeholder="Portion name" aria-label="Variant name" />
+                  <input type="number" min="0" [(ngModel)]="variant.price" [name]="'variant-price-' + $index" class="tabular" aria-label="Variant price" />
+                  <button type="button" (click)="removeVariant($index)" [attr.aria-label]="'Remove ' + (variant.name || 'variant')">Remove</button>
                 </div>
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Dietary Type</label>
-                  <select [(ngModel)]="formIsVeg" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200">
-                    <option [ngValue]="true">🟢 Pure Vegetarian</option>
-                    <option [ngValue]="false">🔴 Non-Vegetarian</option>
-                  </select>
-                </div>
-              </div>
+              }
+              <button type="button" (click)="addVariant()">Add variant</button>
+            </fieldset>
 
-              <div class="grid grid-cols-3 gap-3">
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Menu Price (₹)</label>
-                  <input type="number" [(ngModel)]="formPrice" min="0" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200 font-bold" />
-                </div>
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Cost of Goods (₹)</label>
-                  <input type="number" [(ngModel)]="formCost" min="0" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200" />
-                </div>
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Prep Time (mins)</label>
-                  <input type="number" [(ngModel)]="formPrepTime" min="1" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200" />
-                </div>
-              </div>
-
-              <div>
-                <label class="font-semibold text-slate-700 block mb-1">Photo Image URL</label>
-                <input type="text" [(ngModel)]="formImage" placeholder="https://images.unsplash.com/..." class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200" />
-                @if (formImage) {
-                  <div class="mt-2 flex items-center gap-3 p-2 bg-slate-50 rounded-xl border border-slate-200">
-                    <img [src]="formImage" class="w-12 h-12 rounded-lg object-cover" />
-                    <span class="text-[11px] text-slate-500">Image thumbnail preview</span>
+            <fieldset class="cat-set">
+              <legend>Modifiers</legend>
+              @for (group of formModifiers; track $index; let groupIndex = $index) {
+                <div class="cat-group">
+                  <div class="cat-line">
+                    <input [(ngModel)]="group.name" [name]="'group-' + groupIndex" placeholder="Group, e.g. Spice" aria-label="Modifier group" />
+                    <button type="button" (click)="removeGroup(groupIndex)" [attr.aria-label]="'Remove ' + (group.name || 'modifier group')">Remove</button>
                   </div>
-                }
-              </div>
+                  @for (option of group.options; track $index; let optionIndex = $index) {
+                    <div class="cat-line">
+                      <input [(ngModel)]="option.name" [name]="'opt-name-' + groupIndex + '-' + optionIndex" placeholder="Option" aria-label="Modifier option" />
+                      <input type="number" min="0" [(ngModel)]="option.price" [name]="'opt-price-' + groupIndex + '-' + optionIndex" class="tabular" aria-label="Option price" />
+                      <button type="button" (click)="removeOption(group, optionIndex)" aria-label="Remove option">Remove</button>
+                    </div>
+                  }
+                  <button type="button" (click)="addOption(group)">Add option</button>
+                </div>
+              }
+              <button type="button" (click)="addGroup()">Add modifier group</button>
+            </fieldset>
 
-              <div>
-                <label class="font-semibold text-slate-700 block mb-1">Description</label>
-                <textarea rows="2" [(ngModel)]="formDescription" placeholder="Succulent dish cooked with traditional spices..." class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200"></textarea>
-              </div>
+            <label class="cat-check">
+              <input type="checkbox" [(ngModel)]="formAvailable" name="available" />
+              On the menu (clear this to 86 the dish)
+            </label>
+            <label class="cat-check">
+              <input type="checkbox" [(ngModel)]="formBestseller" name="bestseller" />
+              Bestseller
+            </label>
 
-              <div class="flex items-center gap-4 pt-1">
-                <label class="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" [(ngModel)]="formBestseller" class="rounded text-amber-500 focus:ring-0" />
-                  <span class="font-semibold text-slate-800">Mark as Bestseller ★</span>
-                </label>
-                <label class="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" [(ngModel)]="formAvailable" class="rounded text-emerald-600 focus:ring-0" />
-                  <span class="font-semibold text-slate-800">Available across all outlets</span>
-                </label>
-              </div>
+            <div class="book-row-actions">
+              @if (editingItem()) {
+                <button type="button" (click)="deleteItem(editingItem()!)">Remove dish</button>
+              }
+              <button type="button" (click)="closeEditor(true)">Cancel</button>
+              <button type="submit" class="book-primary">Save dish</button>
             </div>
-
-            <div class="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">
-              <button
-                (click)="showItemModal.set(false)"
-                class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                (click)="saveMenuItem()"
-                class="px-5 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800"
-              >
-                Save Item
-              </button>
-            </div>
-          </div>
+          </form>
         </div>
       }
     </div>
@@ -296,162 +269,224 @@ export class MenuComponent {
   public roleService = inject(RoleService);
   private toast = inject(ToastService);
 
-  activeCategory = signal<MenuCategory>('all');
-  searchQuery = '';
-  vegOnly = false;
-  filterOnly86 = signal(false);
-
-  showItemModal = signal(false);
-  editingItem = signal<MenuItem | null>(null);
-
-  // Form bindings
-  formName = '';
-  formCategory: MenuCategory = 'starters';
-  formPrice = 280;
-  formCost = 90;
-  formPrepTime = 15;
-  formImage = 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=500&auto=format&fit=crop&q=80';
-  formDescription = '';
-  formIsVeg = true;
-  formBestseller = false;
-  formAvailable = true;
-
+  readonly stations = KITCHEN_STATIONS;
   readonly categories: { id: MenuCategory; name: string }[] = [
-    { id: 'all', name: 'All Dishes' },
+    { id: 'all', name: 'All' },
     { id: 'starters', name: 'Starters' },
-    { id: 'main-course', name: 'Main Course' },
+    { id: 'main-course', name: 'Main course' },
     { id: 'pizza', name: 'Pizza' },
     { id: 'burgers', name: 'Burgers' },
     { id: 'beverages', name: 'Beverages' },
     { id: 'desserts', name: 'Desserts' },
   ];
 
-  readonly soldOutCount = computed(() => {
-    return this.hospitality.menuItems().filter((i) => !i.isAvailable).length;
-  });
+  activeCategory = signal<MenuCategory>('all');
+  dietFilter = signal<'all' | 'veg' | 'nonveg'>('all');
+  searchQuery = signal('');
+  filterOnly86 = signal(false);
+  showItemModal = signal(false);
+  editingItem = signal<MenuItem | null>(null);
+
+  formName = '';
+  formCategory: MenuCategory = 'main-course';
+  formStation: KitchenStation = 'Curry';
+  formPrice = 0;
+  formCost = 0;
+  formPrepTime = 15;
+  formDescription = '';
+  formIsVeg = true;
+  formBestseller = false;
+  formAvailable = true;
+  formVariants: MenuItemVariant[] = [];
+  formModifiers: MenuModifierGroup[] = [];
+  private editorTrigger: HTMLElement | null = null;
+
+  readonly soldOutCount = computed(() => this.hospitality.menuItems().filter((item) => !item.isAvailable).length);
 
   readonly filteredItems = computed(() => {
-    const cat = this.activeCategory();
-    const q = this.searchQuery.toLowerCase().trim();
-    const veg = this.vegOnly;
+    const category = this.activeCategory();
+    const diet = this.dietFilter();
+    const query = this.searchQuery().toLowerCase().trim();
     const only86 = this.filterOnly86();
-
     return this.hospitality.menuItems().filter((item) => {
       if (only86 && item.isAvailable) return false;
-      if (cat !== 'all' && item.category !== cat) return false;
-      if (veg && !item.isVeg) return false;
-      if (!q) return true;
-      return item.name.toLowerCase().includes(q) || item.description.toLowerCase().includes(q);
+      if (category !== 'all' && item.category !== category) return false;
+      if (diet === 'veg' && !item.isVeg) return false;
+      if (diet === 'nonveg' && item.isVeg) return false;
+      if (!query) return true;
+      return item.name.toLowerCase().includes(query) || item.station.toLowerCase().includes(query) || item.category.includes(query);
     });
   });
 
-  calculateMargin(item: MenuItem): number {
-    if (!item.price || item.price <= 0) return 0;
-    return Math.round(((item.price - item.costPrice) / item.price) * 100);
+  categoryName(category: MenuCategory): string {
+    return this.categories.find((entry) => entry.id === category)?.name || category;
   }
 
-  openAddItemModal() {
-    if (this.roleService.isManager()) {
-      this.doOpenAddItemModal();
-    } else {
-      // PetPooja role constraint: Adding menu items restricted to Manager PIN
-      this.roleService.requestManagerPin('Create New Menu Item', () => {
-        this.doOpenAddItemModal();
-      });
-    }
+  variantCount(item: MenuItem): string {
+    const count = item.variants?.length || 0;
+    return count ? `${count} sizes` : 'One price';
+  }
+
+  canToggle86(): boolean {
+    return this.roleService.hasPermission('canToggle86Menu');
+  }
+
+  toggle86(item: MenuItem) {
+    if (!this.canToggle86()) return;
+    this.hospitality.toggleItemAvailability(item.id);
+  }
+
+  openAddItemModal(event: Event) {
+    this.editorTrigger = event.currentTarget as HTMLElement;
+    if (this.roleService.isManager()) this.doOpenAddItemModal();
+    else this.roleService.requestManagerPin('Create New Menu Item', () => this.doOpenAddItemModal());
   }
 
   private doOpenAddItemModal() {
     this.editingItem.set(null);
     this.formName = '';
     this.formCategory = 'main-course';
-    this.formPrice = 290;
-    this.formCost = 95;
-    this.formPrepTime = 16;
-    this.formImage = 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=500&auto=format&fit=crop&q=80';
-    this.formDescription = 'Signature chef specialty prepared with royal Rajasthani ingredients.';
+    this.formStation = 'Curry';
+    this.formPrice = 240;
+    this.formCost = 80;
+    this.formPrepTime = 15;
+    this.formDescription = '';
     this.formIsVeg = true;
-    this.formBestseller = true;
+    this.formBestseller = false;
     this.formAvailable = true;
+    this.formVariants = [];
+    this.formModifiers = [];
     this.showItemModal.set(true);
+    setTimeout(() => document.querySelector<HTMLElement>('#menu-editor input')?.focus(), 50);
   }
 
-  openEditModal(item: MenuItem) {
-    if (this.roleService.isManager()) {
-      this.doOpenEditModal(item);
-    } else {
-      // PetPooja role constraint: Changing menu prices requires General Manager PIN
-      this.roleService.requestManagerPin(`Edit Price/Recipe [${item.name}]`, () => {
-        this.doOpenEditModal(item);
-      });
-    }
+  openEditModal(item: MenuItem, event: Event) {
+    this.editorTrigger = event.currentTarget as HTMLElement;
+    if (this.roleService.isManager()) this.doOpenEditModal(item);
+    else this.roleService.requestManagerPin(`Edit Price/Recipe [${item.name}]`, () => this.doOpenEditModal(item));
   }
 
   private doOpenEditModal(item: MenuItem) {
     this.editingItem.set(item);
     this.formName = item.name;
     this.formCategory = item.category;
+    this.formStation = item.station || 'Curry';
     this.formPrice = item.price;
     this.formCost = item.costPrice;
     this.formPrepTime = item.preparationTime;
-    this.formImage = item.image;
     this.formDescription = item.description;
     this.formIsVeg = item.isVeg;
     this.formBestseller = !!item.isBestseller;
     this.formAvailable = item.isAvailable;
+    this.formVariants = (item.variants || []).map((variant) => ({ ...variant }));
+    this.formModifiers = (item.modifiers || []).map((group) => ({ name: group.name, options: group.options.map((option) => ({ ...option })) }));
     this.showItemModal.set(true);
+    setTimeout(() => document.querySelector<HTMLElement>('#menu-editor input')?.focus(), 50);
+  }
+
+  closeEditor(restore: boolean) {
+    this.showItemModal.set(false);
+    const trigger = this.editorTrigger;
+    if (restore) setTimeout(() => trigger?.focus(), 0);
+  }
+
+  addVariant() {
+    this.formVariants = [...this.formVariants, { name: '', price: this.formPrice }];
+  }
+
+  removeVariant(index: number) {
+    this.formVariants = this.formVariants.filter((_, itemIndex) => itemIndex !== index);
+  }
+
+  addGroup() {
+    this.formModifiers = [...this.formModifiers, { name: '', options: [{ name: '', price: 0 }] }];
+  }
+
+  removeGroup(index: number) {
+    this.formModifiers = this.formModifiers.filter((_, itemIndex) => itemIndex !== index);
+  }
+
+  addOption(group: MenuModifierGroup) {
+    group.options = [...group.options, { name: '', price: 0 }];
+  }
+
+  removeOption(group: MenuModifierGroup, index: number) {
+    group.options = group.options.filter((_, itemIndex) => itemIndex !== index);
   }
 
   saveMenuItem() {
-    if (!this.formName) {
+    const name = this.formName.trim();
+    if (!name) {
       this.toast.error('Validation Error', 'Dish name is required');
       return;
     }
-
-    if (this.editingItem()) {
-      this.hospitality.updateMenuItem({
-        ...this.editingItem()!,
-        name: this.formName,
-        category: this.formCategory,
-        price: this.formPrice,
-        costPrice: this.formCost,
-        preparationTime: this.formPrepTime,
-        image: this.formImage,
-        description: this.formDescription,
-        isVeg: this.formIsVeg,
-        isBestseller: this.formBestseller,
-        isAvailable: this.formAvailable,
-      });
+    const variants = this.formVariants.filter((variant) => variant.name.trim()).map((variant) => ({ name: variant.name.trim(), price: Number(variant.price) || 0 }));
+    const modifiers = this.formModifiers
+      .map((group) => ({
+        name: group.name.trim(),
+        options: group.options.filter((option) => option.name.trim()).map((option) => ({ name: option.name.trim(), price: Number(option.price) || 0 })),
+      }))
+      .filter((group) => group.name && group.options.length);
+    const current = this.editingItem();
+    const payload = {
+      name,
+      category: this.formCategory,
+      station: this.formStation,
+      price: Number(this.formPrice) || 0,
+      costPrice: Number(this.formCost) || 0,
+      preparationTime: Number(this.formPrepTime) || 1,
+      description: this.formDescription.trim(),
+      isVeg: this.formIsVeg,
+      isBestseller: this.formBestseller,
+      isAvailable: this.formAvailable,
+      variants: variants.length ? variants : undefined,
+      modifiers: modifiers.length ? modifiers : undefined,
+    };
+    if (current) {
+      this.hospitality.updateMenuItem({ ...current, ...payload });
     } else {
       this.hospitality.addMenuItem({
-        name: this.formName,
-        category: this.formCategory,
-        price: this.formPrice,
-        costPrice: this.formCost,
-        preparationTime: this.formPrepTime,
-        image: this.formImage,
-        description: this.formDescription,
-        isVeg: this.formIsVeg,
-        isBestseller: this.formBestseller,
-        isAvailable: this.formAvailable,
-        station: 'Curry',
+        ...payload,
+        image: 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=500&auto=format&fit=crop&q=80',
         outletsAvailable: ['jaipur-central', 'malviya-nagar', 'vaishali-nagar'],
       });
     }
-
-    this.showItemModal.set(false);
+    this.closeEditor(true);
   }
 
   deleteItem(item: MenuItem) {
+    const remove = () => {
+      this.hospitality.deleteMenuItem(item.id);
+      this.closeEditor(true);
+    };
     if (this.roleService.isManager()) {
-      if (confirm(`Remove ${item.name} from menu?`)) {
-        this.hospitality.deleteMenuItem(item.id);
-      }
+      if (confirm(`Remove ${item.name} from the menu?`)) remove();
     } else {
-      // PetPooja role constraint: Menu deletion requires Manager authorization
-      this.roleService.requestManagerPin(`Delete Item [${item.name}]`, () => {
-        this.hospitality.deleteMenuItem(item.id);
-      });
+      this.roleService.requestManagerPin(`Delete Item [${item.name}]`, remove);
+    }
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  onKeydown(event: KeyboardEvent) {
+    if (!this.showItemModal()) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.closeEditor(true);
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = document.getElementById('menu-editor');
+    if (!root) return;
+    const nodes = [...root.querySelectorAll<HTMLElement>('button, input, select, textarea')].filter((node) => !node.hasAttribute('disabled'));
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (!first || !last) return;
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
     }
   }
 }

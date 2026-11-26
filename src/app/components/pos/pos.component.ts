@@ -10,6 +10,9 @@ import { IconComponent } from '../shared/icon.component';
   selector: 'app-pos',
   standalone: true,
   imports: [CommonModule, FormsModule, IconComponent],
+  styles: [`
+    .term-add:disabled { background: var(--bg-muted); color: var(--ink-secondary); opacity: 1; cursor: not-allowed; }
+  `],
   template: `
     <div class="term-bleed" [attr.data-terminal-theme]="terminalDark() ? 'dark' : 'light'">
       <div class="term-shell">
@@ -88,9 +91,13 @@ import { IconComponent } from '../shared/icon.component';
                       <p class="term-meta">{{ item.preparationTime }}m prep{{ item.variants?.length ? ' · ' + item.variants!.length + ' sizes' : '' }}</p>
                       <div class="term-foot">
                         <span class="tabular">₹{{ item.price }}</span>
-                        <button type="button" class="term-add" (click)="openItemConfig(item, $event)">
-                          <app-icon name="plus" [size]="14"></app-icon>
-                          <span>Add</span>
+                        <button type="button" class="term-add" [disabled]="!item.isAvailable" (click)="openItemConfig(item, $event)">
+                          @if (item.isAvailable) {
+                            <app-icon name="plus" [size]="14"></app-icon>
+                            <span>Add</span>
+                          } @else {
+                            <span>86</span>
+                          }
                         </button>
                       </div>
                     </article>
@@ -392,6 +399,7 @@ export class PosComponent implements OnInit {
   }
 
   openItemConfig(item: MenuItem, event?: Event) {
+    if (!item.isAvailable) return;
     this.configTrigger = (event?.currentTarget as HTMLElement) ?? null;
     if ((item.variants && item.variants.length > 0) || (item.modifiers && item.modifiers.length > 0)) {
       this.configuringItem.set(item);
