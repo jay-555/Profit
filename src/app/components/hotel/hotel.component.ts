@@ -34,7 +34,7 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
     .room-flag { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border-hairline); font-size: 13px; }
     .room-flag[data-state="available"], .room-flag[data-state="clean"] { background: #E7F6EE; color: #14532D; border-color: #BBF7D0; }
     .room-flag[data-state="occupied"] { background: #F8F1EA; color: var(--ink-primary); border-color: var(--accent-primary); }
-    .room-flag[data-state="reserved"], .room-flag[data-state="inspecting"] { background: #FBF6EA; color: #3F2E12; border-color: #E7D7A8; }
+    .room-flag[data-state="reserved"], .room-flag[data-state="inspecting"], .room-flag[data-state="departing"] { background: #FBF6EA; color: #3F2E12; border-color: #E7D7A8; }
     .room-flag[data-state="maintenance"], .room-flag[data-state="dirty"] { background: #F8E8E8; color: #7F1D1D; border-color: #E7C1C1; }
     .room-flag[data-state="in-progress"] { background: var(--bg-muted); color: var(--ink-primary); }
     .rack-scroll { overflow-x: auto; border: 1px solid var(--border-hairline); border-radius: 10px; background: var(--bg-surface); }
@@ -46,7 +46,7 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
     }
     .rack-cell { min-height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 6px; border: 1px solid var(--border-hairline); }
     .rack-cell[data-state="Occupied"] { background: #F8F1EA; }
-    .rack-cell[data-state="Reserved"] { background: #FBF6EA; }
+    .rack-cell[data-state="Reserved"], .rack-cell[data-state="Departing today"] { background: #FBF6EA; }
     .rack-cell[data-state="Maintenance"] { background: #F8E8E8; }
     .book-drawer label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-secondary); }
     .book-drawer input, .book-drawer select {
@@ -102,9 +102,9 @@ import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
               <article class="room-card">
                 <div class="book-card-top">
                   <span class="room-no">{{ room.roomNumber }}</span>
-                  <span class="room-flag" [attr.data-state]="room.status">
-                    <app-icon [name]="statusIcon(room.status)" [size]="14"></app-icon>
-                    <span>{{ statusLabel(room.status) }}</span>
+                  <span class="room-flag" [attr.data-state]="departingToday(room) ? 'departing' : room.status">
+                    <app-icon [name]="departingToday(room) ? 'calendar' : statusIcon(room.status)" [size]="14"></app-icon>
+                    <span>{{ departingToday(room) ? 'Departing today' : statusLabel(room.status) }}</span>
                   </span>
                 </div>
                 <p class="book-muted">{{ room.type }} · floor {{ room.floor }}</p>
@@ -380,7 +380,17 @@ export class HotelComponent {
     return 'In progress';
   }
 
+  departingToday(room: Room): boolean {
+    const today = this.days()[0]?.key;
+    if (!today) return false;
+    if (room.status === 'occupied' && room.currentGuest?.checkOut === today) return true;
+    return this.hospitality.reservations().some((reservation) => reservation.roomNumber === room.roomNumber && reservation.checkOut === today && reservation.status !== 'cancelled' && reservation.status !== 'checked-out');
+  }
+
   nightState(room: Room, key: string): string {
+    const today = this.days()[0]?.key;
+    const leaving = this.hospitality.reservations().some((reservation) => reservation.roomNumber === room.roomNumber && reservation.checkOut === key && reservation.status !== 'cancelled' && reservation.status !== 'checked-out') || (room.status === 'occupied' && room.currentGuest?.checkOut === key);
+    if (key === today && leaving) return 'Departing today';
     const stay = this.hospitality.reservations().find((reservation) => reservation.roomNumber === room.roomNumber && reservation.status !== 'cancelled' && reservation.status !== 'checked-out' && key >= reservation.checkIn && key < reservation.checkOut);
     if (stay) return stay.status === 'checked-in' ? 'Occupied' : 'Reserved';
     if (room.status === 'maintenance') return 'Maintenance';
