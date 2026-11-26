@@ -1,9 +1,9 @@
-import { Component, signal, computed, inject } from '@angular/core';
+import { Component, HostListener, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HospitalityService } from '../../services/hospitality.service';
 import { RoleService } from '../../services/role.service';
-import { Customer, CustomerSegment, LoyaltyTier } from '../../models/hospitality.model';
+import { Customer, CustomerSegment, LoyaltyTier, Order } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
 import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
 import { ToastService } from '../../services/toast.service';
@@ -13,388 +13,286 @@ import { ExportService } from '../../services/export.service';
   selector: 'app-crm',
   standalone: true,
   imports: [CommonModule, FormsModule, IconComponent, RoleGuardGateComponent],
+  styles: [`
+    :host { display: block; min-width: 0; max-width: 100%; }
+    .book-page, .book-filters { min-width: 0; max-width: 100%; }
+    .cat-pills { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+    .cat-pills button { min-height: 40px; }
+    .cat-pills button.is-active { background: var(--ink-primary); color: var(--bg-surface); border-color: var(--ink-primary); }
+    .guest-name { font-weight: 650; }
+    .book-drawer label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-secondary); }
+    .book-drawer input, .book-drawer select {
+      min-height: 40px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-hairline);
+      background: var(--bg-surface); color: var(--ink-primary); color-scheme: light; font: inherit;
+    }
+    .guest-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .guest-stat { padding: 10px; border: 1px solid var(--border-hairline); border-radius: 8px; background: var(--bg-canvas); }
+    .guest-stat span { display: block; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); }
+    .guest-notes { margin: 0; padding: 10px; background: #FBF6EA; color: #3F2E12; border-radius: 8px; }
+    .guest-visits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    .guest-visits li, .book-meta div { display: flex; justify-content: space-between; gap: 12px; }
+    .book-drawer .book-row-actions button, .book-drawer .book-primary { min-height: 44px; }
+  `],
   template: `
     @if (!roleService.isManager()) {
       <app-role-guard-gate requiredRole="General Manager"></app-role-guard-gate>
     } @else {
-      <div class="space-y-6">
-        <!-- Header -->
-        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-slate-200">
+      <div class="book-page">
+        <header class="book-bar">
           <div>
-            <div class="flex items-center gap-2">
-              <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Customer Relationship Management (CRM)</h1>
-              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-                {{ hospitality.customers().length }} Registered Guests
-              </span>
-            </div>
-            <p class="text-sm text-slate-500 mt-0.5">
-              360° guest profiles, VIP tracking, lifetime dining expenditure and visit retention.
-            </p>
+            <p class="book-kicker">{{ filteredCustomers().length }} shown · {{ hospitality.customers().length }} on the book</p>
+            <h1 class="book-title">Guests</h1>
           </div>
+          <div class="book-actions">
+            <button type="button" (click)="exportCsv()">Export guests</button>
+            <button type="button" class="book-primary" (click)="openAdd($event)">Add guest</button>
+          </div>
+        </header>
 
-        <div class="flex items-center gap-2.5">
-          <button
-            (click)="exportCsv()"
-            class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium text-sm transition-colors"
-          >
-            <app-icon name="download" [size]="15"></app-icon>
-            <span>Export Guests</span>
-          </button>
-          <button
-            (click)="showAddModal.set(true)"
-            class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm transition-all shadow-sm"
-          >
-            <app-icon name="plus" [size]="16" class="text-emerald-400"></app-icon>
-            <span>Add New Guest</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Segment Filter Cards -->
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <button
-          (click)="selectedSegment.set('all')"
-          class="p-4 rounded-2xl border text-left transition-all"
-          [ngClass]="selectedSegment() === 'all' ? 'bg-slate-900 text-white border-slate-900 shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-        >
-          <span class="text-xs opacity-75 font-medium block">All Guests</span>
-          <div class="text-2xl font-bold mt-1">{{ hospitality.customers().length }}</div>
-        </button>
-
-        <button
-          (click)="selectedSegment.set('VIP')"
-          class="p-4 rounded-2xl border text-left transition-all"
-          [ngClass]="selectedSegment() === 'VIP' ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-        >
-          <span class="text-xs opacity-75 font-medium block">★ VIP Dining Club</span>
-          <div class="text-2xl font-bold mt-1">{{ countSegment('VIP') }}</div>
-        </button>
-
-        <button
-          (click)="selectedSegment.set('Regular')"
-          class="p-4 rounded-2xl border text-left transition-all"
-          [ngClass]="selectedSegment() === 'Regular' ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-        >
-          <span class="text-xs opacity-75 font-medium block">Regular Guests</span>
-          <div class="text-2xl font-bold mt-1">{{ countSegment('Regular') }}</div>
-        </button>
-
-        <button
-          (click)="selectedSegment.set('At Risk')"
-          class="p-4 rounded-2xl border text-left transition-all"
-          [ngClass]="selectedSegment() === 'At Risk' ? 'bg-amber-600 text-white border-amber-600 shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-        >
-          <span class="text-xs opacity-75 font-medium block">At Risk (>30d no visit)</span>
-          <div class="text-2xl font-bold mt-1">{{ countSegment('At Risk') }}</div>
-        </button>
-      </div>
-
-      <!-- Search & Filters Toolbar -->
-      <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between gap-3">
-        <div class="relative flex-1 max-w-md">
-          <app-icon name="search" [size]="14" class="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"></app-icon>
-          <input
-            type="text"
-            placeholder="Search by guest name, phone, email, notes..."
-            [(ngModel)]="searchQuery"
-            class="w-full pl-9 pr-4 py-1.5 text-xs bg-slate-50 focus:bg-white rounded-xl border border-slate-200 focus:outline-none"
-          />
-        </div>
-
-        <span class="text-xs text-slate-500 font-medium">
-          Showing {{ filteredCustomers().length }} matching guests
-        </span>
-      </div>
-
-      <!-- Customer Directory Table -->
-      <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div class="overflow-x-auto">
-          <table class="w-full text-left text-xs text-slate-600">
-            <thead class="bg-slate-50/80 text-[11px] uppercase font-bold text-slate-500 border-b border-slate-100">
-              <tr>
-                <th class="px-5 py-3.5">Guest Profile</th>
-                <th class="px-5 py-3.5">Contact Details</th>
-                <th class="px-5 py-3.5">Segment & Tier</th>
-                <th class="px-5 py-3.5">Visits Count</th>
-                <th class="px-5 py-3.5">Lifetime Spend</th>
-                <th class="px-5 py-3.5">Loyalty Points</th>
-                <th class="px-5 py-3.5">Last Visit</th>
-                <th class="px-5 py-3.5 text-right">View 360°</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-              @for (cust of filteredCustomers(); track cust.id) {
-                <tr
-                  (click)="selectedCustomer.set(cust)"
-                  class="hover:bg-slate-50/70 transition-colors cursor-pointer group"
-                >
-                  <td class="px-5 py-3.5">
-                    <div class="flex items-center gap-3">
-                      <img [src]="cust.avatar" class="w-9 h-9 rounded-full object-cover border border-slate-200" />
-                      <div>
-                        <div class="font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">
-                          {{ cust.name }}
-                        </div>
-                        <span class="text-[10px] text-slate-400 block line-clamp-1 max-w-[150px]">{{ cust.notes }}</span>
-                      </div>
-                    </div>
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <div class="font-semibold text-slate-800">{{ cust.phone }}</div>
-                    <span class="text-[11px] text-slate-400">{{ cust.email }}</span>
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <span
-                      class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase"
-                      [ngClass]="{
-                        'bg-purple-100 text-purple-800 border border-purple-200': cust.segment === 'VIP',
-                        'bg-emerald-100 text-emerald-800 border border-emerald-200': cust.segment === 'Regular',
-                        'bg-blue-100 text-blue-800 border border-blue-200': cust.segment === 'New',
-                        'bg-amber-100 text-amber-800 border border-amber-200': cust.segment === 'At Risk'
-                      }"
-                    >
-                      {{ cust.segment }}
-                    </span>
-                    <span class="text-[10px] font-bold text-slate-500 block mt-0.5">
-                      {{ cust.tier }} Tier
-                    </span>
-                  </td>
-                  <td class="px-5 py-3.5 font-bold text-slate-900">
-                    {{ cust.totalVisits }} visits
-                  </td>
-                  <td class="px-5 py-3.5 font-bold text-slate-900 text-sm">
-                    ₹{{ cust.totalSpent | number:'1.0-0' }}
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <span class="font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200">
-                      ★ {{ cust.loyaltyPoints }} pts
-                    </span>
-                  </td>
-                  <td class="px-5 py-3.5 font-medium text-slate-600">
-                    {{ cust.lastVisitDate }}
-                  </td>
-                  <td class="px-5 py-3.5 text-right">
-                    <button class="px-3 py-1.5 rounded-xl border border-slate-200 text-slate-700 font-semibold hover:bg-slate-100 text-xs">
-                      Profile →
-                    </button>
-                  </td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- CUSTOMER DETAIL DRAWER -->
-      @if (selectedCustomer()) {
-        <div class="fixed inset-0 z-50 overflow-hidden bg-slate-900/40 backdrop-blur-xs flex justify-end">
-          <div class="w-full max-w-md bg-white h-full shadow-2xl flex flex-col justify-between overflow-y-auto animate-in slide-in-from-right duration-200">
-            <!-- Header -->
-            <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-white sticky top-0 z-10">
-              <div class="flex items-center gap-3">
-                <img [src]="selectedCustomer()!.avatar" class="w-12 h-12 rounded-full object-cover border-2 border-indigo-200" />
-                <div>
-                  <h3 class="text-base font-bold text-slate-900">{{ selectedCustomer()!.name }}</h3>
-                  <span class="text-xs font-semibold text-indigo-600">{{ selectedCustomer()!.tier }} Member · {{ selectedCustomer()!.segment }}</span>
-                </div>
-              </div>
-              <button (click)="selectedCustomer.set(null)" class="text-slate-400 hover:text-slate-600">
-                <app-icon name="x" [size]="16"></app-icon>
+        <div class="book-filters">
+          <div class="cat-pills" role="group" aria-label="Guest segment">
+            @for (segment of segments; track segment.id) {
+              <button type="button" [class.is-active]="selectedSegment() === segment.id" [attr.aria-pressed]="selectedSegment() === segment.id" (click)="selectedSegment.set(segment.id)">
+                {{ segment.label }} {{ segment.id === 'all' ? hospitality.customers().length : countSegment(segment.id) }}
               </button>
-            </div>
+            }
+          </div>
+          <label class="book-search">
+            <span>Search</span>
+            <input [ngModel]="searchQuery()" (ngModelChange)="searchQuery.set($event)" placeholder="Name, phone, email, notes" />
+          </label>
+        </div>
 
-            <!-- Content -->
-            <div class="p-5 space-y-5 flex-1 text-xs text-slate-700">
-              <!-- Stats Row -->
-              <div class="grid grid-cols-3 gap-2 text-center">
-                <div class="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                  <span class="text-[10px] text-slate-400 block">Total Spend</span>
-                  <div class="font-bold text-sm text-slate-900 mt-0.5">₹{{ selectedCustomer()!.totalSpent | number:'1.0-0' }}</div>
+        @if (filteredCustomers().length === 0) {
+          <p class="book-empty">No guests match. Clear the segment or the search.</p>
+        } @else {
+          <div class="book-table-wrap">
+            <table class="book-table">
+              <thead>
+                <tr>
+                  <th>Guest</th>
+                  <th>Contact</th>
+                  <th>Segment</th>
+                  <th class="is-num">Visits</th>
+                  <th class="is-num">Spend</th>
+                  <th class="is-num">Points</th>
+                  <th>Last visit</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (guest of filteredCustomers(); track guest.id) {
+                  <tr>
+                    <td>
+                      <div class="guest-name">{{ guest.name }}</div>
+                      <div class="book-muted">{{ guest.tier }} · {{ guest.notes }}</div>
+                    </td>
+                    <td>
+                      <div class="tabular">{{ guest.phone }}</div>
+                      <div class="book-muted">{{ guest.email }}</div>
+                    </td>
+                    <td>{{ guest.segment }}</td>
+                    <td class="is-num tabular">{{ guest.totalVisits }}</td>
+                    <td class="is-num tabular">₹{{ guest.totalSpent | number: '1.0-0' }}</td>
+                    <td class="is-num tabular">{{ guest.loyaltyPoints }}</td>
+                    <td>{{ guest.lastVisitDate }}</td>
+                    <td class="book-row-actions">
+                      <button type="button" (click)="openGuest(guest, $event)">Profile</button>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <div class="book-cards">
+            @for (guest of filteredCustomers(); track guest.id) {
+              <article class="book-card">
+                <div class="book-card-top">
+                  <strong>{{ guest.name }}</strong>
+                  <span>{{ guest.segment }}</span>
                 </div>
-                <div class="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                  <span class="text-[10px] text-slate-400 block">Visits</span>
-                  <div class="font-bold text-sm text-slate-900 mt-0.5">{{ selectedCustomer()!.totalVisits }}</div>
+                <p class="book-muted">{{ guest.tier }} · {{ guest.phone }}</p>
+                <p class="tabular">{{ guest.totalVisits }} visits · ₹{{ guest.totalSpent | number: '1.0-0' }} · {{ guest.loyaltyPoints }} pts</p>
+                <div class="book-row-actions">
+                  <button type="button" (click)="openGuest(guest, $event)">Profile</button>
                 </div>
-                <div class="p-3 bg-amber-50 rounded-xl border border-amber-200">
-                  <span class="text-[10px] text-amber-700 block">Reward Points</span>
-                  <div class="font-bold text-sm text-amber-900 mt-0.5">★ {{ selectedCustomer()!.loyaltyPoints }}</div>
-                </div>
-              </div>
+              </article>
+            }
+          </div>
+        }
 
-              <!-- Contact & Details -->
-              <div class="space-y-2 p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                <div class="flex justify-between">
-                  <span class="text-slate-400">Phone:</span>
-                  <span class="font-mono font-semibold text-slate-800">{{ selectedCustomer()!.phone }}</span>
-                </div>
-                <div class="flex justify-between">
-                  <span class="text-slate-400">Email:</span>
-                  <span class="font-medium text-slate-800">{{ selectedCustomer()!.email }}</span>
-                </div>
-                <div class="flex justify-between">
-                  <span class="text-slate-400">Last Seen:</span>
-                  <span class="font-medium text-slate-800">{{ selectedCustomer()!.lastVisitDate }}</span>
-                </div>
-              </div>
-
-              <!-- Favorite Items -->
-              <div>
-                <span class="font-bold text-slate-900 block mb-2">Favorite Dishes:</span>
-                <div class="flex flex-wrap gap-1.5">
-                  @for (fav of selectedCustomer()!.favoriteItems; track fav) {
-                    <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200">
-                      🍛 {{ fav }}
-                    </span>
-                  }
-                </div>
-              </div>
-
-              <!-- Notes / Special Care -->
-              <div>
-                <span class="font-bold text-slate-900 block mb-1">Staff Hospitality Notes:</span>
-                <p class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 leading-relaxed italic">
-                  "{{ selectedCustomer()!.notes }}"
-                </p>
-              </div>
-
-              <!-- Quick Action: Issue Complementary Coupon -->
-              <div class="pt-2 border-t border-slate-200">
-                <button
-                  (click)="sendPersonalPromo()"
-                  class="w-full py-2.5 rounded-xl bg-slate-900 text-white font-bold flex items-center justify-center gap-2 hover:bg-slate-800"
-                >
-                  <app-icon name="sparkles" [size]="14" class="text-amber-400"></app-icon>
-                  <span>Dispatch VIP Exclusive Offer SMS</span>
+        @if (selectedCustomer(); as guest) {
+          <div class="book-scrim" (click)="closeGuest(true)">
+            <aside id="guest-profile" class="book-drawer" role="dialog" aria-modal="true" aria-labelledby="guest-profile-title" (click)="$event.stopPropagation()">
+              <div class="book-card-top">
+                <h2 id="guest-profile-title">{{ guest.name }}</h2>
+                <button type="button" (click)="closeGuest(true)" aria-label="Close guest profile">
+                  <app-icon name="x" [size]="16"></app-icon>
                 </button>
               </div>
-            </div>
-
-            <!-- Drawer Footer -->
-            <div class="p-5 border-t border-slate-100 bg-slate-50 flex items-center gap-3">
-              <button
-                (click)="selectedCustomer.set(null)"
-                class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs"
-              >
-                Close Profile
-              </button>
-            </div>
-          </div>
-        </div>
-      }
-
-      <!-- ADD GUEST MODAL -->
-      @if (showAddModal()) {
-        <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 text-xs">
-            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 class="text-base font-bold text-slate-900">Add Guest to CRM</h3>
-              <button (click)="showAddModal.set(false)" class="text-slate-400 hover:text-slate-600">
-                <app-icon name="x" [size]="16"></app-icon>
-              </button>
-            </div>
-
-            <div class="space-y-3.5 my-4">
+              <p class="book-muted">{{ guest.tier }} member · {{ guest.segment }}</p>
+              <div class="guest-stats">
+                <div class="guest-stat"><span>Spend</span><strong class="tabular">₹{{ guest.totalSpent | number: '1.0-0' }}</strong></div>
+                <div class="guest-stat"><span>Visits</span><strong class="tabular">{{ guest.totalVisits }}</strong></div>
+                <div class="guest-stat"><span>Points</span><strong class="tabular">{{ guest.loyaltyPoints }}</strong></div>
+              </div>
+              <div class="book-meta">
+                <div><span>Phone</span><span class="tabular">{{ guest.phone }}</span></div>
+                <div><span>Email</span><span>{{ guest.email }}</span></div>
+                <div><span>Last visit</span><span>{{ guest.lastVisitDate }}</span></div>
+              </div>
               <div>
-                <label class="font-semibold text-slate-700 block mb-1">Full Name</label>
-                <input type="text" [(ngModel)]="newCustName" placeholder="e.g. Radhika Sharma" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200" />
+                <p class="book-kicker">Preferences</p>
+                <p>{{ guest.favoriteItems.join(', ') || 'No favourite dishes noted' }}</p>
               </div>
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Phone Number</label>
-                  <input type="text" [(ngModel)]="newCustPhone" placeholder="+91 98290 00112" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200" />
-                </div>
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Email</label>
-                  <input type="email" [(ngModel)]="newCustEmail" placeholder="radhika@example.com" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200" />
-                </div>
+              <p class="guest-notes">{{ guest.notes }}</p>
+              <div>
+                <p class="book-kicker">Visit history</p>
+                @if (visits(guest).length === 0) {
+                  <p class="book-muted">No tickets on file for this phone or name.</p>
+                } @else {
+                  <ul class="guest-visits">
+                    @for (order of visits(guest); track order.id) {
+                      <li>
+                        <span>{{ order.orderNumber }} · {{ order.createdAt }}</span>
+                        <span class="tabular">₹{{ order.total }}</span>
+                      </li>
+                    }
+                  </ul>
+                }
               </div>
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Segment</label>
-                  <select [(ngModel)]="newCustSegment" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200">
-                    <option value="New">New Guest</option>
+              <label>
+                Award points
+                <input type="number" min="1" [(ngModel)]="awardAmount" name="award" />
+              </label>
+              <div class="book-row-actions">
+                <button type="button" (click)="award(guest)">Award</button>
+                <button type="button" (click)="sendPersonalPromo(guest)">Send offer</button>
+                <button type="button" class="book-primary" (click)="closeGuest(true)">Close</button>
+              </div>
+            </aside>
+          </div>
+        }
+
+        @if (showAddModal()) {
+          <div class="book-scrim" (click)="closeAdd(true)">
+            <form id="guest-add" class="book-drawer" role="dialog" aria-modal="true" aria-labelledby="guest-add-title" (click)="$event.stopPropagation()" (submit)="$event.preventDefault(); saveNewGuest()">
+              <div class="book-card-top">
+                <h2 id="guest-add-title">Add guest</h2>
+                <button type="button" (click)="closeAdd(true)" aria-label="Close add guest">
+                  <app-icon name="x" [size]="16"></app-icon>
+                </button>
+              </div>
+              <label>Full name<input [(ngModel)]="newCustName" name="name" required /></label>
+              <div class="floor-pair">
+                <label>Phone<input [(ngModel)]="newCustPhone" name="phone" required /></label>
+                <label>Email<input type="email" [(ngModel)]="newCustEmail" name="email" /></label>
+              </div>
+              <div class="floor-pair">
+                <label>
+                  Segment
+                  <select [(ngModel)]="newCustSegment" name="segment">
+                    <option value="New">New</option>
                     <option value="Regular">Regular</option>
                     <option value="VIP">VIP</option>
                   </select>
-                </div>
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Membership Tier</label>
-                  <select [(ngModel)]="newCustTier" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200">
+                </label>
+                <label>
+                  Tier
+                  <select [(ngModel)]="newCustTier" name="tier">
                     <option value="Silver">Silver</option>
                     <option value="Gold">Gold</option>
                     <option value="Platinum">Platinum</option>
                   </select>
-                </div>
+                </label>
               </div>
-              <div>
-                <label class="font-semibold text-slate-700 block mb-1">Dietary Preferences & Notes</label>
-                <input type="text" [(ngModel)]="newCustNotes" placeholder="Prefers corner table, Jain food preferences..." class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200" />
+              <label>Notes<input [(ngModel)]="newCustNotes" name="notes" placeholder="Corner table, Jain menu" /></label>
+              <div class="book-row-actions">
+                <button type="button" (click)="closeAdd(true)">Cancel</button>
+                <button type="submit" class="book-primary">Save guest</button>
               </div>
-            </div>
-
-            <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
-              <button
-                (click)="showAddModal.set(false)"
-                class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                (click)="saveNewGuest()"
-                class="px-5 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800"
-              >
-                Save Guest Profile
-              </button>
-            </div>
+            </form>
           </div>
-        </div>
-      }
-    </div>
-  }
+        }
+      </div>
+    }
   `,
 })
 export class CrmComponent {
   public roleService = inject(RoleService);
+  public hospitality = inject(HospitalityService);
+  private toast = inject(ToastService);
+  private exporter = inject(ExportService);
+
+  readonly segments: { id: 'all' | CustomerSegment; label: string }[] = [
+    { id: 'all', label: 'All' },
+    { id: 'VIP', label: 'VIP' },
+    { id: 'Regular', label: 'Regular' },
+    { id: 'New', label: 'New' },
+    { id: 'At Risk', label: 'At risk' },
+  ];
+
   selectedSegment = signal<'all' | CustomerSegment>('all');
-  searchQuery = '';
+  searchQuery = signal('');
   selectedCustomer = signal<Customer | null>(null);
   showAddModal = signal(false);
-
+  awardAmount = 100;
   newCustName = '';
   newCustPhone = '';
   newCustEmail = '';
   newCustSegment: CustomerSegment = 'New';
   newCustTier: LoyaltyTier = 'Silver';
   newCustNotes = '';
+  private trigger: HTMLElement | null = null;
 
   readonly filteredCustomers = computed(() => {
-    const seg = this.selectedSegment();
-    const q = this.searchQuery.toLowerCase().trim();
-
-    return this.hospitality.customers().filter((c) => {
-      if (seg !== 'all' && c.segment !== seg) return false;
-      if (!q) return true;
-      return (
-        c.name.toLowerCase().includes(q) ||
-        c.phone.toLowerCase().includes(q) ||
-        c.email.toLowerCase().includes(q) ||
-        c.notes.toLowerCase().includes(q)
-      );
+    const segment = this.selectedSegment();
+    const query = this.searchQuery().toLowerCase().trim();
+    return this.hospitality.customers().filter((guest) => {
+      if (segment !== 'all' && guest.segment !== segment) return false;
+      if (!query) return true;
+      return guest.name.toLowerCase().includes(query) || guest.phone.toLowerCase().includes(query) || guest.email.toLowerCase().includes(query) || guest.notes.toLowerCase().includes(query);
     });
   });
 
-  constructor(
-    public hospitality: HospitalityService,
-    private toast: ToastService,
-    private exporter: ExportService
-  ) {}
-
-  countSegment(seg: CustomerSegment): number {
-    return this.hospitality.customers().filter((c) => c.segment === seg).length;
+  countSegment(segment: CustomerSegment): number {
+    return this.hospitality.customers().filter((guest) => guest.segment === segment).length;
   }
 
-  sendPersonalPromo() {
-    this.toast.success('SMS Dispatched', `VIP festive promotion code sent to ${this.selectedCustomer()?.phone}`);
+  visits(guest: Customer): Order[] {
+    return this.hospitality.orders().filter((order) => order.customerPhone === guest.phone || order.customerName === guest.name);
+  }
+
+  openGuest(guest: Customer, event: Event) {
+    this.trigger = event.currentTarget as HTMLElement;
+    this.selectedCustomer.set(guest);
+    setTimeout(() => document.querySelector<HTMLElement>('#guest-profile button')?.focus(), 50);
+  }
+
+  closeGuest(restore: boolean) {
+    this.selectedCustomer.set(null);
+    if (restore) setTimeout(() => this.trigger?.focus(), 0);
+  }
+
+  openAdd(event: Event) {
+    this.trigger = event.currentTarget as HTMLElement;
+    this.showAddModal.set(true);
+    setTimeout(() => document.querySelector<HTMLElement>('#guest-add input')?.focus(), 50);
+  }
+
+  closeAdd(restore: boolean) {
+    this.showAddModal.set(false);
+    if (restore) setTimeout(() => this.trigger?.focus(), 0);
+  }
+
+  award(guest: Customer) {
+    this.hospitality.awardLoyaltyPoints(guest.id, this.awardAmount);
+    const fresh = this.hospitality.customers().find((entry) => entry.id === guest.id);
+    if (fresh) this.selectedCustomer.set(fresh);
+  }
+
+  sendPersonalPromo(guest: Customer) {
+    this.toast.success('SMS Dispatched', `VIP festive promotion code sent to ${guest.phone}`);
   }
 
   saveNewGuest() {
@@ -402,7 +300,6 @@ export class CrmComponent {
       this.toast.error('Validation Error', 'Guest name and phone are required');
       return;
     }
-
     this.hospitality.addCustomer({
       name: this.newCustName,
       phone: this.newCustPhone,
@@ -417,23 +314,40 @@ export class CrmComponent {
       notes: this.newCustNotes || 'First time walk-in guest.',
       avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
     });
-
-    this.showAddModal.set(false);
+    this.newCustName = '';
+    this.newCustPhone = '';
+    this.closeAdd(true);
   }
 
   exportCsv() {
     const headers = ['Guest Name', 'Phone', 'Email', 'Segment', 'Tier', 'Visits', 'Total Spent (INR)', 'Loyalty Points', 'Last Visit'];
-    const rows = this.hospitality.customers().map((c) => [
-      c.name,
-      c.phone,
-      c.email,
-      c.segment,
-      c.tier,
-      c.totalVisits,
-      c.totalSpent,
-      c.loyaltyPoints,
-      c.lastVisitDate,
-    ]);
+    const rows = this.hospitality.customers().map((guest) => [guest.name, guest.phone, guest.email, guest.segment, guest.tier, guest.totalVisits, guest.totalSpent, guest.loyaltyPoints, guest.lastVisitDate]);
     this.exporter.downloadCsv('HospitalityOS-CRM-Guests', headers, rows);
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  onKeydown(event: KeyboardEvent) {
+    const open = this.selectedCustomer() ? 'guest-profile' : this.showAddModal() ? 'guest-add' : '';
+    if (!open) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (this.selectedCustomer()) this.closeGuest(true);
+      else this.closeAdd(true);
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = document.getElementById(open);
+    if (!root) return;
+    const nodes = [...root.querySelectorAll<HTMLElement>('button, input, select, textarea')].filter((node) => !node.hasAttribute('disabled'));
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (!first || !last) return;
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 }

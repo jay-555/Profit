@@ -690,6 +690,10 @@ export class HospitalityService {
 
   // --- HOTEL ACTIONS ---
   updateRoomStatus(roomId: string, status: RoomStatus, housekeeping?: HousekeepingStatus) {
+    if (!this.role.hasPermission('canAccessHotelPms')) {
+      this.toast.error('Not permitted', 'This role cannot change a room.');
+      return;
+    }
     this.rooms.update((list) => {
       const updated = list.map((rm) => {
         if (rm.id === roomId || rm.roomNumber === roomId) {
@@ -697,6 +701,7 @@ export class HospitalityService {
             ...rm,
             status,
             housekeeping: housekeeping || rm.housekeeping,
+            currentGuest: status === 'available' ? undefined : rm.currentGuest,
           };
         }
         return rm;
@@ -708,10 +713,35 @@ export class HospitalityService {
   }
 
   checkInGuest(reservationId: string) {
+    if (!this.role.hasPermission('canAccessHotelPms')) {
+      this.toast.error('Not permitted', 'This role cannot check a guest in.');
+      return;
+    }
     this.reservations.update((list) => {
       const updated = list.map((res) => {
         if (res.id === reservationId) {
           this.updateRoomStatus(res.roomNumber, 'occupied', 'clean');
+          this.rooms.update((rooms) => {
+            const next = rooms.map((room) =>
+              room.roomNumber === res.roomNumber
+                ? {
+                    ...room,
+                    status: 'occupied' as RoomStatus,
+                    housekeeping: 'clean' as HousekeepingStatus,
+                    currentGuest: {
+                      name: res.guestName,
+                      phone: res.guestPhone,
+                      checkIn: res.checkIn,
+                      checkOut: res.checkOut,
+                      folioAmount: room.currentGuest?.folioAmount ?? res.totalAmount,
+                      adults: room.currentGuest?.adults ?? 1,
+                    },
+                  }
+                : room
+            );
+            this.saveToStorage('rooms', next);
+            return next;
+          });
           return { ...res, status: 'checked-in' as const };
         }
         return res;
@@ -723,6 +753,10 @@ export class HospitalityService {
   }
 
   checkOutGuest(reservationId: string) {
+    if (!this.role.hasPermission('canAccessHotelPms')) {
+      this.toast.error('Not permitted', 'This role cannot check a guest out.');
+      return;
+    }
     this.reservations.update((list) => {
       const updated = list.map((res) => {
         if (res.id === reservationId) {
@@ -739,6 +773,10 @@ export class HospitalityService {
 
   // --- CRM & COUPON ACTIONS ---
   addCustomer(customerData: Omit<Customer, 'id'>) {
+    if (!this.role.isManager()) {
+      this.toast.error('Not permitted', 'Only a manager can add a guest.');
+      return;
+    }
     const newCust: Customer = {
       ...customerData,
       id: 'cust-' + Date.now(),
@@ -751,7 +789,26 @@ export class HospitalityService {
     this.toast.success('Customer Added', `${newCust.name} added to CRM.`);
   }
 
+  awardLoyaltyPoints(customerId: string, points: number) {
+    if (!this.role.isManager()) {
+      this.toast.error('Not permitted', 'Only a manager can award points.');
+      return;
+    }
+    const award = Math.max(0, Math.round(points));
+    if (!award) return;
+    this.customers.update((list) => {
+      const updated = list.map((customer) => (customer.id === customerId ? { ...customer, loyaltyPoints: customer.loyaltyPoints + award } : customer));
+      this.saveToStorage('customers', updated);
+      return updated;
+    });
+    this.toast.success('Points awarded', `${award} points added to the guest ledger.`);
+  }
+
   addCoupon(couponData: Omit<LoyaltyCoupon, 'id' | 'usageCount' | 'isActive'>) {
+    if (!this.role.isManager()) {
+      this.toast.error('Not permitted', 'Only a manager can publish a coupon.');
+      return;
+    }
     const newCoupon: LoyaltyCoupon = {
       ...couponData,
       id: 'c-' + Date.now(),
@@ -764,6 +821,159 @@ export class HospitalityService {
       return updated;
     });
     this.toast.success('Coupon Created', `Coupon code ${newCoupon.code} is now active.`);
+  }
+
+  redeemCoupon(code: string): boolean {
+    if (!this.role.isManager()) {
+      this.toast.error('Not permitted', 'Only a manager can redeem a code from the desk.');
+      return false;
+    }
+    const match = code.trim().toUpperCase();
+    const found = this.coupons().find((coupon) => coupon.code.toUpperCase() === match && coupon.isActive);
+    if (!found) {
+      this.toast.error('Invalid Coupon', `Code "${code}" is invalid or expired.`);
+      return false;
+    }
+    this.coupons.update((list) => {
+      const updated = list.map((coupon) => (coupon.id === found.id ? { ...coupon, usageCount: coupon.usageCount + 1 } : coupon));
+      this.saveToStorage('coupons', updated);
+      return updated;
+    });
+    this.toast.success('Coupon redeemed', `${found.code} recorded. The register still applies the same code at settlement.`);
+    return true;
+  }
+
+  bookRoom(input: { guestName: string; guestPhone: string; guestEmail?: string; roomNumber: string; nights: number }): HotelReservation | null {
+    if (!this.role.hasPermission('canAccessHotelPms')) {
+      this.toast.error('Not permitted', 'This role cannot book a room.');
+      return null;
+    }
+    const room = this.rooms().find((entry) => entry.roomNumber === input.roomNumber && entry.status === 'available');
+    if (!room || !input.guestName.trim()) {
+      this.toast.error('Room unavailable', 'Choose an open room and a guest name.');
+      return null;
+    }
+    const nights = Math.max(1, Math.round(input.nights) || 1);
+    const checkIn = this.dayKey(new Date());
+    const depart = new Date();
+    depart.setDate(depart.getDate() + nights);
+    const reservation: HotelReservation = {
+      id: 'res-' + Date.now(),
+      bookingNumber: '#RES-' + Math.floor(4500 + Math.random() * 400),
+      guestName: input.guestName.trim(),
+      guestPhone: input.guestPhone.trim() || '+91 98290 00000',
+      guestEmail: input.guestEmail?.trim() || 'guest@stay.in',
+      roomNumber: room.roomNumber,
+      roomType: room.type,
+      checkIn,
+      checkOut: this.dayKey(depart),
+      status: 'confirmed',
+      totalAmount: room.pricePerNight * nights,
+      paymentStatus: 'pending',
+      nights,
+    };
+    this.reservations.update((list) => {
+      const updated = [reservation, ...list];
+      this.saveToStorage('reservations', updated);
+      return updated;
+    });
+    this.rooms.update((list) => {
+      const updated = list.map((entry) => (entry.id === room.id ? { ...entry, status: 'reserved' as RoomStatus } : entry));
+      this.saveToStorage('rooms', updated);
+      return updated;
+    });
+    this.toast.success('Room booked', `${reservation.bookingNumber} holds ${room.roomNumber} for ${nights} nights.`);
+    return reservation;
+  }
+
+  checkInWalkIn(guestName: string, guestPhone: string, roomNumber: string, nights: number): boolean {
+    if (!this.role.hasPermission('canAccessHotelPms')) {
+      this.toast.error('Not permitted', 'This role cannot check a guest in.');
+      return false;
+    }
+    const room = this.rooms().find((entry) => entry.roomNumber === roomNumber);
+    if (!room || (room.status !== 'available' && room.status !== 'reserved')) {
+      this.toast.error('Room unavailable', 'That room is not ready for a walk-in.');
+      return false;
+    }
+    const stay = Math.max(1, Math.round(nights) || 1);
+    const checkIn = this.dayKey(new Date());
+    const depart = new Date();
+    depart.setDate(depart.getDate() + stay);
+    const checkOut = this.dayKey(depart);
+    this.rooms.update((list) => {
+      const updated = list.map((entry) =>
+        entry.id === room.id
+          ? {
+              ...entry,
+              status: 'occupied' as RoomStatus,
+              housekeeping: 'clean' as HousekeepingStatus,
+              currentGuest: {
+                name: guestName.trim() || 'Walk-in guest',
+                phone: guestPhone.trim() || '+91 98290 00000',
+                checkIn,
+                checkOut,
+                folioAmount: room.pricePerNight * stay,
+                adults: 1,
+              },
+            }
+          : entry
+      );
+      this.saveToStorage('rooms', updated);
+      return updated;
+    });
+    const reservation: HotelReservation = {
+      id: 'res-' + Date.now(),
+      bookingNumber: '#RES-' + Math.floor(4500 + Math.random() * 400),
+      guestName: guestName.trim() || 'Walk-in guest',
+      guestPhone: guestPhone.trim() || '+91 98290 00000',
+      guestEmail: 'walkin@stay.in',
+      roomNumber: room.roomNumber,
+      roomType: room.type,
+      checkIn,
+      checkOut,
+      status: 'checked-in',
+      totalAmount: room.pricePerNight * stay,
+      paymentStatus: 'pending',
+      nights: stay,
+    };
+    this.reservations.update((list) => {
+      const updated = [reservation, ...list];
+      this.saveToStorage('reservations', updated);
+      return updated;
+    });
+    this.toast.success('Check-In Complete', `Guest ${reservation.guestName} checked into Room ${room.roomNumber}.`);
+    return true;
+  }
+
+  addFolioCharge(roomNumber: string, amount: number) {
+    if (!this.role.hasPermission('canAccessHotelPms')) {
+      this.toast.error('Not permitted', 'This role cannot post a folio charge.');
+      return;
+    }
+    const charge = Math.max(0, Math.round(amount));
+    if (!charge) return;
+    let posted = false;
+    this.rooms.update((list) => {
+      const updated = list.map((room) => {
+        if (room.roomNumber !== roomNumber || !room.currentGuest) return room;
+        posted = true;
+        return { ...room, currentGuest: { ...room.currentGuest, folioAmount: room.currentGuest.folioAmount + charge } };
+      });
+      this.saveToStorage('rooms', updated);
+      return updated;
+    });
+    if (!posted) {
+      this.toast.error('No folio', 'Check the guest in before posting a charge.');
+      return;
+    }
+    this.toast.success('Folio updated', `₹${charge} posted to room ${roomNumber}.`);
+  }
+
+  private dayKey(date: Date): string {
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${date.getFullYear()}-${month}-${day}`;
   }
 
   // --- RESET ALL DEMO DATA ---

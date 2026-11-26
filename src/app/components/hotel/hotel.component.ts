@@ -1,10 +1,10 @@
-import { Component, signal, computed } from '@angular/core';
+import { Component, HostListener, computed, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HospitalityService } from '../../services/hospitality.service';
 import { EntitlementsService } from '../../services/entitlements.service';
 import { RoleService } from '../../services/role.service';
-import { HotelReservation, HousekeepingStatus, Room, RoomStatus, RoomType } from '../../models/hospitality.model';
+import { Room } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
 import { LockedFeatureComponent } from '../shared/locked-feature.component';
 import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
@@ -14,6 +14,52 @@ import { ToastService } from '../../services/toast.service';
   selector: 'app-hotel',
   standalone: true,
   imports: [CommonModule, FormsModule, IconComponent, LockedFeatureComponent, RoleGuardGateComponent],
+  styles: [`
+    :host { display: block; min-width: 0; max-width: 100%; }
+    .book-page, .book-filters { min-width: 0; max-width: 100%; }
+    .cat-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cat-pills button, .room-card button {
+      min-height: 44px; padding: 0 12px; border-radius: var(--radius-pill);
+      border: 1px solid var(--border-hairline); background: var(--bg-surface);
+      color: var(--ink-secondary); font: inherit; cursor: pointer;
+    }
+    .cat-pills button.is-active { background: var(--ink-primary); color: var(--bg-surface); border-color: var(--ink-primary); }
+    .room-card label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-secondary); }
+    .room-card input {
+      min-height: 40px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-hairline);
+      background: var(--bg-surface); color: var(--ink-primary); color-scheme: light; font: inherit;
+    }
+    .room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+    .room-card { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--border-hairline); border-radius: 10px; background: var(--bg-surface); }
+    .room-no { font-family: var(--font-mono); font-size: 1.5rem; font-weight: 650; }
+    .room-flag { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border-hairline); font-size: 13px; }
+    .room-flag[data-state="available"], .room-flag[data-state="clean"] { background: #E7F6EE; color: #14532D; border-color: #BBF7D0; }
+    .room-flag[data-state="occupied"] { background: #F8F1EA; color: var(--ink-primary); border-color: var(--accent-primary); }
+    .room-flag[data-state="reserved"], .room-flag[data-state="inspecting"] { background: #FBF6EA; color: #3F2E12; border-color: #E7D7A8; }
+    .room-flag[data-state="maintenance"], .room-flag[data-state="dirty"] { background: #F8E8E8; color: #7F1D1D; border-color: #E7C1C1; }
+    .room-flag[data-state="in-progress"] { background: var(--bg-muted); color: var(--ink-primary); }
+    .rack-scroll { overflow-x: auto; border: 1px solid var(--border-hairline); border-radius: 10px; background: var(--bg-surface); }
+    .rack-table { border-collapse: separate; border-spacing: 0; min-width: 760px; width: 100%; font-size: 13px; }
+    .rack-table th, .rack-table td { padding: 8px; border-bottom: 1px solid var(--border-hairline); text-align: center; min-width: 88px; }
+    .rack-table th:first-child, .rack-table td:first-child {
+      position: sticky; left: 0; z-index: 1; text-align: left; min-width: 120px; background: var(--bg-surface);
+      box-shadow: 1px 0 0 var(--border-hairline);
+    }
+    .rack-cell { min-height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 6px; border: 1px solid var(--border-hairline); }
+    .rack-cell[data-state="Occupied"] { background: #F8F1EA; }
+    .rack-cell[data-state="Reserved"] { background: #FBF6EA; }
+    .rack-cell[data-state="Maintenance"] { background: #F8E8E8; }
+    .book-drawer label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-secondary); }
+    .book-drawer input, .book-drawer select {
+      min-height: 40px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-hairline);
+      background: var(--bg-surface); color: var(--ink-primary); color-scheme: light; font: inherit;
+    }
+    .hk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+    .guest-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+    .guest-stat { padding: 12px; border: 1px solid var(--border-hairline); border-radius: 8px; background: var(--bg-surface); }
+    .guest-stat span { display: block; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); }
+    @media (max-width: 768px) { .guest-stats { grid-template-columns: 1fr 1fr; } }
+  `],
   template: `
     @if (!roleService.hasPermission('canAccessHotelPms')) {
       <app-role-guard-gate requiredRole="General Manager / Front Desk"></app-role-guard-gate>
@@ -24,260 +70,96 @@ import { ToastService } from '../../services/toast.service';
         description="Comprehensive property management: visual room timeline, reservations, folio billing, keycard check-in, and housekeeping dispatch."
       ></app-locked-feature>
     } @else {
-      <div class="space-y-6">
-        <!-- Header -->
-        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-slate-200">
+      <div class="book-page">
+        <header class="book-bar">
           <div>
-            <div class="flex items-center gap-2">
-              <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Hotel Property Management (PMS)</h1>
-              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800">
-                Amber Heritage Palace Hotel
-              </span>
-            </div>
-            <p class="text-sm text-slate-500 mt-0.5">
-              Live room status, front desk check-in/out, housekeeping workflow, and guest reservations.
-            </p>
+            <p class="book-kicker">{{ occupancyPercent() }}% occupied · {{ dirtyRoomsCount() }} rooms to clean</p>
+            <h1 class="book-title">Rooms</h1>
           </div>
+          <div class="book-actions">
+            <button type="button" (click)="openBook($event)">Book a room</button>
+            <button type="button" class="book-primary" (click)="openWalkIn($event)">Walk-in check-in</button>
+          </div>
+        </header>
 
-          <div class="flex items-center gap-2.5">
-            <button
-              (click)="showWalkInModal.set(true)"
-              class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm transition-all shadow-sm"
-            >
-              <app-icon name="plus" [size]="16" class="text-indigo-400"></app-icon>
-              <span>Walk-in Check-In</span>
-            </button>
-          </div>
+        <section class="guest-stats" aria-label="House count">
+          <div class="guest-stat"><span>Keys</span><strong class="tabular">{{ hospitality.rooms().length }}</strong></div>
+          <div class="guest-stat"><span>Available</span><strong class="tabular">{{ availableRoomsCount() }}</strong></div>
+          <div class="guest-stat"><span>Occupied</span><strong class="tabular">{{ occupiedRoomsCount() }}</strong></div>
+          <div class="guest-stat"><span>Reserved</span><strong class="tabular">{{ reservedRoomsCount() }}</strong></div>
+          <div class="guest-stat"><span>Dirty</span><strong class="tabular">{{ dirtyRoomsCount() }}</strong></div>
+        </section>
+
+        <div class="cat-pills" role="tablist" aria-label="Front desk">
+          <button type="button" role="tab" [class.is-active]="activeTab() === 'rooms'" [attr.aria-selected]="activeTab() === 'rooms'" (click)="activeTab.set('rooms')">Rooms</button>
+          <button type="button" role="tab" [class.is-active]="activeTab() === 'timeline'" [attr.aria-selected]="activeTab() === 'timeline'" (click)="activeTab.set('timeline')">7-day rack</button>
+          <button type="button" role="tab" [class.is-active]="activeTab() === 'reservations'" [attr.aria-selected]="activeTab() === 'reservations'" (click)="activeTab.set('reservations')">Bookings {{ hospitality.reservations().length }}</button>
+          <button type="button" role="tab" [class.is-active]="activeTab() === 'housekeeping'" [attr.aria-selected]="activeTab() === 'housekeeping'" (click)="activeTab.set('housekeeping')">Housekeeping</button>
         </div>
 
-        <!-- PMS KPI Cards -->
-        <div class="grid grid-cols-2 sm:grid-cols-5 gap-4">
-          <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-            <span class="text-xs text-slate-500 font-medium">Total Rooms</span>
-            <div class="text-2xl font-bold text-slate-900 mt-1">{{ hospitality.rooms().length }} Keys</div>
-            <span class="text-[11px] text-slate-400">Deluxe & Suites</span>
-          </div>
-
-          <div class="bg-white p-4 rounded-2xl border border-emerald-200 bg-emerald-50/20 shadow-xs">
-            <span class="text-xs text-emerald-800 font-medium">Available</span>
-            <div class="text-2xl font-bold text-emerald-600 mt-1">{{ availableRoomsCount() }}</div>
-            <span class="text-[11px] text-emerald-700">Ready for check-in</span>
-          </div>
-
-          <div class="bg-white p-4 rounded-2xl border border-indigo-200 bg-indigo-50/20 shadow-xs">
-            <span class="text-xs text-indigo-800 font-medium">Occupied</span>
-            <div class="text-2xl font-bold text-indigo-700 mt-1">{{ occupiedRoomsCount() }}</div>
-            <span class="text-[11px] text-indigo-600 font-semibold">{{ occupancyPercent() }}% Occupancy</span>
-          </div>
-
-          <div class="bg-white p-4 rounded-2xl border border-purple-200 bg-purple-50/20 shadow-xs">
-            <span class="text-xs text-purple-800 font-medium">Reserved</span>
-            <div class="text-2xl font-bold text-purple-700 mt-1">{{ reservedRoomsCount() }}</div>
-            <span class="text-[11px] text-purple-600">Arriving today</span>
-          </div>
-
-          <div class="bg-white p-4 rounded-2xl border border-amber-200 bg-amber-50/20 shadow-xs">
-            <span class="text-xs text-amber-800 font-medium">Housekeeping</span>
-            <div class="text-2xl font-bold text-amber-700 mt-1">{{ dirtyRoomsCount() }} Dirty</div>
-            <span class="text-[11px] text-amber-600">Cleaning queued</span>
-          </div>
-        </div>
-
-        <!-- PMS Tabs: Rooms Grid vs Reservations vs Housekeeping vs Visual Occupancy -->
-        <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
-          <div class="flex items-center gap-1 text-xs font-semibold">
-            <button
-              (click)="activeTab.set('rooms')"
-              class="px-4 py-2 rounded-xl transition-all"
-              [ngClass]="activeTab() === 'rooms' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'"
-            >
-              Rooms & Front Desk
-            </button>
-            <button
-              (click)="activeTab.set('timeline')"
-              class="px-4 py-2 rounded-xl transition-all"
-              [ngClass]="activeTab() === 'timeline' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'"
-            >
-              Visual Occupancy Timeline
-            </button>
-            <button
-              (click)="activeTab.set('reservations')"
-              class="px-4 py-2 rounded-xl transition-all"
-              [ngClass]="activeTab() === 'reservations' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'"
-            >
-              Bookings & Folios ({{ hospitality.reservations().length }})
-            </button>
-            <button
-              (click)="activeTab.set('housekeeping')"
-              class="px-4 py-2 rounded-xl transition-all"
-              [ngClass]="activeTab() === 'housekeeping' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'"
-            >
-              Housekeeping Dispatch
-            </button>
-          </div>
-        </div>
-
-        <!-- TAB 1: ROOMS & FRONT DESK GRID -->
         @if (activeTab() === 'rooms') {
-          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+          <div class="room-grid">
             @for (room of hospitality.rooms(); track room.id) {
-              <div
-                class="bg-white rounded-2xl border-2 p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
-                [ngClass]="{
-                  'border-emerald-200': room.status === 'available',
-                  'border-indigo-200 bg-indigo-50/10': room.status === 'occupied',
-                  'border-purple-200 bg-purple-50/10': room.status === 'reserved',
-                  'border-rose-200 bg-rose-50/10': room.status === 'maintenance'
-                }"
-              >
-                <div>
-                  <div class="flex items-center justify-between mb-2">
-                    <span class="text-xl font-black text-slate-900">Room {{ room.roomNumber }}</span>
-                    <span
-                      class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider"
-                      [ngClass]="{
-                        'bg-emerald-100 text-emerald-800': room.status === 'available',
-                        'bg-indigo-100 text-indigo-800': room.status === 'occupied',
-                        'bg-purple-100 text-purple-800': room.status === 'reserved',
-                        'bg-rose-100 text-rose-800': room.status === 'maintenance'
-                      }"
-                    >
-                      {{ room.status }}
-                    </span>
-                  </div>
-
-                  <div class="text-xs font-semibold text-slate-700 flex items-center justify-between">
-                    <span>{{ room.type }}</span>
-                    <span class="text-slate-500 font-normal">Floor {{ room.floor }}</span>
-                  </div>
-
-                  <div class="text-xs font-bold text-slate-900 mt-2">
-                    ₹{{ room.pricePerNight | number:'1.0-0' }} <span class="text-[10px] text-slate-400 font-normal">/ night</span>
-                  </div>
-
-                  <!-- Guest info if occupied -->
-                  @if (room.status === 'occupied' && room.currentGuest) {
-                    <div class="mt-3 p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-100 space-y-1 text-xs">
-                      <div class="font-bold text-indigo-950">{{ room.currentGuest.name }}</div>
-                      <div class="text-[11px] text-indigo-700">Check-out: {{ room.currentGuest.checkOut }}</div>
-                      <div class="text-[11px] font-semibold text-indigo-900">Folio: ₹{{ room.currentGuest.folioAmount | number:'1.0-0' }}</div>
-                    </div>
-                  }
-
-                  <!-- Housekeeping badge -->
-                  <div class="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                    <span class="text-slate-400">Housekeeping:</span>
-                    <span
-                      class="font-bold capitalize px-2 py-0.5 rounded-md"
-                      [ngClass]="{
-                        'bg-emerald-50 text-emerald-700': room.housekeeping === 'clean',
-                        'bg-amber-50 text-amber-700': room.housekeeping === 'dirty',
-                        'bg-blue-50 text-blue-700': room.housekeeping === 'in-progress',
-                        'bg-purple-50 text-purple-700': room.housekeeping === 'inspecting'
-                      }"
-                    >
-                      {{ room.housekeeping }}
-                    </span>
-                  </div>
+              <article class="room-card">
+                <div class="book-card-top">
+                  <span class="room-no">{{ room.roomNumber }}</span>
+                  <span class="room-flag" [attr.data-state]="room.status">
+                    <app-icon [name]="statusIcon(room.status)" [size]="14"></app-icon>
+                    <span>{{ statusLabel(room.status) }}</span>
+                  </span>
                 </div>
-
-                <!-- Action Button -->
-                <div class="pt-4 mt-3 border-t border-slate-100">
+                <p class="book-muted">{{ room.type }} · floor {{ room.floor }}</p>
+                <p class="tabular">₹{{ room.pricePerNight | number: '1.0-0' }} / night</p>
+                <span class="room-flag" [attr.data-state]="room.housekeeping">
+                  <app-icon [name]="houseIcon(room.housekeeping)" [size]="14"></app-icon>
+                  <span>{{ houseLabel(room.housekeeping) }}</span>
+                </span>
+                @if (room.status === 'occupied' && room.currentGuest) {
+                  <p>{{ room.currentGuest.name }}</p>
+                  <p class="book-muted">Out {{ room.currentGuest.checkOut }} · folio ₹{{ room.currentGuest.folioAmount | number: '1.0-0' }}</p>
+                  <label>
+                    Folio charge
+                    <input type="number" min="1" [ngModel]="chargeFor(room.roomNumber)" (ngModelChange)="setCharge(room.roomNumber, $event)" [name]="'charge-' + room.roomNumber" />
+                  </label>
+                  <button type="button" (click)="postCharge(room)">Post charge</button>
+                }
+                <div class="book-row-actions">
                   @if (room.status === 'available') {
-                    <button
-                      (click)="assignWalkIn(room)"
-                      class="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs"
-                    >
-                      Check-In Guest →
-                    </button>
+                    <button type="button" class="book-primary" (click)="assignWalkIn(room, $event)">Check in</button>
                   } @else if (room.status === 'occupied') {
-                    <button
-                      (click)="checkOutRoom(room)"
-                      class="w-full py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
-                    >
-                      Check-Out & Settle Folio
-                    </button>
+                    <button type="button" (click)="checkOutRoom(room)">Check out</button>
                   } @else {
-                    <button
-                      (click)="hospitality.updateRoomStatus(room.id, 'available', 'clean')"
-                      class="w-full py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold text-xs"
-                    >
-                      Mark Available
-                    </button>
+                    <button type="button" (click)="hospitality.updateRoomStatus(room.id, 'available', 'clean')">Mark available</button>
                   }
                 </div>
-              </div>
+              </article>
             }
           </div>
         }
 
-        <!-- TAB 2: VISUAL OCCUPANCY TIMELINE -->
         @if (activeTab() === 'timeline') {
-          <div class="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs overflow-x-auto">
-            <h3 class="text-sm font-bold text-slate-900 mb-1">7-Day Visual Room Occupancy Gantt</h3>
-            <p class="text-xs text-slate-500 mb-4">Live room-night booking chart across property floors</p>
-
-            <table class="w-full text-xs text-left">
+          <div class="rack-scroll">
+            <table class="rack-table">
               <thead>
-                <tr class="border-b border-slate-200 text-slate-400 text-[11px] font-bold">
-                  <th class="py-2 px-3 w-40">Room</th>
-                  <th class="py-2 px-3 text-center">Mon 23</th>
-                  <th class="py-2 px-3 text-center bg-slate-50 text-slate-900">Today 24</th>
-                  <th class="py-2 px-3 text-center">Wed 25</th>
-                  <th class="py-2 px-3 text-center">Thu 26</th>
-                  <th class="py-2 px-3 text-center">Fri 27</th>
-                  <th class="py-2 px-3 text-center">Sat 28</th>
-                  <th class="py-2 px-3 text-center">Sun 29</th>
+                <tr>
+                  <th>Room</th>
+                  @for (day of days(); track day.key) {
+                    <th>{{ day.label }}</th>
+                  }
                 </tr>
               </thead>
-              <tbody class="divide-y divide-slate-100">
+              <tbody>
                 @for (room of hospitality.rooms(); track room.id) {
                   <tr>
-                    <td class="py-3 px-3 font-bold text-slate-900">
-                      {{ room.roomNumber }}
-                      <span class="text-[10px] text-slate-400 font-normal block">{{ room.type }}</span>
+                    <td>
+                      <strong class="tabular">{{ room.roomNumber }}</strong>
+                      <div class="book-muted">{{ room.type }}</div>
                     </td>
-                    <!-- Days -->
-                    <td class="py-3 px-2 text-center">
-                      <div class="h-8 rounded-lg bg-indigo-100 text-indigo-800 font-semibold text-[10px] flex items-center justify-center">
-                        Booked
-                      </div>
-                    </td>
-                    <td class="py-3 px-2 text-center bg-slate-50/80">
-                      <div
-                        class="h-8 rounded-lg font-bold text-[10px] flex items-center justify-center shadow-2xs"
-                        [ngClass]="room.status === 'occupied' ? 'bg-indigo-600 text-white' : room.status === 'reserved' ? 'bg-purple-600 text-white' : 'bg-emerald-100 text-emerald-800'"
-                      >
-                        {{ room.status === 'occupied' ? 'Occupied' : room.status === 'reserved' ? 'Reserved' : 'Vacant' }}
-                      </div>
-                    </td>
-                    <td class="py-3 px-2 text-center">
-                      <div class="h-8 rounded-lg text-[10px] flex items-center justify-center"
-                        [ngClass]="room.status === 'occupied' ? 'bg-indigo-100 text-indigo-800 font-semibold' : 'bg-slate-50 text-slate-400'">
-                        {{ room.status === 'occupied' ? 'Stay' : 'Open' }}
-                      </div>
-                    </td>
-                    <td class="py-3 px-2 text-center">
-                      <div class="h-8 rounded-lg text-[10px] flex items-center justify-center"
-                        [ngClass]="room.floor === 3 ? 'bg-purple-100 text-purple-800 font-semibold' : 'bg-slate-50 text-slate-400'">
-                        {{ room.floor === 3 ? 'VIP' : 'Open' }}
-                      </div>
-                    </td>
-                    <td class="py-3 px-2 text-center">
-                      <div class="h-8 rounded-lg bg-amber-100 text-amber-800 font-bold text-[10px] flex items-center justify-center">
-                        Weekend Rush
-                      </div>
-                    </td>
-                    <td class="py-3 px-2 text-center">
-                      <div class="h-8 rounded-lg bg-indigo-600 text-white font-bold text-[10px] flex items-center justify-center">
-                        100% Sold
-                      </div>
-                    </td>
-                    <td class="py-3 px-2 text-center">
-                      <div class="h-8 rounded-lg bg-indigo-600 text-white font-bold text-[10px] flex items-center justify-center">
-                        100% Sold
-                      </div>
-                    </td>
+                    @for (day of days(); track day.key) {
+                      <td>
+                        <div class="rack-cell" [attr.data-state]="nightState(room, day.key)">{{ nightState(room, day.key) }}</div>
+                      </td>
+                    }
                   </tr>
                 }
               </tbody>
@@ -285,80 +167,42 @@ import { ToastService } from '../../services/toast.service';
           </div>
         }
 
-        <!-- TAB 3: RESERVATIONS LIST -->
         @if (activeTab() === 'reservations') {
-          <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-            <div class="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div>
-                <h3 class="font-bold text-sm text-slate-900">Guest Bookings & Stays</h3>
-                <p class="text-xs text-slate-500">Advance deposits, stay duration and room assignments</p>
-              </div>
-            </div>
-
-            <div class="overflow-x-auto">
-              <table class="w-full text-left text-xs text-slate-600">
-                <thead class="bg-slate-50/80 text-[11px] uppercase font-bold text-slate-500 border-b border-slate-100">
+          @if (hospitality.reservations().length === 0) {
+            <p class="book-empty">No bookings yet.</p>
+          } @else {
+            <div class="book-table-wrap">
+              <table class="book-table">
+                <thead>
                   <tr>
-                    <th class="px-5 py-3.5">Booking #</th>
-                    <th class="px-5 py-3.5">Guest Name</th>
-                    <th class="px-5 py-3.5">Room & Type</th>
-                    <th class="px-5 py-3.5">Dates</th>
-                    <th class="px-5 py-3.5">Stay Value</th>
-                    <th class="px-5 py-3.5">Booking Status</th>
-                    <th class="px-5 py-3.5 text-right">Front Desk Action</th>
+                    <th>Booking</th>
+                    <th>Guest</th>
+                    <th>Room</th>
+                    <th>Dates</th>
+                    <th class="is-num">Value</th>
+                    <th>Status</th>
+                    <th></th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-slate-100">
-                  @for (res of hospitality.reservations(); track res.id) {
-                    <tr class="hover:bg-slate-50/60 transition-colors">
-                      <td class="px-5 py-3.5 font-bold font-mono text-slate-900">
-                        {{ res.bookingNumber }}
+                <tbody>
+                  @for (stay of hospitality.reservations(); track stay.id) {
+                    <tr>
+                      <td class="tabular">{{ stay.bookingNumber }}</td>
+                      <td>
+                        <div>{{ stay.guestName }}</div>
+                        <div class="book-muted tabular">{{ stay.guestPhone }}</div>
                       </td>
-                      <td class="px-5 py-3.5">
-                        <div class="font-bold text-slate-900">{{ res.guestName }}</div>
-                        <span class="text-[11px] text-slate-400">{{ res.guestPhone }}</span>
-                      </td>
-                      <td class="px-5 py-3.5">
-                        <div class="font-bold text-indigo-700">Room {{ res.roomNumber }}</div>
-                        <span class="text-[11px] text-slate-500">{{ res.roomType }}</span>
-                      </td>
-                      <td class="px-5 py-3.5 font-medium text-slate-700">
-                        {{ res.checkIn }} → {{ res.checkOut }}
-                        <span class="text-[10px] text-slate-400 block">({{ res.nights }} nights)</span>
-                      </td>
-                      <td class="px-5 py-3.5">
-                        <div class="font-bold text-slate-900 text-sm">₹{{ res.totalAmount | number:'1.0-0' }}</div>
-                        <span class="text-[10px] font-bold text-emerald-600 uppercase">{{ res.paymentStatus }}</span>
-                      </td>
-                      <td class="px-5 py-3.5">
-                        <span
-                          class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase"
-                          [ngClass]="{
-                            'bg-emerald-100 text-emerald-800': res.status === 'checked-in',
-                            'bg-purple-100 text-purple-800': res.status === 'confirmed',
-                            'bg-slate-100 text-slate-800': res.status === 'checked-out'
-                          }"
-                        >
-                          {{ res.status }}
-                        </span>
-                      </td>
-                      <td class="px-5 py-3.5 text-right">
-                        @if (res.status === 'confirmed') {
-                          <button
-                            (click)="hospitality.checkInGuest(res.id)"
-                            class="px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold text-xs hover:bg-slate-800 shadow-2xs"
-                          >
-                            Check-In →
-                          </button>
-                        } @else if (res.status === 'checked-in') {
-                          <button
-                            (click)="hospitality.checkOutGuest(res.id)"
-                            class="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-bold text-xs hover:bg-rose-700 shadow-2xs"
-                          >
-                            Check-Out
-                          </button>
+                      <td>{{ stay.roomNumber }} · {{ stay.roomType }}</td>
+                      <td>{{ stay.checkIn }} → {{ stay.checkOut }}<div class="book-muted">{{ stay.nights }} nights</div></td>
+                      <td class="is-num tabular">₹{{ stay.totalAmount | number: '1.0-0' }}<div class="book-muted">{{ stay.paymentStatus }}</div></td>
+                      <td>{{ stay.status }}</td>
+                      <td class="book-row-actions">
+                        @if (stay.status === 'confirmed') {
+                          <button type="button" class="book-primary" (click)="hospitality.checkInGuest(stay.id)">Check in</button>
+                        } @else if (stay.status === 'checked-in') {
+                          <button type="button" (click)="hospitality.checkOutGuest(stay.id)">Check out</button>
                         } @else {
-                          <span class="text-slate-400 font-medium">Completed</span>
+                          <span class="book-muted">Completed</span>
                         }
                       </td>
                     </tr>
@@ -366,107 +210,106 @@ import { ToastService } from '../../services/toast.service';
                 </tbody>
               </table>
             </div>
-          </div>
-        }
-
-        <!-- TAB 4: HOUSEKEEPING DISPATCH -->
-        @if (activeTab() === 'housekeeping') {
-          <div class="space-y-4">
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-              @for (room of hospitality.rooms(); track room.id) {
-                <div class="bg-white rounded-2xl border p-4 shadow-xs flex flex-col justify-between space-y-3">
-                  <div class="flex items-center justify-between">
-                    <span class="font-extrabold text-slate-900 text-sm">Room {{ room.roomNumber }} ({{ room.type }})</span>
-                    <span
-                      class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase"
-                      [ngClass]="{
-                        'bg-emerald-100 text-emerald-800': room.housekeeping === 'clean',
-                        'bg-amber-100 text-amber-800': room.housekeeping === 'dirty',
-                        'bg-blue-100 text-blue-800': room.housekeeping === 'in-progress',
-                        'bg-purple-100 text-purple-800': room.housekeeping === 'inspecting'
-                      }"
-                    >
-                      {{ room.housekeeping }}
-                    </span>
+            <div class="book-cards">
+              @for (stay of hospitality.reservations(); track stay.id) {
+                <article class="book-card">
+                  <div class="book-card-top">
+                    <strong class="tabular">{{ stay.bookingNumber }}</strong>
+                    <span>{{ stay.status }}</span>
                   </div>
-
-                  <div class="text-xs text-slate-500">
-                    Floor {{ room.floor }} · Current Occupancy: <span class="font-semibold text-slate-800">{{ room.status | uppercase }}</span>
+                  <p>{{ stay.guestName }} · room {{ stay.roomNumber }}</p>
+                  <p class="book-muted">{{ stay.checkIn }} → {{ stay.checkOut }} · ₹{{ stay.totalAmount | number: '1.0-0' }} · {{ stay.paymentStatus }}</p>
+                  <div class="book-row-actions">
+                    @if (stay.status === 'confirmed') {
+                      <button type="button" class="book-primary" (click)="hospitality.checkInGuest(stay.id)">Check in</button>
+                    } @else if (stay.status === 'checked-in') {
+                      <button type="button" (click)="hospitality.checkOutGuest(stay.id)">Check out</button>
+                    }
                   </div>
-
-                  <div class="grid grid-cols-2 gap-1.5 pt-2 border-t border-slate-100">
-                    <button
-                      (click)="hospitality.updateRoomStatus(room.id, room.status, 'clean')"
-                      class="py-1.5 rounded-lg border border-emerald-200 text-emerald-800 hover:bg-emerald-50 text-[11px] font-bold"
-                    >
-                      ✓ Mark Clean
-                    </button>
-                    <button
-                      (click)="hospitality.updateRoomStatus(room.id, room.status, 'in-progress')"
-                      class="py-1.5 rounded-lg border border-blue-200 text-blue-800 hover:bg-blue-50 text-[11px] font-bold"
-                    >
-                      ↻ Cleaning
-                    </button>
-                  </div>
-                </div>
+                </article>
               }
             </div>
+          }
+        }
+
+        @if (activeTab() === 'housekeeping') {
+          <div class="hk-grid">
+            @for (room of hospitality.rooms(); track room.id) {
+              <article class="room-card">
+                <div class="book-card-top">
+                  <strong>Room {{ room.roomNumber }}</strong>
+                  <span class="room-flag" [attr.data-state]="room.housekeeping">
+                    <app-icon [name]="houseIcon(room.housekeeping)" [size]="14"></app-icon>
+                    <span>{{ houseLabel(room.housekeeping) }}</span>
+                  </span>
+                </div>
+                <p class="book-muted">{{ room.type }} · floor {{ room.floor }} · {{ statusLabel(room.status) }}</p>
+                <div class="book-row-actions">
+                  <button type="button" (click)="hospitality.updateRoomStatus(room.id, room.status, 'clean')">Mark clean</button>
+                  <button type="button" (click)="hospitality.updateRoomStatus(room.id, room.status, 'in-progress')">Cleaning</button>
+                </div>
+              </article>
+            }
           </div>
         }
 
-        <!-- WALK-IN BOOKING MODAL -->
-        @if (showWalkInModal()) {
-          <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-            <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 text-xs">
-              <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-                <h3 class="text-base font-bold text-slate-900">Front Desk Walk-In Check-In</h3>
-                <button (click)="showWalkInModal.set(false)" class="text-slate-400 hover:text-slate-600">
-                  <app-icon name="x" [size]="16"></app-icon>
-                </button>
+        @if (showBook()) {
+          <div class="book-scrim" (click)="closeDialogs(true)">
+            <form id="room-book" class="book-drawer" role="dialog" aria-modal="true" aria-labelledby="room-book-title" (click)="$event.stopPropagation()" (submit)="$event.preventDefault(); confirmBook()">
+              <div class="book-card-top">
+                <h2 id="room-book-title">Book a room</h2>
+                <button type="button" (click)="closeDialogs(true)" aria-label="Close booking"><app-icon name="x" [size]="16"></app-icon></button>
               </div>
-
-              <div class="space-y-4 my-4">
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Guest Name</label>
-                  <input type="text" [(ngModel)]="walkInGuest" placeholder="e.g. Anand Mahindra" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200" />
-                </div>
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Contact Phone</label>
-                  <input type="text" [(ngModel)]="walkInPhone" placeholder="+91 98290 99887" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200" />
-                </div>
-                <div class="grid grid-cols-2 gap-3">
-                  <div>
-                    <label class="font-semibold text-slate-700 block mb-1">Select Available Room</label>
-                    <select [(ngModel)]="walkInRoom" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200">
-                      @for (rm of hospitality.rooms(); track rm.id) {
-                        @if (rm.status === 'available') {
-                          <option [value]="rm.roomNumber">Room {{ rm.roomNumber }} ({{ rm.type }})</option>
-                        }
+              <label>Guest<input [(ngModel)]="walkInGuest" name="guest" required /></label>
+              <label>Phone<input [(ngModel)]="walkInPhone" name="phone" /></label>
+              <div class="floor-pair">
+                <label>
+                  Room
+                  <select [(ngModel)]="walkInRoom" name="room">
+                    @for (room of hospitality.rooms(); track room.id) {
+                      @if (room.status === 'available') {
+                        <option [value]="room.roomNumber">{{ room.roomNumber }} · {{ room.type }}</option>
                       }
-                    </select>
-                  </div>
-                  <div>
-                    <label class="font-semibold text-slate-700 block mb-1">Stay Duration (Nights)</label>
-                    <input type="number" [(ngModel)]="walkInNights" min="1" max="30" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200" />
-                  </div>
-                </div>
+                    }
+                  </select>
+                </label>
+                <label>Nights<input type="number" min="1" max="30" [(ngModel)]="walkInNights" name="nights" /></label>
               </div>
+              <div class="book-row-actions">
+                <button type="button" (click)="closeDialogs(true)">Cancel</button>
+                <button type="submit" class="book-primary">Hold the room</button>
+              </div>
+            </form>
+          </div>
+        }
 
-              <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  (click)="showWalkInModal.set(false)"
-                  class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold hover:bg-slate-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  (click)="confirmWalkIn()"
-                  class="px-5 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800"
-                >
-                  Check-In & Issue Keycard
-                </button>
+        @if (showWalkInModal()) {
+          <div class="book-scrim" (click)="closeDialogs(true)">
+            <form id="room-walk" class="book-drawer" role="dialog" aria-modal="true" aria-labelledby="room-walk-title" (click)="$event.stopPropagation()" (submit)="$event.preventDefault(); confirmWalkIn()">
+              <div class="book-card-top">
+                <h2 id="room-walk-title">Walk-in check-in</h2>
+                <button type="button" (click)="closeDialogs(true)" aria-label="Close walk-in"><app-icon name="x" [size]="16"></app-icon></button>
               </div>
-            </div>
+              <label>Guest<input [(ngModel)]="walkInGuest" name="guest" required /></label>
+              <label>Phone<input [(ngModel)]="walkInPhone" name="phone" /></label>
+              <div class="floor-pair">
+                <label>
+                  Room
+                  <select [(ngModel)]="walkInRoom" name="room">
+                    @for (room of hospitality.rooms(); track room.id) {
+                      @if (room.status === 'available' || room.roomNumber === walkInRoom) {
+                        <option [value]="room.roomNumber">{{ room.roomNumber }} · {{ room.type }}</option>
+                      }
+                    }
+                  </select>
+                </label>
+                <label>Nights<input type="number" min="1" max="30" [(ngModel)]="walkInNights" name="nights" /></label>
+              </div>
+              <div class="book-row-actions">
+                <button type="button" (click)="closeDialogs(true)">Cancel</button>
+                <button type="submit" class="book-primary">Check in and issue key</button>
+              </div>
+            </form>
           </div>
         }
       </div>
@@ -476,21 +319,32 @@ import { ToastService } from '../../services/toast.service';
 export class HotelComponent {
   activeTab = signal<'rooms' | 'timeline' | 'reservations' | 'housekeeping'>('rooms');
   showWalkInModal = signal(false);
-
+  showBook = signal(false);
   walkInGuest = 'Lt. Col. Abhinav Rathore';
   walkInPhone = '+91 98290 33445';
   walkInRoom = '102';
   walkInNights = 3;
+  private charges = signal<Record<string, number>>({});
+  private trigger: HTMLElement | null = null;
 
-  readonly availableRoomsCount = computed(() => this.hospitality.rooms().filter((r) => r.status === 'available').length);
-  readonly occupiedRoomsCount = computed(() => this.hospitality.rooms().filter((r) => r.status === 'occupied').length);
-  readonly reservedRoomsCount = computed(() => this.hospitality.rooms().filter((r) => r.status === 'reserved').length);
-  readonly dirtyRoomsCount = computed(() => this.hospitality.rooms().filter((r) => r.housekeeping === 'dirty').length);
-
+  readonly availableRoomsCount = computed(() => this.hospitality.rooms().filter((room) => room.status === 'available').length);
+  readonly occupiedRoomsCount = computed(() => this.hospitality.rooms().filter((room) => room.status === 'occupied').length);
+  readonly reservedRoomsCount = computed(() => this.hospitality.rooms().filter((room) => room.status === 'reserved').length);
+  readonly dirtyRoomsCount = computed(() => this.hospitality.rooms().filter((room) => room.housekeeping === 'dirty').length);
   readonly occupancyPercent = computed(() => {
     const total = this.hospitality.rooms().length;
-    if (total === 0) return 0;
-    return Math.round((this.occupiedRoomsCount() / total) * 100);
+    return total ? Math.round((this.occupiedRoomsCount() / total) * 100) : 0;
+  });
+  readonly days = computed(() => {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(start);
+      date.setDate(start.getDate() + index);
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+      const label = date.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric' });
+      return { key, label: index === 0 ? `Today ${label}` : label };
+    });
   });
 
   constructor(
@@ -500,19 +354,125 @@ export class HotelComponent {
     private toast: ToastService
   ) {}
 
-  assignWalkIn(room: Room) {
+  statusIcon(status: Room['status']): string {
+    if (status === 'available') return 'check';
+    if (status === 'occupied') return 'users';
+    if (status === 'reserved') return 'calendar';
+    return 'alert-circle';
+  }
+
+  statusLabel(status: Room['status']): string {
+    if (status === 'available') return 'Available';
+    if (status === 'occupied') return 'Occupied';
+    if (status === 'reserved') return 'Reserved';
+    return 'Maintenance';
+  }
+
+  houseIcon(status: Room['housekeeping']): string {
+    if (status === 'clean') return 'check';
+    if (status === 'dirty') return 'alert-circle';
+    if (status === 'inspecting') return 'eye';
+    return 'clock';
+  }
+
+  houseLabel(status: Room['housekeeping']): string {
+    if (status === 'clean') return 'Clean';
+    if (status === 'dirty') return 'Dirty';
+    if (status === 'inspecting') return 'Inspecting';
+    return 'In progress';
+  }
+
+  nightState(room: Room, key: string): string {
+    const stay = this.hospitality.reservations().find((reservation) => reservation.roomNumber === room.roomNumber && reservation.status !== 'cancelled' && reservation.status !== 'checked-out' && key >= reservation.checkIn && key < reservation.checkOut);
+    if (stay) return stay.status === 'checked-in' ? 'Occupied' : 'Reserved';
+    if (room.status === 'maintenance') return 'Maintenance';
+    return 'Open';
+  }
+
+  chargeFor(roomNumber: string): number {
+    return this.charges()[roomNumber] ?? 500;
+  }
+
+  setCharge(roomNumber: string, amount: number) {
+    this.charges.update((current) => ({ ...current, [roomNumber]: Number(amount) || 0 }));
+  }
+
+  postCharge(room: Room) {
+    this.hospitality.addFolioCharge(room.roomNumber, this.chargeFor(room.roomNumber));
+  }
+
+  assignWalkIn(room: Room, event: Event) {
     this.walkInRoom = room.roomNumber;
+    this.openWalkIn(event);
+  }
+
+  openWalkIn(event: Event) {
+    this.trigger = event.currentTarget as HTMLElement;
+    this.showBook.set(false);
     this.showWalkInModal.set(true);
+    setTimeout(() => document.querySelector<HTMLElement>('#room-walk input')?.focus(), 50);
+  }
+
+  openBook(event: Event) {
+    this.trigger = event.currentTarget as HTMLElement;
+    this.showWalkInModal.set(false);
+    const open = this.hospitality.rooms().find((room) => room.status === 'available');
+    if (open) this.walkInRoom = open.roomNumber;
+    this.showBook.set(true);
+    setTimeout(() => document.querySelector<HTMLElement>('#room-book input')?.focus(), 50);
+  }
+
+  closeDialogs(restore: boolean) {
+    this.showWalkInModal.set(false);
+    this.showBook.set(false);
+    if (restore) setTimeout(() => this.trigger?.focus(), 0);
+  }
+
+  confirmBook() {
+    const booked = this.hospitality.bookRoom({
+      guestName: this.walkInGuest,
+      guestPhone: this.walkInPhone,
+      roomNumber: this.walkInRoom,
+      nights: this.walkInNights,
+    });
+    if (booked) this.closeDialogs(true);
   }
 
   confirmWalkIn() {
-    this.hospitality.updateRoomStatus(this.walkInRoom, 'occupied', 'clean');
-    this.toast.success('Check-In Complete', `Guest ${this.walkInGuest} checked into Room ${this.walkInRoom}.`);
-    this.showWalkInModal.set(false);
+    if (this.hospitality.checkInWalkIn(this.walkInGuest, this.walkInPhone, this.walkInRoom, this.walkInNights)) {
+      this.closeDialogs(true);
+    }
   }
 
   checkOutRoom(room: Room) {
-    this.hospitality.updateRoomStatus(room.id, 'available', 'dirty');
+    const stay = this.hospitality.reservations().find((reservation) => reservation.roomNumber === room.roomNumber && reservation.status === 'checked-in');
+    if (stay) this.hospitality.checkOutGuest(stay.id);
+    else this.hospitality.updateRoomStatus(room.id, 'available', 'dirty');
     this.toast.info('Guest Checked-Out', `Room ${room.roomNumber} folio settled. Room flagged dirty for housekeeping.`);
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  onKeydown(event: KeyboardEvent) {
+    const open = this.showBook() ? 'room-book' : this.showWalkInModal() ? 'room-walk' : '';
+    if (!open) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.closeDialogs(true);
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = document.getElementById(open);
+    if (!root) return;
+    const nodes = [...root.querySelectorAll<HTMLElement>('button, input, select')].filter((node) => !node.hasAttribute('disabled'));
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (!first || !last) return;
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 }
