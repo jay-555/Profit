@@ -4,6 +4,7 @@ import {
   HotelReservation,
   InventoryItem,
   LoyaltyCoupon,
+  DEFAULT_KITCHEN_STATION,
   MenuItem,
   KotBatch,
   Order,
@@ -59,7 +60,7 @@ export class HospitalityService {
   // Core Collections
   readonly outlets = signal<Outlet[]>(INITIAL_OUTLETS);
   readonly orders = signal<Order[]>(this.loadFromStorage('orders', INITIAL_ORDERS));
-  readonly menuItems = signal<MenuItem[]>(this.loadFromStorage('menu', INITIAL_MENU_ITEMS));
+  readonly menuItems = signal<MenuItem[]>(this.withStations(this.loadFromStorage('menu', INITIAL_MENU_ITEMS)));
   readonly tables = signal<TableItem[]>(this.loadFromStorage('tables', INITIAL_TABLES));
   readonly inventory = signal<InventoryItem[]>(this.loadFromStorage('inventory', INITIAL_INVENTORY));
   readonly customers = signal<Customer[]>(this.loadFromStorage('customers', INITIAL_CUSTOMERS));
@@ -175,6 +176,10 @@ export class HospitalityService {
   ) {}
 
   // Helper for localStorage
+  private withStations(items: MenuItem[]): MenuItem[] {
+    return items.map((item) => ({ ...item, station: item.station || DEFAULT_KITCHEN_STATION }));
+  }
+
   private loadFromStorage<T>(key: string, fallback: T): T {
     try {
       const data = localStorage.getItem(this.STORAGE_PREFIX + key);

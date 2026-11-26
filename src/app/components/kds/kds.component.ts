@@ -3,7 +3,7 @@ import { CommonModule } from '@angular/common';
 import { HospitalityService } from '../../services/hospitality.service';
 import { EntitlementsService } from '../../services/entitlements.service';
 import { RoleService } from '../../services/role.service';
-import { Order, OrderItem, OrderStatus } from '../../models/hospitality.model';
+import { KITCHEN_STATIONS, Order, OrderItem, OrderStatus } from '../../models/hospitality.model';
 
 interface PassTicket {
   id: string;
@@ -164,7 +164,7 @@ export class KdsComponent implements OnInit, OnDestroy {
   clock = signal(this.formatClock());
   private timer = 0;
 
-  readonly stations = ['All Stations', 'Tandoor & Starters', 'Curry & Gravy', 'Breads & Rice', 'Beverages & Desserts'];
+  readonly stations = ['All Stations', ...KITCHEN_STATIONS];
   readonly orders = this.hospitality.filteredOrders;
 
   readonly soldOutItems = computed(() => this.hospitality.menuItems().filter((item) => !item.isAvailable));
@@ -203,7 +203,7 @@ export class KdsComponent implements OnInit, OnDestroy {
   visibleItems(items: OrderItem[]): OrderItem[] {
     const station = this.selectedStation();
     if (station === 'All Stations') return items;
-    return items.filter((item) => this.itemStation(item.menuItemId, item.name) === station);
+    return items.filter((item) => this.itemStation(item.menuItemId) === station);
   }
 
   private batchStatus(ticket: PassTicket): OrderStatus {
@@ -252,15 +252,9 @@ export class KdsComponent implements OnInit, OnDestroy {
     }
   }
 
-  private itemStation(menuItemId: string, name: string): string {
+  private itemStation(menuItemId: string): string {
     const menu = this.hospitality.menuItems().find((item) => item.id === menuItemId);
-    const label = name.toLowerCase();
-    if (menu?.category === 'beverages' || menu?.category === 'desserts') return 'Beverages & Desserts';
-    if (menu?.category === 'pizza' || label.includes('naan') || label.includes('biryani') || label.includes('dosa') || label.includes('rice')) {
-      return 'Breads & Rice';
-    }
-    if (menu?.category === 'starters' || menu?.category === 'burgers') return 'Tandoor & Starters';
-    return 'Curry & Gravy';
+    return menu?.station || 'Curry';
   }
 
   private formatClock(): string {

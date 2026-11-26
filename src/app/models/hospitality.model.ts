@@ -64,6 +64,10 @@ export type MenuCategory =
   | 'beverages'
   | 'desserts';
 
+export const KITCHEN_STATIONS = ['Tandoor', 'Wok', 'Curry', 'Cold', 'Bar'] as const;
+export type KitchenStation = (typeof KITCHEN_STATIONS)[number];
+export const DEFAULT_KITCHEN_STATION: KitchenStation = 'Curry';
+
 export interface MenuModifierOption {
   name: string;
   price: number;
@@ -83,6 +87,7 @@ export interface MenuItem {
   id: string;
   name: string;
   category: MenuCategory;
+  station: KitchenStation;
   price: number;
   costPrice: number;
   description: string;

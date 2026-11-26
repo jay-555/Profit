@@ -434,6 +434,7 @@ export class MenuComponent {
         isVeg: this.formIsVeg,
         isBestseller: this.formBestseller,
         isAvailable: this.formAvailable,
+        station: 'Curry',
         outletsAvailable: ['jaipur-central', 'malviya-nagar', 'vaishali-nagar'],
       });
     }
