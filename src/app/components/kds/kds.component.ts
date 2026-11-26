@@ -4,6 +4,13 @@ import { HospitalityService } from '../../services/hospitality.service';
 import { EntitlementsService } from '../../services/entitlements.service';
 import { RoleService } from '../../services/role.service';
 import { Order, OrderItem, OrderStatus } from '../../models/hospitality.model';
+
+interface PassTicket {
+  id: string;
+  order: Order;
+  batchId: string;
+  items: OrderItem[];
+}
 import { IconComponent } from '../shared/icon.component';
 import { LockedFeatureComponent } from '../shared/locked-feature.component';
 import { ToastService } from '../../services/toast.service';
@@ -56,24 +63,24 @@ import { ToastService } from '../../services/toast.service';
                     }
                     {{ column.title }}
                   </span>
-                  <span class="kds-col-count tabular">{{ column.orders.length }}</span>
+                  <span class="kds-col-count tabular">{{ column.tickets.length }}</span>
                 </div>
                 <div class="kds-col-body">
-                  @for (order of column.orders; track order.id) {
-                    <article class="kds-ticket" [class.is-late]="isLate(order)">
+                  @for (ticket of column.tickets; track ticket.id) {
+                    <article class="kds-ticket" [class.is-late]="isLate(ticket.order)">
                       <div class="kds-ticket-top">
-                        <div class="kds-table">{{ order.tableNumber || channelLabel(order) }}</div>
-                        <div class="kds-age tabular">{{ order.elapsedMinutes || 0 }}m</div>
+                        <div class="kds-table">{{ ticket.order.tableNumber || channelLabel(ticket.order) }}</div>
+                        <div class="kds-age tabular">{{ ticket.order.elapsedMinutes || 0 }}m</div>
                       </div>
-                      <div class="kds-kot tabular">{{ order.orderNumber }}</div>
-                      @if (isLate(order)) {
+                      <div class="kds-kot tabular">{{ ticket.order.orderNumber }}</div>
+                      @if (isLate(ticket.order)) {
                         <div class="kds-late">
                           <app-icon name="clock" [size]="16"></app-icon>
-                          <span>Late · past {{ order.prepTimeMinutes }}m</span>
+                          <span>Late · past {{ ticket.order.prepTimeMinutes }}m</span>
                         </div>
                       }
                       <ul class="kds-lines">
-                        @for (item of visibleItems(order); track item.id) {
+                        @for (item of ticket.items; track item.id) {
                           <li>
                             <span class="kds-qty tabular">{{ item.quantity }}</span>
                             <span>
@@ -88,7 +95,7 @@ import { ToastService } from '../../services/toast.service';
                           </li>
                         }
                       </ul>
-                      <button type="button" class="kds-bump" (click)="moveOrder(order.id, column.next)">{{ column.action }}</button>
+                      <button type="button" class="kds-bump" (click)="moveOrder(ticket.order.id, ticket.batchId, column.next)">{{ column.action }}</button>
                     </article>
                   } @empty {
                     <p class="kds-empty">{{ selectedStation() === 'All Stations' ? column.empty : 'Nothing for this station' }}</p>
@@ -162,15 +169,28 @@ export class KdsComponent implements OnInit, OnDestroy {
 
   readonly soldOutItems = computed(() => this.hospitality.menuItems().filter((item) => !item.isAvailable));
 
-  readonly newOrders = computed(() => this.orders().filter((order) => (order.status === 'pending' || order.status === 'accepted') && this.matchesStation(order)));
-  readonly preparingOrders = computed(() => this.orders().filter((order) => order.status === 'preparing' && this.matchesStation(order)));
-  readonly readyOrders = computed(() => this.orders().filter((order) => order.status === 'ready' && this.matchesStation(order)));
+  readonly passTickets = computed(() => {
+    const tickets: PassTicket[] = [];
+    for (const order of this.orders()) {
+      if (order.paymentStatus === 'paid' || order.status === 'completed' || order.status === 'cancelled') continue;
+      for (const batch of this.hospitality.kotBatches(order)) {
+        if (batch.status === 'served' || batch.status === 'completed' || batch.status === 'cancelled') continue;
+        const items = this.visibleItems(batch.items);
+        if (!items.length) continue;
+        tickets.push({ id: `${order.id}:${batch.id}`, order, batchId: batch.id, items });
+      }
+    }
+    return tickets;
+  });
 
-  readonly columns = computed(() => [
-    { id: 'new', title: 'New', action: 'Start', next: 'preparing' as OrderStatus, orders: this.newOrders(), empty: 'Pass is clear' },
-    { id: 'prep', title: 'Preparing', action: 'Ready', next: 'ready' as OrderStatus, orders: this.preparingOrders(), empty: 'Nothing on the fire' },
-    { id: 'ready', title: 'Ready', action: 'Served', next: 'served' as OrderStatus, orders: this.readyOrders(), empty: 'Nothing waiting' },
-  ]);
+  readonly columns = computed(() => {
+    const tickets = this.passTickets();
+    return [
+      { id: 'new', title: 'New', action: 'Start', next: 'preparing' as OrderStatus, tickets: tickets.filter((ticket) => this.batchStatus(ticket) === 'pending' || this.batchStatus(ticket) === 'accepted'), empty: 'Pass is clear' },
+      { id: 'prep', title: 'Preparing', action: 'Ready', next: 'ready' as OrderStatus, tickets: tickets.filter((ticket) => this.batchStatus(ticket) === 'preparing'), empty: 'Nothing on the fire' },
+      { id: 'ready', title: 'Ready', action: 'Served', next: 'served' as OrderStatus, tickets: tickets.filter((ticket) => this.batchStatus(ticket) === 'ready'), empty: 'Nothing waiting' },
+    ];
+  });
 
   ngOnInit() {
     this.timer = window.setInterval(() => this.clock.set(this.formatClock()), 30000);
@@ -180,10 +200,14 @@ export class KdsComponent implements OnInit, OnDestroy {
     window.clearInterval(this.timer);
   }
 
-  visibleItems(order: Order): OrderItem[] {
+  visibleItems(items: OrderItem[]): OrderItem[] {
     const station = this.selectedStation();
-    if (station === 'All Stations') return order.items;
-    return order.items.filter((item) => this.itemStation(item.menuItemId, item.name) === station);
+    if (station === 'All Stations') return items;
+    return items.filter((item) => this.itemStation(item.menuItemId, item.name) === station);
+  }
+
+  private batchStatus(ticket: PassTicket): OrderStatus {
+    return this.hospitality.kotBatches(ticket.order).find((batch) => batch.id === ticket.batchId)?.status || 'pending';
   }
 
   isLate(order: Order): boolean {
@@ -197,8 +221,8 @@ export class KdsComponent implements OnInit, OnDestroy {
     return 'Parcel';
   }
 
-  moveOrder(orderId: string, nextStatus: OrderStatus) {
-    this.hospitality.updateOrderStatus(orderId, nextStatus);
+  moveOrder(orderId: string, batchId: string, nextStatus: OrderStatus) {
+    this.hospitality.bumpKotBatch(orderId, batchId, nextStatus);
   }
 
   toggle86(itemId: string, itemName: string, currentlyAvailable: boolean) {
@@ -226,12 +250,6 @@ export class KdsComponent implements OnInit, OnDestroy {
       event.preventDefault();
       this.close86();
     }
-  }
-
-  private matchesStation(order: Order): boolean {
-    const station = this.selectedStation();
-    if (station === 'All Stations') return true;
-    return order.items.some((item) => this.itemStation(item.menuItemId, item.name) === station);
   }
 
   private itemStation(menuItemId: string, name: string): string {

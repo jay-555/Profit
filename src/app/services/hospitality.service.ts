@@ -5,6 +5,7 @@ import {
   InventoryItem,
   LoyaltyCoupon,
   MenuItem,
+  KotBatch,
   Order,
   OrderItem,
   OrderStatus,
@@ -216,7 +217,11 @@ export class HospitalityService {
     this.orders.update((list) => {
       const updated = list.map((order) => {
         if (order.id === orderId) {
-          return { ...order, status: newStatus };
+          return {
+            ...order,
+            status: newStatus,
+            batches: this.kotBatches(order).map((batch) => ({ ...batch, status: newStatus })),
+          };
         }
         return order;
       });
@@ -224,6 +229,24 @@ export class HospitalityService {
       return updated;
     });
     this.toast.success('Order Status Updated', `Order #${orderId} moved to ${newStatus.toUpperCase()}`);
+  }
+
+  bumpKotBatch(orderId: string, batchId: string, nextStatus: OrderStatus) {
+    this.orders.update((list) => {
+      const updated = list.map((order) => {
+        if (order.id !== orderId) return order;
+        const batches = this.kotBatches(order).map((batch) => (batch.id === batchId ? { ...batch, status: nextStatus } : batch));
+        return { ...order, batches, status: this.leadStatus(batches), items: batches.flatMap((batch) => batch.items) };
+      });
+      this.saveToStorage('orders', updated);
+      return updated;
+    });
+    this.toast.success('Order Status Updated', `KOT moved to ${nextStatus.toUpperCase()}`);
+  }
+
+  kotBatches(order: Order): KotBatch[] {
+    if (order.batches?.length) return order.batches.map((batch) => ({ ...batch, items: [...batch.items] }));
+    return [{ id: `${order.id}-kot`, status: order.status, items: [...order.items] }];
   }
 
   cancelOrder(orderId: string, reason?: string) {
@@ -260,6 +283,7 @@ export class HospitalityService {
       total: orderData.total || 0,
       paymentMethod: orderData.paymentMethod || 'upi',
       paymentStatus: orderData.paymentStatus || 'paid',
+      batches: [{ id: 'kot-' + Date.now(), status: 'pending', items: orderData.items || [] }],
       createdAt: 'Just now',
       prepTimeMinutes: orderData.prepTimeMinutes || 20,
       elapsedMinutes: 0,
@@ -448,9 +472,17 @@ export class HospitalityService {
     const existing = table ? this.openOrderForTable(table) : undefined;
     const lines = this.cartLines();
     if (existing) {
+      const batches = this.kotBatches(existing);
+      const firing = batches.find((batch) => batch.status === 'pending' || batch.status === 'accepted' || batch.status === 'preparing');
+      if (firing) {
+        firing.items = [...firing.items, ...lines];
+      } else {
+        batches.push({ id: 'kot-' + Date.now(), status: 'pending', items: lines });
+      }
       const next: Order = {
         ...existing,
-        items: [...existing.items, ...lines],
+        batches,
+        items: batches.flatMap((batch) => batch.items),
         subtotal: this.money(existing.subtotal + this.cartSubtotal()),
         tax: this.money(existing.tax + this.cartTax()),
         discount: this.money(existing.discount + this.cartDiscount()),
@@ -458,7 +490,7 @@ export class HospitalityService {
         total: this.money(existing.total + this.cartTotal()),
         customerName: this.posCustomerName() || existing.customerName,
         customerPhone: this.posCustomerPhone() || existing.customerPhone,
-        status: existing.status === 'served' || existing.status === 'ready' ? 'pending' : existing.status,
+        status: this.leadStatus(batches),
       };
       this.orders.update((list) => {
         const updated = list.map((order) => (order.id === existing.id ? next : order));
@@ -500,6 +532,19 @@ export class HospitalityService {
       modifiers: item.selectedModifiers,
       instructions: item.specialInstructions,
     }));
+  }
+
+  private leadStatus(batches: KotBatch[]): OrderStatus {
+    const rank: Record<OrderStatus, number> = {
+      pending: 0,
+      accepted: 1,
+      preparing: 2,
+      ready: 3,
+      served: 4,
+      completed: 5,
+      cancelled: 6,
+    };
+    return batches.reduce((lead, batch) => (rank[batch.status] < rank[lead] ? batch.status : lead), batches[0]?.status || 'pending');
   }
 
   private isOpenOrder(order: Order): boolean {

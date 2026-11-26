@@ -23,12 +23,19 @@ export interface OrderItem {
   instructions?: string;
 }
 
+export interface KotBatch {
+  id: string;
+  status: OrderStatus;
+  items: OrderItem[];
+}
+
 export interface Order {
   id: string;
   orderNumber: string;
   type: OrderType;
   status: OrderStatus;
   items: OrderItem[];
+  batches?: KotBatch[];
   outletId: string;
   outletName: string;
   tableNumber?: string;
