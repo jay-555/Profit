@@ -288,7 +288,7 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     isVeg: true,
     isBestseller: false,
     isAvailable: true,
-    image: 'https://images.unsplash.com/photo-1668236543090-82eba5ee5976?w=500&auto=format&fit=crop&q=80',
+    image: 'https://images.unsplash.com/photo-1551024601-bec78aea704b?w=500&auto=format&fit=crop&q=80',
     preparationTime: 6,
     outletsAvailable: ['jaipur-central', 'malviya-nagar', 'vaishali-nagar'],
   },
@@ -550,7 +550,7 @@ export const INITIAL_CUSTOMERS: Customer[] = [
     lastVisitDate: 'Today, 12:48 PM',
     favoriteItems: ['Paneer Tikka Angara', 'Dal Makhani Bukhara', 'Cold Coffee'],
     notes: 'Prefers Table T-04 or Rooftop. Always enjoys extra mint chutney. Managing Director at GenNext Tech.',
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
+    avatar: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=120&auto=format&fit=crop&q=80',
   },
   {
     id: 'cust-2',
