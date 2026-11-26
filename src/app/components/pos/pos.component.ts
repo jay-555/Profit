@@ -5,7 +5,6 @@ import { HospitalityService } from '../../services/hospitality.service';
 import { RoleService } from '../../services/role.service';
 import { MenuCategory, MenuItem } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
-import { ToastService } from '../../services/toast.service';
 
 @Component({
   selector: 'app-pos',
@@ -191,15 +190,38 @@ import { ToastService } from '../../services/toast.service';
                 }
                 <div class="term-payable"><span>Payable</span><span class="tabular">₹{{ hospitality.cartTotal() | number:'1.2-2' }}</span></div>
               </div>
-              <div class="term-methods" role="radiogroup" aria-label="Payment method">
-                <button type="button" role="radio" [attr.aria-checked]="hospitality.posPaymentMethod() === 'upi'" [class.is-active]="hospitality.posPaymentMethod() === 'upi'" (click)="hospitality.posPaymentMethod.set('upi')">UPI</button>
-                <button type="button" role="radio" [attr.aria-checked]="hospitality.posPaymentMethod() === 'card'" [class.is-active]="hospitality.posPaymentMethod() === 'card'" (click)="hospitality.posPaymentMethod.set('card')">Card</button>
-                <button type="button" role="radio" [attr.aria-checked]="hospitality.posPaymentMethod() === 'cash'" [class.is-active]="hospitality.posPaymentMethod() === 'cash'" (click)="hospitality.posPaymentMethod.set('cash')">Cash</button>
+              @if (openTableOrder(); as running) {
+                <div class="term-running">
+                  <div class="term-kicker">Running {{ running.orderNumber }} · {{ running.status }}</div>
+                  @for (item of running.items; track item.id) {
+                    <div><span>{{ item.quantity }} × {{ item.name }}</span><span class="tabular">₹{{ item.price * item.quantity | number:'1.2-2' }}</span></div>
+                  }
+                  <div><span>On the bill</span><span class="tabular">₹{{ running.total | number:'1.2-2' }}</span></div>
+                </div>
+              }
+              @if (roleService.hasPermission('canSettleBills')) {
+                <div class="term-methods" role="radiogroup" aria-label="Payment method">
+                  <button type="button" role="radio" [attr.aria-checked]="hospitality.posPaymentMethod() === 'upi'" [class.is-active]="hospitality.posPaymentMethod() === 'upi'" (click)="hospitality.posPaymentMethod.set('upi')">UPI</button>
+                  <button type="button" role="radio" [attr.aria-checked]="hospitality.posPaymentMethod() === 'card'" [class.is-active]="hospitality.posPaymentMethod() === 'card'" (click)="hospitality.posPaymentMethod.set('card')">Card</button>
+                  <button type="button" role="radio" [attr.aria-checked]="hospitality.posPaymentMethod() === 'cash'" [class.is-active]="hospitality.posPaymentMethod() === 'cash'" (click)="hospitality.posPaymentMethod.set('cash')">Cash</button>
+                </div>
+              }
+              <div class="term-actions">
+                @if (roleService.hasPermission('canTakeOrders')) {
+                  <button type="button" [class.term-settle]="!roleService.hasPermission('canSettleBills')" [class.term-ghost]="roleService.hasPermission('canSettleBills')" (click)="sendKot()" [disabled]="hospitality.cartItems().length === 0">
+                    Send to KOT
+                  </button>
+                }
+                @if (roleService.isWaiter() && openTableOrder()) {
+                  <button type="button" class="term-ghost" (click)="requestBill()">Request Bill</button>
+                }
+                @if (roleService.hasPermission('canSettleBills')) {
+                  <button type="button" class="term-settle" (click)="settleAndPrint()" [disabled]="!canSettleNow()">
+                    <app-icon name="printer" [size]="16"></app-icon>
+                    <span>Settle &amp; Print</span>
+                  </button>
+                }
               </div>
-              <button type="button" class="term-settle" (click)="processOrderAndBill()" [disabled]="hospitality.cartItems().length === 0">
-                <app-icon name="printer" [size]="16"></app-icon>
-                <span>{{ settleLabel() }}</span>
-              </button>
             </div>
           </aside>
         </div>
@@ -327,8 +349,7 @@ export class PosComponent implements OnInit {
 
   constructor(
     public hospitality: HospitalityService,
-    public roleService: RoleService,
-    private toast: ToastService
+    public roleService: RoleService
   ) {}
 
   ngOnInit() {
@@ -352,9 +373,13 @@ export class PosComponent implements OnInit {
     return `${type.replace('-', ' ')}${table}`;
   }
 
-  settleLabel(): string {
-    const total = this.hospitality.cartTotal().toFixed(2);
-    return this.roleService.isWaiter() ? 'Send to kitchen' : `Settle ₹${total}`;
+  readonly openTableOrder = computed(() => {
+    if (this.hospitality.posOrderType() !== 'dine-in') return undefined;
+    return this.hospitality.openOrderForTable(this.hospitality.posSelectedTable());
+  });
+
+  canSettleNow(): boolean {
+    return this.hospitality.cartItems().length > 0 || !!this.openTableOrder();
   }
 
   ticketDrawer(): boolean {
@@ -448,15 +473,18 @@ export class PosComponent implements OnInit {
     }
   }
 
-  processOrderAndBill() {
-    const order = this.hospitality.checkoutPosOrder();
-    if (!order) return;
-    if (this.roleService.isWaiter()) {
-      this.toast.success('KOT Dispatched to Kitchen', `Table ticket ${order.orderNumber} placed by Captain ${this.roleService.currentUser().name}. Sent to Kitchen line.`);
-    } else {
-      this.toast.success('Bill Settled & KOT Generated', `Ticket ${order.orderNumber} collected via ${order.paymentMethod.toUpperCase()} by Cashier ${this.roleService.currentUser().name}.`);
-    }
-    if (this.ticketDrawer()) this.closeTicket(false);
+  sendKot() {
+    const order = this.hospitality.sendKot();
+    if (order && this.ticketDrawer()) this.closeTicket(false);
+  }
+
+  requestBill() {
+    this.hospitality.requestBill(this.hospitality.posSelectedTable());
+  }
+
+  settleAndPrint() {
+    const order = this.hospitality.settleAndPrint();
+    if (order && this.ticketDrawer()) this.closeTicket(false);
   }
 
   @HostListener('document:keydown', ['$event'])

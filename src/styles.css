@@ -1717,6 +1717,20 @@ app-header {
 }
 .term-methods button.is-active { background: var(--accent-primary); border-color: var(--accent-primary); color: #fff; }
 .term-settle { width: 100%; }
+.term-actions { display: flex; flex-direction: column; gap: 8px; }
+.term-actions .term-ghost,
+.term-actions .term-settle { width: 100%; }
+.term-running {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--term-ticket-edge);
+  border-radius: var(--radius-sm);
+  background: var(--term-muted);
+  font-size: 13px;
+}
+.term-running > div { display: flex; justify-content: space-between; gap: 8px; }
 .term-mobile-bar { display: none; }
 .term-empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 32px 12px; text-align: center; color: var(--term-ink-muted); font-size: 13px; }
 .term-scrim,

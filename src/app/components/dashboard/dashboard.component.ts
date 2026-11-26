@@ -49,7 +49,7 @@ interface PaceBar {
           <div class="ops-kpi">
             <div class="ops-kpi-label"><span>Gross revenue</span><span class="ops-tag">Today</span></div>
             <div class="ops-kpi-value tabular">₹{{ metrics().revenue | number:'1.0-0' }}</div>
-            <p class="ops-kpi-meta">{{ metrics().count }} settled and open tickets</p>
+            <p class="ops-kpi-meta">{{ metrics().settled }} settled · {{ metrics().open }} still open</p>
           </div>
           <div class="ops-kpi">
             <div class="ops-kpi-label"><span>Tickets</span></div>
@@ -287,8 +287,10 @@ export class DashboardComponent {
 
   readonly metrics = computed(() => {
     const orders = this.book();
-    const revenue = orders.reduce((sum, order) => sum + order.total, 0);
+    const settledOrders = orders.filter((order) => order.paymentStatus === 'paid');
+    const revenue = settledOrders.reduce((sum, order) => sum + order.total, 0);
     const count = orders.length;
+    const settled = settledOrders.length;
     const tables = this.hospitality.tables();
     const occupied = tables.filter((table) => table.status === 'occupied' || table.status === 'billing').length;
     const billing = tables.filter((table) => table.status === 'billing').length;
@@ -299,6 +301,8 @@ export class DashboardComponent {
     return {
       revenue,
       count,
+      settled,
+      open: count - settled,
       aov: count ? Math.round(revenue / count) : 0,
       occupied,
       tables: tables.length,

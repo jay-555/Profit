@@ -198,19 +198,7 @@ export class KdsComponent implements OnInit, OnDestroy {
   }
 
   moveOrder(orderId: string, nextStatus: OrderStatus) {
-    const order = this.hospitality.orders().find((entry) => entry.id === orderId);
     this.hospitality.updateOrderStatus(orderId, nextStatus);
-    if (order?.tableNumber && (nextStatus === 'served' || nextStatus === 'completed')) {
-      const stillSeated = this.hospitality.orders().some(
-        (entry) =>
-          entry.id !== order.id &&
-          entry.tableNumber === order.tableNumber &&
-          entry.status !== 'served' &&
-          entry.status !== 'completed' &&
-          entry.status !== 'cancelled'
-      );
-      if (!stillSeated) this.hospitality.updateTableStatus(order.tableNumber, 'available');
-    }
   }
 
   toggle86(itemId: string, itemName: string, currentlyAvailable: boolean) {

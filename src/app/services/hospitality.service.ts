@@ -31,6 +31,7 @@ import {
   INITIAL_TENANTS,
 } from './hospitality-data';
 import { ToastService } from './toast.service';
+import { RoleService } from './role.service';
 
 export interface PosCartItem {
   id: string; // unique cart entry key
@@ -167,7 +168,10 @@ export class HospitalityService {
     return Math.round((sub - disc + tax + sc) * 100) / 100;
   });
 
-  constructor(private toast: ToastService) {}
+  constructor(
+    private toast: ToastService,
+    private role: RoleService
+  ) {}
 
   // Helper for localStorage
   private loadFromStorage<T>(key: string, fallback: T): T {
@@ -371,40 +375,139 @@ export class HospitalityService {
     this.toast.info('Coupon Removed', 'Coupon discount cleared.');
   }
 
-  checkoutPosOrder(): Order | null {
-    if (this.cartItems().length === 0) {
-      this.toast.error('Cart Empty', 'Please add items before placing order.');
+  openOrderForTable(tableNumber: string): Order | undefined {
+    return this.orders().find((order) => order.tableNumber === tableNumber && order.type === 'dine-in' && this.isOpenOrder(order));
+  }
+
+  sendKot(): Order | null {
+    return this.commitCart();
+  }
+
+  requestBill(tableNumber?: string): boolean {
+    if (!this.role.hasPermission('canTakeOrders')) {
+      this.toast.error('Not permitted', 'This role cannot request a bill.');
+      return false;
+    }
+    const table = tableNumber || this.posSelectedTable();
+    const open = this.openOrderForTable(table);
+    if (!open) {
+      this.toast.error('No open ticket', `${table} has no running order to bill.`);
+      return false;
+    }
+    this.updateTableStatus(table, 'billing', open.id, open.total);
+    this.toast.success('Bill requested', `${table} is with the cashier.`);
+    return true;
+  }
+
+  settleAndPrint(): Order | null {
+    if (!this.role.hasPermission('canSettleBills')) {
+      this.toast.error('Not permitted', 'Only a cashier or manager can settle a bill.');
       return null;
     }
+    const table = this.posOrderType() === 'dine-in' ? this.posSelectedTable() : undefined;
+    let order = table ? this.openOrderForTable(table) : undefined;
+    if (this.cartItems().length > 0) {
+      const sent = this.commitCart();
+      if (sent) order = sent;
+    }
+    if (table) order = this.openOrderForTable(table) ?? order;
+    if (!order) {
+      this.toast.error('Nothing to settle', 'Send a KOT or add dishes before settling.');
+      return null;
+    }
+    const method = this.posPaymentMethod();
+    let settled = order;
+    this.orders.update((list) => {
+      const updated = list.map((entry) => {
+        if (entry.id !== order.id) return entry;
+        settled = { ...entry, status: 'completed', paymentStatus: 'paid', paymentMethod: method };
+        return settled;
+      });
+      this.saveToStorage('orders', updated);
+      return updated;
+    });
+    if (settled.tableNumber) {
+      const stillOpen = this.orders().some((entry) => entry.tableNumber === settled.tableNumber && this.isOpenOrder(entry));
+      if (!stillOpen) this.updateTableStatus(settled.tableNumber, 'available');
+    }
+    this.clearCart();
+    this.toast.success('Bill settled', `${settled.orderNumber} collected via ${method.toUpperCase()}.`);
+    return settled;
+  }
 
-    const orderItems: OrderItem[] = this.cartItems().map((c) => ({
-      id: 'oi-' + Math.random().toString(36).substring(2, 7),
-      menuItemId: c.menuItem.id,
-      name: c.menuItem.name,
-      quantity: c.quantity,
-      price: c.unitPrice,
-      variant: c.selectedVariant,
-      modifiers: c.selectedModifiers,
-      instructions: c.specialInstructions,
-    }));
-
-    const order = this.createOrder({
+  private commitCart(): Order | null {
+    if (!this.role.hasPermission('canTakeOrders')) {
+      this.toast.error('Not permitted', 'This role cannot send a KOT.');
+      return null;
+    }
+    if (this.cartItems().length === 0) {
+      this.toast.error('Cart empty', 'Add dishes before sending the KOT.');
+      return null;
+    }
+    const table = this.posOrderType() === 'dine-in' ? this.posSelectedTable() : undefined;
+    const existing = table ? this.openOrderForTable(table) : undefined;
+    const lines = this.cartLines();
+    if (existing) {
+      const next: Order = {
+        ...existing,
+        items: [...existing.items, ...lines],
+        subtotal: this.money(existing.subtotal + this.cartSubtotal()),
+        tax: this.money(existing.tax + this.cartTax()),
+        discount: this.money(existing.discount + this.cartDiscount()),
+        serviceCharge: this.money(existing.serviceCharge + this.cartServiceCharge()),
+        total: this.money(existing.total + this.cartTotal()),
+        customerName: this.posCustomerName() || existing.customerName,
+        customerPhone: this.posCustomerPhone() || existing.customerPhone,
+        status: existing.status === 'served' || existing.status === 'ready' ? 'pending' : existing.status,
+      };
+      this.orders.update((list) => {
+        const updated = list.map((order) => (order.id === existing.id ? next : order));
+        this.saveToStorage('orders', updated);
+        return updated;
+      });
+      if (table) this.updateTableStatus(table, 'occupied', next.id, next.total);
+      this.clearCart();
+      this.toast.success('KOT sent', `${next.orderNumber} updated on ${table}.`);
+      return next;
+    }
+    const created = this.createOrder({
       type: this.posOrderType(),
-      tableNumber: this.posOrderType() === 'dine-in' ? this.posSelectedTable() : undefined,
+      tableNumber: table,
       customerName: this.posCustomerName() || 'Guest Customer',
       customerPhone: this.posCustomerPhone() || '+91 98290 12345',
-      items: orderItems,
+      items: lines,
       subtotal: this.cartSubtotal(),
       tax: this.cartTax(),
       discount: this.cartDiscount(),
       serviceCharge: this.cartServiceCharge(),
       total: this.cartTotal(),
       paymentMethod: this.posPaymentMethod(),
-      paymentStatus: 'paid',
+      paymentStatus: 'pending',
+      serverName: this.role.currentUser().name,
     });
-
     this.clearCart();
-    return order;
+    return created;
+  }
+
+  private cartLines(): OrderItem[] {
+    return this.cartItems().map((item) => ({
+      id: 'oi-' + Math.random().toString(36).substring(2, 7),
+      menuItemId: item.menuItem.id,
+      name: item.menuItem.name,
+      quantity: item.quantity,
+      price: item.unitPrice,
+      variant: item.selectedVariant,
+      modifiers: item.selectedModifiers,
+      instructions: item.specialInstructions,
+    }));
+  }
+
+  private isOpenOrder(order: Order): boolean {
+    return order.paymentStatus !== 'paid' && order.status !== 'cancelled' && order.status !== 'completed';
+  }
+
+  private money(value: number): number {
+    return Math.round(value * 100) / 100;
   }
 
   // --- TABLE ACTIONS ---
