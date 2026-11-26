@@ -1,12 +1,19 @@
-import { Component, signal, computed, inject } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { HospitalityService } from '../../services/hospitality.service';
-import { EntitlementsService } from '../../services/entitlements.service';
 import { RoleService } from '../../services/role.service';
 import { IconComponent } from '../shared/icon.component';
 import { RoleGuardGateComponent } from '../shared/role-guard-gate.component';
-import { Order, OrderStatus } from '../../models/hospitality.model';
+import { Order, OrderStatus, OrderType, PaymentMethod } from '../../models/hospitality.model';
+
+interface PaceBar {
+  label: string;
+  value: number;
+  orders: number;
+  pct: number;
+  peak: boolean;
+}
 
 @Component({
   selector: 'app-dashboard',
@@ -16,644 +23,474 @@ import { Order, OrderStatus } from '../../models/hospitality.model';
     @if (!roleService.isManager()) {
       <app-role-guard-gate requiredRole="General Manager"></app-role-guard-gate>
     } @else {
-      <div class="space-y-6">
-        <!-- Welcome Header -->
-        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-slate-200/80">
-          <div>
-            <div class="flex items-center gap-2">
-              <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Good morning, {{ roleService.currentUser().name }}</h1>
-              <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 flex items-center gap-1">
-                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                Live Operations
-              </span>
-            </div>
-            <p class="text-sm text-slate-500 mt-0.5">
-              Here's what's happening with your business today across {{ hospitality.currentOutlet()?.name || 'all Jaipur outlets' }}.
+      <div class="ops-page">
+        <header class="ops-header">
+          <div class="ops-header-copy">
+            <p class="ops-kicker">
+              <span class="ops-live" aria-hidden="true"></span>
+              Live operations · {{ hospitality.currentOutlet()?.name || 'All Jaipur outlets' }}
             </p>
+            <h1 class="ops-title">Operations Overview</h1>
+            <p class="ops-sub">Live dining pace, kitchen pass, and what the counter has settled this shift.</p>
           </div>
-
-        <div class="flex items-center gap-2.5">
-          <a
-            routerLink="/pos"
-            class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm transition-all shadow-sm"
-          >
-            <app-icon name="pos" [size]="16" class="text-emerald-400"></app-icon>
-            <span>Open POS Terminal</span>
-          </a>
-          <a
-            routerLink="/orders"
-            class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 font-medium text-sm transition-colors"
-          >
-            <app-icon name="orders" [size]="15"></app-icon>
-            <span>View All Orders</span>
-          </a>
-        </div>
-      </div>
-
-      <!-- 6 Major KPI Cards -->
-      <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-        <!-- Total Revenue -->
-        <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-sm transition-shadow">
-          <div class="flex items-center justify-between text-slate-500 mb-2">
-            <span class="text-xs font-medium">Total Revenue</span>
-            <div class="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-              <app-icon name="billing" [size]="14"></app-icon>
-            </div>
-          </div>
-          <div class="text-xl font-bold text-slate-900">
-            ₹{{ metrics().totalRevenue | number:'1.0-0' }}
-          </div>
-          <div class="flex items-center gap-1 mt-1 text-[11px] text-emerald-600 font-semibold">
-            <span>↑ 14.2%</span>
-            <span class="text-slate-400 font-normal">vs yesterday</span>
-          </div>
-        </div>
-
-        <!-- Total Orders -->
-        <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-sm transition-shadow">
-          <div class="flex items-center justify-between text-slate-500 mb-2">
-            <span class="text-xs font-medium">Total Orders</span>
-            <div class="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-              <app-icon name="orders" [size]="14"></app-icon>
-            </div>
-          </div>
-          <div class="text-xl font-bold text-slate-900">
-            {{ metrics().totalOrders }}
-          </div>
-          <div class="flex items-center gap-1 mt-1 text-[11px] text-emerald-600 font-semibold">
-            <span>↑ 8.4%</span>
-            <span class="text-slate-400 font-normal">pace normal</span>
-          </div>
-        </div>
-
-        <!-- Average Order Value (AOV) -->
-        <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-sm transition-shadow">
-          <div class="flex items-center justify-between text-slate-500 mb-2">
-            <span class="text-xs font-medium">Avg Order Value</span>
-            <div class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
-              <app-icon name="tag" [size]="14"></app-icon>
-            </div>
-          </div>
-          <div class="text-xl font-bold text-slate-900">
-            ₹{{ metrics().avgOrderValue }}
-          </div>
-          <div class="flex items-center gap-1 mt-1 text-[11px] text-emerald-600 font-semibold">
-            <span>↑ ₹42</span>
-            <span class="text-slate-400 font-normal">higher combos</span>
-          </div>
-        </div>
-
-        <!-- Active Tables -->
-        <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-sm transition-shadow">
-          <div class="flex items-center justify-between text-slate-500 mb-2">
-            <span class="text-xs font-medium">Active Tables</span>
-            <div class="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
-              <app-icon name="tables" [size]="14"></app-icon>
-            </div>
-          </div>
-          <div class="text-xl font-bold text-slate-900">
-            {{ metrics().occupiedTables }} / {{ metrics().totalTables }}
-          </div>
-          <div class="flex items-center gap-1 mt-1 text-[11px] text-amber-600 font-semibold">
-            <span>75% Occupancy</span>
-          </div>
-        </div>
-
-        <!-- New Customers -->
-        <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-sm transition-shadow">
-          <div class="flex items-center justify-between text-slate-500 mb-2">
-            <span class="text-xs font-medium">New Guests</span>
-            <div class="w-7 h-7 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center">
-              <app-icon name="customers" [size]="14"></app-icon>
-            </div>
-          </div>
-          <div class="text-xl font-bold text-slate-900">
-            {{ metrics().newCustomers }}
-          </div>
-          <div class="flex items-center gap-1 mt-1 text-[11px] text-emerald-600 font-semibold">
-            <span>+12 today</span>
-          </div>
-        </div>
-
-        <!-- Repeat Customer Rate -->
-        <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-sm transition-shadow">
-          <div class="flex items-center justify-between text-slate-500 mb-2">
-            <span class="text-xs font-medium">Repeat Rate</span>
-            <div class="w-7 h-7 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
-              <app-icon name="loyalty" [size]="14"></app-icon>
-            </div>
-          </div>
-          <div class="text-xl font-bold text-slate-900">
-            {{ metrics().repeatCustomerRate }}%
-          </div>
-          <div class="flex items-center gap-1 mt-1 text-[11px] text-emerald-600 font-semibold">
-            <span>Top tier loyalty</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Main Visual Charts Grid -->
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <!-- Revenue Analytics Chart (2 Columns) -->
-        <div class="lg:col-span-2 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
-          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
-            <div>
-              <h2 class="text-base font-bold text-slate-900">Revenue Analytics</h2>
-              <p class="text-xs text-slate-500">Hourly sales volume vs prior period benchmark</p>
-            </div>
-
-            <!-- Time toggle -->
-            <div class="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-semibold text-slate-600">
-              <button
-                (click)="chartTimeframe.set('hourly')"
-                class="px-3 py-1 rounded-lg transition-all"
-                [ngClass]="{ 'bg-white text-slate-900 shadow-xs': chartTimeframe() === 'hourly' }"
-              >
-                Today (Hourly)
-              </button>
-              <button
-                (click)="chartTimeframe.set('weekly')"
-                class="px-3 py-1 rounded-lg transition-all"
-                [ngClass]="{ 'bg-white text-slate-900 shadow-xs': chartTimeframe() === 'weekly' }"
-              >
-                Last 7 Days
-              </button>
-              <button
-                (click)="chartTimeframe.set('monthly')"
-                class="px-3 py-1 rounded-lg transition-all"
-                [ngClass]="{ 'bg-white text-slate-900 shadow-xs': chartTimeframe() === 'monthly' }"
-              >
-                Month to Date
-              </button>
-            </div>
-          </div>
-
-          <!-- Interactive Responsive SVG Bar/Line Chart -->
-          <div class="h-64 w-full flex flex-col justify-end">
-            <div class="h-52 flex items-end justify-between gap-2 border-b border-slate-200/80 pb-2">
-              @for (bar of activeChartData(); track bar.label) {
-                <div class="flex-1 flex flex-col items-center gap-1 group relative">
-                  <!-- Hover tooltip -->
-                  <div class="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-12 z-20 bg-slate-900 text-white text-[10px] py-1 px-2.5 rounded-lg whitespace-nowrap shadow-md pointer-events-none">
-                    {{ bar.label }}: ₹{{ bar.value | number:'1.0-0' }} ({{ bar.orders }} orders)
-                  </div>
-                  <!-- Bar Fill -->
-                  <div class="w-full max-w-[36px] bg-slate-100 rounded-t-lg relative overflow-hidden flex flex-col justify-end h-44">
-                    <div
-                      class="w-full bg-gradient-to-t from-slate-900 to-indigo-700 rounded-t-lg transition-all duration-500 group-hover:from-emerald-600 group-hover:to-teal-500"
-                      [style.height.%]="bar.heightPercent"
-                    ></div>
-                  </div>
-                  <!-- Label -->
-                  <span class="text-[10px] text-slate-400 font-medium truncate w-full text-center">
-                    {{ bar.label }}
-                  </span>
-                </div>
-              }
-            </div>
-
-            <!-- Chart legend -->
-            <div class="flex items-center justify-between text-xs text-slate-500 pt-3">
-              <div class="flex items-center gap-4">
-                <span class="flex items-center gap-1.5">
-                  <span class="w-2.5 h-2.5 rounded-full bg-slate-900"></span>
-                  Current Revenue
-                </span>
-                <span class="flex items-center gap-1.5">
-                  <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-                  Peak Rush Hour
-                </span>
-              </div>
-              <span class="font-medium text-slate-700">Peak today: 01:00 PM (Lunch Rush)</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Order Distribution Donut / Breakdown (1 Column) -->
-        <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
-          <div>
-            <div class="flex items-center justify-between mb-4">
-              <h2 class="text-base font-bold text-slate-900">Order Channels</h2>
-              <span class="text-xs text-slate-400 font-medium">Real-time</span>
-            </div>
-
-            <!-- Donut Visual -->
-            <div class="relative w-40 h-40 mx-auto my-3 flex items-center justify-center">
-              <svg viewBox="0 0 36 36" class="w-full h-full -rotate-90">
-                <!-- Dine-in (58%) -->
-                <circle cx="18" cy="18" r="15.915" fill="none" stroke="#172B4D" stroke-width="3.5" stroke-dasharray="58 42" stroke-dashoffset="0" />
-                <!-- Takeaway (24%) -->
-                <circle cx="18" cy="18" r="15.915" fill="none" stroke="#10B981" stroke-width="3.5" stroke-dasharray="24 76" stroke-dashoffset="-58" />
-                <!-- Delivery (18%) -->
-                <circle cx="18" cy="18" r="15.915" fill="none" stroke="#F59E0B" stroke-width="3.5" stroke-dasharray="18 82" stroke-dashoffset="-82" />
-              </svg>
-              <div class="absolute text-center">
-                <span class="text-xs text-slate-400 block font-medium">Total</span>
-                <span class="text-xl font-extrabold text-slate-900">248</span>
-              </div>
-            </div>
-
-            <!-- Breakdown list -->
-            <div class="space-y-2 mt-4 text-xs">
-              <div class="flex items-center justify-between p-2 rounded-xl bg-slate-50 border border-slate-100">
-                <div class="flex items-center gap-2">
-                  <span class="w-2.5 h-2.5 rounded-full bg-[#172B4D]"></span>
-                  <span class="font-semibold text-slate-800">Dine-in</span>
-                </div>
-                <div class="text-right">
-                  <span class="font-bold text-slate-900">144 orders</span>
-                  <span class="text-slate-400 ml-1">(58%)</span>
-                </div>
-              </div>
-              <div class="flex items-center justify-between p-2 rounded-xl bg-slate-50 border border-slate-100">
-                <div class="flex items-center gap-2">
-                  <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-                  <span class="font-semibold text-slate-800">Takeaway & Parcel</span>
-                </div>
-                <div class="text-right">
-                  <span class="font-bold text-slate-900">60 orders</span>
-                  <span class="text-slate-400 ml-1">(24%)</span>
-                </div>
-              </div>
-              <div class="flex items-center justify-between p-2 rounded-xl bg-slate-50 border border-slate-100">
-                <div class="flex items-center gap-2">
-                  <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
-                  <span class="font-semibold text-slate-800">Direct Delivery</span>
-                </div>
-                <div class="text-right">
-                  <span class="font-bold text-slate-900">44 orders</span>
-                  <span class="text-slate-400 ml-1">(18%)</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="pt-3 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
-            <span>Avg Table Turnover:</span>
-            <span class="font-bold text-slate-800">48 mins</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Second Row: Top Selling Dishes & Live Kitchen Status & Payment Breakdown -->
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <!-- Top Selling Dishes -->
-        <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
-          <div class="flex items-center justify-between mb-4">
-            <div>
-              <h2 class="text-base font-bold text-slate-900">Top Selling Items</h2>
-              <p class="text-xs text-slate-500">Highest grossing dishes today</p>
-            </div>
-            <a routerLink="/menu" class="text-xs text-emerald-600 hover:text-emerald-700 font-semibold">
-              Edit Menu →
+          <div class="ops-actions">
+            <a routerLink="/reports" class="ops-btn">
+              <app-icon name="reports" [size]="15"></app-icon>
+              <span>Shift X-Report</span>
+            </a>
+            <a routerLink="/pos" class="ops-btn ops-btn-accent">
+              <app-icon name="pos" [size]="16"></app-icon>
+              <span>Open POS Terminal</span>
             </a>
           </div>
+        </header>
 
-          <div class="space-y-3">
-            @for (item of topDishes(); track item.name) {
-              <div class="flex items-center justify-between p-2.5 rounded-xl hover:bg-slate-50 transition-colors border border-transparent hover:border-slate-100">
-                <div class="flex items-center gap-3">
-                  <img [src]="item.image" [alt]="item.name" class="w-10 h-10 rounded-xl object-cover border border-slate-200/80 shadow-2xs" />
-                  <div>
-                    <h4 class="font-semibold text-xs text-slate-900 flex items-center gap-1.5">
-                      <span class="w-2 h-2 rounded-full" [ngClass]="item.isVeg ? 'bg-emerald-500' : 'bg-rose-500'"></span>
-                      {{ item.name }}
-                    </h4>
-                    <span class="text-[11px] text-slate-500">{{ item.ordersCount }} orders sold</span>
-                  </div>
+        <section class="ops-kpis" aria-label="Key performance">
+          <div class="ops-kpi">
+            <div class="ops-kpi-label"><span>Gross revenue</span><span class="ops-tag">Today</span></div>
+            <div class="ops-kpi-value tabular">₹{{ metrics().revenue | number:'1.0-0' }}</div>
+            <p class="ops-kpi-meta">{{ metrics().count }} settled and open tickets</p>
+          </div>
+          <div class="ops-kpi">
+            <div class="ops-kpi-label"><span>Tickets</span></div>
+            <div class="ops-kpi-value tabular">{{ metrics().count }}</div>
+            <p class="ops-kpi-meta tabular">Avg {{ metrics().avgTurn }}m on the floor</p>
+          </div>
+          <div class="ops-kpi">
+            <div class="ops-kpi-label"><span>Avg ticket</span></div>
+            <div class="ops-kpi-value tabular">₹{{ metrics().aov | number:'1.0-0' }}</div>
+            <p class="ops-kpi-meta">From tickets on this outlet</p>
+          </div>
+          <div class="ops-kpi">
+            <div class="ops-kpi-label"><span>Floor occupancy</span></div>
+            <div class="ops-kpi-value tabular">{{ metrics().occupied }} / {{ metrics().tables }}</div>
+            <p class="ops-kpi-meta"><span class="ops-warn tabular">{{ metrics().occupancy }}%</span> · {{ metrics().billing }} billing</p>
+          </div>
+          <div class="ops-kpi">
+            <div class="ops-kpi-label"><span>Repeat guests</span></div>
+            <div class="ops-kpi-value tabular">{{ metrics().repeatRate }}%</div>
+            <p class="ops-kpi-meta tabular">{{ metrics().newGuests }} new on file</p>
+          </div>
+        </section>
+
+        <div class="ops-grid-main">
+          <section class="ops-panel" aria-labelledby="pace-title">
+            <div class="ops-panel-head">
+              <div>
+                <h2 id="pace-title" class="ops-panel-title">Revenue pace</h2>
+                <p class="ops-panel-sub">Sales from tickets already on the book</p>
+              </div>
+              <div class="ops-segments" role="tablist" aria-label="Chart timeframe">
+                <button type="button" class="ops-segment" role="tab" [class.is-active]="chartTimeframe() === 'hourly'" [attr.aria-selected]="chartTimeframe() === 'hourly'" (click)="chartTimeframe.set('hourly')">Today</button>
+                <button type="button" class="ops-segment" role="tab" [class.is-active]="chartTimeframe() === 'weekly'" [attr.aria-selected]="chartTimeframe() === 'weekly'" (click)="chartTimeframe.set('weekly')">7 days</button>
+                <button type="button" class="ops-segment" role="tab" [class.is-active]="chartTimeframe() === 'monthly'" [attr.aria-selected]="chartTimeframe() === 'monthly'" (click)="chartTimeframe.set('monthly')">MTD</button>
+              </div>
+            </div>
+            <div class="ops-panel-body">
+              @if (pace().bars.length === 0) {
+                <p class="ops-empty">No timed tickets yet. A new order stamps the hour it is sent.</p>
+              } @else {
+                <div class="ops-chart" role="img" [attr.aria-label]="paceLabel()">
+                  @for (bar of pace().bars; track bar.label) {
+                    <div class="ops-col" [class.is-peak]="bar.peak">
+                      <span class="ops-tip tabular">{{ bar.label }} · ₹{{ bar.value | number:'1.0-0' }} · {{ bar.orders }}</span>
+                      <div class="ops-track"><div class="ops-fill" [style.height.%]="bar.pct"></div></div>
+                      <span class="ops-xlabel">{{ bar.label }}</span>
+                    </div>
+                  }
                 </div>
-                <div class="text-right">
-                  <div class="font-bold text-xs text-slate-900">₹{{ item.revenue | number:'1.0-0' }}</div>
-                  <span class="text-[10px] text-emerald-600 font-semibold">+{{ item.growth }}%</span>
+              }
+            </div>
+            <div class="ops-panel-foot">
+              <div class="ops-legend">
+                <span><i class="ops-swatch"></i>Standard</span>
+                <span><i class="ops-swatch is-peak"></i>Peak window</span>
+              </div>
+              <span class="tabular">{{ pace().peakLabel }}</span>
+            </div>
+          </section>
+
+          <section class="ops-panel" aria-labelledby="tender-title">
+            <div class="ops-panel-head">
+              <div>
+                <h2 id="tender-title" class="ops-panel-title">Channels and tenders</h2>
+                <p class="ops-panel-sub">Order mix and what the drawer has taken</p>
+              </div>
+            </div>
+            <div class="ops-panel-body ops-stack">
+              @if (channels().length === 0) {
+                <p class="ops-empty">No open tickets for this outlet.</p>
+              } @else {
+                <div class="ops-metrics">
+                  @for (row of channels(); track row.type; let i = $index) {
+                    <div class="ops-metric">
+                      <div class="ops-metric-top">
+                        <span>{{ row.label }}</span>
+                        <span class="tabular">{{ row.count }} · {{ row.pct }}%</span>
+                      </div>
+                      <div class="ops-progress"><div [style.width.%]="row.pct" [style.background]="channelColor(i)"></div></div>
+                    </div>
+                  }
                 </div>
+              }
+              <div class="ops-tenders">
+                <p class="ops-micro">Payment split</p>
+                <div class="ops-tender-grid">
+                  @for (tender of tenders(); track tender.method) {
+                    <div class="ops-tender">
+                      <span>{{ tender.label }}</span>
+                      <strong class="tabular">₹{{ tender.amount | number:'1.0-0' }} <span>({{ tender.pct }}%)</span></strong>
+                    </div>
+                  }
+                </div>
+              </div>
+            </div>
+            <div class="ops-panel-foot">
+              <span>GST collected</span>
+              <span class="ops-mono tabular">₹{{ metrics().gst | number:'1.2-2' }}</span>
+            </div>
+          </section>
+        </div>
+
+        <div class="ops-grid-side">
+          <section class="ops-panel" aria-labelledby="tickets-title">
+            <div class="ops-panel-head">
+              <div>
+                <h2 id="tickets-title" class="ops-panel-title">Live tickets</h2>
+                <p class="ops-panel-sub">Advance moves a ticket along the pass</p>
+              </div>
+              <span class="ops-tag">{{ tickets().length }} active</span>
+            </div>
+            @if (tickets().length === 0) {
+              <p class="ops-empty">No tickets match that search. Try a table number or guest name.</p>
+            } @else {
+              <div class="ops-table-wrap">
+                <table class="ops-table">
+                  <thead>
+                    <tr>
+                      <th>Ticket</th>
+                      <th>Channel</th>
+                      <th>Items</th>
+                      <th>Total</th>
+                      <th>Status</th>
+                      <th class="is-end">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (order of tickets(); track order.id) {
+                      <tr>
+                        <td>
+                          <div class="ops-mono">{{ order.orderNumber }}</div>
+                          <div class="ops-muted tabular">{{ order.elapsedMinutes || 0 }}m elapsed</div>
+                        </td>
+                        <td>
+                          <div>{{ channelLabel(order.type) }}</div>
+                          <div class="ops-muted">{{ order.tableNumber ? 'Table ' + order.tableNumber : order.customerName }}</div>
+                        </td>
+                        <td><div class="ops-clip">{{ itemSummary(order) }}</div></td>
+                        <td>
+                          <div class="tabular">₹{{ order.total | number:'1.0-0' }}</div>
+                          <div class="ops-mono ops-muted">{{ payLabel(order.paymentMethod) }}</div>
+                        </td>
+                        <td><span class="ops-pill" [ngClass]="statusClass(order.status)"><i></i>{{ statusLabel(order.status) }}</span></td>
+                        <td class="is-end">
+                          <button type="button" class="ops-row-btn" (click)="advanceOrderStatus(order)" [disabled]="!canAdvance(order)">
+                            {{ canAdvance(order) ? 'Advance' : 'Settled' }}
+                          </button>
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+              <div class="ops-cards">
+                @for (order of tickets(); track order.id) {
+                  <article class="ops-card">
+                    <div>
+                      <div class="ops-card-top">
+                        <span class="ops-mono">{{ order.orderNumber }}</span>
+                        <span class="ops-pill" [ngClass]="statusClass(order.status)"><i></i>{{ statusLabel(order.status) }}</span>
+                      </div>
+                      <p>{{ channelLabel(order.type) }} · {{ order.tableNumber ? 'Table ' + order.tableNumber : order.customerName }} · {{ order.elapsedMinutes || 0 }}m</p>
+                      <p class="ops-clip">{{ itemSummary(order) }}</p>
+                      <p class="tabular">₹{{ order.total | number:'1.0-0' }}</p>
+                    </div>
+                    <button type="button" class="ops-row-btn" (click)="advanceOrderStatus(order)" [disabled]="!canAdvance(order)">
+                      {{ canAdvance(order) ? 'Advance' : 'Settled' }}
+                    </button>
+                  </article>
+                }
               </div>
             }
-          </div>
-        </div>
+          </section>
 
-        <!-- Live Kitchen Status -->
-        <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
-          <div>
-            <div class="flex items-center justify-between mb-4">
+          <section class="ops-panel" aria-labelledby="pass-title">
+            <div class="ops-panel-head">
               <div>
-                <h2 class="text-base font-bold text-slate-900">Live Kitchen (KDS)</h2>
-                <p class="text-xs text-slate-500">Active tickets & prep efficiency</p>
+                <h2 id="pass-title" class="ops-panel-title">Kitchen pass</h2>
+                <p class="ops-panel-sub">Hot line queue and highest grossing dishes</p>
               </div>
-              <a routerLink="/kds" class="text-xs text-amber-600 hover:text-amber-700 font-semibold">
-                Open KDS →
-              </a>
+              <span class="ops-mono">Avg {{ pass().avgPrep }}m prep</span>
             </div>
-
-            <div class="grid grid-cols-3 gap-2 text-center mb-4">
-              <div class="p-3 rounded-xl bg-blue-50/70 border border-blue-100">
-                <span class="text-xs text-blue-700 font-medium">New Tickets</span>
-                <div class="text-lg font-bold text-blue-900 mt-0.5">3</div>
-              </div>
-              <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-100">
-                <span class="text-xs text-amber-700 font-medium">Preparing</span>
-                <div class="text-lg font-bold text-amber-900 mt-0.5">5</div>
-              </div>
-              <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-100">
-                <span class="text-xs text-emerald-700 font-medium">Ready</span>
-                <div class="text-lg font-bold text-emerald-900 mt-0.5">2</div>
-              </div>
-            </div>
-
-            <div class="space-y-2 text-xs">
-              <div class="p-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between">
+            <div class="ops-panel-body ops-stack">
+              <div class="ops-pass" aria-label="Kitchen counts">
                 <div>
-                  <span class="font-semibold text-slate-800">Average Preparation Time</span>
-                  <p class="text-[11px] text-slate-400">Target: under 18 mins</p>
+                  <span>New</span>
+                  <strong class="tabular">{{ pass().fresh }}</strong>
                 </div>
-                <span class="text-xs font-bold text-slate-900 px-2 py-0.5 rounded-md bg-white border border-slate-200">
-                  14.5 mins
-                </span>
-              </div>
-              <div class="p-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between">
-                <div>
-                  <span class="font-semibold text-slate-800">Delayed Tickets (>20 min)</span>
-                  <p class="text-[11px] text-slate-400">Alert threshold</p>
+                <div class="is-prep">
+                  <span>Preparing</span>
+                  <strong class="tabular">{{ pass().preparing }}</strong>
                 </div>
-                <span class="text-xs font-bold text-emerald-600 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200">
-                  0 Delayed
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-            <span class="text-slate-500">Chef In-Charge:</span>
-            <span class="font-semibold text-slate-800">Master Chef Sanjeev Rawat</span>
-          </div>
-        </div>
-
-        <!-- Payment Breakdown & CRM Snapshot -->
-        <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
-          <div>
-            <div class="flex items-center justify-between mb-4">
-              <div>
-                <h2 class="text-base font-bold text-slate-900">Settlements & Pay Modes</h2>
-                <p class="text-xs text-slate-500">Today's collection split</p>
-              </div>
-              <span class="text-xs font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded-md">
-                100% Reconciled
-              </span>
-            </div>
-
-            <!-- Payment progress bars -->
-            <div class="space-y-3 text-xs">
-              <div>
-                <div class="flex justify-between font-medium mb-1">
-                  <span class="text-slate-700">UPI / QR Code (PhonePe, GPay, Paytm)</span>
-                  <span class="font-bold text-slate-900">₹1,07,010 (58%)</span>
-                </div>
-                <div class="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                  <div class="bg-indigo-600 h-full rounded-full" style="width: 58%"></div>
+                <div class="is-ready">
+                  <span>Ready</span>
+                  <strong class="tabular">{{ pass().ready }}</strong>
                 </div>
               </div>
-
-              <div>
-                <div class="flex justify-between font-medium mb-1">
-                  <span class="text-slate-700">Cards (Visa, Mastercard, RuPay)</span>
-                  <span class="font-bold text-slate-900">₹44,280 (24%)</span>
-                </div>
-                <div class="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                  <div class="bg-emerald-500 h-full rounded-full" style="width: 24%"></div>
-                </div>
-              </div>
-
-              <div>
-                <div class="flex justify-between font-medium mb-1">
-                  <span class="text-slate-700">Cash Settlements</span>
-                  <span class="font-bold text-slate-900">₹25,830 (14%)</span>
-                </div>
-                <div class="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                  <div class="bg-amber-500 h-full rounded-full" style="width: 14%"></div>
-                </div>
-              </div>
-
-              <div>
-                <div class="flex justify-between font-medium mb-1">
-                  <span class="text-slate-700">Hotel Folio Room Charge</span>
-                  <span class="font-bold text-slate-900">₹7,380 (4%)</span>
-                </div>
-                <div class="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                  <div class="bg-purple-500 h-full rounded-full" style="width: 4%"></div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-            <span>Net GST Collected (5%):</span>
-            <span class="font-bold text-slate-800">₹8,785.70</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Recent Orders Live Table -->
-      <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div class="p-5 border-b border-slate-100 flex items-center justify-between">
-          <div>
-            <h2 class="text-base font-bold text-slate-900">Recent Live Orders</h2>
-            <p class="text-xs text-slate-500">Real-time order progression and fulfillment</p>
-          </div>
-          <a routerLink="/orders" class="text-xs font-semibold text-slate-900 hover:text-indigo-600 flex items-center gap-1">
-            <span>Full order table</span>
-            <app-icon name="chevron-right" [size]="14"></app-icon>
-          </a>
-        </div>
-
-        <div class="overflow-x-auto">
-          <table class="w-full text-left text-xs text-slate-600">
-            <thead class="bg-slate-50/80 text-[11px] uppercase font-bold text-slate-500 border-b border-slate-100">
-              <tr>
-                <th class="px-5 py-3">Order #</th>
-                <th class="px-5 py-3">Type</th>
-                <th class="px-5 py-3">Customer / Table</th>
-                <th class="px-5 py-3">Ordered Items</th>
-                <th class="px-5 py-3">Amount</th>
-                <th class="px-5 py-3">Status</th>
-                <th class="px-5 py-3 text-right">Quick Action</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-              @for (order of hospitality.filteredOrders().slice(0, 5); track order.id) {
-                <tr class="hover:bg-slate-50/60 transition-colors">
-                  <td class="px-5 py-3.5 font-bold text-slate-900">
-                    {{ order.orderNumber }}
-                    <span class="text-[10px] text-slate-400 font-normal block">{{ order.createdAt }}</span>
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <span
-                      class="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide"
-                      [ngClass]="{
-                        'bg-blue-50 text-blue-700 border border-blue-200/60': order.type === 'dine-in',
-                        'bg-emerald-50 text-emerald-700 border border-emerald-200/60': order.type === 'takeaway',
-                        'bg-amber-50 text-amber-700 border border-amber-200/60': order.type === 'delivery',
-                        'bg-purple-50 text-purple-700 border border-purple-200/60': order.type === 'parcel'
-                      }"
-                    >
-                      {{ order.type }}
-                    </span>
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <div class="font-semibold text-slate-900">{{ order.customerName }}</div>
-                    <div class="text-[11px] text-slate-400">
-                      {{ order.tableNumber ? 'Table ' + order.tableNumber : order.customerPhone }}
-                    </div>
-                  </td>
-                  <td class="px-5 py-3.5 max-w-xs truncate">
-                    @for (item of order.items; track item.id; let last = $last) {
-                      <span>{{ item.quantity }}x {{ item.name }}{{ !last ? ', ' : '' }}</span>
-                    }
-                  </td>
-                  <td class="px-5 py-3.5 font-bold text-slate-900">
-                    ₹{{ order.total | number:'1.0-2' }}
-                    <span class="text-[10px] uppercase font-semibold text-emerald-600 block">
-                      {{ order.paymentMethod }} · {{ order.paymentStatus }}
-                    </span>
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <span
-                      class="px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5"
-                      [ngClass]="{
-                        'bg-amber-100 text-amber-800': order.status === 'preparing',
-                        'bg-emerald-100 text-emerald-800': order.status === 'ready' || order.status === 'completed' || order.status === 'served',
-                        'bg-blue-100 text-blue-800': order.status === 'accepted',
-                        'bg-slate-100 text-slate-800': order.status === 'pending',
-                        'bg-rose-100 text-rose-800': order.status === 'cancelled'
-                      }"
-                    >
-                      <span class="w-1.5 h-1.5 rounded-full"
-                        [ngClass]="{
-                          'bg-amber-500 animate-pulse': order.status === 'preparing',
-                          'bg-emerald-500': order.status === 'ready' || order.status === 'completed' || order.status === 'served',
-                          'bg-blue-500': order.status === 'accepted',
-                          'bg-slate-500': order.status === 'pending',
-                          'bg-rose-500': order.status === 'cancelled'
-                        }"
-                      ></span>
-                      {{ order.status | uppercase }}
-                    </span>
-                  </td>
-                  <td class="px-5 py-3.5 text-right">
-                    <button
-                      (click)="advanceOrderStatus(order)"
-                      class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-[11px] shadow-2xs transition-colors"
-                    >
-                      Advance Status →
-                    </button>
-                  </td>
-                </tr>
+              @if (topDishes().length === 0) {
+                <p class="ops-empty">Dishes appear here once tickets carry line items.</p>
+              } @else {
+                <ul class="ops-dishes">
+                  @for (dish of topDishes(); track dish.id) {
+                    <li>
+                      <img [src]="dish.image" [alt]="dish.name" width="42" height="42" />
+                      <div class="ops-dish-copy">
+                        <span class="ops-dish-name">
+                          <i class="ops-diet" [class.is-veg]="dish.isVeg" [class.is-nonveg]="!dish.isVeg" [attr.aria-label]="dish.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></i>
+                          {{ dish.name }}
+                        </span>
+                        <span class="ops-muted tabular">{{ dish.qty }} portions</span>
+                      </div>
+                      <strong class="tabular">₹{{ dish.revenue | number:'1.0-0' }}</strong>
+                    </li>
+                  }
+                </ul>
               }
-            </tbody>
-          </table>
+            </div>
+          </section>
         </div>
       </div>
-    </div>
-  }
+    }
   `,
 })
 export class DashboardComponent {
   public hospitality = inject(HospitalityService);
-  public entitlements = inject(EntitlementsService);
   public roleService = inject(RoleService);
 
   chartTimeframe = signal<'hourly' | 'weekly' | 'monthly'>('hourly');
-  readonly metrics = this.hospitality.kpiMetrics;
 
-  readonly hourlyData = [
-    { label: '09 AM', value: 8200, orders: 12, heightPercent: 25 },
-    { label: '10 AM', value: 14500, orders: 19, heightPercent: 40 },
-    { label: '11 AM', value: 19800, orders: 26, heightPercent: 55 },
-    { label: '12 PM', value: 28400, orders: 38, heightPercent: 78 },
-    { label: '01 PM', value: 36500, orders: 49, heightPercent: 100 },
-    { label: '02 PM', value: 31200, orders: 41, heightPercent: 85 },
-    { label: '03 PM', value: 18400, orders: 24, heightPercent: 50 },
-    { label: '04 PM', value: 12800, orders: 17, heightPercent: 35 },
-    { label: '05 PM', value: 14700, orders: 22, heightPercent: 40 },
-  ];
+  private readonly book = computed(() => this.hospitality.filteredOrders().filter((order) => order.status !== 'cancelled'));
 
-  readonly weeklyData = [
-    { label: 'Mon', value: 142000, orders: 190, heightPercent: 65 },
-    { label: 'Tue', value: 156000, orders: 210, heightPercent: 72 },
-    { label: 'Wed', value: 168000, orders: 225, heightPercent: 78 },
-    { label: 'Thu', value: 159000, orders: 215, heightPercent: 74 },
-    { label: 'Fri', value: 198000, orders: 265, heightPercent: 90 },
-    { label: 'Sat', value: 245000, orders: 320, heightPercent: 100 },
-    { label: 'Sun', value: 232000, orders: 305, heightPercent: 95 },
-  ];
+  readonly tickets = computed(() => this.book());
 
-  readonly monthlyData = [
-    { label: 'W1', value: 980000, orders: 1320, heightPercent: 75 },
-    { label: 'W2', value: 1120000, orders: 1480, heightPercent: 85 },
-    { label: 'W3', value: 1280000, orders: 1690, heightPercent: 98 },
-    { label: 'W4 (Est)', value: 1310000, orders: 1720, heightPercent: 100 },
-  ];
-
-  readonly activeChartData = computed(() => {
-    switch (this.chartTimeframe()) {
-      case 'weekly':
-        return this.weeklyData;
-      case 'monthly':
-        return this.monthlyData;
-      default:
-        return this.hourlyData;
-    }
+  readonly metrics = computed(() => {
+    const orders = this.book();
+    const revenue = orders.reduce((sum, order) => sum + order.total, 0);
+    const count = orders.length;
+    const tables = this.hospitality.tables();
+    const occupied = tables.filter((table) => table.status === 'occupied' || table.status === 'billing').length;
+    const billing = tables.filter((table) => table.status === 'billing').length;
+    const guests = this.hospitality.customers();
+    const repeat = guests.filter((guest) => guest.segment === 'Regular' || guest.segment === 'VIP').length;
+    const timed = orders.filter((order) => (order.elapsedMinutes || 0) > 0);
+    const avgTurn = timed.length ? Math.round(timed.reduce((sum, order) => sum + (order.elapsedMinutes || 0), 0) / timed.length) : 0;
+    return {
+      revenue,
+      count,
+      aov: count ? Math.round(revenue / count) : 0,
+      occupied,
+      tables: tables.length,
+      occupancy: tables.length ? Math.round((occupied / tables.length) * 100) : 0,
+      billing,
+      repeatRate: guests.length ? Math.round((repeat / guests.length) * 100) : 0,
+      newGuests: guests.filter((guest) => guest.segment === 'New').length,
+      gst: orders.reduce((sum, order) => sum + order.tax, 0),
+      avgTurn,
+    };
   });
 
-  readonly topDishes = signal([
-    {
-      name: 'Paneer Tikka Angara',
-      ordersCount: 78,
-      revenue: 21840,
-      growth: 18,
-      isVeg: true,
-      image: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=120&auto=format&fit=crop&q=80',
-    },
-    {
-      name: 'Dal Makhani Bukhara',
-      ordersCount: 72,
-      revenue: 18720,
-      growth: 14,
-      isVeg: true,
-      image: 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=120&auto=format&fit=crop&q=80',
-    },
-    {
-      name: 'Royal Dum Veg Biryani',
-      ordersCount: 64,
-      revenue: 15360,
-      growth: 22,
-      isVeg: true,
-      image: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=120&auto=format&fit=crop&q=80',
-    },
-    {
-      name: 'Murgh Makhani (Butter Chicken)',
-      ordersCount: 48,
-      revenue: 17280,
-      growth: 12,
-      isVeg: false,
-      image: 'https://images.unsplash.com/photo-1588166524941-3bf61a9c41db?w=120&auto=format&fit=crop&q=80',
-    },
-    {
-      name: 'Handcrafted Cold Coffee',
-      ordersCount: 56,
-      revenue: 7840,
-      growth: 30,
-      isVeg: true,
-      image: 'https://images.unsplash.com/photo-1517701604599-bb29b565090c?w=120&auto=format&fit=crop&q=80',
-    },
-  ]);
+  readonly pace = computed(() => {
+    const orders = this.book();
+    const frame = this.chartTimeframe();
+    let rows: { label: string; value: number; orders: number }[] = [];
 
-  constructor() {}
+    if (frame === 'hourly') {
+      const buckets = new Map<number, { value: number; orders: number }>();
+      for (const order of orders) {
+        const hour = this.hourOf(order.createdAt);
+        if (hour === null) continue;
+        const slot = buckets.get(hour) ?? { value: 0, orders: 0 };
+        slot.value += order.total;
+        slot.orders += 1;
+        buckets.set(hour, slot);
+      }
+      const hours = [...buckets.keys()].sort((a, b) => a - b);
+      if (hours.length) {
+        for (let hour = hours[0]; hour <= hours[hours.length - 1]; hour++) {
+          const slot = buckets.get(hour) ?? { value: 0, orders: 0 };
+          rows.push({ label: this.hourLabel(hour), value: slot.value, orders: slot.orders });
+        }
+      }
+    } else if (frame === 'weekly') {
+      const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      const today = (new Date().getDay() + 6) % 7;
+      const total = orders.reduce((sum, order) => sum + order.total, 0);
+      rows = labels.map((label, index) => ({
+        label,
+        value: index === today ? total : 0,
+        orders: index === today ? orders.length : 0,
+      }));
+    } else {
+      const week = Math.min(4, Math.ceil(new Date().getDate() / 7));
+      const total = orders.reduce((sum, order) => sum + order.total, 0);
+      rows = [1, 2, 3, 4].map((index) => ({
+        label: `W${index}`,
+        value: index === week ? total : 0,
+        orders: index === week ? orders.length : 0,
+      }));
+    }
+
+    const max = Math.max(1, ...rows.map((row) => row.value));
+    const peakValue = Math.max(0, ...rows.map((row) => row.value));
+    const bars: PaceBar[] = rows.map((row) => ({
+      ...row,
+      pct: peakValue > 0 ? Math.round((row.value / max) * 100) : 0,
+      peak: peakValue > 0 && row.value === peakValue,
+    }));
+    const peak = bars.find((bar) => bar.peak);
+    return {
+      bars,
+      peakLabel: peak ? `Peak: ${peak.label} (${peak.orders} tickets)` : 'No peak yet',
+    };
+  });
+
+  readonly channels = computed(() => {
+    const orders = this.book();
+    const defs: { type: OrderType; label: string }[] = [
+      { type: 'dine-in', label: 'Dine-in floor' },
+      { type: 'takeaway', label: 'Takeaway counter' },
+      { type: 'delivery', label: 'Direct delivery' },
+      { type: 'parcel', label: 'Parcel' },
+    ];
+    return defs
+      .map((def) => {
+        const count = orders.filter((order) => order.type === def.type).length;
+        return { ...def, count, pct: orders.length ? Math.round((count / orders.length) * 100) : 0 };
+      })
+      .filter((row) => row.count > 0);
+  });
+
+  readonly tenders = computed(() => {
+    const orders = this.book();
+    const revenue = orders.reduce((sum, order) => sum + order.total, 0);
+    const defs: { method: PaymentMethod; label: string }[] = [
+      { method: 'upi', label: 'UPI / QR' },
+      { method: 'card', label: 'Card' },
+      { method: 'cash', label: 'Cash drawer' },
+      { method: 'split', label: 'Split' },
+    ];
+    return defs.map((def) => {
+      const amount = orders.filter((order) => order.paymentMethod === def.method).reduce((sum, order) => sum + order.total, 0);
+      return { ...def, amount, pct: revenue ? Math.round((amount / revenue) * 100) : 0 };
+    });
+  });
+
+  readonly pass = computed(() => {
+    const orders = this.book();
+    const active = orders.filter((order) => ['pending', 'accepted', 'preparing', 'ready'].includes(order.status));
+    const avg = active.length ? Math.round(active.reduce((sum, order) => sum + (order.prepTimeMinutes || 0), 0) / active.length) : 0;
+    return {
+      fresh: orders.filter((order) => order.status === 'pending' || order.status === 'accepted').length,
+      preparing: orders.filter((order) => order.status === 'preparing').length,
+      ready: orders.filter((order) => order.status === 'ready').length,
+      avgPrep: avg,
+    };
+  });
+
+  readonly topDishes = computed(() => {
+    const totals = new Map<string, { id: string; name: string; qty: number; revenue: number }>();
+    for (const order of this.book()) {
+      for (const item of order.items) {
+        const current = totals.get(item.menuItemId) ?? { id: item.menuItemId, name: item.name, qty: 0, revenue: 0 };
+        current.qty += item.quantity;
+        current.revenue += item.quantity * item.price;
+        totals.set(item.menuItemId, current);
+      }
+    }
+    return [...totals.values()]
+      .sort((a, b) => b.revenue - a.revenue)
+      .slice(0, 4)
+      .map((row) => {
+        const menu = this.hospitality.menuItems().find((item) => item.id === row.id);
+        return { ...row, image: menu?.image || '', isVeg: menu?.isVeg ?? true };
+      });
+  });
+
+  paceLabel(): string {
+    const peak = this.pace().peakLabel;
+    return `Revenue pace. ${peak}`;
+  }
+
+  channelColor(index: number): string {
+    return ['var(--ink-primary)', 'var(--accent-primary)', 'var(--ink-muted)', 'var(--border-strong)'][index] || 'var(--ink-primary)';
+  }
+
+  channelLabel(type: OrderType): string {
+    if (type === 'dine-in') return 'Dine-in';
+    if (type === 'takeaway') return 'Takeaway';
+    if (type === 'delivery') return 'Delivery';
+    return 'Parcel';
+  }
+
+  payLabel(method: PaymentMethod): string {
+    if (method === 'upi') return 'UPI';
+    if (method === 'card') return 'CARD';
+    if (method === 'cash') return 'CASH';
+    return 'SPLIT';
+  }
+
+  itemSummary(order: Order): string {
+    return order.items.map((item) => `${item.quantity}× ${item.name}`).join(', ');
+  }
+
+  statusClass(status: OrderStatus): string {
+    if (status === 'preparing') return 'is-warning';
+    if (status === 'ready' || status === 'served' || status === 'completed') return 'is-success';
+    if (status === 'accepted') return 'is-info';
+    if (status === 'cancelled') return 'is-danger';
+    return 'is-neutral';
+  }
+
+  statusLabel(status: OrderStatus): string {
+    return status === 'completed' ? 'SETTLED' : status.toUpperCase();
+  }
+
+  canAdvance(order: Order): boolean {
+    return order.status !== 'completed' && order.status !== 'cancelled';
+  }
 
   advanceOrderStatus(order: Order) {
     const sequence: OrderStatus[] = ['pending', 'accepted', 'preparing', 'ready', 'served', 'completed'];
-    const currIdx = sequence.indexOf(order.status);
-    if (currIdx > -1 && currIdx < sequence.length - 1) {
-      const next = sequence[currIdx + 1];
-      this.hospitality.updateOrderStatus(order.id, next);
+    const index = sequence.indexOf(order.status);
+    if (index > -1 && index < sequence.length - 1) {
+      this.hospitality.updateOrderStatus(order.id, sequence[index + 1]);
     }
+  }
+
+  private hourOf(createdAt: string): number | null {
+    if (/just now/i.test(createdAt)) return new Date().getHours();
+    const match = createdAt.match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+    if (!match) return null;
+    let hour = Number(match[1]);
+    const meridiem = match[3].toUpperCase();
+    if (meridiem === 'PM' && hour !== 12) hour += 12;
+    if (meridiem === 'AM' && hour === 12) hour = 0;
+    return hour;
+  }
+
+  private hourLabel(hour: number): string {
+    const suffix = hour >= 12 ? 'PM' : 'AM';
+    const clock = hour % 12 || 12;
+    return `${String(clock).padStart(2, '0')} ${suffix}`;
   }
 }

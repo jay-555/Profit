@@ -1,4 +1,4 @@
-import { Component, signal, computed, inject } from '@angular/core';
+import { Component, HostListener, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HospitalityService } from '../../services/hospitality.service';
@@ -13,549 +13,255 @@ import { ExportService } from '../../services/export.service';
   standalone: true,
   imports: [CommonModule, FormsModule, IconComponent],
   template: `
-    <div class="space-y-6">
-      <!-- Header with stats & actions -->
-      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-slate-200/80">
+    <div class="book-page">
+      <header class="book-bar">
         <div>
-          <div class="flex items-center gap-2">
-            <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Order Management</h1>
-            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
-              {{ filteredOrders().length }} Orders
-            </span>
-            <!-- Role indicator pill -->
-            <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full border"
-              [ngClass]="{
-                'bg-amber-50 text-amber-900 border-amber-200': roleService.isWaiter(),
-                'bg-emerald-50 text-emerald-900 border-emerald-200': roleService.isCashier(),
-                'bg-blue-50 text-blue-900 border-blue-200': roleService.isChef(),
-                'bg-purple-50 text-purple-900 border-purple-200': roleService.isManager()
-              }">
-              {{ roleService.currentUser().name }} ({{ roleService.currentRole() | uppercase }})
-            </span>
-          </div>
-          <p class="text-sm text-slate-500 mt-0.5">
-            @if (roleService.isWaiter()) {
-              Floor Waitstaff View · Active table tickets. Cancellations require General Manager PIN (1234).
-            } @else if (roleService.isCashier()) {
-              Cashier Billing Counter · Settle customer payments, verify invoices, and print tax receipts.
-            } @else if (roleService.isChef()) {
-              Kitchen Production View · Live preparation pipeline and plate staging status.
-            } @else {
-              Master Operations View · Unrestricted management across all ticket states and voids.
+          <p class="book-kicker">{{ filteredOrders().length }} tickets</p>
+          <h1 class="book-title">Orders</h1>
+        </div>
+        <div class="book-actions">
+          <button type="button" (click)="exportCsv()">Export</button>
+          <button type="button" class="book-primary" (click)="openCreate()">New order</button>
+        </div>
+      </header>
+
+      <div class="book-filters">
+        <label class="book-search">
+          <span>Search</span>
+          <input [ngModel]="searchFilter()" (ngModelChange)="searchFilter.set($event)" placeholder="KOT, guest, phone, table" />
+        </label>
+        <label>
+          <span>Channel</span>
+          <select [ngModel]="typeFilter()" (ngModelChange)="typeFilter.set($event)">
+            <option value="all">All channels</option>
+            <option value="dine-in">Dine-in</option>
+            <option value="takeaway">Takeaway</option>
+            <option value="delivery">Delivery</option>
+            <option value="parcel">Parcel</option>
+          </select>
+        </label>
+        <label>
+          <span>Status</span>
+          <select [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event)">
+            <option value="all">All statuses</option>
+            @for (status of statuses; track status) {
+              <option [value]="status">{{ status }}</option>
             }
-          </p>
-        </div>
-
-        <div class="flex items-center gap-2.5">
-          <button
-            (click)="exportCsv()"
-            class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 font-medium text-sm transition-colors cursor-pointer"
-          >
-            <app-icon name="download" [size]="15"></app-icon>
-            <span>Export CSV</span>
-          </button>
-          <button
-            (click)="showNewOrderModal.set(true)"
-            class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm transition-all shadow-sm cursor-pointer"
-          >
-            <app-icon name="plus" [size]="16" class="text-emerald-400"></app-icon>
-            <span>Create New Order</span>
-          </button>
-        </div>
+          </select>
+        </label>
+        <button type="button" (click)="resetFilters()">Clear</button>
       </div>
 
-      <!-- Filters & Search Toolbar -->
-      <div class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <!-- Search bar -->
-        <div class="relative flex-1 max-w-md">
-          <app-icon name="search" [size]="15" class="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"></app-icon>
-          <input
-            type="text"
-            placeholder="Search by order #, customer name, phone, table..."
-            [(ngModel)]="searchFilter"
-            class="w-full pl-9 pr-4 py-1.5 text-xs bg-slate-50 hover:bg-slate-100/60 focus:bg-white text-slate-800 rounded-xl border border-slate-200 focus:outline-none focus:border-slate-400 transition-all"
-          />
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2 text-xs">
-          <!-- Type Filter -->
-          <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 font-medium text-slate-700">
-            <span class="text-slate-400">Type:</span>
-            <select [(ngModel)]="typeFilter" class="bg-transparent font-semibold focus:outline-none cursor-pointer">
-              <option value="all">All Types</option>
-              <option value="dine-in">Dine-in</option>
-              <option value="takeaway">Takeaway</option>
-              <option value="delivery">Delivery</option>
-              <option value="parcel">Parcel</option>
-            </select>
-          </div>
-
-          <!-- Status Filter -->
-          <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 font-medium text-slate-700">
-            <span class="text-slate-400">Status:</span>
-            <select [(ngModel)]="statusFilter" class="bg-transparent font-semibold focus:outline-none cursor-pointer">
-              <option value="all">All Statuses</option>
-              <option value="pending">Pending</option>
-              <option value="accepted">Accepted</option>
-              <option value="preparing">Preparing</option>
-              <option value="ready">Ready</option>
-              <option value="served">Served</option>
-              <option value="completed">Completed</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
-          </div>
-
-          <!-- Reset Filter -->
-          @if (searchFilter() || typeFilter() !== 'all' || statusFilter() !== 'all') {
-            <button
-              (click)="resetFilters()"
-              class="px-2.5 py-1.5 rounded-xl text-rose-600 hover:bg-rose-50 font-semibold transition-colors"
-            >
-              Clear
-            </button>
-          }
-        </div>
-      </div>
-
-      <!-- Orders Data Table -->
-      <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div class="overflow-x-auto">
-          <table class="w-full text-left text-xs text-slate-600">
-            <thead class="bg-slate-50/80 text-[11px] uppercase font-bold text-slate-500 border-b border-slate-100">
+      <div class="book-table-wrap">
+        <table class="book-table">
+          <thead>
+            <tr>
+              <th>Ticket</th>
+              <th>Guest</th>
+              <th>Channel</th>
+              <th>Status</th>
+              <th class="is-num">Total</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (order of filteredOrders(); track order.id) {
               <tr>
-                <th class="px-5 py-3.5">Order Number</th>
-                <th class="px-5 py-3.5">Type & Table</th>
-                <th class="px-5 py-3.5">Customer</th>
-                <th class="px-5 py-3.5">Outlet</th>
-                <th class="px-5 py-3.5">Items Summary</th>
-                <th class="px-5 py-3.5">Total & Payment</th>
-                <th class="px-5 py-3.5">Order Status</th>
-                <th class="px-5 py-3.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-              @for (order of filteredOrders(); track order.id) {
-                <tr
-                  (click)="openOrderDetails(order)"
-                  class="hover:bg-slate-50/70 transition-colors cursor-pointer group"
-                >
-                  <td class="px-5 py-3.5 font-bold text-slate-900">
-                    <div class="flex items-center gap-1.5">
-                      <span>{{ order.orderNumber }}</span>
-                    </div>
-                    <span class="text-[10px] text-slate-400 font-normal block">{{ order.createdAt }}</span>
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <span
-                      class="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider block w-max"
-                      [ngClass]="{
-                        'bg-blue-50 text-blue-700 border border-blue-200/60': order.type === 'dine-in',
-                        'bg-emerald-50 text-emerald-700 border border-emerald-200/60': order.type === 'takeaway',
-                        'bg-amber-50 text-amber-700 border border-amber-200/60': order.type === 'delivery',
-                        'bg-purple-50 text-purple-700 border border-purple-200/60': order.type === 'parcel'
-                      }"
-                    >
-                      {{ order.type }}
-                    </span>
-                    @if (order.tableNumber) {
-                      <span class="text-[11px] font-semibold text-slate-700 mt-1 block">
-                        Table: {{ order.tableNumber }}
-                      </span>
+                <td>
+                  <div class="book-kot tabular">{{ order.orderNumber }}</div>
+                  <div class="book-muted">{{ order.createdAt }}</div>
+                </td>
+                <td>
+                  <div>{{ order.customerName }}</div>
+                  <div class="book-muted">{{ order.tableNumber || order.customerPhone }}</div>
+                </td>
+                <td>{{ order.type }}</td>
+                <td>
+                  <select class="book-status" [attr.data-status]="order.status" [ngModel]="order.status" (ngModelChange)="onStatusChange(order, $event)">
+                    @for (status of statuses; track status) {
+                      <option [value]="status">{{ status }}</option>
                     }
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <div class="font-semibold text-slate-900">{{ order.customerName }}</div>
-                    <div class="text-[11px] text-slate-400">{{ order.customerPhone }}</div>
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <div class="font-medium text-slate-800 truncate max-w-[140px]">{{ order.outletName }}</div>
-                    <span class="text-[10px] text-slate-400">Server: {{ order.serverName || 'Unassigned' }}</span>
-                  </td>
-                  <td class="px-5 py-3.5 max-w-xs">
-                    <div class="truncate text-slate-700 font-medium">
-                      @for (item of order.items; track item.id; let last = $last) {
-                        <span>{{ item.quantity }}x {{ item.name }}{{ !last ? ', ' : '' }}</span>
-                      }
-                    </div>
-                    <span class="text-[10px] text-slate-400 block">{{ order.items.length }} distinct items</span>
-                  </td>
-                  <td class="px-5 py-3.5">
-                    <div class="font-bold text-slate-900 text-sm">₹{{ order.total | number:'1.0-2' }}</div>
-                    <div class="flex items-center gap-1.5 mt-0.5">
-                      <span class="text-[10px] uppercase font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200/60">
-                        {{ order.paymentStatus }}
-                      </span>
-                      <span class="text-[10px] uppercase text-slate-400 font-mono">
-                        {{ order.paymentMethod }}
-                      </span>
-                    </div>
-                  </td>
-                  <td class="px-5 py-3.5" (click)="$event.stopPropagation()">
-                    <!-- Interactive Status Dropdown -->
-                    <select
-                      [ngModel]="order.status"
-                      (ngModelChange)="onStatusChange(order, $event)"
-                      class="px-2.5 py-1 rounded-xl text-xs font-bold border focus:outline-none cursor-pointer"
-                      [ngClass]="{
-                        'bg-amber-50 text-amber-800 border-amber-200': order.status === 'preparing',
-                        'bg-emerald-50 text-emerald-800 border-emerald-200': order.status === 'ready' || order.status === 'completed' || order.status === 'served',
-                        'bg-blue-50 text-blue-800 border-blue-200': order.status === 'accepted',
-                        'bg-slate-100 text-slate-800 border-slate-200': order.status === 'pending',
-                        'bg-rose-50 text-rose-800 border-rose-200': order.status === 'cancelled'
-                      }"
-                    >
-                      <option value="pending">PENDING</option>
-                      <option value="accepted">ACCEPTED</option>
-                      <option value="preparing">PREPARING</option>
-                      <option value="ready">READY</option>
-                      <option value="served">SERVED</option>
-                      <option value="completed">COMPLETED</option>
-                      <option value="cancelled">CANCELLED</option>
-                    </select>
-                  </td>
-                  <td class="px-5 py-3.5 text-right" (click)="$event.stopPropagation()">
-                    <div class="flex items-center justify-end gap-1.5">
-                      <button
-                        (click)="printBill(order)"
-                        class="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-                        title="Print Customer Bill / KOT"
-                      >
-                        <app-icon name="printer" [size]="14"></app-icon>
-                      </button>
-                      <button
-                        (click)="openOrderDetails(order)"
-                        class="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-                        title="View Full Details Drawer"
-                      >
-                        <app-icon name="eye" [size]="14"></app-icon>
-                      </button>
-                      @if (order.status !== 'cancelled' && order.status !== 'completed') {
-                        <button
-                          (click)="confirmCancelOrder(order)"
-                          class="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 transition-colors"
-                          title="Cancel Order"
-                        >
-                          <app-icon name="x" [size]="14"></app-icon>
-                        </button>
-                      }
-                    </div>
-                  </td>
-                </tr>
-              } @empty {
-                <tr>
-                  <td colspan="8" class="text-center py-12 text-slate-400">
-                    <app-icon name="orders" [size]="32" class="mx-auto mb-2 opacity-50"></app-icon>
-                    <p class="font-semibold text-slate-600">No orders found</p>
-                    <p class="text-xs mt-0.5">Try adjusting your filters or search terms.</p>
-                  </td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
+                  </select>
+                </td>
+                <td class="is-num tabular">₹{{ order.total | number:'1.0-2' }}</td>
+                <td class="book-row-actions">
+                  <button type="button" (click)="printBill(order)">Print</button>
+                  <button type="button" (click)="openOrderDetails(order)">Details</button>
+                  <button type="button" (click)="confirmCancelOrder(order)">Cancel</button>
+                </td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="6" class="book-empty">No tickets match these filters.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
       </div>
 
-      <!-- ORDER DETAILS SIDE DRAWER -->
-      @if (selectedOrder()) {
-        <div class="fixed inset-0 z-50 overflow-hidden bg-slate-900/40 backdrop-blur-xs flex justify-end">
-          <div class="w-full max-w-lg bg-white h-full shadow-2xl flex flex-col justify-between overflow-y-auto animate-in slide-in-from-right duration-200">
-            <!-- Drawer Header -->
-            <div class="p-5 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white z-10">
+      <div class="book-cards">
+        @for (order of filteredOrders(); track order.id) {
+          <article class="book-card">
+            <div class="book-card-top">
               <div>
-                <div class="flex items-center gap-2">
-                  <h3 class="text-lg font-bold text-slate-900">{{ selectedOrder()!.orderNumber }}</h3>
-                  <span class="px-2 py-0.5 rounded-full text-xs font-bold uppercase bg-slate-100 text-slate-700">
-                    {{ selectedOrder()!.type }}
-                  </span>
-                </div>
-                <p class="text-xs text-slate-500 mt-0.5">{{ selectedOrder()!.outletName }} · {{ selectedOrder()!.createdAt }}</p>
+                <div class="book-kot tabular">{{ order.orderNumber }}</div>
+                <div class="book-muted">{{ order.createdAt }} · {{ order.type }}</div>
               </div>
-              <button
-                (click)="selectedOrder.set(null)"
-                class="w-8 h-8 rounded-xl border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-800"
-              >
+              <div class="tabular">₹{{ order.total | number:'1.0-2' }}</div>
+            </div>
+            <div>{{ order.customerName }}</div>
+            <div class="book-muted">{{ order.tableNumber || 'No table' }} · {{ order.customerPhone }}</div>
+            <label>
+              Status
+              <select class="book-status" [attr.data-status]="order.status" [ngModel]="order.status" (ngModelChange)="onStatusChange(order, $event)">
+                @for (status of statuses; track status) {
+                  <option [value]="status">{{ status }}</option>
+                }
+              </select>
+            </label>
+            <div class="book-row-actions">
+              <button type="button" (click)="printBill(order)">Print</button>
+              <button type="button" (click)="openOrderDetails(order)">Details</button>
+              <button type="button" (click)="confirmCancelOrder(order)">Cancel</button>
+            </div>
+          </article>
+        } @empty {
+          <p class="book-empty">No tickets match these filters.</p>
+        }
+      </div>
+
+      @if (selectedOrder(); as order) {
+        <div class="book-scrim" (click)="selectedOrder.set(null)">
+          <aside id="book-drawer" class="book-drawer" role="dialog" aria-modal="true" [attr.aria-label]="order.orderNumber" (click)="$event.stopPropagation()">
+            <header>
+              <div>
+                <p class="book-kicker">{{ order.type }} · {{ order.outletName }}</p>
+                <h2 class="tabular">{{ order.orderNumber }}</h2>
+                <p class="book-muted">{{ order.createdAt }}</p>
+              </div>
+              <button type="button" (click)="selectedOrder.set(null)" aria-label="Close order">
                 <app-icon name="x" [size]="16"></app-icon>
               </button>
+            </header>
+            <dl class="book-meta">
+              <div><dt>Guest</dt><dd>{{ order.customerName }}</dd></div>
+              <div><dt>Phone</dt><dd class="tabular">{{ order.customerPhone }}</dd></div>
+              @if (order.tableNumber) {
+                <div><dt>Table</dt><dd class="tabular">{{ order.tableNumber }}</dd></div>
+              }
+              <div><dt>Server</dt><dd>{{ order.serverName || 'Mukesh Singh' }}</dd></div>
+            </dl>
+            @if (order.notes) {
+              <p class="book-note">{{ order.notes }}</p>
+            }
+            <ul class="book-lines">
+              @for (item of order.items; track item.id) {
+                <li>
+                  <span>{{ item.quantity }} × {{ item.name }}</span>
+                  <span class="tabular">₹{{ item.price * item.quantity | number:'1.0-2' }}</span>
+                </li>
+              }
+            </ul>
+            <dl class="book-totals">
+              <div><dt>Subtotal</dt><dd class="tabular">₹{{ order.subtotal | number:'1.0-2' }}</dd></div>
+              @if (order.discount > 0) {
+                <div><dt>Discount</dt><dd class="tabular">−₹{{ order.discount | number:'1.0-2' }}</dd></div>
+              }
+              <div><dt>GST</dt><dd class="tabular">₹{{ order.tax | number:'1.0-2' }}</dd></div>
+              @if (order.serviceCharge > 0) {
+                <div><dt>Service</dt><dd class="tabular">₹{{ order.serviceCharge | number:'1.0-2' }}</dd></div>
+              }
+              <div><dt>Total</dt><dd class="tabular">₹{{ order.total | number:'1.0-2' }}</dd></div>
+            </dl>
+            <div class="book-status-set">
+              @for (status of openStatuses; track status) {
+                <button type="button" [class.is-active]="order.status === status" (click)="onStatusChange(order, status)">{{ status }}</button>
+              }
             </div>
-
-            <!-- Drawer Body -->
-            <div class="p-5 space-y-6 flex-1 text-xs text-slate-700">
-              <!-- Customer & Table Card -->
-              <div class="bg-slate-50 rounded-2xl p-4 border border-slate-200/70 space-y-2">
-                <div class="flex items-center justify-between">
-                  <span class="text-slate-500">Customer:</span>
-                  <span class="font-bold text-slate-900">{{ selectedOrder()!.customerName }}</span>
-                </div>
-                <div class="flex items-center justify-between">
-                  <span class="text-slate-500">Phone:</span>
-                  <span class="font-mono text-slate-800">{{ selectedOrder()!.customerPhone }}</span>
-                </div>
-                @if (selectedOrder()!.tableNumber) {
-                  <div class="flex items-center justify-between">
-                    <span class="text-slate-500">Assigned Table:</span>
-                    <span class="font-bold text-indigo-700">{{ selectedOrder()!.tableNumber }}</span>
-                  </div>
-                }
-                <div class="flex items-center justify-between">
-                  <span class="text-slate-500">Assigned Server:</span>
-                  <span class="font-semibold text-slate-900">{{ selectedOrder()!.serverName || 'Mukesh Singh' }}</span>
-                </div>
-                @if (selectedOrder()!.notes) {
-                  <div class="pt-2 border-t border-slate-200/60 text-[11px] text-amber-800 bg-amber-50/60 p-2 rounded-lg">
-                    <span class="font-semibold block mb-0.5">Special Instructions:</span>
-                    {{ selectedOrder()!.notes }}
-                  </div>
-                }
-              </div>
-
-              <!-- Order Items List -->
-              <div>
-                <h4 class="font-bold text-xs uppercase text-slate-400 mb-3 tracking-wider">Ordered Items</h4>
-                <div class="space-y-2.5">
-                  @for (item of selectedOrder()!.items; track item.id) {
-                    <div class="p-3 rounded-xl border border-slate-200/80 bg-white flex items-start justify-between">
-                      <div class="space-y-0.5">
-                        <div class="font-bold text-slate-900 text-xs">
-                          {{ item.quantity }}x {{ item.name }}
-                        </div>
-                        @if (item.variant) {
-                          <span class="text-[10px] text-slate-500 block">Variant: {{ item.variant }}</span>
-                        }
-                        @if (item.modifiers && item.modifiers.length > 0) {
-                          <span class="text-[10px] text-emerald-600 block">Extras: {{ item.modifiers.join(', ') }}</span>
-                        }
-                        @if (item.instructions) {
-                          <span class="text-[10px] text-slate-400 italic block">"{{ item.instructions }}"</span>
-                        }
-                      </div>
-                      <div class="font-bold text-slate-900 text-xs text-right">
-                        ₹{{ item.price * item.quantity | number:'1.0-2' }}
-                      </div>
-                    </div>
-                  }
-                </div>
-              </div>
-
-              <!-- Payment Breakdown -->
-              <div class="space-y-2 pt-2 border-t border-slate-200">
-                <div class="flex justify-between text-slate-500">
-                  <span>Subtotal:</span>
-                  <span class="font-medium text-slate-900">₹{{ selectedOrder()!.subtotal | number:'1.0-2' }}</span>
-                </div>
-                @if (selectedOrder()!.discount > 0) {
-                  <div class="flex justify-between text-emerald-600 font-medium">
-                    <span>Discount Applied:</span>
-                    <span>-₹{{ selectedOrder()!.discount | number:'1.0-2' }}</span>
-                  </div>
-                }
-                <div class="flex justify-between text-slate-500">
-                  <span>GST (5%):</span>
-                  <span class="font-medium text-slate-900">₹{{ selectedOrder()!.tax | number:'1.0-2' }}</span>
-                </div>
-                @if (selectedOrder()!.serviceCharge > 0) {
-                  <div class="flex justify-between text-slate-500">
-                    <span>Service Charge (5%):</span>
-                    <span class="font-medium text-slate-900">₹{{ selectedOrder()!.serviceCharge | number:'1.0-2' }}</span>
-                  </div>
-                }
-                <div class="flex justify-between font-bold text-sm text-slate-900 pt-2 border-t border-slate-200">
-                  <span>Grand Total:</span>
-                  <span class="text-base text-emerald-600">₹{{ selectedOrder()!.total | number:'1.0-2' }}</span>
-                </div>
-              </div>
-
-              <!-- Status Changer -->
-              <div>
-                <label class="font-bold text-xs uppercase text-slate-400 block mb-2 tracking-wider">Change Order Status</label>
-                <div class="grid grid-cols-3 gap-2">
-                  @for (st of ['pending', 'accepted', 'preparing', 'ready', 'served', 'completed']; track st) {
-                    <button
-                      (click)="onStatusChange(selectedOrder()!, $any(st))"
-                      class="px-2.5 py-2 rounded-xl text-xs font-semibold capitalize border transition-all cursor-pointer"
-                      [ngClass]="selectedOrder()!.status === st ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'"
-                    >
-                      {{ st }}
-                    </button>
-                  }
-                </div>
-              </div>
+            <div class="book-row-actions">
+              <button type="button" (click)="printBill(order)">Print bill</button>
+              <button type="button" class="book-primary" (click)="selectedOrder.set(null)">Done</button>
             </div>
+          </aside>
+        </div>
+      }
 
-            <!-- Drawer Footer Actions -->
-            <div class="p-5 border-t border-slate-100 bg-slate-50/60 flex items-center justify-between gap-3 sticky bottom-0">
-              <button
-                (click)="printBill(selectedOrder()!)"
-                class="flex-1 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-xs flex items-center justify-center gap-2 shadow-xs transition-colors"
-              >
-                <app-icon name="printer" [size]="15"></app-icon>
-                <span>Print Bill (GST)</span>
-              </button>
-              <button
-                (click)="selectedOrder.set(null)"
-                class="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs transition-colors"
-              >
-                Done
-              </button>
+      @if (printingOrder(); as bill) {
+        <div class="book-scrim" (click)="printingOrder.set(null)">
+          <div id="book-print" class="book-print" role="dialog" aria-modal="true" aria-labelledby="book-print-title" (click)="$event.stopPropagation()">
+            <h2 id="book-print-title">HospitalityOS</h2>
+            <p>{{ bill.outletName }}</p>
+            <p class="book-muted">GSTIN 08AAACH7489M1Z8</p>
+            <p class="tabular">{{ bill.orderNumber }} · {{ bill.createdAt }}</p>
+            <ul class="book-lines">
+              @for (item of bill.items; track item.id) {
+                <li>
+                  <span>{{ item.quantity }} × {{ item.name }}</span>
+                  <span class="tabular">₹{{ item.price * item.quantity | number:'1.0-2' }}</span>
+                </li>
+              }
+            </ul>
+            <dl class="book-totals">
+              <div><dt>Subtotal</dt><dd class="tabular">₹{{ bill.subtotal | number:'1.0-2' }}</dd></div>
+              @if (bill.discount > 0) {
+                <div><dt>Discount</dt><dd class="tabular">−₹{{ bill.discount | number:'1.0-2' }}</dd></div>
+              }
+              <div><dt>CGST</dt><dd class="tabular">₹{{ bill.tax / 2 | number:'1.0-2' }}</dd></div>
+              <div><dt>SGST</dt><dd class="tabular">₹{{ bill.tax / 2 | number:'1.0-2' }}</dd></div>
+              <div><dt>Total</dt><dd class="tabular">₹{{ bill.total | number:'1.0-2' }}</dd></div>
+            </dl>
+            <p class="book-muted">{{ bill.paymentMethod }} · {{ bill.paymentStatus }}</p>
+            <div class="book-row-actions">
+              <button type="button" class="book-primary" (click)="simulatePhysicalPrint()">Trigger print</button>
+              <button type="button" (click)="printingOrder.set(null)">Close</button>
             </div>
           </div>
         </div>
       }
 
-      <!-- PRINT BILL PREVIEW MODAL -->
-      @if (printingOrder()) {
-        <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 text-slate-900 font-mono text-xs">
-            <div class="text-center pb-4 border-b border-dashed border-slate-300">
-              <h2 class="text-base font-extrabold uppercase">HospitalityOS</h2>
-              <p class="text-[11px] text-slate-500">{{ printingOrder()!.outletName }}</p>
-              <p class="text-[10px] text-slate-400">GSTIN: 08AAACH7489M1Z8</p>
-              <div class="mt-2 text-[10px] text-slate-500">
-                Order: {{ printingOrder()!.orderNumber }} · {{ printingOrder()!.createdAt }}
-              </div>
-            </div>
-
-            <div class="py-3 border-b border-dashed border-slate-300 space-y-1.5">
-              @for (item of printingOrder()!.items; track item.id) {
-                <div class="flex justify-between">
-                  <span>{{ item.quantity }}x {{ item.name }}</span>
-                  <span>₹{{ item.price * item.quantity | number:'1.0-2' }}</span>
-                </div>
-              }
-            </div>
-
-            <div class="py-3 border-b border-dashed border-slate-300 space-y-1 text-slate-600">
-              <div class="flex justify-between">
-                <span>Subtotal:</span>
-                <span>₹{{ printingOrder()!.subtotal | number:'1.0-2' }}</span>
-              </div>
-              @if (printingOrder()!.discount > 0) {
-                <div class="flex justify-between text-emerald-600">
-                  <span>Discount:</span>
-                  <span>-₹{{ printingOrder()!.discount | number:'1.0-2' }}</span>
-                </div>
-              }
-              <div class="flex justify-between">
-                <span>CGST (2.5%):</span>
-                <span>₹{{ printingOrder()!.tax / 2 | number:'1.0-2' }}</span>
-              </div>
-              <div class="flex justify-between">
-                <span>SGST (2.5%):</span>
-                <span>₹{{ printingOrder()!.tax / 2 | number:'1.0-2' }}</span>
-              </div>
-              <div class="flex justify-between font-bold text-slate-900 text-sm pt-2">
-                <span>TOTAL AMOUNT:</span>
-                <span>₹{{ printingOrder()!.total | number:'1.0-2' }}</span>
-              </div>
-            </div>
-
-            <div class="text-center pt-4 text-[10px] text-slate-400 space-y-1">
-              <p>Payment: {{ printingOrder()!.paymentMethod | uppercase }} ({{ printingOrder()!.paymentStatus | uppercase }})</p>
-              <p>*** Thank You! Please Visit Again ***</p>
-            </div>
-
-            <div class="mt-6 flex items-center gap-2 font-sans">
-              <button
-                (click)="simulatePhysicalPrint()"
-                class="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs flex items-center justify-center gap-2"
-              >
-                <app-icon name="printer" [size]="14"></app-icon>
-                <span>Trigger Print</span>
-              </button>
-              <button
-                (click)="printingOrder.set(null)"
-                class="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold text-xs text-slate-700"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      }
-
-      <!-- CREATE NEW ORDER MODAL -->
       @if (showNewOrderModal()) {
-        <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 text-xs">
-            <div class="flex items-center justify-between pb-4 border-b border-slate-100">
-              <h3 class="text-base font-bold text-slate-900">Create Quick Order</h3>
-              <button (click)="showNewOrderModal.set(false)" class="text-slate-400 hover:text-slate-600">
+        <div class="book-scrim" (click)="showNewOrderModal.set(false)">
+          <div id="book-create" class="book-dialog" role="dialog" aria-modal="true" aria-labelledby="book-create-title" (click)="$event.stopPropagation()">
+            <header>
+              <h2 id="book-create-title">Quick order</h2>
+              <button type="button" (click)="showNewOrderModal.set(false)" aria-label="Close new order">
                 <app-icon name="x" [size]="16"></app-icon>
               </button>
-            </div>
-
-            <div class="space-y-4 my-4">
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Order Channel</label>
-                  <select [(ngModel)]="newOrderType" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200">
-                    <option value="dine-in">Dine-in</option>
-                    <option value="takeaway">Takeaway</option>
-                    <option value="delivery">Delivery</option>
-                    <option value="parcel">Parcel</option>
-                  </select>
-                </div>
-                @if (newOrderType === 'dine-in') {
-                  <div>
-                    <label class="font-semibold text-slate-700 block mb-1">Table Number</label>
-                    <select [(ngModel)]="newOrderTable" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200">
-                      @for (t of hospitality.tables(); track t.id) {
-                        <option [value]="t.tableNumber">{{ t.tableNumber }} ({{ t.zone }})</option>
-                      }
-                    </select>
-                  </div>
-                }
-              </div>
-
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Customer Name</label>
-                  <input type="text" [(ngModel)]="newOrderCustomer" placeholder="e.g. Priya Sharma" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200" />
-                </div>
-                <div>
-                  <label class="font-semibold text-slate-700 block mb-1">Customer Phone</label>
-                  <input type="text" [(ngModel)]="newOrderPhone" placeholder="+91 98290 12345" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200" />
-                </div>
-              </div>
-
-              <div>
-                <label class="font-semibold text-slate-700 block mb-1">Select Main Dish</label>
-                <select [(ngModel)]="newOrderDishId" class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200">
-                  @for (item of hospitality.menuItems(); track item.id) {
-                    <option [value]="item.id">{{ item.name }} — ₹{{ item.price }}</option>
+            </header>
+            <label>Channel
+              <select [(ngModel)]="newOrderType">
+                <option value="dine-in">Dine-in</option>
+                <option value="takeaway">Takeaway</option>
+                <option value="delivery">Delivery</option>
+                <option value="parcel">Parcel</option>
+              </select>
+            </label>
+            @if (newOrderType === 'dine-in') {
+              <label>Table
+                <select [(ngModel)]="newOrderTable">
+                  @for (table of hospitality.tables(); track table.id) {
+                    <option [value]="table.tableNumber">{{ table.tableNumber }} · {{ table.zone }}</option>
                   }
                 </select>
-              </div>
-
-              <div>
-                <label class="font-semibold text-slate-700 block mb-1">Payment Method</label>
-                <div class="grid grid-cols-3 gap-2">
-                  @for (pm of ['upi', 'card', 'cash']; track pm) {
-                    <button
-                      type="button"
-                      (click)="newOrderPaymentMethod = $any(pm)"
-                      class="py-2 rounded-xl border text-center uppercase font-bold text-xs"
-                      [ngClass]="newOrderPaymentMethod === pm ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-200'"
-                    >
-                      {{ pm }}
-                    </button>
-                  }
-                </div>
-              </div>
+              </label>
+            }
+            <label>Guest<input [(ngModel)]="newOrderCustomer" /></label>
+            <label>Phone<input [(ngModel)]="newOrderPhone" /></label>
+            <label>Dish
+              <select [(ngModel)]="newOrderDishId">
+                @for (item of hospitality.menuItems(); track item.id) {
+                  <option [value]="item.id">{{ item.name }} — ₹{{ item.price }}</option>
+                }
+              </select>
+            </label>
+            <div class="book-pay" role="group" aria-label="Payment method">
+              @for (method of payMethods; track method) {
+                <button type="button" [class.is-active]="newOrderPaymentMethod === method" (click)="newOrderPaymentMethod = method">{{ method }}</button>
+              }
             </div>
-
-            <div class="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">
-              <button
-                (click)="showNewOrderModal.set(false)"
-                class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                (click)="submitQuickOrder()"
-                class="px-5 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800"
-              >
-                Create & Send to Kitchen
-              </button>
+            <div class="book-row-actions">
+              <button type="button" (click)="showNewOrderModal.set(false)">Cancel</button>
+              <button type="button" class="book-primary" (click)="submitQuickOrder()">Send to kitchen</button>
             </div>
           </div>
         </div>
@@ -572,13 +278,16 @@ export class OrdersComponent {
   printingOrder = signal<Order | null>(null);
   showNewOrderModal = signal(false);
 
-  // Quick order state
   newOrderType: OrderType = 'dine-in';
-  newOrderTable: string = 'T-01';
-  newOrderCustomer: string = 'Vikramaditya Rathore';
-  newOrderPhone: string = '+91 98290 88221';
-  newOrderDishId: string = 'item-1';
+  newOrderTable = 'T-01';
+  newOrderCustomer = 'Vikramaditya Rathore';
+  newOrderPhone = '+91 98290 88221';
+  newOrderDishId = 'item-1';
   newOrderPaymentMethod: PaymentMethod = 'upi';
+
+  readonly statuses: OrderStatus[] = ['pending', 'accepted', 'preparing', 'ready', 'served', 'completed', 'cancelled'];
+  readonly openStatuses: OrderStatus[] = ['pending', 'accepted', 'preparing', 'ready', 'served', 'completed'];
+  readonly payMethods: PaymentMethod[] = ['upi', 'card', 'cash'];
 
   readonly filteredOrders = computed(() => {
     const list = this.hospitality.filteredOrders();
@@ -599,8 +308,8 @@ export class OrdersComponent {
     });
   });
 
-  public hospitality = inject(HospitalityService);
-  public roleService = inject(RoleService);
+  hospitality = inject(HospitalityService);
+  roleService = inject(RoleService);
   private toast = inject(ToastService);
   private exporter = inject(ExportService);
 
@@ -612,10 +321,12 @@ export class OrdersComponent {
 
   openOrderDetails(order: Order) {
     this.selectedOrder.set(order);
+    setTimeout(() => document.querySelector<HTMLElement>('#book-drawer button')?.focus(), 50);
   }
 
   printBill(order: Order) {
     this.printingOrder.set(order);
+    setTimeout(() => document.querySelector<HTMLElement>('#book-print button')?.focus(), 50);
   }
 
   simulatePhysicalPrint() {
@@ -630,7 +341,6 @@ export class OrdersComponent {
     }
 
     if (newStatus === 'completed' && this.roleService.isWaiter()) {
-      // PetPooja constraint: Waiter cannot settle/close bill without Manager authorization
       this.roleService.requestManagerPin(`Settle & Finalize Order [${order.orderNumber}]`, () => {
         this.hospitality.updateOrderStatus(order.id, newStatus);
         if (this.selectedOrder()?.id === order.id) {
@@ -652,11 +362,15 @@ export class OrdersComponent {
         this.hospitality.cancelOrder(order.id);
       }
     } else {
-      // PetPooja role constraint: Waiter / Cashier cancel order requires Manager PIN override
       this.roleService.requestManagerPin(`Void/Cancel Order [${order.orderNumber}]`, () => {
         this.hospitality.cancelOrder(order.id);
       });
     }
+  }
+
+  openCreate() {
+    this.showNewOrderModal.set(true);
+    setTimeout(() => document.querySelector<HTMLElement>('#book-create select')?.focus(), 50);
   }
 
   submitQuickOrder() {
@@ -700,5 +414,13 @@ export class OrdersComponent {
       o.createdAt,
     ]);
     this.exporter.downloadCsv('HospitalityOS-Orders', headers, rows);
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  onKeydown(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    if (this.showNewOrderModal()) this.showNewOrderModal.set(false);
+    else if (this.printingOrder()) this.printingOrder.set(null);
+    else if (this.selectedOrder()) this.selectedOrder.set(null);
   }
 }

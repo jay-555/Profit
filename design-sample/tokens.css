@@ -1,0 +1,138 @@
+/* ==========================================================================
+   HospitalityOS — Shared Design Tokens
+   Hybrid Direction: Warm Linen & Ink (Back-Office) + Hairline Grid (Terminals)
+   Single Brand Accent: Terracotta (#B84A1A) + Semantic Status Colors Only
+   ========================================================================== */
+
+:root {
+  /* Typography */
+  --font-display: 'Newsreader', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+
+  /* Type Scale */
+  --text-page-title: clamp(1.5rem, 2.2vw, 1.875rem); /* 24px - 30px */
+  --text-section: 1rem;       /* 16px */
+  --text-body: 0.875rem;      /* 14px */
+  --text-sm: 0.8125rem;       /* 13px */
+  --text-xs: 0.75rem;         /* 12px */
+  --text-overline: 0.6875rem; /* 11px */
+
+  /* Back-Office Palette (60% Canvas / 30% Surface & Ink / 10% Accent) */
+  --bg-canvas: #F5F2EB;
+  --bg-surface: #FCFBF8;
+  --bg-elevated: #FFFFFF;
+  --bg-muted: #ECE7DC;
+  --bg-hover: #EFEAE0;
+  --bg-rail: #F9F7F2;
+
+  /* Ink Hierarchy */
+  --ink-primary: #191714;
+  --ink-secondary: #544E46;
+  --ink-muted: #726B60;       /* >= 4.7:1 contrast on #FCFBF8 */
+  --ink-inverse: #FCFBF8;
+
+  /* Hairline Borders */
+  --border-hairline: #DFD9CC;
+  --border-strong: #C5BDB0;
+  --border-focus: #B84A1A;
+
+  /* Single Brand Accent (Terracotta) */
+  --accent-primary: #B84A1A;  /* 5.3:1 contrast with #FFFFFF */
+  --accent-hover: #9B3C12;
+  --accent-tint: #FBF0EA;
+  --accent-ink: #8C3510;      /* 6.8:1 contrast on --accent-tint */
+
+  /* Semantic Status Colors (Strictly Functional) */
+  --status-success-ink: #14532D;
+  --status-success-bg: #ECFDF3;
+  --status-success-border: #BBF7D0;
+  --status-success-dot: #16A34A;
+
+  --status-warning-ink: #854D0E;
+  --status-warning-bg: #FEF9E7;
+  --status-warning-border: #FDE68A;
+  --status-warning-dot: #D97706;
+
+  --status-danger-ink: #991B1B;
+  --status-danger-bg: #FEF2F2;
+  --status-danger-border: #FECACA;
+  --status-danger-dot: #DC2626;
+
+  --status-info-ink: #115E59;
+  --status-info-bg: #EDF8F7;
+  --status-info-border: #99F6E4;
+  --status-info-dot: #0D9488;
+
+  /* Spacing Scale (4px / 8px Base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Ergonomics */
+  --touch-target: 44px;
+  --sidebar-width: 244px;
+  --sidebar-rail: 64px;
+  --header-height: 64px;
+
+  /* Kitchen dark theme — one set, shared by the KDS and POS night mode */
+  --kitchen-canvas: #11100F;
+  --kitchen-surface: #191816;
+  --kitchen-elevated: #22201D;
+  --kitchen-muted: #2A2723;
+  --kitchen-ink: #F5F2EB;
+  --kitchen-ink-secondary: #D4CBBF;
+  --kitchen-ink-muted: #B7AFA3;
+  --kitchen-border: #3D3832;
+  --kitchen-new-bg: #241F1B;
+  --kitchen-warning-bg: #3F2E12;
+  --kitchen-warning-ink: #FDE68A;
+  --kitchen-ready-bg: #123224;
+  --kitchen-ready-ink: #BBF7D0;
+  --kitchen-danger-bg: #3F1717;
+  --kitchen-danger-ink: #FECACA;
+
+  /* Radii (Crisp architectural paper/ticket corners) */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-ticket: 6px;
+  --radius-pill: 9999px;
+
+  /* Elevation (Reserved strictly for overlays, drawers, modals) */
+  --shadow-none: none;
+  --shadow-popover: 0 10px 28px -6px rgba(25, 23, 20, 0.14), 0 0 0 1px rgba(25, 23, 20, 0.08);
+  --shadow-drawer: -12px 0 32px -8px rgba(25, 23, 20, 0.16);
+
+  /* Terminal Surface Tokens (Light Default) */
+  --term-canvas: #F3F1EB;
+  --term-surface: #FFFFFF;
+  --term-elevated: #FFFFFF;
+  --term-muted: #EAE6DC;
+  --term-hover: #F7F4EE;
+  --term-ink-primary: #151412;
+  --term-ink-secondary: #4B463F;
+  --term-ink-muted: #6E675D;
+  --term-border: #D9D3C7;
+  --term-ticket-bg: #FFFDF9;
+  --term-ticket-edge: #D4CEC0;
+}
+
+/* POS night mode reads the same kitchen dark set */
+[data-terminal-theme="dark"] {
+  --term-canvas: var(--kitchen-canvas);
+  --term-surface: var(--kitchen-surface);
+  --term-elevated: var(--kitchen-elevated);
+  --term-muted: var(--kitchen-muted);
+  --term-hover: #262320;
+  --term-ink-primary: var(--kitchen-ink);
+  --term-ink-secondary: var(--kitchen-ink-secondary);
+  --term-ink-muted: var(--kitchen-ink-muted);
+  --term-border: var(--kitchen-border);
+  --term-ticket-bg: #1E1C1A;
+  --term-ticket-edge: var(--kitchen-border);
+}

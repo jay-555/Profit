@@ -1,9 +1,9 @@
-import { Component, signal, computed } from '@angular/core';
+import { Component, ElementRef, HostListener, OnInit, signal, computed, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { HospitalityService, PosCartItem } from '../../services/hospitality.service';
+import { HospitalityService } from '../../services/hospitality.service';
 import { RoleService } from '../../services/role.service';
-import { MenuCategory, MenuItem, Order, OrderType, PaymentMethod } from '../../models/hospitality.model';
+import { MenuCategory, MenuItem } from '../../models/hospitality.model';
 import { IconComponent } from '../shared/icon.component';
 import { ToastService } from '../../services/toast.service';
 
@@ -12,450 +12,269 @@ import { ToastService } from '../../services/toast.service';
   standalone: true,
   imports: [CommonModule, FormsModule, IconComponent],
   template: `
-    <div class="h-[calc(100vh-5.5rem)] flex flex-col -m-6 overflow-hidden">
-      <!-- POS Top Subheader with PetPooja Role Badge -->
-      <div class="bg-white border-b border-slate-200 px-6 py-2.5 flex items-center justify-between flex-shrink-0">
-        <div class="flex items-center gap-3">
-          <span class="font-extrabold text-sm text-slate-900 tracking-tight flex items-center gap-2">
-            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-            @if (roleService.isWaiter()) {
-              <span class="text-amber-800">🍽️ Captain KOT Terminal · {{ roleService.currentUser().name }}</span>
-            } @else if (roleService.isCashier()) {
-              <span class="text-emerald-800">💳 Cashier Counter #01 · {{ roleService.currentUser().name }}</span>
-            } @else if (roleService.isChef()) {
-              <span class="text-blue-800">👨‍🍳 Kitchen POS View · {{ roleService.currentUser().name }}</span>
-            } @else {
-              <span>POS Register Master · {{ roleService.currentUser().name }}</span>
+    <div class="term-bleed" [attr.data-terminal-theme]="terminalDark() ? 'dark' : 'light'">
+      <div class="term-shell">
+        <div class="term-bar">
+          <div class="term-bar-left">
+            <h1 class="term-title">{{ registerTitle() }}</h1>
+            <div class="term-segments" role="tablist" aria-label="Order type">
+              <button type="button" role="tab" [class.is-active]="hospitality.posOrderType() === 'dine-in'" [attr.aria-selected]="hospitality.posOrderType() === 'dine-in'" (click)="hospitality.posOrderType.set('dine-in')">Dine-in</button>
+              <button type="button" role="tab" [class.is-active]="hospitality.posOrderType() === 'takeaway'" [attr.aria-selected]="hospitality.posOrderType() === 'takeaway'" (click)="hospitality.posOrderType.set('takeaway')">Takeaway</button>
+              <button type="button" role="tab" [class.is-active]="hospitality.posOrderType() === 'delivery'" [attr.aria-selected]="hospitality.posOrderType() === 'delivery'" (click)="hospitality.posOrderType.set('delivery')">Delivery</button>
+            </div>
+            @if (hospitality.posOrderType() === 'dine-in') {
+              <label class="term-table">
+                <span>Table</span>
+                <select
+                  aria-label="Assign table"
+                  [ngModel]="hospitality.posSelectedTable()"
+                  (ngModelChange)="hospitality.posSelectedTable.set($event)"
+                >
+                  @for (table of hospitality.tables(); track table.id) {
+                    <option [value]="table.tableNumber">{{ table.tableNumber }} · {{ table.capacity }} seats · {{ table.status }}</option>
+                  }
+                </select>
+              </label>
             }
-          </span>
-          <span class="text-xs text-slate-400">|</span>
-          <span class="text-xs font-semibold text-slate-600">
-            Outlet: {{ hospitality.currentOutlet()?.name || 'Jaipur Central' }}
-          </span>
-        </div>
-
-        <div class="flex items-center gap-3">
-          <!-- Order Type selector pills -->
-          <div class="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-semibold text-slate-600">
-            <button
-              (click)="hospitality.posOrderType.set('dine-in')"
-              class="px-3 py-1 rounded-lg transition-all"
-              [ngClass]="{ 'bg-white text-slate-900 shadow-xs': hospitality.posOrderType() === 'dine-in' }"
-            >
-              🍽️ Dine-in
-            </button>
-            <button
-              (click)="hospitality.posOrderType.set('takeaway')"
-              class="px-3 py-1 rounded-lg transition-all"
-              [ngClass]="{ 'bg-white text-slate-900 shadow-xs': hospitality.posOrderType() === 'takeaway' }"
-            >
-              🛍️ Takeaway
-            </button>
-            <button
-              (click)="hospitality.posOrderType.set('delivery')"
-              class="px-3 py-1 rounded-lg transition-all"
-              [ngClass]="{ 'bg-white text-slate-900 shadow-xs': hospitality.posOrderType() === 'delivery' }"
-            >
-              🛵 Delivery
-            </button>
           </div>
-
-          @if (hospitality.posOrderType() === 'dine-in') {
-            <!-- Table picker -->
-            <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1 text-xs">
-              <span class="text-slate-400 font-medium">Table:</span>
-              <select
-                [ngModel]="hospitality.posSelectedTable()"
-                (ngModelChange)="hospitality.posSelectedTable.set($event)"
-                class="bg-transparent font-bold text-slate-900 focus:outline-none cursor-pointer"
-              >
-                @for (t of hospitality.tables(); track t.id) {
-                  <option [value]="t.tableNumber">
-                    {{ t.tableNumber }} ({{ t.capacity }} seats) - {{ t.status | uppercase }}
-                  </option>
-                }
-              </select>
-            </div>
-          }
+          <button type="button" class="term-ghost" (click)="terminalDark.set(!terminalDark())" [attr.aria-pressed]="terminalDark()">
+            {{ terminalDark() ? 'Counter light' : 'Kitchen dark' }}
+          </button>
         </div>
-      </div>
 
-      <!-- Main 3-Column POS Workspace -->
-      <div class="flex-1 flex overflow-hidden">
-        <!-- 1. LEFT: Categories Bar -->
-        <div class="w-48 bg-white border-r border-slate-200/90 flex flex-col flex-shrink-0 p-3 space-y-1.5 overflow-y-auto">
-          <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3 py-1">Categories</span>
-          @for (cat of categories; track cat.id) {
-            <button
-              (click)="selectedCategory.set(cat.id)"
-              class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all text-left"
-              [ngClass]="selectedCategory() === cat.id ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'"
-            >
-              <div class="flex items-center gap-2">
-                <span>{{ cat.icon }}</span>
+        <div class="term-workspace">
+          <div class="term-cats" role="tablist" aria-label="Menu categories">
+            @for (cat of categories; track cat.id) {
+              <button
+                type="button"
+                role="tab"
+                class="term-cat"
+                [class.is-active]="selectedCategory() === cat.id"
+                [attr.aria-selected]="selectedCategory() === cat.id"
+                (click)="selectedCategory.set(cat.id)"
+              >
                 <span>{{ cat.name }}</span>
-              </div>
-              <span
-                class="text-[10px] px-1.5 py-0.2 rounded-full"
-                [ngClass]="selectedCategory() === cat.id ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-500'"
-              >
-                {{ getItemCountForCategory(cat.id) }}
-              </span>
-            </button>
-          }
-        </div>
-
-        <!-- 2. CENTER: Menu Items Grid -->
-        <div class="flex-1 bg-slate-50/70 p-5 overflow-y-auto">
-          <!-- Food search & veg filter bar -->
-          <div class="flex items-center justify-between gap-3 mb-4">
-            <div class="relative flex-1 max-w-sm">
-              <app-icon name="search" [size]="14" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></app-icon>
-              <input
-                type="text"
-                placeholder="Search food by name..."
-                [(ngModel)]="menuSearch"
-                class="w-full pl-8 pr-3 py-1.5 text-xs bg-white rounded-xl border border-slate-200 focus:outline-none focus:border-slate-400 shadow-2xs"
-              />
-            </div>
-
-            <!-- Veg Only toggle -->
-            <label class="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-2xs">
-              <input type="checkbox" [(ngModel)]="vegOnly" class="rounded text-emerald-600 focus:ring-0" />
-              <span class="flex items-center gap-1">
-                <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-                Pure Veg Only
-              </span>
-            </label>
+                <span class="term-count">{{ getItemCountForCategory(cat.id) }}</span>
+              </button>
+            }
           </div>
 
-          <!-- Cards Grid -->
-          <div class="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
-            @for (item of filteredMenuItems(); track item.id) {
-              <div
-                (click)="openItemConfig(item)"
-                class="bg-white rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-slate-300 transition-all cursor-pointer flex flex-col justify-between overflow-hidden group"
-              >
-                <div class="relative h-32 w-full overflow-hidden bg-slate-100">
-                  <img
-                    [src]="item.image"
-                    [alt]="item.name"
-                    class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                  />
-                  <!-- Veg / Non-veg marker -->
-                  <div class="absolute top-2.5 left-2.5 w-5 h-5 rounded bg-white/90 backdrop-blur-xs flex items-center justify-center border border-slate-200 shadow-xs">
-                    <span class="w-2.5 h-2.5 rounded-full" [ngClass]="item.isVeg ? 'bg-emerald-600' : 'bg-rose-600'"></span>
-                  </div>
-
-                  @if (item.isBestseller) {
-                    <div class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-amber-500 text-white font-bold text-[9px] uppercase tracking-wide shadow-xs">
-                      ★ Bestseller
-                    </div>
+          <div class="term-menu">
+            <div class="term-filters">
+              <label class="term-search">
+                <app-icon name="search" [size]="15"></app-icon>
+                <input type="text" placeholder="Filter dishes" aria-label="Filter dishes" [ngModel]="menuSearch()" (ngModelChange)="menuSearch.set($event)" />
+              </label>
+              <label class="term-veg">
+                <input type="checkbox" [ngModel]="vegOnly()" (ngModelChange)="vegOnly.set($event)" />
+                <i class="ops-diet is-veg" aria-hidden="true"></i>
+                <span>Pure veg</span>
+              </label>
+            </div>
+            <div class="term-scroll">
+              @if (filteredMenuItems().length === 0) {
+                <p class="term-empty">No dishes match that filter. Clear the search or turn off Pure veg.</p>
+              } @else {
+                <div class="term-grid">
+                  @for (item of filteredMenuItems(); track item.id) {
+                    <article class="term-tile">
+                      <div class="term-photo">
+                        <img [src]="item.image" [alt]="item.name" width="320" height="160" loading="lazy" />
+                        <span class="ops-diet" [class.is-veg]="item.isVeg" [class.is-nonveg]="!item.isVeg" [attr.aria-label]="item.isVeg ? 'Vegetarian' : 'Non-vegetarian'"></span>
+                        @if (item.isBestseller) {
+                          <span class="term-best">Bestseller</span>
+                        }
+                      </div>
+                      <h2 class="term-dish">{{ item.name }}</h2>
+                      <p class="term-meta">{{ item.preparationTime }}m prep{{ item.variants?.length ? ' · ' + item.variants!.length + ' sizes' : '' }}</p>
+                      <div class="term-foot">
+                        <span class="tabular">₹{{ item.price }}</span>
+                        <button type="button" class="term-add" (click)="openItemConfig(item, $event)">
+                          <app-icon name="plus" [size]="14"></app-icon>
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    </article>
                   }
                 </div>
+              }
+            </div>
+          </div>
 
-                <div class="p-3 flex-1 flex flex-col justify-between">
+          <aside
+            id="term-ticket"
+            class="term-ticket"
+            [class.is-open]="ticketOpen()"
+            aria-label="Current ticket"
+            [attr.role]="ticketDrawer() && ticketOpen() ? 'dialog' : null"
+            [attr.aria-modal]="ticketDrawer() && ticketOpen() ? 'true' : null"
+            [attr.inert]="ticketDrawer() && !ticketOpen() ? '' : null"
+          >
+            <div class="term-ticket-head">
+              <div class="term-ticket-id">
+                <span class="term-kicker">{{ ticketHeading() }}</span>
+                <div class="term-ticket-tools">
+                  @if (hospitality.cartItems().length > 0) {
+                    <button type="button" class="term-clear" (click)="hospitality.clearCart()">Clear</button>
+                  }
+                  <button #ticketClose type="button" class="term-close" (click)="closeTicket(true)" aria-label="Close ticket">
+                    <app-icon name="x" [size]="16"></app-icon>
+                  </button>
+                </div>
+              </div>
+              <div class="term-guests">
+                <input type="text" aria-label="Guest name" placeholder="Guest name" [ngModel]="hospitality.posCustomerName()" (ngModelChange)="hospitality.posCustomerName.set($event)" />
+                <input type="tel" aria-label="Guest mobile" placeholder="Mobile" [ngModel]="hospitality.posCustomerPhone()" (ngModelChange)="hospitality.posCustomerPhone.set($event)" />
+              </div>
+            </div>
+
+            <div class="term-lines">
+              @for (cartItem of hospitality.cartItems(); track cartItem.id) {
+                <div class="term-line">
                   <div>
-                    <h3 class="font-bold text-xs text-slate-900 group-hover:text-indigo-600 transition-colors line-clamp-1">
-                      {{ item.name }}
-                    </h3>
-                    <p class="text-[11px] text-slate-400 line-clamp-2 mt-0.5 leading-snug">
-                      {{ item.description }}
-                    </p>
+                    <div class="term-line-name">{{ cartItem.menuItem.name }}</div>
+                    @if (cartItem.selectedVariant) {
+                      <div class="term-line-note">{{ cartItem.selectedVariant }}</div>
+                    }
+                    @if (cartItem.selectedModifiers.length > 0) {
+                      <div class="term-line-mod">+ {{ cartItem.selectedModifiers.join(', ') }}</div>
+                    }
+                    @if (cartItem.specialInstructions) {
+                      <div class="term-line-note">{{ cartItem.specialInstructions }}</div>
+                    }
+                    <div class="term-line-math tabular">₹{{ cartItem.unitPrice }} × {{ cartItem.quantity }} = ₹{{ cartItem.unitPrice * cartItem.quantity | number:'1.0-2' }}</div>
                   </div>
-
-                  <div class="flex items-center justify-between pt-3 mt-2 border-t border-slate-100">
-                    <div class="font-extrabold text-sm text-slate-900">
-                      ₹{{ item.price }}
-                    </div>
-                    <button
-                      type="button"
-                      class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-semibold hover:bg-slate-800 transition-colors flex items-center gap-1 shadow-2xs"
-                    >
-                      <app-icon name="plus" [size]="12"></app-icon>
-                      <span>Add</span>
+                  <div class="term-stepper">
+                    <button type="button" (click)="hospitality.updateCartQuantity(cartItem.id, -1)" aria-label="Decrease quantity">
+                      <app-icon name="minus" [size]="14"></app-icon>
+                    </button>
+                    <span class="tabular">{{ cartItem.quantity }}</span>
+                    <button type="button" (click)="hospitality.updateCartQuantity(cartItem.id, 1)" aria-label="Increase quantity">
+                      <app-icon name="plus" [size]="14"></app-icon>
                     </button>
                   </div>
                 </div>
+              } @empty {
+                <div class="term-empty">
+                  <app-icon name="orders" [size]="28"></app-icon>
+                  <strong>Ticket is empty</strong>
+                  <span>Add a dish to start the KOT</span>
+                </div>
+              }
+            </div>
+
+            <div class="term-pay">
+              <div class="term-coupon">
+                <input type="text" aria-label="Promo code" placeholder="Promo (e.g. FESTIVE15)" [(ngModel)]="couponInput" />
+                <button type="button" class="term-ghost" (click)="applyCoupon()">Apply</button>
               </div>
-            }
-          </div>
+              @if (hospitality.posAppliedCoupon()) {
+                <div class="term-applied">
+                  <span>{{ hospitality.posAppliedCoupon()!.code }} applied</span>
+                  <button type="button" (click)="hospitality.removePosCoupon()">Remove</button>
+                </div>
+              }
+              <div class="term-sums">
+                <div><span>Subtotal</span><span class="tabular">₹{{ hospitality.cartSubtotal() | number:'1.2-2' }}</span></div>
+                @if (hospitality.cartDiscount() > 0) {
+                  <div class="is-discount"><span>Promo</span><span class="tabular">-₹{{ hospitality.cartDiscount() | number:'1.2-2' }}</span></div>
+                }
+                <div><span>GST (2.5% CGST + 2.5% SGST)</span><span class="tabular">₹{{ hospitality.cartTax() | number:'1.2-2' }}</span></div>
+                @if (hospitality.posOrderType() === 'dine-in') {
+                  <div>
+                    <label>
+                      <input type="checkbox" [ngModel]="hospitality.posApplyServiceCharge()" (ngModelChange)="hospitality.posApplyServiceCharge.set($event)" />
+                      <span>Service charge (5%)</span>
+                    </label>
+                    <span class="tabular">₹{{ hospitality.cartServiceCharge() | number:'1.2-2' }}</span>
+                  </div>
+                }
+                <div class="term-payable"><span>Payable</span><span class="tabular">₹{{ hospitality.cartTotal() | number:'1.2-2' }}</span></div>
+              </div>
+              <div class="term-methods" role="radiogroup" aria-label="Payment method">
+                <button type="button" role="radio" [attr.aria-checked]="hospitality.posPaymentMethod() === 'upi'" [class.is-active]="hospitality.posPaymentMethod() === 'upi'" (click)="hospitality.posPaymentMethod.set('upi')">UPI</button>
+                <button type="button" role="radio" [attr.aria-checked]="hospitality.posPaymentMethod() === 'card'" [class.is-active]="hospitality.posPaymentMethod() === 'card'" (click)="hospitality.posPaymentMethod.set('card')">Card</button>
+                <button type="button" role="radio" [attr.aria-checked]="hospitality.posPaymentMethod() === 'cash'" [class.is-active]="hospitality.posPaymentMethod() === 'cash'" (click)="hospitality.posPaymentMethod.set('cash')">Cash</button>
+              </div>
+              <button type="button" class="term-settle" (click)="processOrderAndBill()" [disabled]="hospitality.cartItems().length === 0">
+                <app-icon name="printer" [size]="16"></app-icon>
+                <span>{{ settleLabel() }}</span>
+              </button>
+            </div>
+          </aside>
         </div>
 
-        <!-- 3. RIGHT: Active Order / Cart Panel -->
-        <div class="w-96 bg-white border-l border-slate-200/90 flex flex-col flex-shrink-0 shadow-lg justify-between">
-          <!-- Cart Header -->
-          <div class="p-4 border-b border-slate-100">
-            <div class="flex items-center justify-between mb-2">
-              <div class="flex items-center gap-2">
-                <span class="font-bold text-sm text-slate-900">Current Ticket</span>
-                <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700">
-                  {{ hospitality.cartItems().length }} items
-                </span>
-              </div>
-              @if (hospitality.cartItems().length > 0) {
-                <button
-                  (click)="hospitality.clearCart()"
-                  class="text-xs text-rose-600 hover:text-rose-700 font-semibold"
-                >
-                  Clear All
-                </button>
-              }
-            </div>
-
-            <!-- Customer phone/name quick inputs -->
-            <div class="grid grid-cols-2 gap-2 mt-2">
-              <input
-                type="text"
-                placeholder="Guest Name"
-                [ngModel]="hospitality.posCustomerName()"
-                (ngModelChange)="hospitality.posCustomerName.set($event)"
-                class="px-2.5 py-1 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none"
-              />
-              <input
-                type="text"
-                placeholder="+91 Mobile #"
-                [ngModel]="hospitality.posCustomerPhone()"
-                (ngModelChange)="hospitality.posCustomerPhone.set($event)"
-                class="px-2.5 py-1 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none"
-              />
-            </div>
+        <div class="term-mobile-bar">
+          <div>
+            <div class="term-kicker">{{ itemCount() }} items</div>
+            <div class="term-mobile-total tabular">₹{{ hospitality.cartTotal() | number:'1.0-2' }}</div>
           </div>
-
-          <!-- Cart Items List (Scrollable) -->
-          <div class="flex-1 p-4 overflow-y-auto space-y-2.5 divide-y divide-slate-100">
-            @for (cartItem of hospitality.cartItems(); track cartItem.id) {
-              <div class="pt-2.5 first:pt-0 flex items-start justify-between gap-3 text-xs">
-                <div class="flex-1 space-y-0.5">
-                  <div class="font-bold text-slate-900 line-clamp-1">
-                    {{ cartItem.menuItem.name }}
-                  </div>
-                  @if (cartItem.selectedVariant) {
-                    <span class="text-[10px] text-slate-500 block">Var: {{ cartItem.selectedVariant }}</span>
-                  }
-                  @if (cartItem.selectedModifiers.length > 0) {
-                    <span class="text-[10px] text-emerald-600 block">+ {{ cartItem.selectedModifiers.join(', ') }}</span>
-                  }
-                  <div class="text-[11px] font-bold text-slate-700">
-                    ₹{{ cartItem.unitPrice }} × {{ cartItem.quantity }} = ₹{{ cartItem.unitPrice * cartItem.quantity }}
-                  </div>
-                </div>
-
-                <!-- Quantity controls -->
-                <div class="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
-                  <button
-                    (click)="hospitality.updateCartQuantity(cartItem.id, -1)"
-                    class="w-6 h-6 rounded-lg bg-white shadow-2xs flex items-center justify-center text-slate-700 hover:bg-slate-50"
-                  >
-                    <app-icon name="minus" [size]="12"></app-icon>
-                  </button>
-                  <span class="w-5 text-center font-bold text-xs text-slate-900">{{ cartItem.quantity }}</span>
-                  <button
-                    (click)="hospitality.updateCartQuantity(cartItem.id, 1)"
-                    class="w-6 h-6 rounded-lg bg-white shadow-2xs flex items-center justify-center text-slate-700 hover:bg-slate-50"
-                  >
-                    <app-icon name="plus" [size]="12"></app-icon>
-                  </button>
-                </div>
-              </div>
-            } @empty {
-              <div class="text-center py-16 text-slate-400">
-                <app-icon name="pos" [size]="36" class="mx-auto mb-2 opacity-40"></app-icon>
-                <p class="font-semibold text-slate-600 text-xs">Register ticket is empty</p>
-                <p class="text-[11px] text-slate-400 mt-0.5">Click any food card to add to order</p>
-              </div>
-            }
-          </div>
-
-          <!-- Cart Bill Breakdown & Checkout -->
-          <div class="p-4 border-t border-slate-200/80 bg-slate-50/60 space-y-3">
-            <!-- Coupon Code input -->
-            <div class="flex items-center gap-2">
-              <input
-                type="text"
-                placeholder="Promo coupon code (e.g. FESTIVE15)"
-                [(ngModel)]="couponInput"
-                class="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl uppercase font-mono font-semibold"
-              />
-              <button
-                (click)="applyCoupon()"
-                class="px-3 py-1.5 rounded-xl bg-slate-900 text-white font-semibold text-xs hover:bg-slate-800"
-              >
-                Apply
-              </button>
-            </div>
-
-            @if (hospitality.posAppliedCoupon()) {
-              <div class="flex items-center justify-between text-xs text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-xl border border-emerald-200">
-                <span>Code {{ hospitality.posAppliedCoupon()!.code }} applied</span>
-                <button (click)="hospitality.removePosCoupon()" class="text-xs font-bold text-emerald-800 hover:underline">
-                  Remove
-                </button>
-              </div>
-            }
-
-            <!-- Calculations list -->
-            <div class="space-y-1.5 text-xs text-slate-600">
-              <div class="flex justify-between">
-                <span>Subtotal:</span>
-                <span class="font-semibold text-slate-900">₹{{ hospitality.cartSubtotal() | number:'1.0-2' }}</span>
-              </div>
-              @if (hospitality.cartDiscount() > 0) {
-                <div class="flex justify-between text-emerald-600 font-semibold">
-                  <span>Discount:</span>
-                  <span>-₹{{ hospitality.cartDiscount() | number:'1.0-2' }}</span>
-                </div>
-              }
-              <div class="flex justify-between">
-                <span>GST (5%):</span>
-                <span>₹{{ hospitality.cartTax() | number:'1.0-2' }}</span>
-              </div>
-              @if (hospitality.posOrderType() === 'dine-in') {
-                <div class="flex justify-between items-center text-slate-500">
-                  <label class="flex items-center gap-1 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      [ngModel]="hospitality.posApplyServiceCharge()"
-                      (ngModelChange)="hospitality.posApplyServiceCharge.set($event)"
-                      class="rounded text-slate-900 focus:ring-0"
-                    />
-                    <span>Service Charge (5%):</span>
-                  </label>
-                  <span>₹{{ hospitality.cartServiceCharge() | number:'1.0-2' }}</span>
-                </div>
-              }
-              <div class="flex justify-between font-extrabold text-slate-900 text-sm pt-2 border-t border-slate-200">
-                <span>PAYABLE TOTAL:</span>
-                <span class="text-base text-emerald-600">₹{{ hospitality.cartTotal() | number:'1.0-2' }}</span>
-              </div>
-            </div>
-
-            <!-- Payment mode selection -->
-            <div class="grid grid-cols-3 gap-1.5 pt-1">
-              <button
-                (click)="hospitality.posPaymentMethod.set('upi')"
-                class="py-2 rounded-xl text-center text-xs font-bold border transition-all"
-                [ngClass]="hospitality.posPaymentMethod() === 'upi' ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-              >
-                UPI QR
-              </button>
-              <button
-                (click)="hospitality.posPaymentMethod.set('card')"
-                class="py-2 rounded-xl text-center text-xs font-bold border transition-all"
-                [ngClass]="hospitality.posPaymentMethod() === 'card' ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-              >
-                Card
-              </button>
-              <button
-                (click)="hospitality.posPaymentMethod.set('cash')"
-                class="py-2 rounded-xl text-center text-xs font-bold border transition-all"
-                [ngClass]="hospitality.posPaymentMethod() === 'cash' ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'"
-              >
-                Cash
-              </button>
-            </div>
-
-            <!-- Settle & Print Button -->
-            <button
-              (click)="processOrderAndBill()"
-              [disabled]="hospitality.cartItems().length === 0"
-              class="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
-            >
-              <app-icon name="check" [size]="16" class="text-emerald-400"></app-icon>
-              <span>
-                {{ roleService.isWaiter() ? 'Punch Table KOT (Send to Chef)' : 'Collect ₹' + (hospitality.cartTotal() | number:'1.0-2') + ' & Settle Bill' }}
-              </span>
-            </button>
-          </div>
+          <button #ticketTrigger type="button" class="term-settle" (click)="openTicket()">
+            <app-icon name="orders" [size]="16"></app-icon>
+            <span>View Ticket</span>
+          </button>
         </div>
       </div>
 
-      <!-- MODAL: CONFIGURE ITEM (Variants / Modifiers / Instructions) -->
+      @if (ticketDrawer() && ticketOpen()) {
+        <button type="button" class="term-scrim" aria-label="Close ticket" (click)="closeTicket(true)"></button>
+      }
+
       @if (configuringItem()) {
-        <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 text-xs text-slate-700">
-            <div class="flex items-start justify-between pb-3 border-b border-slate-100">
-              <div class="flex items-center gap-3">
-                <img [src]="configuringItem()!.image" class="w-12 h-12 rounded-xl object-cover" />
-                <div>
-                  <h3 class="text-sm font-bold text-slate-900">{{ configuringItem()!.name }}</h3>
-                  <span class="text-xs text-slate-500">Base Price: ₹{{ configuringItem()!.price }}</span>
-                </div>
+        <div class="term-modal-scrim" (click)="closeConfig()">
+          <div
+            id="term-config"
+            class="term-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="term-config-title"
+            (click)="$event.stopPropagation()"
+          >
+            <div class="term-modal-head">
+              <div>
+                <h2 id="term-config-title">{{ configuringItem()!.name }}</h2>
+                <p>{{ configuringItem()!.preparationTime }}m prep</p>
               </div>
-              <button (click)="configuringItem.set(null)" class="text-slate-400 hover:text-slate-600">
+              <button type="button" (click)="closeConfig()" aria-label="Close dish options">
                 <app-icon name="x" [size]="16"></app-icon>
               </button>
             </div>
-
-            <div class="space-y-4 my-4 max-h-80 overflow-y-auto">
-              <!-- Variants -->
-              @if (configuringItem()!.variants && configuringItem()!.variants!.length > 0) {
-                <div>
-                  <span class="font-bold text-slate-900 block mb-2">Select Portion / Variant:</span>
-                  <div class="grid grid-cols-2 gap-2">
-                    @for (v of configuringItem()!.variants; track v.name) {
-                      <button
-                        (click)="selectedVariant = v.name"
-                        class="p-2.5 rounded-xl border text-left flex items-center justify-between transition-all"
-                        [ngClass]="selectedVariant === v.name ? 'border-slate-900 bg-slate-50 font-bold' : 'border-slate-200'"
-                      >
-                        <span>{{ v.name }}</span>
-                        <span class="text-slate-900 font-extrabold">₹{{ v.price }}</span>
-                      </button>
-                    }
-                  </div>
+            @if (configuringItem()!.variants?.length) {
+              <fieldset>
+                <legend>Portion</legend>
+                <div class="term-variants">
+                  @for (variant of configuringItem()!.variants; track variant.name) {
+                    <button type="button" [class.is-active]="selectedVariant === variant.name" (click)="selectedVariant = variant.name">
+                      <span>{{ variant.name }}</span>
+                      <span class="tabular">₹{{ variant.price }}</span>
+                    </button>
+                  }
                 </div>
+              </fieldset>
+            }
+            @if (configuringItem()!.modifiers?.length) {
+              @for (group of configuringItem()!.modifiers; track group.name) {
+                <fieldset>
+                  <legend>{{ group.name }}</legend>
+                  @for (option of group.options; track option.name) {
+                    <label class="term-mod">
+                      <span>
+                        <input type="checkbox" [checked]="isModifierSelected(option.name)" (change)="toggleModifier(option.name)" />
+                        {{ option.name }}
+                      </span>
+                      <span class="tabular">{{ option.price > 0 ? '+₹' + option.price : 'Free' }}</span>
+                    </label>
+                  }
+                </fieldset>
               }
-
-              <!-- Modifiers -->
-              @if (configuringItem()!.modifiers && configuringItem()!.modifiers!.length > 0) {
-                @for (group of configuringItem()!.modifiers; track group.name) {
-                  <div>
-                    <span class="font-bold text-slate-900 block mb-2">{{ group.name }}:</span>
-                    <div class="space-y-1.5">
-                      @for (opt of group.options; track opt.name) {
-                        <label class="flex items-center justify-between p-2 rounded-xl border border-slate-200/80 bg-slate-50/50 cursor-pointer">
-                          <span class="flex items-center gap-2">
-                            <input
-                              type="checkbox"
-                              [checked]="isModifierSelected(opt.name)"
-                              (change)="toggleModifier(opt.name)"
-                              class="rounded text-slate-900 focus:ring-0"
-                            />
-                            <span>{{ opt.name }}</span>
-                          </span>
-                          @if (opt.price > 0) {
-                            <span class="font-bold text-slate-900">+₹{{ opt.price }}</span>
-                          } @else {
-                            <span class="text-slate-400">Free</span>
-                          }
-                        </label>
-                      }
-                    </div>
-                  </div>
-                }
-              }
-
-              <!-- Cooking notes -->
-              <div>
-                <span class="font-bold text-slate-900 block mb-1">Kitchen Instructions:</span>
-                <input
-                  type="text"
-                  placeholder="e.g. Less spicy, crispy naan, extra lemons"
-                  [(ngModel)]="customInstructions"
-                  class="w-full p-2 bg-slate-50 rounded-xl border border-slate-200 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div class="flex items-center justify-between pt-3 border-t border-slate-100">
-              <span class="font-bold text-slate-900 text-sm">Calculated Item Total: ₹{{ calculateConfiguredPrice() }}</span>
-              <button
-                (click)="addConfiguredItemToCart()"
-                class="px-5 py-2.5 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800"
-              >
-                Add to Cart
-              </button>
+            }
+            <label class="term-notes">
+              Kitchen instructions
+              <input type="text" aria-label="Kitchen instructions" placeholder="Less spicy, extra lemon" [(ngModel)]="customInstructions" />
+            </label>
+            <div class="term-modal-foot">
+              <span class="tabular">₹{{ calculateConfiguredPrice() }}</span>
+              <button type="button" class="term-settle" (click)="addConfiguredItemToCart()">Add to ticket</button>
             </div>
           </div>
         </div>
@@ -463,32 +282,39 @@ import { ToastService } from '../../services/toast.service';
     </div>
   `,
 })
-export class PosComponent {
+export class PosComponent implements OnInit {
   selectedCategory = signal<MenuCategory>('all');
-  menuSearch = '';
-  vegOnly = false;
+  menuSearch = signal('');
+  vegOnly = signal(false);
   couponInput = '';
+  terminalDark = signal(false);
+  ticketOpen = signal(false);
 
   configuringItem = signal<MenuItem | null>(null);
   selectedVariant = '';
   selectedModifiers: string[] = [];
   customInstructions = '';
 
-  readonly categories: { id: MenuCategory; name: string; icon: string }[] = [
-    { id: 'all', name: 'All Menu', icon: '📋' },
-    { id: 'starters', name: 'Starters', icon: '🍢' },
-    { id: 'main-course', name: 'Main Course', icon: '🍛' },
-    { id: 'pizza', name: 'Pizza', icon: '🍕' },
-    { id: 'burgers', name: 'Burgers', icon: '🍔' },
-    { id: 'beverages', name: 'Beverages', icon: '☕' },
-    { id: 'desserts', name: 'Desserts', icon: '🍨' },
+  @ViewChild('ticketTrigger') ticketTrigger?: ElementRef<HTMLButtonElement>;
+  @ViewChild('ticketClose') ticketClose?: ElementRef<HTMLButtonElement>;
+
+  private configTrigger: HTMLElement | null = null;
+  private drawerQuery?: MediaQueryList;
+
+  readonly categories: { id: MenuCategory; name: string }[] = [
+    { id: 'all', name: 'All menu' },
+    { id: 'starters', name: 'Starters' },
+    { id: 'main-course', name: 'Main course' },
+    { id: 'pizza', name: 'Pizza' },
+    { id: 'burgers', name: 'Burgers' },
+    { id: 'beverages', name: 'Beverages' },
+    { id: 'desserts', name: 'Desserts' },
   ];
 
   readonly filteredMenuItems = computed(() => {
     const cat = this.selectedCategory();
-    const q = this.menuSearch.toLowerCase().trim();
-    const veg = this.vegOnly;
-
+    const q = this.menuSearch().toLowerCase().trim();
+    const veg = this.vegOnly();
     return this.hospitality.menuItems().filter((item) => {
       if (cat !== 'all' && item.category !== cat) return false;
       if (veg && !item.isVeg) return false;
@@ -497,26 +323,78 @@ export class PosComponent {
     });
   });
 
+  readonly itemCount = computed(() => this.hospitality.cartItems().reduce((sum, item) => sum + item.quantity, 0));
+
   constructor(
     public hospitality: HospitalityService,
     public roleService: RoleService,
     private toast: ToastService
   ) {}
 
-  getItemCountForCategory(catId: MenuCategory): number {
-    if (catId === 'all') return this.hospitality.menuItems().length;
-    return this.hospitality.menuItems().filter((i) => i.category === catId).length;
+  ngOnInit() {
+    this.drawerQuery = window.matchMedia('(max-width: 768px)');
+    this.drawerQuery.addEventListener('change', () => {
+      if (!this.ticketDrawer()) this.ticketOpen.set(false);
+    });
   }
 
-  openItemConfig(item: MenuItem) {
+  registerTitle(): string {
+    const name = this.roleService.currentUser().name;
+    if (this.roleService.isWaiter()) return `Captain KOT · ${name}`;
+    if (this.roleService.isCashier()) return `Counter · ${name}`;
+    if (this.roleService.isChef()) return `Kitchen view · ${name}`;
+    return `Register · ${name}`;
+  }
+
+  ticketHeading(): string {
+    const type = this.hospitality.posOrderType();
+    const table = type === 'dine-in' ? ` · ${this.hospitality.posSelectedTable()}` : '';
+    return `${type.replace('-', ' ')}${table}`;
+  }
+
+  settleLabel(): string {
+    const total = this.hospitality.cartTotal().toFixed(2);
+    return this.roleService.isWaiter() ? 'Send to kitchen' : `Settle ₹${total}`;
+  }
+
+  ticketDrawer(): boolean {
+    return window.matchMedia('(max-width: 768px)').matches;
+  }
+
+  getItemCountForCategory(catId: MenuCategory): number {
+    if (catId === 'all') return this.hospitality.menuItems().length;
+    return this.hospitality.menuItems().filter((item) => item.category === catId).length;
+  }
+
+  openItemConfig(item: MenuItem, event?: Event) {
+    this.configTrigger = (event?.currentTarget as HTMLElement) ?? null;
     if ((item.variants && item.variants.length > 0) || (item.modifiers && item.modifiers.length > 0)) {
       this.configuringItem.set(item);
       this.selectedVariant = item.variants ? item.variants[0].name : '';
       this.selectedModifiers = [];
       this.customInstructions = '';
+      setTimeout(() => document.querySelector<HTMLElement>('#term-config button, #term-config input')?.focus(), 50);
     } else {
       this.hospitality.addToCart(item);
     }
+  }
+
+  closeConfig() {
+    this.configuringItem.set(null);
+    const trigger = this.configTrigger;
+    setTimeout(() => trigger?.focus(), 0);
+  }
+
+  openTicket() {
+    if (!this.ticketDrawer()) return;
+    this.ticketOpen.set(true);
+    setTimeout(() => this.ticketClose?.nativeElement.focus(), 50);
+  }
+
+  closeTicket(restore: boolean) {
+    if (!this.ticketOpen()) return;
+    this.ticketOpen.set(false);
+    if (restore) setTimeout(() => this.ticketTrigger?.nativeElement.focus(), 0);
   }
 
   isModifierSelected(name: string): boolean {
@@ -525,7 +403,7 @@ export class PosComponent {
 
   toggleModifier(name: string) {
     if (this.selectedModifiers.includes(name)) {
-      this.selectedModifiers = this.selectedModifiers.filter((m) => m !== name);
+      this.selectedModifiers = this.selectedModifiers.filter((modifier) => modifier !== name);
     } else {
       this.selectedModifiers.push(name);
     }
@@ -536,15 +414,13 @@ export class PosComponent {
     if (!item) return 0;
     let price = item.price;
     if (this.selectedVariant && item.variants) {
-      const v = item.variants.find((x) => x.name === this.selectedVariant);
-      if (v) price = v.price;
+      const variant = item.variants.find((entry) => entry.name === this.selectedVariant);
+      if (variant) price = variant.price;
     }
     if (this.selectedModifiers.length > 0 && item.modifiers) {
-      item.modifiers.forEach((g) => {
-        g.options.forEach((o) => {
-          if (this.selectedModifiers.includes(o.name)) {
-            price += o.price;
-          }
+      item.modifiers.forEach((group) => {
+        group.options.forEach((option) => {
+          if (this.selectedModifiers.includes(option.name)) price += option.price;
         });
       });
     }
@@ -553,16 +429,14 @@ export class PosComponent {
 
   addConfiguredItemToCart() {
     const item = this.configuringItem();
-    if (item) {
-      this.hospitality.addToCart(item, this.selectedVariant, this.selectedModifiers, this.customInstructions);
-      this.configuringItem.set(null);
-    }
+    if (!item) return;
+    this.hospitality.addToCart(item, this.selectedVariant, this.selectedModifiers, this.customInstructions);
+    this.closeConfig();
   }
 
   applyCoupon() {
     if (!this.couponInput) return;
     if (this.roleService.isWaiter()) {
-      // PetPooja role constraint: Waiter cannot give arbitrary discount without Manager authorization
       const code = this.couponInput;
       this.roleService.requestManagerPin(`Apply Discount Promo [${code}]`, () => {
         this.hospitality.applyPosCoupon(code);
@@ -576,12 +450,50 @@ export class PosComponent {
 
   processOrderAndBill() {
     const order = this.hospitality.checkoutPosOrder();
-    if (order) {
-      if (this.roleService.isWaiter()) {
-        this.toast.success('KOT Dispatched to Kitchen', `Table ticket ${order.orderNumber} placed by Captain ${this.roleService.currentUser().name}. Sent to Kitchen line.`);
-      } else {
-        this.toast.success('Bill Settled & KOT Generated', `Ticket ${order.orderNumber} collected via ${order.paymentMethod.toUpperCase()} by Cashier ${this.roleService.currentUser().name}.`);
+    if (!order) return;
+    if (this.roleService.isWaiter()) {
+      this.toast.success('KOT Dispatched to Kitchen', `Table ticket ${order.orderNumber} placed by Captain ${this.roleService.currentUser().name}. Sent to Kitchen line.`);
+    } else {
+      this.toast.success('Bill Settled & KOT Generated', `Ticket ${order.orderNumber} collected via ${order.paymentMethod.toUpperCase()} by Cashier ${this.roleService.currentUser().name}.`);
+    }
+    if (this.ticketDrawer()) this.closeTicket(false);
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  onKeydown(event: KeyboardEvent) {
+    if (this.configuringItem()) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this.closeConfig();
+      } else if (event.key === 'Tab') {
+        this.trapTab(event, '#term-config');
       }
+      return;
+    }
+    if (!this.ticketDrawer() || !this.ticketOpen()) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.closeTicket(true);
+    } else if (event.key === 'Tab') {
+      this.trapTab(event, '#term-ticket');
+    }
+  }
+
+  private trapTab(event: KeyboardEvent, rootSelector: string) {
+    const root = document.querySelector(rootSelector);
+    if (!root) return;
+    const focusable = Array.from(root.querySelectorAll<HTMLElement>('button, a, input, select, textarea')).filter(
+      (node) => !node.hasAttribute('disabled') && node.getClientRects().length > 0
+    );
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
     }
   }
 }
