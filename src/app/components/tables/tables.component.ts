@@ -26,7 +26,7 @@ import { ToastService } from '../../services/toast.service';
       </header>
 
       <div class="floor-zones" role="tablist" aria-label="Dining zone">
-        @for (zone of zones; track zone) {
+        @for (zone of zones(); track zone) {
           <button type="button" role="tab" [attr.aria-selected]="selectedZone() === zone" [class.is-active]="selectedZone() === zone" (click)="selectedZone.set(zone)">
             {{ zone }}
           </button>
@@ -171,7 +171,13 @@ export class TablesComponent {
   transferSource = 'T-03';
   transferTarget = 'T-01';
 
-  readonly zones = ['All Zones', 'Ground Floor', 'Rooftop Terrace', 'Family Lounge', 'Courtyard'];
+  readonly zones = computed(() => {
+    const seen: string[] = [];
+    for (const table of this.hospitality.tables()) {
+      if (table.zone && !seen.includes(table.zone)) seen.push(table.zone);
+    }
+    return ['All Zones', ...seen];
+  });
   readonly statusList: TableStatus[] = ['available', 'occupied', 'reserved', 'billing'];
 
   readonly filteredTables = computed(() => {

@@ -107,7 +107,7 @@ export interface TableItem {
   id: string;
   tableNumber: string;
   capacity: number;
-  zone: 'Ground Floor' | 'Rooftop Terrace' | 'Family Lounge' | 'Courtyard';
+  zone: string;
   status: TableStatus;
   currentOrderId?: string;
   currentAmount?: number;

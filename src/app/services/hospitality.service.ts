@@ -813,6 +813,69 @@ export class HospitalityService {
   }
 
   // --- TABLE ACTIONS ---
+  createTables(sectionName: string, count: number, seats = 4): boolean {
+    if (!this.role.isManager()) {
+      this.toast.error('Not permitted', 'Only a manager can add tables.');
+      return false;
+    }
+    const section = sectionName.trim();
+    const howMany = Math.floor(Number(count));
+    const capacity = Math.floor(Number(seats));
+    if (!section || section.length > 40) {
+      this.toast.error('Section needs a name', 'Use a short name for the section.');
+      return false;
+    }
+    if (!Number.isFinite(howMany) || howMany < 1 || howMany > 40) {
+      this.toast.error('Table count', 'Add between 1 and 40 tables.');
+      return false;
+    }
+    if (!Number.isFinite(capacity) || capacity < 1 || capacity > 20) {
+      this.toast.error('Seats', 'Each table needs between 1 and 20 seats.');
+      return false;
+    }
+    const prefix = this.sectionPrefix(section);
+    const used = new Set(this.tables().map((table) => table.tableNumber));
+    let next = 1;
+    const created: TableItem[] = [];
+    for (let index = 0; index < howMany; index += 1) {
+      while (used.has(`${prefix}-${String(next).padStart(2, '0')}`)) next += 1;
+      const tableNumber = `${prefix}-${String(next).padStart(2, '0')}`;
+      used.add(tableNumber);
+      next += 1;
+      created.push({
+        id: `tbl-${Date.now()}-${index}`,
+        tableNumber,
+        capacity,
+        zone: section,
+        status: 'available',
+      });
+    }
+    const updated = [...this.tables(), ...created];
+    this.tables.set(updated);
+    this.saveToStorage('tables', updated);
+    this.toast.success('Tables added', `${created.length} in ${section}.`);
+    return true;
+  }
+
+  private sectionPrefix(section: string): string {
+    const known: Record<string, string> = {
+      'ground floor': 'T',
+      'rooftop terrace': 'R',
+      'family lounge': 'F',
+      courtyard: 'C',
+    };
+    const mapped = known[section.toLowerCase()];
+    if (mapped) return mapped;
+    const letters = section
+      .split(/\s+/)
+      .map((word) => word[0] || '')
+      .join('')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 3);
+    return letters || 'T';
+  }
+
   updateTableStatus(tableNumberOrId: string, status: TableStatus, orderId?: string, amount?: number) {
     this.tables.update((list) => {
       const updated = list.map((t) => {
