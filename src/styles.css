@@ -1891,6 +1891,16 @@ app-header {
   .term-mobile-total { font-size: 16px; font-weight: 700; }
 }
 
+@media (max-width: 390px) {
+  .term-cats {
+    scroll-padding-inline-end: 36px;
+  }
+  .term-cats.has-more {
+    -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 36px), transparent);
+    mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 36px), transparent);
+  }
+}
+
 @media (max-width: 520px) {
   .ops-kpis { grid-template-columns: 1fr; }
   .ops-kpi { border-right: none; }

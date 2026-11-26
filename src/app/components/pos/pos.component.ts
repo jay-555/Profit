@@ -1,4 +1,4 @@
-import { Component, ElementRef, HostListener, OnInit, signal, computed, ViewChild } from '@angular/core';
+import { Component, ElementRef, HostListener, OnInit, AfterViewInit, signal, computed, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HospitalityService } from '../../services/hospitality.service';
@@ -45,7 +45,7 @@ import { IconComponent } from '../shared/icon.component';
         </div>
 
         <div class="term-workspace">
-          <div class="term-cats" role="tablist" aria-label="Menu categories">
+          <div #catRow class="term-cats" [class.has-more]="catsHaveMore()" (scroll)="syncCatFade()" role="tablist" aria-label="Menu categories">
             @for (cat of categories; track cat.id) {
               <button
                 type="button"
@@ -53,7 +53,7 @@ import { IconComponent } from '../shared/icon.component';
                 class="term-cat"
                 [class.is-active]="selectedCategory() === cat.id"
                 [attr.aria-selected]="selectedCategory() === cat.id"
-                (click)="selectedCategory.set(cat.id)"
+                (click)="chooseCategory(cat.id, $event)"
               >
                 <span>{{ cat.name }}</span>
                 <span class="term-count">{{ getItemCountForCategory(cat.id) | number:'1.0-0' }}</span>
@@ -311,8 +311,9 @@ import { IconComponent } from '../shared/icon.component';
     </div>
   `,
 })
-export class PosComponent implements OnInit {
+export class PosComponent implements OnInit, AfterViewInit {
   selectedCategory = signal<MenuCategory>('all');
+  catsHaveMore = signal(false);
   menuSearch = signal('');
   vegOnly = signal(false);
   couponInput = '';
@@ -326,6 +327,7 @@ export class PosComponent implements OnInit {
 
   @ViewChild('ticketTrigger') ticketTrigger?: ElementRef<HTMLButtonElement>;
   @ViewChild('ticketClose') ticketClose?: ElementRef<HTMLButtonElement>;
+  @ViewChild('catRow') catRow?: ElementRef<HTMLElement>;
 
   private configTrigger: HTMLElement | null = null;
   private drawerQuery?: MediaQueryList;
@@ -364,6 +366,47 @@ export class PosComponent implements OnInit {
     this.drawerQuery.addEventListener('change', () => {
       if (!this.ticketDrawer()) this.ticketOpen.set(false);
     });
+  }
+
+  ngAfterViewInit() {
+    this.revealCategory();
+  }
+
+  chooseCategory(id: MenuCategory, event: Event) {
+    this.selectedCategory.set(id);
+    this.revealCategory(event.currentTarget as HTMLElement);
+  }
+
+  revealCategory(button?: HTMLElement) {
+    const row = this.catRow?.nativeElement;
+    if (!row) return;
+    const narrow = window.matchMedia('(max-width: 390px)').matches;
+    const target = button ?? row.querySelector<HTMLElement>('.term-cat.is-active');
+    if (narrow && target) {
+      const rowBox = row.getBoundingClientRect();
+      const box = target.getBoundingClientRect();
+      const inset = 36;
+      const max = row.scrollWidth - row.clientWidth;
+      if (box.right > rowBox.right - inset) {
+        row.scrollLeft = Math.min(max, row.scrollLeft + box.right - (rowBox.right - inset));
+      } else if (box.left < rowBox.left) {
+        row.scrollLeft = Math.max(0, row.scrollLeft - (rowBox.left - box.left));
+      }
+    }
+    this.syncCatFade();
+  }
+
+  syncCatFade() {
+    const row = this.catRow?.nativeElement;
+    if (!row) return;
+    const narrow = window.matchMedia('(max-width: 390px)').matches;
+    const leftover = row.scrollWidth - row.clientWidth - row.scrollLeft;
+    this.catsHaveMore.set(narrow && leftover > 8);
+  }
+
+  @HostListener('window:resize')
+  onResize() {
+    this.revealCategory();
   }
 
   registerTitle(): string {
