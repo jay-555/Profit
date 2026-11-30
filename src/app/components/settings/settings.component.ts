@@ -1,6 +1,7 @@
 import { Component, computed, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { HospitalityService, HouseProfile } from '../../services/hospitality.service';
 import { RoleService } from '../../services/role.service';
 import { StaffPermissions } from '../../models/hospitality.model';
@@ -25,7 +26,7 @@ const PERMISSION_LABELS: { key: keyof StaffPermissions; label: string }[] = [
 @Component({
   selector: 'app-settings',
   standalone: true,
-  imports: [CommonModule, FormsModule, IconComponent, RoleGuardGateComponent],
+  imports: [CommonModule, FormsModule, RouterLink, IconComponent, RoleGuardGateComponent],
   styles: [`
     :host { display: block; min-width: 0; max-width: 100%; }
     .book-page { min-width: 0; max-width: 720px; }
@@ -62,6 +63,12 @@ const PERMISSION_LABELS: { key: keyof StaffPermissions; label: string }[] = [
           <div>
             <p class="book-kicker">{{ dirty() ? 'Unsaved changes' : 'Saved' }}</p>
             <h1 class="book-title">Settings</h1>
+          </div>
+          <div class="book-row-actions">
+            <a routerLink="/setup" class="book-primary" style="display: inline-flex; align-items: center; gap: 6px; text-decoration: none;">
+              <app-icon name="sliders" [size]="15"></app-icon>
+              <span>Open Full Setup Hub →</span>
+            </a>
           </div>
         </header>
 

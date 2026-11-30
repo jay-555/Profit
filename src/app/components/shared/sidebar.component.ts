@@ -238,6 +238,9 @@ import { IconComponent } from './icon.component';
                   <span class="desk-link-main"><app-icon name="billing" [size]="18"></app-icon><span class="desk-nav-label">Plans & Billing</span></span>
                   <span class="desk-badge">{{ entitlements.currentPlan() }}</span>
                 </a>
+                <a class="desk-link" routerLink="/setup" routerLinkActive="is-active" aria-label="Setup and configuration" data-tooltip="Setup & Config">
+                  <span class="desk-link-main"><app-icon name="sliders" [size]="18"></app-icon><span class="desk-nav-label">Setup & Config</span></span>
+                </a>
                 <a class="desk-link" routerLink="/settings" routerLinkActive="is-active" aria-label="Settings and outlets" data-tooltip="Settings & Outlets">
                   <span class="desk-link-main"><app-icon name="settings" [size]="18"></app-icon><span class="desk-nav-label">Settings & Outlets</span></span>
                 </a>

@@ -12,6 +12,7 @@ import { HotelComponent } from './components/hotel/hotel.component';
 import { ReportsComponent } from './components/reports/reports.component';
 import { BillingComponent } from './components/billing/billing.component';
 import { SettingsComponent } from './components/settings/settings.component';
+import { SetupComponent } from './components/setup/setup.component';
 import { SuperAdminComponent } from './components/super-admin/super-admin.component';
 import { LoginComponent } from './components/login/login.component';
 import { moduleGuard } from './guards/module.guard';
@@ -31,6 +32,7 @@ export const routes: Routes = [
   { path: 'hotel', component: HotelComponent, canActivate: [moduleGuard], data: { module: 'rooms' } },
   { path: 'reports', component: ReportsComponent },
   { path: 'billing', component: BillingComponent },
+  { path: 'setup', component: SetupComponent },
   { path: 'settings', component: SettingsComponent },
   { path: 'super-admin', component: SuperAdminComponent },
   { path: 'super-admin/tenants', component: SuperAdminComponent },

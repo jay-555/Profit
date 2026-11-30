@@ -29,6 +29,7 @@ export const STAFF_USERS: StaffUser[] = [
       '/hotel',
       '/reports',
       '/billing',
+      '/setup',
       '/settings',
       '/super-admin',
     ],
@@ -358,6 +359,32 @@ export class RoleService {
 
   deactivateStaff(id: string): boolean {
     return this.updateStaff(id, { active: false });
+  }
+
+  toggleRolePermission(role: UserRole, key: keyof StaffPermissions): boolean {
+    if (!this.isManager()) {
+      this.toast.error('Not permitted', 'Only a manager can modify role permissions.');
+      return false;
+    }
+    if (role === 'manager' && key === 'canManageSettings') {
+      this.toast.warning('Protected Permission', 'General Manager always retains settings access.');
+      return false;
+    }
+    this.allStaff.update((list) =>
+      list.map((user) => {
+        if (user.role !== role) return user;
+        const nextVal = !user.permissions[key];
+        return this.copyUser({
+          ...user,
+          permissions: { ...user.permissions, [key]: nextVal },
+        });
+      })
+    );
+    const updatedActive = this.allStaff().find((u) => u.id === this.currentUser().id);
+    if (updatedActive) this.currentUser.set(updatedActive);
+    this.persistStaff();
+    this.toast.success('Permission Updated', `${role.toUpperCase()} permission matrix updated.`);
+    return true;
   }
 
   switchUser(user: StaffUser) {

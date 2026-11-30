@@ -304,6 +304,24 @@
     posGuestName: 'Aarav Sharma',
     posGuestPhone: '+91 98290 11223',
     mobileTicketOpen: false,
+    setupStep: 1,
+    setupPreset: 'fine-dining',
+    setupCapError: false,
+    setupOutletError: false,
+    businessProfile: {
+      tradingName: 'Amber House',
+      legalName: 'Amber Heritage Dining Pvt Ltd',
+      gstin: '08AAACH7489M1Z8',
+      fssai: '',
+      capabilities: ['dine-in', 'bar']
+    },
+    outletProfile: {
+      address: 'MI Road, Jaipur',
+      opens: '11:00',
+      closes: '23:00',
+      currency: 'INR',
+      timezone: 'Asia/Kolkata'
+    },
     configuringItem: null,
     configVariantIdx: 0,
     configModifiers: [],
@@ -1117,9 +1135,230 @@
   }
 
   // --- Master Render & Event Delegation ---
+  var SETUP_CAPS = [
+    { id: 'dine-in', name: 'Dine-in tables', line: 'Turns on the floor plan and bills at the table.', modules: ['Floor and tables'] },
+    { id: 'counter', name: 'Counter / QSR', line: 'Turns on a counter register, with no floor plan.', modules: ['Counter register'] },
+    { id: 'delivery', name: 'Takeaway and delivery', line: 'Turns on takeaway and delivery tickets.', modules: ['Takeaway and delivery'] },
+    { id: 'bar', name: 'Bar', line: 'Turns on the bar station on the pass.', modules: ['Bar'] },
+    { id: 'rooms', name: 'Rooms', line: 'Turns on the front desk and stays.', modules: ['Rooms and front desk'], locked: true },
+    { id: 'cloud', name: 'Cloud kitchen', line: 'Turns on a delivery kitchen with no dining room.', modules: ['Delivery kitchen'] }
+  ];
+  var SETUP_PRESETS = [
+    { id: 'fine-dining', name: 'Fine dining', caps: ['dine-in', 'bar'] },
+    { id: 'cafe', name: 'Cafe', caps: ['dine-in', 'counter', 'delivery'] },
+    { id: 'qsr', name: 'QSR', caps: ['counter', 'delivery'] },
+    { id: 'cloud', name: 'Cloud kitchen', caps: ['cloud', 'delivery'] },
+    { id: 'with-rooms', name: 'Restaurant with rooms', caps: ['dine-in', 'delivery', 'bar', 'rooms'] }
+  ];
+
+  function setupAllowedCaps(ids) {
+    return ids.filter(function (id) {
+      var cap = SETUP_CAPS.find(function (item) { return item.id === id; });
+      return cap && !cap.locked;
+    });
+  }
+
+  function renderSetupFocus(key) {
+    render();
+    if (!key) return;
+    var el = document.querySelector('[data-setup-focus="' + key + '"]');
+    if (el) el.focus();
+  }
+
+  function applySetupPreset(id) {
+    var preset = SETUP_PRESETS.find(function (item) { return item.id === id; });
+    if (!preset) return;
+    state.businessProfile.capabilities = setupAllowedCaps(preset.caps);
+    state.setupPreset = id;
+    state.setupCapError = false;
+  }
+
+  function toggleCapability(id, on) {
+    var cap = SETUP_CAPS.find(function (item) { return item.id === id; });
+    if (!cap || cap.locked) return;
+    var caps = state.businessProfile.capabilities.filter(function (item) { return item !== id; });
+    if (on) {
+      caps.push(id);
+      if (id === 'cloud') caps = caps.filter(function (item) { return item !== 'dine-in' && item !== 'counter'; });
+      if (id === 'dine-in' || id === 'counter') caps = caps.filter(function (item) { return item !== 'cloud'; });
+    }
+    state.businessProfile.capabilities = caps;
+    state.setupPreset = '';
+    state.setupCapError = caps.length === 0;
+  }
+
+  function renderSetup() {
+    var steps = ['Business', 'Outlet', 'Floor', 'Tax', 'Menu', 'Printers', 'Staff', 'Review'];
+    var step = state.setupStep;
+    var rail = steps.map(function (label, index) {
+      var current = index + 1 === step;
+      var reachable = index < 2;
+      var body = reachable
+        ? '<button type="button" data-action="setup-goto" data-step="' + (index + 1) + '" data-setup-focus="step-' + (index + 1) + '"><span class="setup-index tabular-nums">' + (index + 1) + '</span><span>' + label + '</span></button>'
+        : '<span class="setup-index tabular-nums">' + (index + 1) + '</span><span>' + label + '</span>';
+      return '<li' + (current ? ' aria-current="step"' : '') + '>' + body + '</li>';
+    }).join('');
+    var presets = SETUP_PRESETS.map(function (preset) {
+      var on = state.setupPreset === preset.id;
+      return '<button type="button" class="setup-preset' + (on ? ' is-on' : '') + '" data-action="setup-preset" data-preset="' + preset.id + '" data-setup-focus="preset-' + preset.id + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + preset.name + '</button>';
+    }).join('');
+    var caps = state.businessProfile.capabilities;
+    var choices = SETUP_CAPS.map(function (cap) {
+      var checked = caps.indexOf(cap.id) !== -1;
+      var lock = cap.locked
+        ? '<span class="setup-lock" id="lock-' + cap.id + '">Available on Growth. <a href="#setup-upgrade" data-action="setup-upgrade">Upgrade</a></span>'
+        : '';
+      return '<label class="setup-choice' + (cap.locked ? ' is-locked' : '') + '">' +
+        '<input type="checkbox" data-cap="' + cap.id + '" data-setup-focus="cap-' + cap.id + '"' +
+          (checked ? ' checked' : '') +
+          (cap.locked ? ' disabled aria-describedby="lock-' + cap.id + '"' : '') +
+        ' />' +
+        '<span><strong>' + cap.name + '</strong><span class="setup-hint">' + cap.line + '</span>' + lock + '</span>' +
+      '</label>';
+    }).join('');
+    var modules = [];
+    SETUP_CAPS.forEach(function (cap) {
+      if (caps.indexOf(cap.id) === -1) return;
+      cap.modules.forEach(function (mod) {
+        if (modules.indexOf(mod) === -1) modules.push(mod);
+      });
+    });
+    var summary = modules.length
+      ? '<ul>' + modules.map(function (mod) { return '<li>' + mod + '</li>'; }).join('') + '</ul>'
+      : '<p class="setup-hint">No modules yet.</p>';
+    var cloudNote = caps.indexOf('cloud') !== -1
+      ? '<p class="setup-note" id="cloud-note">A cloud kitchen has no dining room, so Dine-in tables and Counter are turned off. Delivery can stay on.</p>'
+      : '';
+    var capError = state.setupCapError
+      ? '<p class="setup-error" role="alert">Tick at least one. The desk needs a way to serve.</p>'
+      : '';
+    var outletError = state.setupOutletError
+      ? '<p class="setup-error" role="alert">Add the street address. This step is not kept without it.</p>'
+      : '';
+    var biz = state.businessProfile;
+    var outlet = state.outletProfile;
+    var stepBody = step === 1
+      ? '<p class="setup-kicker">Business · Starter plan</p>' +
+        '<h1>Open the house</h1>' +
+        '<p class="setup-lead">The name on the bill, and everything this outlet actually runs. A house can be more than one.</p>' +
+        '<form class="setup-form">' +
+          '<label>Trading name<input name="trading" data-setup-focus="trading" autocomplete="organization" value="' + biz.tradingName + '" /></label>' +
+          '<label>Legal name<input name="legal" autocomplete="organization" value="' + biz.legalName + '" /></label>' +
+          '<label>GSTIN<input name="gstin" class="tabular-nums" autocapitalize="characters" spellcheck="false" value="' + biz.gstin + '" aria-describedby="gstin-hint" />' +
+            '<span id="gstin-hint" class="setup-hint">15 characters. Two digits, then PAN, entity, Z, and a check character.</span></label>' +
+          '<label>FSSAI<input name="fssai" class="tabular-nums" inputmode="numeric" placeholder="14 digits" value="' + biz.fssai + '" aria-describedby="fssai-hint" />' +
+            '<span id="fssai-hint" class="setup-hint">14 digits from the licence. Leave it blank only if you are still applying.</span></label>' +
+          '<div class="setup-presets" role="group" aria-label="Presets">' + presets + '</div>' +
+          '<p class="setup-hint">A preset only ticks boxes. Change a box and the highlight clears.</p>' +
+          '<fieldset>' +
+            '<legend>What do you run here?</legend>' +
+            choices +
+          '</fieldset>' +
+          cloudNote +
+          capError +
+          '<section class="setup-summary" aria-live="polite" aria-label="Modules this selection turns on">' +
+            '<h2>Turns on</h2>' + summary +
+          '</section>' +
+          '<div class="setup-actions"><button type="button" class="setup-continue" data-action="setup-continue" data-setup-focus="setup-continue">Continue</button></div>' +
+        '</form>'
+      : '<p class="setup-kicker">Outlet · Step 2</p>' +
+        '<h1>Open the house</h1>' +
+        '<p class="setup-lead">Where this outlet sits, when the pass opens, and how the bill counts money.</p>' +
+        '<form class="setup-form">' +
+          '<label>Address<textarea name="address" data-setup-focus="address" rows="3" aria-describedby="address-hint">' + outlet.address + '</textarea>' +
+            '<span id="address-hint" class="setup-hint">Street, area, and city. This is the outlet on the bill.</span></label>' +
+          outletError +
+          '<div class="setup-hours">' +
+            '<label>Opens<input type="time" name="opens" value="' + outlet.opens + '" /></label>' +
+            '<label>Closes<input type="time" name="closes" value="' + outlet.closes + '" /></label>' +
+          '</div>' +
+          '<label>Currency<select name="currency">' +
+            ['INR', 'USD', 'EUR'].map(function (code) {
+              return '<option value="' + code + '"' + (outlet.currency === code ? ' selected' : '') + '>' + code + '</option>';
+            }).join('') +
+          '</select></label>' +
+          '<label>Timezone<select name="timezone">' +
+            ['Asia/Kolkata', 'Asia/Dubai', 'Europe/London'].map(function (zone) {
+              return '<option value="' + zone + '"' + (outlet.timezone === zone ? ' selected' : '') + '>' + zone + '</option>';
+            }).join('') +
+          '</select></label>' +
+          '<div class="setup-actions">' +
+            '<button type="button" class="setup-back" data-action="setup-back" data-setup-focus="setup-back">Back</button>' +
+            '<button type="button" class="setup-continue" data-action="setup-continue" data-setup-focus="setup-continue">Continue</button>' +
+          '</div>' +
+        '</form>';
+    return '<div class="setup-shell">' +
+      '<nav class="setup-rail" aria-label="Setup progress">' +
+        '<p class="setup-count">Step <span class="tabular-nums">' + step + '</span> of <span class="tabular-nums">8</span></p>' +
+        '<div class="setup-meter" aria-hidden="true"><span style="width:' + (step * 12.5) + '%"></span></div>' +
+        '<ol>' + rail + '</ol>' +
+      '</nav>' +
+      '<main class="setup-main">' + stepBody + '</main>' +
+    '</div>';
+  }
+
+  function onSetupClick(e) {
+    var actionEl = e.target.closest('[data-action]');
+    if (!actionEl) return;
+    var action = actionEl.getAttribute('data-action');
+    if (action === 'setup-upgrade') {
+      e.preventDefault();
+      showToast('Starter plan', 'Rooms unlocks on Growth. This sample stays on Starter.');
+      return;
+    }
+    if (action === 'setup-preset') {
+      applySetupPreset(actionEl.getAttribute('data-preset'));
+      renderSetupFocus('preset-' + state.setupPreset);
+      return;
+    }
+    if (action === 'setup-goto') {
+      var next = Number(actionEl.getAttribute('data-step'));
+      if (next === 2 && !state.businessProfile.capabilities.length) {
+        state.setupStep = 1;
+        state.setupCapError = true;
+        renderSetupFocus('setup-continue');
+        return;
+      }
+      state.setupStep = next;
+      renderSetupFocus(next === 2 ? 'address' : 'trading');
+      return;
+    }
+    if (action === 'setup-back') {
+      state.setupStep = 1;
+      renderSetupFocus('trading');
+      return;
+    }
+    if (action === 'setup-continue') {
+      if (state.setupStep === 1) {
+        if (!state.businessProfile.capabilities.length) {
+          state.setupCapError = true;
+          renderSetupFocus('setup-continue');
+          return;
+        }
+        state.setupCapError = false;
+        state.setupStep = 2;
+        renderSetupFocus('address');
+        return;
+      }
+      if (!state.outletProfile.address.trim()) {
+        state.setupOutletError = true;
+        renderSetupFocus('address');
+        return;
+      }
+      state.setupOutletError = false;
+      showToast('Sample only', 'Outlet kept in this sample. The desk is not wired yet.');
+    }
+  }
+
   function render() {
     var root = document.getElementById('app');
     if (!root) return;
+    if (state.view === 'setup') {
+      root.className = 'setup-root';
+      root.innerHTML = renderSetup();
+      return;
+    }
+    root.className = 'app-shell';
     var viewClass = state.view === 'pos' ? 'is-terminal' : (state.view === 'kds' ? 'is-kitchen' : '');
     var viewHtml = state.view === 'pos' ? renderPos() : (state.view === 'kds' ? renderKds() : renderDashboard());
     root.innerHTML =
@@ -1263,7 +1502,35 @@
     if (gPhone) gPhone.addEventListener('input', function (e) { state.posGuestPhone = e.target.value; });
   }
 
+  document.addEventListener('change', function (e) {
+    if (state.view !== 'setup') return;
+    var cap = e.target.getAttribute && e.target.getAttribute('data-cap');
+    if (cap) {
+      toggleCapability(cap, e.target.checked);
+      renderSetupFocus('cap-' + cap);
+      return;
+    }
+    if (e.target.name === 'currency') state.outletProfile.currency = e.target.value;
+    if (e.target.name === 'timezone') state.outletProfile.timezone = e.target.value;
+  });
+
+  document.addEventListener('input', function (e) {
+    if (state.view !== 'setup' || !e.target.name) return;
+    var biz = { trading: 'tradingName', legal: 'legalName', gstin: 'gstin', fssai: 'fssai' };
+    if (biz[e.target.name]) state.businessProfile[biz[e.target.name]] = e.target.value;
+    if (e.target.name === 'address') {
+      state.outletProfile.address = e.target.value;
+      if (state.setupOutletError && e.target.value.trim()) state.setupOutletError = false;
+    }
+    if (e.target.name === 'opens') state.outletProfile.opens = e.target.value;
+    if (e.target.name === 'closes') state.outletProfile.closes = e.target.value;
+  });
+
   document.addEventListener('click', function (e) {
+    if (state.view === 'setup') {
+      onSetupClick(e);
+      return;
+    }
     var target = e.target.closest('[data-action], [data-nav], [data-demo-nav], [data-role], [data-chart], [data-advance], [data-order-type], [data-pos-cat], [data-add-item], [data-qty-key], [data-pay], [data-variant-idx], [data-mod-name], [data-kds-bump], [data-unsix]');
     if (!target) {
       if (state.roleDropdownOpen || state.notifOpen) {
@@ -1491,7 +1758,8 @@
   (function applyPreviewHash() {
     var h = (location.hash || '').replace(/^#/, '');
     if (!h) return;
-    if (h.indexOf('kds') !== -1) state.view = 'kds';
+    if (h.indexOf('setup') !== -1) state.view = 'setup';
+    else if (h.indexOf('kds') !== -1) state.view = 'kds';
     else if (h.indexOf('pos') !== -1 || h.indexOf('ticket') !== -1 || h.indexOf('modal') !== -1) state.view = 'pos';
     if (h.indexOf('dark') !== -1) state.terminalTheme = 'dark';
     if (h.indexOf('drawer') !== -1) state.sidebarOpen = true;
