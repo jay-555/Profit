@@ -148,7 +148,7 @@ public class TenantMembershipServiceTests
         }
 
         public Task<TenantMemberDto?> GetMemberByIdAsync(Guid tenantId, Guid memberId, CancellationToken ct = default) =>
-            Task.FromResult(_members.FirstOrDefault(m => m.TenantId == tenantId && m.Member.MemberId == memberId).Member);
+            Task.FromResult<TenantMemberDto?>(_members.FirstOrDefault(m => m.TenantId == tenantId && m.Member.MemberId == memberId).Member);
 
         public Task<int> CountActiveOwnersAsync(Guid tenantId, CancellationToken ct = default) =>
             Task.FromResult(_members.Count(m => m.TenantId == tenantId && m.Member.Role == AppRoles.Owner && m.Member.IsActive));
