@@ -1,0 +1,28 @@
+using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Domain.Authorization;
+using Microsoft.AspNetCore.Authorization;
+
+namespace HospitalityOS.Api.Authorization;
+
+public sealed class PermissionHandler : AuthorizationHandler<PermissionRequirement>
+{
+    private readonly ITenantContext _tenantContext;
+
+    public PermissionHandler(ITenantContext tenantContext)
+    {
+        _tenantContext = tenantContext;
+    }
+
+    protected override Task HandleRequirementAsync(
+        AuthorizationHandlerContext context,
+        PermissionRequirement requirement)
+    {
+        if (_tenantContext.HasTenant &&
+            RolePermissions.HasPermission(_tenantContext.MembershipRole, requirement.Permission))
+        {
+            context.Succeed(requirement);
+        }
+
+        return Task.CompletedTask;
+    }
+}

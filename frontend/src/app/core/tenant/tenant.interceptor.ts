@@ -1,0 +1,26 @@
+import { HttpInterceptorFn } from '@angular/common/http';
+import { inject } from '@angular/core';
+import { environment } from '../../../environments/environment';
+import { TenantService } from './tenant.service';
+
+/**
+ * Attaches X-Tenant-Id to outgoing .NET API requests when an active tenant is selected.
+ */
+export const tenantInterceptor: HttpInterceptorFn = (req, next) => {
+  if (!req.url.startsWith(environment.apiBaseUrl)) {
+    return next(req);
+  }
+
+  const tenantId = inject(TenantService).activeTenantId();
+  if (!tenantId) {
+    return next(req);
+  }
+
+  const tenantReq = req.clone({
+    setHeaders: {
+      'X-Tenant-Id': tenantId
+    }
+  });
+
+  return next(tenantReq);
+};

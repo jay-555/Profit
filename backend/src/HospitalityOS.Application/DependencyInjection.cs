@@ -1,0 +1,18 @@
+using HospitalityOS.Application.Abstractions.Admin;
+using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Application.Services;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HospitalityOS.Application;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddApplication(this IServiceCollection services)
+    {
+        services.AddScoped<ITenantContext, TenantContext>();
+        services.AddScoped<ITenantMembershipService, TenantMembershipService>();
+        services.AddScoped<IPlatformAdminService, PlatformAdminService>();
+
+        return services;
+    }
+}

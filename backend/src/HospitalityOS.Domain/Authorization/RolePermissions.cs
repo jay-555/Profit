@@ -1,0 +1,62 @@
+using HospitalityOS.Domain.Constants;
+
+namespace HospitalityOS.Domain.Authorization;
+
+public static class RolePermissions
+{
+    private static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> Map =
+        new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            [AppRoles.Owner] = new HashSet<string>(Permissions.All, StringComparer.OrdinalIgnoreCase),
+            [AppRoles.Admin] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                Permissions.TenantRead,
+                Permissions.MembersRead,
+                Permissions.MembersManage,
+                Permissions.PropertiesRead,
+                Permissions.PropertiesManage,
+                Permissions.BookingsRead,
+                Permissions.BookingsManage,
+                Permissions.GuestsRead,
+                Permissions.GuestsManage,
+                Permissions.ReportsRead
+            },
+            [AppRoles.Staff] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                Permissions.TenantRead,
+                Permissions.PropertiesRead,
+                Permissions.BookingsRead,
+                Permissions.BookingsManage,
+                Permissions.GuestsRead,
+                Permissions.GuestsManage
+            },
+            [AppRoles.Viewer] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                Permissions.TenantRead,
+                Permissions.PropertiesRead,
+                Permissions.BookingsRead,
+                Permissions.GuestsRead,
+                Permissions.ReportsRead
+            }
+        };
+
+    public static IReadOnlyCollection<string> GetPermissionsForRole(string? role)
+    {
+        if (string.IsNullOrWhiteSpace(role) || !Map.TryGetValue(role, out var permissions))
+        {
+            return Array.Empty<string>();
+        }
+
+        return permissions;
+    }
+
+    public static bool HasPermission(string? role, string permission)
+    {
+        if (string.IsNullOrWhiteSpace(role) || !Map.TryGetValue(role, out var permissions))
+        {
+            return false;
+        }
+
+        return permissions.Contains(permission);
+    }
+}

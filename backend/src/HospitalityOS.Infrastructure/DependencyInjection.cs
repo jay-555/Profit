@@ -1,0 +1,80 @@
+using System.Text;
+using HospitalityOS.Application.Abstractions.Admin;
+using HospitalityOS.Application.Abstractions.Authentication;
+using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Infrastructure.Authentication;
+using HospitalityOS.Infrastructure.Options;
+using HospitalityOS.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Tokens;
+
+namespace HospitalityOS.Infrastructure;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddInfrastructure(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        services.AddHttpContextAccessor();
+        services.AddScoped<ICurrentUserService, CurrentUserService>();
+        services.AddScoped<ITenantMembershipRepository, TenantMembershipRepository>();
+        services.AddScoped<IPlatformAdminRepository, PlatformAdminRepository>();
+        services.AddHttpClient<ISupabaseAuthAdminClient, SupabaseAuthAdminClient>();
+
+        var supabaseOptions = configuration
+            .GetSection(SupabaseOptions.SectionName)
+            .Get<SupabaseOptions>() ?? new SupabaseOptions();
+
+        services.Configure<SupabaseOptions>(
+            configuration.GetSection(SupabaseOptions.SectionName));
+
+        if (string.IsNullOrWhiteSpace(supabaseOptions.Url))
+        {
+            throw new InvalidOperationException(
+                "Supabase:Url must be configured in appsettings or environment variables.");
+        }
+
+        var issuer = $"{supabaseOptions.Url.TrimEnd('/')}/auth/v1";
+
+        services
+            .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+            .AddJwtBearer(options =>
+            {
+                options.MapInboundClaims = false;
+
+                if (!string.IsNullOrWhiteSpace(supabaseOptions.JwtSecret))
+                {
+                    options.TokenValidationParameters = new TokenValidationParameters
+                    {
+                        ValidateIssuer = true,
+                        ValidIssuer = issuer,
+                        ValidateAudience = true,
+                        ValidAudience = supabaseOptions.Audience,
+                        ValidateLifetime = true,
+                        ClockSkew = TimeSpan.FromMinutes(1),
+                        ValidateIssuerSigningKey = true,
+                        IssuerSigningKey = new SymmetricSecurityKey(
+                            Encoding.UTF8.GetBytes(supabaseOptions.JwtSecret))
+                    };
+                }
+                else
+                {
+                    options.Authority = issuer;
+                    options.TokenValidationParameters = new TokenValidationParameters
+                    {
+                        ValidateIssuer = true,
+                        ValidIssuer = issuer,
+                        ValidateAudience = true,
+                        ValidAudience = supabaseOptions.Audience,
+                        ValidateLifetime = true,
+                        ClockSkew = TimeSpan.FromMinutes(1)
+                    };
+                }
+            });
+
+        return services;
+    }
+}

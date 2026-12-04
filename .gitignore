@@ -1,43 +1,41 @@
-# See https://docs.github.com/get-started/getting-started-with-git/ignoring-files for more about ignoring files.
-
-# Compiled output
-/dist
-/tmp
-/out-tsc
-/bazel-out
-
-# Node
-/node_modules
-npm-debug.log
-yarn-error.log
-
-# IDEs and editors
-.idea/
-.project
-.classpath
-.c9/
-*.launch
-.settings/
-*.sublime-workspace
-
-# Visual Studio Code
-.vscode/*
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
-!.vscode/extensions.json
-.history/*
-
-# Miscellaneous
-/.angular/cache
-.sass-cache/
-/connect.lock
-/coverage
-/libpeerconnection.log
-testem.log
-/typings
-
-# System files
+# OS / IDE
 .DS_Store
 Thumbs.db
-screenshots/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.user
+
+# Frontend (Angular)
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+frontend/coverage/
+frontend/*.log
+frontend/.env*
+
+# Demo (Angular)
+demo/node_modules/
+demo/dist/
+demo/.angular/
+demo/coverage/
+demo/*.log
+demo/.env*
+
+# Design Sample
+design-sample/node_modules/
+design-sample/screenshots/
+
+# Backend (.NET)
+backend/**/bin/
+backend/**/obj/
+backend/.vs/
+backend/*.userprefs
+appsettings.*.local.json
+
+# Supabase
+supabase/.branches/
+supabase/.temp/
+.env
+.env.local

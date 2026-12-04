@@ -1,0 +1,20 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>HospitalityOS.Api</RootNamespace>
+    <UserSecretsId>31b89fde-f694-4da0-862c-c868ab3e301e</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="6.6.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HospitalityOS.Application\HospitalityOS.Application.csproj" />
+    <ProjectReference Include="..\HospitalityOS.Infrastructure\HospitalityOS.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

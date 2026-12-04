@@ -1,0 +1,18 @@
+import { Component, inject } from '@angular/core';
+import { RouterOutlet } from '@angular/router';
+import { LoadingService } from './core/http/loading.service';
+
+@Component({
+  selector: 'app-root',
+  standalone: true,
+  imports: [RouterOutlet],
+  template: `
+    @if (loadingService.isLoading()) {
+      <div style="position: fixed; top: 0; left: 0; right: 0; height: 3px; background: #2563eb; z-index: 1000;"></div>
+    }
+    <router-outlet />
+  `
+})
+export class AppComponent {
+  readonly loadingService = inject(LoadingService);
+}
