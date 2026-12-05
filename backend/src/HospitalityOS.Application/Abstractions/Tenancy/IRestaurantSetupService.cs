@@ -8,11 +8,6 @@ public interface IRestaurantSetupService
 
     Task<SetupMutationResult> SaveAsync(
         Guid tenantId,
-        string tradingName,
-        string city,
-        string? phone,
-        string outletName,
-        string? gstNumber,
-        string? fssaiNumber,
+        RestaurantSetupInput input,
         CancellationToken cancellationToken = default);
 }

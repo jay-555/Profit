@@ -8,11 +8,6 @@ public interface IRestaurantSetupRepository
 
     Task<RestaurantSetupDto?> SaveAsync(
         Guid tenantId,
-        string tradingName,
-        string city,
-        string? phone,
-        string outletName,
-        string? gstNumber,
-        string? fssaiNumber,
+        RestaurantSetupWrite write,
         CancellationToken cancellationToken = default);
 }

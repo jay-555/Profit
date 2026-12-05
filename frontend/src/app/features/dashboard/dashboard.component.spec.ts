@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { restaurantSetup } from '../../core/models/restaurant-setup.models';
 import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
 import { DashboardComponent } from './dashboard.component';
 
@@ -12,16 +13,10 @@ describe('DashboardComponent', () => {
         {
           provide: RestaurantSetupService,
           useValue: {
-            get: () => Promise.resolve({
-              tradingName: 'Amber House',
-              city: 'Jaipur',
-              phone: null,
-              outletName: 'Main hall',
-              gstNumber: null,
-              fssaiNumber: null,
+            get: () => Promise.resolve(restaurantSetup({
               isComplete: true,
               setupCompletedAt: '2026-12-05T09:00:00Z'
-            })
+            }))
           }
         }
       ]

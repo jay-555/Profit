@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
 import { AuthService } from '../../core/auth/auth.service';
+import { restaurantSetup } from '../../core/models/restaurant-setup.models';
 import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { LoginComponent } from './login.component';
@@ -19,16 +20,12 @@ describe('LoginComponent', () => {
     admin = jasmine.createSpyObj('AdminRestaurantsService', ['checkAccess']);
     tenants = jasmine.createSpyObj('TenantService', ['loadUserTenants', 'activeTenantId', 'activeTenant']);
     setup = jasmine.createSpyObj('RestaurantSetupService', ['get']);
-    setup.get.and.resolveTo({
+    setup.get.and.resolveTo(restaurantSetup({
       tradingName: 'Amber',
-      city: 'Jaipur',
-      phone: null,
       outletName: 'Main',
-      gstNumber: null,
-      fssaiNumber: null,
       isComplete: true,
       setupCompletedAt: '2026-12-05T09:00:00Z'
-    });
+    }));
 
     await TestBed.configureTestingModule({
       imports: [LoginComponent],
@@ -94,16 +91,13 @@ describe('LoginComponent', () => {
     admin.checkAccess.and.resolveTo(false);
     tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner' }]);
     tenants.activeTenant.and.returnValue({ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner' });
-    setup.get.and.resolveTo({
+    setup.get.and.resolveTo(restaurantSetup({
       tradingName: 'Amber',
       city: '',
-      phone: null,
       outletName: '',
-      gstNumber: null,
-      fssaiNumber: null,
       isComplete: false,
       setupCompletedAt: null
-    });
+    }));
     fixture.componentInstance.email = 'owner@restaurant.com';
     fixture.componentInstance.password = 'secret1';
 

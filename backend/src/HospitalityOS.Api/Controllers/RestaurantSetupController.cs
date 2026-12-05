@@ -42,12 +42,28 @@ public sealed class RestaurantSetupController : ControllerBase
     {
         var result = await _setupService.SaveAsync(
             _tenantContext.TenantId!.Value,
-            request.TradingName,
-            request.City,
-            request.Phone,
-            request.OutletName,
-            request.GstNumber,
-            request.FssaiNumber,
+            new RestaurantSetupInput(
+                request.TradingName,
+                request.LegalName,
+                request.Pan,
+                request.Currency,
+                request.Timezone,
+                request.City,
+                request.State,
+                request.Pincode,
+                request.Address,
+                request.Phone,
+                request.OutletName,
+                request.GstNumber,
+                request.FssaiNumber,
+                request.GstScheme,
+                request.TaxMode,
+                request.InvoicePrefix,
+                request.OpenTime,
+                request.CloseTime,
+                request.Closures?
+                    .Select(closure => new OutletClosureInput(closure.ClosedOn, closure.Reason))
+                    .ToArray()),
             cancellationToken);
 
         if (result.Succeeded)
@@ -70,9 +86,28 @@ public sealed class RestaurantSetupController : ControllerBase
 public sealed class SaveRestaurantSetupRequest
 {
     public string TradingName { get; set; } = string.Empty;
+    public string? LegalName { get; set; }
+    public string? Pan { get; set; }
+    public string? Currency { get; set; }
+    public string? Timezone { get; set; }
     public string City { get; set; } = string.Empty;
+    public string? State { get; set; }
+    public string? Pincode { get; set; }
+    public string? Address { get; set; }
     public string? Phone { get; set; }
     public string OutletName { get; set; } = string.Empty;
     public string? GstNumber { get; set; }
     public string? FssaiNumber { get; set; }
+    public string? GstScheme { get; set; }
+    public string? TaxMode { get; set; }
+    public string? InvoicePrefix { get; set; }
+    public string? OpenTime { get; set; }
+    public string? CloseTime { get; set; }
+    public List<OutletClosureRequest>? Closures { get; set; }
+}
+
+public sealed class OutletClosureRequest
+{
+    public string ClosedOn { get; set; } = string.Empty;
+    public string? Reason { get; set; }
 }

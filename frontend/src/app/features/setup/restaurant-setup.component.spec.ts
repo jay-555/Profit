@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import { RestaurantSetup } from '../../core/models/restaurant-setup.models';
+import { restaurantSetup } from '../../core/models/restaurant-setup.models';
 import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { RestaurantSetupComponent } from './restaurant-setup.component';
@@ -9,16 +9,12 @@ describe('RestaurantSetupComponent', () => {
   let fixture: ComponentFixture<RestaurantSetupComponent>;
   let setup: jasmine.SpyObj<Pick<RestaurantSetupService, 'get' | 'save'>>;
 
-  const blank: RestaurantSetup = {
-    tradingName: 'Amber House',
+  const blank = restaurantSetup({
     city: '',
-    phone: null,
     outletName: '',
-    gstNumber: null,
-    fssaiNumber: null,
     isComplete: false,
     setupCompletedAt: null
-  };
+  });
 
   beforeEach(async () => {
     setup = jasmine.createSpyObj('RestaurantSetupService', ['get', 'save']);
@@ -67,10 +63,20 @@ describe('RestaurantSetupComponent', () => {
     expect(fixture.componentInstance.canSave()).toBeTrue();
   });
 
+  it('keeps finish disabled when only one ordering time is set', () => {
+    const component = fixture.componentInstance;
+    component.city = 'Jaipur';
+    component.outletName = 'Main hall';
+    component.openTime = '09:00';
+    fixture.detectChanges();
+
+    expect(component.canSave()).toBeFalse();
+  });
+
   it('saves and opens the desk', async () => {
     const router = TestBed.inject(Router);
     spyOn(router, 'navigateByUrl').and.resolveTo(true);
-    setup.save.and.resolveTo({ ...blank, city: 'Jaipur', outletName: 'Main hall', isComplete: true });
+    setup.save.and.resolveTo(restaurantSetup({ city: 'Jaipur', isComplete: true }));
 
     const component = fixture.componentInstance;
     component.city = 'Jaipur';
@@ -79,12 +85,50 @@ describe('RestaurantSetupComponent', () => {
 
     expect(setup.save).toHaveBeenCalledWith({
       tradingName: 'Amber House',
+      legalName: null,
+      pan: null,
+      currency: 'INR',
+      timezone: 'Asia/Kolkata',
       city: 'Jaipur',
+      state: null,
+      pincode: null,
+      address: null,
       phone: null,
       outletName: 'Main hall',
       gstNumber: null,
-      fssaiNumber: null
+      fssaiNumber: null,
+      gstScheme: 'regular',
+      taxMode: 'inclusive',
+      invoicePrefix: null,
+      openTime: null,
+      closeTime: null,
+      closures: []
     });
     expect(router.navigateByUrl).toHaveBeenCalledWith('/');
+  });
+
+  it('saves address, composition GST, a daily window, and one closure', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    setup.save.and.resolveTo(restaurantSetup({ isComplete: true }));
+
+    const component = fixture.componentInstance;
+    component.city = 'Jaipur';
+    component.outletName = 'Main hall';
+    component.address = 'MI Road';
+    component.gstScheme = 'composition';
+    component.openTime = '09:00';
+    component.closeTime = '23:00';
+    component.closureDate = '2026-12-25';
+    component.addClosure();
+    await component.save();
+
+    expect(setup.save).toHaveBeenCalledWith(jasmine.objectContaining({
+      address: 'MI Road',
+      gstScheme: 'composition',
+      openTime: '09:00',
+      closeTime: '23:00',
+      closures: [{ closedOn: '2026-12-25', reason: null }]
+    }));
   });
 });
