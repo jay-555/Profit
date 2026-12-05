@@ -1,0 +1,223 @@
+export type DietaryType = 'veg' | 'non_veg' | 'egg' | 'vegan';
+
+export interface Outlet {
+  id: string;
+  tenantId: string;
+  name: string;
+  code: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpsertOutletRequest {
+  name: string;
+  code?: string | null;
+  isActive: boolean;
+}
+
+export interface KitchenStation {
+  id: string;
+  tenantId: string;
+  outletId: string | null;
+  name: string;
+  sortOrder: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpsertKitchenStationRequest {
+  name: string;
+  outletId?: string | null;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface MenuCategory {
+  id: string;
+  tenantId: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpsertMenuCategoryRequest {
+  name: string;
+  slug?: string | null;
+  description?: string | null;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface CategorySortOrderItem {
+  categoryId: string;
+  sortOrder: number;
+}
+
+export interface ReorderMenuCategoriesRequest {
+  items: CategorySortOrderItem[];
+}
+
+export interface MenuItemVariant {
+  id: string;
+  tenantId: string;
+  menuItemId: string;
+  name: string;
+  price: number;
+  costPrice: number;
+  sku: string | null;
+  sortOrder: number;
+  isAvailable: boolean;
+}
+
+export interface UpsertMenuItemVariantRequest {
+  name: string;
+  price: number;
+  costPrice: number;
+  sku?: string | null;
+  sortOrder: number;
+  isAvailable: boolean;
+}
+
+export interface ModifierOption {
+  id: string;
+  tenantId: string;
+  modifierGroupId: string;
+  name: string;
+  price: number;
+  dietaryType: DietaryType;
+  isAvailable: boolean;
+  sortOrder: number;
+}
+
+export interface UpsertModifierOptionRequest {
+  name: string;
+  price: number;
+  dietaryType: DietaryType;
+  isAvailable: boolean;
+  sortOrder: number;
+}
+
+export interface ModifierGroup {
+  id: string;
+  tenantId: string;
+  menuItemId: string;
+  name: string;
+  minSelections: number;
+  maxSelections: number;
+  sortOrder: number;
+  options: ModifierOption[];
+}
+
+export interface UpsertModifierGroupRequest {
+  name: string;
+  minSelections: number;
+  maxSelections: number;
+  sortOrder: number;
+  options: UpsertModifierOptionRequest[];
+}
+
+export interface OutletMenuItemOverride {
+  id: string;
+  tenantId: string;
+  outletId: string;
+  menuItemId: string;
+  isEnabled: boolean;
+  isAvailable: boolean;
+  priceOverride: number | null;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export interface UpsertOutletMenuItemRequest {
+  isEnabled: boolean;
+  isAvailable: boolean;
+  priceOverride?: number | null;
+  reason?: string | null;
+}
+
+export interface MenuItem {
+  id: string;
+  tenantId: string;
+  categoryId: string;
+  categoryName: string;
+  stationId: string | null;
+  stationName: string | null;
+  name: string;
+  shortCode: string | null;
+  description: string | null;
+  imageUrl: string | null;
+  dietaryType: DietaryType;
+  isBestseller: boolean;
+  isAvailable: boolean;
+  basePrice: number;
+  costPrice: number;
+  prepTimeMinutes: number;
+  taxCategory: string;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  variants: MenuItemVariant[];
+  modifierGroups: ModifierGroup[];
+  outletOverrides: OutletMenuItemOverride[];
+  effectivePrice?: number;
+  effectiveAvailable?: boolean;
+}
+
+export interface UpsertMenuItemRequest {
+  categoryId: string;
+  stationId?: string | null;
+  name: string;
+  shortCode?: string | null;
+  description?: string | null;
+  imageUrl?: string | null;
+  dietaryType: DietaryType;
+  isBestseller: boolean;
+  isAvailable: boolean;
+  basePrice: number;
+  costPrice: number;
+  prepTimeMinutes: number;
+  taxCategory: string;
+  variants: UpsertMenuItemVariantRequest[];
+  modifierGroups: UpsertModifierGroupRequest[];
+}
+
+export interface MenuItemFilter {
+  categoryId?: string | null;
+  outletId?: string | null;
+  dietaryType?: 'all' | DietaryType;
+  only86?: boolean;
+  search?: string;
+  includeArchived?: boolean;
+}
+
+export interface ToggleMenuAvailabilityRequest {
+  isAvailable: boolean;
+  outletId?: string | null;
+  variantId?: string | null;
+  reason?: string | null;
+}
+
+export interface ToggleOutletAvailabilityRequest {
+  isAvailable: boolean;
+  reason?: string | null;
+}
+
+export interface MenuAvailabilityLog {
+  id: string;
+  tenantId: string;
+  outletId: string | null;
+  menuItemId: string;
+  variantId: string | null;
+  previousAvailable: boolean;
+  newAvailable: boolean;
+  reason: string | null;
+  changedBy: string | null;
+  changedAt: string;
+}

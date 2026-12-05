@@ -1,0 +1,360 @@
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { PermissionService } from '../../core/auth/permission.service';
+import { extractApiErrorMessage } from '../../core/http/error.interceptor';
+import { MenuApiService } from '../../core/menu/menu-api.service';
+import {
+  CategorySortOrderItem,
+  DietaryType,
+  KitchenStation,
+  MenuAvailabilityLog,
+  MenuCategory,
+  MenuItem,
+  Outlet,
+  UpsertKitchenStationRequest,
+  UpsertMenuCategoryRequest,
+  UpsertMenuItemRequest,
+  UpsertOutletMenuItemRequest,
+  UpsertOutletRequest
+} from './models/menu.models';
+
+@Injectable({ providedIn: 'root' })
+export class MenuStore {
+  private readonly menuApi = inject(MenuApiService);
+  private readonly permissionService = inject(PermissionService);
+
+  readonly loading = signal(false);
+  readonly saving = signal(false);
+  readonly errorMessage = signal<string | null>(null);
+  readonly successMessage = signal<string | null>(null);
+
+  readonly outlets = signal<Outlet[]>([]);
+  readonly stations = signal<KitchenStation[]>([]);
+  readonly categories = signal<MenuCategory[]>([]);
+  readonly items = signal<MenuItem[]>([]);
+  readonly availabilityLogs = signal<MenuAvailabilityLog[]>([]);
+
+  readonly selectedOutletId = signal<string | null>(null);
+  readonly selectedCategoryId = signal<string | null>(null);
+  readonly dietaryFilter = signal<'all' | DietaryType>('all');
+  readonly only86 = signal(false);
+  readonly searchQuery = signal('');
+  readonly includeArchived = signal(false);
+
+  readonly canManageMenu = computed(() => this.permissionService.hasPermission('menu:manage'));
+  readonly canToggle86 = computed(() =>
+    this.permissionService.hasPermission('menu:toggle_availability')
+  );
+
+  readonly activeCategories = computed(() =>
+    [...this.categories()]
+      .filter((c) => !c.archivedAt && c.isActive)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+  );
+
+  readonly outletScopedItems = computed(() => {
+    const outletId = this.selectedOutletId();
+    return this.items().filter((item) => {
+      if (!outletId) {
+        return true;
+      }
+      const ov = item.outletOverrides.find((o) => o.outletId === outletId);
+      return ov ? ov.isEnabled : true;
+    });
+  });
+
+  readonly totalItemCount = computed(() => this.outletScopedItems().length);
+
+  readonly soldOutCount = computed(
+    () => this.outletScopedItems().filter((item) => !this.effectiveAvailability(item)).length
+  );
+
+  readonly filteredItems = computed(() => {
+    const query = this.searchQuery().trim().toLowerCase();
+    const diet = this.dietaryFilter();
+    const catId = this.selectedCategoryId();
+    const filterOnly86 = this.only86();
+
+    return this.outletScopedItems().filter((item) => {
+      if (catId && item.categoryId !== catId) {
+        return false;
+      }
+      if (diet !== 'all' && item.dietaryType !== diet) {
+        return false;
+      }
+      if (filterOnly86 && this.effectiveAvailability(item)) {
+        return false;
+      }
+      if (query) {
+        const matchName = item.name.toLowerCase().includes(query);
+        const matchCode = item.shortCode?.toLowerCase().includes(query) ?? false;
+        if (!matchName && !matchCode) {
+          return false;
+        }
+      }
+      return true;
+    });
+  });
+
+  effectivePrice(item: MenuItem): number {
+    const outletId = this.selectedOutletId();
+    if (!outletId) {
+      return item.effectivePrice ?? item.basePrice;
+    }
+    const override = item.outletOverrides.find((o) => o.outletId === outletId);
+    return override?.priceOverride ?? item.basePrice;
+  }
+
+  hasPriceOverride(item: MenuItem): boolean {
+    const outletId = this.selectedOutletId();
+    if (!outletId) {
+      return false;
+    }
+    const override = item.outletOverrides.find((o) => o.outletId === outletId);
+    return override?.priceOverride !== null && override?.priceOverride !== undefined;
+  }
+
+  effectiveAvailability(item: MenuItem): boolean {
+    const outletId = this.selectedOutletId();
+    if (!outletId) {
+      return item.effectiveAvailable ?? item.isAvailable;
+    }
+    const override = item.outletOverrides.find((o) => o.outletId === outletId);
+    return override ? override.isEnabled && override.isAvailable : item.isAvailable;
+  }
+
+  async loadAll(): Promise<void> {
+    this.loading.set(true);
+    this.errorMessage.set(null);
+    try {
+      const [outlets, stations, categories, items] = await Promise.all([
+        this.menuApi.getOutlets(),
+        this.menuApi.getKitchenStations(),
+        this.menuApi.getCategories(this.includeArchived()),
+        this.menuApi.getMenuItems({
+          outletId: this.selectedOutletId(),
+          includeArchived: this.includeArchived()
+        })
+      ]);
+      this.outlets.set(outlets);
+      this.stations.set(stations);
+      this.categories.set(categories);
+      this.items.set(items);
+    } catch (error) {
+      this.errorMessage.set(extractApiErrorMessage(error));
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  async setOutlet(outletId: string | null): Promise<void> {
+    this.selectedOutletId.set(outletId);
+    await this.reloadItems();
+  }
+
+  async setIncludeArchived(includeArchived: boolean): Promise<void> {
+    this.includeArchived.set(includeArchived);
+    await this.loadAll();
+  }
+
+  async reloadItems(): Promise<void> {
+    this.errorMessage.set(null);
+    try {
+      const items = await this.menuApi.getMenuItems({
+        outletId: this.selectedOutletId(),
+        includeArchived: this.includeArchived()
+      });
+      this.items.set(items);
+    } catch (error) {
+      this.errorMessage.set(extractApiErrorMessage(error));
+    }
+  }
+
+  async createOrUpdateItem(
+    itemId: string | null,
+    request: UpsertMenuItemRequest,
+    outletOverrides?: { outletId: string; request: UpsertOutletMenuItemRequest }[]
+  ): Promise<MenuItem | null> {
+    return this.runMutation(async () => {
+      const saved = itemId
+        ? await this.menuApi.updateMenuItem(itemId, request)
+        : await this.menuApi.createMenuItem(request);
+
+      if (outletOverrides && outletOverrides.length > 0) {
+        await Promise.all(
+          outletOverrides.map((entry) =>
+            this.menuApi.upsertOutletOverride(saved.id, entry.outletId, entry.request)
+          )
+        );
+      }
+
+      this.successMessage.set(itemId ? 'Dish updated.' : 'Dish created.');
+      await this.reloadItems();
+      return saved;
+    });
+  }
+
+  async saveOutletOverride(
+    itemId: string,
+    outletId: string,
+    request: UpsertOutletMenuItemRequest
+  ): Promise<boolean> {
+    const result = await this.runMutation(async () => {
+      await this.menuApi.upsertOutletOverride(itemId, outletId, request);
+      this.successMessage.set('Outlet override saved.');
+      await this.reloadItems();
+      return true;
+    });
+    return result === true;
+  }
+
+  async toggleItem86(item: MenuItem, reason?: string | null): Promise<boolean> {
+    const nextAvailable = !this.effectiveAvailability(item);
+    const selectedOutlet = this.selectedOutletId();
+    const result = await this.runMutation(async () => {
+      if (selectedOutlet) {
+        await this.menuApi.toggleOutletAvailability(item.id, selectedOutlet, {
+          isAvailable: nextAvailable,
+          reason: reason ?? null
+        });
+      } else {
+        await this.menuApi.toggleAvailability(item.id, {
+          isAvailable: nextAvailable,
+          outletId: null,
+          reason: reason ?? null
+        });
+      }
+      this.successMessage.set(
+        nextAvailable ? `${item.name} restored to stock.` : `${item.name} marked 86'd.`
+      );
+      await this.reloadItems();
+      return true;
+    });
+    return result === true;
+  }
+
+  async loadAvailabilityLogs(itemId: string): Promise<MenuAvailabilityLog[]> {
+    this.errorMessage.set(null);
+    try {
+      const logs = await this.menuApi.getAvailabilityLogs(itemId);
+      this.availabilityLogs.set(logs);
+      return logs;
+    } catch (error) {
+      this.errorMessage.set(extractApiErrorMessage(error));
+      return [];
+    }
+  }
+
+  async setItemArchived(itemId: string, archived: boolean): Promise<boolean> {
+    const result = await this.runMutation(async () => {
+      await this.menuApi.setMenuItemArchived(itemId, archived);
+      this.successMessage.set(archived ? 'Dish archived.' : 'Dish unarchived.');
+      await this.reloadItems();
+      return true;
+    });
+    return result === true;
+  }
+
+  async deleteItem(itemId: string): Promise<boolean> {
+    const result = await this.runMutation(async () => {
+      await this.menuApi.deleteMenuItem(itemId);
+      this.successMessage.set('Dish deleted.');
+      await this.reloadItems();
+      return true;
+    });
+    return result === true;
+  }
+
+  async saveCategory(categoryId: string | null, request: UpsertMenuCategoryRequest): Promise<boolean> {
+    const result = await this.runMutation(async () => {
+      if (categoryId) {
+        await this.menuApi.updateCategory(categoryId, request);
+        this.successMessage.set('Category updated.');
+      } else {
+        await this.menuApi.createCategory(request);
+        this.successMessage.set('Category created.');
+      }
+      await this.loadAll();
+      return true;
+    });
+    return result === true;
+  }
+
+  async reorderCategories(items: CategorySortOrderItem[]): Promise<boolean> {
+    const result = await this.runMutation(async () => {
+      const updated = await this.menuApi.reorderCategories({ items });
+      this.categories.set(updated);
+      this.successMessage.set('Category order updated.');
+      return true;
+    });
+    return result === true;
+  }
+
+  async setCategoryArchived(categoryId: string, archived: boolean): Promise<boolean> {
+    const result = await this.runMutation(async () => {
+      await this.menuApi.setCategoryArchived(categoryId, archived);
+      this.successMessage.set(archived ? 'Category archived.' : 'Category restored.');
+      await this.loadAll();
+      return true;
+    });
+    return result === true;
+  }
+
+  async deleteCategory(categoryId: string): Promise<boolean> {
+    const result = await this.runMutation(async () => {
+      await this.menuApi.deleteCategory(categoryId);
+      this.successMessage.set('Category deleted.');
+      await this.loadAll();
+      return true;
+    });
+    return result === true;
+  }
+
+  async saveOutlet(outletId: string | null, request: UpsertOutletRequest): Promise<boolean> {
+    const result = await this.runMutation(async () => {
+      if (outletId) {
+        await this.menuApi.updateOutlet(outletId, request);
+      } else {
+        await this.menuApi.createOutlet(request);
+      }
+      await this.loadAll();
+      return true;
+    });
+    return result === true;
+  }
+
+  async saveStation(stationId: string | null, request: UpsertKitchenStationRequest): Promise<boolean> {
+    const result = await this.runMutation(async () => {
+      if (stationId) {
+        await this.menuApi.updateKitchenStation(stationId, request);
+      } else {
+        await this.menuApi.createKitchenStation(request);
+      }
+      await this.loadAll();
+      return true;
+    });
+    return result === true;
+  }
+
+  async deleteStation(stationId: string): Promise<boolean> {
+    const result = await this.runMutation(async () => {
+      await this.menuApi.deleteKitchenStation(stationId);
+      await this.loadAll();
+      return true;
+    });
+    return result === true;
+  }
+
+  private async runMutation<T>(action: () => Promise<T>): Promise<T | null> {
+    this.saving.set(true);
+    this.errorMessage.set(null);
+    this.successMessage.set(null);
+    try {
+      return await action();
+    } catch (error) {
+      this.errorMessage.set(extractApiErrorMessage(error));
+      return null;
+    } finally {
+      this.saving.set(false);
+    }
+  }
+}

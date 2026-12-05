@@ -11,7 +11,10 @@ export type Permission =
   | 'bookings:manage'
   | 'guests:read'
   | 'guests:manage'
-  | 'reports:read';
+  | 'reports:read'
+  | 'menu:read'
+  | 'menu:manage'
+  | 'menu:toggle_availability';
 
 export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
   owner: [
@@ -25,7 +28,10 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'bookings:manage',
     'guests:read',
     'guests:manage',
-    'reports:read'
+    'reports:read',
+    'menu:read',
+    'menu:manage',
+    'menu:toggle_availability'
   ],
   admin: [
     'tenant:read',
@@ -37,7 +43,10 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'bookings:manage',
     'guests:read',
     'guests:manage',
-    'reports:read'
+    'reports:read',
+    'menu:read',
+    'menu:manage',
+    'menu:toggle_availability'
   ],
   staff: [
     'tenant:read',
@@ -45,14 +54,16 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'bookings:read',
     'bookings:manage',
     'guests:read',
-    'guests:manage'
+    'guests:manage',
+    'menu:read'
   ],
   viewer: [
     'tenant:read',
     'properties:read',
     'bookings:read',
     'guests:read',
-    'reports:read'
+    'reports:read',
+    'menu:read'
   ]
 };
 

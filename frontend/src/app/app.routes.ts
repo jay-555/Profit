@@ -108,6 +108,12 @@ export const routes: Routes = [
           import('./features/setup/restaurant-setup.component').then((m) => m.RestaurantSetupComponent)
       },
       {
+        path: 'menu',
+        canActivate: [permissionGuard('menu:read'), setupRequiredGuard],
+        loadComponent: () =>
+          import('./features/menu/menu.component').then((m) => m.MenuComponent)
+      },
+      {
         path: 'members',
         canActivate: [permissionGuard('members:read'), setupRequiredGuard],
         loadComponent: () =>

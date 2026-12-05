@@ -1,4 +1,5 @@
 using HospitalityOS.Application.Abstractions.Admin;
+using HospitalityOS.Application.Abstractions.Menu;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Application.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +14,7 @@ public static class DependencyInjection
         services.AddScoped<ITenantMembershipService, TenantMembershipService>();
         services.AddScoped<IPlatformAdminService, PlatformAdminService>();
         services.AddScoped<IRestaurantSetupService, RestaurantSetupService>();
+        services.AddScoped<IMenuService, MenuService>();
 
         return services;
     }

@@ -1,0 +1,67 @@
+using HospitalityOS.Api.Authorization;
+using HospitalityOS.Application.Abstractions.Menu;
+using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Application.DTOs.Menu;
+using HospitalityOS.Domain.Constants;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace HospitalityOS.Api.Controllers;
+
+[ApiController]
+[Authorize(Policy = PolicyNames.RequireTenant)]
+[Route("api/tenants/current/outlets")]
+public sealed class OutletsController : MenuControllerBase
+{
+    private readonly IMenuService _menuService;
+
+    public OutletsController(ITenantContext tenantContext, IMenuService menuService)
+        : base(tenantContext)
+    {
+        _menuService = menuService;
+    }
+
+    [HttpGet]
+    [RequirePermission(Permissions.MenuRead)]
+    public async Task<IActionResult> GetOutlets(CancellationToken cancellationToken)
+    {
+        if (!TryGetTenantId(out var tenantId, out var errorResult))
+        {
+            return errorResult!;
+        }
+
+        var outlets = await _menuService.GetOutletsAsync(tenantId, cancellationToken);
+        return Ok(outlets);
+    }
+
+    [HttpPost]
+    [RequirePermission(Permissions.MenuManage)]
+    public async Task<IActionResult> CreateOutlet(
+        [FromBody] UpsertOutletRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetTenantId(out var tenantId, out var errorResult))
+        {
+            return errorResult!;
+        }
+
+        var result = await _menuService.CreateOutletAsync(tenantId, request, cancellationToken);
+        return ToActionResult(result);
+    }
+
+    [HttpPut("{outletId:guid}")]
+    [RequirePermission(Permissions.MenuManage)]
+    public async Task<IActionResult> UpdateOutlet(
+        Guid outletId,
+        [FromBody] UpsertOutletRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetTenantId(out var tenantId, out var errorResult))
+        {
+            return errorResult!;
+        }
+
+        var result = await _menuService.UpdateOutletAsync(tenantId, outletId, request, cancellationToken);
+        return ToActionResult(result);
+    }
+}
