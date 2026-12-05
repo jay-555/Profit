@@ -77,9 +77,9 @@ export interface SetupFormFields {
   closures: OutletClosure[];
 }
 
-/** Owners who have not finished setup land on /setup. Everyone else opens the desk. */
-export function deskPathAfterSetup(role: string | undefined, setup: Pick<RestaurantSetup, 'isComplete'>): string {
-  return role === 'owner' && !setup.isComplete ? '/setup' : '/';
+/** Restaurant details live on General Setup. Sign-in opens the desk. */
+export function deskPathAfterSetup(_role: string | undefined, _setup: Pick<RestaurantSetup, 'isComplete'>): string {
+  return '/';
 }
 
 export function hoursArePaired(openTime: string, closeTime: string): boolean {

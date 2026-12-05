@@ -61,10 +61,34 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             </a>
           }
           @if (permissionService.hasPermission('tenant:manage')) {
-            <a class="platform-link" routerLink="/setup" routerLinkActive="is-active" aria-label="Setup" data-tooltip="Setup" (click)="closeNav()">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /><circle cx="9" cy="8" r="2" /><circle cx="15" cy="16" r="2" /></svg>
-              <span class="platform-link-label">Setup</span>
-            </a>
+            @if (mode() === 'rail') {
+              <button type="button" class="platform-link" aria-label="Setup" aria-haspopup="menu" [attr.aria-expanded]="railMenuOpen()" aria-controls="setup-flyout" (click)="toggleRailMenu($event)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /><circle cx="9" cy="8" r="2" /><circle cx="15" cy="16" r="2" /></svg>
+                <span class="platform-link-label">Setup</span>
+              </button>
+            } @else {
+              <button type="button" class="platform-link" aria-label="Setup" [attr.aria-expanded]="setupOpen()" aria-controls="setup-subnav" (click)="toggleSetup($event)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /><circle cx="9" cy="8" r="2" /><circle cx="15" cy="16" r="2" /></svg>
+                <span class="platform-link-label">Setup</span>
+                <svg class="platform-chevron" [class.is-open]="setupOpen()" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+              </button>
+              @if (setupOpen()) {
+                <div class="platform-subnav" id="setup-subnav">
+                  <a class="platform-link" routerLink="/setup/general" routerLinkActive="is-active" (click)="closeNav()">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V7l8-3 8 3v13" /><path d="M9 20v-6h6v6" /></svg>
+                    <span class="platform-link-label">General Setup</span>
+                  </a>
+                  <a class="platform-link" routerLink="/setup/tables" routerLinkActive="is-active" (click)="closeNav()">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="8" rx="1" /><path d="M7 8V5M17 8V5M7 16v3M17 16v3" /></svg>
+                    <span class="platform-link-label">Table Setup</span>
+                  </a>
+                  <a class="platform-link" routerLink="/setup/menu" routerLinkActive="is-active" (click)="closeNav()">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16H6z" /><path d="M9 8h6M9 12h6M9 16h4" /></svg>
+                    <span class="platform-link-label">Menu Setup</span>
+                  </a>
+                </div>
+              }
+            }
           }
           @if (permissionService.hasPermission('members:read')) {
             <a class="platform-link" routerLink="/members" routerLinkActive="is-active" aria-label="Team" data-tooltip="Team" (click)="closeNav()">
@@ -72,16 +96,26 @@ function readSidebarChoice(): 'full' | 'rail' | null {
               <span class="platform-link-label">Team</span>
             </a>
           }
-          @if (permissionService.hasPermission('tenant:manage')) {
-            <a class="platform-link" routerLink="/settings" routerLinkActive="is-active" aria-label="Settings" data-tooltip="Settings" (click)="closeNav()">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4" /></svg>
-              <span class="platform-link-label">Settings</span>
-            </a>
-          }
         </nav>
 
         @if (tip(); as hint) {
           <div class="platform-tip" [style.top.px]="hint.top" role="tooltip">{{ hint.text }}</div>
+        }
+        @if (mode() === 'rail' && railMenuOpen()) {
+          <div class="platform-flyout" id="setup-flyout" role="menu" aria-label="Setup" [style.top.px]="railMenuTop()">
+            <a class="platform-link" role="menuitem" routerLink="/setup/general" routerLinkActive="is-active" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V7l8-3 8 3v13" /><path d="M9 20v-6h6v6" /></svg>
+              <span class="platform-link-label">General Setup</span>
+            </a>
+            <a class="platform-link" role="menuitem" routerLink="/setup/tables" routerLinkActive="is-active" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="8" rx="1" /><path d="M7 8V5M17 8V5M7 16v3M17 16v3" /></svg>
+              <span class="platform-link-label">Table Setup</span>
+            </a>
+            <a class="platform-link" role="menuitem" routerLink="/setup/menu" routerLinkActive="is-active" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16H6z" /><path d="M9 8h6M9 12h6M9 16h4" /></svg>
+              <span class="platform-link-label">Menu Setup</span>
+            </a>
+          </div>
         }
 
         @if (mode() !== 'drawer') {
@@ -173,6 +207,9 @@ export class RestaurantShellComponent implements OnInit {
     return this.pinned() ?? viewport;
   });
   readonly navOpen = signal(false);
+  readonly setupOpen = signal(true);
+  readonly railMenuOpen = signal(false);
+  readonly railMenuTop = signal(0);
   readonly accountOpen = signal(false);
   readonly tip = signal<{ text: string; top: number } | null>(null);
 
@@ -189,6 +226,7 @@ export class RestaurantShellComponent implements OnInit {
     }
     if (this.mode() !== 'rail') {
       this.tip.set(null);
+      this.railMenuOpen.set(false);
     }
   }
 
@@ -210,6 +248,21 @@ export class RestaurantShellComponent implements OnInit {
       // The sidebar still toggles when storage is blocked.
     }
     this.tip.set(null);
+    this.railMenuOpen.set(false);
+  }
+
+  toggleSetup(event: Event): void {
+    event.stopPropagation();
+    this.setupOpen.update((open) => !open);
+  }
+
+  toggleRailMenu(event: Event): void {
+    event.stopPropagation();
+    const button = event.currentTarget as HTMLElement;
+    const rect = button.getBoundingClientRect();
+    this.railMenuTop.set(rect.top + rect.height / 2);
+    this.railMenuOpen.update((open) => !open);
+    this.tip.set(null);
   }
 
   toggleAccount(event: Event): void {
@@ -220,12 +273,14 @@ export class RestaurantShellComponent implements OnInit {
   @HostListener('document:click')
   closeAccount(): void {
     this.accountOpen.set(false);
+    this.railMenuOpen.set(false);
   }
 
   @HostListener('document:keydown.escape')
   closeNav(): void {
     this.navOpen.set(false);
     this.accountOpen.set(false);
+    this.railMenuOpen.set(false);
   }
 
   displayName(): string {

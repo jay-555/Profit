@@ -104,8 +104,24 @@ export const routes: Routes = [
       {
         path: 'setup',
         canActivate: [permissionGuard('tenant:manage')],
-        loadComponent: () =>
-          import('./features/setup/restaurant-setup.component').then((m) => m.RestaurantSetupComponent)
+        children: [
+          { path: '', pathMatch: 'full', redirectTo: 'general' },
+          {
+            path: 'general',
+            loadComponent: () =>
+              import('./features/settings/restaurant-settings.component').then((m) => m.RestaurantSettingsComponent)
+          },
+          {
+            path: 'tables',
+            loadComponent: () =>
+              import('./features/setup/table-setup.component').then((m) => m.TableSetupComponent)
+          },
+          {
+            path: 'menu',
+            loadComponent: () =>
+              import('./features/setup/menu-setup.component').then((m) => m.MenuSetupComponent)
+          }
+        ]
       },
       {
         path: 'menu',
@@ -121,9 +137,7 @@ export const routes: Routes = [
       },
       {
         path: 'settings',
-        canActivate: [permissionGuard('tenant:manage'), setupRequiredGuard],
-        loadComponent: () =>
-          import('./features/settings/restaurant-settings.component').then((m) => m.RestaurantSettingsComponent)
+        redirectTo: 'setup'
       }
     ]
   },

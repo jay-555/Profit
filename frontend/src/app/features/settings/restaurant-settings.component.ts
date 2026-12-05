@@ -23,7 +23,7 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
       <header class="book-bar">
         <div>
           <p class="book-kicker">{{ dirty() ? 'Unsaved changes' : 'Saved' }}</p>
-          <h1 class="book-title">Settings</h1>
+          <h1 class="book-title">General Setup</h1>
         </div>
       </header>
 
@@ -293,7 +293,7 @@ export class RestaurantSettingsComponent implements OnInit {
     try {
       const saved = await this.setupService.save(buildSaveRestaurantSetup(this.fields()));
       this.apply(saved);
-      this.savedMessage.set('Settings saved.');
+      this.savedMessage.set('General setup saved.');
     } catch (error) {
       this.errorMessage.set(extractApiErrorMessage(error));
     } finally {

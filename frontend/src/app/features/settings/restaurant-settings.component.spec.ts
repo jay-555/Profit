@@ -28,6 +28,7 @@ describe('RestaurantSettingsComponent', () => {
   });
 
   it('keeps Save disabled until a field changes', () => {
+    expect(fixture.nativeElement.textContent).toContain('General Setup');
     const button: HTMLButtonElement = fixture.nativeElement.querySelector('button.book-primary');
     expect(button.disabled).toBeTrue();
 
@@ -83,7 +84,7 @@ describe('RestaurantSettingsComponent', () => {
       closures: [{ closedOn: '2026-12-25', reason: null }]
     }));
     expect(fixture.nativeElement.textContent).toContain('2026-12-25');
-    expect(fixture.nativeElement.textContent).toContain('Settings saved.');
+    expect(fixture.nativeElement.textContent).toContain('General setup saved.');
   });
 
   it('cancel restores the loaded closure list', () => {

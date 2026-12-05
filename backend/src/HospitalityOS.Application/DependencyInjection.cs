@@ -14,7 +14,7 @@ public static class DependencyInjection
         services.AddScoped<ITenantMembershipService, TenantMembershipService>();
         services.AddScoped<IPlatformAdminService, PlatformAdminService>();
         services.AddScoped<IRestaurantSetupService, RestaurantSetupService>();
-        services.AddScoped<IMenuService, MenuService>();
+        services.AddScoped<IDiningSetupService, DiningSetupService>();
 
         return services;
     }

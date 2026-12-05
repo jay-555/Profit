@@ -49,19 +49,76 @@ describe('RestaurantShellComponent', () => {
     TestBed.resetTestingModule();
   });
 
-  it('shows Dashboard, Setup, Team, and Settings to an owner', () => {
+  it('shows Dashboard, Setup, and Team to an owner', () => {
     const fixture = render('owner', 1440);
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
     );
-    expect(labels).toEqual(['Dashboard', 'Setup', 'Team', 'Settings']);
+    expect(labels).toEqual(['Dashboard', 'Setup', 'General Setup', 'Table Setup', 'Menu Setup', 'Team']);
+    expect(fixture.nativeElement.querySelectorAll('#setup-subnav a svg').length).toBe(3);
     const header = fixture.nativeElement.querySelector('.desk-header');
     expect(header.textContent).toContain('Amber House');
     expect(header.textContent).toContain('Asha');
     expect(header.textContent).toContain('Owner');
   });
 
-  it('hides Setup and Settings from a staff user', () => {
+  it('collapses the Setup pages', () => {
+    const fixture = render('owner', 1440);
+    fixture.nativeElement.querySelector('[aria-label="Setup"]').click();
+    fixture.detectChanges();
+
+    const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
+      (node: Element) => node.textContent?.trim()
+    );
+    expect(labels).toEqual(['Dashboard', 'Setup', 'Team']);
+    expect(fixture.nativeElement.querySelector('[aria-label="Setup"]').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('opens the setup pages from the collapsed sidebar', () => {
+    const fixture = render('owner', 1000);
+    expect(fixture.componentInstance.mode()).toBe('rail');
+
+    const setup: HTMLButtonElement = fixture.nativeElement.querySelector('[aria-label="Setup"]');
+    expect(setup.hasAttribute('data-tooltip')).toBeFalse();
+    setup.click();
+    fixture.detectChanges();
+
+    const flyout: HTMLElement = fixture.nativeElement.querySelector('#setup-flyout');
+    const labels = [...flyout.querySelectorAll('a')].map((node) => node.textContent?.trim());
+    expect(labels).toEqual(['General Setup', 'Table Setup', 'Menu Setup']);
+    expect(flyout.querySelectorAll('a svg').length).toBe(3);
+    expect(flyout.querySelector('a[href="/setup/general"]')).not.toBeNull();
+    expect(flyout.querySelector('a[href="/setup/tables"]')).not.toBeNull();
+    expect(flyout.querySelector('a[href="/setup/menu"]')).not.toBeNull();
+    expect(fixture.componentInstance.mode()).toBe('rail');
+
+    fixture.componentInstance.closeNav();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#setup-flyout')).toBeNull();
+    expect(fixture.componentInstance.mode()).toBe('rail');
+  });
+
+  it('closes the collapsed setup menu from outside or Escape', () => {
+    const fixture = render('owner', 1000);
+    const setup: HTMLButtonElement = fixture.nativeElement.querySelector('[aria-label="Setup"]');
+    setup.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#setup-flyout')).not.toBeNull();
+
+    document.dispatchEvent(new MouseEvent('click'));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#setup-flyout')).toBeNull();
+    expect(fixture.componentInstance.mode()).toBe('rail');
+
+    setup.click();
+    fixture.detectChanges();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#setup-flyout')).toBeNull();
+    expect(fixture.componentInstance.mode()).toBe('rail');
+  });
+
+  it('hides Setup from a staff user', () => {
     const fixture = render('staff', 1440);
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
