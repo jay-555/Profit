@@ -682,7 +682,7 @@ export const INITIAL_HOTEL_RESERVATIONS: HotelReservation[] = [
 
 export const INITIAL_TENANTS: Tenant[] = [
   { id: 'ten-1', name: 'The Royal Amber Hospitality Group', legalEntity: 'Amber Heritage Dining Pvt Ltd', plan: 'Growth', status: 'Active', outletsCount: 3, activeUsers: 14, mrr: 6999, joinedDate: '2025-08-14', contactEmail: 'lucky.jain@amberhospitality.in' },
-  { id: 'ten-2', name: 'Oberoi Leisure & Resorts', legalEntity: 'Oberoi Leisure Holdings LLP', plan: 'Enterprise', status: 'Active', outletsCount: 8, activeUsers: 62, mrr: 24999, joinedDate: '2025-03-10', contactEmail: 'operations@oberoileisure.com' },
+  { id: 'ten-2', name: 'Oberoi Leisure & Resorts', legalEntity: 'Oberoi Leisure Holdings LLP', plan: 'Enterprise', status: 'Active', outletsCount: 8, activeUsers: 62, mrr: 18999, joinedDate: '2025-03-10', contactEmail: 'operations@oberoileisure.com' },
   { id: 'ten-3', name: 'Spice Route Kitchens Franchise', legalEntity: 'Spice Route Foods India Ltd', plan: 'Growth', status: 'Active', outletsCount: 5, activeUsers: 28, mrr: 6999, joinedDate: '2025-11-02', contactEmail: 'admin@spiceroute.in' },
   { id: 'ten-4', name: 'Blue Tokai Roasters Franchisee', legalEntity: 'Jaipur Brew Ventures', plan: 'Starter', status: 'Active', outletsCount: 1, activeUsers: 4, mrr: 2499, joinedDate: '2026-02-18', contactEmail: 'jaipur.brew@bluetokai.co' },
   { id: 'ten-5', name: 'Taj Greens Eco Boutique Stay', legalEntity: 'Taj Greens Resorts & Spa', plan: 'Enterprise', status: 'Trial', outletsCount: 2, activeUsers: 11, mrr: 0, joinedDate: '2026-11-10', contactEmail: 'contact@tajgreens.in' },

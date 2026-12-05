@@ -235,6 +235,8 @@ export class HospitalityService {
     private toast: ToastService,
     private role: RoleService
   ) {
+    this.isSuperAdmin.set(this.role.isPlatformAdmin());
+    this.role.registerPlatformModeHook((active) => this.isSuperAdmin.set(active));
     this.role.registerSeatCap(() => this.staffSeatCap());
     this.role.registerWizardFlag(() => this.houseProfile().wizardCompleted);
   }
@@ -353,17 +355,28 @@ export class HospitalityService {
   }
 
   toggleSuperAdmin() {
-    if (!this.role.isManager()) {
-      this.toast.error('Not permitted', 'Only a manager can open the platform desk.');
+    if (!this.role.isPlatformAdmin()) {
+      this.toast.error('Not permitted', 'Super Admin is a separate non-operator account (superadmin@hospitalityos.in).');
       return;
     }
     this.isSuperAdmin.update((v) => !v);
-    const mode = this.isSuperAdmin() ? 'Super Admin Portal' : 'HospitalityOS Restaurant Portal';
+    const mode = this.isSuperAdmin() ? 'Super Admin Portal' : 'Tenant Preview Mode';
     this.toast.info('View Switched', `Now in ${mode}`);
   }
 
+  applyPreviewHouseProfile(brandName: string, legalEntity: string) {
+    if (!this.role.isPlatformAdmin()) return;
+    const saved = this.normalizeHouse({
+      ...this.houseProfile(),
+      brandName: brandName.trim() || DEFAULT_HOUSE_PROFILE.brandName,
+      legalEntity: legalEntity.trim() || DEFAULT_HOUSE_PROFILE.legalEntity,
+    });
+    this.houseProfile.set(saved);
+    this.saveToStorage('house-profile', saved);
+  }
+
   setTenantStatus(tenantId: string, status: Tenant['status']) {
-    if (!this.role.isManager() || !this.isSuperAdmin()) {
+    if (!this.role.isPlatformAdmin() || !this.isSuperAdmin()) {
       this.toast.error('Not permitted', 'Open the platform desk before changing a tenant.');
       return;
     }

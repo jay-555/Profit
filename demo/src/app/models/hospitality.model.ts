@@ -248,14 +248,117 @@ export interface Printer {
 export interface Tenant {
   id: string;
   name: string;
+  slug?: string;
   legalEntity: string;
+  city?: string;
+  format?: string;
   plan: 'Starter' | 'Growth' | 'Enterprise';
   status: 'Active' | 'Trial' | 'Suspended';
   outletsCount: number;
   activeUsers: number;
   mrr: number;
   joinedDate: string;
+  trialEndsAt?: string;
+  suspendedReason?: string;
   contactEmail: string;
+  primaryAdminName?: string;
+  primaryAdminPhone?: string;
+  outletQuotaOverride?: number | null;
+  seatQuotaOverride?: number | null;
+  kycStatus?: 'Verified' | 'Pending' | 'Needs Review';
+}
+
+export interface PlatformPlanConfig {
+  id: 'Starter' | 'Growth' | 'Enterprise';
+  monthlyPrice: number;
+  outletsCap: number | null;
+  staffSeatsCap: number | null;
+  monthlyOrdersCap: number | null;
+  tagline: string;
+}
+
+export interface PlatformAnnouncement {
+  enabled: boolean;
+  title: string;
+  message: string;
+  severity: 'info' | 'warning';
+}
+
+export interface TenantInvoice {
+  id: string;
+  tenantId: string;
+  invoiceNumber: string;
+  plan: 'Starter' | 'Growth' | 'Enterprise';
+  amount: number;
+  status: 'Paid' | 'Pending';
+  issuedDate: string;
+}
+
+export interface TenantAdmin {
+  id: string;
+  tenantId: string;
+  name: string;
+  email: string;
+  phone: string;
+  title: string;
+  pin: string;
+  active: boolean;
+  isPrimary: boolean;
+  createdAt: string;
+}
+
+export interface PlatformAuditEntry {
+  id: string;
+  timestamp: string;
+  actor: string;
+  action: string;
+  target: string;
+  source: string;
+  category?: 'Provisioning' | 'Billing & Plans' | 'Admin Security' | 'Support' | 'Platform';
+}
+
+export type PlatformOpsRole = 'Super Admin' | 'Onboarding Ops' | 'Billing Ops' | 'Support Ops';
+
+export interface PlatformOperator {
+  id: string;
+  name: string;
+  email: string;
+  role: PlatformOpsRole;
+  title: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface PlatformTicket {
+  id: string;
+  tenantId: string;
+  subject: string;
+  category: 'Hardware' | 'Billing' | 'KYC & Setup' | 'Upgrade';
+  priority: 'High' | 'Normal';
+  status: 'Open' | 'In Progress' | 'Resolved';
+  createdAt: string;
+  assignee: string;
+}
+
+export interface TenantOutlet {
+  id: string;
+  tenantId: string;
+  name: string;
+  city: string;
+  code: string;
+  status: 'Online' | 'Maintenance' | 'Suspended';
+  posTerminals: number;
+  swiggyZomatoSync: boolean;
+  lastHeartbeat: string;
+}
+
+export interface TenantIntegration {
+  tenantId: string;
+  publicKey: string;
+  webhookUrl: string;
+  webhookEnabled: boolean;
+  aggregatorStatus: 'Synced' | 'Degraded' | 'Paused';
+  lastPosPing: string;
 }
 
 export interface FeatureEntitlement {
@@ -269,7 +372,7 @@ export interface FeatureEntitlement {
   tenantOverrides?: Record<string, boolean>; // tenantId -> enabled
 }
 
-export type UserRole = 'manager' | 'cashier' | 'chef' | 'waiter';
+export type UserRole = 'superadmin' | 'manager' | 'cashier' | 'chef' | 'waiter';
 
 export interface StaffPermissions {
   canTakeOrders: boolean;
@@ -300,5 +403,6 @@ export interface StaffUser {
   permissions: StaffPermissions;
   active: boolean;
   pinChangeRequired: boolean;
+  isPlatformAdmin?: boolean;
 }
 

@@ -79,6 +79,59 @@ public sealed class PlatformAdminRepository : IPlatformAdminRepository
         return list;
     }
 
+    public async Task<IReadOnlyList<RegisteredAdminDto>> GetRegisteredAdminsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            SELECT
+                tm.id,
+                tm.user_id,
+                COALESCE(
+                    NULLIF(p.full_name, ''),
+                    NULLIF(u.raw_user_meta_data ->> 'full_name', ''),
+                    split_part(COALESCE(NULLIF(p.email, ''), u.email, ''), '@', 1)
+                ) AS display_name,
+                COALESCE(NULLIF(p.email, ''), u.email, '') AS email,
+                tm.role,
+                tm.is_active,
+                t.id,
+                t.name,
+                t.slug,
+                tm.created_at
+            FROM public.tenant_members tm
+            INNER JOIN public.tenants t ON t.id = tm.tenant_id
+            LEFT JOIN public.profiles p ON p.id = tm.user_id
+            LEFT JOIN auth.users u ON u.id = tm.user_id
+            WHERE tm.role IN ('owner', 'admin')
+            ORDER BY tm.created_at DESC;
+            """;
+
+        var list = new List<RegisteredAdminDto>();
+
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        await using var command = new NpgsqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            list.Add(new RegisteredAdminDto(
+                MembershipId: reader.GetGuid(0),
+                UserId: reader.GetGuid(1),
+                Name: reader.GetString(2),
+                Email: reader.GetString(3),
+                Role: reader.GetString(4),
+                IsActive: reader.GetBoolean(5),
+                TenantId: reader.GetGuid(6),
+                TenantName: reader.GetString(7),
+                TenantSlug: reader.GetString(8),
+                CreatedAt: reader.GetFieldValue<DateTimeOffset>(9)));
+        }
+
+        return list;
+    }
+
     public async Task<bool> SlugExistsAsync(
         string slug,
         CancellationToken cancellationToken = default)
@@ -137,6 +190,7 @@ public sealed class PlatformAdminRepository : IPlatformAdminRepository
         string name,
         string slug,
         Guid ownerUserId,
+        string? ownerName = null,
         CancellationToken cancellationToken = default)
     {
         await using var connection = new NpgsqlConnection(_connectionString);
@@ -144,16 +198,19 @@ public sealed class PlatformAdminRepository : IPlatformAdminRepository
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
         const string syncProfileSql = """
-            INSERT INTO public.profiles (id, email)
-            SELECT id, COALESCE(email, '')
+            INSERT INTO public.profiles (id, email, full_name)
+            SELECT id, COALESCE(email, ''), NULLIF(@fullName, '')
             FROM auth.users
             WHERE id = @userId
-            ON CONFLICT (id) DO NOTHING;
+            ON CONFLICT (id) DO UPDATE
+            SET email = EXCLUDED.email,
+                full_name = COALESCE(EXCLUDED.full_name, public.profiles.full_name);
             """;
 
         await using (var syncCmd = new NpgsqlCommand(syncProfileSql, connection, transaction))
         {
             syncCmd.Parameters.AddWithValue("userId", ownerUserId);
+            syncCmd.Parameters.AddWithValue("fullName", (object?)ownerName?.Trim() ?? string.Empty);
             await syncCmd.ExecuteNonQueryAsync(cancellationToken);
         }
 

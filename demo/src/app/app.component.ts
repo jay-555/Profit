@@ -6,6 +6,9 @@ import { SidebarComponent } from './components/shared/sidebar.component';
 import { HeaderComponent } from './components/shared/header.component';
 import { ToastComponent } from './components/shared/toast.component';
 import { ManagerPinModalComponent } from './components/shared/manager-pin-modal.component';
+import { HospitalityService } from './services/hospitality.service';
+import { PlatformAdminService } from './services/platform-admin.service';
+import { RoleService } from './services/role.service';
 
 @Component({
   selector: 'app-root',
@@ -21,13 +24,28 @@ export class AppComponent implements OnInit {
 
   @ViewChild(HeaderComponent) header?: HeaderComponent;
 
-  constructor(private router: Router) {
-    this.onLogin.set(this.router.url.split('?')[0] === '/login');
+  constructor(
+    private router: Router,
+    public hospitality: HospitalityService,
+    public platform: PlatformAdminService,
+    public roleService: RoleService
+  ) {
+    this.onLogin.set(this.isAuthRoute(this.router.url));
     this.router.events.pipe(filter((event) => event instanceof NavigationEnd)).subscribe((event) => {
       const url = (event as NavigationEnd).urlAfterRedirects;
-      this.onLogin.set(url.split('?')[0] === '/login');
+      this.onLogin.set(this.isAuthRoute(url));
       if (this.navOpen()) this.closeNav(false);
     });
+  }
+
+  private isAuthRoute(url: string): boolean {
+    const clean = url.split('?')[0];
+    return clean === '/login' || clean === '/register' || clean === '/forgot-password';
+  }
+
+  exitPreview() {
+    this.platform.exitTenantPreview();
+    this.router.navigateByUrl('/super-admin/tenants');
   }
 
   ngOnInit() {

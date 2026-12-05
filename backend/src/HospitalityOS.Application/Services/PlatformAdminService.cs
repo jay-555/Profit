@@ -24,15 +24,21 @@ public sealed partial class PlatformAdminService : IPlatformAdminService
         CancellationToken cancellationToken = default) =>
         _repository.GetAllRestaurantsAsync(cancellationToken);
 
+    public Task<IReadOnlyList<RegisteredAdminDto>> GetRegisteredAdminsAsync(
+        CancellationToken cancellationToken = default) =>
+        _repository.GetRegisteredAdminsAsync(cancellationToken);
+
     public async Task<RestaurantMutationResult> RegisterRestaurantAsync(
         string name,
         string slug,
         string ownerEmail,
         string? ownerPassword = null,
+        string? ownerName = null,
         CancellationToken cancellationToken = default)
     {
         var trimmedName = name.Trim();
         var trimmedEmail = ownerEmail.Trim();
+        var trimmedOwnerName = string.IsNullOrWhiteSpace(ownerName) ? null : ownerName.Trim();
         var normalizedSlug = NormalizeSlug(slug);
 
         if (string.IsNullOrWhiteSpace(trimmedName))
@@ -76,6 +82,7 @@ public sealed partial class PlatformAdminService : IPlatformAdminService
             ownerUserId = await _authAdminClient.CreateConfirmedUserAsync(
                 trimmedEmail,
                 ownerPassword,
+                trimmedOwnerName,
                 cancellationToken);
         }
 
@@ -83,6 +90,7 @@ public sealed partial class PlatformAdminService : IPlatformAdminService
             trimmedName,
             normalizedSlug,
             ownerUserId,
+            trimmedOwnerName,
             cancellationToken);
 
         return new RestaurantMutationResult(true, 201, Restaurant: created);

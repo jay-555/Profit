@@ -1,0 +1,105 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
+import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
+import { AuthService } from '../../core/auth/auth.service';
+import { TenantService } from '../../core/tenant/tenant.service';
+import { LoginComponent } from './login.component';
+
+describe('LoginComponent', () => {
+  let fixture: ComponentFixture<LoginComponent>;
+  let auth: jasmine.SpyObj<Pick<AuthService, 'login'>>;
+  let admin: jasmine.SpyObj<Pick<AdminRestaurantsService, 'checkAccess'>>;
+  let tenants: jasmine.SpyObj<Pick<TenantService, 'loadUserTenants' | 'activeTenantId'>>;
+
+  beforeEach(async () => {
+    auth = jasmine.createSpyObj('AuthService', ['login']);
+    admin = jasmine.createSpyObj('AdminRestaurantsService', ['checkAccess']);
+    tenants = jasmine.createSpyObj('TenantService', ['loadUserTenants', 'activeTenantId']);
+
+    await TestBed.configureTestingModule({
+      imports: [LoginComponent],
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: auth },
+        { provide: AdminRestaurantsService, useValue: admin },
+        { provide: TenantService, useValue: tenants }
+      ]
+    }).compileComponents();
+
+    fixture = TestBed.createComponent(LoginComponent);
+    fixture.detectChanges();
+  });
+
+  it('shows the sign-in error and does not open the desk', async () => {
+    auth.login.and.resolveTo({ success: false, error: 'Invalid login credentials' });
+    fixture.componentInstance.email = 'owner@restaurant.com';
+    fixture.componentInstance.password = 'wrong-password';
+
+    await fixture.componentInstance.onSubmit();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Invalid login credentials');
+    expect(admin.checkAccess).not.toHaveBeenCalled();
+  });
+
+  it('sends a platform admin to the fleet overview', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(true);
+    fixture.componentInstance.email = 'platform@hospitalityos.in';
+    fixture.componentInstance.password = 'secret1';
+
+    await fixture.componentInstance.onSubmit();
+
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/super-admin');
+    expect(tenants.loadUserTenants).not.toHaveBeenCalled();
+  });
+
+  it('sends a single-restaurant user to the workspace', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(false);
+    tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner' }]);
+    tenants.activeTenantId.and.returnValue('1');
+    fixture.componentInstance.email = 'owner@restaurant.com';
+    fixture.componentInstance.password = 'secret1';
+
+    await fixture.componentInstance.onSubmit();
+
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/');
+  });
+
+  it('sends a user with several restaurants to tenant selection', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(false);
+    tenants.loadUserTenants.and.resolveTo([
+      { tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner' },
+      { tenantId: '2', name: 'Bazaar', slug: 'bazaar', role: 'admin' }
+    ]);
+    tenants.activeTenantId.and.returnValue(null);
+    fixture.componentInstance.email = 'owner@restaurant.com';
+    fixture.componentInstance.password = 'secret1';
+
+    await fixture.componentInstance.onSubmit();
+
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/select-tenant');
+  });
+
+  it('shows a friendly message when the workspace cannot be reached', async () => {
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(false);
+    tenants.loadUserTenants.and.rejectWith(new HttpErrorResponse({ status: 0 }));
+    fixture.componentInstance.email = 'owner@restaurant.com';
+    fixture.componentInstance.password = 'secret1';
+
+    await fixture.componentInstance.onSubmit();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('We couldn’t complete sign-in just now. Please try again.');
+  });
+});

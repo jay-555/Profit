@@ -22,6 +22,7 @@ public sealed class SupabaseAuthAdminClient : ISupabaseAuthAdminClient
     public async Task<Guid> CreateConfirmedUserAsync(
         string email,
         string password,
+        string? fullName = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(_options.ServiceRoleKey))
@@ -38,7 +39,10 @@ public sealed class SupabaseAuthAdminClient : ISupabaseAuthAdminClient
             {
                 email,
                 password,
-                email_confirm = true
+                email_confirm = true,
+                user_metadata = string.IsNullOrWhiteSpace(fullName)
+                    ? null
+                    : new { full_name = fullName.Trim() }
             })
         };
 

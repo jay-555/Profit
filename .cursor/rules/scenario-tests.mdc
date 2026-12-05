@@ -1,0 +1,13 @@
+---
+description: Require scenario tests in the frontend and the backend for every behavior change
+alwaysApply: true
+---
+
+# Scenario tests
+
+Every behavior change ships with tests for each scenario, in both places that own the behavior.
+
+- Backend: xUnit `[Fact]` methods in `backend/tests`, named by scenario (`RegisterRestaurant_Rejects_Duplicate_Slug`). Cover success, validation, not-found, and conflict. Use fakes for repositories and external clients. Run `dotnet test` from `backend/`.
+- Frontend: a `*.spec.ts` beside the feature. Cover each user scenario (valid submit, invalid input, empty results, error message, navigation). Mock HTTP and auth. Run `npm test` from `frontend/`.
+- A scenario that only touches one side still gets tests on that side. A scenario that crosses the API gets both.
+- Do not treat a green build as a substitute for the missing scenario.

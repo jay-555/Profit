@@ -10,6 +10,9 @@ public interface IPlatformAdminRepository
     Task<IReadOnlyList<RestaurantSummaryDto>> GetAllRestaurantsAsync(
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<RegisteredAdminDto>> GetRegisteredAdminsAsync(
+        CancellationToken cancellationToken = default);
+
     Task<bool> SlugExistsAsync(string slug, CancellationToken cancellationToken = default);
 
     Task<UserProfile?> FindUserProfileByEmailAsync(
@@ -20,6 +23,7 @@ public interface IPlatformAdminRepository
         string name,
         string slug,
         Guid ownerUserId,
+        string? ownerName = null,
         CancellationToken cancellationToken = default);
 
     Task<RestaurantSummaryDto?> UpdateRestaurantStatusAsync(

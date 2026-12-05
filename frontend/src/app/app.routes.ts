@@ -36,6 +36,45 @@ export const routes: Routes = [
       import('./features/tenant/select-tenant.component').then((m) => m.SelectTenantComponent)
   },
   {
+    path: 'super-admin',
+    canActivate: [authGuard, platformAdminGuard],
+    loadComponent: () =>
+      import('./features/super-admin/super-admin-shell.component').then(
+        (m) => m.SuperAdminShellComponent
+      ),
+    children: [
+      {
+        path: '',
+        pathMatch: 'full',
+        loadComponent: () =>
+          import('./features/super-admin/super-admin-overview.component').then(
+            (m) => m.SuperAdminOverviewComponent
+          )
+      },
+      {
+        path: 'restaurants',
+        loadComponent: () =>
+          import('./features/super-admin/super-admin-restaurants.component').then(
+            (m) => m.SuperAdminRestaurantsComponent
+          )
+      },
+      {
+        path: 'admins',
+        loadComponent: () =>
+          import('./features/super-admin/super-admin-admins.component').then(
+            (m) => m.SuperAdminAdminsComponent
+          )
+      },
+      {
+        path: 'admins/register',
+        loadComponent: () =>
+          import('./features/super-admin/super-admin-register.component').then(
+            (m) => m.SuperAdminRegisterComponent
+          )
+      }
+    ]
+  },
+  {
     path: 'admin/restaurants',
     canActivate: [authGuard, platformAdminGuard],
     loadComponent: () =>

@@ -13,3 +13,15 @@ public sealed record RestaurantMutationResult(
     int StatusCode,
     string? ErrorMessage = null,
     RestaurantSummaryDto? Restaurant = null);
+
+public sealed record RegisteredAdminDto(
+    Guid MembershipId,
+    Guid UserId,
+    string Name,
+    string Email,
+    string Role,
+    bool IsActive,
+    Guid TenantId,
+    string TenantName,
+    string TenantSlug,
+    DateTimeOffset CreatedAt);

@@ -89,14 +89,14 @@ export class EntitlementsService {
   }
 
   private canManagePlan(): boolean {
-    if (this.role.isManager()) return true;
+    if (this.role.isManager() || this.role.isPlatformAdmin()) return true;
     this.toast.error('Not permitted', 'Only a manager can change the subscription.');
     return false;
   }
 
   private canEditMatrix(): boolean {
-    if (this.role.isManager() && this.hospitality.isSuperAdmin()) return true;
-    this.toast.error('Not permitted', 'Open the platform desk before changing a feature.');
+    if (this.role.isPlatformAdmin() && this.hospitality.isSuperAdmin()) return true;
+    this.toast.error('Not permitted', 'Sign in as Platform Super Admin before changing platform entitlements.');
     return false;
   }
 
@@ -149,6 +149,36 @@ export class EntitlementsService {
       } catch (e) {}
       return updated;
     });
+  }
+
+  setTenantFeatureOverride(featureId: string, tenantId: string, enabled: boolean | null) {
+    if (!this.canEditMatrix()) return;
+    this.entitlements.update((list) => {
+      const updated = list.map((item) => {
+        if (item.id !== featureId) return item;
+        const overrides = { ...(item.tenantOverrides || {}) };
+        if (enabled === null) {
+          delete overrides[tenantId];
+        } else {
+          overrides[tenantId] = enabled;
+        }
+        return { ...item, tenantOverrides: overrides };
+      });
+      try {
+        localStorage.setItem(this.STORAGE_KEY, JSON.stringify(updated));
+      } catch (e) {}
+      return updated;
+    });
+    this.toast.info('Tenant Override Updated', 'Feature access override saved for this restaurant.');
+  }
+
+  isFeatureEnabledForTenant(featureId: string, tenantId: string, plan: PlanName): boolean {
+    const feature = this.entitlements().find((f) => f.id === featureId);
+    if (!feature) return true;
+    const override = feature.tenantOverrides?.[tenantId];
+    if (typeof override === 'boolean') return override;
+    const key = plan.toLowerCase() as 'starter' | 'growth' | 'enterprise';
+    return !!feature[key];
   }
 
   isFeatureEnabled(featureId: string): boolean {
