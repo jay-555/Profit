@@ -25,7 +25,7 @@ export function extractApiErrorMessage(error: unknown): string {
       return body;
     }
     if (error.status === 0) {
-      return 'Unable to reach the server. Please verify the API is running.';
+      return 'We couldn’t complete sign-in just now. Please try again.';
     }
     return error.message || `Request failed (${error.status})`;
   }

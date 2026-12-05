@@ -33,7 +33,7 @@ import { IconComponent } from './icon.component';
               HospitalityOS
               <span class="desk-plan">{{ hospitality.isSuperAdmin() ? 'Platform' : entitlements.currentPlan() }}</span>
             </div>
-            <span class="desk-brand-sub">Jaipur desk</span>
+            <span class="desk-brand-sub">{{ hospitality.isSuperAdmin() ? 'Platform Control Plane' : 'Jaipur desk' }}</span>
           </div>
         </div>
         <button #closeBtn type="button" class="desk-close" (click)="dismiss.emit()" aria-label="Close navigation">
@@ -50,7 +50,10 @@ import { IconComponent } from './icon.component';
                 <span class="desk-link-main"><app-icon name="dashboard" [size]="18"></app-icon><span class="desk-nav-label">Platform Dashboard</span></span>
               </a>
               <a class="desk-link" routerLink="/super-admin/tenants" routerLinkActive="is-active" aria-label="Tenants and outlets" data-tooltip="Tenants & Outlets">
-                <span class="desk-link-main"><app-icon name="store" [size]="18"></app-icon><span class="desk-nav-label">Tenants & Outlets</span></span>
+                <span class="desk-link-main"><app-icon name="store" [size]="18"></app-icon><span class="desk-nav-label">Restaurants</span></span>
+              </a>
+              <a class="desk-link" routerLink="/super-admin/admins" routerLinkActive="is-active" aria-label="Registered admins" data-tooltip="Registered Admins">
+                <span class="desk-link-main"><app-icon name="users" [size]="18"></app-icon><span class="desk-nav-label">Registered Admins</span></span>
               </a>
               <a class="desk-link" routerLink="/super-admin/entitlements" routerLinkActive="is-active" aria-label="Feature entitlements" data-tooltip="Feature Entitlements">
                 <span class="desk-link-main"><app-icon name="lock" [size]="18"></app-icon><span class="desk-nav-label">Feature Entitlements</span></span>
@@ -256,10 +259,14 @@ import { IconComponent } from './icon.component';
             <div class="desk-avatar" aria-hidden="true">{{ roleService.currentUser().avatarText }}</div>
             <div class="desk-staff-copy">
               <span class="desk-staff-name">{{ roleService.currentUser().name }}</span>
-              <span class="desk-staff-role">{{ roleService.currentRole() }}</span>
+              <span class="desk-staff-role">{{ roleService.isPlatformAdmin() ? 'Platform Super Admin' : roleService.currentRole() }}</span>
             </div>
           </div>
-          @if (!roleService.isManager()) {
+          @if (roleService.isPlatformAdmin()) {
+            <a routerLink="/login" class="desk-text-btn" style="text-decoration: none;" aria-label="Switch account">
+              Login
+            </a>
+          } @else if (!roleService.isManager()) {
             <button type="button" class="desk-text-btn" (click)="roleService.switchRole('manager')" aria-label="Switch to manager">
               Manager
             </button>

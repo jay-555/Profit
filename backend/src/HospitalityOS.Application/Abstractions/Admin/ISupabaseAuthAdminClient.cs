@@ -8,5 +8,6 @@ public interface ISupabaseAuthAdminClient
     Task<Guid> CreateConfirmedUserAsync(
         string email,
         string password,
+        string? fullName = null,
         CancellationToken cancellationToken = default);
 }

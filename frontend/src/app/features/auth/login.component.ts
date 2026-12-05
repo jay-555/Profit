@@ -1,6 +1,7 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { Router, RouterLink, RouterLinkActive } from '@angular/router';
+import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { TenantService } from '../../core/tenant/tenant.service';
@@ -8,62 +9,80 @@ import { TenantService } from '../../core/tenant/tenant.service';
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, RouterLinkActive],
   template: `
-    <div class="auth-shell">
-      <div class="card">
-        <div class="auth-header">
-          <h1>Hospitality OS — Sign In</h1>
-          <p>Sign in with your account to access your workspace.</p>
+    <main class="auth-page">
+      <div class="auth-container">
+        <div class="auth-brand">
+          <span class="auth-brand-link">
+            <span class="desk-monogram" aria-hidden="true">H</span>
+            <span>
+              <strong style="display: block; font-size: 14px;">HospitalityOS</strong>
+              <span style="color: var(--ink-muted); font-size: 12.5px;">Workspace sign in</span>
+            </span>
+          </span>
         </div>
 
-        @if (errorMessage()) {
-          <div class="alert-error">{{ errorMessage() }}</div>
-        }
+        <nav class="auth-tabs" aria-label="Account">
+          <a routerLink="/login" routerLinkActive="is-active" class="auth-tab">Sign In</a>
+          <a routerLink="/register" routerLinkActive="is-active" class="auth-tab">Register</a>
+          <a routerLink="/forgot-password" routerLinkActive="is-active" class="auth-tab">Forgot Password</a>
+        </nav>
 
-        <form #loginForm="ngForm" (ngSubmit)="onSubmit()">
-          <div class="form-field">
-            <label for="email">Email</label>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              required
-              email
-              [(ngModel)]="email"
-              placeholder="you@example.com" />
+        <section class="auth-card">
+          <div>
+            <p class="auth-kicker">Account access</p>
+            <h1 class="auth-title">Sign in</h1>
+            <p class="auth-sub">Sign in with your work email and password.</p>
           </div>
 
-          <div class="form-field">
-            <label for="password">Password</label>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              required
-              [(ngModel)]="password"
-              placeholder="••••••••" />
+          @if (errorMessage()) {
+            <div class="auth-alert is-error" role="alert">{{ errorMessage() }}</div>
+          }
+
+          <form (ngSubmit)="onSubmit()" #loginForm="ngForm" style="display: flex; flex-direction: column; gap: 12px;">
+            <label class="auth-field">
+              Work Email
+              <input
+                class="auth-input"
+                name="email"
+                type="email"
+                required
+                email
+                [(ngModel)]="email"
+                placeholder="you@restaurant.com"
+                autocomplete="username" />
+            </label>
+
+            <label class="auth-field">
+              Password
+              <input
+                class="auth-input"
+                name="password"
+                type="password"
+                required
+                [(ngModel)]="password"
+                placeholder="••••••••"
+                autocomplete="current-password" />
+            </label>
+
+            <button type="submit" class="auth-primary" [disabled]="submitting() || !loginForm.valid">
+              {{ submitting() ? 'Signing in...' : 'Sign In to Workspace' }}
+            </button>
+          </form>
+
+          <div class="auth-footer">
+            <a routerLink="/forgot-password">Forgot password?</a>
+            <a routerLink="/register">Create account →</a>
           </div>
-
-          <button
-            class="btn btn-primary"
-            type="submit"
-            [disabled]="submitting() || !loginForm.valid"
-            style="width: 100%;">
-            {{ submitting() ? 'Signing in...' : 'Sign In' }}
-          </button>
-        </form>
-
-        <div class="auth-footer">
-          <a routerLink="/forgot-password">Forgot password?</a>
-          <a routerLink="/register">Create account</a>
-        </div>
+        </section>
       </div>
-    </div>
+    </main>
   `
 })
 export class LoginComponent {
   private readonly authService = inject(AuthService);
+  private readonly adminService = inject(AdminRestaurantsService);
   private readonly tenantService = inject(TenantService);
   private readonly router = inject(Router);
 
@@ -85,6 +104,12 @@ export class LoginComponent {
 
       if (!result.success) {
         this.errorMessage.set(result.error ?? 'Login failed.');
+        return;
+      }
+
+      const isPlatformAdmin = await this.adminService.checkAccess();
+      if (isPlatformAdmin) {
+        await this.router.navigateByUrl('/super-admin');
         return;
       }
 

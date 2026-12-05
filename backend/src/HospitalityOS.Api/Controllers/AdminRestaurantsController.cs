@@ -28,6 +28,7 @@ public class AdminRestaurantsController : ControllerBase
         [Required] string Name,
         [Required] string Slug,
         [Required, EmailAddress] string OwnerEmail,
+        string? OwnerName = null,
         string? OwnerPassword = null);
 
     public sealed record UpdateStatusRequest(bool IsActive);
@@ -43,6 +44,18 @@ public class AdminRestaurantsController : ControllerBase
                       await _platformAdminService.IsPlatformAdminAsync(userId, cancellationToken);
 
         return Ok(new { isPlatformAdmin = isAdmin });
+    }
+
+    /// <summary>
+    /// Lists restaurant admins (owner and admin memberships) across the fleet.
+    /// </summary>
+    [HttpGet("admins")]
+    [Authorize(Policy = PolicyNames.RequirePlatformAdmin)]
+    [ProducesResponseType(typeof(IReadOnlyList<RegisteredAdminDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ListAdmins(CancellationToken cancellationToken)
+    {
+        var admins = await _platformAdminService.GetRegisteredAdminsAsync(cancellationToken);
+        return Ok(admins);
     }
 
     /// <summary>
@@ -75,6 +88,7 @@ public class AdminRestaurantsController : ControllerBase
             request.Slug,
             request.OwnerEmail,
             request.OwnerPassword,
+            request.OwnerName,
             cancellationToken);
 
         if (!result.Succeeded)

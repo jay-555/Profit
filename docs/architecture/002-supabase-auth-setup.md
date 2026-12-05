@@ -21,7 +21,11 @@ In `backend/src/HospitalityOS.Api`:
    dotnet user-secrets set "Supabase:JwtSecret" "<YOUR_SUPABASE_JWT_SECRET>"
    ```
    *(If your project uses asymmetric JWKS signing, leave `Supabase:JwtSecret` unset; `.NET` will use `Authority = <Supabase:Url>/auth/v1` automatically.)*
-3. Restore and run:
+3. Store the database connection string in user secrets as well. Leave `ConnectionStrings:DefaultConnection` empty in `appsettings.Development.json`.
+   ```powershell
+   dotnet user-secrets set "ConnectionStrings:DefaultConnection" "<YOUR_SUPABASE_CONNECTION_STRING>"
+   ```
+4. Restore and run:
    ```powershell
    dotnet restore
    dotnet run

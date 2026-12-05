@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { RegisterRestaurantRequest, RestaurantSummary } from '../models/admin.models';
+import { RegisteredAdmin, RegisterRestaurantRequest, RestaurantSummary } from '../models/admin.models';
 
 @Injectable({ providedIn: 'root' })
 export class AdminRestaurantsService {
@@ -10,7 +10,18 @@ export class AdminRestaurantsService {
   private readonly baseUrl = `${environment.apiBaseUrl}/admin/restaurants`;
 
   private readonly _isPlatformAdmin = signal<boolean>(false);
+  private readonly _notice = signal<string | null>(null);
   readonly isPlatformAdmin = this._isPlatformAdmin.asReadonly();
+
+  setNotice(message: string): void {
+    this._notice.set(message);
+  }
+
+  consumeNotice(): string | null {
+    const message = this._notice();
+    this._notice.set(null);
+    return message;
+  }
 
   async checkAccess(): Promise<boolean> {
     try {
@@ -27,6 +38,10 @@ export class AdminRestaurantsService {
 
   getRestaurants(): Promise<RestaurantSummary[]> {
     return firstValueFrom(this.http.get<RestaurantSummary[]>(this.baseUrl));
+  }
+
+  getAdmins(): Promise<RegisteredAdmin[]> {
+    return firstValueFrom(this.http.get<RegisteredAdmin[]>(`${this.baseUrl}/admins`));
   }
 
   registerRestaurant(request: RegisterRestaurantRequest): Promise<RestaurantSummary> {

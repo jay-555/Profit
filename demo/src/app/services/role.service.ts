@@ -3,6 +3,42 @@ import { Router } from '@angular/router';
 import { StaffUser, UserRole, StaffPermissions } from '../models/hospitality.model';
 import { ToastService } from './toast.service';
 
+export const PLATFORM_SUPER_ADMIN: StaffUser = {
+  id: 'platform-superadmin',
+  name: 'Siddharth Verma',
+  role: 'superadmin',
+  title: 'Platform Super Admin',
+  pin: '0000',
+  active: true,
+  pinChangeRequired: false,
+  isPlatformAdmin: true,
+  avatarText: 'SV',
+  outletId: 'platform',
+  outletName: 'HospitalityOS Control Plane',
+  description: 'Dedicated platform SaaS operator for restaurant provisioning, KYC, plans, billing, and global entitlements. Not a restaurant operator.',
+  allowedRoutes: [
+    '/super-admin',
+    '/super-admin/tenants',
+    '/super-admin/admins',
+    '/super-admin/entitlements',
+    '/super-admin/plans',
+    '/super-admin/analytics',
+  ],
+  permissions: {
+    canTakeOrders: false,
+    canSettleBills: false,
+    canApplyDiscounts: false,
+    canCancelOrders: false,
+    canViewKitchen: false,
+    canToggle86Menu: false,
+    canEditMenuPrices: false,
+    canAdjustInventory: false,
+    canViewReports: false,
+    canManageSettings: false,
+    canAccessHotelPms: false,
+  },
+};
+
 export const STAFF_USERS: StaffUser[] = [
   {
     id: 'staff-mgr',
@@ -12,10 +48,11 @@ export const STAFF_USERS: StaffUser[] = [
     pin: '1234',
     active: true,
     pinChangeRequired: false,
+    isPlatformAdmin: false,
     avatarText: 'LJ',
     outletId: 'jaipur-central',
     outletName: 'Jaipur Central - MI Road',
-    description: 'Unrestricted master access to all dining, hotel, inventory, financial, and configuration systems.',
+    description: 'Master access to dining, hotel, inventory, billing, and outlet configuration for this restaurant.',
     allowedRoutes: [
       '/dashboard',
       '/orders',
@@ -31,7 +68,6 @@ export const STAFF_USERS: StaffUser[] = [
       '/billing',
       '/setup',
       '/settings',
-      '/super-admin',
     ],
     permissions: {
       canTakeOrders: true,
@@ -136,14 +172,19 @@ export const STAFF_USERS: StaffUser[] = [
 export class RoleService {
   private readonly STORAGE_KEY = 'hospitalityos_active_user_v1';
   private readonly STAFF_KEY = 'hospitalityos_staff_v1';
+  private readonly PLATFORM_USER_KEY = 'hospitalityos_platform_profile_v1';
   private seatCap: () => number | null = () => 20;
   private wizardCompleted: () => boolean = () => false;
+  private platformModeHooks: Array<(active: boolean) => void> = [];
 
   readonly allStaff = signal<StaffUser[]>(this.loadStaff());
   readonly currentUser = signal<StaffUser>(this.loadInitialUser());
 
   readonly currentRole = computed(() => this.currentUser().role);
   readonly isManager = computed(() => this.currentUser().role === 'manager');
+  readonly isPlatformAdmin = computed(
+    () => this.currentUser().role === 'superadmin' && this.currentUser().isPlatformAdmin === true
+  );
   readonly isCashier = computed(() => this.currentUser().role === 'cashier');
   readonly isChef = computed(() => this.currentUser().role === 'chef');
   readonly isWaiter = computed(() => this.currentUser().role === 'waiter');
@@ -158,6 +199,14 @@ export class RoleService {
     private router: Router
   ) {}
 
+  registerPlatformModeHook(hook: (active: boolean) => void) {
+    this.platformModeHooks.push(hook);
+  }
+
+  private notifyPlatformMode(active: boolean) {
+    this.platformModeHooks.forEach((hook) => hook(active));
+  }
+
   registerSeatCap(reader: () => number | null) {
     this.seatCap = reader;
   }
@@ -171,20 +220,26 @@ export class RoleService {
       const raw = localStorage.getItem(this.STAFF_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as StaffUser[];
-        if (Array.isArray(parsed) && parsed.length) return parsed.map((user) => this.copyUser(user));
+        if (Array.isArray(parsed) && parsed.length) {
+          return parsed
+            .filter((user) => user.role !== 'superadmin')
+            .map((user) => this.copyUser(user));
+        }
       }
     } catch (e) {}
     return STAFF_USERS.map((user) => this.copyUser(user));
   }
 
   private copyUser(user: StaffUser): StaffUser {
+    const isSuper = user.role === 'superadmin';
     return {
       ...user,
       pin: user.pin,
-      allowedRoutes: [...(user.allowedRoutes || [])],
+      allowedRoutes: (user.allowedRoutes || []).filter((r) => isSuper || !r.startsWith('/super-admin')),
       permissions: { ...user.permissions },
       active: user.active !== false,
       pinChangeRequired: user.pinChangeRequired === true,
+      isPlatformAdmin: isSuper,
     };
   }
 
@@ -221,6 +276,19 @@ export class RoleService {
     const staff = this.allStaff();
     try {
       const savedId = localStorage.getItem(this.STORAGE_KEY);
+      if (savedId === PLATFORM_SUPER_ADMIN.id || savedId === 'superadmin') {
+        const rawPlatform = localStorage.getItem(this.PLATFORM_USER_KEY);
+        if (rawPlatform) {
+          const parsed = JSON.parse(rawPlatform) as Partial<StaffUser>;
+          return {
+            ...PLATFORM_SUPER_ADMIN,
+            name: parsed.name || PLATFORM_SUPER_ADMIN.name,
+            title: parsed.title || PLATFORM_SUPER_ADMIN.title,
+            avatarText: parsed.avatarText || PLATFORM_SUPER_ADMIN.avatarText,
+          };
+        }
+        return { ...PLATFORM_SUPER_ADMIN };
+      }
       if (savedId) {
         const found = staff.find((user) => (user.id === savedId || user.role === savedId) && user.active !== false);
         if (found) return found;
@@ -232,10 +300,12 @@ export class RoleService {
   restoreDemoStaff() {
     try {
       localStorage.removeItem(this.STAFF_KEY);
+      localStorage.removeItem(this.PLATFORM_USER_KEY);
     } catch (e) {}
     const fresh = STAFF_USERS.map((user) => this.copyUser(user));
     this.allStaff.set(fresh);
     this.currentUser.set(fresh[0]);
+    this.notifyPlatformMode(false);
     try {
       localStorage.setItem(this.STORAGE_KEY, fresh[0].id);
     } catch (e) {}
@@ -258,9 +328,13 @@ export class RoleService {
     return true;
   }
 
-  addStaff(draft: { name: string; role: UserRole; pin: string; title?: string }): boolean {
-    if (!this.isManager()) {
+  addStaff(draft: { name: string; role: UserRole; pin: string; title?: string; selfSignup?: boolean }): boolean {
+    if (!draft.selfSignup && !this.isManager()) {
       this.toast.error('Not permitted', 'Only a manager can add staff.');
+      return false;
+    }
+    if (draft.role === 'superadmin') {
+      this.toast.error('Not permitted', 'Platform Super Admin cannot be added to a restaurant staff roster.');
       return false;
     }
     const name = draft.name.trim();
@@ -387,12 +461,44 @@ export class RoleService {
     return true;
   }
 
+  switchToPlatformAdmin(profile?: { name?: string; title?: string }) {
+    const cleanName = profile?.name?.trim() || PLATFORM_SUPER_ADMIN.name;
+    const platformUser: StaffUser = {
+      ...PLATFORM_SUPER_ADMIN,
+      name: cleanName,
+      title: profile?.title?.trim() || PLATFORM_SUPER_ADMIN.title,
+      avatarText: this.initials(cleanName),
+      allowedRoutes: [...PLATFORM_SUPER_ADMIN.allowedRoutes],
+      permissions: { ...PLATFORM_SUPER_ADMIN.permissions },
+    };
+    this.currentUser.set(platformUser);
+    this.notifyPlatformMode(true);
+    try {
+      localStorage.setItem(this.STORAGE_KEY, PLATFORM_SUPER_ADMIN.id);
+      localStorage.setItem(this.PLATFORM_USER_KEY, JSON.stringify({ name: platformUser.name, title: platformUser.title, avatarText: platformUser.avatarText }));
+    } catch (e) {}
+
+    this.toast.success('Platform Super Admin', `Signed in as ${platformUser.name} (${platformUser.title})`);
+
+    try {
+      const currentUrl = this.router.url.split('?')[0].split('#')[0];
+      if (currentUrl && !currentUrl.startsWith('/super-admin') && !['/login', '/register', '/forgot-password'].includes(currentUrl)) {
+        this.router.navigate(['/super-admin/tenants']);
+      }
+    } catch (e) {}
+  }
+
   switchUser(user: StaffUser) {
+    if (user.role === 'superadmin') {
+      this.switchToPlatformAdmin({ name: user.name, title: user.title });
+      return;
+    }
     if (user.active === false) {
       this.toast.error('Not permitted', 'That profile is deactivated.');
       return;
     }
     this.currentUser.set(user);
+    this.notifyPlatformMode(false);
     try {
       localStorage.setItem(this.STORAGE_KEY, user.id);
     } catch (e) {}
@@ -413,15 +519,20 @@ export class RoleService {
   }
 
   switchRole(role: UserRole) {
+    if (role === 'superadmin') {
+      this.switchToPlatformAdmin();
+      return;
+    }
     const user = this.allStaff().find((u) => u.role === role) || this.allStaff()[0];
     this.switchUser(user);
   }
 
   canAccessRoute(route: string): boolean {
+    const clean = route.split('?')[0].split('#')[0];
+    if (clean.startsWith('/super-admin')) return this.isPlatformAdmin();
+    if (this.isPlatformAdmin()) return false;
     if (this.isManager()) return true;
 
-    // Clean query parameters or trailing slashes
-    const clean = route.split('?')[0].split('#')[0];
     return this.currentUser().allowedRoutes.some((r) => clean.startsWith(r));
   }
 

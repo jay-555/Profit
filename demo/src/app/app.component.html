@@ -9,12 +9,39 @@
   <div class="desk-column" [attr.inert]="navOpen() && isDrawer() ? '' : null">
     <app-header [navOpen]="navOpen()" (menu)="openNav()"></app-header>
 
+    @if (roleService.isPlatformAdmin() && platform.previewTenantId()) {
+      <div
+        role="status"
+        style="padding: 10px 20px; border-bottom: 1px solid var(--status-warning-border); background: var(--status-warning-bg); color: var(--status-warning-ink); font-size: 13px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;"
+      >
+        <span><strong>Support Preview Mode:</strong> Inspecting <strong>{{ hospitality.houseProfile().brandName }}</strong> from Platform Super Admin (not a restaurant operator).</span>
+        <button
+          type="button"
+          (click)="exitPreview()"
+          style="min-height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--status-warning-border); background: var(--bg-surface); color: var(--ink-primary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;"
+        >
+          Exit Preview → Back to SuperAdmin
+        </button>
+      </div>
+    }
+
+    @if (platform.announcement().enabled && !hospitality.isSuperAdmin()) {
+      <div
+        role="status"
+        style="padding: 10px 20px; border-bottom: 1px solid var(--border-hairline); font-size: 13px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;"
+        [style.background]="platform.announcement().severity === 'warning' ? 'var(--status-warning-bg)' : 'var(--accent-tint)'"
+        [style.color]="platform.announcement().severity === 'warning' ? 'var(--status-warning-ink)' : 'var(--ink-primary)'"
+      >
+        <span><strong>{{ platform.announcement().title }}:</strong> {{ platform.announcement().message }}</span>
+      </div>
+    }
+
     <main class="desk-viewport p-6 md:p-8">
       <router-outlet></router-outlet>
     </main>
   </div>
 </div>
 
-<app-toast></app-toast>
 <app-manager-pin-modal></app-manager-pin-modal>
 }
+<app-toast></app-toast>
