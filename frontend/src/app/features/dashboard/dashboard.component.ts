@@ -1,101 +1,104 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
-import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
-import { AuthService } from '../../core/auth/auth.service';
-import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
-import { ApiMeResponse } from '../../core/models/auth.models';
-import { TenantContextInfo } from '../../core/models/tenant.models';
-import { TenantService } from '../../core/tenant/tenant.service';
+import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
 
 @Component({
   selector: 'app-dashboard',
   standalone: true,
-  imports: [RouterLink],
   template: `
-    <div style="max-width: 900px; margin: 2rem auto; padding: 0 1rem;">
-      <header class="card" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem;">
+    <div class="ops-page">
+      <header class="ops-header">
         <div>
-          <h1 style="margin: 0; font-size: 1.25rem;">Hospitality OS</h1>
-          <small style="color: #475569;">
-            {{ tenantService.activeTenant()?.name }} ({{ permissionService.currentRole() }})
-          </small>
-        </div>
-
-        <div style="display: flex; gap: 0.75rem; align-items: center;">
-          @if (adminService.isPlatformAdmin()) {
-            <a class="btn btn-secondary" routerLink="/admin/restaurants">Platform Admin</a>
-          }
-          @if (permissionService.hasPermission('members:read')) {
-            <a class="btn btn-secondary" routerLink="/members">Team Members</a>
-          }
-          <a class="btn btn-secondary" routerLink="/select-tenant">Switch Tenant</a>
-          <button class="btn btn-danger" type="button" (click)="logout()">Sign Out</button>
+          <p class="ops-kicker">
+            <span class="ops-live" aria-hidden="true"></span>
+            Live operations · {{ outletName() || 'This restaurant' }}
+          </p>
+          <h1 class="ops-title">Operations Overview</h1>
+          <p class="ops-sub">Live dining pace, kitchen pass, and what the counter has settled this shift.</p>
         </div>
       </header>
 
       @if (errorMessage()) {
-        <div class="alert-error">{{ errorMessage() }}</div>
+        <div class="desk-alert auth-alert is-error" role="alert">{{ errorMessage() }}</div>
       }
 
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem;">
-        <section class="card">
-          <h2 style="margin-top: 0; font-size: 1rem;">Verified User (.NET /api/auth/me)</h2>
-          @if (loading()) {
-            <p>Verifying session...</p>
-          } @else if (apiUser()) {
-            <p><strong>User ID:</strong> {{ apiUser()?.userId }}</p>
-            <p><strong>Email:</strong> {{ apiUser()?.email }}</p>
-            <p><strong>JWT Role:</strong> {{ apiUser()?.role }}</p>
-          }
+      <section class="ops-kpis" aria-label="Key performance">
+        <div class="ops-kpi">
+          <div class="ops-kpi-label"><span>Gross revenue</span><span class="ops-tag">Today</span></div>
+          <div class="ops-kpi-value">—</div>
+          <p class="ops-kpi-meta">No settled tickets yet</p>
+        </div>
+        <div class="ops-kpi">
+          <div class="ops-kpi-label"><span>Tickets</span></div>
+          <div class="ops-kpi-value">—</div>
+          <p class="ops-kpi-meta">No tickets on the book</p>
+        </div>
+        <div class="ops-kpi">
+          <div class="ops-kpi-label"><span>Avg ticket</span></div>
+          <div class="ops-kpi-value">—</div>
+          <p class="ops-kpi-meta">Waiting for the first ticket</p>
+        </div>
+        <div class="ops-kpi">
+          <div class="ops-kpi-label"><span>Floor occupancy</span></div>
+          <div class="ops-kpi-value">—</div>
+          <p class="ops-kpi-meta">No tables on the floor yet</p>
+        </div>
+        <div class="ops-kpi">
+          <div class="ops-kpi-label"><span>Repeat guests</span></div>
+          <div class="ops-kpi-value">—</div>
+          <p class="ops-kpi-meta">No guests on file</p>
+        </div>
+      </section>
+
+      <div class="ops-grid-main">
+        <section class="ops-panel" aria-labelledby="pace-title">
+          <div class="ops-panel-head">
+            <div>
+              <h2 id="pace-title" class="ops-panel-title">Revenue pace</h2>
+              <p class="ops-panel-sub">Sales from tickets already on the book</p>
+            </div>
+            <div class="ops-segments" role="tablist" aria-label="Chart timeframe">
+              <button type="button" class="ops-segment is-active" role="tab" aria-selected="true">Today</button>
+            </div>
+          </div>
+          <p class="ops-empty">No timed tickets yet. A new order stamps the hour it is sent.</p>
         </section>
 
-        <section class="card">
-          <h2 style="margin-top: 0; font-size: 1rem;">Active Tenant (.NET /api/tenants/current)</h2>
-          @if (loading()) {
-            <p>Resolving tenant context...</p>
-          } @else if (apiTenant()) {
-            <p><strong>Name:</strong> {{ apiTenant()?.name }}</p>
-            <p><strong>Slug:</strong> {{ apiTenant()?.slug }}</p>
-            <p><strong>Role:</strong> {{ apiTenant()?.role }}</p>
-            <p><strong>Permissions:</strong> {{ permissionService.permissions().join(', ') }}</p>
-          }
+        <section class="ops-panel" aria-labelledby="tender-title">
+          <div class="ops-panel-head">
+            <div>
+              <h2 id="tender-title" class="ops-panel-title">Channels and tenders</h2>
+              <p class="ops-panel-sub">Order mix and what the drawer has taken</p>
+            </div>
+          </div>
+          <p class="ops-empty">No open tickets for this outlet.</p>
         </section>
       </div>
+
+      <section class="ops-panel" aria-labelledby="tickets-title">
+        <div class="ops-panel-head">
+          <div>
+            <h2 id="tickets-title" class="ops-panel-title">Live tickets</h2>
+            <p class="ops-panel-sub">Advance moves a ticket along the pass</p>
+          </div>
+        </div>
+        <p class="ops-empty">No open tickets.</p>
+      </section>
     </div>
   `
 })
 export class DashboardComponent implements OnInit {
-  private readonly authService = inject(AuthService);
-  readonly adminService = inject(AdminRestaurantsService);
-  readonly tenantService = inject(TenantService);
-  readonly permissionService = inject(PermissionService);
+  private readonly setupService = inject(RestaurantSetupService);
 
-  readonly loading = signal(false);
+  readonly outletName = signal('');
   readonly errorMessage = signal<string | null>(null);
-  readonly apiUser = signal<ApiMeResponse | null>(null);
-  readonly apiTenant = signal<TenantContextInfo | null>(null);
 
   async ngOnInit(): Promise<void> {
-    this.loading.set(true);
-    this.errorMessage.set(null);
-
     try {
-      const [me, currentTenant] = await Promise.all([
-        this.authService.fetchCurrentUserFromApi(),
-        this.tenantService.fetchCurrentTenantContext(),
-        this.adminService.checkAccess()
-      ]);
-      this.apiUser.set(me);
-      this.apiTenant.set(currentTenant);
+      const setup = await this.setupService.get();
+      this.outletName.set(setup.outletName);
     } catch (error) {
       this.errorMessage.set(extractApiErrorMessage(error));
-    } finally {
-      this.loading.set(false);
     }
-  }
-
-  async logout(): Promise<void> {
-    await this.authService.logout();
   }
 }

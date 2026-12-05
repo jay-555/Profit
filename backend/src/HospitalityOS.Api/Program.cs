@@ -1,7 +1,9 @@
 using HospitalityOS.Api.Extensions;
 using HospitalityOS.Api.Middleware;
 using HospitalityOS.Application;
+using HospitalityOS.Application.Migrations;
 using HospitalityOS.Infrastructure;
+using HospitalityOS.Infrastructure.Persistence;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -45,6 +47,24 @@ builder.Services
     .AddFrontendCors(builder.Configuration);
 
 var app = builder.Build();
+
+if (builder.Configuration.GetValue("Database:AutoMigrate", app.Environment.IsDevelopment()))
+{
+    var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+    if (string.IsNullOrWhiteSpace(connectionString))
+    {
+        throw new InvalidOperationException(
+            "Database:AutoMigrate is on, but ConnectionStrings:DefaultConnection is empty. Set it with dotnet user-secrets.");
+    }
+
+    var migrationsDirectory = MigrationPlan.FindMigrationsDirectory(app.Environment.ContentRootPath)
+        ?? throw new InvalidOperationException(
+            "Could not find supabase/migrations by walking up from the API project.");
+
+    await new NpgsqlDatabaseMigrator(connectionString, app.Logger).ApplyAsync(
+        migrationsDirectory,
+        builder.Configuration["Database:BaselineVersion"]);
+}
 
 if (app.Environment.IsDevelopment())
 {

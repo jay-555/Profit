@@ -12,6 +12,7 @@ public static class DependencyInjection
         services.AddScoped<ITenantContext, TenantContext>();
         services.AddScoped<ITenantMembershipService, TenantMembershipService>();
         services.AddScoped<IPlatformAdminService, PlatformAdminService>();
+        services.AddScoped<IRestaurantSetupService, RestaurantSetupService>();
 
         return services;
     }

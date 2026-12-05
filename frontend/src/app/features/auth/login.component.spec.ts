@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
 import { AuthService } from '../../core/auth/auth.service';
+import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { LoginComponent } from './login.component';
 
@@ -10,12 +11,24 @@ describe('LoginComponent', () => {
   let fixture: ComponentFixture<LoginComponent>;
   let auth: jasmine.SpyObj<Pick<AuthService, 'login'>>;
   let admin: jasmine.SpyObj<Pick<AdminRestaurantsService, 'checkAccess'>>;
-  let tenants: jasmine.SpyObj<Pick<TenantService, 'loadUserTenants' | 'activeTenantId'>>;
+  let tenants: jasmine.SpyObj<Pick<TenantService, 'loadUserTenants' | 'activeTenantId' | 'activeTenant'>>;
+  let setup: jasmine.SpyObj<Pick<RestaurantSetupService, 'get'>>;
 
   beforeEach(async () => {
     auth = jasmine.createSpyObj('AuthService', ['login']);
     admin = jasmine.createSpyObj('AdminRestaurantsService', ['checkAccess']);
-    tenants = jasmine.createSpyObj('TenantService', ['loadUserTenants', 'activeTenantId']);
+    tenants = jasmine.createSpyObj('TenantService', ['loadUserTenants', 'activeTenantId', 'activeTenant']);
+    setup = jasmine.createSpyObj('RestaurantSetupService', ['get']);
+    setup.get.and.resolveTo({
+      tradingName: 'Amber',
+      city: 'Jaipur',
+      phone: null,
+      outletName: 'Main',
+      gstNumber: null,
+      fssaiNumber: null,
+      isComplete: true,
+      setupCompletedAt: '2026-12-05T09:00:00Z'
+    });
 
     await TestBed.configureTestingModule({
       imports: [LoginComponent],
@@ -23,7 +36,8 @@ describe('LoginComponent', () => {
         provideRouter([]),
         { provide: AuthService, useValue: auth },
         { provide: AdminRestaurantsService, useValue: admin },
-        { provide: TenantService, useValue: tenants }
+        { provide: TenantService, useValue: tenants },
+        { provide: RestaurantSetupService, useValue: setup }
       ]
     }).compileComponents();
 
@@ -64,12 +78,38 @@ describe('LoginComponent', () => {
     admin.checkAccess.and.resolveTo(false);
     tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner' }]);
     tenants.activeTenantId.and.returnValue('1');
+    tenants.activeTenant.and.returnValue({ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner' });
     fixture.componentInstance.email = 'owner@restaurant.com';
     fixture.componentInstance.password = 'secret1';
 
     await fixture.componentInstance.onSubmit();
 
     expect(router.navigateByUrl).toHaveBeenCalledWith('/');
+  });
+
+  it('sends an owner who has not finished setup to the setup page', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(false);
+    tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner' }]);
+    tenants.activeTenant.and.returnValue({ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner' });
+    setup.get.and.resolveTo({
+      tradingName: 'Amber',
+      city: '',
+      phone: null,
+      outletName: '',
+      gstNumber: null,
+      fssaiNumber: null,
+      isComplete: false,
+      setupCompletedAt: null
+    });
+    fixture.componentInstance.email = 'owner@restaurant.com';
+    fixture.componentInstance.password = 'secret1';
+
+    await fixture.componentInstance.onSubmit();
+
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/setup');
   });
 
   it('sends a user with several restaurants to tenant selection', async () => {

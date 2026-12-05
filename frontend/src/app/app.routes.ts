@@ -3,6 +3,7 @@ import { platformAdminGuard } from './core/admin/platform-admin.guard';
 import { authGuard } from './core/auth/auth.guard';
 import { guestGuard } from './core/auth/guest.guard';
 import { permissionGuard } from './core/auth/permission.guard';
+import { setupRequiredGuard } from './core/tenant/setup.guard';
 import { tenantGuard } from './core/tenant/tenant.guard';
 
 export const routes: Routes = [
@@ -89,16 +90,36 @@ export const routes: Routes = [
       import('./features/unauthorized/unauthorized.component').then((m) => m.UnauthorizedComponent)
   },
   {
-    path: 'members',
-    canActivate: [authGuard, tenantGuard, permissionGuard('members:read')],
-    loadComponent: () =>
-      import('./features/members/members.component').then((m) => m.MembersComponent)
-  },
-  {
     path: '',
     canActivate: [authGuard, tenantGuard],
     loadComponent: () =>
-      import('./features/dashboard/dashboard.component').then((m) => m.DashboardComponent)
+      import('./features/restaurant/restaurant-shell.component').then((m) => m.RestaurantShellComponent),
+    children: [
+      {
+        path: '',
+        canActivate: [setupRequiredGuard],
+        loadComponent: () =>
+          import('./features/dashboard/dashboard.component').then((m) => m.DashboardComponent)
+      },
+      {
+        path: 'setup',
+        canActivate: [permissionGuard('tenant:manage')],
+        loadComponent: () =>
+          import('./features/setup/restaurant-setup.component').then((m) => m.RestaurantSetupComponent)
+      },
+      {
+        path: 'members',
+        canActivate: [permissionGuard('members:read'), setupRequiredGuard],
+        loadComponent: () =>
+          import('./features/members/members.component').then((m) => m.MembersComponent)
+      },
+      {
+        path: 'settings',
+        canActivate: [permissionGuard('tenant:manage'), setupRequiredGuard],
+        loadComponent: () =>
+          import('./features/settings/restaurant-settings.component').then((m) => m.RestaurantSettingsComponent)
+      }
+    ]
   },
   {
     path: '**',
