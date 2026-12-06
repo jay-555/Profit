@@ -23,7 +23,7 @@ public sealed partial class OrderRepository
     public Task<OrderDataResult> ChangeItemAsync(Guid tenant,Guid outlet,Guid actor,Guid order,Guid item,Guid? menuItem,long version,int quantity,string? notes,OrderItemAction action,CancellationToken ct,Guid? variantId=null,IReadOnlyList<Guid>? modifierOptionIds=null)
     {
         var ids=modifierOptionIds?.ToArray()??Array.Empty<Guid>();
-        if(!OrderModifierRules.ValidIds(ids) || (action!=OrderItemAction.Add && ids.Length>0) || order==Guid.Empty || item==Guid.Empty || version<0 || !Enum.IsDefined(action) || variantId==Guid.Empty || (action!=OrderItemAction.Add && variantId.HasValue) ||
+        if(!OrderModifierRules.ValidIds(ids) || (action!=OrderItemAction.Add && action!=OrderItemAction.Customize && ids.Length>0) || order==Guid.Empty || item==Guid.Empty || version<0 || !Enum.IsDefined(action) || variantId==Guid.Empty || (action!=OrderItemAction.Add && action!=OrderItemAction.Customize && variantId.HasValue) ||
             (action!=OrderItemAction.Remove && !OrderItemRules.Valid(quantity,notes)) ||
             (action==OrderItemAction.Add && (menuItem is null || menuItem==Guid.Empty)))
             return Task.FromResult(new OrderDataResult(400,Error:"Invalid item request."));
@@ -40,7 +40,16 @@ public sealed partial class OrderRepository
                 active.Parameters.AddWithValue("session",header.SessionId);
                 if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"Dining session is closed.");
             }
-            if(action==OrderItemAction.Add){
+            if(action==OrderItemAction.Customize){
+                await using var existing=Sql("SELECT menu_item_id FROM public.restaurant_order_items WHERE id=@item AND order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet FOR UPDATE");
+                if(await existing.ExecuteScalarAsync(ct) is not Guid originalMenu) return new(404,Error:"Editable order item not found.");
+                menuItem=originalMenu;
+                await using var children=Sql("DELETE FROM public.restaurant_order_item_modifiers WHERE order_item_id=@item AND tenant_id=@tenant AND outlet_id=@outlet");
+                await children.ExecuteNonQueryAsync(ct);
+                await using var old=Sql("DELETE FROM public.restaurant_order_items WHERE id=@item AND order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet");
+                if(await old.ExecuteNonQueryAsync(ct)!=1)return new(409,Error:"Order item changed.");
+            }
+            if(action==OrderItemAction.Add || action==OrderItemAction.Customize){
                 // Variant price is absolute; base-item outlet overrides do not override variant prices.
                 await using var insert=Sql("""
                     INSERT INTO public.restaurant_order_items(id,order_id,tenant_id,outlet_id,menu_item_id,variant_id,item_name,variant_name,tax_category,unit_price,quantity,notes)
@@ -140,7 +149,7 @@ public sealed partial class OrderRepository
                 lines.Add(id,new(id,rd.GetGuid(1),rd.IsDBNull(2)?null:rd.GetGuid(2),rd.GetString(3),rd.IsDBNull(4)?null:rd.GetString(4),rd.GetString(5),rd.GetDecimal(6),rd.GetInt32(7),rd.IsDBNull(8)?null:rd.GetString(8),list));
             }
         }
-        await using(var cmd=Scoped(c,tx,tenant,outlet,"SELECT m.order_item_id,m.id,m.group_name,m.option_name,m.unit_price FROM public.restaurant_order_item_modifiers m JOIN public.restaurant_order_items i ON i.id=m.order_item_id AND i.tenant_id=m.tenant_id AND i.outlet_id=m.outlet_id WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet ORDER BY m.id")){
+        await using(var cmd=Scoped(c,tx,tenant,outlet,"SELECT m.order_item_id,m.id,m.group_name,m.option_name,m.unit_price,m.modifier_option_id FROM public.restaurant_order_item_modifiers m JOIN public.restaurant_order_items i ON i.id=m.order_item_id AND i.tenant_id=m.tenant_id AND i.outlet_id=m.outlet_id WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet ORDER BY m.id")){
             cmd.Parameters.AddWithValue("order",header.Id);
             await using var rd=await cmd.ExecuteReaderAsync(ct);
             while(await rd.ReadAsync(ct)) modifiers[rd.GetGuid(0)].Add(new(rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetDecimal(4)));

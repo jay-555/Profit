@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { environment } from '../../../environments/environment';
-import { AddOrderItem, OrderDetails, OrderHeader, OrderPage, OrderScope, UpdateOrderItem } from '../models/order.models';
+import { CustomizeOrderItem, AddOrderItem, OrderDetails, OrderHeader, OrderPage, OrderScope, UpdateOrderItem } from '../models/order.models';
 
 @Injectable({providedIn:'root'})
 export class OrdersService {
@@ -24,6 +24,9 @@ export class OrdersService {
   }
   update(scope:OrderScope,id:string,itemId:string,body:UpdateOrderItem) {
     return this.http.put<OrderDetails>(this.order(id)+'/items/'+encodeURIComponent(itemId),body,this.options(scope));
+  }
+  customize(scope:OrderScope,id:string,itemId:string,body:CustomizeOrderItem) {
+    return this.http.put<OrderDetails>(this.order(id)+'/items/'+encodeURIComponent(itemId)+'/customization',body,this.options(scope));
   }
   remove(scope:OrderScope,id:string,itemId:string,version:number) {
     return this.http.delete<OrderDetails>(this.order(id)+'/items/'+encodeURIComponent(itemId),{...this.options(scope),params:{version}});

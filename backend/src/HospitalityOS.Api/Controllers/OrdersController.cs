@@ -23,6 +23,8 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
         => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,request.ItemId,request.MenuItemId,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Add,ct,request.VariantId,request.ModifierOptionIds));
     [HttpPut("{id:guid}/items/{itemId:guid}")] public Task<IActionResult> Update(Guid id,Guid itemId,UpdateOrderItemRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,itemId,null,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Update,ct));
+    [HttpPut("{id:guid}/items/{itemId:guid}/customization")] public Task<IActionResult> Customize(Guid id,Guid itemId,CustomizeOrderItemRequest request,CancellationToken ct)
+        => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,itemId,null,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Customize,ct,request.VariantId,request.ModifierOptionIds));
     [HttpDelete("{id:guid}/items/{itemId:guid}")] public Task<IActionResult> Remove(Guid id,Guid itemId,[FromQuery]long? version,CancellationToken ct)
         => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,itemId,null,version??-1,0,null,OrderItemAction.Remove,ct));
     private async Task<IActionResult> RunData(Func<Guid,Guid,Guid,Task<OrderDataResult>> operation){
@@ -56,3 +58,5 @@ public sealed record ValidateOrderModifiersRequest(Guid MenuItemId,Guid[]? Modif
 public sealed record UpdateOrderItemRequest(long? Version,int Quantity,string? Notes);
 
 public sealed record ConfirmOrderRequest(long? Version);
+
+public sealed record CustomizeOrderItemRequest(long? Version,int Quantity,string? Notes,Guid? VariantId,Guid[] ModifierOptionIds);
