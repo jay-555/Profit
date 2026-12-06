@@ -44,6 +44,7 @@
          <label>Number of guests <input class="desk-input" type="number" min="1" [max]="t.seats" step="1" [disabled]="busy()" [value]="guests()" (input)="guests.set($any($event.target).valueAsNumber)" /></label>
          <div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || !canChange(t,'open',guests())" (click)="change('open')">Open dining session</button></div>
        } @else if(t.status==='occupied' && t.sessionId){
+         <a [routerLink]="['/orders/session',t.sessionId]" [queryParams]="{outlet:scope()?.outlet}">View orders</a>
          @if(groupAction(); as a){
            <h3>{{ a === 'merge' ? 'Merge table' : a === 'transfer' ? 'Transfer table' : 'Release table' }}</h3>
            @if(a!=='release'){

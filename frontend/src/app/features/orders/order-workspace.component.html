@@ -1,0 +1,15 @@
+<section class="book-page">
+<header class="book-bar"><div><p class="book-note">OPERATIONS · ORDERS</p><h1 class="book-title">Order workspace</h1>@if(current();as data){<p>{{ data.tables[0].areaName }} · {{ data.tables[0].label }} · {{ data.tables[0].guestCount }} guests · {{ data.tables.length }} table(s)</p>}</div><div class="book-actions"><a routerLink="/live-tables">Back to live tables</a><button type="button" (click)="refresh()">Refresh workspace</button></div></header>
+@if(!context()){<p role="status">Select the original outlet and open an active session from Live Tables.</p>}
+@else if(error()){<p role="alert">{{error()}}</p>}
+@else if(!current()){<p role="status">Loading session and menu…</p>}
+@else if(current();as data){
+<div class="order-layout">
+<nav class="book-card categories" aria-label="Menu categories"><h2>Categories</h2><button type="button" [attr.aria-pressed]="!category()" (click)="category.set('')">All items</button>@for(c of data.menu.categories;track c.id){<button type="button" [attr.aria-pressed]="category()===c.id" (click)="category.set(c.id)">{{c.name}}</button>}</nav>
+<section class="book-card"><h2>Menu</h2><label>Search dishes<input class="desk-input" type="search" [value]="search()" (input)="search.set($any($event.target).value)" /></label><div class="menu-grid">@for(i of visible();track i.id){<article class="dish"><span class="diet">{{i.dietaryType}}</span><h3>{{i.name}}</h3>@if(i.description){<p>{{i.description}}</p>}<strong>{{i.price | currency:'INR':'symbol':'1.2-2'}}</strong><p>{{!i.available?'Unavailable':i.requiresSelection?'Requires selections':'Available'}}</p></article>}@empty{<p>No matching dishes.</p>}</div></section>
+<aside class="book-card"><h2>Session orders</h2>@for(o of data.page.orders;track o.id){<button type="button" class="order-choice" [attr.aria-pressed]="details()?.order?.id===o.id" (click)="selectOrder(o.id)">{{o.id.slice(0,8)}} · {{o.status}}</button>}@empty{<p>No orders yet.</p>}@if(data.page.hasMore){<p>Showing first 50 orders. Further pages will be added later.</p>}
+@if(store.loading()){<p role="status">Loading order…</p>}@if(store.error()){<p role="alert">{{store.error()}}</p>}
+@if(details();as d){<h3>Current order · {{d.order.status}}</h3>@for(i of d.items;track i.id){<div class="line"><span>{{i.quantity}} × {{i.itemName}}</span><strong>{{i.lineTotal | currency:'INR'}}</strong></div>}@empty{<p>No items in this order.</p>}<p>Subtotal <strong>{{d.subtotal | currency:'INR'}}</strong></p><p class="book-note">Before taxes and discounts.</p>}
+<p class="book-note">Read-only preview. Creating and editing orders will be enabled in a later phase.</p></aside>
+</div>}
+</section>
