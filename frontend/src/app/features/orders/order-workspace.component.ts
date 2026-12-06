@@ -3,10 +3,10 @@ import { HttpClient } from '@angular/common/http';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { forkJoin } from 'rxjs';
+import { forkJoin, catchError, of } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { MenuCategory, MenuItem } from '../../core/models/menu.models';
-import { OrderPage, OrderLine } from '../../core/models/order.models';
+import { OrderPage, OrderLine, OrderHeader, SessionOrderSummary } from '../../core/models/order.models';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { LiveTablesService, LiveTable } from '../../core/tenant/live-tables.service';
 import { OrderWorkspaceStore, orderError } from './order-workspace.store';
@@ -69,9 +69,18 @@ export class OrderWorkspaceComponent {
       this.feedback.set('Order '+expected+'.');
   }
   readonly canEdit=computed(()=>!!this.current()&&!!this.details()&&this.store.editable()&&!this.pendingCreate());
+  private readonly pageOffset=signal(0);
+  readonly offset=this.pageOffset.asReadonly();
+  private readonly known=signal<{context:NonNullable<ReturnType<typeof this.context>>;orders:OrderHeader[]}|null>(null);
+  private readonly summaryResult=signal<{context:NonNullable<ReturnType<typeof this.context>>;summary:SessionOrderSummary|null}|null>(null);
+  readonly summary=computed(()=>{const r=this.summaryResult();return r?.context===this.context()?r?.summary:null;});
   readonly orders=computed(()=>{
     const rows=this.current()?.page.orders??[],d=this.details()?.order;
-    return d?[d,...rows.filter(o=>o.id!==d.id)]:rows;
+    const known=this.known();
+    const merged=new Map((known&&known.context===this.context()?known.orders:[]).map(o=>[o.id,o] as const));
+    for(const o of rows)merged.set(o.id,o);
+    if(d)merged.set(d.id,d);
+    return [...merged.values()];
   });
   async createDraft(){
     this.customization.set(null);
@@ -146,14 +155,22 @@ export class OrderWorkspaceComponent {
   constructor(){
     effect(()=>{
       const ctx=this.context();
-      untracked(()=>{
+      untracked(()=>{this.pageOffset.set(0);this.known.set(null);this.summaryResult.set(null);
         this.customization.set(null);this.review.set(null);this.feedback.set('');this.attempt.set(null);this.storageError.set('');
         if(ctx)try{const id=readRecovery(sessionStorage,this.key(ctx));if(id)this.attempt.set({context:ctx,id});}
         catch{this.storageError.set('Draft recovery storage is unavailable.');}
       });
     });
+    effect(()=>{const ctx=this.context(),d=this.details()?.order;if(ctx&&d)untracked(()=>{const k=this.known();const rows=k?.context===ctx?k.orders:[];this.known.set({context:ctx,orders:[d,...rows.filter(o=>o.id!==d.id)]});});});
     effect(cleanup=>{
-      const ctx=this.context();this.reload();
+      const ctx=this.context();this.reload();this.details()?.order.version;this.details()?.order.id;
+      this.summaryResult.set(null);
+      if(!ctx)return;
+      const sub=this.api.sessionSummaries(ctx.scope,[ctx.session]).pipe(catchError(()=>of([] as SessionOrderSummary[]))).subscribe(rows=>{if(this.context()===ctx)this.summaryResult.set({context:ctx,summary:rows.length===1&&rows[0].sessionId===ctx.session&&rows[0].currency==='INR'?rows[0]:null});});
+      cleanup(()=>sub.unsubscribe());
+    });
+    effect(cleanup=>{
+      const ctx=this.context();this.reload();const offset=this.pageOffset();
       untracked(()=>{this.result.set(null);this.failure.set(null);this.category.set('');this.search.set('');});
       if(!ctx)return;
       const headers={'X-Tenant-Id':ctx.scope.tenantId,'X-Outlet-Id':ctx.scope.outletId};
@@ -162,7 +179,7 @@ export class OrderWorkspaceComponent {
         categories:this.http.get<MenuCategory[]>(base+'/categories',{headers}),
         items:this.http.get<MenuItem[]>(base+'/items',{headers,params:{outletId:ctx.scope.outletId}}),
         prices:this.http.get<EffectivePrices>(environment.apiBaseUrl+'/tenants/current/orders/effective-prices',{headers}),
-        page:this.api.list(ctx.scope,ctx.session),
+        page:this.api.list(ctx.scope,ctx.session,offset),
         floor:this.floor.get(ctx.scope.tenantId,ctx.scope.outletId)
       }).subscribe({next:r=>{
         if(this.context()!==ctx)return;
@@ -173,6 +190,7 @@ export class OrderWorkspaceComponent {
       cleanup(()=>sub.unsubscribe());
     });
   }
-  refresh(){if(!this.store.busy()){this.customization.set(null);this.review.set(null);this.feedback.set('');this.reload.update(n=>n+1);if(this.details())void this.store.refresh();}}
-  selectOrder(id:string){this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.pendingCreate()&&!this.store.busy()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
+  changePage(delta:number){if(this.store.busy()||this.store.loading()||this.pendingCreate()||!this.current())return;if(delta>0&&!this.current()?.page.hasMore)return;this.customization.set(null);this.review.set(null);this.pageOffset.update(n=>Math.max(0,n+delta*50));}
+  refresh(){if(!this.store.busy()){this.known.set(null);this.pageOffset.set(0);this.customization.set(null);this.review.set(null);this.feedback.set('');this.reload.update(n=>n+1);if(this.details())void this.store.refresh();}}
+  selectOrder(id:string){this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
 }
