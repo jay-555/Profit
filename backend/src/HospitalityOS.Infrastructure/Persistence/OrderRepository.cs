@@ -13,8 +13,13 @@ public sealed partial class OrderRepository(IConfiguration configuration) : IOrd
     private async Task<OrderResult> Execute(Guid tenant,Guid outlet,Guid actor,Guid order,Guid? session,long? version,string? reason,string action,CancellationToken ct)
     {
         if(order==Guid.Empty || (action=="create" && (session is null || session==Guid.Empty)) ||
-            (action=="cancel" && (version is null or <0 || string.IsNullOrWhiteSpace(reason) || reason.Length>500)))
+            (action=="cancel" && (version is null or <0)))
             return new(400,Error:"Invalid order, session, version or cancellation reason.");
+        if(action=="cancel"){
+            if(!OrderCancellationRules.TryNormalize(reason,out var normalized))
+                return new(400,Error:"Cancellation reason must contain 1–500 characters without control characters.");
+            reason=normalized;
+        }
         try {
             await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection") ?? throw new InvalidOperationException("Missing database connection"));
             await c.OpenAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
