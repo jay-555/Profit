@@ -766,6 +766,171 @@ public sealed class OrderHttpAuthenticationTests
         }
     }
 
+    [OrderDisposableFact]
+    public async Task DatabaseBackedConcurrentOrdersAndDiningNotifications()
+    {
+        // Fixed CI-only endpoint, never accept an arbitrary connection string.
+        Assert.Equal("true", Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
+        const string connection = "Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var ct = timeout.Token;
+        await using var db = new NpgsqlConnection(connection);
+        await db.OpenAsync(ct);
+        async Task<object?> Sql(string sql, params (string, object)[] parameters)
+        {
+            await using var cmd = new NpgsqlCommand(sql, db);
+            foreach (var (name, value) in parameters) cmd.Parameters.AddWithValue(name, value);
+            return await cmd.ExecuteScalarAsync(ct);
+        }
+        Assert.Equal("YES", (string?)await Sql("SELECT current_setting('hospitalityos.disposable',true)"));
+        var outlet = Guid.NewGuid();
+        var category = Guid.NewGuid();
+        var menu = Guid.NewGuid();
+        var order = Guid.NewGuid();
+        var item = Guid.NewGuid();
+        try
+        {
+            await Sql("INSERT INTO public.outlets(id,tenant_id,name) VALUES(@id,@t,@n)", ("id", outlet), ("t", Tenant), ("n", "HTTP test " + outlet));
+            var area = (Guid)(await Sql("INSERT INTO public.dining_areas(outlet_id,name) VALUES(@o,'HTTP test') RETURNING id", ("o", outlet)))!;
+            var table = (Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'T1',4) RETURNING id", ("o", outlet), ("a", area)))!;
+            await Sql("INSERT INTO public.menu_categories(id,tenant_id,name,slug) VALUES(@id,@t,'HTTP test',@slug)", ("id", category), ("t", Tenant), ("slug", category.ToString()));
+            await Sql("INSERT INTO public.menu_items(id,tenant_id,category_id,name,base_price,dietary_type) VALUES(@id,@t,@c,'Tea',100,'veg')", ("id", menu), ("t", Tenant), ("c", category));
+            using var factory = new Factory(database: connection, realtime: true);
+            using var client = ScopedClient(factory);
+            client.DefaultRequestHeaders.Remove("X-Outlet-Id");
+            client.DefaultRequestHeaders.Add("X-Outlet-Id", outlet.ToString());
+            using var terminalB = ScopedClient(factory);
+            terminalB.DefaultRequestHeaders.Remove("X-Outlet-Id");
+            terminalB.DefaultRequestHeaders.Add("X-Outlet-Id", outlet.ToString());
+            var ws = factory.Server.CreateWebSocketClient();
+            ws.ConfigureRequest = request => request.Headers.Authorization = "Bearer " + Token("valid");
+            using var socket = await ws.ConnectAsync(new Uri("wss://localhost/hubs/live-tables"), ct);
+            var frames = new Queue<string>();
+            var pending = new StringBuilder();
+            async Task Send(object message)
+            {
+                await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message) + "\u001e")),
+                    System.Net.WebSockets.WebSocketMessageType.Text, true, ct);
+            }
+            async Task<JsonElement> Receive()
+            {
+                while (frames.Count == 0)
+                {
+                    var buffer = new byte[8192];
+                    var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
+                    Assert.Equal(System.Net.WebSockets.WebSocketMessageType.Text, result.MessageType);
+                    pending.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+                    var parts = pending.ToString().Split('\u001e');
+                    pending.Clear().Append(parts[^1]);
+                    foreach (var part in parts.Take(parts.Length - 1)) frames.Enqueue(part);
+                }
+                using var json = JsonDocument.Parse(frames.Dequeue());
+                return json.RootElement.Clone();
+            }
+            async Task<JsonElement> Next()
+            {
+                while (true)
+                {
+                    var message = await Receive();
+                    if (message.GetProperty("type").GetInt32() != 6) return message;
+                }
+            }
+            async Task Event(string name)
+            {
+                var message = await Next();
+                Assert.Equal(1, message.GetProperty("type").GetInt32());
+                Assert.Equal(name, message.GetProperty("target").GetString());
+                Assert.Equal(0, message.GetProperty("arguments").GetArrayLength());
+            }
+            async Task Barrier(string id, string target, object[] arguments)
+            {
+                await Send(new { type = 1, invocationId = id, target, arguments });
+                var message = await Next();
+                Assert.Equal(3, message.GetProperty("type").GetInt32());
+                Assert.Equal(id, message.GetProperty("invocationId").GetString());
+                Assert.False(message.TryGetProperty("error", out _));
+            }
+            await Send(new { protocol = "json", version = 1 });
+            Assert.Empty((await Receive()).EnumerateObject().ToArray());
+            await Barrier("1", "Subscribe", new object[] { Tenant, outlet });
+            async Task Race(Func<Task<HttpResponseMessage>> first, Func<Task<HttpResponseMessage>> second, int[] expected)
+            {
+                var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                async Task<HttpResponseMessage> Run(Func<Task<HttpResponseMessage>> send)
+                {
+                    await start.Task.WaitAsync(ct);
+                    return await send();
+                }
+                var a = Run(first);
+                var b = Run(second);
+                start.SetResult(true);
+                var results = await Task.WhenAll(a, b);
+                using var ra = results[0];
+                using var rb = results[1];
+                Assert.Equal(expected, results.Select(r => (int)r.StatusCode).OrderBy(x => x).ToArray());
+            }
+            async Task<JsonElement> Read(HttpResponseMessage response, int expected)
+            {
+                using (response)
+                {
+                    var body = await response.Content.ReadAsStringAsync(ct);
+                    Assert.True((int)response.StatusCode == expected, $"Expected {expected}, got {(int)response.StatusCode}: {body}");
+                    if (expected == 204) return default;
+                    using var json = JsonDocument.Parse(body);
+                    return json.RootElement.Clone();
+                }
+            }
+            await Race(() => client.PostAsJsonAsync($"{LiveRoute}/{table}/open", new { version = 0, guestCount = 2 }, ct),
+                () => terminalB.PostAsJsonAsync($"{LiveRoute}/{table}/open", new { version = 0, guestCount = 2 }, ct), new[] { 204, 409 });
+            await Event("FloorChanged");
+            await Barrier("2", "Subscribe", new object[] { Tenant, outlet });
+            var row = await Read(await terminalB.GetAsync($"{LiveRoute}/{table}", ct), 200);
+            var session = row.GetProperty("sessionId").GetGuid();
+            Assert.Equal(1L, row.GetProperty("version").GetInt64());
+            await Race(() => client.PostAsJsonAsync(Route, new { orderId = order, sessionId = session }, ct),
+                () => terminalB.PostAsJsonAsync(Route, new { orderId = order, sessionId = session }, ct), new[] { 200, 201 });
+            await Event("OrdersChanged");
+            await Read(await client.PostAsJsonAsync($"{Route}/{order}/items", new { itemId = item, menuItemId = menu, version = 0, quantity = 2 }, ct), 200);
+            await Event("OrdersChanged");
+            await Race(() => client.PutAsJsonAsync($"{Route}/{order}/items/{item}", new { version = 1, quantity = 3 }, ct),
+                () => terminalB.PutAsJsonAsync($"{Route}/{order}/items/{item}", new { version = 1, quantity = 4 }, ct), new[] { 200, 409 });
+            await Event("OrdersChanged");
+            var details = await Read(await terminalB.GetAsync($"{Route}/{order}", ct), 200);
+            Assert.Equal(2L, details.GetProperty("order").GetProperty("version").GetInt64());
+            Assert.Contains(details.GetProperty("subtotal").GetDecimal(), new[] { 300m, 400m });
+            await Race(() => client.PostAsJsonAsync($"{Route}/{order}/confirm", new { version = 2 }, ct),
+                () => terminalB.PostAsJsonAsync($"{Route}/{order}/cancel", new { version = 2, reason = "Concurrent cancellation" }, ct), new[] { 200, 409 });
+            await Event("OrdersChanged");
+            await Barrier("3", "Subscribe", new object[] { Tenant, outlet });
+            Assert.Equal(1L, (long)(await Sql("SELECT count(*) FROM public.restaurant_orders WHERE id=@id", ("id", order)))!);
+            Assert.Equal(4L, (long)(await Sql("SELECT count(*) FROM public.restaurant_order_events WHERE order_id=@id", ("id", order)))!);
+            Assert.Equal(3L, (long)(await Sql("SELECT version FROM public.restaurant_orders WHERE id=@id", ("id", order)))!);
+            Assert.Contains((string?)await Sql("SELECT status FROM public.restaurant_orders WHERE id=@id", ("id", order)), new[] { "confirmed", "cancelled" });
+            Assert.Equal(1L, (long)(await Sql("SELECT count(*) FROM public.dining_session_table_assignments WHERE table_id=@id AND released_at IS NULL", ("id", table)))!);
+            await socket.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "test complete", ct);
+        }
+        finally
+        {
+            await using var cleanup = db.CreateCommand();
+            cleanup.CommandText = """
+                DELETE FROM public.restaurant_order_events WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_order_item_modifiers WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_order_items WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_orders WHERE outlet_id=@o;
+                DELETE FROM public.dining_session_table_assignments WHERE outlet_id=@o;
+                DELETE FROM public.dining_sessions WHERE outlet_id=@o;
+                DELETE FROM public.live_dining_tables WHERE outlet_id=@o;
+                DELETE FROM public.outlets WHERE id=@o;
+                DELETE FROM public.menu_items WHERE id=@m;
+                DELETE FROM public.menu_categories WHERE id=@c;
+                """;
+            cleanup.Parameters.AddWithValue("o", outlet);
+            cleanup.Parameters.AddWithValue("m", menu);
+            cleanup.Parameters.AddWithValue("c", category);
+            await cleanup.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+
     [Theory]
     [InlineData("anonymous")]
     [InlineData("wrong-signature")]
