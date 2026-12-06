@@ -8,7 +8,7 @@ describe('SetupHubComponent', () => {
     const fixture = TestBed.createComponent(SetupHubComponent);
     fixture.detectChanges();
     const links = Array.from(fixture.nativeElement.querySelectorAll('a.setup-card')) as HTMLAnchorElement[];
-    expect(links.map(link => link.getAttribute('href'))).toEqual(['/setup/general', '/setup/outlets', '/setup/tables', '/menu']);
-    expect(links.map(link => link.querySelector('h3')?.textContent?.trim())).toEqual(['General Setup', 'Outlets', 'Tables & Areas', 'Menu']);
+    expect(links.map(link => link.getAttribute('href'))).toEqual(['/setup/general', '/setup/outlets', '/setup/tables', '/menu/settings']);
+    expect(links.map(link => link.querySelector('h3')?.textContent?.trim())).toEqual(['General Setup', 'Outlets', 'Tables & Areas', 'Menu Settings']);
   });
 });

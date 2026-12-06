@@ -128,10 +128,17 @@ export const routes: Routes = [
           },
           {
             path: 'menu',
-            redirectTo: '/menu',
+            redirectTo: '/menu/settings',
             pathMatch: 'full'
           }
         ]
+      },
+      {
+        path: 'menu/settings',
+        canActivate: [permissionGuard('menu:manage'), setupRequiredGuard],
+        data: { menuSettings: true },
+        loadComponent: () =>
+          import('./features/menu/menu.component').then((m) => m.MenuComponent)
       },
       {
         path: 'menu',
