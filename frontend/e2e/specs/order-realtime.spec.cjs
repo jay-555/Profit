@@ -37,17 +37,26 @@ test('two terminals synchronize orders and recover missed updates after reconnec
   return p.getByRole('complementary',{name:'Session orders'});
  }
  const a=await open(page);
+ // Drain initial subscription invalidations before creating or selecting an order.
+ await expect(page.getByText(/^Live connection: subscribed\./)).toBeVisible();
+ await expect.poll(()=>f.requests.filter(r=>r.path.endsWith('/orders/session/'+f.session)).length).toBeGreaterThanOrEqual(2);
+ await expect(a.getByRole('button',{name:'New draft order'})).toBeEnabled();
  await a.getByRole('button',{name:'New draft order'}).click();
  await page.getByRole('button',{name:'Add Paneer'}).click();
  const lineA=a.locator('.order-line').filter({has:page.getByRole('button',{name:'Increase Paneer'})});
  await expect(lineA).toContainText('₹125.00');
  const second=await context.newPage();
+ const readsBeforeB=f.requests.filter(r=>r.path.endsWith('/orders/session/'+f.session)).length;
  const b=await open(second);
+ await expect(second.getByText(/^Live connection: subscribed\./)).toBeVisible();
+ await expect.poll(()=>f.requests.filter(r=>r.path.endsWith('/orders/session/'+f.session)).length).toBeGreaterThanOrEqual(readsBeforeB+2);
  await b.locator('button.order-choice').click();
  const lineB=b.locator('.order-line').filter({has:second.getByRole('button',{name:'Increase Paneer'})});
  await expect(lineB).toContainText('₹125.00');
  await expect.poll(()=>[...peers.values()].filter(p=>p.subscribed).length).toBe(2);
- await lineA.getByRole('button',{name:'Increase Paneer'}).click();
+ await expect(a.getByRole('alert')).toHaveCount(0);
+ await expect(lineA.getByRole('button',{name:'Increase Paneer'})).toBeEnabled();
+ await lineA.getByRole('button',{name:'Increase Paneer'}).click({timeout:10000});
  await expect(lineA).toContainText('₹250.00');
  notify();
  await expect(lineB).toContainText('₹250.00');
