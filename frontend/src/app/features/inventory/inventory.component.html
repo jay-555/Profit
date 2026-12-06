@@ -1,0 +1,518 @@
+<div class="book-page">
+  <header class="book-bar">
+    <div>
+      <p class="book-kicker">
+        {{ tenantService.activeTenant()?.name || 'Restaurant desk' }}
+        @if (outletSelection.selected(); as outlet) { · {{ outlet.name }} }
+        · {{ store.shortCount() }} low/critical · Stock Value {{ store.totalValuation() | number: '1.0-0' }}
+        @if (!store.canManageInventory()) { · Read-Only View }
+      </p>
+      <h1 class="book-title">Pantry &amp; Inventory</h1>
+    </div>
+
+    <div class="book-actions">
+      <button type="button" (click)="exportCsv()" [disabled]="store.filteredStock().length === 0">
+        Export Stock
+      </button>
+      @if (store.canManageInventory()) {
+        <button type="button" class="book-primary" (click)="openNewItemDrawer()">
+          + Add Ingredient
+        </button>
+      }
+    </div>
+  </header>
+
+  @if (store.errorMessage()) {
+    <div class="desk-alert is-error" role="alert">{{ store.errorMessage() }}</div>
+  }
+  @if (store.successMessage()) {
+    <div class="desk-alert is-info" role="status">{{ store.successMessage() }}</div>
+  }
+
+  @if (!store.selectedOutletId()) {
+    <div class="desk-alert is-error" role="status">
+      Select an outlet from the top header bar to view and manage outlet pantry balances.
+    </div>
+  }
+
+  <div class="ops-segments" role="tablist" aria-label="Inventory sections">
+    <button type="button" role="tab" class="ops-segment" [class.is-active]="activeTab() === 'stock'" (click)="activeTab.set('stock')">
+      Pantry Stock ({{ store.stock().length }})
+    </button>
+    <button type="button" role="tab" class="ops-segment" [class.is-active]="activeTab() === 'catalog'" (click)="activeTab.set('catalog')">
+      Catalog &amp; Suppliers ({{ store.items().length }} / {{ store.suppliers().length }})
+    </button>
+    <button type="button" role="tab" class="ops-segment" [class.is-active]="activeTab() === 'recipes'" (click)="activeTab.set('recipes')">
+      Dish Recipes (BOM)
+    </button>
+    <button type="button" role="tab" class="ops-segment" [class.is-active]="activeTab() === 'ledger'" (click)="activeTab.set('ledger')">
+      Stock Ledger ({{ store.movements().length }})
+    </button>
+  </div>
+
+  @if (store.loading()) {
+    <div class="book-empty">Reading the pantry...</div>
+  } @else {
+    @if (activeTab() === 'stock') {
+      <section class="desk-panel" style="padding: 12px 14px;">
+        <div class="book-filters" style="align-items: center;">
+          <button type="button" class="pill-btn" [class.is-active]="store.levelFilter() === 'all'" (click)="store.levelFilter.set('all')">All</button>
+          <button type="button" class="pill-btn" [class.is-active]="store.levelFilter() === 'healthy'" (click)="store.levelFilter.set('healthy')">In Stock</button>
+          <button type="button" class="pill-btn" [class.is-active]="store.levelFilter() === 'low'" (click)="store.levelFilter.set('low')">Low</button>
+          <button type="button" class="pill-btn" [class.is-active]="store.levelFilter() === 'critical'" (click)="store.levelFilter.set('critical')">Critical</button>
+
+          <select
+            class="desk-input"
+            style="width: auto; min-height: 36px;"
+            aria-label="Filter by store category"
+            [ngModel]="store.storeCategoryFilter()"
+            (ngModelChange)="store.storeCategoryFilter.set($event)">
+            <option value="all">All stores</option>
+            @for (cat of store.storeCategories(); track cat) {
+              <option [value]="cat">{{ cat }}</option>
+            }
+          </select>
+
+          <input
+            type="search"
+            class="desk-input book-search"
+            style="min-height: 36px; margin-left: auto; max-width: 240px;"
+            placeholder="Ingredient, SKU, supplier..."
+            [ngModel]="store.searchQuery()"
+            (ngModelChange)="store.searchQuery.set($event)" />
+        </div>
+      </section>
+
+      @if (store.filteredStock().length === 0) {
+        <div class="book-empty">No ingredients match the current pantry filters.</div>
+      } @else {
+        <div class="book-table-wrap desktop-only">
+          <table class="book-table">
+            <thead>
+              <tr>
+                <th>Ingredient</th>
+                <th>Store</th>
+                <th>On Hand</th>
+                <th>Par / Reorder</th>
+                <th>Avg Cost</th>
+                <th>Supplier</th>
+                <th>Level</th>
+                @if (store.canManageInventory()) { <th>Actions</th> }
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of store.filteredStock(); track row.inventoryItemId) {
+                <tr>
+                  <td>
+                    <strong>{{ row.name }}</strong>
+                    @if (row.sku) { <span class="sa-pill" style="margin-left: 6px;">{{ row.sku }}</span> }
+                    @if (row.lastRestockedAt) {
+                      <div class="book-muted">Last in {{ row.lastRestockedAt | date: 'short' }}</div>
+                    }
+                  </td>
+                  <td>{{ row.storeCategory }}</td>
+                  <td><strong>{{ row.quantityOnHand | number: '1.0-3' }} {{ row.baseUnit }}</strong></td>
+                  <td>{{ row.parLevel | number: '1.0-3' }} / {{ row.reorderPoint | number: '1.0-3' }} {{ row.baseUnit }}</td>
+                  <td>{{ row.avgUnitCost | number: '1.2-2' }}</td>
+                  <td>{{ row.supplierName || '—' }}</td>
+                  <td>
+                    <span class="pantry-level" [attr.data-level]="row.stockLevel">
+                      {{ levelLabel(row) }}
+                    </span>
+                  </td>
+                  @if (store.canManageInventory()) {
+                    <td>
+                      <div class="book-row-actions">
+                        <button type="button" class="book-primary" (click)="openRestockDrawer(row)">Restock</button>
+                        <button type="button" (click)="openAdjustDrawer(row)">Wastage / Audit</button>
+                        <button type="button" (click)="openParDrawer(row)">Par</button>
+                      </div>
+                    </td>
+                  }
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card-grid mobile-only">
+          @for (row of store.filteredStock(); track row.inventoryItemId) {
+            <article class="book-card">
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <strong>{{ row.name }}</strong>
+                <span class="pantry-level" [attr.data-level]="row.stockLevel">{{ levelLabel(row) }}</span>
+              </div>
+              <p class="book-muted" style="margin: 0;">{{ row.storeCategory }} · {{ row.supplierName || 'No supplier' }}</p>
+              <p style="margin: 0;"><strong>{{ row.quantityOnHand | number: '1.0-3' }} {{ row.baseUnit }}</strong> on hand (par {{ row.parLevel | number: '1.0-3' }})</p>
+              @if (store.canManageInventory()) {
+                <div class="book-row-actions">
+                  <button type="button" class="book-primary" (click)="openRestockDrawer(row)">Restock</button>
+                  <button type="button" (click)="openAdjustDrawer(row)">Adjust</button>
+                </div>
+              }
+            </article>
+          }
+        </div>
+      }
+    }
+
+    @if (activeTab() === 'catalog') {
+      <div class="two-col">
+        <section class="book-card desk-form">
+          <div class="ops-panel-head" style="padding: 0;">
+            <h2 class="ops-panel-title">Suppliers ({{ store.suppliers().length }})</h2>
+            @if (store.canManageInventory()) {
+              <div class="book-actions">
+                <button type="button" class="book-primary" (click)="openNewSupplierDrawer()">+ Add Supplier</button>
+              </div>
+            }
+          </div>
+          <ul class="closure-list">
+            @for (sup of store.suppliers(); track sup.id) {
+              <li>
+                <span>
+                  <strong>{{ sup.name }}</strong>
+                  @if (sup.phone) { <small class="book-muted"> · {{ sup.phone }}</small> }
+                </span>
+                @if (store.canManageInventory()) {
+                  <button type="button" (click)="openEditSupplierDrawer(sup)">Edit</button>
+                }
+              </li>
+            }
+          </ul>
+        </section>
+
+        <section class="book-card desk-form">
+          <div class="ops-panel-head" style="padding: 0;">
+            <h2 class="ops-panel-title">Master Ingredients ({{ store.items().length }})</h2>
+            @if (store.canManageInventory()) {
+              <div class="book-actions">
+                <button type="button" class="book-primary" (click)="openNewItemDrawer()">+ Add Ingredient</button>
+              </div>
+            }
+          </div>
+          <ul class="closure-list">
+            @for (it of store.items(); track it.id) {
+              <li>
+                <span>
+                  <strong>{{ it.name }}</strong>
+                  <small class="book-muted"> · {{ it.storeCategory }} · {{ it.baseUnit }}</small>
+                </span>
+                @if (store.canManageInventory()) {
+                  <button type="button" (click)="openEditItemDrawer(it)">Edit</button>
+                }
+              </li>
+            }
+          </ul>
+        </section>
+      </div>
+    }
+
+    @if (activeTab() === 'recipes') {
+      <section class="book-card desk-form">
+        <h2 style="margin: 0;">Dish Recipe Builder (BOM)</h2>
+        <div class="book-filters">
+          <label style="min-width: 260px;">
+            <span>Select Dish</span>
+            <select class="desk-input" [ngModel]="selectedRecipeMenuItemId()" (ngModelChange)="selectRecipeDish($event)">
+              <option [ngValue]="null">Choose a dish...</option>
+              @for (dish of store.menuItems(); track dish.id) {
+                <option [ngValue]="dish.id">{{ dish.name }} ({{ dish.categoryName }})</option>
+              }
+            </select>
+          </label>
+        </div>
+
+        @if (selectedRecipeMenuItemId()) {
+          @if (store.canManageInventory()) {
+            <div style="display: flex; flex-direction: column; gap: 10px;">
+              @for (line of recipeDraftLines(); track $index; let ri = $index) {
+                <div class="book-filters" style="align-items: end;">
+                  <label style="flex: 1;">
+                    <span>Ingredient</span>
+                    <select class="desk-input" [(ngModel)]="line.inventoryItemId" [name]="'rIng' + ri" (ngModelChange)="syncRecipeUnit(ri)">
+                      @for (ing of store.items(); track ing.id) {
+                        <option [value]="ing.id">{{ ing.name }} ({{ ing.baseUnit }})</option>
+                      }
+                    </select>
+                  </label>
+                  <label style="width: 140px;">
+                    <span>Quantity</span>
+                    <input class="desk-input" type="number" min="0.001" step="0.001" [(ngModel)]="line.quantityRequired" [name]="'rQty' + ri" />
+                  </label>
+                  <label style="width: 100px;">
+                    <span>Unit</span>
+                    <select class="desk-input" [(ngModel)]="line.unit" [name]="'rUnit' + ri">
+                      <option value="kg">kg</option>
+                      <option value="g">g</option>
+                      <option value="l">l</option>
+                      <option value="ml">ml</option>
+                      <option value="pcs">pcs</option>
+                    </select>
+                  </label>
+                  <button type="button" class="btn-danger-outline" (click)="removeRecipeLine(ri)">Remove</button>
+                </div>
+              }
+              <div class="book-actions">
+                <button type="button" (click)="addRecipeLine()">+ Add Ingredient Line</button>
+                <button type="button" class="book-primary" [disabled]="store.saving()" (click)="saveRecipe()">
+                  Save Recipe
+                </button>
+              </div>
+            </div>
+          } @else {
+            <ul class="closure-list">
+              @for (line of recipeLinesForDish(); track line.id) {
+                <li>
+                  <span><strong>{{ line.ingredientName }}</strong></span>
+                  <span>{{ line.quantityRequired }} {{ line.unit }}</span>
+                </li>
+              }
+            </ul>
+          }
+        }
+      </section>
+    }
+
+    @if (activeTab() === 'ledger') {
+      @if (store.movements().length === 0) {
+        <div class="book-empty">No stock movements logged for this outlet yet.</div>
+      } @else {
+        <div class="book-table-wrap">
+          <table class="book-table">
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>Ingredient</th>
+                <th>Type</th>
+                <th>Change</th>
+                <th>Balance After</th>
+                <th>Unit Cost</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (m of store.movements(); track m.id) {
+                <tr>
+                  <td>{{ m.createdAt | date: 'short' }}</td>
+                  <td><strong>{{ m.itemName }}</strong></td>
+                  <td><span class="sa-pill">{{ m.movementType.replace('_', ' ') }}</span></td>
+                  <td>
+                    <strong [style.color]="m.quantityDelta >= 0 ? 'var(--status-success-ink)' : 'var(--status-danger-ink)'">
+                      {{ m.quantityDelta >= 0 ? '+' : '' }}{{ m.quantityDelta | number: '1.0-3' }} {{ m.baseUnit }}
+                    </strong>
+                  </td>
+                  <td>{{ m.balanceAfter | number: '1.0-3' }} {{ m.baseUnit }}</td>
+                  <td>{{ m.unitCost | number: '1.2-2' }}</td>
+                  <td>{{ m.reason || '—' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    }
+  }
+</div>
+
+<!-- Restock / GRN Drawer -->
+@if (restockTarget(); as row) {
+  <div class="drawer-backdrop" (click)="closeDrawers($event)" role="dialog" aria-modal="true">
+    <section class="drawer-panel">
+      <div class="ops-panel-head" style="padding: 0 0 8px;">
+        <h2 class="ops-panel-title">Receive Stock · {{ row.name }}</h2>
+        <div class="book-actions"><button type="button" (click)="restockTarget.set(null)">Close (Esc)</button></div>
+      </div>
+      @if (drawerError()) { <div class="desk-alert is-error">{{ drawerError() }}</div> }
+      <form (ngSubmit)="submitRestock()" class="desk-form">
+        <label>
+          Movement Type
+          <select class="desk-input" [(ngModel)]="restockForm.movementType" name="rType">
+            <option value="grn_receipt">Vendor Delivery (GRN)</option>
+            <option value="restock">Manual Restock</option>
+            <option value="transfer_in">Transfer In</option>
+          </select>
+        </label>
+        <label>
+          Quantity ({{ row.baseUnit }}) *
+          <input class="desk-input" type="number" min="0.001" step="0.001" required [(ngModel)]="restockForm.quantity" name="rQty" />
+        </label>
+        <label>
+          Unit Cost *
+          <input class="desk-input" type="number" min="0" step="0.01" required [(ngModel)]="restockForm.unitCost" name="rCost" />
+        </label>
+        <label>
+          Invoice / Note
+          <input class="desk-input" [(ngModel)]="restockForm.reason" name="rReason" placeholder="Invoice # or note" />
+        </label>
+        <div class="desk-form-actions">
+          <button type="submit" class="book-primary" [disabled]="store.saving()">Record Receipt</button>
+        </div>
+      </form>
+    </section>
+  </div>
+}
+
+<!-- Wastage / Adjustment / Stock-Take Drawer -->
+@if (adjustTarget(); as row) {
+  <div class="drawer-backdrop" (click)="closeDrawers($event)" role="dialog" aria-modal="true">
+    <section class="drawer-panel">
+      <div class="ops-panel-head" style="padding: 0 0 8px;">
+        <h2 class="ops-panel-title">Adjust / Wastage · {{ row.name }}</h2>
+        <div class="book-actions"><button type="button" (click)="adjustTarget.set(null)">Close (Esc)</button></div>
+      </div>
+      @if (drawerError()) { <div class="desk-alert is-error">{{ drawerError() }}</div> }
+      <p class="book-muted">Current balance: <strong>{{ row.quantityOnHand | number: '1.0-3' }} {{ row.baseUnit }}</strong></p>
+      <form (ngSubmit)="submitAdjust()" class="desk-form">
+        <label>
+          Adjustment Type
+          <select class="desk-input" [(ngModel)]="adjustForm.movementType" name="aType">
+            <option value="wastage">Wastage (- qty)</option>
+            <option value="spoilage">Spoilage (- qty)</option>
+            <option value="stock_take">Physical Stock-Take (exact count)</option>
+            <option value="adjustment">Manual Delta (+/- qty)</option>
+          </select>
+        </label>
+        <label>
+          Quantity ({{ row.baseUnit }}) *
+          <input class="desk-input" type="number" step="0.001" required [(ngModel)]="adjustForm.quantity" name="aQty" />
+        </label>
+        <label>
+          Reason *
+          <input class="desk-input" required [(ngModel)]="adjustForm.reason" name="aReason" placeholder="e.g. Spoiled in cold room" />
+        </label>
+        <div class="desk-form-actions">
+          <button type="submit" class="book-primary" [disabled]="store.saving()">Save Adjustment</button>
+        </div>
+      </form>
+    </section>
+  </div>
+}
+
+<!-- Par Level Drawer -->
+@if (parTarget(); as row) {
+  <div class="drawer-backdrop" (click)="closeDrawers($event)" role="dialog" aria-modal="true">
+    <section class="drawer-panel">
+      <div class="ops-panel-head" style="padding: 0 0 8px;">
+        <h2 class="ops-panel-title">Par &amp; Reorder · {{ row.name }}</h2>
+        <div class="book-actions"><button type="button" (click)="parTarget.set(null)">Close (Esc)</button></div>
+      </div>
+      <form (ngSubmit)="submitPar()" class="desk-form">
+        <label>
+          Par Level ({{ row.baseUnit }})
+          <input class="desk-input" type="number" min="0" step="0.001" [(ngModel)]="parForm.parLevel" name="pPar" />
+        </label>
+        <label>
+          Reorder Point ({{ row.baseUnit }})
+          <input class="desk-input" type="number" min="0" step="0.001" [(ngModel)]="parForm.reorderPoint" name="pReo" />
+        </label>
+        <div class="desk-form-actions">
+          <button type="submit" class="book-primary" [disabled]="store.saving()">Save Levels</button>
+        </div>
+      </form>
+    </section>
+  </div>
+}
+
+<!-- Add / Edit Ingredient Drawer -->
+@if (itemDrawerOpen()) {
+  <div class="drawer-backdrop" (click)="closeDrawers($event)" role="dialog" aria-modal="true">
+    <section class="drawer-panel">
+      <div class="ops-panel-head" style="padding: 0 0 8px;">
+        <h2 class="ops-panel-title">{{ editingItemId() ? 'Edit Ingredient' : 'Add Ingredient' }}</h2>
+        <div class="book-actions"><button type="button" (click)="itemDrawerOpen.set(false)">Close (Esc)</button></div>
+      </div>
+      @if (drawerError()) { <div class="desk-alert is-error">{{ drawerError() }}</div> }
+      <form (ngSubmit)="submitItem()" class="desk-form">
+        <label>
+          Ingredient Name *
+          <input class="desk-input" required [(ngModel)]="itemForm.name" name="iName" placeholder="e.g. Malai Paneer" />
+        </label>
+        <label>
+          SKU (Optional)
+          <input class="desk-input" [(ngModel)]="itemForm.sku" name="iSku" placeholder="PAN-01" />
+        </label>
+        <label>
+          Store Category
+          <select class="desk-input" [(ngModel)]="itemForm.storeCategory" name="iStore">
+            @for (cat of defaultStores; track cat) {
+              <option [value]="cat">{{ cat }}</option>
+            }
+          </select>
+        </label>
+        <label>
+          Base Unit *
+          <select class="desk-input" [(ngModel)]="itemForm.baseUnit" name="iUnit">
+            <option value="kg">kg</option>
+            <option value="g">g</option>
+            <option value="l">l</option>
+            <option value="ml">ml</option>
+            <option value="pcs">pcs</option>
+          </select>
+        </label>
+        <label>
+          Default Supplier
+          <select class="desk-input" [(ngModel)]="itemForm.defaultSupplierId" name="iSup">
+            <option [ngValue]="null">None</option>
+            @for (sup of store.suppliers(); track sup.id) {
+              <option [ngValue]="sup.id">{{ sup.name }}</option>
+            }
+          </select>
+        </label>
+        @if (!editingItemId()) {
+          <div class="desk-grid">
+            <label>
+              Initial Par Level
+              <input class="desk-input" type="number" min="0" step="0.001" [(ngModel)]="itemForm.initialParLevel" name="iPar" />
+            </label>
+            <label>
+              Reorder Point
+              <input class="desk-input" type="number" min="0" step="0.001" [(ngModel)]="itemForm.initialReorderPoint" name="iReo" />
+            </label>
+          </div>
+        }
+        <div class="desk-form-actions">
+          <button type="submit" class="book-primary" [disabled]="store.saving()">Save Ingredient</button>
+        </div>
+      </form>
+    </section>
+  </div>
+}
+
+<!-- Add / Edit Supplier Drawer -->
+@if (supplierDrawerOpen()) {
+  <div class="drawer-backdrop" (click)="closeDrawers($event)" role="dialog" aria-modal="true">
+    <section class="drawer-panel">
+      <div class="ops-panel-head" style="padding: 0 0 8px;">
+        <h2 class="ops-panel-title">{{ editingSupplierId() ? 'Edit Supplier' : 'Add Supplier' }}</h2>
+        <div class="book-actions"><button type="button" (click)="supplierDrawerOpen.set(false)">Close (Esc)</button></div>
+      </div>
+      @if (drawerError()) { <div class="desk-alert is-error">{{ drawerError() }}</div> }
+      <form (ngSubmit)="submitSupplier()" class="desk-form">
+        <label>
+          Supplier Name *
+          <input class="desk-input" required [(ngModel)]="supplierForm.name" name="sName" placeholder="e.g. Fresh Dairy Co" />
+        </label>
+        <label>
+          Contact Person
+          <input class="desk-input" [(ngModel)]="supplierForm.contactName" name="sContact" />
+        </label>
+        <label>
+          Phone
+          <input class="desk-input" [(ngModel)]="supplierForm.phone" name="sPhone" />
+        </label>
+        <label>
+          Email
+          <input class="desk-input" type="email" [(ngModel)]="supplierForm.email" name="sEmail" />
+        </label>
+        <label>
+          GSTIN
+          <input class="desk-input" [(ngModel)]="supplierForm.gstNumber" name="sGst" />
+        </label>
+        <div class="desk-form-actions">
+          <button type="submit" class="book-primary" [disabled]="store.saving()">Save Supplier</button>
+        </div>
+      </form>
+    </section>
+  </div>
+}

@@ -1,4 +1,5 @@
 using HospitalityOS.Application.Abstractions.Admin;
+using HospitalityOS.Application.Abstractions.Inventory;
 using HospitalityOS.Application.Abstractions.Menu;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Application.Services;
@@ -20,6 +21,7 @@ public static class DependencyInjection
         services.AddScoped<IDiningSetupService, DiningSetupService>();
 
         services.AddScoped<IMenuService, MenuService>();
+        services.AddScoped<IInventoryService, InventoryService>();
 
         return services;
     }

@@ -163,6 +163,12 @@ export const routes: Routes = [
           import('./features/menu/menu.component').then((m) => m.MenuComponent)
       },
       {
+        path: 'inventory',
+        canActivate: [permissionGuard(DESK_ACCESS.inventory), setupRequiredGuard],
+        loadComponent: () =>
+          import('./features/inventory/inventory.component').then((m) => m.InventoryComponent)
+      },
+      {
         path: 'members',
         canActivate: [permissionGuard(DESK_ACCESS.team), setupRequiredGuard],
         loadComponent: () =>
