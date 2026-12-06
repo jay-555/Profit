@@ -77,6 +77,7 @@ export interface MenuItemVariant {
 }
 
 export interface UpsertMenuItemVariantRequest {
+  id?: string | null;
   name: string;
   price: number;
   costPrice: number;
@@ -97,6 +98,7 @@ export interface ModifierOption {
 }
 
 export interface UpsertModifierOptionRequest {
+  id?: string | null;
   name: string;
   price: number;
   dietaryType: DietaryType;
@@ -116,6 +118,7 @@ export interface ModifierGroup {
 }
 
 export interface UpsertModifierGroupRequest {
+  id?: string | null;
   name: string;
   minSelections: number;
   maxSelections: number;

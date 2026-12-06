@@ -73,7 +73,8 @@ public sealed record UpsertMenuItemVariantRequest(
     decimal CostPrice = 0,
     string? Sku = null,
     int SortOrder = 0,
-    bool IsAvailable = true);
+    bool IsAvailable = true,
+    Guid? Id = null);
 
 public sealed record ModifierOptionDto(
     Guid Id,
@@ -90,7 +91,8 @@ public sealed record UpsertModifierOptionRequest(
     decimal Price = 0,
     string DietaryType = "veg",
     bool IsAvailable = true,
-    int SortOrder = 0);
+    int SortOrder = 0,
+    Guid? Id = null);
 
 public sealed record ModifierGroupDto(
     Guid Id,
@@ -107,7 +109,8 @@ public sealed record UpsertModifierGroupRequest(
     int MinSelections = 0,
     int MaxSelections = 1,
     int SortOrder = 0,
-    IReadOnlyList<UpsertModifierOptionRequest>? Options = null);
+    IReadOnlyList<UpsertModifierOptionRequest>? Options = null,
+    Guid? Id = null);
 
 public sealed record OutletMenuItemOverrideDto(
     Guid Id,

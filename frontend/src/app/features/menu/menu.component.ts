@@ -184,6 +184,7 @@ export class MenuComponent implements OnInit {
       prepTimeMinutes: item.prepTimeMinutes,
       taxCategory: item.taxCategory,
       variants: item.variants.map((v) => ({
+        id: v.id,
         name: v.name,
         price: v.price,
         costPrice: v.costPrice,
@@ -192,11 +193,13 @@ export class MenuComponent implements OnInit {
         isAvailable: v.isAvailable
       })),
       modifierGroups: item.modifierGroups.map((g) => ({
+        id: g.id,
         name: g.name,
         minSelections: g.minSelections,
         maxSelections: g.maxSelections,
         sortOrder: g.sortOrder,
         options: g.options.map((o) => ({
+        id: o.id,
           name: o.name,
           price: o.price,
           dietaryType: o.dietaryType,
