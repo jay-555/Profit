@@ -814,7 +814,7 @@ public sealed class OrderHttpAuthenticationTests
         var frames = new Queue<string>();
         async Task Send(object message)
         {
-            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message) + "\\u001e");
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message) + "\u001e");
             await socket.SendAsync(new ArraySegment<byte>(bytes), System.Net.WebSockets.WebSocketMessageType.Text, true, ct);
         }
         async Task<JsonElement> Receive()
@@ -825,7 +825,7 @@ public sealed class OrderHttpAuthenticationTests
                 var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
                 Assert.Equal(System.Net.WebSockets.WebSocketMessageType.Text, result.MessageType);
                 pending.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
-                var parts = pending.ToString().Split('\\u001e');
+                var parts = pending.ToString().Split('\u001e');
                 pending.Clear().Append(parts[^1]);
                 foreach (var part in parts.Take(parts.Length - 1)) frames.Enqueue(part);
             }
