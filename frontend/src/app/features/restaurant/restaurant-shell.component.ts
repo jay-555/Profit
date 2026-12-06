@@ -113,7 +113,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             }
             <strong>{{ tenantService.activeTenant()?.name || 'Restaurant desk' }}</strong>
           </div>
-          @if (tenantService.activeTenant()?.role === 'owner') { <app-outlet-context-selector /> }
+          @if (permissionService.hasPermission('tenant:read') && tenantService.activeTenant()) { <app-outlet-context-selector /> }
           <div class="desk-account">
             <button
               type="button"

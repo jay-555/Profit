@@ -1,4 +1,4 @@
-import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
@@ -18,6 +18,7 @@ export class OutletSelectionService {
     this.blockers.update(items => [...items, check]);
     return () => this.blockers.update(items => items.filter(item => item !== check));
   }
+  readonly loaded = signal(false);
   readonly choices = signal<OutletChoice[]>([]);
   readonly selected = signal<OutletChoice | null>(null);
   readonly loading = signal(false);
@@ -26,22 +27,24 @@ export class OutletSelectionService {
     effect(() => {
       const tenant = this.tenant.activeTenantId();
       const user = this.auth.user()?.id;
-      void this.load(tenant, user);
+      const role = this.tenant.activeTenant()?.role;
+      untracked(() => void this.load(tenant, user, role));
     });
   }
   private key(tenant: string, user: string) { return 'hos_outlet_' + user + '_' + tenant; }
   private read(key: string) { try { return sessionStorage.getItem(key); } catch { return null; } }
   private write(key: string, id: string) { try { if (id) sessionStorage.setItem(key, id); else sessionStorage.removeItem(key); } catch {} }
-  reload() { if (this.blocked() || this.loading()) return; void this.load(this.tenant.activeTenantId(), this.auth.user()?.id); }
-  private async load(tenant: string | null, user: string | undefined) {
+  reload() { if (this.blocked() || this.loading()) return; void this.load(this.tenant.activeTenantId(), this.auth.user()?.id, this.tenant.activeTenant()?.role); }
+  private async load(tenant: string | null, user: string | undefined, role: string | undefined) {
     const generation = ++this.generation;
-    this.choices.set([]); this.selected.set(null); this.error.set(''); this.loading.set(false);
-    if (!tenant || !user || this.tenant.activeTenant()?.role?.toLowerCase() !== 'owner') return;
+    this.loaded.set(false); this.choices.set([]); this.selected.set(null); this.error.set(''); this.loading.set(false);
+    if (!tenant || !user || !role || !['owner','admin','staff','viewer'].includes(role.toLowerCase())) return;
     this.loading.set(true);
     try {
       const items = await firstValueFrom(this.http.get<OutletChoice[]>(this.url + '/available'));
       if (!this.current(generation, tenant, user)) return;
       this.choices.set(items.filter(o => o.tenantId === tenant && o.isActive));
+      this.loaded.set(true);
       const saved = this.read(this.key(tenant, user));
       const id = this.choices().find(o => o.id === saved)?.id ?? (this.choices().length === 1 ? this.choices()[0].id : '');
       this.write(this.key(tenant, user), '');
@@ -66,7 +69,7 @@ export class OutletSelectionService {
       if (!this.current(generation, tenant, user)) return;
       if (item.id !== id || item.tenantId !== tenant || !item.isActive) throw new Error('Invalid outlet');
       this.selected.set(item); this.write(this.key(tenant, user), id);
-    } catch { if (this.current(generation, tenant, user)) this.error.set('Unable to validate outlet. Refresh and try again.'); }
+    } catch { if (this.current(generation, tenant, user)) { this.choices.set([]); this.loaded.set(false); this.error.set('Unable to validate outlet. Refresh and try again.'); } }
     finally { if (this.current(generation, tenant, user)) this.loading.set(false); }
   }
 }
