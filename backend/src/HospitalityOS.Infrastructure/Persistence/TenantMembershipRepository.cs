@@ -245,19 +245,25 @@ public sealed class TenantMembershipRepository : ITenantMembershipRepository
             SET role = @role,
                 is_active = @isActive
             WHERE id = @memberId
-              AND tenant_id = @tenantId;
+              AND tenant_id = @tenantId
+              AND (role <> 'owner' OR NOT is_active OR (@role = 'owner' AND @isActive)
+                   OR (SELECT COUNT(*) FROM public.tenant_members WHERE tenant_id = @tenantId AND role = 'owner' AND is_active) > 1);
             """;
 
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
 
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
+        await LockTenantAsync(connection, transaction, tenantId, cancellationToken);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("role", role);
         command.Parameters.AddWithValue("isActive", isActive);
         command.Parameters.AddWithValue("memberId", memberId);
         command.Parameters.AddWithValue("tenantId", tenantId);
 
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+            throw new MembershipMutationConflictException();
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task RemoveMemberAsync(
@@ -268,17 +274,32 @@ public sealed class TenantMembershipRepository : ITenantMembershipRepository
         const string sql = """
             DELETE FROM public.tenant_members
             WHERE id = @memberId
-              AND tenant_id = @tenantId;
+              AND tenant_id = @tenantId
+              AND (role <> 'owner' OR NOT is_active
+                   OR (SELECT COUNT(*) FROM public.tenant_members WHERE tenant_id = @tenantId AND role = 'owner' AND is_active) > 1);
             """;
 
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
 
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
+        await LockTenantAsync(connection, transaction, tenantId, cancellationToken);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("memberId", memberId);
         command.Parameters.AddWithValue("tenantId", tenantId);
 
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+            throw new MembershipMutationConflictException();
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private static async Task LockTenantAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid tenantId, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT id FROM public.tenants WHERE id = @tenantId AND is_active FOR UPDATE", connection, transaction);
+        command.Parameters.AddWithValue("tenantId", tenantId);
+        if (await command.ExecuteScalarAsync(ct) is null)
+            throw new MembershipMutationConflictException();
     }
 
     private static TenantMemberDto ReadMember(NpgsqlDataReader reader) =>

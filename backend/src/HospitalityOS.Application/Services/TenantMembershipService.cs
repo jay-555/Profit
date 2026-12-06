@@ -107,7 +107,14 @@ public sealed class TenantMembershipService : ITenantMembershipService
             }
         }
 
-        await _repository.UpdateMemberAsync(tenantId, memberId, targetRole, targetActive, cancellationToken);
+        try
+        {
+            await _repository.UpdateMemberAsync(tenantId, memberId, targetRole, targetActive, cancellationToken);
+        }
+        catch (MembershipMutationConflictException)
+        {
+            return new MemberMutationResult(false, 409, "Membership changed or mutation would remove the last active owner. Refresh and retry.");
+        }
 
         var updated = existing with { Role = targetRole, IsActive = targetActive };
         return new MemberMutationResult(true, 200, Member: updated);
@@ -140,7 +147,14 @@ public sealed class TenantMembershipService : ITenantMembershipService
             }
         }
 
-        await _repository.RemoveMemberAsync(tenantId, memberId, cancellationToken);
+        try
+        {
+            await _repository.RemoveMemberAsync(tenantId, memberId, cancellationToken);
+        }
+        catch (MembershipMutationConflictException)
+        {
+            return new MemberMutationResult(false, 409, "Membership changed or mutation would remove the last active owner. Refresh and retry.");
+        }
         return new MemberMutationResult(true, 204);
     }
 }
