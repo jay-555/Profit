@@ -6,6 +6,8 @@ test('two terminals synchronize orders and recover missed updates after reconnec
  const f=await installOrders(context);
  const peers=new Map();
  const subscriptions=[];
+ let holdSubscriptions=false;
+ const held=[];
  // Real browser SignalR client, simulated server protocol. Do not contact a live hub.
  await context.route('**/hubs/live-tables/negotiate*',route=>route.fulfill({json:{
   negotiateVersion:1,connectionId:'fixture',connectionToken:'fixture',availableTransports:[{transport:'WebSockets',transferFormats:['Text']}]
@@ -20,9 +22,8 @@ test('two terminals synchronize orders and recover missed updates after reconnec
     if(m.protocol==='json'){ws.send('{}'+sep);continue;}
     if(m.type===6)continue;
     if(m.type===1&&m.target==='Subscribe'){
-     subscriptions.push(m.arguments);
-     peer.subscribed=true;
-     ws.send(JSON.stringify({type:3,invocationId:m.invocationId})+sep);
+     const complete=()=>{subscriptions.push(m.arguments);peer.subscribed=true;ws.send(JSON.stringify({type:3,invocationId:m.invocationId})+sep);};
+     if(holdSubscriptions)held.push(complete);else complete();
     }
    }
   });
@@ -52,9 +53,13 @@ test('two terminals synchronize orders and recover missed updates after reconnec
  await expect(lineB).toContainText('₹250.00');
  // Drop both transports; suppress notifications until the next subscription.
  const before=subscriptions.length;
+ holdSubscriptions=true;
  for(const p of peers.values()){p.subscribed=false;p.ws.close({code:1011,reason:'fixture disconnect'});}
  await lineA.getByRole('button',{name:'Increase Paneer'}).click();
  await expect(lineA).toContainText('₹375.00');
+ await expect(lineB).toContainText('₹250.00');
+ holdSubscriptions=false;
+ for(const complete of held.splice(0))complete();
  await expect.poll(()=>subscriptions.length,{timeout:20000}).toBeGreaterThanOrEqual(before+2);
  // Reconnect itself must invalidate state; no explicit event is sent here.
  await expect(lineB).toContainText('₹375.00',{timeout:10000});
