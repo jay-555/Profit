@@ -7,6 +7,7 @@ const baseline={
  'order-customization.spec.cjs':['required selections, effective pricing and editing customization'],
  'order-items.spec.cjs':['create draft, edit items, reopen and remove'],
  'order-lifecycle.spec.cjs':['confirm draft after review and retain read-only audit','cancel requires reason and acknowledgement and preserves history'],
+ 'order-realtime.spec.cjs':['two terminals synchronize orders and recover missed updates after reconnect'],
  'order-recovery.spec.cjs':['stale mutation requires refresh before retry','lost create response retries same ID after reload','unsaved notes block navigation and outlet switch until discarded']
 };
 const report=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
