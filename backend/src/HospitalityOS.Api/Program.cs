@@ -75,10 +75,12 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseRouting();
 app.UseCors(CorsExtensions.FrontendPolicyName);
 app.UseAuthentication();
 app.UseMiddleware<TenantResolutionMiddleware>();
 app.UseAuthorization();
+app.UseMiddleware<OutletResolutionMiddleware>();
 app.MapControllers();
 
 app.Run();

@@ -22,15 +22,12 @@ public sealed class OutletContextController(ITenantContext tenant, IOutletContex
     }
 
     [HttpGet]
+    [RequireOutlet]
     public async Task<IActionResult> Current(CancellationToken ct)
     {
-        if (!tenant.HasTenant || tenant.MembershipRole != AppRoles.Owner) return Forbid();
-        if (!OutletSelection.TryParse(Request.Headers["X-Outlet-Id"].ToArray(), out var id))
-            return Problem(statusCode: 400, detail: "Select a valid outlet.");
+        if (!tenant.HasTenant || outlet.OutletId is not Guid id) return Forbid();
         var available = OutletSelection.Accessible(tenant.TenantId!.Value, await menu.GetOutletsAsync(tenant.TenantId.Value, ct));
         var selected = available.FirstOrDefault(o => o.Id == id);
-        if (selected is null) return Forbid();
-        outlet.SetOutlet(selected.Id);
-        return Ok(selected);
+        return selected is null ? Forbid() : Ok(selected);
     }
 }
