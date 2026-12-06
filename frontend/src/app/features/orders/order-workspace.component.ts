@@ -23,7 +23,11 @@ export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
   readonly realtime=inject(LiveTablesRealtimeService);
   readonly remoteDirty=signal(false);
-  readonly notesEditing=signal(false);
+  readonly noteDrafts=signal<Record<string,string>>({});
+  readonly notesEditing=computed(()=>Object.keys(this.noteDrafts()).length>0);
+  editNote(line:OrderLine,value:string){
+    this.noteDrafts.update(old=>{const next={...old};if(value===(line.notes??''))delete next[line.id];else next[line.id]=value;return next;});
+  }
   readonly workspaceLoading=signal(false);
   private readonly route=inject(ActivatedRoute);
   private readonly params=toSignal(this.route.paramMap,{initialValue:this.route.snapshot.paramMap});
@@ -73,10 +77,10 @@ export class OrderWorkspaceComponent {
     catch{this.storageError.set('Could not clear recovery record. Reopen the same draft before creating another.');return;}
     this.attempt.set(null);
   }
-  canLeave(){return !this.store.busy();}
+  canLeave(){return !this.store.busy()&&!this.notesEditing();}
   beginReview(action:'confirm'|'cancel'){
     const d=this.details(),context=this.context();
-    if(!context||!this.canEdit()||!d||(action==='confirm'&&!d.items.length))return;
+    if(this.notesEditing()||!context||!this.canEdit()||!d||(action==='confirm'&&!d.items.length))return;
     this.customization.set(null);this.reason.set('');this.preset.set('');this.acknowledged.set(false);this.feedback.set('');
     this.review.set({context,id:d.order.id,version:d.order.version,action});
   }
@@ -107,6 +111,7 @@ export class OrderWorkspaceComponent {
     return [...merged.values()];
   });
   async createDraft(){
+    if(this.notesEditing())return;
     this.customization.set(null);this.review.set(null);
     const ctx=this.context();
     if(!ctx||!this.current()||this.store.busy()||this.store.loading()||this.store.recoveryRequired()&&!this.pendingCreate())return;
@@ -118,6 +123,7 @@ export class OrderWorkspaceComponent {
     if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,a.id);
   }
   async recover(){
+    if(this.notesEditing())return;
     this.customization.set(null);
     const ctx=this.context();
     if(!ctx||!this.current()||this.store.busy()||this.store.loading())return;
@@ -144,7 +150,7 @@ export class OrderWorkspaceComponent {
   }
   editCustomization(line:OrderLine){
     const context=this.context(),d=this.details(),item=this.current()?.menu.items.find(i=>i.id===line.menuItemId);
-    if(!context||!d||!this.canEdit()||!d.items.includes(line)||!item?.available)return;
+    if(this.notesEditing()||!context||!d||!this.canEdit()||!d.items.includes(line)||!item?.available)return;
     this.review.set(null);
     this.variant.set(item.variants.some(v=>v.id===line.variantId&&v.isAvailable)?line.variantId:null);
     this.options.set(line.modifiers.flatMap(m=>m.modifierOptionId&&item.groups.some(g=>g.options.some(o=>o.id===m.modifierOptionId&&o.isAvailable))?[m.modifierOptionId]:[]));
@@ -160,31 +166,36 @@ export class OrderWorkspaceComponent {
   }
   addDish(id:string){
     const item=this.current()?.menu.items.find(i=>i.id===id);
-    if(!this.canEdit()||!item?.available||this.review())return;
+    if(this.notesEditing()||!this.canEdit()||!item?.available||this.review())return;
     if(item.requiresSelection){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});return;}
     void this.store.add(crypto.randomUUID(),id,1);
   }
   changeQuantity(line:OrderLine,delta:number){
-    if(!this.canEdit()||this.review()||!this.details()?.items.includes(line))return;
+    if(this.notesEditing()||!this.canEdit()||this.review()||!this.details()?.items.includes(line))return;
     const q=line.quantity+delta;
     if(q>=1&&q<=99)void this.store.update(line.id,q,line.notes);
   }
   async saveNotes(line:OrderLine,notes:string){
     if(!this.canEdit()||this.review()||!this.details()?.items.includes(line)||notes.length>500)return;
+    const ctx=this.context(),order=this.details()?.order;
     await this.store.update(line.id,line.quantity,notes.trim()||null);
-    if(!this.store.recoveryRequired())this.notesEditing.set(false);
+    if(this.context()===ctx&&this.details()?.order.id===order?.id&&
+      (this.details()?.order.version??-1)>(order?.version??-1)&&!this.store.recoveryRequired()){
+      this.noteDrafts.update(old=>{const next={...old};if(next[line.id]===notes)delete next[line.id];return next;});
+    }
   }
   removeLine(line:OrderLine){
-    if(this.canEdit()&&!this.review()&&this.details()?.items.includes(line))void this.store.remove(line.id);
+    if(!this.notesEditing()&&this.canEdit()&&!this.review()&&this.details()?.items.includes(line))void this.store.remove(line.id);
   }
   constructor(){
     effect(cleanup=>{
       const ctx=this.context();
-      this.remoteDirty.set(false);this.notesEditing.set(false);
+      this.remoteDirty.set(false);this.noteDrafts.set({});
       if(!ctx)return;
       const invalidate=()=>{if(this.context()===ctx)this.remoteDirty.set(true);};
       const stop=this.realtime.connect(ctx.scope.tenantId,ctx.scope.outletId,ctx.scope.userId,invalidate,invalidate);
-      cleanup(stop);
+      const timer=setInterval(invalidate,30000);
+      cleanup(()=>{clearInterval(timer);stop();});
     });
     effect(()=>{
       const ctx=this.context(),dirty=this.remoteDirty(),blocked=this.store.busy()||this.store.loading()||this.workspaceLoading()||!!this.review()||!!this.customization()||this.notesEditing()||!!this.pendingCreate()||this.store.recoveryRequired();
@@ -241,7 +252,7 @@ export class OrderWorkspaceComponent {
       cleanup(()=>sub.unsubscribe());
     });
   }
-  changePage(delta:number){if(this.store.busy()||this.store.loading()||this.pendingCreate()||!this.current())return;if(delta>0&&!this.current()?.page.hasMore)return;this.customization.set(null);this.review.set(null);this.pageOffset.update(n=>Math.max(0,n+delta*50));}
-  refresh(){if(!this.store.busy()&&!this.store.loading()){this.notesEditing.set(false);this.remoteDirty.set(false);this.known.set(null);this.pageOffset.set(0);this.customization.set(null);this.review.set(null);this.feedback.set('');this.reload.update(n=>n+1);if(this.details())void this.store.refresh();}}
-  selectOrder(id:string){this.notesEditing.set(false);this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
+  changePage(delta:number){if(this.notesEditing()||this.store.busy()||this.store.loading()||this.pendingCreate()||!this.current())return;if(delta>0&&!this.current()?.page.hasMore)return;this.customization.set(null);this.review.set(null);this.pageOffset.update(n=>Math.max(0,n+delta*50));}
+  refresh(){if(!this.store.busy()&&!this.store.loading()){this.noteDrafts.set({});this.remoteDirty.set(false);this.known.set(null);this.pageOffset.set(0);this.customization.set(null);this.review.set(null);this.feedback.set('');this.reload.update(n=>n+1);if(this.details())void this.store.refresh();}}
+  selectOrder(id:string){if(this.notesEditing()||this.store.busy()||this.store.loading())return;this.noteDrafts.set({});this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
 }
