@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using Npgsql;
 using NpgsqlTypes;
