@@ -1,0 +1,105 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
+import { Observable, firstValueFrom } from 'rxjs';
+import { AuthService } from '../../core/auth/auth.service';
+import { TenantService } from '../../core/tenant/tenant.service';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
+import { OrdersService } from '../../core/tenant/orders.service';
+import { OrderDetails, OrderScope } from '../../core/models/order.models';
+
+export function orderError(error:unknown):string {
+  const status=error instanceof HttpErrorResponse?error.status:0;
+  switch(status){
+    case 409:return 'Order or menu changed. Refresh and review before trying again.';
+    case 403:case 401:return 'Your access to orders has changed.';
+    case 404:return 'Order not found in this outlet.';
+    case 503:return 'Orders are currently unavailable.';
+    default:return 'Request could not be verified. Refresh before retrying.';
+  }
+}
+export function validOrderItem(quantity:number,notes:string|null):boolean {
+  return Number.isInteger(quantity)&&quantity>=1&&quantity<=99&&(notes?.length??0)<=500;
+}
+type Scope=OrderScope & {userId:string};
+type State={scope:Scope; id:string; details:OrderDetails|null; error:string; loading:boolean; recovery:boolean};
+@Injectable()
+export class OrderWorkspaceStore implements OnDestroy {
+  private readonly api=inject(OrdersService);
+  private readonly auth=inject(AuthService);
+  private readonly tenant=inject(TenantService);
+  private readonly outlets=inject(OutletSelectionService);
+  private readonly state=signal<State|null>(null);
+  private readonly pending=signal(false);
+  private destroyed=false;
+  private sequence=0;
+  private readonly unblock=this.outlets.registerBlocker(()=>this.pending());
+  readonly scope=computed<Scope|null>(()=>{
+    const t=this.tenant.activeTenant(),o=this.outlets.selected(),u=this.auth.user();
+    return t?.role==='owner'&&o?.isActive&&o.tenantId===t.tenantId&&u
+      ?{tenantId:t.tenantId,outletId:o.id,userId:u.id}:null;
+  });
+  private readonly current=computed(()=>{const s=this.state();return s&&s.scope===this.scope()?s:null;});
+  readonly details=computed(()=>this.current()?.details??null);
+  readonly error=computed(()=>this.current()?.error??'');
+  readonly loading=computed(()=>this.current()?.loading??false);
+  readonly recoveryRequired=computed(()=>this.current()?.recovery??false);
+  readonly busy=this.pending.asReadonly();
+  readonly editable=computed(()=>this.details()?.order.status==='draft'&&!this.busy()&&!this.loading()&&!this.recoveryRequired());
+  private live(scope:Scope,seq:number){return !this.destroyed&&this.scope()===scope&&this.sequence===seq;}
+  async open(id:string):Promise<void>{
+    const scope=this.scope();
+    if(!scope||!id||this.pending()||this.destroyed)return;
+    const seq=++this.sequence;
+    this.state.set({scope,id,details:null,error:'',loading:true,recovery:false});
+    try{
+      const details=await firstValueFrom(this.api.details(scope,id));
+      if(details.order.id!==id)throw new Error('Unexpected order');
+      if(this.live(scope,seq))this.state.set({scope,id,details,error:'',loading:false,recovery:false});
+    }catch(e){if(this.live(scope,seq))this.state.set({scope,id,details:null,error:orderError(e),loading:false,recovery:true});}
+  }
+  async refresh(){const s=this.current();if(s)await this.open(s.id);}
+  // Caller owns a stable UUID across retries, including after ambiguous network failure.
+  async create(orderId:string,sessionId:string):Promise<void>{
+    const scope=this.scope();
+    if(!scope||!orderId||!sessionId||this.pending()||this.loading()||this.destroyed)return;
+    const seq=++this.sequence;this.pending.set(true);
+    this.state.set({scope,id:orderId,details:null,error:'',loading:false,recovery:false});
+    try{
+      const header=await firstValueFrom(this.api.create(scope,orderId,sessionId));
+      if(header.id!==orderId||header.sessionId!==sessionId)throw new Error('Unexpected order');
+      if(!this.live(scope,seq))return;
+      const details=await firstValueFrom(this.api.details(scope,orderId));
+      if(details.order.id!==orderId||details.order.sessionId!==sessionId)throw new Error('Unexpected order');
+      if(this.live(scope,seq))this.state.set({scope,id:orderId,details,error:'',loading:false,recovery:false});
+    }catch(e){if(this.live(scope,seq))this.state.set({scope,id:orderId,details:null,error:orderError(e),loading:false,recovery:true});}
+    finally{this.pending.set(false);}
+  }
+  private async mutate(request:(scope:Scope,d:OrderDetails)=>Observable<OrderDetails>){
+    const s=this.current(),d=s?.details;
+    if(!s||!d||!this.editable()||!Number.isSafeInteger(d.order.version)||d.order.version<0||this.destroyed)return;
+    const seq=++this.sequence;this.pending.set(true);this.state.set({...s,error:''});
+    try{
+      const details=await firstValueFrom(request(s.scope,d));
+      if(details.order.id!==d.order.id||details.order.sessionId!==d.order.sessionId||details.order.version<=d.order.version)throw new Error('Unexpected order version');
+      if(this.live(s.scope,seq))this.state.set({...s,details,error:'',recovery:false});
+    }catch(e){if(this.live(s.scope,seq))this.state.set({...s,error:orderError(e),recovery:true});}
+    finally{this.pending.set(false);}
+  }
+  add(itemId:string,menuItemId:string,quantity:number,notes:string|null=null){
+    if(!itemId||!menuItemId||!validOrderItem(quantity,notes))return;
+    return this.mutate((s,d)=>this.api.add(s,d.order.id,{itemId,menuItemId,quantity,notes,version:d.order.version}));
+  }
+  update(itemId:string,quantity:number,notes:string|null){
+    if(!validOrderItem(quantity,notes)||!this.details()?.items.some(i=>i.id===itemId))return;
+    return this.mutate((s,d)=>this.api.update(s,d.order.id,itemId,{quantity,notes,version:d.order.version}));
+  }
+  remove(itemId:string){
+    if(!this.details()?.items.some(i=>i.id===itemId))return;
+    return this.mutate((s,d)=>this.api.remove(s,d.order.id,itemId,d.order.version));
+  }
+  confirm(){
+    if(!this.details()?.items.length)return;
+    return this.mutate((s,d)=>this.api.confirm(s,d.order.id,d.order.version));
+  }
+  ngOnDestroy(){this.destroyed=true;++this.sequence;this.state.set(null);this.unblock();}
+}
