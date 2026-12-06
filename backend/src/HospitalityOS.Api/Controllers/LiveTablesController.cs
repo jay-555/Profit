@@ -36,6 +36,28 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         } catch(LiveDiningAccessException) { return Forbid(); }
           catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
     }
+    [HttpPost("{id:guid}/merge")]
+    public async Task<IActionResult> Merge(Guid id, LiveTableTransferRequest request, CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if(request.DestinationTableId is not Guid d || request.SourceVersion is not long sv || request.DestinationVersion is not long dv) return BadRequest("Destination and both versions are required.");
+        try {
+            var result=await repository.MergeAsync(t,o,u,id,d,sv,dv,ct);
+            return result.StatusCode==204?NoContent():Problem(statusCode:result.StatusCode,detail:result.Error);
+        } catch(LiveDiningAccessException) { return Forbid(); }
+          catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
+    }
+    [HttpPost("{id:guid}/release")]
+    public async Task<IActionResult> Release(Guid id, LiveTableRequest request, CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if(request.Version is not long v) return BadRequest("Version is required.");
+        try {
+            var result=await repository.ReleaseAsync(t,o,u,id,v,ct);
+            return result.StatusCode==204?NoContent():Problem(statusCode:result.StatusCode,detail:result.Error);
+        } catch(LiveDiningAccessException) { return Forbid(); }
+          catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
+    }
     private async Task<IActionResult> Change(Guid id,LiveTableRequest request,LiveTableAction action,CancellationToken ct)
     {
         if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
