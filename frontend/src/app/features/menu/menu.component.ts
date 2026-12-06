@@ -1,3 +1,4 @@
+import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import {
   Component,
@@ -33,7 +34,7 @@ interface OutletOverrideDraft {
 @Component({
   selector: 'app-menu',
   standalone: true,
-  imports: [FormsModule, DatePipe, DecimalPipe, OutletEditorComponent, RouterLink],
+  imports: [PageStateComponent, FormsModule, DatePipe, DecimalPipe, OutletEditorComponent, RouterLink],
   templateUrl: './menu.component.html',
   styleUrl: './menu.component.css'
 })
