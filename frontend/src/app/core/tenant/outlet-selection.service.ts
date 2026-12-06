@@ -77,7 +77,7 @@ export class OutletSelectionService {
       this.choices.set(items.filter(o => o.tenantId === tenant && o.isActive));
       this.loaded.set(true);
       const saved = this.read(this.key(tenant, user));
-      const id = this.choices().find(o => o.id === saved)?.id ?? (this.choices().length === 1 ? this.choices()[0].id : '');
+      const id = this.choices().find(outlet => outlet.id === saved)?.id ?? this.choices()[0]?.id;
       this.write(this.key(tenant, user), '');
       if (id) await this.choose(id, true);
     } catch { if (this.current(generation, tenant, user)) this.error.set('Unable to load outlets. Please retry.'); }

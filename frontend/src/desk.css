@@ -1522,7 +1522,7 @@
 .restaurant-shell .desk-account { flex: 0 0 auto; min-width: 0; max-width: 45%; }
 .restaurant-shell .desk-control { max-width: 100%; }
 .restaurant-shell .desk-role-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.restaurant-shell .platform-sidebar { overflow-y: auto; }
+.restaurant-shell.is-drawer .platform-sidebar { overflow-y: auto; }
 .restaurant-shell.is-drawer .platform-sidebar { width: min(var(--sidebar-width), 90vw); }
 .restaurant-shell.is-drawer.is-nav-open .restaurant-column { pointer-events: none; }
 .restaurant-shell :is(button,a,select):focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
