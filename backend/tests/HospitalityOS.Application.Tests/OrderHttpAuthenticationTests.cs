@@ -448,6 +448,125 @@ public sealed class OrderHttpAuthenticationTests
         }
     }
 
+    [Theory]
+    [InlineData("confirm", 200)]
+    [InlineData("confirm-empty", 409)]
+    [InlineData("confirm-stale", 409)]
+    [InlineData("confirm-missing-version", 400)]
+    [InlineData("confirm", 404)]
+    [InlineData("cancel", 200)]
+    [InlineData("cancel", 409)]
+    [InlineData("cancel-missing-reason", 400)]
+    [InlineData("events", 200)]
+    [InlineData("events", 404)]
+    [InlineData("events-invalid-page", 400)]
+    [InlineData("summaries", 200)]
+    [InlineData("summaries", 404)]
+    [InlineData("summaries-empty", 400)]
+    public async Task OrderLifecycleHttpContracts(string operation, int expected)
+    {
+        var calls = 0;
+        var occurredAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        var reason = "Customer changed mind";
+        var repository = Stub<IOrderRepository>((method, args) =>
+        {
+            calls++;
+            Assert.Equal(Tenant, (Guid)args![0]!);
+            Assert.Equal(Outlet, (Guid)args[1]!);
+            Assert.Equal(Actor, (Guid)args[2]!);
+            var error = expected == 200 ? null : operation == "confirm-empty"
+                ? "Cannot confirm an empty order." : "Fixture lifecycle rejection";
+            if (operation.StartsWith("summaries", StringComparison.Ordinal))
+            {
+                Assert.Equal("SessionSummariesAsync", method.Name);
+                Assert.Equal(operation == "summaries-empty" ? Array.Empty<Guid>() : new[] { Session },
+                    ((IReadOnlyList<Guid>)args[3]!).ToArray());
+                return Task.FromResult(new OrderDataResult(expected, expected == 200
+                    ? new[] { new SessionOrderSummary(Session, "INR", 1, 2, 3, 0, 100m, 281m) } : null, error));
+            }
+            Assert.Equal(Order, (Guid)args[3]!);
+            if (operation.StartsWith("events", StringComparison.Ordinal))
+            {
+                Assert.Equal("EventsAsync", method.Name);
+                Assert.Equal(operation == "events-invalid-page" ? -1 : 2, (int)args[4]!);
+                Assert.Equal(5, (int)args[5]!);
+                return Task.FromResult(new OrderDataResult(expected, expected == 200
+                    ? new OrderAuditPage(new[] { new OrderAuditEvent(8, "cancelled", Actor, reason, occurredAt) }, 2, 5, true) : null, error));
+            }
+            if (operation.StartsWith("cancel", StringComparison.Ordinal))
+            {
+                Assert.Equal("CancelAsync", method.Name);
+                Assert.Equal(7L, (long)args[4]!);
+                Assert.Equal(operation == "cancel-missing-reason" ? "" : reason, (string)args[5]!);
+                return Task.FromResult(new OrderResult(expected, expected == 200
+                    ? new OrderHeader(Order, Session, "cancelled", "INR", 8) : null, error));
+            }
+            Assert.Equal("ConfirmAsync", method.Name);
+            Assert.Equal(operation == "confirm-missing-version" ? -1L : operation == "confirm-stale" ? 6L : 7L, (long)args[4]!);
+            return Task.FromResult(new OrderDataResult(expected, expected == 200
+                ? new OrderDetails(new OrderHeader(Order, Session, "confirmed", "INR", 8),
+                    new[] { new OrderLine(Item, MenuItem, null, "Tea", null, "food", 100m, 2, null, Array.Empty<OrderModifier>()) })
+                : null, error));
+        });
+        using var factory = new Factory(orders: repository);
+        using var client = ScopedClient(factory);
+        using var response = operation switch
+        {
+            "confirm-missing-version" => await client.PostAsJsonAsync($"{Route}/{Order}/confirm", new { }),
+            "confirm-stale" => await client.PostAsJsonAsync($"{Route}/{Order}/confirm", new { version = 6 }),
+            "confirm" or "confirm-empty" => await client.PostAsJsonAsync($"{Route}/{Order}/confirm", new { version = 7 }),
+            "cancel-missing-reason" => await client.PostAsJsonAsync($"{Route}/{Order}/cancel", new { version = 7 }),
+            "cancel" => await client.PostAsJsonAsync($"{Route}/{Order}/cancel", new { version = 7, reason }),
+            "events" or "events-invalid-page" => await client.GetAsync($"{Route}/{Order}/events?offset={(operation == "events-invalid-page" ? -1 : 2)}&limit=5"),
+            "summaries-empty" => await client.PostAsJsonAsync($"{Route}/session-summaries", new { }),
+            "summaries" => await client.PostAsJsonAsync($"{Route}/session-summaries", new { sessionIds = new[] { Session } }),
+            _ => throw new InvalidOperationException(operation)
+        };
+        Assert.Equal((HttpStatusCode)expected, response.StatusCode);
+        Assert.Equal(1, calls);
+        if (expected != 200)
+        {
+            Assert.Contains(operation == "confirm-empty" ? "Cannot confirm an empty order." : "Fixture lifecycle rejection",
+                await response.Content.ReadAsStringAsync());
+            return;
+        }
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = json.RootElement;
+        if (operation == "events")
+        {
+            Assert.Equal(2, root.GetProperty("offset").GetInt32());
+            Assert.Equal(5, root.GetProperty("limit").GetInt32());
+            Assert.True(root.GetProperty("hasMore").GetBoolean());
+            var evt = root.GetProperty("events")[0];
+            Assert.Equal(8L, evt.GetProperty("version").GetInt64());
+            Assert.Equal("cancelled", evt.GetProperty("eventType").GetString());
+            Assert.Equal(Actor, evt.GetProperty("actorId").GetGuid());
+            Assert.Equal(reason, evt.GetProperty("reason").GetString());
+            Assert.Equal(occurredAt, evt.GetProperty("occurredAt").GetDateTimeOffset());
+        }
+        else if (operation == "summaries")
+        {
+            var summary = root[0];
+            Assert.Equal(Session, summary.GetProperty("sessionId").GetGuid());
+            Assert.Equal("INR", summary.GetProperty("currency").GetString());
+            Assert.Equal(1L, summary.GetProperty("draftCount").GetInt64());
+            Assert.Equal(2L, summary.GetProperty("confirmedCount").GetInt64());
+            Assert.Equal(3L, summary.GetProperty("cancelledCount").GetInt64());
+            Assert.Equal(0L, summary.GetProperty("completedCount").GetInt64());
+            Assert.Equal(100m, summary.GetProperty("draftSubtotal").GetDecimal());
+            Assert.Equal(281m, summary.GetProperty("confirmedSubtotal").GetDecimal());
+        }
+        else
+        {
+            var header = operation == "confirm" ? root.GetProperty("order") : root;
+            Assert.Equal(Order, header.GetProperty("id").GetGuid());
+            Assert.Equal(Session, header.GetProperty("sessionId").GetGuid());
+            Assert.Equal(operation == "confirm" ? "confirmed" : "cancelled", header.GetProperty("status").GetString());
+            Assert.Equal(8L, header.GetProperty("version").GetInt64());
+            if (operation == "confirm") Assert.Equal(200m, root.GetProperty("subtotal").GetDecimal());
+        }
+    }
+
     private static T Stub<T>(Func<MethodInfo, object?[]?, object?> handler) where T : class
     {
         var instance = DispatchProxy.Create<T, ScopeProxy>();
