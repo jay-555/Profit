@@ -1,3 +1,4 @@
+import { DESK_ACCESS } from './core/auth/desk-access';
 import { Routes } from '@angular/router';
 import { platformAdminGuard } from './core/admin/platform-admin.guard';
 import { authGuard } from './core/auth/auth.guard';
@@ -97,13 +98,14 @@ export const routes: Routes = [
     children: [
       {
         path: '',
-        canActivate: [setupRequiredGuard],
+        canActivate: [permissionGuard(DESK_ACCESS.dashboard), setupRequiredGuard],
         loadComponent: () =>
           import('./features/dashboard/dashboard.component').then((m) => m.DashboardComponent)
       },
       {
         path: 'setup',
-        canActivate: [permissionGuard('tenant:manage')],
+        canActivate: [permissionGuard(DESK_ACCESS.setup)],
+        canActivateChild: [permissionGuard(DESK_ACCESS.setup)],
         children: [
           {
             path: '',
@@ -140,20 +142,20 @@ export const routes: Routes = [
       },
       {
         path: 'menu/settings',
-        canActivate: [permissionGuard('menu:manage'), setupRequiredGuard],
+        canActivate: [permissionGuard(DESK_ACCESS.menuSettings), setupRequiredGuard],
         data: { menuSettings: true },
         loadComponent: () =>
           import('./features/menu/menu.component').then((m) => m.MenuComponent)
       },
       {
         path: 'menu',
-        canActivate: [permissionGuard('menu:read'), setupRequiredGuard],
+        canActivate: [permissionGuard(DESK_ACCESS.menu), setupRequiredGuard],
         loadComponent: () =>
           import('./features/menu/menu.component').then((m) => m.MenuComponent)
       },
       {
         path: 'members',
-        canActivate: [permissionGuard('members:read'), setupRequiredGuard],
+        canActivate: [permissionGuard(DESK_ACCESS.team), setupRequiredGuard],
         loadComponent: () =>
           import('./features/members/members.component').then((m) => m.MembersComponent)
       },

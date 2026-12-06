@@ -6,6 +6,8 @@ describe('Setup route configuration', () => {
 
   it('loads a hub while retaining the protected setup parent', () => {
     expect(setup.canActivate?.length).toBe(1);
+    expect(setup.canActivateChild?.length).toBe(1);
+    expect(desk.children!.find(route => route.path === '')?.canActivate?.length).toBe(2);
     const hub = setup.children!.find(route => route.path === '')!;
     expect(hub.loadComponent).toBeDefined();
     expect(hub.redirectTo).toBeUndefined();
