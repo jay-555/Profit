@@ -6,6 +6,7 @@ using System.Text;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Reflection;
+using Npgsql;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Application.Abstractions.Menu;
 using HospitalityOS.Application.DTOs.Tenants;
@@ -27,7 +28,7 @@ public sealed class OrderHttpAuthenticationTests
     private const string Secret = "fixture-only-signing-key-never-use-in-production-123456789";
     private const string Route = "/api/tenants/current/orders";
 
-    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null) : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -43,6 +44,7 @@ public sealed class OrderHttpAuthenticationTests
                     services.RemoveAll<ILiveDiningRepository>();
                     services.AddSingleton(live);
                 }
+                if (database is not null) return; // Use actual membership, outlet and repository services.
                 services.RemoveAll<ITenantMembershipService>();
                 services.AddSingleton(Stub<ITenantMembershipService>((method, args) =>
                 {
@@ -70,8 +72,8 @@ public sealed class OrderHttpAuthenticationTests
             builder.UseSetting("Supabase:Audience", "authenticated");
             builder.UseSetting("Supabase:JwtSecret", Secret);
             builder.UseSetting("Database:AutoMigrate", "false");
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1");
-            builder.UseSetting("Orders:Enabled", orders is null ? "false" : "true");
+            builder.UseSetting("ConnectionStrings:DefaultConnection", database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1");
+            builder.UseSetting("Orders:Enabled", orders is null && database is null ? "false" : "true");
             builder.UseSetting("Realtime:OrdersEnabled", "false");
             builder.UseSetting("Realtime:LiveTablesEnabled", "false");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
@@ -81,8 +83,8 @@ public sealed class OrderHttpAuthenticationTests
                     ["Supabase:Audience"] = "authenticated",
                     ["Supabase:JwtSecret"] = Secret,
                     ["Database:AutoMigrate"] = "false",
-                    ["ConnectionStrings:DefaultConnection"] = "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1",
-                    ["Orders:Enabled"] = orders is null ? "false" : "true",
+                    ["ConnectionStrings:DefaultConnection"] = database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1",
+                    ["Orders:Enabled"] = orders is null && database is null ? "false" : "true",
                     ["Realtime:OrdersEnabled"] = "false",
                     ["Realtime:LiveTablesEnabled"] = "false"
                 }));
@@ -676,6 +678,89 @@ public sealed class OrderHttpAuthenticationTests
             Assert.Equal(Order, header.GetProperty("id").GetGuid());
             Assert.Equal(first == "create" ? 0L : 8L, header.GetProperty("version").GetInt64());
             Assert.Equal(status, header.GetProperty("status").GetString());
+        }
+    }
+
+    [OrderDisposableFact]
+    public async Task DatabaseBackedAuthenticatedHttpLifecycle()
+    {
+        // Fixed CI-only endpoint, never accept an arbitrary connection string.
+        Assert.Equal("true", Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
+        const string connection = "Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var ct = timeout.Token;
+        await using var db = new NpgsqlConnection(connection);
+        await db.OpenAsync(ct);
+        async Task<object?> Sql(string sql, params (string, object)[] parameters)
+        {
+            await using var cmd = new NpgsqlCommand(sql, db);
+            foreach (var (name, value) in parameters) cmd.Parameters.AddWithValue(name, value);
+            return await cmd.ExecuteScalarAsync(ct);
+        }
+        Assert.Equal("YES", (string?)await Sql("SELECT current_setting('hospitalityos.disposable',true)"));
+        var outlet = Guid.NewGuid();
+        var category = Guid.NewGuid();
+        var menu = Guid.NewGuid();
+        var order = Guid.NewGuid();
+        var item = Guid.NewGuid();
+        try
+        {
+            await Sql("INSERT INTO public.outlets(id,tenant_id,name) VALUES(@id,@t,@n)", ("id", outlet), ("t", Tenant), ("n", "HTTP test " + outlet));
+            var area = (Guid)(await Sql("INSERT INTO public.dining_areas(outlet_id,name) VALUES(@o,'HTTP test') RETURNING id", ("o", outlet)))!;
+            var table = (Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'T1',4) RETURNING id", ("o", outlet), ("a", area)))!;
+            await Sql("INSERT INTO public.menu_categories(id,tenant_id,name,slug) VALUES(@id,@t,'HTTP test',@slug)", ("id", category), ("t", Tenant), ("slug", category.ToString()));
+            await Sql("INSERT INTO public.menu_items(id,tenant_id,category_id,name,base_price,dietary_type) VALUES(@id,@t,@c,'Tea',100,'veg')", ("id", menu), ("t", Tenant), ("c", category));
+            using var factory = new Factory(database: connection);
+            using var client = ScopedClient(factory);
+            client.DefaultRequestHeaders.Remove("X-Outlet-Id");
+            client.DefaultRequestHeaders.Add("X-Outlet-Id", outlet.ToString());
+            async Task<JsonElement> Read(HttpResponseMessage response, int expected)
+            {
+                using (response)
+                {
+                    var body = await response.Content.ReadAsStringAsync(ct);
+                    Assert.True((int)response.StatusCode == expected, $"Expected {expected}, got {(int)response.StatusCode}: {body}");
+                    if (expected == 204) return default;
+                    using var json = JsonDocument.Parse(body);
+                    return json.RootElement.Clone();
+                }
+            }
+            await Read(await client.PostAsJsonAsync($"{LiveRoute}/{table}/open", new { version = 0, guestCount = 2 }, ct), 204);
+            var row = await Read(await client.GetAsync($"{LiveRoute}/{table}", ct), 200);
+            var session = row.GetProperty("sessionId").GetGuid();
+            await Read(await client.PostAsJsonAsync(Route, new { orderId = order, sessionId = session }, ct), 201);
+            var added = await Read(await client.PostAsJsonAsync($"{Route}/{order}/items", new { itemId = item, menuItemId = menu, version = 0, quantity = 2 }, ct), 200);
+            Assert.Equal(200m, added.GetProperty("subtotal").GetDecimal());
+            await Read(await client.PostAsJsonAsync($"{LiveRoute}/{table}/close", new { version = 1 }, ct), 409);
+            await Read(await client.PostAsJsonAsync($"{Route}/{order}/cancel", new { version = 1, reason = "HTTP test cancellation" }, ct), 200);
+            var events = await Read(await client.GetAsync($"{Route}/{order}/events", ct), 200);
+            Assert.Equal("cancelled", events.GetProperty("events")[2].GetProperty("eventType").GetString());
+            Assert.Equal(Actor, events.GetProperty("events")[2].GetProperty("actorId").GetGuid());
+            await Read(await client.PostAsJsonAsync($"{LiveRoute}/{table}/close", new { version = 1 }, ct), 204);
+            await Read(await client.PostAsJsonAsync($"{LiveRoute}/{table}/ready", new { version = 2 }, ct), 204);
+            Assert.Equal("cancelled", (string?)await Sql("SELECT status FROM public.restaurant_orders WHERE id=@id", ("id", order)));
+            Assert.Equal(3L, (long)(await Sql("SELECT count(*) FROM public.restaurant_order_events WHERE order_id=@id", ("id", order)))!);
+            Assert.Equal("available", (string?)await Sql("SELECT status FROM public.live_dining_tables WHERE table_id=@id", ("id", table)));
+        }
+        finally
+        {
+            await using var cleanup = db.CreateCommand();
+            cleanup.CommandText = """
+                DELETE FROM public.restaurant_order_events WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_order_item_modifiers WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_order_items WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_orders WHERE outlet_id=@o;
+                DELETE FROM public.dining_session_table_assignments WHERE outlet_id=@o;
+                DELETE FROM public.dining_sessions WHERE outlet_id=@o;
+                DELETE FROM public.live_dining_tables WHERE outlet_id=@o;
+                DELETE FROM public.outlets WHERE id=@o;
+                DELETE FROM public.menu_items WHERE id=@m;
+                DELETE FROM public.menu_categories WHERE id=@c;
+                """;
+            cleanup.Parameters.AddWithValue("o", outlet);
+            cleanup.Parameters.AddWithValue("m", menu);
+            cleanup.Parameters.AddWithValue("c", category);
+            await cleanup.ExecuteNonQueryAsync(CancellationToken.None);
         }
     }
 
