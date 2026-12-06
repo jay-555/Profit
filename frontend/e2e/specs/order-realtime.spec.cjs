@@ -1,0 +1,70 @@
+const {test,expect}=require('@playwright/test');
+const {installOrders}=require('../fixtures/orders.cjs');
+const sep='\u001e';
+test('two terminals synchronize orders and recover missed updates after reconnect',async({context,page})=>{
+ test.setTimeout(60000);
+ const f=await installOrders(context);
+ const peers=new Map();
+ const subscriptions=[];
+ // Real browser SignalR client, simulated server protocol. Do not contact a live hub.
+ await context.route('**/hubs/live-tables/negotiate*',route=>route.fulfill({json:{
+  negotiateVersion:1,connectionId:'fixture',connectionToken:'fixture',availableTransports:[{transport:'WebSockets',transferFormats:['Text']}]
+ }}));
+ await context.routeWebSocket('**/hubs/live-tables*',ws=>{
+  const peer={ws,subscribed:false};
+  peers.set(ws,peer);
+  ws.onClose(()=>peers.delete(ws));
+  ws.onMessage(raw=>{
+   for(const frame of String(raw).split(sep).filter(Boolean)){
+    const m=JSON.parse(frame);
+    if(m.protocol==='json'){ws.send('{}'+sep);continue;}
+    if(m.type===6)continue;
+    if(m.type===1&&m.target==='Subscribe'){
+     subscriptions.push(m.arguments);
+     peer.subscribed=true;
+     ws.send(JSON.stringify({type:3,invocationId:m.invocationId})+sep);
+    }
+   }
+  });
+ });
+ const notify=()=>{for(const p of peers.values())if(p.subscribed)p.ws.send(JSON.stringify({type:1,target:'OrdersChanged',arguments:[]})+sep);};
+ async function open(p){
+  await p.goto('/live-tables');
+  await p.locator('button.live-table').filter({hasText:'T1'}).first().click();
+  await p.getByRole('link',{name:'View orders'}).click();
+  await expect(p.getByRole('heading',{name:'Order workspace'})).toBeVisible();
+  return p.getByRole('complementary',{name:'Session orders'});
+ }
+ const a=await open(page);
+ await a.getByRole('button',{name:'New draft order'}).click();
+ await page.getByRole('button',{name:'Add Paneer'}).click();
+ const lineA=a.locator('.order-line');
+ await expect(lineA).toContainText('₹125.00');
+ const second=await context.newPage();
+ const b=await open(second);
+ await b.locator('button.order-choice').click();
+ const lineB=b.locator('.order-line');
+ await expect(lineB).toContainText('₹125.00');
+ await expect.poll(()=>[...peers.values()].filter(p=>p.subscribed).length).toBe(2);
+ await lineA.getByRole('button',{name:'Increase Paneer'}).click();
+ await expect(lineA).toContainText('₹250.00');
+ notify();
+ await expect(lineB).toContainText('₹250.00');
+ // Drop both transports; suppress notifications until the next subscription.
+ const before=subscriptions.length;
+ for(const p of peers.values()){p.subscribed=false;p.ws.close({code:1011,reason:'fixture disconnect'});}
+ await lineA.getByRole('button',{name:'Increase Paneer'}).click();
+ await expect(lineA).toContainText('₹375.00');
+ await expect.poll(()=>subscriptions.length,{timeout:20000}).toBeGreaterThanOrEqual(before+2);
+ // Reconnect itself must invalidate state; no explicit event is sent here.
+ await expect(lineB).toContainText('₹375.00',{timeout:10000});
+ await a.getByRole('button',{name:'Review and confirm'}).click();
+ await a.getByRole('region',{name:'Review order action'}).getByRole('button',{name:'Confirm order',exact:true}).click();
+ await expect(a.getByRole('heading',{name:'Current order · confirmed'})).toBeVisible();
+ notify();
+ await expect(b.getByRole('heading',{name:'Current order · confirmed'})).toBeVisible();
+ await expect(second.getByRole('button',{name:'Add Paneer'})).toBeDisabled();
+ expect(f.mutations.map(m=>m.action)).toEqual(['create','add','update','update','confirm']);
+ expect(subscriptions.every(args=>args[0]===f.tenantId&&args[1]===f.outlets[0].id)).toBeTruthy();
+ await second.close();
+});
