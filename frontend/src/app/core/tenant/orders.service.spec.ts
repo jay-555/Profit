@@ -22,6 +22,15 @@ describe('OrdersService',()=>{
     api.add(scope,'order',body).subscribe();
     const req=http.expectOne(url+'/order/items');expect(req.request.method).toBe('POST');expect(req.request.body).toEqual(body);req.flush({});
   });
+  it('replaces customization using scoped PUT and no client prices',()=>{
+    const body={version:3,quantity:2,notes:'Edited',variantId:'variant',modifierOptionIds:['option']};
+    api.customize(scope,'order','line',body).subscribe();
+    const req=http.expectOne(url+'/order/items/line/customization');
+    expect(req.request.method).toBe('PUT');
+    expect(req.request.headers.get('X-Tenant-Id')).toBe(scope.tenantId);
+    expect(req.request.headers.get('X-Outlet-Id')).toBe(scope.outletId);
+    expect(req.request.body).toEqual(body);req.flush({});
+  });
   it('sends expected version in delete query',()=>{
     api.remove(scope,'order','line',4).subscribe();
     const req=http.expectOne(r=>r.url===url+'/order/items/line');expect(req.request.method).toBe('DELETE');expect(req.request.params.get('version')).toBe('4');req.flush({});

@@ -9,6 +9,13 @@ describe('Order customization',()=>{
     expect(validCustomization(item,'v',['a'],2,'')).toBeTrue();
     expect(estimatedTotal(item,'v',['a'],2)).toBe(450);
   });
+  it('rejects unavailable dishes, oversized notes and wrong variants',()=>{
+    expect(validCustomization({...item,available:false},'v',['a'],1,'')).toBeFalse();
+    expect(validCustomization(item,'v',['a'],1,'x'.repeat(501))).toBeFalse();
+    expect(validCustomization(item,'wrong',['a'],1,'')).toBeFalse();
+    expect(validCustomization(item,'v',['a'],99,'x'.repeat(500))).toBeTrue();
+    expect(validCustomization(item,'v',['a'],100,'')).toBeFalse();
+  });
   it('rejects unknown options and invalid quantities',()=>{
     expect(validCustomization(item,'v',['a','unknown'],1,'')).toBeFalse();
     expect(validCustomization(item,'v',['a'],0,'')).toBeFalse();
