@@ -86,6 +86,11 @@ public sealed class TenantMembershipService : ITenantMembershipService
         var targetActive = isActive ?? existing.IsActive;
         var actorIsOwner = string.Equals(actorRole, AppRoles.Owner, StringComparison.OrdinalIgnoreCase);
 
+        if (isActive.HasValue && !actorIsOwner)
+        {
+            return new MemberMutationResult(false, 403, "Only an owner can change member activation.");
+        }
+
         if ((existing.Role == AppRoles.Owner || targetRole == AppRoles.Owner) && !actorIsOwner)
         {
             return new MemberMutationResult(false, 403, "Only an owner can modify or assign the owner role.");

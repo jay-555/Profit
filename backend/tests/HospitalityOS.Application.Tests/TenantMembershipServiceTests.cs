@@ -93,6 +93,39 @@ public class TenantMembershipServiceTests
         Assert.Equal(204, result.StatusCode);
     }
 
+    [Fact]
+    public async Task Owner_Can_Deactivate_And_Reactivate_Staff()
+    {
+        var member = _repo.SeedMember(_tenantId, _repo.SeedUser("staff@test.com"), AppRoles.Staff, true);
+        Assert.True((await _sut.UpdateMemberAsync(_tenantId, member.MemberId, null, false, AppRoles.Owner)).Succeeded);
+        Assert.False((await _repo.GetMemberByIdAsync(_tenantId, member.MemberId))!.IsActive);
+        Assert.True((await _sut.UpdateMemberAsync(_tenantId, member.MemberId, null, true, AppRoles.Owner)).Succeeded);
+        Assert.True((await _repo.GetMemberByIdAsync(_tenantId, member.MemberId))!.IsActive);
+    }
+
+    [Fact]
+    public async Task Admin_Cannot_Deactivate_Staff()
+    {
+        var member = _repo.SeedMember(_tenantId, _repo.SeedUser("staff@test.com"), AppRoles.Staff, true);
+        var result = await _sut.UpdateMemberAsync(_tenantId, member.MemberId, null, false, AppRoles.Admin);
+        Assert.Equal(403, result.StatusCode);
+        Assert.True((await _repo.GetMemberByIdAsync(_tenantId, member.MemberId))!.IsActive);
+    }
+
+    [Fact]
+    public async Task Owner_Cannot_Deactivate_Last_Active_Owner()
+    {
+        var member = _repo.SeedMember(_tenantId, _repo.SeedUser("owner@test.com"), AppRoles.Owner, true);
+        Assert.Equal(400, (await _sut.UpdateMemberAsync(_tenantId, member.MemberId, null, false, AppRoles.Owner)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Owner_Cannot_Activate_Foreign_Tenant_Member()
+    {
+        var member = _repo.SeedMember(Guid.NewGuid(), _repo.SeedUser("foreign@test.com"), AppRoles.Staff, false);
+        Assert.Equal(404, (await _sut.UpdateMemberAsync(_tenantId, member.MemberId, null, true, AppRoles.Owner)).StatusCode);
+    }
+
     private sealed class InMemoryTenantMembershipRepository : ITenantMembershipRepository
     {
         private readonly List<UserProfile> _profiles = [];
