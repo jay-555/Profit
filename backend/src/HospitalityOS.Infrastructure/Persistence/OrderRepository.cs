@@ -2,7 +2,7 @@ using HospitalityOS.Application.Abstractions.Tenancy;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 namespace HospitalityOS.Infrastructure.Persistence;
-public sealed class OrderRepository(IConfiguration configuration) : IOrderRepository
+public sealed partial class OrderRepository(IConfiguration configuration) : IOrderRepository
 {
     public Task<OrderResult> CreateAsync(Guid tenant,Guid outlet,Guid actor,Guid session,Guid order,CancellationToken ct)
         => Execute(tenant,outlet,actor,order,session,null,null,"create",ct);

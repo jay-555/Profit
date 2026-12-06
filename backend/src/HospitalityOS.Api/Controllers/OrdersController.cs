@@ -12,7 +12,25 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
     [HttpPost] public Task<IActionResult> Create(CreateOrderRequest request,CancellationToken ct)
         => Run((t,o,u)=>repository.CreateAsync(t,o,u,request.SessionId,request.OrderId,ct));
     [HttpGet("{id:guid}")] public Task<IActionResult> Get(Guid id,CancellationToken ct)
-        => Run((t,o,u)=>repository.ReadAsync(t,o,u,id,ct));
+        => RunData((t,o,u)=>repository.DetailsAsync(t,o,u,id,ct));
+    [HttpGet] public Task<IActionResult> List(CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
+        => RunData((t,o,u)=>repository.ListAsync(t,o,u,null,offset,limit,ct));
+    [HttpGet("session/{sessionId:guid}")] public Task<IActionResult> Session(Guid sessionId,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
+        => RunData((t,o,u)=>repository.ListAsync(t,o,u,sessionId,offset,limit,ct));
+    [HttpPost("{id:guid}/items")] public Task<IActionResult> Add(Guid id,AddOrderItemRequest request,CancellationToken ct)
+        => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,request.ItemId,request.MenuItemId,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Add,ct));
+    [HttpPut("{id:guid}/items/{itemId:guid}")] public Task<IActionResult> Update(Guid id,Guid itemId,UpdateOrderItemRequest request,CancellationToken ct)
+        => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,itemId,null,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Update,ct));
+    [HttpDelete("{id:guid}/items/{itemId:guid}")] public Task<IActionResult> Remove(Guid id,Guid itemId,[FromQuery]long? version,CancellationToken ct)
+        => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,itemId,null,version??-1,0,null,OrderItemAction.Remove,ct));
+    private async Task<IActionResult> RunData(Func<Guid,Guid,Guid,Task<OrderDataResult>> operation){
+        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if(!string.Equals(configuration["Orders:Enabled"],"true",StringComparison.OrdinalIgnoreCase)) return Problem(statusCode:503,detail:"Orders are not enabled.");
+        try{
+            var result=await operation(t,o,u);
+            return result.StatusCode==200?Ok(result.Data):Problem(statusCode:result.StatusCode,detail:result.Error);
+        }catch(LiveDiningAccessException){return Forbid();}
+    }
     [HttpPost("{id:guid}/cancel")] public Task<IActionResult> Cancel(Guid id,CancelOrderRequest request,CancellationToken ct)
         => Run((t,o,u)=>repository.CancelAsync(t,o,u,id,request.Version??-1,request.Reason??"",ct));
     private async Task<IActionResult> Run(Func<Guid,Guid,Guid,Task<OrderResult>> operation){
@@ -28,3 +46,6 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
 }
 public sealed record CreateOrderRequest(Guid OrderId,Guid SessionId);
 public sealed record CancelOrderRequest(long? Version,string? Reason);
+
+public sealed record AddOrderItemRequest(Guid ItemId,Guid MenuItemId,long? Version,int Quantity,string? Notes);
+public sealed record UpdateOrderItemRequest(long? Version,int Quantity,string? Notes);
