@@ -6,3 +6,11 @@ export function progress(steps: readonly SetupStep[]): number {
 export async function check(read: () => Promise<boolean>): Promise<StepStatus> {
   try { return await read() ? 'complete' : 'incomplete'; } catch { return 'unknown'; }
 }
+
+export function readiness(steps: readonly SetupStep[]): StepStatus {
+  if (steps.some(s => s.status === 'incomplete')) return 'incomplete';
+  return steps.length && steps.every(s => s.status === 'complete') ? 'complete' : 'unknown';
+}
+export function nextStep(steps: readonly SetupStep[]): SetupStep | undefined {
+  return steps.find(s => s.status === 'incomplete') ?? steps.find(s => s.status === 'unknown');
+}

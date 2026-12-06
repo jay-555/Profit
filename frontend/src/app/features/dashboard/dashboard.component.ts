@@ -1,3 +1,5 @@
+import { ReadinessSummaryComponent } from '../setup/readiness-summary.component';
+import { TenantService } from '../../core/tenant/tenant.service';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
@@ -5,6 +7,7 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
 @Component({
   selector: 'app-dashboard',
   standalone: true,
+  imports: [ReadinessSummaryComponent],
   template: `
     <div class="ops-page">
       <header class="ops-header">
@@ -22,6 +25,7 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
         <div class="desk-alert auth-alert is-error" role="alert">{{ errorMessage() }}</div>
       }
 
+      @if (tenant.activeTenant()?.role === 'owner') { <app-readiness-summary /> }
       <section class="ops-kpis" aria-label="Key performance">
         <div class="ops-kpi">
           <div class="ops-kpi-label"><span>Gross revenue</span><span class="ops-tag">Today</span></div>
@@ -88,6 +92,7 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
   `
 })
 export class DashboardComponent implements OnInit {
+  readonly tenant = inject(TenantService);
   private readonly setupService = inject(RestaurantSetupService);
 
   readonly outletName = signal('');
