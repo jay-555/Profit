@@ -1,5 +1,15 @@
 export type AppRole = 'owner' | 'admin' | 'staff' | 'viewer';
 
+// Preview-only roles; excluded from AppRole and membership mutation requests.
+export type ReservedRestaurantRole = 'manager' | 'cashier' | 'waiter' | 'kitchen_staff' | 'accountant';
+export const RESERVED_RESTAURANT_ROLES: readonly { id: ReservedRestaurantRole; label: string }[] = [
+  {id: 'manager', label: 'Manager'},
+  {id: 'cashier', label: 'Cashier'},
+  {id: 'waiter', label: 'Waiter'},
+  {id: 'kitchen_staff', label: 'Kitchen Staff'},
+  {id: 'accountant', label: 'Accountant'}
+];
+
 export type Permission =
   | 'tenant:read'
   | 'tenant:manage'
