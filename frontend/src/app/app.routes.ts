@@ -108,6 +108,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/live-tables/live-tables.component').then(m => m.LiveTablesComponent)
       },
       {
+        path: 'orders/session/:sessionId',
+        canActivate: [permissionGuard(DESK_ACCESS.liveTables), setupRequiredGuard],
+        loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
+      },
+      {
         path: 'setup',
         canActivate: [permissionGuard(DESK_ACCESS.setup)],
         canActivateChild: [permissionGuard(DESK_ACCESS.setup)],
