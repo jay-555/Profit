@@ -1,0 +1,121 @@
+using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Infrastructure.Persistence;
+using Microsoft.Extensions.Configuration;
+using Npgsql;
+using Xunit;
+
+public sealed class OrderDisposableFactAttribute : FactAttribute
+{
+    public OrderDisposableFactAttribute()
+    {
+        if(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_DISPOSABLE")!="YES")
+            Skip="Requires explicitly authorized disposable order database.";
+    }
+}
+public sealed class OrderTransactionIntegrationTests
+{
+    [OrderDisposableFact]
+    public async Task LifecyclePricingIsolationAndRaces()
+    {
+        var connection=Environment.GetEnvironmentVariable("HOS_ORDER_TEST_CONNECTION")??throw new InvalidOperationException("Set disposable connection.");
+        var tenant=Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_TENANT")!);
+        var actor=Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_OWNER")!);
+        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["ConnectionStrings:DefaultConnection"]=connection}).Build();
+        var orders=new OrderRepository(config);
+        var dining=new LiveDiningRepository(config);
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        var ct=timeout.Token;
+        await using var db=new NpgsqlConnection(connection);
+        await db.OpenAsync(ct);
+        async Task<object?> Sql(string sql,params (string,object)[] args){
+            await using var cmd=new NpgsqlCommand(sql,db);
+            foreach(var (name,value) in args) cmd.Parameters.AddWithValue(name,value);
+            return await cmd.ExecuteScalarAsync(ct);
+        }
+        var outlets=new List<Guid>();var category=Guid.NewGuid();var menu=Guid.NewGuid();
+        try{
+            async Task<Guid> Outlet(){
+                var id=(Guid)(await Sql("INSERT INTO public.outlets(tenant_id,name) VALUES(@t,@n) RETURNING id",("t",tenant),("n","Order test "+Guid.NewGuid())))!;
+                outlets.Add(id);return id;
+            }
+            var outlet=await Outlet();var other=await Outlet();
+            var area=(Guid)(await Sql("INSERT INTO public.dining_areas(outlet_id,name) VALUES(@o,'Test') RETURNING id",("o",outlet)))!;
+            async Task<Guid> Table()=> (Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,@n,4) RETURNING id",("o",outlet),("a",area),("n",Guid.NewGuid().ToString())))!;
+            var table=await Table();var raceTable=await Table();
+            async Task<LiveTableDto> Row(Guid id)=>(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==id);
+            Task<LiveTableResult> Close(Guid id,long version)=>dining.ChangeAsync(tenant,outlet,actor,id,LiveTableAction.Close,version,null,ct);
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Open,0,2,ct)).StatusCode);
+            var session=(await Row(table)).SessionId!.Value;
+            await Sql("INSERT INTO public.menu_categories(id,tenant_id,name,slug) VALUES(@id,@t,'Order test',@slug)",("id",category),("t",tenant),("slug",category.ToString()));
+            await Sql("INSERT INTO public.menu_items(id,tenant_id,category_id,name,base_price,dietary_type) VALUES(@id,@t,@c,'Test paneer',280,'veg')",("id",menu),("t",tenant),("c",category));
+            await Sql("INSERT INTO public.outlet_menu_items(tenant_id,outlet_id,menu_item_id,price_override) VALUES(@t,@o,@m,320)",("t",tenant),("o",outlet),("m",menu));
+            var order=Guid.NewGuid();var item=Guid.NewGuid();
+            Task<OrderResult> Create(Guid id)=>orders.CreateAsync(tenant,outlet,actor,session,id,ct);
+            Task<OrderDataResult> Confirm(long version)=>orders.ConfirmAsync(tenant,outlet,actor,order,version,ct);
+            Task<OrderDataResult> Change(Guid id,long version,int quantity,OrderItemAction action)=>orders.ChangeItemAsync(tenant,outlet,actor,order,id,action==OrderItemAction.Add?menu:null,version,quantity,"Test note",action,ct);
+            async Task<OrderDetails> Details()=>Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,order,ct)).Data);
+            var creates=await Task.WhenAll(Create(order),Create(order));
+            Assert.Equal(new[]{200,201},creates.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            Assert.Equal(409,(await Confirm(0)).StatusCode);
+            Assert.Equal(404,(await orders.DetailsAsync(tenant,other,actor,order,ct)).StatusCode);
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>orders.DetailsAsync(tenant,outlet,Guid.NewGuid(),order,ct));
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>orders.DetailsAsync(Guid.NewGuid(),outlet,actor,order,ct));
+            Assert.Empty(Assert.IsType<OrderPage>((await orders.ListAsync(tenant,other,actor,null,0,50,ct)).Data).Orders);
+            Assert.Equal(409,(await Close(table,(await Row(table)).Version)).StatusCode);
+            Assert.Equal(200,(await Change(item,0,2,OrderItemAction.Add)).StatusCode);
+            Assert.Equal(640m,(await Details()).Subtotal);
+            var edits=await Task.WhenAll(Change(item,1,3,OrderItemAction.Update),Change(item,1,4,OrderItemAction.Update));
+            Assert.Equal(new[]{200,409},edits.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            Assert.Equal(2L,(await Details()).Order.Version);
+            await Sql("UPDATE public.outlet_menu_items SET price_override=350 WHERE outlet_id=@o AND menu_item_id=@m",("o",outlet),("m",menu));
+            Assert.Equal(409,(await Confirm(2)).StatusCode);
+            Assert.Equal(320m,Assert.Single((await Details()).Items).UnitPrice);
+            await Sql("UPDATE public.outlet_menu_items SET price_override=320,is_available=false WHERE outlet_id=@o AND menu_item_id=@m",("o",outlet),("m",menu));
+            Assert.Equal(409,(await Confirm(2)).StatusCode);
+            await Sql("UPDATE public.outlet_menu_items SET is_available=true WHERE outlet_id=@o AND menu_item_id=@m",("o",outlet),("m",menu));
+            // Force a unique event collision after the item mutation and version update to verify rollback.
+            await Sql("INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id) VALUES(@id,@t,@o,3,'edited',@a)",("id",order),("t",tenant),("o",outlet),("a",actor));
+            var before=await Details();
+            Assert.Equal(409,(await Change(item,2,9,OrderItemAction.Update)).StatusCode);
+            var after=await Details();
+            Assert.Equal(before.Order.Version,after.Order.Version);
+            Assert.Equal(before.Subtotal,after.Subtotal);
+            await Sql("DELETE FROM public.restaurant_order_events WHERE order_id=@id AND version=3",("id",order));
+            Assert.Equal(409,(await Confirm(1)).StatusCode);
+            var confirmations=await Task.WhenAll(Confirm(2),Confirm(2));
+            Assert.Equal(new[]{200,409},confirmations.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            Assert.Equal("confirmed",(await Details()).Order.Status);
+            Assert.Equal(409,(await Change(item,3,1,OrderItemAction.Remove)).StatusCode);
+            Assert.Equal(409,(await orders.CancelAsync(tenant,outlet,actor,order,3,"Test",ct)).StatusCode);
+            Assert.Equal(4L,(long)(await Sql("SELECT count(*) FROM public.restaurant_order_events WHERE order_id=@id",("id",order)))!);
+            Assert.Equal(409,(await Close(table,(await Row(table)).Version)).StatusCode);
+            var draft=Guid.NewGuid();
+            Assert.Equal(201,(await Create(draft)).StatusCode);
+            Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,draft,0,"Test cancellation",ct)).StatusCode);
+            Assert.Equal(409,(await orders.CancelAsync(tenant,outlet,actor,draft,0,"Retry",ct)).StatusCode);
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,raceTable,LiveTableAction.Open,0,2,ct)).StatusCode);
+            var raceRow=await Row(raceTable);var raceId=Guid.NewGuid();
+            var createRace=orders.CreateAsync(tenant,outlet,actor,raceRow.SessionId!.Value,raceId,ct);
+            var closeRace=Close(raceTable,raceRow.Version);
+            await Task.WhenAll(createRace,closeRace);
+            Assert.True((createRace.Result.StatusCode==201 && closeRace.Result.StatusCode==409)||(createRace.Result.StatusCode==409 && closeRace.Result.StatusCode==204));
+        }finally{
+            await using var cleanup=db.CreateCommand();
+            cleanup.CommandText="""
+                DELETE FROM public.restaurant_order_events WHERE outlet_id=ANY(@ids);
+                DELETE FROM public.restaurant_order_item_modifiers WHERE outlet_id=ANY(@ids);
+                DELETE FROM public.restaurant_order_items WHERE outlet_id=ANY(@ids);
+                DELETE FROM public.restaurant_orders WHERE outlet_id=ANY(@ids);
+                DELETE FROM public.dining_session_table_assignments WHERE outlet_id=ANY(@ids);
+                DELETE FROM public.dining_sessions WHERE outlet_id=ANY(@ids);
+                DELETE FROM public.live_dining_tables WHERE outlet_id=ANY(@ids);
+                DELETE FROM public.outlet_menu_items WHERE outlet_id=ANY(@ids);
+                DELETE FROM public.outlets WHERE id=ANY(@ids);
+                DELETE FROM public.menu_items WHERE id=@menu AND tenant_id=@tenant;
+                DELETE FROM public.menu_categories WHERE id=@category AND tenant_id=@tenant;
+                """;
+            cleanup.Parameters.AddWithValue("ids",outlets.ToArray());cleanup.Parameters.AddWithValue("menu",menu);cleanup.Parameters.AddWithValue("category",category);cleanup.Parameters.AddWithValue("tenant",tenant);
+            await cleanup.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+}
