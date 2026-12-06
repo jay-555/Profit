@@ -8,6 +8,8 @@ export function browseMenu(categories:MenuCategory[],items:MenuItem[],scope:Orde
     return {id:i.id,name:i.name,categoryId:i.categoryId,description:i.description,dietaryType:i.dietaryType,
       price:override?.priceOverride??i.basePrice,
       available:i.isAvailable&&(override?.isEnabled??true)&&(override?.isAvailable??true),
-      requiresSelection:i.variants.length>0||i.modifierGroups.some(g=>g.minSelections>0)};
+      variants:i.variants.filter(v=>v.tenantId===scope.tenantId&&v.menuItemId===i.id).sort((a,b)=>a.sortOrder-b.sortOrder),
+      groups:i.modifierGroups.filter(g=>g.tenantId===scope.tenantId&&g.menuItemId===i.id).sort((a,b)=>a.sortOrder-b.sortOrder).map(g=>({...g,options:g.options.filter(o=>o.tenantId===scope.tenantId&&o.modifierGroupId===g.id).sort((a,b)=>a.sortOrder-b.sortOrder)})),
+      requiresSelection:i.variants.length>0||i.modifierGroups.length>0};
   })};
 }
