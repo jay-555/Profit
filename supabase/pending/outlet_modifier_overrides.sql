@@ -1,5 +1,4 @@
 -- Candidate only; apply after disposable verification and explicit approval.
-BEGIN;
 ALTER TABLE public.modifier_options ADD CONSTRAINT uq_modifier_option_tenant_scope UNIQUE(id,tenant_id);
 CREATE TABLE public.outlet_modifier_overrides (
  tenant_id uuid NOT NULL,
@@ -15,4 +14,3 @@ CREATE TABLE public.outlet_modifier_overrides (
 );
 ALTER TABLE public.outlet_modifier_overrides ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.outlet_modifier_overrides FROM PUBLIC,anon,authenticated;
-COMMIT;
