@@ -16,5 +16,20 @@ if p -f "$tmp/failure.sql" > "$tmp/failure.log" 2>&1; then echo 'Expected rollba
 cat "$tmp/failure.log"
 grep -q 'division by zero' "$tmp/failure.log"
 absent
-p --single-transaction -f supabase/pending/kot_foundation.sql -f supabase/tests/kot_security_release_gate.sql
+# Capture existing order data before applying additive DDL.
+snapshot() {
+ p -Atc "SELECT 'orders:'||count(*)||':'||md5(coalesce(string_agg(to_jsonb(r)::text,',' ORDER BY id),'')) FROM public.restaurant_orders r UNION ALL SELECT 'items:'||count(*)||':'||md5(coalesce(string_agg(to_jsonb(r)::text,',' ORDER BY id),'')) FROM public.restaurant_order_items r"
+}
+snapshot > "$tmp/before"
+p --single-transaction -c "SET LOCAL lock_timeout='5s'" -f supabase/pending/kot_foundation.sql -f supabase/tests/kot_security_release_gate.sql
+snapshot > "$tmp/after"
+cmp "$tmp/before" "$tmp/after"
+# Candidate is deliberately not replayable: duplicate application must fail atomically.
+if p --single-transaction -f supabase/pending/kot_foundation.sql > "$tmp/replay.log" 2>&1; then
+ echo 'Unexpected duplicate migration success'; exit 1
+fi
+grep -q 'already exists' "$tmp/replay.log"
+p -f supabase/tests/kot_security_release_gate.sql
+snapshot > "$tmp/replay-after"
+cmp "$tmp/before" "$tmp/replay-after"
 echo 'KOT candidate schema and security gate passed'
