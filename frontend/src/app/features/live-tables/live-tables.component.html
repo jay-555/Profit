@@ -3,12 +3,13 @@
  <div class="book-actions">@if(scope()){<span role="status">{{ realtime.state()==='subscribed'?'Subscribed · periodic refresh active':realtime.state()==='connecting'?'Connecting…':realtime.state()==='reconnecting'?'Reconnecting…':'Periodic refresh · not connected' }}</span>}<button type="button" [disabled]="busy() || !scope() || !current() || current()?.loading" (click)="refresh()">Refresh floor</button></div></header>
  @if (notice(); as n) { <p class="desk-alert" [attr.role]="n.error ? 'alert' : 'status'">{{ n.message }}</p> }
  @if (busy()) { <p role="status">Updating table. Please wait…</p> }
+ @let loadError = current()?.error;
  @if (!scope()) {
    <app-page-state kind="empty" heading="Select an outlet" detail="Choose an accessible outlet in the restaurant header." />
  } @else if (!current() || current()?.loading) {
    <app-page-state kind="loading" heading="Loading restaurant floor…" />
- } @else if (current()?.error; as error) {
-   <app-page-state kind="error" heading="Unable to load live tables" [detail]="error" actionLabel="Try again" (action)="refresh()" />
+ } @else if (loadError) {
+   <app-page-state kind="error" heading="Unable to load live tables" [detail]="loadError" actionLabel="Try again" (action)="refresh()" />
  } @else if (!rows().length) {
    <app-page-state kind="empty" heading="No tables configured" detail="Add dining areas and tables for this outlet." />
    <a routerLink="/setup/tables">Configure tables</a>

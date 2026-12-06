@@ -4,6 +4,7 @@ using HospitalityOS.Application;
 using HospitalityOS.Application.Migrations;
 using HospitalityOS.Infrastructure;
 using HospitalityOS.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -16,11 +17,12 @@ builder.Services.AddSignalR(options => {
 builder.Services.AddScoped<HospitalityOS.Api.Realtime.LiveTableSubscriptionAccess>();
 builder.Services.AddSingleton<HospitalityOS.Api.Realtime.LiveTableSubscriptions>();
 builder.Services.AddScoped<HospitalityOS.Api.Realtime.LiveTableNotifier>();
-builder.Services.PostConfigure<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions>(
-    Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerDefaults.AuthenticationScheme, options =>
+builder.Services.PostConfigure<JwtBearerOptions>(
+    JwtBearerDefaults.AuthenticationScheme, options =>
 {
-    var previous = options.Events.OnMessageReceived;
-    options.Events.OnMessageReceived = async context =>
+    var events = options.Events ??= new JwtBearerEvents();
+    var previous = events.OnMessageReceived;
+    events.OnMessageReceived = async context =>
     {
         await previous(context);
         if (context.Result is not null || !string.IsNullOrEmpty(context.Token)) return;
