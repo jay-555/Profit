@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal, viewChild, computed } from '@angular/core';
 import { PaymentPreferencesComponent } from './payment-preferences.component';
 import { BillingPreviewComponent } from './billing-preview.component';
 import { ReceiptPreferencesComponent } from './receipt-preferences.component';
@@ -16,6 +16,8 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 })
 export class BillingSetupComponent implements OnInit {
   private readonly service = inject(RestaurantSetupService);
+  private readonly receipt = viewChild(ReceiptPreferencesComponent);
+  readonly switchingBlocked = computed(() => this.loading() || !!this.receipt()?.dirty() || !!this.receipt()?.busy());
   readonly outlets = signal<{ id: string; name: string }[]>([]);
   readonly outletId = signal('');
   readonly setup = signal<RestaurantSetup | null>(null);
@@ -25,7 +27,7 @@ export class BillingSetupComponent implements OnInit {
   ngOnInit(): void { void this.load(); }
 
   async switchOutlet(id: string): Promise<void> {
-    if (this.loading()) return;
+    if (this.switchingBlocked()) return;
     this.outletId.set(this.outlets().some(o => o.id === id) ? id : '');
     this.setup.set(null); this.error.set(null);
     if (!this.outletId()) return;
@@ -36,7 +38,7 @@ export class BillingSetupComponent implements OnInit {
   }
 
   async load(): Promise<void> {
-    if (this.loading()) return;
+    if (this.switchingBlocked()) return;
     this.loading.set(true);
     this.error.set(null);
     this.setup.set(null);
