@@ -31,6 +31,7 @@ public static class DependencyInjection
         services.AddScoped<IDiningSetupRepository, DiningSetupRepository>();
         services.AddScoped<ILiveDiningRepository, LiveDiningRepository>();
         services.AddScoped<IOrderRepository, OrderRepository>();
+        services.AddScoped<IKotRepository, KotRepository>();
         services.AddScoped<IOutletVariantRepository, OutletVariantRepository>();
         services.AddScoped<IOutletModifierRepository, OutletModifierRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();
