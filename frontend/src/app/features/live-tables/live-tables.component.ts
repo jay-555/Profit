@@ -25,6 +25,8 @@ export class LiveTablesComponent {
  private readonly api=inject(LiveTablesService);
  readonly realtime=inject(LiveTablesRealtimeService);
  private readonly pendingRefresh=signal(false);
+ private readonly pendingSummary=signal(false);
+ private readonly summaryRevision=signal(0);
  private readonly automaticRefresh=signal(false);
  readonly scope=computed(()=>{
    const t=this.tenant.activeTenant(), o=this.outlets.selected(), u=this.auth.user()?.id;
@@ -98,14 +100,14 @@ export class LiveTablesComponent {
  }
  constructor(){
    effect(onCleanup=>{
-     const scope=this.scope(),floor=this.current();
+     const scope=this.scope(),floor=this.current(),revision=this.summaryRevision();
      if(!scope||!floor||floor.loading||floor.error){this.summaryResult.set(null);return;}
      const ids=uniqueSessions(floor.rows);
      if(!ids.length){this.summaryResult.set({scope,floor,rows:[],state:'ready'});return;}
      this.summaryResult.set({scope,floor,rows:[],state:'loading'});
      const requests=[];
      for(let i=0;i<ids.length;i+=100)requests.push(this.ordersApi.sessionSummaries({tenantId:scope.tenant,outletId:scope.outlet},ids.slice(i,i+100)));
-     const live=()=>!this.destroyed&&this.scope()===scope&&this.current()===floor;
+     const live=()=>!this.destroyed&&this.scope()===scope&&this.current()===floor&&this.summaryRevision()===revision;
      const sub=forkJoin(requests).subscribe({
        next:batches=>{if(live()){const rows=batches.flat();this.summaryResult.set({scope,floor,rows,state:aggregateSummaries(ids,rows)?'ready':'unavailable'});}},
        error:()=>{if(live())this.summaryResult.set({scope,floor,rows:[],state:'unavailable'});}
@@ -120,9 +122,14 @@ export class LiveTablesComponent {
      if(!s)return;
      const stop=this.realtime.connect(s.tenant,s.outlet,s.user,()=>{
        if(!this.destroyed&&this.scope()===s)this.pendingRefresh.set(true);
-     });
+     },()=>{if(!this.destroyed&&this.scope()===s)this.pendingSummary.set(true);});
      const timer=setInterval(()=>{if(this.scope()===s)this.pendingRefresh.set(true);},30000);
-     onCleanup(()=>{stop();clearInterval(timer);this.pendingRefresh.set(false);this.automaticRefresh.set(false);});
+     onCleanup(()=>{stop();clearInterval(timer);this.pendingRefresh.set(false);this.pendingSummary.set(false);this.automaticRefresh.set(false);});
+   });
+   effect(()=>{
+     const floor=this.current(),summary=this.summaries();
+     if(!this.pendingSummary()||!this.scope()||this.busy()||this.pendingRefresh()||!floor||floor.loading||floor.error||!summary||summary.state==='loading')return;
+     untracked(()=>{this.pendingSummary.set(false);this.summaryRevision.update(n=>n+1);});
    });
    effect(()=>{
      if(!this.pendingRefresh()||this.busy()||!this.scope()||this.current()?.loading||!this.current())return;
