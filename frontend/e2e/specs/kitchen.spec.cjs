@@ -1,0 +1,58 @@
+const {test,expect}=require('@playwright/test');
+const {installOrders}=require('../fixtures/orders.cjs');
+async function confirmed(context,page,options={}){
+ const f=await installOrders(context,options);
+ await page.goto('/live-tables');
+ await page.locator('button.live-table').filter({hasText:'T1'}).first().click();
+ await page.getByRole('link',{name:'View orders'}).click();
+ const panel=page.getByRole('complementary',{name:'Session orders'});
+ await panel.getByRole('button',{name:'New draft order'}).click();
+ await page.getByRole('button',{name:'Add Paneer'}).click();
+ const line=panel.locator('.order-line').filter({has:page.getByRole('button',{name:'Increase Paneer'})});
+ await line.getByRole('button',{name:'Increase Paneer'}).click();
+ await line.getByRole('textbox',{name:'Cooking instructions (save before leaving)'}).fill('Less spicy');
+ await line.getByRole('button',{name:'Save notes'}).click();
+ await expect(line.getByRole('button',{name:'Save notes'})).toBeDisabled();
+ await panel.getByRole('button',{name:'Review and confirm'}).click();
+ await panel.getByRole('region',{name:'Review order action'}).getByRole('button',{name:'Confirm order',exact:true}).click();
+ await expect(panel.getByRole('heading',{name:'Current order · confirmed'})).toBeVisible();
+ return {f,panel,dispatch:page.getByRole('region',{name:'Kitchen dispatch'})};
+}
+test('confirmed dispatch and kitchen lifecycle with conflict recovery',async({context,page})=>{
+ const {f,dispatch}=await confirmed(context,page,{kitchenConflict:true});
+ await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+ await dispatch.getByRole('button',{name:'Back',exact:true}).click();
+ expect(f.dispatchAttempts).toHaveLength(0);
+ await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+ await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
+ await expect(dispatch).toContainText('Kitchen dispatch recorded');
+ expect(f.dispatchAttempts).toHaveLength(1);
+ await page.goto('/kitchen');
+ await expect(page.getByRole('heading',{name:'Kitchen display'})).toBeVisible();
+ const queued=page.getByRole('region',{name:'queued',exact:true});
+ await expect(queued).toContainText('2 × Paneer');
+ await expect(queued).toContainText('Instructions: Less spicy');
+ await page.getByLabel('Kitchen station').selectOption({label:'Hot kitchen'});
+ await queued.getByRole('button',{name:'Start preparation'}).click();
+ await expect(page.getByRole('alert').filter({hasText:'Ticket changed'})).toBeVisible();
+ await page.getByRole('button',{name:'Refresh kitchen'}).click();
+ await queued.getByRole('button',{name:'Start preparation'}).click();
+ await page.getByRole('region',{name:'preparing',exact:true}).getByRole('button',{name:'Mark ready'}).click();
+ await page.getByRole('region',{name:'ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
+ await page.getByRole('button',{name:'Show served history'}).click();
+ await expect(page.getByRole('region',{name:'served',exact:true})).toContainText('2 × Paneer');
+ expect(f.kitchenActions).toEqual([{action:'start',version:0},{action:'start',version:0},{action:'ready',version:1},{action:'serve',version:2}]);
+});
+test('lost kitchen dispatch response retries identical request after reload',async({context,page})=>{
+ const {f,panel,dispatch}=await confirmed(context,page,{loseDispatch:true});
+ await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+ await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
+ await expect(dispatch.getByRole('alert')).toContainText('Dispatch outcome could not be verified');
+ await page.reload();
+ await panel.locator('button.order-choice').first().click();
+ await dispatch.getByRole('button',{name:'Review and retry same dispatch'}).click();
+ await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
+ await expect(dispatch).toContainText('Kitchen dispatch recorded');
+ expect(f.dispatchAttempts).toHaveLength(2);
+ expect(f.dispatchAttempts[1]).toEqual(f.dispatchAttempts[0]);
+});
