@@ -14,6 +14,8 @@ builder.Services.AddSignalR(options => {
     options.MaximumReceiveMessageSize = 4096;
 });
 builder.Services.AddScoped<HospitalityOS.Api.Realtime.LiveTableSubscriptionAccess>();
+builder.Services.AddSingleton<HospitalityOS.Api.Realtime.LiveTableSubscriptions>();
+builder.Services.AddScoped<HospitalityOS.Api.Realtime.LiveTableNotifier>();
 builder.Services.PostConfigure<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions>(
     Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerDefaults.AuthenticationScheme, options =>
 {
