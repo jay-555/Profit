@@ -19,7 +19,8 @@ async function installOrders(context,{custom=false}={}){
  };
  const table={tableId:'40000000-0000-0000-0000-000000000001',areaId:'main',areaName:'Main',label:'T1',seats:4,status:'occupied',version:1,sessionId:session,guestCount:2};
  let order=null,items=[];
- const mutations=[];
+ const mutations=[],events=[];
+ const audit=(eventType,reason=null)=>events.push({version:order.version,eventType,reason,actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'});
  const subtotal=()=>items.reduce((sum,i)=>sum+i.lineTotal,0);
  const details=()=>({order,items,subtotal:subtotal()});
  const fixture=await installOwner(context,{scopedHandler:async({route,url,headers,respond})=>{
@@ -32,18 +33,26 @@ async function installOrders(context,{custom=false}={}){
    if(path===base+'/orders/effective-prices')return send(prices);
    if(path===base+'/orders/session/'+session)return send({orders:order?[order]:[],offset:0,limit:50,hasMore:false});
    if(order&&path===base+'/orders/'+order.id)return send(details());
-   if(order&&path===base+'/orders/'+order.id+'/events')return send({events:[],offset:0,limit:50,hasMore:false});
+   if(order&&path===base+'/orders/'+order.id+'/events')return send({events,offset:0,limit:50,hasMore:false});
   }
-  if(method==='POST'&&path===base+'/orders/session-summaries')return send([{sessionId:session,currency:'INR',draftCount:order?1:0,confirmedCount:0,cancelledCount:0,completedCount:0,draftSubtotal:subtotal(),confirmedSubtotal:0}]);
+  if(method==='POST'&&path===base+'/orders/session-summaries')return send([{sessionId:session,currency:'INR',draftCount:order?.status==='draft'?1:0,confirmedCount:order?.status==='confirmed'?1:0,cancelledCount:order?.status==='cancelled'?1:0,completedCount:0,draftSubtotal:order?.status==='draft'?subtotal():0,confirmedSubtotal:order?.status==='confirmed'?subtotal():0}]);
   if(method==='POST'&&path===base+'/orders'){
    const body=route.request().postDataJSON();
    if(order||body.sessionId!==session||!body.orderId)return send({detail:'Invalid create'},409);
    order={id:body.orderId,sessionId:session,status:'draft',currency:'INR',version:0};
-   mutations.push({action:'create',body,outlet:headers['x-outlet-id']});return send(order,201);
+   audit('created');mutations.push({action:'create',body,outlet:headers['x-outlet-id']});return send(order,201);
+  }
+  if(order&&method==='POST'&&['confirm','cancel'].some(a=>path===base+'/orders/'+order.id+'/'+a)){
+   const action=path.split('/').pop(),body=route.request().postDataJSON();
+   if(order.status!=='draft'||body.version!==order.version||(action==='confirm'&&!items.length)||(action==='cancel'&&!body.reason?.trim()))return send({detail:'Invalid lifecycle transition'},409);
+   order={...order,status:action==='confirm'?'confirmed':'cancelled',version:order.version+1};
+   audit(order.status,action==='cancel'?body.reason:null);
+   mutations.push({action,body,outlet:headers['x-outlet-id']});
+   return send(action==='confirm'?details():order);
   }
   if(!order||!path.startsWith(base+'/orders/'+order.id+'/items'))return false;
   const body=method==='DELETE'?{version:Number(url.searchParams.get('version'))}:route.request().postDataJSON();
-  if(body.version!==order.version)return send({detail:'Stale version'},409);
+  if(order.status!=='draft'||body.version!==order.version)return send({detail:'Stale version'},409);
   const itemId=path.split('/').pop();
   let action;
   if(method==='POST'&&path.endsWith('/items')&&body.menuItemId===dish.id){
@@ -56,7 +65,7 @@ async function installOrders(context,{custom=false}={}){
    action='update';items=items.map(i=>i.id===itemId?{...i,quantity:body.quantity,notes:body.notes,lineTotal:i.unitPrice*body.quantity}:i);
   }else if(method==='DELETE'&&items.some(i=>i.id===itemId)){action='remove';items=items.filter(i=>i.id!==itemId);}
   else return send({detail:'Invalid item action'},400);
-  order={...order,version:order.version+1};mutations.push({action,body,outlet:headers['x-outlet-id']});return send(details());
+  order={...order,version:order.version+1};audit('edited');mutations.push({action,body,outlet:headers['x-outlet-id']});return send(details());
  }});
  return {...fixture,session,dish,mutations,variant,option,alternate};
 }
