@@ -10,8 +10,9 @@ import { BillingSetupComponent } from './billing-setup.component';
 describe('BillingSetupComponent', () => {
   const config = { gstNumber: '08ABCDE1234F1Z5', gstScheme: 'regular', taxMode: 'inclusive', invoicePrefix: 'INV', currency: 'INR' } as RestaurantSetup;
   function setup() {
-    const service = jasmine.createSpyObj<RestaurantSetupService>('RestaurantSetupService', ['get', 'save']);
-    service.get.and.resolveTo(config);
+    const service = jasmine.createSpyObj<RestaurantSetupService>('RestaurantSetupService', ['getOutlet', 'availableOutlets', 'save', 'saveOutlet']);
+    service.availableOutlets.and.resolveTo([{ id: 'outlet-1', name: 'Main' }]);
+    service.getOutlet.and.resolveTo(config);
     TestBed.configureTestingModule({ imports: [BillingSetupComponent], providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting(), { provide: PaymentPreferencesService, useValue: { get: async () => ({ cash: true, upi: true, debitCard: true, creditCard: true }) } }, { provide: RestaurantSetupService, useValue: service }] });
     const fixture = TestBed.createComponent(BillingSetupComponent);
     return { fixture, service, component: fixture.componentInstance };
@@ -26,16 +27,29 @@ describe('BillingSetupComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('INR (₹)');
     expect(fixture.nativeElement.querySelector('a[href="/setup/general"]')).not.toBeNull();
     expect(service.save).not.toHaveBeenCalled();
+    expect(service.saveOutlet).not.toHaveBeenCalled();
+    expect(service.getOutlet).toHaveBeenCalledWith('outlet-1');
+  });
+
+  it('requires explicit selection for multiple outlets and loads the selected outlet', async () => {
+    const { component, service } = setup();
+    service.availableOutlets.and.resolveTo([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
+    await component.load();
+    expect(component.setup()).toBeNull();
+    expect(service.getOutlet).not.toHaveBeenCalled();
+    await component.switchOutlet('b');
+    expect(service.getOutlet).toHaveBeenCalledWith('b');
+    expect(component.setup()).toEqual(config);
   });
 
   it('clears stale data on load failure and supports retry', async () => {
     const { component, service } = setup();
     await component.load();
-    service.get.and.rejectWith(new Error('Unavailable'));
+    service.getOutlet.and.rejectWith(new Error('Unavailable'));
     await component.load();
     expect(component.setup()).toBeNull();
     expect(component.error()).toBeTruthy();
-    service.get.and.resolveTo(config);
+    service.getOutlet.and.resolveTo(config);
     await component.load();
     expect(component.setup()).toEqual(config);
     expect(component.error()).toBeNull();

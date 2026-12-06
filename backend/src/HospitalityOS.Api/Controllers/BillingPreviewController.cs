@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace HospitalityOS.Api.Controllers;
 
 [ApiController]
+[RequireOutlet]
 [Route("api/tenants/current/billing-preview")]
 [Authorize(Policy = PolicyNames.RequireTenant)]
 public sealed class BillingPreviewController(IRestaurantSetupService setupService, ITenantContext tenantContext) : ControllerBase

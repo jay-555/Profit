@@ -1,0 +1,2 @@
+# Phase 6C.4
+Billing and invoice previews require validated owner outlet context. Billing page explicitly selects an outlet and loads its setup; child previews send X-Outlet-Id. Receipt preview uses selected setup; payment and receipt preferences remain tenant defaults. Switching destroys outlet preview components; unsaved receipt edits can be lost, so guard this before release. No invoice issuance, migration or payment processing. Existing legacy setup endpoints remain for onboarding. Frontend tests updated, not executed; backend integration and browser checks pending.
