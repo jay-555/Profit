@@ -1,3 +1,5 @@
+import { DestroyRef, effect, untracked } from '@angular/core';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { Component, OnInit, inject, signal, viewChild, computed } from '@angular/core';
 import { PaymentPreferencesComponent } from './payment-preferences.component';
 import { BillingPreviewComponent } from './billing-preview.component';
@@ -15,6 +17,22 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
   templateUrl: './billing-setup.component.html'
 })
 export class BillingSetupComponent implements OnInit {
+  readonly globalOutlet = inject(OutletSelectionService);
+  constructor() {
+    const unregister = this.globalOutlet.registerBlocker(() => this.switchingBlocked());
+    inject(DestroyRef).onDestroy(unregister);
+    effect(() => {
+      const id = this.globalOutlet.selected()?.id ?? '';
+      const loading = this.globalOutlet.loading();
+      const choices = this.globalOutlet.choices();
+      if (loading) return;
+      untracked(() => {
+        this.outlets.set(choices);
+        if (id !== this.outletId()) void this.switchOutlet(id);
+      });
+    });
+  }
+
   private readonly service = inject(RestaurantSetupService);
   private readonly receipt = viewChild(ReceiptPreferencesComponent);
   readonly switchingBlocked = computed(() => this.loading() || !!this.receipt()?.dirty() || !!this.receipt()?.busy());
@@ -45,7 +63,7 @@ export class BillingSetupComponent implements OnInit {
     try {
       const outlets = await this.service.availableOutlets();
       this.outlets.set(outlets);
-      const id = outlets.some(o => o.id === this.outletId()) ? this.outletId() : outlets.length === 1 ? outlets[0].id : '';
+      const id = this.globalOutlet.selected()?.id ?? '';
       this.outletId.set(id);
       if (id) this.setup.set(await this.service.getOutlet(id));
     } catch (error) {

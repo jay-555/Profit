@@ -1,4 +1,3 @@
-import { OutletContextSelectorComponent } from './outlet-context-selector.component';
 import { Component } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { OutletEditorComponent } from './outlet-editor.component';
@@ -6,7 +5,7 @@ import { OutletEditorComponent } from './outlet-editor.component';
 @Component({
   selector: 'app-outlet-setup',
   standalone: true,
-  imports: [RouterLink, OutletEditorComponent, OutletContextSelectorComponent],
+  imports: [RouterLink, OutletEditorComponent],
   template: `
     <div class="book-page">
       <nav aria-label="Breadcrumb"><a routerLink="/setup">Setup</a> / Outlets</nav>
@@ -21,7 +20,7 @@ import { OutletEditorComponent } from './outlet-editor.component';
         <p class="book-note">General Setup retains the existing restaurant and outlet details form. Tables currently use the first active outlet; selecting or editing an outlet here does not switch that context.</p>
         <a routerLink="/setup/general">Open General Setup</a>
       </section>
-      <app-outlet-context-selector />
+      
       <app-outlet-editor />
     </div>
   `

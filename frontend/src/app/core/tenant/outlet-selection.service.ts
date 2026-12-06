@@ -1,0 +1,72 @@
+import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
+import { environment } from '../../../environments/environment';
+import { TenantService } from './tenant.service';
+import { AuthService } from '../auth/auth.service';
+interface OutletChoice { id: string; tenantId: string; name: string; isActive: boolean; }
+@Injectable({ providedIn: 'root' })
+export class OutletSelectionService {
+  private readonly http = inject(HttpClient);
+  private readonly tenant = inject(TenantService);
+  private readonly auth = inject(AuthService);
+  private readonly url = environment.apiBaseUrl + '/tenants/current/outlet-context';
+  private generation = 0;
+  private readonly blockers = signal<(() => boolean)[]>([]);
+  readonly blocked = computed(() => this.blockers().some(check => check()));
+  registerBlocker(check: () => boolean): () => void {
+    this.blockers.update(items => [...items, check]);
+    return () => this.blockers.update(items => items.filter(item => item !== check));
+  }
+  readonly choices = signal<OutletChoice[]>([]);
+  readonly selected = signal<OutletChoice | null>(null);
+  readonly loading = signal(false);
+  readonly error = signal('');
+  constructor() {
+    effect(() => {
+      const tenant = this.tenant.activeTenantId();
+      const user = this.auth.user()?.id;
+      void this.load(tenant, user);
+    });
+  }
+  private key(tenant: string, user: string) { return 'hos_outlet_' + user + '_' + tenant; }
+  private read(key: string) { try { return sessionStorage.getItem(key); } catch { return null; } }
+  private write(key: string, id: string) { try { if (id) sessionStorage.setItem(key, id); else sessionStorage.removeItem(key); } catch {} }
+  reload() { if (this.blocked() || this.loading()) return; void this.load(this.tenant.activeTenantId(), this.auth.user()?.id); }
+  private async load(tenant: string | null, user: string | undefined) {
+    const generation = ++this.generation;
+    this.choices.set([]); this.selected.set(null); this.error.set(''); this.loading.set(false);
+    if (!tenant || !user || this.tenant.activeTenant()?.role?.toLowerCase() !== 'owner') return;
+    this.loading.set(true);
+    try {
+      const items = await firstValueFrom(this.http.get<OutletChoice[]>(this.url + '/available'));
+      if (!this.current(generation, tenant, user)) return;
+      this.choices.set(items.filter(o => o.tenantId === tenant && o.isActive));
+      const saved = this.read(this.key(tenant, user));
+      const id = this.choices().find(o => o.id === saved)?.id ?? (this.choices().length === 1 ? this.choices()[0].id : '');
+      this.write(this.key(tenant, user), '');
+      if (id) await this.choose(id, true);
+    } catch { if (this.current(generation, tenant, user)) this.error.set('Unable to load outlets. Please retry.'); }
+    finally { if (this.current(generation, tenant, user)) this.loading.set(false); }
+  }
+  private current(generation: number, tenant: string, user: string) {
+    return generation === this.generation && tenant === this.tenant.activeTenantId() && user === this.auth.user()?.id;
+  }
+  async choose(id: string, restoring = false) {
+    if (!restoring && (this.blocked() || this.loading())) return;
+    const tenant = this.tenant.activeTenantId(), user = this.auth.user()?.id;
+    const generation = ++this.generation;
+    this.selected.set(null); this.error.set(''); this.loading.set(false);
+    if (!tenant || !user) return;
+    this.write(this.key(tenant, user), '');
+    if (!this.choices().some(o => o.id === id)) return;
+    this.loading.set(true);
+    try {
+      const item = await firstValueFrom(this.http.get<OutletChoice>(this.url, { headers: { 'X-Outlet-Id': id } }));
+      if (!this.current(generation, tenant, user)) return;
+      if (item.id !== id || item.tenantId !== tenant || !item.isActive) throw new Error('Invalid outlet');
+      this.selected.set(item); this.write(this.key(tenant, user), id);
+    } catch { if (this.current(generation, tenant, user)) this.error.set('Unable to validate outlet. Refresh and try again.'); }
+    finally { if (this.current(generation, tenant, user)) this.loading.set(false); }
+  }
+}

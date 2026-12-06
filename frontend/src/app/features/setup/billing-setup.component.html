@@ -15,7 +15,7 @@
     <h2>Billing outlet</h2>
     <p class="book-note">Tax and invoice previews use the selected outlet. Payment methods and receipt preferences are shared across the restaurant. Save receipt preference edits before switching.</p>
     <label>Outlet
-      <select class="desk-input" [value]="outletId()" (change)="switchOutlet($any($event.target).value)" [disabled]="switchingBlocked()">
+      <select class="desk-input" [value]="outletId()" (change)="globalOutlet.choose($any($event.target).value)" [disabled]="switchingBlocked()">
         <option value="">Select an outlet</option>
         @for (outlet of outlets(); track outlet.id) { <option [value]="outlet.id">{{ outlet.name }}</option> }
       </select>
