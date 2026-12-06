@@ -1,3 +1,5 @@
+import { DestroyRef, HostListener } from '@angular/core';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
@@ -77,10 +79,15 @@ export class OrderWorkspaceComponent {
     catch{this.storageError.set('Could not clear recovery record. Reopen the same draft before creating another.');return;}
     this.attempt.set(null);
   }
-  canLeave(){return !this.store.busy()&&!this.notesEditing();}
+  readonly unsaved=computed(()=>this.notesEditing()||!!this.customization()||!!this.review());
+  canLeave(){return !this.store.busy()&&!this.unsaved();}
+  @HostListener('window:beforeunload',['$event'])
+  beforeUnload(event:BeforeUnloadEvent){if(!this.canLeave()){event.preventDefault();event.returnValue='';}}
+  discardEdits(){if(this.store.busy())return;this.noteDrafts.set({});this.customization.set(null);this.review.set(null);}
+
   beginReview(action:'confirm'|'cancel'){
     const d=this.details(),context=this.context();
-    if(this.notesEditing()||!context||!this.canEdit()||!d||(action==='confirm'&&!d.items.length))return;
+    if(this.unsaved()||!context||!this.canEdit()||!d||(action==='confirm'&&!d.items.length))return;
     this.customization.set(null);this.reason.set('');this.preset.set('');this.acknowledged.set(false);this.feedback.set('');
     this.review.set({context,id:d.order.id,version:d.order.version,action});
   }
@@ -111,7 +118,7 @@ export class OrderWorkspaceComponent {
     return [...merged.values()];
   });
   async createDraft(){
-    if(this.notesEditing())return;
+    if(this.unsaved())return;
     this.customization.set(null);this.review.set(null);
     const ctx=this.context();
     if(!ctx||!this.current()||this.store.busy()||this.store.loading()||this.store.recoveryRequired()&&!this.pendingCreate())return;
@@ -123,7 +130,7 @@ export class OrderWorkspaceComponent {
     if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,a.id);
   }
   async recover(){
-    if(this.notesEditing())return;
+    if(this.unsaved())return;
     this.customization.set(null);
     const ctx=this.context();
     if(!ctx||!this.current()||this.store.busy()||this.store.loading())return;
@@ -150,7 +157,7 @@ export class OrderWorkspaceComponent {
   }
   editCustomization(line:OrderLine){
     const context=this.context(),d=this.details(),item=this.current()?.menu.items.find(i=>i.id===line.menuItemId);
-    if(this.notesEditing()||!context||!d||!this.canEdit()||!d.items.includes(line)||!item?.available)return;
+    if(this.unsaved()||!context||!d||!this.canEdit()||!d.items.includes(line)||!item?.available)return;
     this.review.set(null);
     this.variant.set(item.variants.some(v=>v.id===line.variantId&&v.isAvailable)?line.variantId:null);
     this.options.set(line.modifiers.flatMap(m=>m.modifierOptionId&&item.groups.some(g=>g.options.some(o=>o.id===m.modifierOptionId&&o.isAvailable))?[m.modifierOptionId]:[]));
@@ -166,7 +173,7 @@ export class OrderWorkspaceComponent {
   }
   addDish(id:string){
     const item=this.current()?.menu.items.find(i=>i.id===id);
-    if(this.notesEditing()||!this.canEdit()||!item?.available||this.review())return;
+    if(this.unsaved()||!this.canEdit()||!item?.available||this.review())return;
     if(item.requiresSelection){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});return;}
     void this.store.add(crypto.randomUUID(),id,1);
   }
@@ -185,9 +192,11 @@ export class OrderWorkspaceComponent {
     }
   }
   removeLine(line:OrderLine){
-    if(!this.notesEditing()&&this.canEdit()&&!this.review()&&this.details()?.items.includes(line))void this.store.remove(line.id);
+    if(!this.unsaved()&&this.canEdit()&&!this.review()&&this.details()?.items.includes(line))void this.store.remove(line.id);
   }
   constructor(){
+    const unblock=inject(OutletSelectionService).registerBlocker(()=>this.unsaved());
+    inject(DestroyRef).onDestroy(unblock);
     effect(cleanup=>{
       const ctx=this.context();
       this.remoteDirty.set(false);this.noteDrafts.set({});
@@ -252,7 +261,7 @@ export class OrderWorkspaceComponent {
       cleanup(()=>sub.unsubscribe());
     });
   }
-  changePage(delta:number){if(this.notesEditing()||this.store.busy()||this.store.loading()||this.pendingCreate()||!this.current())return;if(delta>0&&!this.current()?.page.hasMore)return;this.customization.set(null);this.review.set(null);this.pageOffset.update(n=>Math.max(0,n+delta*50));}
-  refresh(){if(!this.store.busy()&&!this.store.loading()){this.noteDrafts.set({});this.remoteDirty.set(false);this.known.set(null);this.pageOffset.set(0);this.customization.set(null);this.review.set(null);this.feedback.set('');this.reload.update(n=>n+1);if(this.details())void this.store.refresh();}}
-  selectOrder(id:string){if(this.notesEditing()||this.store.busy()||this.store.loading())return;this.noteDrafts.set({});this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
+  changePage(delta:number){if(this.unsaved()||this.store.busy()||this.store.loading()||this.pendingCreate()||!this.current())return;if(delta>0&&!this.current()?.page.hasMore)return;this.customization.set(null);this.review.set(null);this.pageOffset.update(n=>Math.max(0,n+delta*50));}
+  refresh(){if(!this.unsaved()&&!this.store.busy()&&!this.store.loading()){this.noteDrafts.set({});this.remoteDirty.set(false);this.known.set(null);this.pageOffset.set(0);this.customization.set(null);this.review.set(null);this.feedback.set('');this.reload.update(n=>n+1);if(this.details())void this.store.refresh();}}
+  selectOrder(id:string){if(this.unsaved()||this.store.busy()||this.store.loading())return;this.noteDrafts.set({});this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
 }
