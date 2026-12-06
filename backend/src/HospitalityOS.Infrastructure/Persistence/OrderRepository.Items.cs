@@ -20,9 +20,10 @@ public sealed partial class OrderRepository
             var header=await LoadHeader(c,tx,tenant,outlet,order,false,ct);
             return header is null?new(404):new(200,await Details(c,tx,tenant,outlet,header,ct));
         },ct);
-    public Task<OrderDataResult> ChangeItemAsync(Guid tenant,Guid outlet,Guid actor,Guid order,Guid item,Guid? menuItem,long version,int quantity,string? notes,OrderItemAction action,CancellationToken ct,Guid? variantId=null)
+    public Task<OrderDataResult> ChangeItemAsync(Guid tenant,Guid outlet,Guid actor,Guid order,Guid item,Guid? menuItem,long version,int quantity,string? notes,OrderItemAction action,CancellationToken ct,Guid? variantId=null,IReadOnlyList<Guid>? modifierOptionIds=null)
     {
-        if(order==Guid.Empty || item==Guid.Empty || version<0 || !Enum.IsDefined(action) || variantId==Guid.Empty || (action!=OrderItemAction.Add && variantId.HasValue) ||
+        var ids=modifierOptionIds?.ToArray()??Array.Empty<Guid>();
+        if(!OrderModifierRules.ValidIds(ids) || (action!=OrderItemAction.Add && ids.Length>0) || order==Guid.Empty || item==Guid.Empty || version<0 || !Enum.IsDefined(action) || variantId==Guid.Empty || (action!=OrderItemAction.Add && variantId.HasValue) ||
             (action!=OrderItemAction.Remove && !OrderItemRules.Valid(quantity,notes)) ||
             (action==OrderItemAction.Add && (menuItem is null || menuItem==Guid.Empty)))
             return Task.FromResult(new OrderDataResult(400,Error:"Invalid item request."));
@@ -52,16 +53,44 @@ public sealed partial class OrderRepository
                       AND char_length(btrim(m.name)) BETWEEN 1 AND 200
                       AND ((@variant IS NULL AND NOT EXISTS(SELECT 1 FROM public.menu_item_variants x WHERE x.menu_item_id=m.id))
                         OR (v.id IS NOT NULL AND v.is_available AND char_length(btrim(v.name))>0))
-                      AND NOT EXISTS(SELECT 1 FROM public.modifier_groups g WHERE g.menu_item_id=m.id AND g.min_selections>0)
+                      
                     """);
                 insert.Parameters.AddWithValue("menu",menuItem!.Value);
                 insert.Parameters.AddWithValue("variant",NpgsqlTypes.NpgsqlDbType.Uuid,(object?)variantId??DBNull.Value);
                 insert.Parameters.AddWithValue("quantity",quantity);
                 insert.Parameters.AddWithValue("notes",NpgsqlTypes.NpgsqlDbType.Text,(object?)notes??DBNull.Value);
-                if(await insert.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"Menu item or variant unavailable, invalid, or requires modifiers.");
+                if(await insert.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"Menu item or variant unavailable or invalid.");
+                // Validate group counts and selected options in the same statement that snapshots them.
+                await using var snapshot=Sql("""
+                    WITH groups AS (
+                        SELECT id,name,min_selections,max_selections FROM public.modifier_groups
+                        WHERE tenant_id=@tenant AND menu_item_id=@menu
+                    ), selected AS (
+                        SELECT x.id,x.name,x.price,g.id AS group_id,g.name AS group_name
+                        FROM public.modifier_options x JOIN groups g ON g.id=x.modifier_group_id
+                        WHERE x.tenant_id=@tenant AND x.id=ANY(@ids) AND x.is_available
+                          AND btrim(x.name)<>'' AND btrim(g.name)<>''
+                    ), valid AS (
+                        SELECT (SELECT count(*) FROM selected)=cardinality(@ids)
+                        AND NOT EXISTS(SELECT 1 FROM groups g WHERE
+                            (SELECT count(*) FROM selected s WHERE s.group_id=g.id) NOT BETWEEN g.min_selections AND g.max_selections) AS ok
+                    ), saved AS (
+                        INSERT INTO public.restaurant_order_item_modifiers(order_item_id,tenant_id,outlet_id,modifier_option_id,group_name,option_name,unit_price)
+                        SELECT @item,@tenant,@outlet,s.id,s.group_name,s.name,s.price FROM selected s CROSS JOIN valid WHERE valid.ok
+                        RETURNING id
+                    )
+                    SELECT ok AND (SELECT count(*) FROM saved)=cardinality(@ids) FROM valid
+                    """);
+                snapshot.Parameters.AddWithValue("menu",menuItem!.Value);
+                snapshot.Parameters.AddWithValue("ids",ids);
+                if((bool)(await snapshot.ExecuteScalarAsync(ct))! == false) return new(409,Error:"Invalid modifier selection.");
             } else {
-                // Existing snapshot is never repriced. Modifier-bearing lines are not editable by this slice.
-                var predicate=" WHERE id=@item AND order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND NOT EXISTS(SELECT 1 FROM public.restaurant_order_item_modifiers m WHERE m.order_item_id=@item)";
+                // Quantity and notes retain snapshots; removal deletes scoped child snapshots first.
+                if(action==OrderItemAction.Remove){
+                    await using var children=Sql("DELETE FROM public.restaurant_order_item_modifiers m USING public.restaurant_order_items i WHERE m.order_item_id=i.id AND m.tenant_id=i.tenant_id AND m.outlet_id=i.outlet_id AND i.id=@item AND i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet");
+                    await children.ExecuteNonQueryAsync(ct);
+                }
+                var predicate=" WHERE id=@item AND order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet";
                 await using var change=Sql((action==OrderItemAction.Remove?"DELETE FROM public.restaurant_order_items":"UPDATE public.restaurant_order_items SET quantity=@quantity,notes=@notes")+predicate);
                 if(action==OrderItemAction.Update){
                     change.Parameters.AddWithValue("quantity",quantity);

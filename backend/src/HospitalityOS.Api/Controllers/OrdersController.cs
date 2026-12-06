@@ -20,7 +20,7 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
     [HttpPost("modifier-validation")] public Task<IActionResult> ValidateModifiers(ValidateOrderModifiersRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.ValidateModifiersAsync(t,o,u,request.MenuItemId,request.ModifierOptionIds??Array.Empty<Guid>(),ct));
     [HttpPost("{id:guid}/items")] public Task<IActionResult> Add(Guid id,AddOrderItemRequest request,CancellationToken ct)
-        => RunData((t,o,u)=>request.ModifierOptionIds is {Length:>0} ? Task.FromResult(new OrderDataResult(409,Error:"Modifier persistence is not enabled yet.")) : repository.ChangeItemAsync(t,o,u,id,request.ItemId,request.MenuItemId,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Add,ct,request.VariantId));
+        => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,request.ItemId,request.MenuItemId,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Add,ct,request.VariantId,request.ModifierOptionIds));
     [HttpPut("{id:guid}/items/{itemId:guid}")] public Task<IActionResult> Update(Guid id,Guid itemId,UpdateOrderItemRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,itemId,null,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Update,ct));
     [HttpDelete("{id:guid}/items/{itemId:guid}")] public Task<IActionResult> Remove(Guid id,Guid itemId,[FromQuery]long? version,CancellationToken ct)

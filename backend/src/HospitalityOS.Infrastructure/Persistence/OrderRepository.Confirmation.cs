@@ -38,9 +38,21 @@ public sealed partial class OrderRepository
                         OR i.unit_price IS DISTINCT FROM (CASE WHEN i.variant_id IS NOT NULL THEN v.price ELSE coalesce(o.price_override,m.base_price) END)
                         OR i.tax_category IS DISTINCT FROM m.tax_category
                         OR (i.variant_id IS NOT NULL AND (v.id IS NULL OR NOT v.is_available))
-                        OR EXISTS(SELECT 1 FROM public.restaurant_order_item_modifiers x WHERE x.order_item_id=i.id)
+                        OR EXISTS(
+                            SELECT 1 FROM public.restaurant_order_item_modifiers s
+                            LEFT JOIN public.modifier_options x ON x.id=s.modifier_option_id AND x.tenant_id=i.tenant_id
+                            LEFT JOIN public.modifier_groups g ON g.id=x.modifier_group_id AND g.tenant_id=i.tenant_id AND g.menu_item_id=i.menu_item_id
+                            WHERE s.order_item_id=i.id AND s.tenant_id=i.tenant_id AND s.outlet_id=i.outlet_id
+                              AND (g.id IS NULL OR x.id IS NULL OR NOT x.is_available OR s.unit_price IS DISTINCT FROM x.price)
+                        )
                         OR (i.variant_id IS NULL AND EXISTS(SELECT 1 FROM public.menu_item_variants x WHERE x.menu_item_id=m.id))
-                        OR EXISTS(SELECT 1 FROM public.modifier_groups g WHERE g.menu_item_id=m.id AND g.min_selections>0)
+                        OR EXISTS(
+                            SELECT 1 FROM public.modifier_groups g WHERE g.menu_item_id=m.id AND g.tenant_id=i.tenant_id
+                              AND (SELECT count(*) FROM public.restaurant_order_item_modifiers s
+                                   JOIN public.modifier_options x ON x.id=s.modifier_option_id AND x.tenant_id=i.tenant_id AND x.modifier_group_id=g.id
+                                   WHERE s.order_item_id=i.id AND s.tenant_id=i.tenant_id AND s.outlet_id=i.outlet_id)
+                                  NOT BETWEEN g.min_selections AND g.max_selections
+                        )
                       )
                 )
                 """)){
