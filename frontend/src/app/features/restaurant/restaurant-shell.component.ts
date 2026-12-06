@@ -63,6 +63,11 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             <span class="platform-link-label">Dashboard</span>
           </a>
           }
+          @if (tenantService.activeTenant()?.role === 'owner' && permissionService.hasPermission(access.liveTables)) {
+            <a class="platform-link" routerLink="/live-tables" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Live Tables" data-tooltip="Live Tables" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M19 9h3M2 15h3M19 15h3"/></svg><span class="platform-link-label">Live Tables</span>
+            </a>
+          }
           @if (permissionService.hasPermission(access.menu)) {
             <a class="platform-link" routerLink="/menu" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Menu" data-tooltip="Menu" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v14H4zM13 5h7v14h-7z" /><path d="M7 9h2M16 9h2M16 13h2" /></svg>
