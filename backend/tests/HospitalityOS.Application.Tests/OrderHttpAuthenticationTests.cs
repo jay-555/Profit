@@ -193,6 +193,36 @@ public sealed class OrderHttpAuthenticationTests
         }
     }
 
+    [Theory]
+    [InlineData("missing",400)]
+    [InlineData("malformed",400)]
+    [InlineData("duplicate",400)]
+    [InlineData("inactive",403)]
+    [InlineData("foreign",403)]
+    public async Task KitchenRejectsInvalidOutletOnEveryEndpoint(string outlet,int expected)
+    {
+        var repository=Stub<IKotRepository>((method,args)=>throw new InvalidOperationException("Unexpected repository call: "+method.Name));
+        using var factory=new Factory(kot:repository,kotEnabled:true,ordersEnabled:true);
+        using var client=factory.CreateClient(new WebApplicationFactoryClientOptions
+        { BaseAddress=new Uri("https://localhost"),AllowAutoRedirect=false });
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Token("valid"));
+        client.DefaultRequestHeaders.Add("X-Tenant-Id",Tenant.ToString());
+        if(outlet=="duplicate") client.DefaultRequestHeaders.Add("X-Outlet-Id",new[]{Outlet.ToString(),ForeignOutlet.ToString()});
+        else if(outlet!="missing") client.DefaultRequestHeaders.Add("X-Outlet-Id",outlet switch
+        { "malformed"=>"invalid","inactive"=>InactiveOutlet.ToString(),_=>ForeignOutlet.ToString() });
+        const string root="/api/tenants/current/kot/";
+        foreach(var path in new[]{"tickets",$"tickets/{Table}",$"tickets/{Table}/events"})
+        {
+            using var response=await client.GetAsync(root+path);
+            Assert.Equal((HttpStatusCode)expected,response.StatusCode);
+        }
+        foreach(var path in new[]{"dispatch",$"tickets/{Table}/start",$"tickets/{Table}/ready",$"tickets/{Table}/serve"})
+        {
+            using var response=await client.PostAsJsonAsync(root+path,new {orderId=Table,dispatchId=Destination,version=0});
+            Assert.Equal((HttpStatusCode)expected,response.StatusCode);
+        }
+    }
+
     private const string LiveRoute = "/api/tenants/current/live-tables";
     private static readonly Guid Table = Guid.Parse("40000000-0000-0000-0000-000000000001");
     private static readonly Guid Destination = Guid.Parse("40000000-0000-0000-0000-000000000002");
