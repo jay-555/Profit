@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { environment } from '../../../environments/environment';
-import { CustomizeOrderItem, AddOrderItem, OrderDetails, OrderHeader, OrderPage, OrderScope, UpdateOrderItem } from '../models/order.models';
+import { SessionOrderSummary, CustomizeOrderItem, AddOrderItem, OrderDetails, OrderHeader, OrderPage, OrderScope, UpdateOrderItem } from '../models/order.models';
 
 @Injectable({providedIn:'root'})
 export class OrdersService {
@@ -14,6 +14,9 @@ export class OrdersService {
   list(scope:OrderScope,sessionId?:string,offset=0,limit=50) {
     const url=sessionId?this.url+'/session/'+encodeURIComponent(sessionId):this.url;
     return this.http.get<OrderPage>(url,{...this.options(scope),params:{offset,limit}});
+  }
+  sessionSummaries(scope:OrderScope,sessionIds:string[]) {
+    return this.http.post<SessionOrderSummary[]>(this.url+'/session-summaries',{sessionIds},this.options(scope));
   }
   details(scope:OrderScope,id:string) { return this.http.get<OrderDetails>(this.order(id),this.options(scope)); }
   create(scope:OrderScope,orderId:string,sessionId:string) {
