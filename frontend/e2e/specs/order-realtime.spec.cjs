@@ -1,7 +1,7 @@
 const {test,expect}=require('@playwright/test');
 const {installOrders}=require('../fixtures/orders.cjs');
 const sep='\u001e';
-test('two terminals synchronize orders and recover missed updates after reconnect',async({context,page})=>{
+test('two terminals synchronize orders and recover missed updates after reconnect',async({context,page,browser})=>{
  test.setTimeout(60000);
  const f=await installOrders(context);
  const peers=new Map();
@@ -9,10 +9,11 @@ test('two terminals synchronize orders and recover missed updates after reconnec
  let holdSubscriptions=false;
  const held=[];
  // Real browser SignalR client, simulated server protocol. Do not contact a live hub.
- await context.route('**/hubs/live-tables/negotiate*',route=>route.fulfill({json:{
+ async function installHub(ctx){
+ await ctx.route('**/hubs/live-tables/negotiate*',route=>route.fulfill({json:{
   negotiateVersion:1,connectionId:'fixture',connectionToken:'fixture',availableTransports:[{transport:'WebSockets',transferFormats:['Text']}]
  }}));
- await context.routeWebSocket('**/hubs/live-tables*',ws=>{
+ await ctx.routeWebSocket('**/hubs/live-tables*',ws=>{
   const peer={ws,subscribed:false};
   peers.set(ws,peer);
   ws.onClose(()=>peers.delete(ws));
@@ -28,6 +29,8 @@ test('two terminals synchronize orders and recover missed updates after reconnec
    }
   });
  });
+ }
+ await installHub(context);
  const notify=()=>{for(const p of peers.values())if(p.subscribed)p.ws.send(JSON.stringify({type:1,target:'OrdersChanged',arguments:[]})+sep);};
  async function open(p){
   await p.goto('/live-tables');
@@ -45,11 +48,14 @@ test('two terminals synchronize orders and recover missed updates after reconnec
  await page.getByRole('button',{name:'Add Paneer'}).click();
  const lineA=a.locator('.order-line').filter({has:page.getByRole('button',{name:'Increase Paneer'})});
  await expect(lineA).toContainText('₹125.00');
- const second=await context.newPage();
- const readsBeforeB=f.requests.filter(r=>r.path.endsWith('/orders/session/'+f.session)).length;
+ const secondContext=await browser.newContext({baseURL:'http://127.0.0.1:4200',serviceWorkers:'block'});
+ try {
+ const peerFixture=await f.attach(secondContext);
+ await installHub(secondContext);
+ const second=await secondContext.newPage();
  const b=await open(second);
  await expect(second.getByText(/^Live connection: subscribed\./)).toBeVisible();
- await expect.poll(()=>f.requests.filter(r=>r.path.endsWith('/orders/session/'+f.session)).length).toBeGreaterThanOrEqual(readsBeforeB+2);
+ await expect.poll(()=>peerFixture.requests.filter(r=>r.path.endsWith('/orders/session/'+f.session)).length).toBeGreaterThanOrEqual(2);
  await b.locator('button.order-choice').click();
  const lineB=b.locator('.order-line').filter({has:second.getByRole('button',{name:'Increase Paneer'})});
  await expect(lineB).toContainText('₹125.00');
@@ -80,5 +86,5 @@ test('two terminals synchronize orders and recover missed updates after reconnec
  await expect(second.getByRole('button',{name:'Add Paneer'})).toBeDisabled();
  expect(f.mutations.map(m=>m.action)).toEqual(['create','add','update','update','confirm']);
  expect(subscriptions.every(args=>args[0]===f.tenantId&&args[1]===f.outlets[0].id)).toBeTruthy();
- await second.close();
+ } finally { await secondContext.close(); }
 });
