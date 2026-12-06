@@ -19,6 +19,7 @@ public static class OrderItemRules
 }
 public interface IOrderRepository
 {
+    Task<OrderDataResult> ValidateModifiersAsync(Guid tenant,Guid outlet,Guid actor,Guid menuItem,IReadOnlyList<Guid> optionIds,CancellationToken ct);
     Task<OrderDataResult> ConfirmAsync(Guid tenant,Guid outlet,Guid actor,Guid order,long version,CancellationToken ct);
     Task<OrderDataResult> ListAsync(Guid tenant,Guid outlet,Guid actor,Guid? session,int offset,int limit,CancellationToken ct);
     Task<OrderDataResult> DetailsAsync(Guid tenant,Guid outlet,Guid actor,Guid order,CancellationToken ct);
