@@ -117,6 +117,11 @@ export const routes: Routes = [
               import('./features/settings/restaurant-settings.component').then((m) => m.RestaurantSettingsComponent)
           },
           {
+            path: 'outlets',
+            loadComponent: () =>
+              import('./features/setup/outlet-setup.component').then((m) => m.OutletSetupComponent)
+          },
+          {
             path: 'tables',
             loadComponent: () =>
               import('./features/setup/table-setup.component').then((m) => m.TableSetupComponent)

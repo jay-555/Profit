@@ -11,17 +11,16 @@ import {
 import { FormsModule } from '@angular/forms';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
+import { OutletEditorComponent } from '../setup/outlet-editor.component';
 import { MenuStore } from './menu.store';
 import {
   KitchenStation,
   MenuCategory,
   MenuItem,
-  Outlet,
   UpsertKitchenStationRequest,
   UpsertMenuCategoryRequest,
   UpsertMenuItemRequest,
-  UpsertOutletMenuItemRequest,
-  UpsertOutletRequest
+  UpsertOutletMenuItemRequest
 } from './models/menu.models';
 
 interface OutletOverrideDraft {
@@ -33,7 +32,7 @@ interface OutletOverrideDraft {
 @Component({
   selector: 'app-menu',
   standalone: true,
-  imports: [FormsModule, DatePipe, DecimalPipe],
+  imports: [FormsModule, DatePipe, DecimalPipe, OutletEditorComponent],
   templateUrl: './menu.component.html',
   styleUrl: './menu.component.css'
 })
@@ -61,9 +60,6 @@ export class MenuComponent implements OnInit {
     sortOrder: 0,
     isActive: true
   };
-
-  readonly editingOutletId = signal<string | null>(null);
-  outletForm: UpsertOutletRequest = { name: '', code: '', isActive: true };
 
   readonly editingStationId = signal<string | null>(null);
   stationForm: UpsertKitchenStationRequest = {
@@ -431,18 +427,6 @@ export class MenuComponent implements OnInit {
 
   openOutletsDrawer(): void {
     this.outletsDrawerOpen.set(true);
-  }
-
-  editOutlet(outlet: Outlet): void {
-    this.editingOutletId.set(outlet.id);
-    this.outletForm = { name: outlet.name, code: outlet.code ?? '', isActive: outlet.isActive };
-  }
-
-  async saveOutlet(): Promise<void> {
-    if (await this.store.saveOutlet(this.editingOutletId(), this.outletForm)) {
-      this.editingOutletId.set(null);
-      this.outletForm = { name: '', code: '', isActive: true };
-    }
   }
 
   editStation(station: KitchenStation): void {

@@ -11,6 +11,7 @@ import { RouterLink } from '@angular/router';
 export class SetupHubComponent {
   readonly sections = [
     { title: 'General Setup', description: 'Restaurant details, outlet information, taxes and opening hours.', route: '/setup/general', icon: 'general' },
+    { title: 'Outlets', description: 'Create and edit outlet names and codes.', route: '/setup/outlets', icon: 'outlets' },
     { title: 'Tables & Areas', description: 'Dining areas, table numbers and seating capacity.', route: '/setup/tables', icon: 'tables' },
     { title: 'Menu', description: 'Menu items, categories, prices and availability.', route: '/menu', icon: 'menu' }
   ] as const;

@@ -13,6 +13,7 @@ describe('Setup route configuration', () => {
 
   it('retains existing general and table destinations and redirects legacy links', () => {
     expect(setup.children!.find(route => route.path === 'general')?.loadComponent).toBeDefined();
+    expect(setup.children!.find(route => route.path === 'outlets')?.loadComponent).toBeDefined();
     expect(setup.children!.find(route => route.path === 'tables')?.loadComponent).toBeDefined();
     expect(setup.children!.find(route => route.path === 'menu')?.redirectTo).toBe('/menu');
     expect(desk.children!.find(route => route.path === 'settings')?.redirectTo).toBe('setup/general');

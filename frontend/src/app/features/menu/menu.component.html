@@ -536,26 +536,7 @@
         </div>
       </div>
 
-      <div class="nested-box">
-        <strong>Outlets</strong>
-        <form (ngSubmit)="saveOutlet()" class="editor-grid" style="align-items: end;">
-          <input class="desk-input" required placeholder="Outlet Name *" [(ngModel)]="outletForm.name" name="outletName" />
-          <input class="desk-input" placeholder="Code (e.g. BLR1)" [(ngModel)]="outletForm.code" name="outletCode" />
-          <div class="book-actions">
-            <button type="submit" class="book-primary" [disabled]="store.saving()">
-              {{ editingOutletId() ? 'Update' : 'Add Outlet' }}
-            </button>
-          </div>
-        </form>
-        <ul class="closure-list">
-          @for (outlet of store.outlets(); track outlet.id) {
-            <li>
-              <span><strong>{{ outlet.name }}</strong> @if (outlet.code) { <small class="book-muted">({{ outlet.code }})</small> }</span>
-              <button type="button" (click)="editOutlet(outlet)">Edit</button>
-            </li>
-          }
-        </ul>
-      </div>
+      <app-outlet-editor (outletsChanged)="store.loadAll()" />
 
       <div class="nested-box">
         <strong>Kitchen Stations</strong>
