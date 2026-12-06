@@ -7,6 +7,7 @@ import { forkJoin, catchError, of } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { MenuCategory, MenuItem } from '../../core/models/menu.models';
 import { OrderAuditPage, OrderPage, OrderLine, OrderHeader, SessionOrderSummary } from '../../core/models/order.models';
+import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { LiveTablesService, LiveTable } from '../../core/tenant/live-tables.service';
 import { OrderWorkspaceStore, orderError } from './order-workspace.store';
@@ -16,10 +17,14 @@ import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery } from './order-recovery';
 
-@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe],providers:[OrderWorkspaceStore],
+@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
   templateUrl:'./order-workspace.component.html',styleUrl:'./order-workspace.component.css'})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
+  readonly realtime=inject(LiveTablesRealtimeService);
+  readonly remoteDirty=signal(false);
+  readonly notesEditing=signal(false);
+  readonly workspaceLoading=signal(false);
   private readonly route=inject(ActivatedRoute);
   private readonly params=toSignal(this.route.paramMap,{initialValue:this.route.snapshot.paramMap});
   private readonly query=toSignal(this.route.queryParamMap,{initialValue:this.route.snapshot.queryParamMap});
@@ -164,14 +169,31 @@ export class OrderWorkspaceComponent {
     const q=line.quantity+delta;
     if(q>=1&&q<=99)void this.store.update(line.id,q,line.notes);
   }
-  saveNotes(line:OrderLine,notes:string){
+  async saveNotes(line:OrderLine,notes:string){
     if(!this.canEdit()||this.review()||!this.details()?.items.includes(line)||notes.length>500)return;
-    void this.store.update(line.id,line.quantity,notes.trim()||null);
+    await this.store.update(line.id,line.quantity,notes.trim()||null);
+    if(!this.store.recoveryRequired())this.notesEditing.set(false);
   }
   removeLine(line:OrderLine){
     if(this.canEdit()&&!this.review()&&this.details()?.items.includes(line))void this.store.remove(line.id);
   }
   constructor(){
+    effect(cleanup=>{
+      const ctx=this.context();
+      this.remoteDirty.set(false);this.notesEditing.set(false);
+      if(!ctx)return;
+      const invalidate=()=>{if(this.context()===ctx)this.remoteDirty.set(true);};
+      const stop=this.realtime.connect(ctx.scope.tenantId,ctx.scope.outletId,ctx.scope.userId,invalidate,invalidate);
+      cleanup(stop);
+    });
+    effect(()=>{
+      const ctx=this.context(),dirty=this.remoteDirty(),blocked=this.store.busy()||this.store.loading()||this.workspaceLoading()||!!this.review()||!!this.customization()||this.notesEditing()||!!this.pendingCreate()||this.store.recoveryRequired();
+      if(ctx&&dirty&&!blocked)untracked(()=>{
+        this.remoteDirty.set(false);this.known.set(null);this.workspaceLoading.set(true);
+        this.reload.update(n=>n+1);
+        if(this.details())void this.store.refresh();
+      });
+    });
     effect(cleanup=>{
       const key=this.auditKey(),offset=this.auditOffset();this.auditRequest();this.reload();
       this.auditResult.set(null);if(!key)return;
@@ -183,7 +205,7 @@ export class OrderWorkspaceComponent {
     });
     effect(()=>{
       const ctx=this.context();
-      untracked(()=>{this.pageOffset.set(0);this.known.set(null);this.summaryResult.set(null);
+      untracked(()=>{this.pageOffset.set(0);this.known.set(null);this.summaryResult.set(null);this.category.set('');this.search.set('');
         this.customization.set(null);this.review.set(null);this.feedback.set('');this.attempt.set(null);this.storageError.set('');
         if(ctx)try{const id=readRecovery(sessionStorage,this.key(ctx));if(id)this.attempt.set({context:ctx,id});}
         catch{this.storageError.set('Draft recovery storage is unavailable.');}
@@ -199,7 +221,7 @@ export class OrderWorkspaceComponent {
     });
     effect(cleanup=>{
       const ctx=this.context();this.reload();const offset=this.pageOffset();
-      untracked(()=>{this.result.set(null);this.failure.set(null);this.category.set('');this.search.set('');});
+      untracked(()=>{this.result.set(null);this.failure.set(null);this.workspaceLoading.set(!!ctx);});
       if(!ctx)return;
       const headers={'X-Tenant-Id':ctx.scope.tenantId,'X-Outlet-Id':ctx.scope.outletId};
       const base=environment.apiBaseUrl+'/tenants/current/menu';
@@ -211,14 +233,15 @@ export class OrderWorkspaceComponent {
         floor:this.floor.get(ctx.scope.tenantId,ctx.scope.outletId)
       }).subscribe({next:r=>{
         if(this.context()!==ctx)return;
+        this.workspaceLoading.set(false);
         const tables=r.floor.filter(t=>t.sessionId===ctx.session&&t.status==='occupied');
         if(!tables.length){this.failure.set({context:ctx,message:'This dining session is no longer active in the selected outlet.'});return;}
         this.result.set({context:ctx,menu:browseMenu(r.categories,r.items,ctx.scope,r.prices),page:r.page,tables});
-      },error:e=>{if(this.context()===ctx)this.failure.set({context:ctx,message:orderError(e)});}});
+      },error:e=>{if(this.context()===ctx){this.workspaceLoading.set(false);this.failure.set({context:ctx,message:orderError(e)});}}});
       cleanup(()=>sub.unsubscribe());
     });
   }
   changePage(delta:number){if(this.store.busy()||this.store.loading()||this.pendingCreate()||!this.current())return;if(delta>0&&!this.current()?.page.hasMore)return;this.customization.set(null);this.review.set(null);this.pageOffset.update(n=>Math.max(0,n+delta*50));}
-  refresh(){if(!this.store.busy()){this.known.set(null);this.pageOffset.set(0);this.customization.set(null);this.review.set(null);this.feedback.set('');this.reload.update(n=>n+1);if(this.details())void this.store.refresh();}}
-  selectOrder(id:string){this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
+  refresh(){if(!this.store.busy()&&!this.store.loading()){this.notesEditing.set(false);this.remoteDirty.set(false);this.known.set(null);this.pageOffset.set(0);this.customization.set(null);this.review.set(null);this.feedback.set('');this.reload.update(n=>n+1);if(this.details())void this.store.refresh();}}
+  selectOrder(id:string){this.notesEditing.set(false);this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
 }
