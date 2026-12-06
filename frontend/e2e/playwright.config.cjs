@@ -5,7 +5,7 @@ module.exports = defineConfig({
   workers: 1,
   retries: 0,
   forbidOnly: true,
-  reporter: [['list'], ['json', { outputFile: 'test-results/phase9-browser.json' }], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
+  reporter: [['list'], ['json', { outputFile: require('node:path').resolve(__dirname, '../test-results/phase9-browser.json') }], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
   use: {
     baseURL: 'http://127.0.0.1:4200',
     browserName: 'chromium',
