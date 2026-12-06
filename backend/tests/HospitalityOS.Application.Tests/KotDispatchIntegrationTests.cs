@@ -1,0 +1,164 @@
+using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Infrastructure.Persistence;
+using Microsoft.Extensions.Configuration;
+using Npgsql;
+using Xunit;
+
+public sealed class KotDispatchIntegrationTests
+{
+    [OrderDisposableFact]
+    public async Task DispatchRoutingSnapshotsAndConcurrentRetries()
+    {
+        Assert.Equal("true",Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
+        const string connection="Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable";
+        Assert.Equal(connection,Environment.GetEnvironmentVariable("HOS_ORDER_TEST_CONNECTION"));
+        var tenant=Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_TENANT")!);
+        var actor=Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_OWNER")!);
+        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["ConnectionStrings:DefaultConnection"]=connection}).Build();
+        var dining=new LiveDiningRepository(config);
+        var orders=new OrderRepository(config);
+        var kot=new KotRepository(config);
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var ct=timeout.Token;
+        await using var db=new NpgsqlConnection(connection);
+        await db.OpenAsync(ct);
+        async Task<object?> Sql(string sql,params (string,object)[] args){
+            await using var cmd=new NpgsqlCommand(sql,db);
+            foreach(var (name,value) in args)cmd.Parameters.AddWithValue(name,value);
+            return await cmd.ExecuteScalarAsync(ct);
+        }
+        Assert.Equal("YES",await Sql("SELECT current_setting('hospitalityos.disposable',true)"));
+        var other=Guid.NewGuid();var outlet=Guid.NewGuid();var category=Guid.NewGuid();var stationA=Guid.NewGuid();var stationB=Guid.NewGuid();
+        var menuA=Guid.NewGuid();var menuB=Guid.NewGuid();var order=Guid.NewGuid();var dispatch=Guid.NewGuid();
+        try{
+            await Sql("INSERT INTO public.outlets(id,tenant_id,name) VALUES(@o,@t,'KOT fixture')",("o",outlet),("t",tenant));
+            await Sql("INSERT INTO public.outlets(id,tenant_id,name) VALUES(@o,@t,'KOT isolation fixture')",("o",other),("t",tenant));
+            var area=(Guid)(await Sql("INSERT INTO public.dining_areas(outlet_id,name) VALUES(@o,'Kitchen test') RETURNING id",("o",outlet)))!;
+            var table=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'KOT',4) RETURNING id",("o",outlet),("a",area)))!;
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Open,0,2,ct)).StatusCode);
+            var session=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table).SessionId!.Value;
+            await Sql("INSERT INTO public.menu_categories(id,tenant_id,name,slug) VALUES(@c,@t,'KOT test',@slug)",("c",category),("t",tenant),("slug",category.ToString()));
+            foreach(var (station,menu,name) in new[]{(stationA,menuA,"Hot"),(stationB,menuB,"Cold")}){
+                await Sql("INSERT INTO public.kitchen_stations(id,tenant_id,outlet_id,name) VALUES(@s,@t,@o,@n)",("s",station),("t",tenant),("o",outlet),("n",name));
+                await Sql("INSERT INTO public.menu_items(id,tenant_id,category_id,station_id,name,base_price) VALUES(@m,@t,@c,@s,@n,100)",("m",menu),("t",tenant),("c",category),("s",station),("n",name));
+            }
+            Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,session,order,ct)).StatusCode);
+            Task<KotDispatchResult> Send(Guid id,long version)=>kot.DispatchAsync(tenant,outlet,actor,order,id,version,ct);
+            Assert.Equal(409,(await Send(dispatch,0)).StatusCode);
+            Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,order,Guid.NewGuid(),menuA,0,2,"Less spicy",OrderItemAction.Add,ct)).StatusCode);
+            Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,order,Guid.NewGuid(),menuB,1,1,"No ice",OrderItemAction.Add,ct)).StatusCode);
+            Assert.Equal(200,(await orders.ConfirmAsync(tenant,outlet,actor,order,2,ct)).StatusCode);
+            async Task<long> Count(string tableName)=>(long)(await Sql("SELECT count(*) FROM public."+tableName+" WHERE order_id=@id",("id",order)))!;
+            async Task Empty(){foreach(var t in new[]{"restaurant_kot_tickets","restaurant_kot_lines","restaurant_kot_events"})Assert.Equal(0L,await Count(t));}
+            Assert.Equal(409,(await Send(dispatch,2)).StatusCode);
+            await Sql("UPDATE public.kitchen_stations SET is_active=false WHERE id=@id",("id",stationB));
+            Assert.Equal(409,(await Send(dispatch,3)).StatusCode);
+            await Empty();
+            await Sql("UPDATE public.kitchen_stations SET is_active=true WHERE id=@id",("id",stationB));
+            await Sql("UPDATE public.menu_items SET name='Renamed after confirmation' WHERE id=@id",("id",menuA));
+            var results=await Task.WhenAll(Send(dispatch,3),Send(dispatch,3));
+            Assert.Equal(new[]{200,201},results.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            Assert.Equal(409,(await Send(Guid.NewGuid(),3)).StatusCode);
+            Assert.Equal(2L,await Count("restaurant_kot_tickets"));
+            Assert.Equal(2L,await Count("restaurant_kot_lines"));
+            Assert.Equal(2L,await Count("restaurant_kot_events"));
+            Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_kot_lines WHERE order_id=@id AND item_name='Hot' AND quantity=2 AND notes='Less spicy'",("id",order)))!);
+            Assert.Equal(2L,(long)(await Sql("SELECT count(*) FROM public.restaurant_kot_events WHERE order_id=@id AND version=0 AND event_type='queued' AND actor_id=@a",("id",order),("a",actor)))!);
+            // Exercise the lifecycle against the same committed dispatch.
+            var page=Assert.IsType<KotPage>((await kot.ListAsync(tenant,outlet,actor,null,"queued",0,1,ct)).Data);
+            Assert.True(page.HasMore);
+            Assert.Equal(0,page.Offset);
+            Assert.Equal(1,page.Limit);
+            var second=Assert.IsType<KotPage>((await kot.ListAsync(tenant,outlet,actor,null,"queued",1,1,ct)).Data);
+            Assert.False(second.HasMore);
+            Assert.NotEqual(Assert.Single(page.Tickets).Id,Assert.Single(second.Tickets).Id);
+            var hot=Assert.Single(Assert.IsType<KotPage>((await kot.ListAsync(tenant,outlet,actor,stationA,"queued",0,50,ct)).Data).Tickets);
+            async Task<KotDetail> Detail()=>Assert.IsType<KotDetail>((await kot.DetailAsync(tenant,outlet,actor,hot.Id,ct)).Data);
+            // An authorized owner of another outlet cannot discover or mutate this ticket.
+            Assert.Empty(Assert.IsType<KotPage>((await kot.ListAsync(tenant,other,actor,null,null,0,50,ct)).Data).Tickets);
+            Assert.Equal(404,(await kot.DetailAsync(tenant,other,actor,hot.Id,ct)).StatusCode);
+            Assert.Equal(404,(await kot.EventsAsync(tenant,other,actor,hot.Id,0,50,ct)).StatusCode);
+            Assert.Equal(404,(await kot.TransitionAsync(tenant,other,actor,hot.Id,0,"start",ct)).StatusCode);
+            Assert.Equal(404,(await kot.DispatchAsync(tenant,other,actor,order,dispatch,3,ct)).StatusCode);
+            async Task Denied(Guid t,Guid o,Guid a){
+                await Assert.ThrowsAsync<LiveDiningAccessException>(()=>kot.ListAsync(t,o,a,null,null,0,50,ct));
+                await Assert.ThrowsAsync<LiveDiningAccessException>(()=>kot.DetailAsync(t,o,a,hot.Id,ct));
+                await Assert.ThrowsAsync<LiveDiningAccessException>(()=>kot.EventsAsync(t,o,a,hot.Id,0,50,ct));
+                await Assert.ThrowsAsync<LiveDiningAccessException>(()=>kot.TransitionAsync(t,o,a,hot.Id,0,"start",ct));
+                await Assert.ThrowsAsync<LiveDiningAccessException>(()=>kot.DispatchAsync(t,o,a,order,dispatch,3,ct));
+            }
+            await Denied(Guid.NewGuid(),outlet,actor);
+            await Denied(tenant,outlet,Guid.NewGuid());
+            await Sql("UPDATE public.outlets SET is_active=false WHERE id=@o",("o",outlet));
+            try{await Denied(tenant,outlet,actor);}
+            finally{await Sql("UPDATE public.outlets SET is_active=true WHERE id=@o",("o",outlet));}
+            Assert.Equal(2L,await Count("restaurant_kot_events"));
+            var before=await Detail();
+            Assert.Equal(order,before.OrderId);
+            Assert.Equal(session,before.SessionId);
+            Assert.Equal(hot,before.Ticket);
+            Assert.Equal("Less spicy",Assert.Single(before.Lines).Notes);
+            Task<KotResult> Move(string action,long version)=>kot.TransitionAsync(tenant,outlet,actor,hot.Id,version,action,ct);
+            Assert.Equal(400,(await Move("unknown",0)).StatusCode);
+            Assert.Equal(400,(await Move("start",-1)).StatusCode);
+            Assert.Equal(409,(await Move("ready",0)).StatusCode);
+            Assert.Equal(409,(await Move("start",1)).StatusCode);
+            // Force an audit collision after the status update; transaction must roll back.
+            await Sql("INSERT INTO public.restaurant_kot_events(ticket_id,order_id,tenant_id,outlet_id,version,event_type,actor_id) VALUES(@id,@order,@t,@o,1,'preparing',@a)",("id",hot.Id),("order",order),("t",tenant),("o",outlet),("a",actor));
+            Assert.Equal(409,(await Move("start",0)).StatusCode);
+            Assert.Equal(hot,(await Detail()).Ticket);
+            await Sql("DELETE FROM public.restaurant_kot_events WHERE ticket_id=@id AND version=1",("id",hot.Id));
+            var starts=await Task.WhenAll(Move("start",0),Move("start",0));
+            Assert.Equal(new[]{200,409},starts.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            Assert.Equal(hot with {Status="preparing",Version=1},(await Detail()).Ticket);
+            Assert.Equal(409,(await Move("ready",0)).StatusCode);
+            Assert.Equal(hot with {Status="ready",Version=2},Assert.IsType<KotTicket>((await Move("ready",1)).Data));
+            Assert.Equal(hot with {Status="served",Version=3},Assert.IsType<KotTicket>((await Move("serve",2)).Data));
+            Assert.Equal(409,(await Move("serve",3)).StatusCode);
+            Assert.Equal(409,(await Move("start",3)).StatusCode);
+            Assert.Equal(hot with {Status="served",Version=3},(await Detail()).Ticket);
+            Assert.Equal(before.Lines.Select(x=>(x.Id,x.ItemName,x.Quantity,x.Notes)),(await Detail()).Lines.Select(x=>(x.Id,x.ItemName,x.Quantity,x.Notes)));
+            var audit=await kot.EventsAsync(tenant,outlet,actor,hot.Id,0,2,ct);
+            Assert.Equal(200,audit.StatusCode);
+            var json=System.Text.Json.JsonSerializer.SerializeToElement(audit.Data,new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            Assert.True(json.GetProperty("hasMore").GetBoolean());
+            Assert.Equal(new[]{"queued","preparing"},json.GetProperty("events").EnumerateArray().Select(x=>x.GetProperty("eventType").GetString()).ToArray());
+            var tail=await kot.EventsAsync(tenant,outlet,actor,hot.Id,2,2,ct);
+            Assert.Equal(200,tail.StatusCode);
+            var tailJson=System.Text.Json.JsonSerializer.SerializeToElement(tail.Data,new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            Assert.False(tailJson.GetProperty("hasMore").GetBoolean());
+            Assert.Equal(new[]{"ready","served"},tailJson.GetProperty("events").EnumerateArray().Select(x=>x.GetProperty("eventType").GetString()).ToArray());
+            Assert.Equal(new long[]{2,3},tailJson.GetProperty("events").EnumerateArray().Select(x=>x.GetProperty("version").GetInt64()).ToArray());
+            Assert.All(tailJson.GetProperty("events").EnumerateArray(),x=>Assert.Equal(actor,x.GetProperty("actorId").GetGuid()));
+            Assert.Equal(5L,await Count("restaurant_kot_events"));
+            Assert.Equal(400,(await kot.ListAsync(tenant,outlet,actor,null,"invalid",0,50,ct)).StatusCode);
+            Assert.Equal(400,(await kot.ListAsync(tenant,outlet,actor,null,null,-1,50,ct)).StatusCode);
+            Assert.Equal(400,(await kot.EventsAsync(tenant,outlet,actor,hot.Id,0,101,ct)).StatusCode);
+            Assert.Equal(404,(await kot.DetailAsync(tenant,outlet,actor,Guid.NewGuid(),ct)).StatusCode);
+            var unchanged=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,order,ct)).Data);
+            Assert.Equal("confirmed",unchanged.Order.Status);
+            Assert.Equal(3L,unchanged.Order.Version);
+        }finally{
+            await using var cleanup=db.CreateCommand();
+            cleanup.CommandText="""
+                DELETE FROM public.restaurant_kot_events WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_kot_lines WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_kot_tickets WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_order_events WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_order_item_modifiers WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_order_items WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_orders WHERE outlet_id=@o;
+                DELETE FROM public.dining_session_table_assignments WHERE outlet_id=@o;
+                DELETE FROM public.dining_sessions WHERE outlet_id=@o;
+                DELETE FROM public.live_dining_tables WHERE outlet_id=@o;
+                DELETE FROM public.menu_items WHERE id IN (@m1,@m2) AND tenant_id=@t;
+                DELETE FROM public.kitchen_stations WHERE outlet_id=@o AND tenant_id=@t;
+                DELETE FROM public.menu_categories WHERE id=@c AND tenant_id=@t;
+                DELETE FROM public.outlets WHERE id IN (@o,@other) AND tenant_id=@t;
+                """;
+            cleanup.Parameters.AddWithValue("other",other);cleanup.Parameters.AddWithValue("o",outlet);cleanup.Parameters.AddWithValue("t",tenant);
+            cleanup.Parameters.AddWithValue("m1",menuA);cleanup.Parameters.AddWithValue("m2",menuB);cleanup.Parameters.AddWithValue("c",category);
+            await cleanup.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+}

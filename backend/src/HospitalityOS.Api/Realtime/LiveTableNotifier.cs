@@ -9,10 +9,12 @@ public sealed class LiveTableNotifier(IHubContext<LiveTablesHub> hub, LiveTableS
 
     public Task KitchenAfterCommitAsync(Guid tenant,Guid outlet) => NotifyAsync(tenant,outlet,"KitchenChanged");
 
+    private bool Enabled(string key) => string.Equals(configuration[key],"true",StringComparison.OrdinalIgnoreCase);
+
     private async Task NotifyAsync(Guid tenant,Guid outlet,string eventName)
     {
         // Opt-in only after transport and security verification. Never use the request cancellation token after commit.
-        if(eventName=="KitchenChanged" ? !(configuration.GetValue<bool>("Orders:Enabled") && configuration.GetValue<bool>("Kot:Enabled") && configuration.GetValue<bool>("Realtime:KotEnabled")) : eventName==OrderRealtimeContract.EventName ? !OrderRealtimeContract.Enabled(configuration) : !configuration.GetValue<bool>("Realtime:LiveTablesEnabled")) return;
+        if(eventName=="KitchenChanged" ? !(Enabled("Orders:Enabled") && Enabled("Kot:Enabled") && Enabled("Realtime:KotEnabled")) : eventName==OrderRealtimeContract.EventName ? !OrderRealtimeContract.Enabled(configuration) : !configuration.GetValue<bool>("Realtime:LiveTablesEnabled")) return;
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(2));
         try
         {
