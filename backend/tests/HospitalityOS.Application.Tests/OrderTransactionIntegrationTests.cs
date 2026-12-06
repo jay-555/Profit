@@ -325,6 +325,28 @@ public sealed class OrderTransactionIntegrationTests
             Assert.False((await AuditEvents(3,1)).HasMore);
             Assert.Equal(409,(await orders.CancelAsync(tenant,outlet,actor,auditOrder,2,"Repeat cancellation",ct)).StatusCode);
             Assert.Equal(events.ToArray(),(await AuditEvents()).Events.ToArray());
+            // Replaying creation must not reset a cancelled order or append audit events.
+            var replay=await orders.CreateAsync(tenant,outlet,actor,cancellationRow.SessionId!.Value,emptyDraft,ct);
+            Assert.Equal(200,replay.StatusCode);
+            Assert.Equal("cancelled",replay.Order!.Status);
+            Assert.Equal(1L,replay.Order.Version);
+            var replayEvents=Assert.IsType<OrderAuditPage>((await orders.EventsAsync(tenant,outlet,actor,emptyDraft,0,100,ct)).Data);
+            Assert.Equal(new long[]{0,1},replayEvents.Events.Select(e=>e.Version).ToArray());
+            Assert.Equal(409,(await orders.CreateAsync(tenant,outlet,actor,auditSession,emptyDraft,ct)).StatusCode);
+            // Force a confirmation audit collision; the status and version must roll back.
+            var rollbackOrder=Guid.NewGuid();var rollbackLine=Guid.NewGuid();
+            Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,auditSession,rollbackOrder,ct)).StatusCode);
+            Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,rollbackOrder,rollbackLine,menu,0,1,null,OrderItemAction.Add,ct,variant,[cheese])).StatusCode);
+            var rollbackBefore=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,rollbackOrder,ct)).Data);
+            await Sql("INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id) VALUES(@id,@t,@o,2,'edited',@a)",("id",rollbackOrder),("t",tenant),("o",outlet),("a",actor));
+            Assert.Equal(409,(await orders.ConfirmAsync(tenant,outlet,actor,rollbackOrder,1,ct)).StatusCode);
+            var rollbackAfter=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,rollbackOrder,ct)).Data);
+            Assert.Equal(rollbackBefore.Order,rollbackAfter.Order);
+            Assert.Equal(rollbackBefore.Subtotal,rollbackAfter.Subtotal);
+            await Sql("DELETE FROM public.restaurant_order_events WHERE order_id=@id AND version=2",("id",rollbackOrder));
+            Assert.Equal(200,(await orders.ConfirmAsync(tenant,outlet,actor,rollbackOrder,1,ct)).StatusCode);
+            var committedEvents=Assert.IsType<OrderAuditPage>((await orders.EventsAsync(tenant,outlet,actor,rollbackOrder,0,100,ct)).Data);
+            Assert.Equal(new[]{"created","edited","confirmed"},committedEvents.Events.Select(e=>e.EventType).ToArray());
             var raceRow=await Row(raceTable);var raceId=Guid.NewGuid();
             var createRace=orders.CreateAsync(tenant,outlet,actor,raceRow.SessionId!.Value,raceId,ct);
             var closeRace=Close(raceTable,raceRow.Version);

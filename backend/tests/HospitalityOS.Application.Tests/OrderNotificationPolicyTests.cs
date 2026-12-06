@@ -2,6 +2,18 @@ using HospitalityOS.Api.Realtime;
 using Xunit;
 public sealed class OrderNotificationPolicyTests
 {
+    [Fact]
+    public void NoUnexpectedStatusPublishes()
+    {
+        foreach(var mutation in Enum.GetValues<OrderNotificationMutation>())
+        foreach(var status in Enumerable.Range(100,500))
+        {
+            var expected=(mutation==OrderNotificationMutation.Create && status==201)
+                || (mutation==OrderNotificationMutation.Update && status==200);
+            Assert.Equal(expected,OrderNotificationPolicy.ShouldPublish(mutation,status));
+        }
+    }
+
     [Theory]
     [InlineData(OrderNotificationMutation.None,200,false)]
     [InlineData(OrderNotificationMutation.None,201,false)]
