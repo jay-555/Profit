@@ -1,3 +1,5 @@
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
+import { effect } from '@angular/core';
 import { DESK_ACCESS } from '../../core/auth/desk-access';
 import { Component, HostListener, OnInit, OnDestroy, computed, inject, signal } from '@angular/core';
 import { OutletContextSelectorComponent } from '../setup/outlet-context-selector.component';
@@ -167,6 +169,16 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly tenantService = inject(TenantService);
   readonly permissionService = inject(PermissionService);
   readonly access = DESK_ACCESS;
+  private readonly outlets = inject(OutletSelectionService);
+
+  constructor() {
+    effect(() => {
+      if (!this.authService.isAuthenticated()) {
+        this.accessReady.set(false);
+        void this.router.navigateByUrl('/login', {replaceUrl:true});
+      }
+    });
+  }
 
   private readonly viewport = signal<PlatformSidebarMode>(
     platformSidebarMode(typeof window === 'undefined' ? 1440 : window.innerWidth)
@@ -208,6 +220,12 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
       if (!after || after.tenantId !== before.tenantId || after.role !== before.role) {
         this.accessReady.set(false);
         await this.router.navigateByUrl(after ? '/unauthorized' : '/select-tenant', {replaceUrl:true});
+        return;
+      }
+      const revoked = await this.outlets.revalidate();
+      if (revoked && !this.destroyed && this.authService.user()?.id === user && this.tenantService.activeTenantId() === before.tenantId) {
+        this.accessReady.set(false);
+        await this.router.navigateByUrl('/unauthorized', {replaceUrl:true});
       }
     } catch {
       // A transient network failure is not proof of revocation. API remains authoritative.

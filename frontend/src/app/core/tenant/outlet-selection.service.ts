@@ -36,6 +36,35 @@ export class OutletSelectionService {
   private read(key: string) { try { return sessionStorage.getItem(key); } catch { return null; } }
   private write(key: string, id: string) { try { if (id) sessionStorage.setItem(key, id); else sessionStorage.removeItem(key); } catch {} }
   reload() { if (this.blocked() || this.loading()) return; void this.load(this.tenant.activeTenantId(), this.auth.user()?.id, this.tenant.activeTenant()?.role); }
+  // Security refresh deliberately ignores dirty-form blockers; revocation is not a voluntary switch.
+  async revalidate(): Promise<boolean> {
+    const tenant = this.tenant.activeTenantId(), user = this.auth.user()?.id;
+    const role = this.tenant.activeTenant()?.role;
+    if (!tenant || !user || !role || this.loading()) return false;
+    const previous = this.selected()?.id;
+    const generation = ++this.generation;
+    this.requestRole = role;
+    this.loading.set(true);
+    try {
+      const items = await firstValueFrom(this.http.get<OutletChoice[]>(this.url + '/available'));
+      if (!this.current(generation, tenant, user)) return false;
+      const allowed = items.filter(o => o.tenantId === tenant && o.isActive);
+      this.choices.set(allowed);
+      this.loaded.set(true);
+      if (previous && !allowed.some(o => o.id === previous)) {
+        this.selected.set(null);
+        this.write(this.key(tenant, user), '');
+        this.error.set('Your access to the selected outlet has changed.');
+        return true;
+      }
+      return false;
+    } catch {
+      // Network failure is not evidence of revocation.
+      return false;
+    } finally {
+      if (this.current(generation, tenant, user)) this.loading.set(false);
+    }
+  }
   private async load(tenant: string | null, user: string | undefined, role: string | undefined) {
     const generation = ++this.generation;
     this.requestRole = role;
