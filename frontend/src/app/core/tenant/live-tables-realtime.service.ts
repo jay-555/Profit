@@ -40,7 +40,7 @@ export class LiveTablesRealtimeService {
      await connection.invoke('Subscribe',tenant,outlet);
      if(valid()){subscribed=true;failures=0;this.state.set('subscribed');changed();queueOrders();}
    };
-   connection.on('FloorChanged',()=>{if(valid())changed();});
+   connection.on('FloorChanged',()=>{if(valid()&&subscribed)changed();});
    connection.on('OrdersChanged',queueOrders);
    connection.onreconnecting(()=>{subscribed=false;clearOrders();if(valid())this.state.set('reconnecting');});
    connection.onreconnected(async()=>{
