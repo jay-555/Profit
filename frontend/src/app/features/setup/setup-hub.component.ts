@@ -1,0 +1,17 @@
+import { Component } from '@angular/core';
+import { RouterLink } from '@angular/router';
+
+@Component({
+  selector: 'app-setup-hub',
+  standalone: true,
+  imports: [RouterLink],
+  templateUrl: './setup-hub.component.html',
+  styleUrl: './setup-hub.component.css'
+})
+export class SetupHubComponent {
+  readonly sections = [
+    { title: 'General Setup', description: 'Restaurant details, outlet information, taxes and opening hours.', route: '/setup/general', icon: 'general' },
+    { title: 'Tables & Areas', description: 'Dining areas, table numbers and seating capacity.', route: '/setup/tables', icon: 'tables' },
+    { title: 'Menu', description: 'Menu items, categories, prices and availability.', route: '/menu', icon: 'menu' }
+  ] as const;
+}

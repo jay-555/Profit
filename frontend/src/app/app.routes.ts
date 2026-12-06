@@ -105,7 +105,12 @@ export const routes: Routes = [
         path: 'setup',
         canActivate: [permissionGuard('tenant:manage')],
         children: [
-          { path: '', pathMatch: 'full', redirectTo: 'general' },
+          {
+            path: '',
+            pathMatch: 'full',
+            loadComponent: () =>
+              import('./features/setup/setup-hub.component').then((m) => m.SetupHubComponent)
+          },
           {
             path: 'general',
             loadComponent: () =>
@@ -118,8 +123,8 @@ export const routes: Routes = [
           },
           {
             path: 'menu',
-            loadComponent: () =>
-              import('./features/setup/menu-setup.component').then((m) => m.MenuSetupComponent)
+            redirectTo: '/menu',
+            pathMatch: 'full'
           }
         ]
       },
@@ -137,7 +142,8 @@ export const routes: Routes = [
       },
       {
         path: 'settings',
-        redirectTo: 'setup'
+        redirectTo: 'setup/general',
+        pathMatch: 'full'
       }
     ]
   },

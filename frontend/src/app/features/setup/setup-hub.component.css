@@ -1,0 +1,27 @@
+.setup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--space-4);
+}
+.setup-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  color: var(--ink-primary);
+  text-decoration: none;
+  margin: 0;
+}
+.setup-card h3, .setup-card p { margin: 0; }
+.setup-card:hover { border-color: var(--accent-primary); }
+.setup-card:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 3px; }
+.setup-action {
+  display: flex;
+  justify-content: space-between;
+  align-self: stretch;
+  margin-top: auto;
+  padding-top: 8px;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
