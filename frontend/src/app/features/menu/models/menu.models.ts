@@ -174,6 +174,8 @@ export interface MenuItem {
 }
 
 export interface UpsertMenuItemRequest {
+  expectedUpdatedAt?: string;
+  deleteChildIds?: string[];
   categoryId: string;
   stationId?: string | null;
   name: string;

@@ -170,6 +170,8 @@ export class MenuComponent implements OnInit {
     this.formErrorMessage.set(null);
     this.editingItemId.set(item.id);
     this.editingItemForm.set({
+      expectedUpdatedAt: item.updatedAt,
+      deleteChildIds: [],
       categoryId: item.categoryId,
       stationId: item.stationId,
       name: item.name,
@@ -246,6 +248,10 @@ export class MenuComponent implements OnInit {
   }
 
   removeVariantRow(index: number): void {
+    const form=this.editingItemForm();if(!form)return;
+    const id=form.variants[index]?.id;
+    if(id&&!window.confirm('Remove this catalog entry and its outlet overrides when saving?'))return;
+    if(id)form.deleteChildIds=[...(form.deleteChildIds??[]),id];
     this.editingItemForm()?.variants.splice(index, 1);
   }
 
@@ -262,6 +268,10 @@ export class MenuComponent implements OnInit {
   }
 
   removeModifierGroup(index: number): void {
+    const form=this.editingItemForm();if(!form)return;
+    const id=form.modifierGroups[index]?.id;
+    if(id&&!window.confirm('Remove this catalog entry and its outlet overrides when saving?'))return;
+    if(id)form.deleteChildIds=[...(form.deleteChildIds??[]),id];
     this.editingItemForm()?.modifierGroups.splice(index, 1);
   }
 
@@ -278,6 +288,10 @@ export class MenuComponent implements OnInit {
   }
 
   removeModifierOption(groupIndex: number, optionIndex: number): void {
+    const form=this.editingItemForm();if(!form)return;
+    const id=form.modifierGroups[groupIndex]?.options[optionIndex]?.id;
+    if(id&&!window.confirm('Remove this catalog entry and its outlet overrides when saving?'))return;
+    if(id)form.deleteChildIds=[...(form.deleteChildIds??[]),id];
     this.editingItemForm()?.modifierGroups[groupIndex]?.options.splice(optionIndex, 1);
   }
 

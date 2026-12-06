@@ -171,7 +171,9 @@ public sealed record UpsertMenuItemRequest(
     int PrepTimeMinutes,
     string TaxCategory,
     IReadOnlyList<UpsertMenuItemVariantRequest>? Variants = null,
-    IReadOnlyList<UpsertModifierGroupRequest>? ModifierGroups = null);
+    IReadOnlyList<UpsertModifierGroupRequest>? ModifierGroups = null,
+    DateTimeOffset? ExpectedUpdatedAt = null,
+    IReadOnlyList<Guid>? DeleteChildIds = null);
 
 public sealed record ToggleMenuAvailabilityRequest(
     bool IsAvailable,
