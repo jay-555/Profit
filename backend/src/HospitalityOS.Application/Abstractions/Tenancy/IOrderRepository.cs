@@ -22,7 +22,7 @@ public interface IOrderRepository
     Task<OrderDataResult> ConfirmAsync(Guid tenant,Guid outlet,Guid actor,Guid order,long version,CancellationToken ct);
     Task<OrderDataResult> ListAsync(Guid tenant,Guid outlet,Guid actor,Guid? session,int offset,int limit,CancellationToken ct);
     Task<OrderDataResult> DetailsAsync(Guid tenant,Guid outlet,Guid actor,Guid order,CancellationToken ct);
-    Task<OrderDataResult> ChangeItemAsync(Guid tenant,Guid outlet,Guid actor,Guid order,Guid item,Guid? menuItem,long version,int quantity,string? notes,OrderItemAction action,CancellationToken ct);
+    Task<OrderDataResult> ChangeItemAsync(Guid tenant,Guid outlet,Guid actor,Guid order,Guid item,Guid? menuItem,long version,int quantity,string? notes,OrderItemAction action,CancellationToken ct,Guid? variantId=null);
     Task<OrderResult> CreateAsync(Guid tenant, Guid outlet, Guid actor, Guid session, Guid order, CancellationToken ct);
     Task<OrderResult> ReadAsync(Guid tenant, Guid outlet, Guid actor, Guid order, CancellationToken ct);
     Task<OrderResult> CancelAsync(Guid tenant, Guid outlet, Guid actor, Guid order, long version, string reason, CancellationToken ct);

@@ -20,9 +20,9 @@ public sealed partial class OrderRepository
             var header=await LoadHeader(c,tx,tenant,outlet,order,false,ct);
             return header is null?new(404):new(200,await Details(c,tx,tenant,outlet,header,ct));
         },ct);
-    public Task<OrderDataResult> ChangeItemAsync(Guid tenant,Guid outlet,Guid actor,Guid order,Guid item,Guid? menuItem,long version,int quantity,string? notes,OrderItemAction action,CancellationToken ct)
+    public Task<OrderDataResult> ChangeItemAsync(Guid tenant,Guid outlet,Guid actor,Guid order,Guid item,Guid? menuItem,long version,int quantity,string? notes,OrderItemAction action,CancellationToken ct,Guid? variantId=null)
     {
-        if(order==Guid.Empty || item==Guid.Empty || version<0 || !Enum.IsDefined(action) ||
+        if(order==Guid.Empty || item==Guid.Empty || version<0 || !Enum.IsDefined(action) || variantId==Guid.Empty || (action!=OrderItemAction.Add && variantId.HasValue) ||
             (action!=OrderItemAction.Remove && !OrderItemRules.Valid(quantity,notes)) ||
             (action==OrderItemAction.Add && (menuItem is null || menuItem==Guid.Empty)))
             return Task.FromResult(new OrderDataResult(400,Error:"Invalid item request."));
@@ -40,25 +40,28 @@ public sealed partial class OrderRepository
                 if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"Dining session is closed.");
             }
             if(action==OrderItemAction.Add){
-                // Base items only until variant/modifier contracts are implemented. One SQL snapshot of catalog and outlet overrides.
+                // Variant price is absolute; base-item outlet overrides do not override variant prices.
                 await using var insert=Sql("""
-                    INSERT INTO public.restaurant_order_items(id,order_id,tenant_id,outlet_id,menu_item_id,item_name,tax_category,unit_price,quantity,notes)
-                    SELECT @item,@order,@tenant,@outlet,m.id,m.name,m.tax_category,coalesce(o.price_override,m.base_price),@quantity,@notes
+                    INSERT INTO public.restaurant_order_items(id,order_id,tenant_id,outlet_id,menu_item_id,variant_id,item_name,variant_name,tax_category,unit_price,quantity,notes)
+                    SELECT @item,@order,@tenant,@outlet,m.id,v.id,m.name,v.name,m.tax_category,CASE WHEN v.id IS NOT NULL THEN v.price ELSE coalesce(o.price_override,m.base_price) END,@quantity,@notes
                     FROM public.menu_items m JOIN public.menu_categories k ON k.id=m.category_id AND k.tenant_id=m.tenant_id
                     LEFT JOIN public.outlet_menu_items o ON o.menu_item_id=m.id AND o.tenant_id=@tenant AND o.outlet_id=@outlet
+                    LEFT JOIN public.menu_item_variants v ON v.id=@variant AND v.menu_item_id=m.id AND v.tenant_id=m.tenant_id
                     WHERE m.id=@menu AND m.tenant_id=@tenant AND m.archived_at IS NULL AND m.is_available
                       AND k.is_active AND k.archived_at IS NULL AND coalesce(o.is_enabled,true) AND coalesce(o.is_available,true)
                       AND char_length(btrim(m.name)) BETWEEN 1 AND 200
-                      AND NOT EXISTS(SELECT 1 FROM public.menu_item_variants v WHERE v.menu_item_id=m.id)
+                      AND ((@variant IS NULL AND NOT EXISTS(SELECT 1 FROM public.menu_item_variants x WHERE x.menu_item_id=m.id))
+                        OR (v.id IS NOT NULL AND v.is_available AND char_length(btrim(v.name))>0))
                       AND NOT EXISTS(SELECT 1 FROM public.modifier_groups g WHERE g.menu_item_id=m.id AND g.min_selections>0)
                     """);
                 insert.Parameters.AddWithValue("menu",menuItem!.Value);
+                insert.Parameters.AddWithValue("variant",NpgsqlTypes.NpgsqlDbType.Uuid,(object?)variantId??DBNull.Value);
                 insert.Parameters.AddWithValue("quantity",quantity);
                 insert.Parameters.AddWithValue("notes",NpgsqlTypes.NpgsqlDbType.Text,(object?)notes??DBNull.Value);
-                if(await insert.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"Menu item unavailable or requires unsupported selections.");
+                if(await insert.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"Menu item or variant unavailable, invalid, or requires modifiers.");
             } else {
                 // Existing snapshot is never repriced. Modifier-bearing lines are not editable by this slice.
-                var predicate=" WHERE id=@item AND order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND variant_id IS NULL AND NOT EXISTS(SELECT 1 FROM public.restaurant_order_item_modifiers m WHERE m.order_item_id=@item)";
+                var predicate=" WHERE id=@item AND order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND NOT EXISTS(SELECT 1 FROM public.restaurant_order_item_modifiers m WHERE m.order_item_id=@item)";
                 await using var change=Sql((action==OrderItemAction.Remove?"DELETE FROM public.restaurant_order_items":"UPDATE public.restaurant_order_items SET quantity=@quantity,notes=@notes")+predicate);
                 if(action==OrderItemAction.Update){
                     change.Parameters.AddWithValue("quantity",quantity);
