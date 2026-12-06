@@ -27,12 +27,17 @@ public sealed class OrderHttpAuthenticationTests
     private const string Secret = "fixture-only-signing-key-never-use-in-production-123456789";
     private const string Route = "/api/tenants/current/orders";
 
-    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null) : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.ConfigureTestServices(services =>
             {
+                if (orders is not null)
+                {
+                    services.RemoveAll<IOrderRepository>();
+                    services.AddSingleton(orders);
+                }
                 if (live is not null)
                 {
                     services.RemoveAll<ILiveDiningRepository>();
@@ -66,7 +71,8 @@ public sealed class OrderHttpAuthenticationTests
             builder.UseSetting("Supabase:JwtSecret", Secret);
             builder.UseSetting("Database:AutoMigrate", "false");
             builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1");
-            builder.UseSetting("Orders:Enabled", "false");
+            builder.UseSetting("Orders:Enabled", orders is null ? "false" : "true");
+            builder.UseSetting("Realtime:OrdersEnabled", "false");
             builder.UseSetting("Realtime:LiveTablesEnabled", "false");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
                 new Dictionary<string, string?>
@@ -76,7 +82,8 @@ public sealed class OrderHttpAuthenticationTests
                     ["Supabase:JwtSecret"] = Secret,
                     ["Database:AutoMigrate"] = "false",
                     ["ConnectionStrings:DefaultConnection"] = "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1",
-                    ["Orders:Enabled"] = "false",
+                    ["Orders:Enabled"] = orders is null ? "false" : "true",
+                    ["Realtime:OrdersEnabled"] = "false",
                     ["Realtime:LiveTablesEnabled"] = "false"
                 }));
         }
@@ -253,6 +260,92 @@ public sealed class OrderHttpAuthenticationTests
         client.DefaultRequestHeaders.Add("X-Tenant-Id", Tenant.ToString());
         client.DefaultRequestHeaders.Add("X-Outlet-Id", Outlet.ToString());
         return client;
+    }
+
+    private static readonly Guid Order = Guid.Parse("50000000-0000-0000-0000-000000000001");
+    private static readonly Guid Session = Guid.Parse("50000000-0000-0000-0000-000000000002");
+    private static readonly Guid Item = Guid.Parse("50000000-0000-0000-0000-000000000003");
+    private static readonly Guid MenuItem = Guid.Parse("50000000-0000-0000-0000-000000000004");
+
+    [Theory]
+    [InlineData("create", 201)]
+    [InlineData("create", 200)]
+    [InlineData("create", 409)]
+    [InlineData("detail", 200)]
+    [InlineData("detail", 404)]
+    [InlineData("list", 200)]
+    [InlineData("session", 200)]
+    [InlineData("add", 200)]
+    [InlineData("add", 400)]
+    [InlineData("update", 200)]
+    [InlineData("update", 409)]
+    [InlineData("remove", 200)]
+    [InlineData("remove", 409)]
+    public async Task OrdersHttpForwardsScopeAndMapsResults(string operation, int expected)
+    {
+        var calls = 0;
+        var header = new OrderHeader(Order, Session, "draft", "INR", 8);
+        var repository = Stub<IOrderRepository>((method, args) =>
+        {
+            calls++;
+            Assert.Equal(Tenant, (Guid)args![0]!);
+            Assert.Equal(Outlet, (Guid)args[1]!);
+            Assert.Equal(Actor, (Guid)args[2]!);
+            var error = expected >= 400 ? "Fixture rejection" : null;
+            if (operation == "create")
+            {
+                Assert.Equal("CreateAsync", method.Name);
+                Assert.Equal(Session, (Guid)args[3]!);
+                Assert.Equal(Order, (Guid)args[4]!);
+                return Task.FromResult(new OrderResult(expected, error is null ? header : null, error));
+            }
+            if (operation is "list" or "session")
+            {
+                Assert.Equal("ListAsync", method.Name);
+                Assert.Equal(operation == "session" ? (Guid?)Session : null, (Guid?)args[3]);
+                Assert.Equal(2, (int)args[4]!);
+                Assert.Equal(5, (int)args[5]!);
+                return Task.FromResult(new OrderDataResult(expected, new OrderPage(new[] { header }, 2, 5, false)));
+            }
+            Assert.Equal(Order, (Guid)args[3]!);
+            if (operation == "detail") Assert.Equal("DetailsAsync", method.Name);
+            else
+            {
+                Assert.Equal("ChangeItemAsync", method.Name);
+                Assert.Equal(Item, (Guid)args[4]!);
+                Assert.Equal(operation == "add" ? (Guid?)MenuItem : null, (Guid?)args[5]);
+                Assert.Equal(7L, (long)args[6]!);
+                Assert.Equal(operation == "remove" ? 0 : expected == 400 ? 0 : 2, (int)args[7]!);
+                Assert.Equal(operation == "remove" ? null : "No onion", (string?)args[8]);
+                Assert.Equal(Enum.Parse<OrderItemAction>(operation, true), (OrderItemAction)args[9]!);
+            }
+            return Task.FromResult(new OrderDataResult(expected, error is null ? new OrderDetails(header, Array.Empty<OrderLine>()) : null, error));
+        });
+        using var factory = new Factory(orders: repository);
+        using var client = ScopedClient(factory);
+        using var response = operation switch
+        {
+            "create" => await client.PostAsJsonAsync(Route, new { orderId = Order, sessionId = Session }),
+            "detail" => await client.GetAsync($"{Route}/{Order}"),
+            "list" => await client.GetAsync($"{Route}?offset=2&limit=5"),
+            "session" => await client.GetAsync($"{Route}/session/{Session}?offset=2&limit=5"),
+            "add" => await client.PostAsJsonAsync($"{Route}/{Order}/items", new { itemId = Item, menuItemId = MenuItem, version = 7, quantity = expected == 400 ? 0 : 2, notes = "No onion" }),
+            "update" => await client.PutAsJsonAsync($"{Route}/{Order}/items/{Item}", new { version = 7, quantity = 2, notes = "No onion" }),
+            "remove" => await client.DeleteAsync($"{Route}/{Order}/items/{Item}?version=7"),
+            _ => throw new InvalidOperationException(operation)
+        };
+        Assert.Equal((HttpStatusCode)expected, response.StatusCode);
+        Assert.Equal(1, calls);
+        if (expected >= 400) Assert.Contains("Fixture rejection", await response.Content.ReadAsStringAsync());
+        else
+        {
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var result = operation == "create" ? json.RootElement : operation is "list" or "session"
+                ? json.RootElement.GetProperty("orders")[0] : json.RootElement.GetProperty("order");
+            Assert.Equal(Order, result.GetProperty("id").GetGuid());
+            Assert.Equal(8L, result.GetProperty("version").GetInt64());
+            if (expected == 201) Assert.EndsWith($"{Route}/{Order}", response.Headers.Location!.ToString());
+        }
     }
 
     private static T Stub<T>(Func<MethodInfo, object?[]?, object?> handler) where T : class
