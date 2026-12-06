@@ -1,5 +1,6 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { PaymentPreferencesComponent } from './payment-preferences.component';
+import { BillingPreviewComponent } from './billing-preview.component';
 import { RouterLink } from '@angular/router';
 import { RestaurantSetup } from '../../core/models/restaurant-setup.models';
 import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
@@ -8,7 +9,7 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 @Component({
   selector: 'app-billing-setup',
   standalone: true,
-  imports: [RouterLink, PaymentPreferencesComponent],
+  imports: [RouterLink, PaymentPreferencesComponent, BillingPreviewComponent],
   templateUrl: './billing-setup.component.html'
 })
 export class BillingSetupComponent implements OnInit {

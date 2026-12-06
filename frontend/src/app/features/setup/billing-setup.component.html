@@ -32,6 +32,7 @@
     </section>
   }
   <app-payment-preferences />
+  @if (setup(); as config) { <app-billing-preview [scheme]="config.gstScheme" /> }
   <section class="book-card desk-form" aria-labelledby="billing-receipts">
     <h2 id="billing-receipts">Receipts &amp; billing rules</h2>
     <p class="book-note">Receipt templates, invoice sequencing, discounts and service charge rules require billing integration. No charges or tax rates are configured by this page.</p>
