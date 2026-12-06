@@ -4,10 +4,13 @@ namespace HospitalityOS.Api.Realtime;
 public sealed class LiveTableNotifier(IHubContext<LiveTablesHub> hub, LiveTableSubscriptions subscriptions,
     LiveTableSubscriptionAccess access, IConfiguration configuration, ILogger<LiveTableNotifier> logger)
 {
-    public async Task AfterCommitAsync(Guid tenant,Guid outlet)
+    public Task AfterCommitAsync(Guid tenant,Guid outlet) => NotifyAsync(tenant,outlet,false);
+    public Task OrdersAfterCommitAsync(Guid tenant,Guid outlet) => NotifyAsync(tenant,outlet,true);
+
+    private async Task NotifyAsync(Guid tenant,Guid outlet,bool orders)
     {
         // Opt-in only after transport and security verification. Never use the request cancellation token after commit.
-        if(!configuration.GetValue<bool>("Realtime:LiveTablesEnabled")) return;
+        if(orders ? !OrderRealtimeContract.Enabled(configuration) : !configuration.GetValue<bool>("Realtime:LiveTablesEnabled")) return;
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(2));
         try
         {
@@ -19,13 +22,13 @@ public sealed class LiveTableNotifier(IHubContext<LiveTablesHub> hub, LiveTableS
                 if(!subscriptions.IsCurrent(entry)) continue;
                 // No group broadcast: authorization is checked for each recipient.
                 // No table IDs, guest details or tenant identifiers in the message.
-                await hub.Clients.Client(entry.ConnectionId).SendAsync("FloorChanged",deadline.Token);
+                await hub.Clients.Client(entry.ConnectionId).SendAsync(orders?OrderRealtimeContract.EventName:"FloorChanged",deadline.Token);
             }
         }
         catch(Exception ex)
         {
             // Delivery is best effort; a committed operation must still return success.
-            logger.LogWarning("Live floor notification failed ({FailureType}); clients must refresh.",ex.GetType().Name);
+            logger.LogWarning("Scoped realtime notification failed ({FailureType}); clients must refresh.",ex.GetType().Name);
         }
     }
 }
