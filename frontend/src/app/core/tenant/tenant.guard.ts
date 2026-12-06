@@ -10,7 +10,8 @@ export const tenantGuard: CanActivateFn = async () => {
   const router = inject(Router);
 
   if (!tenantService.isLoaded()) {
-    await tenantService.loadUserTenants();
+    try { await tenantService.loadUserTenants(); }
+    catch { return router.createUrlTree(['/select-tenant']); }
   }
 
   if (tenantService.activeTenantId()) {

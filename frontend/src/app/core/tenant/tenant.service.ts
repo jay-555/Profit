@@ -19,22 +19,27 @@ export class TenantService {
   readonly activeTenantId = computed(() => this._activeTenant()?.tenantId ?? null);
   readonly isLoaded = this._isLoaded.asReadonly();
 
-  async loadUserTenants(): Promise<TenantSummary[]> {
+  private generation = 0;
+
+  async loadUserTenants(preserveSelection = false): Promise<TenantSummary[]> {
+    const generation = ++this.generation;
+    const previous = this.activeTenantId();
     const tenants = await firstValueFrom(
       this.http.get<TenantSummary[]>(`${environment.apiBaseUrl}/tenants`)
     );
 
+    if (generation !== this.generation) return this.tenants();
     this._tenants.set(tenants);
     this._isLoaded.set(true);
 
-    const savedId = localStorage.getItem(ACTIVE_TENANT_STORAGE_KEY);
+    const savedId = preserveSelection ? previous : localStorage.getItem(ACTIVE_TENANT_STORAGE_KEY);
     const restored = savedId
       ? tenants.find((t) => t.tenantId === savedId) ?? null
       : null;
 
     if (restored) {
       this._activeTenant.set(restored);
-    } else if (tenants.length === 1) {
+    } else if (!preserveSelection && tenants.length === 1) {
       this.setActiveTenant(tenants[0]);
     } else {
       this._activeTenant.set(null);
@@ -45,6 +50,7 @@ export class TenantService {
   }
 
   setActiveTenant(tenant: TenantSummary | null): void {
+    ++this.generation;
     this._activeTenant.set(tenant);
     if (tenant) {
       localStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, tenant.tenantId);
@@ -60,6 +66,7 @@ export class TenantService {
   }
 
   clear(): void {
+    ++this.generation;
     this._tenants.set([]);
     this._activeTenant.set(null);
     this._isLoaded.set(false);

@@ -1,7 +1,7 @@
 import { DESK_ACCESS } from '../../core/auth/desk-access';
-import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, HostListener, OnInit, OnDestroy, computed, inject, signal } from '@angular/core';
 import { OutletContextSelectorComponent } from '../setup/outlet-context-selector.component';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
@@ -141,7 +141,11 @@ function readSidebarChoice(): 'full' | 'rail' | null {
           </div>
         </header>
         <main class="restaurant-viewport">
-          <router-outlet />
+          @if (accessReady()) {
+            <router-outlet />
+          } @else {
+            <p class="book-note" role="status">Checking restaurant access…</p>
+          }
         </main>
       </div>
     </div>
@@ -153,7 +157,12 @@ function readSidebarChoice(): 'full' | 'rail' | null {
     '(focusout)': 'hideTip($event)'
   }
 })
-export class RestaurantShellComponent implements OnInit {
+export class RestaurantShellComponent implements OnInit, OnDestroy {
+  private readonly router = inject(Router);
+  readonly accessReady = signal(true);
+  private checking = false;
+  private destroyed = false;
+  private timer?: ReturnType<typeof setInterval>;
   private readonly authService = inject(AuthService);
   readonly tenantService = inject(TenantService);
   readonly permissionService = inject(PermissionService);
@@ -177,6 +186,32 @@ export class RestaurantShellComponent implements OnInit {
 
   ngOnInit(): void {
     this.syncMode();
+    this.timer = setInterval(() => void this.refreshAccess(), 60000);
+  }
+
+  ngOnDestroy(): void {
+    this.destroyed = true;
+    clearInterval(this.timer);
+  }
+
+  @HostListener('window:focus')
+  async refreshAccess(): Promise<void> {
+    if (this.checking || this.destroyed) return;
+    const before = this.tenantService.activeTenant();
+    const user = this.authService.user()?.id;
+    if (!before || !user) return;
+    this.checking = true;
+    try {
+      await this.tenantService.loadUserTenants(true);
+      if (this.destroyed || this.authService.user()?.id !== user) return;
+      const after = this.tenantService.activeTenant();
+      if (!after || after.tenantId !== before.tenantId || after.role !== before.role) {
+        this.accessReady.set(false);
+        await this.router.navigateByUrl(after ? '/unauthorized' : '/select-tenant', {replaceUrl:true});
+      }
+    } catch {
+      // A transient network failure is not proof of revocation. API remains authoritative.
+    } finally { this.checking = false; }
   }
 
   @HostListener('window:resize')
