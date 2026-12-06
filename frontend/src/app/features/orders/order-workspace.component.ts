@@ -6,7 +6,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { forkJoin } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { MenuCategory, MenuItem } from '../../core/models/menu.models';
-import { OrderPage } from '../../core/models/order.models';
+import { OrderPage, OrderLine } from '../../core/models/order.models';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { LiveTablesService, LiveTable } from '../../core/tenant/live-tables.service';
 import { OrderWorkspaceStore, orderError } from './order-workspace.store';
@@ -36,6 +36,44 @@ export class OrderWorkspaceComponent {
   readonly search=signal('');
   readonly visible=computed(()=>this.current()?.menu.items.filter(i=>(!this.category()||i.categoryId===this.category())&&i.name.toLowerCase().includes(this.search().trim().toLowerCase()))??[]);
   readonly details=computed(()=>{const d=this.store.details();return this.context()&&d?.order.sessionId===this.session()?d:null;});
+  private readonly attempt=signal<{context:NonNullable<ReturnType<typeof this.context>>;id:string}|null>(null);
+  readonly pendingCreate=computed(()=>{const a=this.attempt();return a&&a.context===this.context()?a:null;});
+  readonly canEdit=computed(()=>!!this.current()&&!!this.details()&&this.store.editable()&&!this.pendingCreate());
+  readonly orders=computed(()=>{
+    const rows=this.current()?.page.orders??[],d=this.details()?.order;
+    return d?[d,...rows.filter(o=>o.id!==d.id)]:rows;
+  });
+  async createDraft(){
+    const ctx=this.context();
+    if(!ctx||!this.current()||this.store.busy()||this.store.loading()||this.store.recoveryRequired()&&!this.pendingCreate())return;
+    const a=this.pendingCreate()??{context:ctx,id:crypto.randomUUID()};
+    this.attempt.set(a);
+    await this.store.create(a.id,ctx.session);
+    if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired())this.attempt.set(null);
+  }
+  async recover(){
+    const ctx=this.context();
+    if(!ctx||!this.current()||this.store.busy()||this.store.loading())return;
+    await this.store.refresh();
+    if(this.context()===ctx&&this.pendingCreate()?.id===this.details()?.order.id&&!this.store.recoveryRequired())this.attempt.set(null);
+  }
+  addDish(id:string){
+    const item=this.current()?.menu.items.find(i=>i.id===id);
+    if(!this.canEdit()||!item?.available||item.requiresSelection)return;
+    void this.store.add(crypto.randomUUID(),id,1);
+  }
+  changeQuantity(line:OrderLine,delta:number){
+    if(!this.canEdit()||!this.details()?.items.includes(line))return;
+    const q=line.quantity+delta;
+    if(q>=1&&q<=99)void this.store.update(line.id,q,line.notes);
+  }
+  saveNotes(line:OrderLine,notes:string){
+    if(!this.canEdit()||!this.details()?.items.includes(line)||notes.length>500)return;
+    void this.store.update(line.id,line.quantity,notes.trim()||null);
+  }
+  removeLine(line:OrderLine){
+    if(this.canEdit()&&this.details()?.items.includes(line))void this.store.remove(line.id);
+  }
   constructor(){
     effect(cleanup=>{
       const ctx=this.context();this.reload();
@@ -58,5 +96,5 @@ export class OrderWorkspaceComponent {
     });
   }
   refresh(){if(!this.store.busy())this.reload.update(n=>n+1);}
-  selectOrder(id:string){if(this.current()?.page.orders.some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
+  selectOrder(id:string){if(!this.pendingCreate()&&!this.store.busy()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
 }
