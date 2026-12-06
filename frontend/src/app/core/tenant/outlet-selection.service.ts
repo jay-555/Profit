@@ -12,6 +12,7 @@ export class OutletSelectionService {
   private readonly auth = inject(AuthService);
   private readonly url = environment.apiBaseUrl + '/tenants/current/outlet-context';
   private generation = 0;
+  private requestRole: string | undefined;
   private readonly blockers = signal<(() => boolean)[]>([]);
   readonly blocked = computed(() => this.blockers().some(check => check()));
   registerBlocker(check: () => boolean): () => void {
@@ -37,6 +38,7 @@ export class OutletSelectionService {
   reload() { if (this.blocked() || this.loading()) return; void this.load(this.tenant.activeTenantId(), this.auth.user()?.id, this.tenant.activeTenant()?.role); }
   private async load(tenant: string | null, user: string | undefined, role: string | undefined) {
     const generation = ++this.generation;
+    this.requestRole = role;
     this.loaded.set(false); this.choices.set([]); this.selected.set(null); this.error.set(''); this.loading.set(false);
     if (!tenant || !user || !role || !['owner','admin','staff','viewer'].includes(role.toLowerCase())) return;
     this.loading.set(true);
@@ -53,11 +55,12 @@ export class OutletSelectionService {
     finally { if (this.current(generation, tenant, user)) this.loading.set(false); }
   }
   private current(generation: number, tenant: string, user: string) {
-    return generation === this.generation && tenant === this.tenant.activeTenantId() && user === this.auth.user()?.id;
+    return generation === this.generation && tenant === this.tenant.activeTenantId() && user === this.auth.user()?.id && this.requestRole === this.tenant.activeTenant()?.role;
   }
   async choose(id: string, restoring = false) {
     if (!restoring && (this.blocked() || this.loading())) return;
     const tenant = this.tenant.activeTenantId(), user = this.auth.user()?.id;
+    this.requestRole = this.tenant.activeTenant()?.role;
     const generation = ++this.generation;
     this.selected.set(null); this.error.set(''); this.loading.set(false);
     if (!tenant || !user) return;
