@@ -11,7 +11,7 @@ import { OrdersService } from '../../core/tenant/orders.service';
 import { LiveTablesService, LiveTable } from '../../core/tenant/live-tables.service';
 import { OrderWorkspaceStore, orderError } from './order-workspace.store';
 import { CustomDish, validCustomization, estimatedTotal } from './order-customization';
-import { browseMenu } from './order-menu';
+import { browseMenu, EffectivePrices } from './order-menu';
 import { recoveryKey, readRecovery } from './order-recovery';
 
 @Component({standalone:true,imports:[RouterLink,CurrencyPipe],providers:[OrderWorkspaceStore],
@@ -161,13 +161,14 @@ export class OrderWorkspaceComponent {
       const sub=forkJoin({
         categories:this.http.get<MenuCategory[]>(base+'/categories',{headers}),
         items:this.http.get<MenuItem[]>(base+'/items',{headers,params:{outletId:ctx.scope.outletId}}),
+        prices:this.http.get<EffectivePrices>(environment.apiBaseUrl+'/tenants/current/orders/effective-prices',{headers}),
         page:this.api.list(ctx.scope,ctx.session),
         floor:this.floor.get(ctx.scope.tenantId,ctx.scope.outletId)
       }).subscribe({next:r=>{
         if(this.context()!==ctx)return;
         const tables=r.floor.filter(t=>t.sessionId===ctx.session&&t.status==='occupied');
         if(!tables.length){this.failure.set({context:ctx,message:'This dining session is no longer active in the selected outlet.'});return;}
-        this.result.set({context:ctx,menu:browseMenu(r.categories,r.items,ctx.scope),page:r.page,tables});
+        this.result.set({context:ctx,menu:browseMenu(r.categories,r.items,ctx.scope,r.prices),page:r.page,tables});
       },error:e=>{if(this.context()===ctx)this.failure.set({context:ctx,message:orderError(e)});}});
       cleanup(()=>sub.unsubscribe());
     });

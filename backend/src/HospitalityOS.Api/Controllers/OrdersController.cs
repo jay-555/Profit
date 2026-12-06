@@ -17,6 +17,8 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
         => RunData((t,o,u)=>repository.ListAsync(t,o,u,null,offset,limit,ct));
     [HttpGet("session/{sessionId:guid}")] public Task<IActionResult> Session(Guid sessionId,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
         => RunData((t,o,u)=>repository.ListAsync(t,o,u,sessionId,offset,limit,ct));
+    [HttpGet("effective-prices")] public Task<IActionResult> EffectivePrices(CancellationToken ct)
+        => RunData((t,o,u)=>repository.EffectivePricesAsync(t,o,u,ct));
     [HttpPost("modifier-validation")] public Task<IActionResult> ValidateModifiers(ValidateOrderModifiersRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.ValidateModifiersAsync(t,o,u,request.MenuItemId,request.ModifierOptionIds??Array.Empty<Guid>(),ct));
     [HttpPost("{id:guid}/items")] public Task<IActionResult> Add(Guid id,AddOrderItemRequest request,CancellationToken ct)

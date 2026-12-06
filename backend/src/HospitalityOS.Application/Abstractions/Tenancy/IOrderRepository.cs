@@ -17,8 +17,10 @@ public static class OrderItemRules
 {
     public static bool Valid(int quantity,string? notes) => quantity is >=1 and <=99 && (notes?.Length??0)<=500;
 }
+public sealed record EffectiveSelectionPrice(Guid Id,decimal Price,bool IsAvailable);
 public interface IOrderRepository
 {
+    Task<OrderDataResult> EffectivePricesAsync(Guid tenant,Guid outlet,Guid actor,CancellationToken ct);
     Task<OrderDataResult> ValidateModifiersAsync(Guid tenant,Guid outlet,Guid actor,Guid menuItem,IReadOnlyList<Guid> optionIds,CancellationToken ct);
     Task<OrderDataResult> ConfirmAsync(Guid tenant,Guid outlet,Guid actor,Guid order,long version,CancellationToken ct);
     Task<OrderDataResult> ListAsync(Guid tenant,Guid outlet,Guid actor,Guid? session,int offset,int limit,CancellationToken ct);

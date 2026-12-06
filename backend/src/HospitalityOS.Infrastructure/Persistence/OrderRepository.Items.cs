@@ -32,7 +32,7 @@ public sealed partial class OrderRepository
             if(header is null) return new(404);
             if(header.Status!="draft" || header.Version!=version) return new(409,Error:"Order changed or is not a draft.");
             NpgsqlCommand Sql(string sql){
-                var cmd=Scoped(c,tx,tenant,outlet,sql);
+                var cmd=Scoped(c,tx,tenant,outlet,EffectiveSql(sql));
                 cmd.Parameters.AddWithValue("order",order);cmd.Parameters.AddWithValue("item",item);
                 return cmd;
             }

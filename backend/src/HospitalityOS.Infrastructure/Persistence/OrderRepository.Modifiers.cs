@@ -19,12 +19,12 @@ public sealed partial class OrderRepository
                 if(await cmd.ExecuteScalarAsync(ct) is null) return new(409,Error:"Menu item unavailable.");
             }
             var groups=new List<ModifierGroupRule>();var options=new List<ModifierOptionRule>();
-            await using(var cmd=Scoped(c,tx,tenant,outlet,"""
+            await using(var cmd=Scoped(c,tx,tenant,outlet,EffectiveSql("""
                 SELECT g.id,g.min_selections,g.max_selections,x.id,x.is_available
                 FROM public.modifier_groups g
                 LEFT JOIN public.modifier_options x ON x.modifier_group_id=g.id AND x.tenant_id=g.tenant_id AND x.id=ANY(@ids)
                 WHERE g.menu_item_id=@menu AND g.tenant_id=@tenant
-                """)){
+                """))){
                 cmd.Parameters.AddWithValue("menu",menuItem);
                 cmd.Parameters.AddWithValue("ids",optionIds.ToArray());
                 await using var rd=await cmd.ExecuteReaderAsync(ct);
