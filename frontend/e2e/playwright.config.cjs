@@ -4,10 +4,12 @@ module.exports = defineConfig({
   timeout: 30000,
   workers: 1,
   retries: 0,
-  reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
+  forbidOnly: true,
+  reporter: [['list'], ['json', { outputFile: 'test-results/phase9-browser.json' }], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
   use: {
     baseURL: 'http://127.0.0.1:4200',
     browserName: 'chromium',
+    serviceWorkers: 'block',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure'
   },
