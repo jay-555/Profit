@@ -13,6 +13,18 @@ export class TenantMembersService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = `${environment.apiBaseUrl}/tenants/current/members`;
 
+  availableOutlets(): Promise<{id: string; name: string}[]> {
+    return firstValueFrom(this.http.get<{id: string; name: string}[]>(`${environment.apiBaseUrl}/tenants/current/outlet-context/available`));
+  }
+
+  getAssignments(memberId: string): Promise<{outletIds: string[]}> {
+    return firstValueFrom(this.http.get<{outletIds: string[]}>(`${this.baseUrl}/${memberId}/outlets`));
+  }
+
+  replaceAssignments(memberId: string, outletIds: string[]): Promise<{outletIds: string[]}> {
+    return firstValueFrom(this.http.put<{outletIds: string[]}>(`${this.baseUrl}/${memberId}/outlets`, {outletIds}));
+  }
+
   getMembers(): Promise<TenantMember[]> {
     return firstValueFrom(this.http.get<TenantMember[]>(this.baseUrl));
   }
