@@ -1,3 +1,4 @@
+import { formatSetupDate, parseSetupDate } from '../setup/setup-date';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
@@ -47,13 +48,11 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
             <input class="desk-input" name="tradingName" [(ngModel)]="tradingName" (ngModelChange)="touch()" />
           </label>
           <label>
-            Legal name
-            <span class="book-note">Optional</span>
+            <span>Legal name <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="legalName" [(ngModel)]="legalName" (ngModelChange)="touch()" />
           </label>
           <label>
-            PAN
-            <span class="book-note">Optional</span>
+            <span>PAN <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="pan" [(ngModel)]="pan" (ngModelChange)="touch()" maxlength="10" placeholder="ABCDE1234F" />
           </label>
           <label>
@@ -75,8 +74,7 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
             <input class="desk-input" name="outletName" [(ngModel)]="outletName" (ngModelChange)="touch()" />
           </label>
           <label>
-            Address
-            <span class="book-note">Optional</span>
+            <span>Address <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="address" [(ngModel)]="address" (ngModelChange)="touch()" />
           </label>
           <label>
@@ -84,13 +82,11 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
             <input class="desk-input" name="city" [(ngModel)]="city" (ngModelChange)="touch()" />
           </label>
           <label>
-            State
-            <span class="book-note">Optional</span>
+            <span>State <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="state" [(ngModel)]="state" (ngModelChange)="touch()" />
           </label>
           <label>
-            Pincode
-            <span class="book-note">Optional</span>
+            <span>Pincode <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="pincode" [(ngModel)]="pincode" (ngModelChange)="touch()" />
           </label>
           <label>
@@ -104,13 +100,11 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
         <h2 id="set-tax">Tax and licences</h2>
         <div class="desk-grid">
           <label>
-            GST number
-            <span class="book-note">Optional</span>
+            <span>GST number <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="gstNumber" [(ngModel)]="gstNumber" (ngModelChange)="touch()" placeholder="15-character GSTIN" />
           </label>
           <label>
-            FSSAI number
-            <span class="book-note">Optional</span>
+            <span>FSSAI number <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="fssaiNumber" [(ngModel)]="fssaiNumber" (ngModelChange)="touch()" placeholder="14 digits" />
           </label>
           <label>
@@ -128,8 +122,7 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
             </select>
           </label>
           <label>
-            Invoice prefix
-            <span class="book-note">Optional, 1–4 letters or digits</span>
+            <span>Invoice prefix <span class="book-note book-optional">Optional, 1–4 letters or digits</span></span>
             <input class="desk-input" name="invoicePrefix" [(ngModel)]="invoicePrefix" (ngModelChange)="touch()" maxlength="4" />
           </label>
         </div>
@@ -155,15 +148,18 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
         <div class="closure-add">
           <label>
             Closed date
-            <input class="desk-input" name="closureDate" type="date" [(ngModel)]="closureDate" />
+            <input class="desk-input" name="closureDate" type="text" placeholder="DD/MM/YYYY" [(ngModel)]="closureDate" [attr.aria-invalid]="closureDate && !validClosureDate() ? true : null" />
           </label>
-          <button type="button" (click)="addClosure()">Add closure</button>
+          <div class="book-actions"><button type="button" (click)="addClosure()" [disabled]="!validClosureDate()">Add closure</button></div>
         </div>
-        @if (closures.length > 0) {
+        @if (closureDate && !validClosureDate()) {
+            <p class="desk-alert is-error" role="alert">Enter a valid date in DD/MM/YYYY format.</p>
+          }
+          @if (closures.length > 0) {
           <ul class="closure-list">
             @for (closure of closures; track closure.closedOn) {
               <li>
-                <time [attr.datetime]="closure.closedOn">{{ closure.closedOn }}</time>
+                <time [attr.datetime]="closure.closedOn">{{ formatDate(closure.closedOn) }}</time>
                 <button type="button" (click)="removeClosure(closure.closedOn)">Remove</button>
               </li>
             }
@@ -201,6 +197,8 @@ export class RestaurantSettingsComponent implements OnInit {
   openTime = '';
   closeTime = '';
   closureDate = '';
+  readonly formatDate = formatSetupDate;
+  validClosureDate(): boolean { return parseSetupDate(this.closureDate) !== null; }
   closures: OutletClosure[] = [];
 
   readonly saving = signal(false);
@@ -226,15 +224,16 @@ export class RestaurantSettingsComponent implements OnInit {
   }
 
   addClosure(): void {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(this.closureDate)) {
+    const closedOn = parseSetupDate(this.closureDate);
+    if (!closedOn) {
       return;
     }
 
-    if (this.closures.some((closure) => closure.closedOn === this.closureDate)) {
+    if (this.closures.some((closure) => closure.closedOn === closedOn)) {
       return;
     }
 
-    this.closures = [...this.closures, { closedOn: this.closureDate, reason: null }];
+    this.closures = [...this.closures, { closedOn, reason: null }];
     this.closureDate = '';
     this.touch();
   }

@@ -11,8 +11,8 @@ public class ReceiptPreferencesServiceTests
         var repo = new FakeRepository();
         var service = new ReceiptPreferencesService(repo);
         var id = Guid.NewGuid();
-        await service.SaveAsync(id, new(58, " Thanks ", false), default);
-        Assert.Equal(new ReceiptPreferences(58, "Thanks", false), await service.GetAsync(id, default));
+        await service.SaveAsync(id, new(58, " Thanks ", false, ShowGstin: false, ShowAddress: true), default);
+        Assert.Equal(new ReceiptPreferences(58, "Thanks", false, ShowGstin: false, ShowAddress: true), await service.GetAsync(id, default));
         Assert.Null(await service.GetAsync(Guid.NewGuid(), default));
     }
     [Fact]

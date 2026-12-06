@@ -66,15 +66,12 @@ if (builder.Configuration.GetValue("Database:AutoMigrate", app.Environment.IsDev
         builder.Configuration["Database:BaselineVersion"]);
 }
 
+app.UseExceptionHandler();
+
 if (app.Environment.IsDevelopment())
 {
-    app.UseDeveloperExceptionPage();
     app.UseSwagger();
     app.UseSwaggerUI();
-}
-else
-{
-    app.UseExceptionHandler();
 }
 
 app.UseHttpsRedirection();

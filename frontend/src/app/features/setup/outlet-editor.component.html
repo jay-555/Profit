@@ -5,7 +5,7 @@
   @if (success()) { <p class="desk-alert" role="status">{{ success() }}</p> }
   @if (loading()) { <p role="status">Loading outlets…</p> }
   @else if (!loaded()) {
-    <button type="button" (click)="load()">Retry</button>
+    <div class="book-actions"><button type="button" (click)="load()">Retry</button></div>
   } @else {
     <form (ngSubmit)="save()" class="desk-form">
       <h3>{{ editingId() ? 'Edit outlet' : 'Add outlet' }}</h3>

@@ -8,8 +8,27 @@ describe('PaymentPreferencesComponent', () => {
     const api = jasmine.createSpyObj<PaymentPreferencesService>('PaymentPreferencesService', ['get', 'save']);
     api.get.and.resolveTo(initial);
     TestBed.configureTestingModule({ imports: [PaymentPreferencesComponent], providers: [{ provide: PaymentPreferencesService, useValue: api }] });
-    return { api, component: TestBed.createComponent(PaymentPreferencesComponent).componentInstance };
+    const fixture = TestBed.createComponent(PaymentPreferencesComponent);
+    return { api, fixture, component: fixture.componentInstance };
   }
+  it('associates each label with its native checkbox and restores it on cancel', async () => {
+    const { fixture, component } = setup();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const labels = fixture.nativeElement.querySelectorAll('label.desk-checkbox') as NodeListOf<HTMLLabelElement>;
+    expect(labels.length).toBe(4);
+    const cash = labels[0].control as HTMLInputElement;
+    expect(cash.checked).toBeTrue();
+    labels[0].click();
+    expect(component.draft()?.cash).toBeFalse();
+    fixture.detectChanges();
+    component.cancel();
+    fixture.detectChanges();
+    expect(cash.checked).toBeTrue();
+  });
+
   it('saves changes and reloads persisted preferences', async () => {
     const { api, component } = setup();
     await component.load();

@@ -10,7 +10,7 @@ describe('InvoiceNumberPreviewComponent', () => {
     const fixture = TestBed.createComponent(InvoiceNumberPreviewComponent);
     fixture.componentRef.setInput('prefix', 'INV');
     const component = fixture.componentInstance;
-    component.date = '2027-04-01';
+    component.date = '01/04/2027';
     const pending = component.preview();
     const http = TestBed.inject(HttpTestingController);
     const request = http.expectOne(r => r.url.endsWith('/invoice-number-preview'));

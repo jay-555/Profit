@@ -12,6 +12,9 @@ export interface ApiErrorInfo {
 
 export function extractApiErrorMessage(error: unknown): string {
   if (error instanceof HttpErrorResponse) {
+    if (error.status >= 500) {
+      return 'Something went wrong on our end. Please try again.';
+    }
     const body = error.error;
     if (body && typeof body === 'object') {
       if (typeof body.detail === 'string' && body.detail.length > 0) {

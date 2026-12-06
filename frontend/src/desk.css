@@ -105,6 +105,12 @@
   color: var(--ink-muted);
 }
 
+.setup-sheet label .book-optional,
+.book-card label .book-optional,
+.desk-panel label .book-optional {
+  display: inline;
+}
+
 .auth-brand {
   display: flex;
   align-items: center;
@@ -823,6 +829,25 @@
   color: var(--ink-secondary);
 }
 
+.desk-form label.desk-checkbox {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 2px 8px;
+}
+
+.desk-checkbox input[type="checkbox"] {
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: 0;
+  accent-color: var(--accent-primary);
+  grid-row: 1 / span 2;
+}
+
+.desk-checkbox .book-note {
+  grid-column: 2;
+}
+
 .book-muted {
   color: var(--ink-muted);
   font-size: 12px;
@@ -909,6 +934,28 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
+}
+
+.billing-facts {
+  margin: 0;
+}
+
+.billing-facts > div {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+}
+
+.billing-facts dt {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.billing-facts dd {
+  margin: 4px 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .desk-section-title {
@@ -1219,7 +1266,7 @@
 .table-setup-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 16px;
   flex-wrap: wrap;
 }
@@ -1341,13 +1388,13 @@
 
 .table-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 174px), 1fr));
   gap: 8px;
 }
 
 .table-card {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   min-height: 72px;
@@ -1358,15 +1405,16 @@
 }
 
 .table-card strong,
-.table-card span {
+.table-card > div span {
   display: block;
 }
 
 .table-card strong {
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 
-.table-card span {
+.table-card > div span {
   margin-top: 2px;
   color: var(--ink-muted);
   font-size: 13px;

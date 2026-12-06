@@ -55,15 +55,15 @@
       <section class="book-card">
         <h2>Categories</h2>
         <p class="book-note">Create, rename, reorder and archive menu categories.</p>
-        <button type="button" (click)="openCategoryDrawer()" [disabled]="store.loading()">Manage Categories</button>
+        <div class="book-actions"><button type="button" (click)="openCategoryDrawer()" [disabled]="store.loading()">Manage Categories</button></div>
       </section>
       <section class="book-card">
         <h2>Outlets &amp; Kitchen Stations</h2>
         <p class="book-note">Manage outlet names and codes and assign kitchen stations to an outlet or share them across outlets.</p>
-        <button type="button" (click)="openOutletsDrawer()" [disabled]="store.loading()">Outlets &amp; Stations</button>
+        <div class="book-actions"><button type="button" (click)="openOutletsDrawer()" [disabled]="store.loading()">Outlets &amp; Stations</button></div>
       </section>
       @if (store.errorMessage()) {
-        <button type="button" (click)="store.loadAll()" [disabled]="store.loading()">Retry loading menu</button>
+        <div class="book-actions"><button type="button" (click)="store.loadAll()" [disabled]="store.loading()">Retry loading menu</button></div>
       }
     }
   } @else {

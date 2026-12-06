@@ -28,6 +28,7 @@ public static class DependencyInjection
         services.AddScoped<IPaymentPreferencesRepository, PaymentPreferencesRepository>();
         services.AddScoped<IReceiptPreferencesRepository, ReceiptPreferencesRepository>();
         services.AddScoped<IDiningSetupRepository, DiningSetupRepository>();
+        services.AddScoped<IMenuRepository, MenuRepository>();
         services.AddHttpClient<ISupabaseAuthAdminClient, SupabaseAuthAdminClient>();
 
         var supabaseOptions = configuration

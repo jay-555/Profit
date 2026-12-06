@@ -1,3 +1,4 @@
+import { parseSetupDate } from './setup-date';
 import { Component, inject, input, signal } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
@@ -19,11 +20,13 @@ export class InvoiceNumberPreviewComponent {
   readonly error = signal<string | null>(null);
   clear(): void { this.result.set(null); this.error.set(null); }
   validPrefix(): boolean { return /^[A-Za-z0-9]{1,4}$/.test(this.prefix() ?? ''); }
+  validDate(): boolean { return !this.date.trim() || parseSetupDate(this.date) !== null; }
   async preview(): Promise<void> {
-    if (this.busy() || !this.validPrefix() || !Number.isInteger(this.sequence) || this.sequence < 1 || this.sequence > 999999) return;
+    if (this.busy() || !this.validPrefix() || !this.validDate() || !Number.isInteger(this.sequence) || this.sequence < 1 || this.sequence > 999999) return;
     this.clear(); this.busy.set(true);
     let params = new HttpParams().set('sequence', this.sequence);
-    if (this.date) params = params.set('date', this.date);
+    const isoDate = parseSetupDate(this.date);
+    if (isoDate) params = params.set('date', isoDate);
     try { this.result.set(await firstValueFrom(this.http.get<InvoicePreview>(`${environment.apiBaseUrl}/tenants/current/invoice-number-preview`, { params }))); }
     catch (error) { this.error.set(extractApiErrorMessage(error)); }
     finally { this.busy.set(false); }

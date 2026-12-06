@@ -119,7 +119,7 @@ describe('RestaurantSetupComponent', () => {
     component.gstScheme = 'composition';
     component.openTime = '09:00';
     component.closeTime = '23:00';
-    component.closureDate = '2026-12-25';
+    component.closureDate = '25/12/2026';
     component.addClosure();
     await component.save();
 

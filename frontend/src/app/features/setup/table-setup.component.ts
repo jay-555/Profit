@@ -31,9 +31,9 @@ type SetupDialog =
             <p class="book-note">Manage your restaurant's dining areas, tables, and seating capacity.</p>
           </div>
         </div>
-        <button type="button" class="book-primary" (click)="openAddArea()" [disabled]="!ready() || saving()">
+        <div class="book-actions"><button type="button" class="book-primary" (click)="openAddArea()" [disabled]="!ready() || saving()">
           Add Area
-        </button>
+        </button></div>
       </header>
 
       @if (errorMessage()) {
@@ -109,7 +109,7 @@ type SetupDialog =
                     <svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="8" rx="1" /><path d="M7 8V5M17 8V5M7 16v3M17 16v3" /></svg>
                   </span>
                   <div>
-                    <strong>Table {{ table.label }}</strong>
+                    <strong>Table&nbsp;{{ table.label }}</strong>
                     <span>{{ table.seats }} seats</span>
                   </div>
                   <details class="table-menu">
