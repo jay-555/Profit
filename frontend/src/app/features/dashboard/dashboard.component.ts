@@ -1,8 +1,7 @@
 import { ReadinessSummaryComponent } from '../setup/readiness-summary.component';
 import { TenantService } from '../../core/tenant/tenant.service';
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { extractApiErrorMessage } from '../../core/http/error.interceptor';
-import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
+import { Component, computed, inject } from '@angular/core';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 
 @Component({
   selector: 'app-dashboard',
@@ -21,9 +20,6 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
         </div>
       </header>
 
-      @if (errorMessage()) {
-        <div class="desk-alert auth-alert is-error" role="alert">{{ errorMessage() }}</div>
-      }
 
       @if (tenant.activeTenant()?.role === 'owner') { <app-readiness-summary /> }
       <section class="ops-kpis" aria-label="Key performance">
@@ -91,19 +87,8 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
     </div>
   `
 })
-export class DashboardComponent implements OnInit {
+export class DashboardComponent {
   readonly tenant = inject(TenantService);
-  private readonly setupService = inject(RestaurantSetupService);
-
-  readonly outletName = signal('');
-  readonly errorMessage = signal<string | null>(null);
-
-  async ngOnInit(): Promise<void> {
-    try {
-      const setup = await this.setupService.get();
-      this.outletName.set(setup.outletName);
-    } catch (error) {
-      this.errorMessage.set(extractApiErrorMessage(error));
-    }
-  }
+  private readonly outlet = inject(OutletSelectionService);
+  readonly outletName = computed(() => this.outlet.selected()?.tenantId === this.tenant.activeTenantId() ? this.outlet.selected()?.name ?? '' : '');
 }

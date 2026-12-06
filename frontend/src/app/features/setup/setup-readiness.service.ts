@@ -6,7 +6,7 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
 import { DiningSetupService } from '../../core/tenant/dining-setup.service';
 import { PaymentPreferencesService } from '../../core/tenant/payment-preferences.service';
 import { MenuApiService } from '../../core/menu/menu-api.service';
-import { check, progress, SetupStep } from './onboarding-progress';
+import { check, progress, SetupStep, nextStep, readiness } from './onboarding-progress';
 
 const initial: SetupStep[] = [
   {title:'Restaurant & outlet details',description:'Save the general configuration for this outlet.',route:'/setup/general',status:'unknown'},
