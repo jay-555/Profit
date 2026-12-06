@@ -1,0 +1,26 @@
+using HospitalityOS.Api.Authorization;
+using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Application.Services;
+using HospitalityOS.Domain.Constants;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace HospitalityOS.Api.Controllers;
+
+[ApiController]
+[Route("api/tenants/current/billing-preview")]
+[Authorize(Policy = PolicyNames.RequireTenant)]
+public sealed class BillingPreviewController(IRestaurantSetupService setupService, ITenantContext tenantContext) : ControllerBase
+{
+    [HttpPost]
+    [RequirePermission(Permissions.TenantManage)]
+    public async Task<IActionResult> Preview([FromBody] BillingPreviewInput input, CancellationToken cancellationToken)
+    {
+        var setup = await setupService.GetAsync(tenantContext.TenantId!.Value, cancellationToken);
+        if (setup is null) return NotFound();
+        if (setup.Currency != "INR" || string.IsNullOrWhiteSpace(setup.GstNumber))
+            return Problem(statusCode: 400, detail: "Configure INR and GSTIN in General Setup before previewing registered restaurant GST.");
+        try { return Ok(BillingPreview.Calculate(input, setup.GstScheme, setup.TaxMode)); }
+        catch (ArgumentException error) { return Problem(statusCode: 400, detail: error.Message); }
+    }
+}
