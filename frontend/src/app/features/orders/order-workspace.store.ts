@@ -89,6 +89,10 @@ export class OrderWorkspaceStore implements OnDestroy {
     if(!itemId||!menuItemId||!validOrderItem(quantity,notes))return;
     return this.mutate((s,d)=>this.api.add(s,d.order.id,{itemId,menuItemId,quantity,notes,version:d.order.version,variantId,modifierOptionIds}));
   }
+  customize(itemId:string,quantity:number,notes:string|null,variantId:string|null,modifierOptionIds:string[]){
+    if(!validOrderItem(quantity,notes)||!this.details()?.items.some(i=>i.id===itemId))return;
+    return this.mutate((s,d)=>this.api.customize(s,d.order.id,itemId,{quantity,notes,variantId,modifierOptionIds,version:d.order.version}));
+  }
   update(itemId:string,quantity:number,notes:string|null){
     if(!validOrderItem(quantity,notes)||!this.details()?.items.some(i=>i.id===itemId))return;
     return this.mutate((s,d)=>this.api.update(s,d.order.id,itemId,{quantity,notes,version:d.order.version}));

@@ -93,7 +93,7 @@ export class OrderWorkspaceComponent {
     if(pending)await this.store.open(pending.id);else await this.store.refresh();
     if(this.context()===ctx&&pending&&pending.id===this.details()?.order.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,pending.id);
   }
-  readonly customization=signal<{item:CustomDish;context:NonNullable<ReturnType<typeof this.context>>;orderId:string;version:number}|null>(null);
+  readonly customization=signal<{item:CustomDish;context:NonNullable<ReturnType<typeof this.context>>;orderId:string;version:number;lineId?:string;originalTotal?:number}|null>(null);
   readonly variant=signal<string|null>(null);
   readonly options=signal<string[]>([]);
   readonly customQuantity=signal(1);
@@ -109,11 +109,21 @@ export class OrderWorkspaceComponent {
     if(!g)return;
     this.options.update(ids=>!checked?ids.filter(x=>x!==id):ids.includes(id)||ids.length>=100||ids.filter(x=>g.options.some(o=>o.id===x)).length>=g.maxSelections?ids:[...ids,id]);
   }
+  editCustomization(line:OrderLine){
+    const context=this.context(),d=this.details(),item=this.current()?.menu.items.find(i=>i.id===line.menuItemId);
+    if(!context||!d||!this.canEdit()||!d.items.includes(line)||!item?.available)return;
+    this.review.set(null);
+    this.variant.set(item.variants.some(v=>v.id===line.variantId&&v.isAvailable)?line.variantId:null);
+    this.options.set(line.modifiers.flatMap(m=>m.modifierOptionId&&item.groups.some(g=>g.options.some(o=>o.id===m.modifierOptionId&&o.isAvailable))?[m.modifierOptionId]:[]));
+    this.customQuantity.set(line.quantity);this.customNotes.set(line.notes??'');
+    this.customization.set({item,context,orderId:d.order.id,version:d.order.version,lineId:line.id,originalTotal:line.lineTotal});
+  }
   async submitCustomization(){
     const c=this.customization();if(!c||!this.customValid())return;
-    const id=crypto.randomUUID();
-    await this.store.add(id,c.item.id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()]);
-    if(this.customization()===c&&this.details()?.items.some(i=>i.id===id))this.customization.set(null);
+    const id=c.lineId??crypto.randomUUID();
+    if(c.lineId)await this.store.customize(id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()]);
+    else await this.store.add(id,c.item.id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()]);
+    if(this.customization()===c&&!this.store.recoveryRequired()&&(this.details()?.order.version??-1)>c.version&&this.details()?.items.some(i=>i.id===id))this.customization.set(null);
   }
   addDish(id:string){
     const item=this.current()?.menu.items.find(i=>i.id===id);

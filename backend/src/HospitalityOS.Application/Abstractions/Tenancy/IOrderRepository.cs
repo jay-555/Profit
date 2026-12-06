@@ -1,7 +1,7 @@
 namespace HospitalityOS.Application.Abstractions.Tenancy;
 public sealed record OrderHeader(Guid Id, Guid SessionId, string Status, string Currency, long Version);
 public sealed record OrderResult(int StatusCode, OrderHeader? Order=null, string? Error=null);
-public sealed record OrderModifier(Guid Id,string GroupName,string OptionName,decimal UnitPrice);
+public sealed record OrderModifier(Guid Id,string GroupName,string OptionName,decimal UnitPrice,Guid? ModifierOptionId=null);
 public sealed record OrderLine(Guid Id,Guid MenuItemId,Guid? VariantId,string ItemName,string? VariantName,string TaxCategory,decimal UnitPrice,int Quantity,string? Notes,IReadOnlyList<OrderModifier> Modifiers)
 {
     public decimal LineTotal => Quantity * (UnitPrice + Modifiers.Sum(x=>x.UnitPrice));
@@ -12,7 +12,7 @@ public sealed record OrderDetails(OrderHeader Order,IReadOnlyList<OrderLine> Ite
 }
 public sealed record OrderPage(IReadOnlyList<OrderHeader> Orders,int Offset,int Limit,bool HasMore);
 public sealed record OrderDataResult(int StatusCode,object? Data=null,string? Error=null);
-public enum OrderItemAction { Add, Update, Remove }
+public enum OrderItemAction { Add, Update, Remove, Customize }
 public static class OrderItemRules
 {
     public static bool Valid(int quantity,string? notes) => quantity is >=1 and <=99 && (notes?.Length??0)<=500;
