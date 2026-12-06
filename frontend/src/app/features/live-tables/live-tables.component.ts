@@ -21,6 +21,7 @@ export class LiveTablesComponent {
  private readonly api=inject(LiveTablesService);
  readonly realtime=inject(LiveTablesRealtimeService);
  private readonly pendingRefresh=signal(false);
+ private readonly automaticRefresh=signal(false);
  readonly scope=computed(()=>{
    const t=this.tenant.activeTenant(), o=this.outlets.selected(), u=this.auth.user()?.id;
    return t?.role==='owner' && o?.isActive && o.tenantId===t.tenantId && u
@@ -96,22 +97,26 @@ export class LiveTablesComponent {
        if(!this.destroyed&&this.scope()===s)this.pendingRefresh.set(true);
      });
      const timer=setInterval(()=>{if(this.scope()===s)this.pendingRefresh.set(true);},30000);
-     onCleanup(()=>{stop();clearInterval(timer);this.pendingRefresh.set(false);});
+     onCleanup(()=>{stop();clearInterval(timer);this.pendingRefresh.set(false);this.automaticRefresh.set(false);});
    });
    effect(()=>{
      if(!this.pendingRefresh()||this.busy()||!this.scope()||this.current()?.loading||!this.current())return;
      untracked(()=>{
        this.pendingRefresh.set(false);
+       this.automaticRefresh.set(true);
        this.refreshCount.update(n=>n+1);
      });
    });
    effect((onCleanup)=>{const s=this.scope(); this.refreshCount();
-     untracked(()=>this.clearFilters());
+     untracked(()=>{
+       if(this.automaticRefresh()){this.automaticRefresh.set(false);this.resetGroup();this.confirming.set(false);this.guests.set(1);}
+       else this.clearFilters();
+     });
      if(!s){this.result.set(null);return;}
      const key=this.key(s);
      this.result.set({key,rows:[],error:'',loading:true});
      const sub=this.api.get(s.tenant,s.outlet).subscribe({
-       next:rows=>{if(this.scope()===s)this.result.set({key,rows,error:'',loading:false});},
+       next:rows=>{if(this.scope()===s){this.result.set({key,rows,error:'',loading:false});if(!rows.some(t=>t.tableId===this.selectedId()))this.selectedId.set(null);if(this.area()&&!rows.some(t=>t.areaId===this.area()))this.area.set('');}},
        error:(e:unknown)=>{if(this.scope()===s)this.result.set({key,rows:[],error:e instanceof HttpErrorResponse && e.status===503?'Live table database is not available yet. Contact your administrator.':'Unable to load the restaurant floor. Please retry.',loading:false});}
      });
      onCleanup(()=>sub.unsubscribe());

@@ -6,10 +6,15 @@ import { environment } from '../../../environments/environment';
 @Injectable()
 export class LiveTablesRealtimeService {
  private readonly auth=inject(AuthService);
+ private stopCurrent?:()=>void;
  readonly state=signal<'offline'|'connecting'|'subscribed'|'reconnecting'>('offline');
 
  connect(tenant:string,outlet:string,user:string,changed:()=>void):()=>void {
+   this.stopCurrent?.();
    let active=true;
+   let retry:ReturnType<typeof setTimeout>|undefined;
+   let failures=0;
+   let starting=false;
    const valid=()=>active&&this.auth.user()?.id===user;
    const connection=new HubConnectionBuilder()
      .withUrl(environment.apiBaseUrl.replace(/\/api\/?$/,'')+'/hubs/live-tables',{
@@ -25,25 +30,41 @@ export class LiveTablesRealtimeService {
      .build();
    const subscribe=async()=>{
      await connection.invoke('Subscribe',tenant,outlet);
-     if(valid()){this.state.set('subscribed');changed();}
+     if(valid()){failures=0;this.state.set('subscribed');changed();}
    };
    connection.on('FloorChanged',()=>{if(valid())changed();});
    connection.onreconnecting(()=>{if(valid())this.state.set('reconnecting');});
    connection.onreconnected(async()=>{
      if(!valid())return;
-     try{await subscribe();}catch{if(valid())this.state.set('offline');await connection.stop();}
+     try{await subscribe();}catch{if(valid())this.state.set('offline');await connection.stop().catch(()=>{});schedule();}
    });
-   connection.onclose(()=>{if(valid())this.state.set('offline');});
-   this.state.set('connecting');
-   void (async()=>{
+   const schedule=()=>{
+     if(!valid()||retry!==undefined)return;
+     this.state.set('offline');
+     retry=setTimeout(()=>{retry=undefined;void start();},retryDelay(failures++));
+   };
+   const start=async()=>{
+     if(!valid()||starting)return;
+     starting=true;
+     this.state.set('connecting');
      try{await connection.start();if(valid())await subscribe();else await connection.stop();}
-     catch{if(valid())this.state.set('offline');await connection.stop().catch(()=>{});}
-   })();
-   return ()=>{
+     catch{if(valid())this.state.set('offline');await connection.stop().catch(()=>{});schedule();}
+     finally{starting=false;}
+   };
+   connection.onclose(()=>{if(valid()){this.state.set('offline');schedule();}});
+   void start();
+   const stop=()=>{
+     if(!active)return;
      active=false;
+     if(retry!==undefined)clearTimeout(retry);
      connection.off('FloorChanged');
      this.state.set('offline');
      void connection.stop().catch(()=>{});
    };
+   this.stopCurrent=stop;
+   return stop;
  }
 }
+
+export function retryDelay(attempt:number):number { return Math.min(30000,2000*2**Math.min(attempt,4)); }
+
