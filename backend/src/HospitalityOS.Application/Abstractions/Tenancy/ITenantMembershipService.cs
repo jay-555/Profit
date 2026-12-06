@@ -25,6 +25,7 @@ public interface ITenantMembershipService
         string email,
         string role,
         string actorRole,
+        Guid actorId,
         CancellationToken cancellationToken = default);
 
     Task<MemberMutationResult> UpdateMemberAsync(
@@ -33,11 +34,13 @@ public interface ITenantMembershipService
         string? role,
         bool? isActive,
         string actorRole,
+        Guid actorId,
         CancellationToken cancellationToken = default);
 
     Task<MemberMutationResult> RemoveMemberAsync(
         Guid tenantId,
         Guid memberId,
         string actorRole,
+        Guid actorId,
         CancellationToken cancellationToken = default);
 }

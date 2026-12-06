@@ -34,6 +34,7 @@ public sealed class TenantMembershipService : ITenantMembershipService
         string email,
         string role,
         string actorRole,
+        Guid actorId,
         CancellationToken cancellationToken = default)
     {
         var normalizedRole = role.Trim().ToLowerInvariant();
@@ -54,7 +55,9 @@ public sealed class TenantMembershipService : ITenantMembershipService
             return new MemberMutationResult(false, 404, "No registered user found with that email.");
         }
 
-        var added = await _repository.AddMemberAsync(tenantId, profile, normalizedRole, cancellationToken);
+        TenantMemberDto? added;
+        try { added = await _repository.AddMemberAsync(tenantId, profile, normalizedRole, actorId, actorRole, cancellationToken); }
+        catch (MembershipMutationConflictException) { return new MemberMutationResult(false, 409, "Membership changed. Refresh and retry."); }
         if (added is null)
         {
             return new MemberMutationResult(false, 409, "User is already a member of this tenant.");
@@ -69,6 +72,7 @@ public sealed class TenantMembershipService : ITenantMembershipService
         string? role,
         bool? isActive,
         string actorRole,
+        Guid actorId,
         CancellationToken cancellationToken = default)
     {
         if (role is not null && !AppRoles.IsValid(role.Trim()))
@@ -109,7 +113,7 @@ public sealed class TenantMembershipService : ITenantMembershipService
 
         try
         {
-            await _repository.UpdateMemberAsync(tenantId, memberId, targetRole, targetActive, cancellationToken);
+            await _repository.UpdateMemberAsync(tenantId, memberId, targetRole, targetActive, actorId, actorRole, existing, cancellationToken);
         }
         catch (MembershipMutationConflictException)
         {
@@ -124,6 +128,7 @@ public sealed class TenantMembershipService : ITenantMembershipService
         Guid tenantId,
         Guid memberId,
         string actorRole,
+        Guid actorId,
         CancellationToken cancellationToken = default)
     {
         var existing = await _repository.GetMemberByIdAsync(tenantId, memberId, cancellationToken);
@@ -149,7 +154,7 @@ public sealed class TenantMembershipService : ITenantMembershipService
 
         try
         {
-            await _repository.RemoveMemberAsync(tenantId, memberId, cancellationToken);
+            await _repository.RemoveMemberAsync(tenantId, memberId, actorId, actorRole, existing, cancellationToken);
         }
         catch (MembershipMutationConflictException)
         {

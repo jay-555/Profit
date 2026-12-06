@@ -29,7 +29,7 @@ public interface ITenantMembershipRepository
     Task<TenantMemberDto?> AddMemberAsync(
         Guid tenantId,
         UserProfile userProfile,
-        string role,
+        string role, Guid actorId, string actorRole,
         CancellationToken cancellationToken = default);
 
     Task<TenantMemberDto?> GetMemberByIdAsync(
@@ -45,11 +45,11 @@ public interface ITenantMembershipRepository
         Guid tenantId,
         Guid memberId,
         string role,
-        bool isActive,
+        bool isActive, Guid actorId, string actorRole, TenantMemberDto expected,
         CancellationToken cancellationToken = default);
 
     Task RemoveMemberAsync(
         Guid tenantId,
-        Guid memberId,
+        Guid memberId, Guid actorId, string actorRole, TenantMemberDto expected,
         CancellationToken cancellationToken = default);
 }

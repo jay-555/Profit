@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using HospitalityOS.Application.Abstractions.Authentication;
 using HospitalityOS.Api.Authorization;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Application.DTOs.Tenants;
@@ -13,13 +14,15 @@ namespace HospitalityOS.Api.Controllers;
 [Route("api/tenants/current/members")]
 public class TenantMembersController : ControllerBase
 {
+    private readonly ICurrentUserService _actor;
     private readonly ITenantContext _tenantContext;
     private readonly ITenantMembershipService _membershipService;
 
     public TenantMembersController(
         ITenantContext tenantContext,
-        ITenantMembershipService membershipService)
+        ITenantMembershipService membershipService, ICurrentUserService actor)
     {
+        _actor = actor;
         _tenantContext = tenantContext;
         _membershipService = membershipService;
     }
@@ -55,11 +58,13 @@ public class TenantMembersController : ControllerBase
         [FromBody] AddMemberRequest request,
         CancellationToken cancellationToken)
     {
+        if (!_actor.IsAuthenticated || _actor.UserId is not Guid actorId) return Unauthorized();
         var result = await _membershipService.AddMemberByEmailAsync(
             _tenantContext.TenantId!.Value,
             request.Email,
             request.Role,
             _tenantContext.MembershipRole!,
+            actorId,
             cancellationToken);
 
         if (!result.Succeeded)
@@ -81,12 +86,14 @@ public class TenantMembersController : ControllerBase
         [FromBody] UpdateMemberRequest request,
         CancellationToken cancellationToken)
     {
+        if (!_actor.IsAuthenticated || _actor.UserId is not Guid actorId) return Unauthorized();
         var result = await _membershipService.UpdateMemberAsync(
             _tenantContext.TenantId!.Value,
             memberId,
             request.Role,
             request.IsActive,
             _tenantContext.MembershipRole!,
+            actorId,
             cancellationToken);
 
         if (!result.Succeeded)
@@ -107,10 +114,12 @@ public class TenantMembersController : ControllerBase
         Guid memberId,
         CancellationToken cancellationToken)
     {
+        if (!_actor.IsAuthenticated || _actor.UserId is not Guid actorId) return Unauthorized();
         var result = await _membershipService.RemoveMemberAsync(
             _tenantContext.TenantId!.Value,
             memberId,
             _tenantContext.MembershipRole!,
+            actorId,
             cancellationToken);
 
         if (!result.Succeeded)
