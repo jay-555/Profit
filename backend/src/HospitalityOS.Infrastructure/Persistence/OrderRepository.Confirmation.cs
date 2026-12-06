@@ -22,7 +22,8 @@ public sealed partial class OrderRepository
             var details=await Details(c,tx,tenant,outlet,header,ct);
             if(!OrderLifecycle.CanConfirm(header.Status,details.Items.Count)) return new(409,Error:"Cannot confirm an empty order.");
             // Base and variant items. Reject changed prices/tax classification rather than silently repricing.
-            // One statement snapshot for all catalog checks; independent catalog writers are not yet coordinated.
+            // One statement snapshot for all catalog checks. Data acquires the tenant catalog lock;
+            // writers bypassing that lock are not coordinated.
             await using(var validate=Sql("""
                 SELECT EXISTS(
                     SELECT 1 FROM public.restaurant_order_items i
