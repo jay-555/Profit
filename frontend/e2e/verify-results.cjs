@@ -1,7 +1,7 @@
 const fs=require('node:fs');
 const assert=require('node:assert/strict');
 const baseline={
- 'kitchen.spec.cjs':['confirmed dispatch and kitchen lifecycle with conflict recovery','lost kitchen dispatch response retries identical request after reload'],
+ 'kitchen.spec.cjs':['confirmed dispatch and kitchen lifecycle with conflict recovery','lost kitchen dispatch response retries identical request after reload','kitchen terminals synchronize and recover missed events after reconnect'],
  'auth-smoke.spec.cjs':['anonymous protected routes redirect to login','login form requires valid email and password'],
  'authenticated-context.spec.cjs':['owner restores outlet selection across reload','multiple memberships require organization selection','viewer cannot navigate to order workspace'],
  'live-dining.spec.cjs':['floor filters and dining lifecycle','transfer, merge and release preserve session link'],
