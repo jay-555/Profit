@@ -4,7 +4,7 @@ const tenantId = '10000000-0000-0000-0000-000000000001';
 const actor = '20000000-0000-0000-0000-000000000001';
 const outlets = ['30000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002'].map((id,i)=>({id,tenantId,name:i?'Rooftop':'Main hall',isActive:true}));
 const token = 'browser-fixture-only';
-async function installOwner(context, { role = 'owner', multiple = false } = {}) {
+async function installOwner(context, { role = 'owner', multiple = false, scopedHandler } = {}) {
   const requests = [];
   const tenants = [{tenantId,name:'Fixture Restaurant',slug:'fixture',role}];
   if (multiple) tenants.push({tenantId:'10000000-0000-0000-0000-000000000002',name:'Second Restaurant',slug:'second',role});
@@ -23,8 +23,12 @@ async function installOwner(context, { role = 'owner', multiple = false } = {}) 
     const headers=route.request().headers();
     requests.push({path:url.pathname,method:route.request().method(),headers});
     const respond=(json,status=200)=>route.fulfill({status,json});
-    if(route.request().method()!=='GET') return respond({detail:'Unexpected fixture mutation'},405);
     if(headers.authorization!=='Bearer '+token) return respond({detail:'Missing fixture token'},401);
+    if(scopedHandler && headers['x-tenant-id']===tenantId && outlets.some(o=>o.id===headers['x-outlet-id'])) {
+      const handled=await scopedHandler({route,url,headers,respond});
+      if(handled) return;
+    }
+    if(route.request().method()!=='GET') return respond({detail:'Unexpected fixture mutation'},405);
     if(url.pathname==='/api/tenants') return respond(tenants);
     if(url.pathname==='/api/admin/restaurants/access') return respond({isPlatformAdmin:false});
     if(headers['x-tenant-id']!==tenantId) return respond({detail:'Invalid fixture tenant'},403);
