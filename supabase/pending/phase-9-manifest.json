@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "status": "rehearsal-only",
+  "migrations": [
+    {
+      "sequence": 1,
+      "file": "dining_outlet_integrity.sql",
+      "hostedDisposition": "verify-and-adopt"
+    },
+    {
+      "sequence": 2,
+      "file": "live_dining_foundation.sql",
+      "hostedDisposition": "verify-and-adopt"
+    },
+    {
+      "sequence": 3,
+      "file": "dining_session_table_assignments.sql",
+      "hostedDisposition": "verify-and-adopt"
+    },
+    {
+      "sequence": 4,
+      "file": "dining_assignment_cutover.sql",
+      "hostedDisposition": "pending"
+    },
+    {
+      "sequence": 5,
+      "file": "restaurant_role_integration.sql",
+      "hostedDisposition": "pending"
+    },
+    {
+      "sequence": 6,
+      "file": "staff_outlet_assignments.sql",
+      "hostedDisposition": "pending"
+    },
+    {
+      "sequence": 7,
+      "file": "outlet_variant_overrides.sql",
+      "hostedDisposition": "pending"
+    },
+    {
+      "sequence": 8,
+      "file": "outlet_modifier_overrides.sql",
+      "hostedDisposition": "pending"
+    },
+    {
+      "sequence": 9,
+      "file": "order_foundation.sql",
+      "hostedDisposition": "pending"
+    }
+  ],
+  "gates": [
+    "staff_catalog_security_gate.sql",
+    "order_security_release_gate.sql"
+  ]
+}
