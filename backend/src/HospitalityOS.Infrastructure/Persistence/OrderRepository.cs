@@ -55,7 +55,12 @@ public sealed partial class OrderRepository(IConfiguration configuration) : IOrd
                 await using var insert=Sql("INSERT INTO public.restaurant_orders(id,tenant_id,outlet_id,session_id,created_by) VALUES(@order,@tenant,@outlet,@session,@actor)");
                 insert.Parameters.AddWithValue("session",sessionId);await insert.ExecuteNonQueryAsync(ct);
             } else {
-                if(current!.Version!=version || !OrderLifecycle.CanCancel(current.Status)) return new(409,Error:"Order changed or cancellation is not allowed.");
+                if(current!.Version!=version) return new(409,Error:"Order version conflict.");
+                // Confirmed cancellation requires coordinated downstream compensation.
+                // No configuration switch or missing downstream table can authorize it.
+                if(current.Status=="confirmed")
+                    return new(409,Error:"Confirmed order cancellation is unavailable until kitchen and checkout safeguards are implemented.");
+                if(!OrderLifecycle.CanCancel(current.Status)) return new(409,Error:"Cancellation is not allowed for this order status.");
                 await using var update=Sql("UPDATE public.restaurant_orders SET status='cancelled',version=version+1,updated_at=now() WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND version=@version AND status='draft'");
                 update.Parameters.AddWithValue("version",version!.Value);
                 if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"Order version conflict.");

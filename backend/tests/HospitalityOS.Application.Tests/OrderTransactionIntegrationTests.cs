@@ -86,7 +86,17 @@ public sealed class OrderTransactionIntegrationTests
             Assert.Equal(new[]{200,409},confirmations.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
             Assert.Equal("confirmed",(await Details()).Order.Status);
             Assert.Equal(409,(await Change(item,3,1,OrderItemAction.Remove)).StatusCode);
-            Assert.Equal(409,(await orders.CancelAsync(tenant,outlet,actor,order,3,"Test",ct)).StatusCode);
+            var beforeRejectedCancel=await Details();
+            var beforeRejectedEvents=Assert.IsType<OrderAuditPage>((await orders.EventsAsync(tenant,outlet,actor,order,0,100,ct)).Data);
+            var rejectedCancel=await orders.CancelAsync(tenant,outlet,actor,order,beforeRejectedCancel.Order.Version,"Test",ct);
+            Assert.Equal(409,rejectedCancel.StatusCode);
+            Assert.Contains("Confirmed order cancellation",rejectedCancel.Error!);
+            var afterRejectedCancel=await Details();
+            Assert.Equal(beforeRejectedCancel.Order,afterRejectedCancel.Order);
+            Assert.Equal(beforeRejectedCancel.Subtotal,afterRejectedCancel.Subtotal);
+            Assert.Equal(beforeRejectedCancel.Items.Select(x=>(x.Id,x.UnitPrice,x.Quantity)),afterRejectedCancel.Items.Select(x=>(x.Id,x.UnitPrice,x.Quantity)));
+            var afterRejectedEvents=Assert.IsType<OrderAuditPage>((await orders.EventsAsync(tenant,outlet,actor,order,0,100,ct)).Data);
+            Assert.Equal(beforeRejectedEvents.Events.ToArray(),afterRejectedEvents.Events.ToArray());
             Assert.Equal(4L,(long)(await Sql("SELECT count(*) FROM public.restaurant_order_events WHERE order_id=@id",("id",order)))!);
             Assert.Equal(409,(await Close(table,(await Row(table)).Version)).StatusCode);
             // Assignment changes must preserve the session, order and historical snapshots.
