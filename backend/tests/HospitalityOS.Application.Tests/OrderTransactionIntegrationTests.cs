@@ -347,6 +347,37 @@ public sealed class OrderTransactionIntegrationTests
             Assert.Equal(200,(await orders.ConfirmAsync(tenant,outlet,actor,rollbackOrder,1,ct)).StatusCode);
             var committedEvents=Assert.IsType<OrderAuditPage>((await orders.EventsAsync(tenant,outlet,actor,rollbackOrder,0,100,ct)).Data);
             Assert.Equal(new[]{"created","edited","confirmed"},committedEvents.Events.Select(e=>e.EventType).ToArray());
+            // Catalog identity changes must reject confirmation without changing snapshots.
+            var identityOrder=Guid.NewGuid();var identityLine=Guid.NewGuid();
+            Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,auditSession,identityOrder,ct)).StatusCode);
+            Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,identityOrder,identityLine,menu,0,1,null,OrderItemAction.Add,ct,variant,[cheese])).StatusCode);
+            async Task<OrderDetails> IdentityDetails()=>Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,identityOrder,ct)).Data);
+            var identityBefore=await IdentityDetails();
+            async Task RejectIdentity(){
+                Assert.Equal(409,(await orders.ConfirmAsync(tenant,outlet,actor,identityOrder,1,ct)).StatusCode);
+                var actual=await IdentityDetails();
+                Assert.Equal(identityBefore.Order,actual.Order);
+                Assert.Equal(identityBefore.Subtotal,actual.Subtotal);
+                Assert.Equal(identityBefore.Items.Select(x=>(x.Id,x.UnitPrice)),actual.Items.Select(x=>(x.Id,x.UnitPrice)));
+                Assert.Equal(2L,(long)(await Sql("SELECT count(*) FROM public.restaurant_order_events WHERE order_id=@id",("id",identityOrder)))!);
+            }
+            await Sql("UPDATE public.menu_items SET name='Renamed test item' WHERE id=@id",("id",menu));
+            await RejectIdentity();
+            await Sql("UPDATE public.menu_items SET name='Test paneer' WHERE id=@id",("id",menu));
+            await Sql("UPDATE public.menu_item_variants SET name='Renamed variant' WHERE id=@id",("id",variant));
+            await RejectIdentity();
+            await Sql("UPDATE public.menu_item_variants SET name='Large' WHERE id=@id",("id",variant));
+            await Sql("UPDATE public.modifier_options SET name='Renamed option' WHERE id=@id",("id",cheese));
+            await RejectIdentity();
+            await Sql("UPDATE public.modifier_options SET name='Cheese' WHERE id=@id",("id",cheese));
+            await Sql("UPDATE public.menu_categories SET is_active=false WHERE id=@id",("id",category));
+            await RejectIdentity();
+            await Sql("UPDATE public.menu_categories SET is_active=true WHERE id=@id",("id",category));
+            Assert.Equal(200,(await orders.ConfirmAsync(tenant,outlet,actor,identityOrder,1,ct)).StatusCode);
+            await Sql("UPDATE public.menu_items SET name='After confirmation' WHERE id=@id",("id",menu));
+            Assert.Equal(identityBefore.Subtotal,(await IdentityDetails()).Subtotal);
+            Assert.Equal(identityBefore.Items.Select(x=>x.ItemName),(await IdentityDetails()).Items.Select(x=>x.ItemName));
+            await Sql("UPDATE public.menu_items SET name='Test paneer' WHERE id=@id",("id",menu));
             var raceRow=await Row(raceTable);var raceId=Guid.NewGuid();
             var createRace=orders.CreateAsync(tenant,outlet,actor,raceRow.SessionId!.Value,raceId,ct);
             var closeRace=Close(raceTable,raceRow.Version);
