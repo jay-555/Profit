@@ -23,4 +23,17 @@ public sealed class OutletSelectionTests
         var allowed = Make(tenant, true);
         Assert.Equal(allowed, Assert.Single(OutletSelection.Accessible(tenant, [allowed, Make(tenant, false), Make(Guid.NewGuid(), true)])));
     }
+    [Fact]
+    public void AssignmentsNeverGrantForeignInactiveOrUnassignedOutlets()
+    {
+        var tenant = Guid.NewGuid();
+        OutletDto Make(Guid owner, bool active) => new(Guid.NewGuid(), owner, "Outlet", null, active, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
+        var allowed = Make(tenant, true);
+        var foreign = Make(Guid.NewGuid(), true);
+        var inactive = Make(tenant, false);
+        var unassigned = Make(tenant, true);
+        OutletDto[] outlets = [allowed, foreign, inactive, unassigned];
+        Assert.Equal(allowed, Assert.Single(OutletSelection.Assigned(tenant, outlets, [allowed.Id, foreign.Id, inactive.Id])));
+        Assert.Empty(OutletSelection.Assigned(tenant, outlets, []));
+    }
 }
