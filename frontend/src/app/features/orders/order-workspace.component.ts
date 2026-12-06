@@ -75,8 +75,8 @@ export class OrderWorkspaceComponent {
   async createDraft(){
     const ctx=this.context();
     if(!ctx||!this.current()||this.store.busy()||this.store.loading()||this.store.recoveryRequired()&&!this.pendingCreate())return;
-    const a=this.pendingCreate()??{context:ctx,id:crypto.randomUUID()};
-    try{sessionStorage.setItem(this.key(ctx),a.id);this.storageError.set('');}
+    let a:{context:typeof ctx;id:string};
+    try{a={context:ctx,id:readRecovery(sessionStorage,this.key(ctx))??this.pendingCreate()?.id??crypto.randomUUID()};sessionStorage.setItem(this.key(ctx),a.id);this.storageError.set('');}
     catch{this.storageError.set('Draft recovery storage is unavailable. Creation is blocked to avoid duplicate orders.');return;}
     this.attempt.set(a);
     await this.store.create(a.id,ctx.session);
@@ -136,6 +136,6 @@ export class OrderWorkspaceComponent {
       cleanup(()=>sub.unsubscribe());
     });
   }
-  refresh(){if(!this.store.busy())this.reload.update(n=>n+1);}
+  refresh(){if(!this.store.busy()){this.review.set(null);this.feedback.set('');this.reload.update(n=>n+1);if(this.details())void this.store.refresh();}}
   selectOrder(id:string){this.review.set(null);this.feedback.set('');if(!this.pendingCreate()&&!this.store.busy()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
 }
