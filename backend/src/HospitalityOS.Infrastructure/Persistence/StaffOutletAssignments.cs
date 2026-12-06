@@ -6,6 +6,26 @@ public sealed class StaffOutletAssignments(IConfiguration configuration) : IStaf
 {
     private NpgsqlConnection Connect() => new(configuration.GetConnectionString("DefaultConnection")
         ?? throw new InvalidOperationException("DefaultConnection required."));
+    public async Task<Guid[]> AccessibleIdsAsync(Guid tenantId, Guid userId, CancellationToken ct)
+    {
+        await using var db = Connect();
+        await db.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            SELECT a.outlet_id FROM public.staff_outlet_assignments a
+            JOIN public.tenant_members m ON m.id=a.member_id AND m.tenant_id=a.tenant_id
+            JOIN public.outlets o ON o.id=a.outlet_id AND o.tenant_id=a.tenant_id
+            JOIN public.tenants t ON t.id=a.tenant_id
+            WHERE a.tenant_id=@tenant AND m.user_id=@user AND m.is_active AND o.is_active AND t.is_active
+            """, db);
+        cmd.Parameters.AddWithValue("tenant",tenantId);
+        cmd.Parameters.AddWithValue("user",userId);
+        var ids = new List<Guid>();
+        try {
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while(await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0));
+        } catch(PostgresException ex) when(ex.SqlState=="42P01") { return Array.Empty<Guid>(); }
+        return ids.ToArray();
+    }
     public async Task<Guid[]?> GetAsync(Guid tenantId, Guid memberId, CancellationToken ct)
     {
         await using var db = Connect();
