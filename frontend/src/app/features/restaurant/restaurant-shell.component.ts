@@ -1,7 +1,7 @@
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { effect } from '@angular/core';
 import { DESK_ACCESS } from '../../core/auth/desk-access';
-import { Component, HostListener, OnInit, OnDestroy, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, HostListener, OnInit, OnDestroy, computed, inject, signal } from '@angular/core';
 import { OutletContextSelectorComponent } from '../setup/outlet-context-selector.component';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
@@ -26,17 +26,20 @@ function readSidebarChoice(): 'full' | 'rail' | null {
   imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent],
   template: `
     <div
-      class="platform-shell"
+      class="platform-shell restaurant-shell"
       [class.is-rail]="mode() === 'rail'"
       [class.is-drawer]="mode() === 'drawer'"
       [class.is-nav-open]="navOpen()"
     >
       @if (mode() === 'drawer' && navOpen()) {
-        <button type="button" class="platform-backdrop" aria-label="Close navigation" (click)="closeNav()"></button>
+        <button type="button" class="platform-backdrop" tabindex="-1" aria-label="Close navigation" (click)="closeNav()"></button>
       }
 
       <aside
         id="desk-sidebar"
+        [attr.role]="mode() === 'drawer' ? 'dialog' : null"
+        [attr.aria-modal]="mode() === 'drawer' && navOpen() ? 'true' : null"
+        aria-label="Restaurant navigation"
         class="platform-sidebar"
         [attr.inert]="mode() === 'drawer' && !navOpen() ? '' : null"
       >
@@ -55,13 +58,13 @@ function readSidebarChoice(): 'full' | 'rail' | null {
 
         <nav class="platform-nav" aria-label="Restaurant">
           @if (permissionService.hasPermission(access.dashboard)) {
-          <a class="platform-link" routerLink="/" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }" aria-label="Dashboard" data-tooltip="Dashboard" (click)="closeNav()">
+          <a class="platform-link" routerLink="/" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page" aria-label="Dashboard" data-tooltip="Dashboard" (click)="closeNav()">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></svg>
             <span class="platform-link-label">Dashboard</span>
           </a>
           }
           @if (permissionService.hasPermission(access.menu)) {
-            <a class="platform-link" routerLink="/menu" routerLinkActive="is-active" aria-label="Menu" data-tooltip="Menu" (click)="closeNav()">
+            <a class="platform-link" routerLink="/menu" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Menu" data-tooltip="Menu" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v14H4zM13 5h7v14h-7z" /><path d="M7 9h2M16 9h2M16 13h2" /></svg>
               <span class="platform-link-label">Menu</span>
             </a>
@@ -101,7 +104,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
         }
       </aside>
 
-      <div class="restaurant-column">
+      <div class="restaurant-column" [attr.inert]="mode() === 'drawer' && navOpen() ? '' : null">
         <header class="desk-header">
           <div class="desk-header-side">
             @if (mode() === 'drawer') {
@@ -124,7 +127,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
               type="button"
               class="desk-control"
               aria-label="Signed-in level"
-              aria-haspopup="menu"
+              aria-controls="desk-account-actions"
               [attr.aria-expanded]="accountOpen()"
               (click)="toggleAccount($event)"
             >
@@ -136,13 +139,13 @@ function readSidebarChoice(): 'full' | 'rail' | null {
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
             </button>
             @if (accountOpen()) {
-              <div class="desk-popover" role="menu">
-                <button type="button" class="desk-menu-row" role="menuitem" (click)="logout()">Sign out</button>
+              <div class="desk-popover" id="desk-account-actions">
+                <button type="button" class="desk-menu-row" (click)="logout()">Sign out</button>
               </div>
             }
           </div>
         </header>
-        <main class="restaurant-viewport">
+        <main class="restaurant-viewport" tabindex="-1">
           @if (accessReady()) {
             <router-outlet />
           } @else {
@@ -161,6 +164,12 @@ function readSidebarChoice(): 'full' | 'rail' | null {
 })
 export class RestaurantShellComponent implements OnInit, OnDestroy {
   private readonly router = inject(Router);
+  private readonly host = inject(ElementRef<HTMLElement>);
+  private focusFrame?: number;
+  private focusAfterRender(selector: string): void {
+    if (this.focusFrame !== undefined) cancelAnimationFrame(this.focusFrame);
+    this.focusFrame = requestAnimationFrame(() => { if (!this.destroyed) this.host.nativeElement.querySelector<HTMLElement>(selector)?.focus(); });
+  }
   readonly accessReady = signal(true);
   private checking = false;
   private destroyed = false;
@@ -204,6 +213,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.destroyed = true;
     clearInterval(this.timer);
+    if (this.focusFrame !== undefined) cancelAnimationFrame(this.focusFrame);
   }
 
   @HostListener('window:focus')
@@ -235,9 +245,13 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   @HostListener('window:resize')
   syncMode(): void {
     const next = platformSidebarMode(window.innerWidth);
+    const previous = this.viewport();
     this.viewport.set(next);
-    if (next === 'drawer') {
+    if (next !== previous) {
+      const wasOpen = this.navOpen();
       this.navOpen.set(false);
+      this.accountOpen.set(false);
+      if (wasOpen) this.focusAfterRender(next === 'drawer' ? '[aria-label="Open navigation"]' : '.restaurant-viewport');
     }
     if (this.mode() !== 'rail') {
       this.tip.set(null);
@@ -250,7 +264,8 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
 
   toggleSidebar(): void {
     if (this.viewport() === 'drawer') {
-      this.navOpen.update((open) => !open);
+      if (this.navOpen()) this.closeNav();
+      else { this.accountOpen.set(false); this.navOpen.set(true); this.focusAfterRender('#desk-sidebar button[aria-label="Close navigation"]'); }
       return;
     }
 
@@ -276,8 +291,25 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
 
   @HostListener('document:keydown.escape')
   closeNav(): void {
+    const wasOpen = this.navOpen();
+    const accountWasOpen = this.accountOpen();
     this.navOpen.set(false);
     this.accountOpen.set(false);
+    if (wasOpen && this.mode() === 'drawer') this.focusAfterRender('[aria-label="Open navigation"]');
+    else if (accountWasOpen) this.focusAfterRender('.desk-account > button');
+  }
+
+  @HostListener('document:keydown.tab', ['$event'])
+  trapDrawerFocus(event: KeyboardEvent): void {
+    if (this.mode() !== 'drawer' || !this.navOpen()) return;
+    const items = Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('#desk-sidebar button:not([disabled]), #desk-sidebar a[href]'));
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    const active = this.host.nativeElement.ownerDocument.activeElement;
+    if (!items.includes(active as HTMLElement) || (event.shiftKey ? active === first : active === last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
   }
 
   displayName(): string {

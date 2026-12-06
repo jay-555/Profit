@@ -9,7 +9,9 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
   styles: [`
     :host { display: block; min-width: 0; }
     .outlet-switcher { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; }
-    .outlet-switcher select { width: clamp(7rem, 22vw, 12rem); min-width: 0; min-height: 36px; }
+    .outlet-switcher select { width: clamp(7rem, 22vw, 12rem); min-width: 0; min-height: 44px; }
+    .outlet-switcher button { min-width: 44px; min-height: 44px; flex-shrink: 0; }
+    @media (max-width: 768px) { .outlet-switcher select { flex: 1; width: 100%; } }
     .outlet-status { margin: 4px 0 0; font-size: 12px; color: var(--ink-secondary); }
   `],
   template: `
@@ -31,7 +33,7 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
         </svg>
       </button>
     </div>
-    @if (context.loading()) { <p role="status" class="outlet-status">Loading outlets?</p> }
+    @if (context.loading()) { <p role="status" class="outlet-status">Loading outlets…</p> }
     @if (context.error()) { <p role="alert" class="outlet-status">{{ context.error() }}</p> }
     @if (context.loaded() && !context.loading() && !context.choices().length) {
       <p role="status" class="outlet-status">No accessible outlets. Contact your restaurant owner for access.</p>
