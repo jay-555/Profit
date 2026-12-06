@@ -13,14 +13,15 @@ test('stale mutation requires refresh before retry',async({context,page})=>{
  const {f,panel}=await workspace(context,page,{conflict:true});
  await page.getByRole('button',{name:'Add Paneer'}).click();
  const increase=panel.getByRole('button',{name:'Increase Paneer'});
+ const line=panel.locator('.order-line').filter({has:page.getByRole('button',{name:'Increase Paneer'})});
  await increase.click();
  await expect(panel.getByRole('alert')).toContainText('Order or menu changed.');
  await expect(increase).toBeDisabled();
- await expect(panel.locator('.order-line').filter({has:increase})).toContainText('₹125.00');
+ await expect(line).toContainText('₹125.00');
  await panel.getByRole('button',{name:'Refresh order before editing'}).click();
  await expect(increase).toBeEnabled();
  await increase.click();
- await expect(panel.locator('.order-line').filter({has:increase})).toContainText('₹250.00');
+ await expect(line).toContainText('₹250.00');
  expect(f.mutations.map(m=>m.action)).toEqual(['create','add','update']);
  expect(f.mutations[2].body.version).toBe(2);
 });
