@@ -153,9 +153,20 @@ public sealed class LiveDiningRepository(IConfiguration configuration) : ILiveDi
                 // Before schema activation no order writer can succeed. Once present, fail closed on unresolved orders.
                 await using var exists=GroupSql("SELECT to_regclass('public.restaurant_orders') IS NOT NULL");
                 if((bool)(await exists.ExecuteScalarAsync(ct))!){
-                    await using var unresolved=GroupSql("SELECT EXISTS(SELECT 1 FROM public.restaurant_orders WHERE session_id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND status IN ('draft','confirmed'))");
-                    if((bool)(await unresolved.ExecuteScalarAsync(ct))!) return new(409,"Resolve outstanding orders before closing the session.");
+                    await using var unresolved=GroupSql("""
+                        SELECT count(*) FILTER (WHERE status='draft'),
+                               count(*) FILTER (WHERE status='confirmed'),
+                               count(*) FILTER (WHERE status IS NULL OR status NOT IN ('draft','confirmed','cancelled','completed'))
+                        FROM public.restaurant_orders WHERE session_id=@session AND tenant_id=@tenant AND outlet_id=@outlet
+                        """);
+                    await using var counts=await unresolved.ExecuteReaderAsync(ct);
+                    await counts.ReadAsync(ct);
+                    if(counts.GetInt64(2)>0) return new(409,"Session contains an unsupported order status.");
+                    if(counts.GetInt64(0)>0 || counts.GetInt64(1)>0)
+                        return new(409,$"Resolve outstanding orders before closing the session: {counts.GetInt64(0)} draft, {counts.GetInt64(1)} confirmed.");
                 }
+                else if(string.Equals(configuration["Orders:Enabled"],"true",StringComparison.OrdinalIgnoreCase))
+                    throw new LiveDiningUnavailableException();
                 await using var close=GroupSql("UPDATE public.dining_sessions SET closed_at=now(),closed_by=@actor WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL");
                 if(await close.ExecuteNonQueryAsync(ct)!=1) return new(409,"Session conflict.");
             }
