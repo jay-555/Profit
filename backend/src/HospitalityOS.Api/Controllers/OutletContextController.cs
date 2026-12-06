@@ -1,33 +1,39 @@
 using HospitalityOS.Api.Authorization;
+using HospitalityOS.Application.Abstractions.Authentication;
 using HospitalityOS.Application.Abstractions.Menu;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Application.Services;
 using HospitalityOS.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-
 namespace HospitalityOS.Api.Controllers;
-
 [ApiController]
 [Authorize(Policy = PolicyNames.RequireTenant)]
-[RequirePermission(Permissions.TenantManage)]
+[RequirePermission(Permissions.TenantRead)]
 [Route("api/tenants/current/outlet-context")]
-public sealed class OutletContextController(ITenantContext tenant, IOutletContext outlet, IMenuService menu) : ControllerBase
+public sealed class OutletContextController(ITenantContext tenant, ICurrentUserService user, IMenuService menu, IStaffOutletAssignments assignments) : ControllerBase
 {
     [HttpGet("available")]
     public async Task<IActionResult> Available(CancellationToken ct)
     {
-        if (!tenant.HasTenant || tenant.MembershipRole != AppRoles.Owner) return Forbid();
-        return Ok(OutletSelection.Accessible(tenant.TenantId!.Value, await menu.GetOutletsAsync(tenant.TenantId.Value, ct)));
+        if (!tenant.HasTenant || user.UserId is not Guid userId) return Forbid();
+        var tenantId = tenant.TenantId!.Value;
+        var available = OutletSelection.Accessible(tenantId, await menu.GetOutletsAsync(tenantId, ct));
+        if (string.Equals(tenant.MembershipRole, AppRoles.Owner, StringComparison.OrdinalIgnoreCase)) return Ok(available);
+        var ids = await assignments.AccessibleIdsAsync(tenantId, userId, ct);
+        return Ok(available.Where(o => ids.Contains(o.Id)).ToArray());
     }
-
     [HttpGet]
-    [RequireOutlet]
     public async Task<IActionResult> Current(CancellationToken ct)
     {
-        if (!tenant.HasTenant || outlet.OutletId is not Guid id) return Forbid();
-        var available = OutletSelection.Accessible(tenant.TenantId!.Value, await menu.GetOutletsAsync(tenant.TenantId.Value, ct));
-        var selected = available.FirstOrDefault(o => o.Id == id);
-        return selected is null ? Forbid() : Ok(selected);
+        if (!tenant.HasTenant || user.UserId is not Guid userId) return Forbid();
+        if (!OutletSelection.TryParse(Request.Headers["X-Outlet-Id"].ToArray(), out var id))
+            return Problem(statusCode:400, detail:"Select a valid outlet.");
+        var tenantId = tenant.TenantId!.Value;
+        var selected = OutletSelection.Accessible(tenantId, await menu.GetOutletsAsync(tenantId, ct)).FirstOrDefault(o => o.Id == id);
+        if (selected is null) return Forbid();
+        if (!string.Equals(tenant.MembershipRole, AppRoles.Owner, StringComparison.OrdinalIgnoreCase)
+            && !(await assignments.AccessibleIdsAsync(tenantId,userId,ct)).Contains(id)) return Forbid();
+        return Ok(selected);
     }
 }
