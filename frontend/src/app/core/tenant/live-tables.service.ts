@@ -1,0 +1,26 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { environment } from '../../../environments/environment';
+export type LiveTableStatus = 'available' | 'occupied' | 'cleaning';
+export type LiveTableAction = 'open' | 'close' | 'ready';
+export type GroupAction = 'merge' | 'transfer' | 'release';
+export interface LiveTable {
+ tableId: string; areaId: string; areaName: string; label: string; seats: number;
+ status: LiveTableStatus; version: number; sessionId: string | null; guestCount: number | null;
+}
+@Injectable({providedIn:'root'})
+export class LiveTablesService {
+ private readonly http = inject(HttpClient);
+ get(tenantId: string, outletId: string) {
+   return this.http.get<LiveTable[]>(environment.apiBaseUrl + '/tenants/current/live-tables',
+     {headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});
+ }
+ change(tenantId:string,outletId:string,tableId:string,action:LiveTableAction,version:number,guestCount?:number) {
+   return this.http.post<void>(environment.apiBaseUrl + '/tenants/current/live-tables/' + encodeURIComponent(tableId) + '/' + action,
+     {version,...(action==='open'?{guestCount}: {})},{headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});
+ }
+ groupChange(tenantId:string,outletId:string,source:LiveTable,action:GroupAction,destination?:LiveTable) {
+   const body=action==='release'?{version:source.version}:{sourceVersion:source.version,destinationTableId:destination?.tableId,destinationVersion:destination?.version};
+   return this.http.post<void>(environment.apiBaseUrl+'/tenants/current/live-tables/'+encodeURIComponent(source.tableId)+'/'+action,body,{headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});
+ }
+}

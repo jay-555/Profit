@@ -9,6 +9,27 @@ using Microsoft.OpenApi.Models;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
+builder.Services.AddSignalR(options => {
+    options.EnableDetailedErrors = false;
+    options.MaximumReceiveMessageSize = 4096;
+});
+builder.Services.AddScoped<HospitalityOS.Api.Realtime.LiveTableSubscriptionAccess>();
+builder.Services.AddSingleton<HospitalityOS.Api.Realtime.LiveTableSubscriptions>();
+builder.Services.AddScoped<HospitalityOS.Api.Realtime.LiveTableNotifier>();
+builder.Services.PostConfigure<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions>(
+    Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerDefaults.AuthenticationScheme, options =>
+{
+    var previous = options.Events.OnMessageReceived;
+    options.Events.OnMessageReceived = async context =>
+    {
+        await previous(context);
+        if (context.Result is not null || !string.IsNullOrEmpty(context.Token)) return;
+        if (context.HttpContext.Request.Path.Equals(new PathString("/hubs/live-tables")) &&
+            !context.Request.Headers.ContainsKey("Authorization") &&
+            context.Request.Query.TryGetValue("access_token", out var token) && token.Count == 1)
+            context.Token = token[0];
+    };
+});
 builder.Services.AddProblemDetails();
 
 builder.Services.AddEndpointsApiExplorer();
@@ -82,5 +103,9 @@ app.UseMiddleware<TenantResolutionMiddleware>();
 app.UseAuthorization();
 app.UseMiddleware<OutletResolutionMiddleware>();
 app.MapControllers();
+app.MapHub<HospitalityOS.Api.Realtime.LiveTablesHub>("/hubs/live-tables", options =>
+{
+    options.CloseOnAuthenticationExpiration = true;
+}).RequireAuthorization();
 
 app.Run();
