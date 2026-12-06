@@ -9,3 +9,5 @@ export interface AddOrderItem { itemId: string; menuItemId: string; version: num
 export interface UpdateOrderItem { version: number; quantity: number; notes: string | null; }
 
 export interface CustomizeOrderItem extends UpdateOrderItem { variantId: string | null; modifierOptionIds: string[]; }
+
+export interface SessionOrderSummary { sessionId:string; currency:string; draftCount:number; confirmedCount:number; cancelledCount:number; completedCount:number; draftSubtotal:number; confirmedSubtotal:number; }
