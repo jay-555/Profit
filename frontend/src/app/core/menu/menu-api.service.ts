@@ -1,0 +1,194 @@
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { environment } from '../../../environments/environment';
+import {
+  KitchenStation,
+  MenuAvailabilityLog,
+  MenuCategory,
+  MenuItem,
+  MenuItemFilter,
+  Outlet,
+  OutletMenuItemOverride,
+  ReorderMenuCategoriesRequest,
+  ToggleMenuAvailabilityRequest,
+  ToggleOutletAvailabilityRequest,
+  UpsertKitchenStationRequest,
+  UpsertMenuCategoryRequest,
+  UpsertMenuItemRequest,
+  UpsertOutletMenuItemRequest,
+  UpsertOutletRequest
+} from '../../features/menu/models/menu.models';
+
+@Injectable({ providedIn: 'root' })
+export class MenuApiService {
+  private readonly http = inject(HttpClient);
+  private readonly tenantBaseUrl = `${environment.apiBaseUrl}/tenants/current`;
+  private readonly menuBaseUrl = `${this.tenantBaseUrl}/menu`;
+
+  getOutlets(): Promise<Outlet[]> {
+    return firstValueFrom(this.http.get<Outlet[]>(`${this.tenantBaseUrl}/outlets`));
+  }
+
+  createOutlet(request: UpsertOutletRequest): Promise<Outlet> {
+    return firstValueFrom(this.http.post<Outlet>(`${this.tenantBaseUrl}/outlets`, request));
+  }
+
+  updateOutlet(outletId: string, request: UpsertOutletRequest): Promise<Outlet> {
+    return firstValueFrom(this.http.put<Outlet>(`${this.tenantBaseUrl}/outlets/${outletId}`, request));
+  }
+
+  getKitchenStations(outletId?: string | null): Promise<KitchenStation[]> {
+    let params = new HttpParams();
+    if (outletId) {
+      params = params.set('outletId', outletId);
+    }
+    return firstValueFrom(
+      this.http.get<KitchenStation[]>(`${this.tenantBaseUrl}/kitchen-stations`, { params })
+    );
+  }
+
+  createKitchenStation(request: UpsertKitchenStationRequest): Promise<KitchenStation> {
+    return firstValueFrom(
+      this.http.post<KitchenStation>(`${this.tenantBaseUrl}/kitchen-stations`, request)
+    );
+  }
+
+  updateKitchenStation(
+    stationId: string,
+    request: UpsertKitchenStationRequest
+  ): Promise<KitchenStation> {
+    return firstValueFrom(
+      this.http.put<KitchenStation>(`${this.tenantBaseUrl}/kitchen-stations/${stationId}`, request)
+    );
+  }
+
+  deleteKitchenStation(stationId: string): Promise<void> {
+    return firstValueFrom(
+      this.http.delete<void>(`${this.tenantBaseUrl}/kitchen-stations/${stationId}`)
+    );
+  }
+
+  getCategories(includeArchived = false): Promise<MenuCategory[]> {
+    const params = new HttpParams().set('includeArchived', includeArchived);
+    return firstValueFrom(
+      this.http.get<MenuCategory[]>(`${this.menuBaseUrl}/categories`, { params })
+    );
+  }
+
+  createCategory(request: UpsertMenuCategoryRequest): Promise<MenuCategory> {
+    return firstValueFrom(
+      this.http.post<MenuCategory>(`${this.menuBaseUrl}/categories`, request)
+    );
+  }
+
+  updateCategory(categoryId: string, request: UpsertMenuCategoryRequest): Promise<MenuCategory> {
+    return firstValueFrom(
+      this.http.put<MenuCategory>(`${this.menuBaseUrl}/categories/${categoryId}`, request)
+    );
+  }
+
+  reorderCategories(request: ReorderMenuCategoriesRequest): Promise<MenuCategory[]> {
+    return firstValueFrom(
+      this.http.patch<MenuCategory[]>(`${this.menuBaseUrl}/categories/reorder`, request)
+    );
+  }
+
+  setCategoryArchived(categoryId: string, archived: boolean): Promise<MenuCategory> {
+    const params = new HttpParams().set('archived', archived);
+    return firstValueFrom(
+      this.http.post<MenuCategory>(`${this.menuBaseUrl}/categories/${categoryId}/archive`, {}, { params })
+    );
+  }
+
+  deleteCategory(categoryId: string): Promise<void> {
+    return firstValueFrom(
+      this.http.delete<void>(`${this.menuBaseUrl}/categories/${categoryId}`)
+    );
+  }
+
+  getMenuItems(options?: MenuItemFilter): Promise<MenuItem[]> {
+    let params = new HttpParams();
+    if (options?.categoryId) {
+      params = params.set('categoryId', options.categoryId);
+    }
+    if (options?.outletId) {
+      params = params.set('outletId', options.outletId);
+    }
+    if (options?.dietaryType && options.dietaryType !== 'all') {
+      params = params.set('dietaryType', options.dietaryType);
+    }
+    if (options?.only86) {
+      params = params.set('only86', true);
+    }
+    if (options?.search?.trim()) {
+      params = params.set('search', options.search.trim());
+    }
+    if (options?.includeArchived) {
+      params = params.set('includeArchived', true);
+    }
+    return firstValueFrom(this.http.get<MenuItem[]>(`${this.menuBaseUrl}/items`, { params }));
+  }
+
+  createMenuItem(request: UpsertMenuItemRequest): Promise<MenuItem> {
+    return firstValueFrom(this.http.post<MenuItem>(`${this.menuBaseUrl}/items`, request));
+  }
+
+  updateMenuItem(itemId: string, request: UpsertMenuItemRequest): Promise<MenuItem> {
+    return firstValueFrom(this.http.put<MenuItem>(`${this.menuBaseUrl}/items/${itemId}`, request));
+  }
+
+  setMenuItemArchived(itemId: string, archived: boolean): Promise<MenuItem> {
+    const params = new HttpParams().set('archived', archived);
+    return firstValueFrom(
+      this.http.post<MenuItem>(`${this.menuBaseUrl}/items/${itemId}/archive`, {}, { params })
+    );
+  }
+
+  upsertOutletOverride(
+    itemId: string,
+    outletId: string,
+    request: UpsertOutletMenuItemRequest
+  ): Promise<OutletMenuItemOverride> {
+    return firstValueFrom(
+      this.http.put<OutletMenuItemOverride>(
+        `${this.menuBaseUrl}/items/${itemId}/outlets/${outletId}`,
+        request
+      )
+    );
+  }
+
+  toggleOutletAvailability(
+    itemId: string,
+    outletId: string,
+    request: ToggleOutletAvailabilityRequest
+  ): Promise<MenuItem> {
+    return firstValueFrom(
+      this.http.put<MenuItem>(
+        `${this.menuBaseUrl}/items/${itemId}/outlets/${outletId}/availability`,
+        request
+      )
+    );
+  }
+
+  toggleAvailability(
+    itemId: string,
+    request: ToggleMenuAvailabilityRequest
+  ): Promise<MenuItem> {
+    return firstValueFrom(
+      this.http.patch<MenuItem>(`${this.menuBaseUrl}/items/${itemId}/availability`, request)
+    );
+  }
+
+  getAvailabilityLogs(itemId: string): Promise<MenuAvailabilityLog[]> {
+    return firstValueFrom(
+      this.http.get<MenuAvailabilityLog[]>(
+        `${this.menuBaseUrl}/items/${itemId}/availability-logs`
+      )
+    );
+  }
+
+  deleteMenuItem(itemId: string): Promise<void> {
+    return firstValueFrom(this.http.delete<void>(`${this.menuBaseUrl}/items/${itemId}`));
+  }
+}

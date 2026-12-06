@@ -1,0 +1,631 @@
+<div class="book-page">
+  <header class="book-bar">
+    <div>
+      <p class="book-kicker">
+        {{ tenantService.activeTenant()?.name || 'Restaurant desk' }} · {{ permissionService.currentRole() }}
+        @if (!store.canManageMenu()) { · Read-Only View }
+      </p>
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <h1 class="book-title">Menu Management</h1>
+        <span class="sa-pill">{{ store.totalItemCount() }} items</span>
+        <span class="sa-pill" [class.is-suspended]="store.soldOutCount() > 0">
+          {{ store.soldOutCount() }} 86'd
+        </span>
+      </div>
+    </div>
+
+    <div class="book-actions">
+      <select
+        class="desk-input"
+        style="width: auto; min-width: 210px; min-height: 38px;"
+        aria-label="Outlet switcher"
+        [ngModel]="store.selectedOutletId()"
+        (ngModelChange)="store.setOutlet($event)">
+        <option [ngValue]="null">All Outlets (Master Menu)</option>
+        @for (outlet of store.outlets(); track outlet.id) {
+          <option [ngValue]="outlet.id">{{ outlet.name }} {{ outlet.code ? '(' + outlet.code + ')' : '' }}</option>
+        }
+      </select>
+
+      @if (store.canManageMenu()) {
+        <button type="button" (click)="openCategoryDrawer()">Manage Categories</button>
+        <button type="button" (click)="openOutletsDrawer()">Outlets &amp; Stations</button>
+        <button type="button" class="book-primary" (click)="openNewItemDrawer()">
+          + New Dish
+        </button>
+      }
+    </div>
+  </header>
+
+  @if (store.errorMessage()) {
+    <div class="desk-alert is-error" role="alert">{{ store.errorMessage() }}</div>
+  }
+  @if (store.successMessage()) {
+    <div class="desk-alert is-info" role="status">{{ store.successMessage() }}</div>
+  }
+
+  <section class="desk-panel" style="padding: 12px 14px;">
+    <div class="book-filters" style="align-items: center;">
+      <button
+        type="button"
+        class="pill-btn"
+        [class.is-active]="store.selectedCategoryId() === null"
+        (click)="store.selectedCategoryId.set(null)">
+        All Categories
+      </button>
+      @for (cat of store.activeCategories(); track cat.id) {
+        <button
+          type="button"
+          class="pill-btn"
+          [class.is-active]="store.selectedCategoryId() === cat.id"
+          (click)="store.selectedCategoryId.set(cat.id)">
+          {{ cat.name }}
+        </button>
+      }
+
+      <button
+        type="button"
+        class="pill-btn"
+        [class.is-danger-active]="store.only86()"
+        (click)="store.only86.set(!store.only86())">
+        86 List ({{ store.soldOutCount() }})
+      </button>
+
+      <input
+        type="search"
+        class="desk-input book-search"
+        style="min-height: 36px; margin-left: auto; max-width: 220px;"
+        placeholder="Search dish or short code..."
+        [ngModel]="store.searchQuery()"
+        (ngModelChange)="store.searchQuery.set($event)" />
+
+      <select
+        class="desk-input"
+        style="width: auto; min-height: 36px;"
+        aria-label="Filter by dietary type"
+        [ngModel]="store.dietaryFilter()"
+        (ngModelChange)="store.dietaryFilter.set($event)">
+        <option value="all">All Diets</option>
+        <option value="veg">Veg</option>
+        <option value="non_veg">Non-Veg</option>
+        <option value="egg">Egg</option>
+        <option value="vegan">Vegan</option>
+      </select>
+
+      <label class="inline-check">
+        <input
+          type="checkbox"
+          [ngModel]="store.includeArchived()"
+          (ngModelChange)="store.setIncludeArchived($event)" />
+        Show Archived
+      </label>
+    </div>
+  </section>
+
+  @if (store.loading()) {
+    <div class="book-empty">Loading menu catalog...</div>
+  } @else if (store.filteredItems().length === 0) {
+    <div class="book-empty">No dishes match the current filters.</div>
+  } @else {
+    <!-- Desktop Table View -->
+    <div class="book-table-wrap desktop-only">
+      <table class="book-table">
+        <thead>
+          <tr>
+            <th>Dish</th>
+            <th>Category</th>
+            <th>Station</th>
+            <th>Prep</th>
+            <th>Variants</th>
+            <th>Price</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (item of store.filteredItems(); track item.id) {
+            <tr [class.row-eighty-sixed]="!store.effectiveAvailability(item)">
+              <td>
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  <span class="diet-badge" [class]="'diet-badge diet-' + item.dietaryType">
+                    {{ item.dietaryType.replace('_', ' ') }}
+                  </span>
+                  <strong>{{ item.name }}</strong>
+                  @if (item.shortCode) {
+                    <span class="sa-pill">{{ item.shortCode }}</span>
+                  }
+                  @if (item.isBestseller) {
+                    <span class="sa-pill">Bestseller</span>
+                  }
+                  @if (item.archivedAt) {
+                    <small class="book-muted">(Archived)</small>
+                  }
+                </div>
+                @if (item.modifierGroups.length > 0) {
+                  <small class="book-muted">{{ item.modifierGroups.length }} modifier group(s)</small>
+                }
+              </td>
+              <td>{{ item.categoryName }}</td>
+              <td>{{ item.stationName || '—' }}</td>
+              <td>{{ item.prepTimeMinutes }} min</td>
+              <td>{{ item.variants.length > 0 ? item.variants.length + ' variant(s)' : 'Single' }}</td>
+              <td>
+                <strong>{{ store.effectivePrice(item) | number: '1.2-2' }}</strong>
+                @if (store.hasPriceOverride(item)) {
+                  <div>
+                    <small class="book-muted" style="text-decoration: line-through;">
+                      {{ item.basePrice | number: '1.2-2' }}
+                    </small>
+                  </div>
+                }
+              </td>
+              <td>
+                @if (store.canToggle86()) {
+                  <button
+                    type="button"
+                    class="sa-pill status-toggle"
+                    [class.is-active]="store.effectiveAvailability(item)"
+                    [class.is-suspended]="!store.effectiveAvailability(item)"
+                    (click)="quickToggle86(item)">
+                    {{ store.effectiveAvailability(item) ? 'In Stock' : "86'd" }}
+                  </button>
+                } @else {
+                  <span
+                    class="sa-pill"
+                    [class.is-active]="store.effectiveAvailability(item)"
+                    [class.is-suspended]="!store.effectiveAvailability(item)">
+                    {{ store.effectiveAvailability(item) ? 'In Stock' : "86'd" }}
+                  </span>
+                }
+              </td>
+              <td>
+                <div class="book-row-actions">
+                  <button type="button" (click)="openAvailabilityLogs(item)">86 Logs</button>
+                  @if (store.canToggle86()) {
+                    <button type="button" (click)="quickToggle86(item)">
+                      {{ store.effectiveAvailability(item) ? 'Mark 86' : 'Restore Stock' }}
+                    </button>
+                  }
+                  @if (store.canManageMenu()) {
+                    <button type="button" (click)="openEditItemDrawer(item)">Edit</button>
+                    <button type="button" (click)="toggleItemArchive(item)">
+                      {{ item.archivedAt ? 'Unarchive' : 'Archive' }}
+                    </button>
+                    <button type="button" class="btn-danger-outline" (click)="deleteItem(item)">Delete</button>
+                  }
+                </div>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Mobile Card View -->
+    <div class="item-grid mobile-only">
+      @for (item of store.filteredItems(); track item.id) {
+        <article class="book-card item-card" [class.is-eighty-sixed]="!store.effectiveAvailability(item)">
+          <div>
+            <div style="display: flex; justify-content: space-between; gap: 8px; align-items: flex-start;">
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <span class="diet-badge" [class]="'diet-badge diet-' + item.dietaryType">
+                  {{ item.dietaryType.replace('_', ' ') }}
+                </span>
+                @if (item.shortCode) { <span class="sa-pill">{{ item.shortCode }}</span> }
+                @if (item.isBestseller) { <span class="sa-pill">Bestseller</span> }
+              </div>
+              <span
+                class="sa-pill"
+                [class.is-active]="store.effectiveAvailability(item)"
+                [class.is-suspended]="!store.effectiveAvailability(item)">
+                {{ store.effectiveAvailability(item) ? 'In Stock' : "86'd" }}
+              </span>
+            </div>
+            <h3 style="margin: 8px 0 4px; font-size: 1rem;">{{ item.name }}</h3>
+            <p class="book-muted" style="margin: 0;">
+              {{ item.categoryName }} @if (item.stationName) { · {{ item.stationName }} } · {{ item.prepTimeMinutes }} min
+            </p>
+          </div>
+          <div>
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+              <strong>{{ store.effectivePrice(item) | number: '1.2-2' }}</strong>
+              <small class="book-muted">{{ item.variants.length }} variants · {{ item.modifierGroups.length }} mod groups</small>
+            </div>
+            <div class="book-row-actions">
+              <button type="button" (click)="openAvailabilityLogs(item)">86 Logs</button>
+              @if (store.canToggle86()) {
+                <button type="button" (click)="quickToggle86(item)">
+                  {{ store.effectiveAvailability(item) ? 'Mark 86' : 'Restore Stock' }}
+                </button>
+              }
+              @if (store.canManageMenu()) {
+                <button type="button" (click)="openEditItemDrawer(item)">Edit</button>
+              }
+            </div>
+          </div>
+        </article>
+      }
+    </div>
+  }
+</div>
+
+<!-- Item Editor Drawer -->
+@if (editingItemForm(); as form) {
+  <div class="drawer-backdrop" (click)="onBackdropClick($event, 'item')" role="dialog" aria-modal="true" aria-labelledby="item-drawer-title">
+    <section class="drawer-panel">
+      <div class="ops-panel-head" style="padding: 0 0 10px;">
+        <h2 id="item-drawer-title" class="ops-panel-title">
+          {{ editingItemId() ? 'Edit Dish' : 'Add Dish' }}
+        </h2>
+        <div class="book-actions">
+          <button type="button" (click)="closeItemDrawer()">Close (Esc)</button>
+        </div>
+      </div>
+
+      @if (formErrorMessage()) {
+        <div class="desk-alert is-error" role="alert">{{ formErrorMessage() }}</div>
+      }
+
+      <form (ngSubmit)="saveItem()" class="desk-form">
+        <div class="editor-grid">
+          <label>
+            Dish Name *
+            <input #dishNameInput class="desk-input" required [(ngModel)]="form.name" name="itemName" />
+          </label>
+          <label>
+            Category *
+            <select class="desk-input" required [(ngModel)]="form.categoryId" name="itemCategory">
+              @for (cat of store.activeCategories(); track cat.id) {
+                <option [value]="cat.id">{{ cat.name }}</option>
+              }
+            </select>
+          </label>
+          <label>
+            Kitchen Station
+            <select class="desk-input" [(ngModel)]="form.stationId" name="itemStation">
+              <option [ngValue]="null">None</option>
+              @for (st of store.stations(); track st.id) {
+                <option [ngValue]="st.id">{{ st.name }}</option>
+              }
+            </select>
+          </label>
+          <label>
+            Short Code
+            <input class="desk-input" [(ngModel)]="form.shortCode" name="itemShortCode" placeholder="e.g. MP" />
+          </label>
+          <label>
+            Dietary Type *
+            <select class="desk-input" [(ngModel)]="form.dietaryType" name="itemDiet">
+              <option value="veg">Veg</option>
+              <option value="non_veg">Non-Veg</option>
+              <option value="egg">Egg</option>
+              <option value="vegan">Vegan</option>
+            </select>
+          </label>
+          <label>
+            Base Price *
+            <input class="desk-input" type="number" min="0" step="0.01" required [(ngModel)]="form.basePrice" name="itemBasePrice" />
+          </label>
+          <label>
+            Cost Price
+            <input class="desk-input" type="number" min="0" step="0.01" [(ngModel)]="form.costPrice" name="itemCostPrice" />
+          </label>
+          <label>
+            Prep Time (min) *
+            <input class="desk-input" type="number" min="1" required [(ngModel)]="form.prepTimeMinutes" name="itemPrep" />
+          </label>
+          <label>
+            Tax Category
+            <input class="desk-input" [(ngModel)]="form.taxCategory" name="itemTax" placeholder="food" />
+          </label>
+        </div>
+
+        <div class="cost-preview">
+          <span><strong>Food Cost %:</strong> {{ foodCostPercent() | number: '1.1-1' }}%</span>
+          <span><strong>Gross Margin:</strong> {{ grossMarginAmount() | number: '1.2-2' }} ({{ grossMarginPercent() | number: '1.1-1' }}%)</span>
+        </div>
+
+        <label>
+          Description
+          <input class="desk-input" [(ngModel)]="form.description" name="itemDesc" />
+        </label>
+
+        <label>
+          Image URL (Optional / TBD)
+          <input class="desk-input" [(ngModel)]="form.imageUrl" name="itemImg" placeholder="TBD" />
+        </label>
+
+        <div style="display: flex; gap: 16px; flex-wrap: wrap;">
+          <label class="inline-check">
+            <input type="checkbox" [(ngModel)]="form.isBestseller" name="itemBestseller" /> Bestseller
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" [(ngModel)]="form.isAvailable" name="itemAvailable" /> Available (Not 86'd)
+          </label>
+        </div>
+
+        <div class="nested-box">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <strong>Variants ({{ form.variants.length }})</strong>
+            <div class="book-actions">
+              <button type="button" (click)="addVariantRow()">+ Add Variant</button>
+            </div>
+          </div>
+          @for (v of form.variants; track $index; let vi = $index) {
+            <div class="editor-grid" style="align-items: end;">
+              <input class="desk-input" placeholder="Variant name" [(ngModel)]="v.name" [name]="'vName' + vi" required />
+              <input class="desk-input" type="number" min="0" step="0.01" placeholder="Price" [(ngModel)]="v.price" [name]="'vPrice' + vi" />
+              <input class="desk-input" type="number" min="0" step="0.01" placeholder="Cost" [(ngModel)]="v.costPrice" [name]="'vCost' + vi" />
+              <input class="desk-input" placeholder="SKU" [(ngModel)]="v.sku" [name]="'vSku' + vi" />
+              <div class="book-actions">
+                <button type="button" class="btn-danger-outline" (click)="removeVariantRow(vi)">Remove</button>
+              </div>
+            </div>
+          }
+        </div>
+
+        <div class="nested-box">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <strong>Per-Item Modifiers ({{ form.modifierGroups.length }})</strong>
+            <div class="book-actions">
+              <button type="button" (click)="addModifierGroup()">+ Add Group</button>
+            </div>
+          </div>
+          @for (g of form.modifierGroups; track $index; let gi = $index) {
+            <div class="nested-box" style="background: var(--bg-surface);">
+              <div class="editor-grid" style="align-items: end;">
+                <input class="desk-input" placeholder="Group Name" [(ngModel)]="g.name" [name]="'gName' + gi" required />
+                <input class="desk-input" type="number" min="0" placeholder="Min" [(ngModel)]="g.minSelections" [name]="'gMin' + gi" />
+                <input class="desk-input" type="number" min="1" placeholder="Max" [(ngModel)]="g.maxSelections" [name]="'gMax' + gi" />
+                <div class="book-actions">
+                  <button type="button" (click)="addModifierOption(gi)">+ Option</button>
+                  <button type="button" class="btn-danger-outline" (click)="removeModifierGroup(gi)">Remove Group</button>
+                </div>
+              </div>
+              @for (o of g.options; track $index; let oi = $index) {
+                <div class="editor-grid" style="align-items: end;">
+                  <input class="desk-input" placeholder="Option Name" [(ngModel)]="o.name" [name]="'oName' + gi + '_' + oi" required />
+                  <input class="desk-input" type="number" min="0" step="0.01" placeholder="Price" [(ngModel)]="o.price" [name]="'oPrice' + gi + '_' + oi" />
+                  <select class="desk-input" [(ngModel)]="o.dietaryType" [name]="'oDiet' + gi + '_' + oi">
+                    <option value="veg">veg</option>
+                    <option value="non_veg">non_veg</option>
+                    <option value="egg">egg</option>
+                    <option value="vegan">vegan</option>
+                  </select>
+                  <div class="book-actions">
+                    <button type="button" class="btn-danger-outline" (click)="removeModifierOption(gi, oi)">Remove</button>
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        </div>
+
+        <div class="nested-box">
+          <strong>Per-Outlet Price &amp; 86 Overrides</strong>
+          @if (store.outlets().length === 0) {
+            <p class="book-muted">No outlets configured yet.</p>
+          } @else {
+            @for (outlet of store.outlets(); track outlet.id) {
+              @if (outletDrafts()[outlet.id]; as draft) {
+                <div class="editor-grid" style="align-items: center;">
+                  <strong>{{ outlet.name }}</strong>
+                  <label class="inline-check">
+                    <input type="checkbox" [(ngModel)]="draft.isEnabled" [name]="'ovEn_' + outlet.id" /> Enabled
+                  </label>
+                  <label class="inline-check">
+                    <input type="checkbox" [(ngModel)]="draft.isAvailable" [name]="'ovAv_' + outlet.id" /> Available
+                  </label>
+                  <input
+                    class="desk-input"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="Price override"
+                    [(ngModel)]="draft.priceOverride"
+                    [name]="'ovPr_' + outlet.id" />
+                </div>
+              }
+            }
+          }
+        </div>
+
+        <div class="desk-form-actions">
+          <button type="button" class="pill-btn" (click)="closeItemDrawer()">Cancel</button>
+          <button type="submit" class="book-primary" [disabled]="store.saving()">
+            {{ store.saving() ? 'Saving...' : 'Save Dish' }}
+          </button>
+        </div>
+      </form>
+    </section>
+  </div>
+}
+
+<!-- Custom Category Manager Drawer -->
+@if (categoryDrawerOpen()) {
+  <div class="drawer-backdrop" (click)="onBackdropClick($event, 'category')" role="dialog" aria-modal="true" aria-labelledby="cat-drawer-title">
+    <section class="drawer-panel">
+      <div class="ops-panel-head" style="padding: 0 0 10px;">
+        <h2 id="cat-drawer-title" class="ops-panel-title">Custom Category Manager</h2>
+        <div class="book-actions">
+          <button type="button" (click)="closeCategoryDrawer()">Close (Esc)</button>
+        </div>
+      </div>
+
+      @if (store.errorMessage()) {
+        <div class="desk-alert is-error" role="alert">{{ store.errorMessage() }}</div>
+      }
+
+      <form (ngSubmit)="saveCategory()" class="nested-box">
+        <strong>{{ editingCategoryId() ? 'Rename / Edit Category' : 'New Custom Category' }}</strong>
+        <div class="editor-grid" style="align-items: end;">
+          <label>
+            Name *
+            <input class="desk-input" required [(ngModel)]="categoryForm.name" name="catName" placeholder="e.g. Signature Curries" />
+          </label>
+          <label>
+            Slug
+            <input class="desk-input" [(ngModel)]="categoryForm.slug" name="catSlug" placeholder="auto" />
+          </label>
+          <label>
+            Sort Order
+            <input class="desk-input" type="number" [(ngModel)]="categoryForm.sortOrder" name="catSort" />
+          </label>
+          <div class="book-actions">
+            <button type="submit" class="book-primary" [disabled]="store.saving()">
+              {{ editingCategoryId() ? 'Update' : 'Create' }}
+            </button>
+            @if (editingCategoryId()) {
+              <button type="button" (click)="resetCategoryForm()">Cancel</button>
+            }
+          </div>
+        </div>
+      </form>
+
+      <div class="book-table-wrap">
+        <table class="book-table">
+          <thead>
+            <tr>
+              <th>Category</th>
+              <th>Order</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (cat of store.categories(); track cat.id; let ci = $index) {
+              <tr>
+                <td>
+                  <strong>{{ cat.name }}</strong>
+                  <div class="book-muted" style="font-family: var(--font-mono);">{{ cat.slug }}</div>
+                </td>
+                <td>{{ cat.sortOrder }}</td>
+                <td>
+                  <span class="sa-pill" [class.is-active]="!cat.archivedAt && cat.isActive">
+                    {{ cat.archivedAt ? 'Archived' : (cat.isActive ? 'Active' : 'Inactive') }}
+                  </span>
+                </td>
+                <td>
+                  <div class="book-row-actions">
+                    <button type="button" [disabled]="ci === 0 || store.saving()" (click)="moveCategory(ci, -1)">Up</button>
+                    <button type="button" [disabled]="ci === store.categories().length - 1 || store.saving()" (click)="moveCategory(ci, 1)">Down</button>
+                    <button type="button" (click)="editCategory(cat)">Rename</button>
+                    <button type="button" (click)="toggleCategoryArchive(cat)">
+                      {{ cat.archivedAt ? 'Restore' : 'Archive' }}
+                    </button>
+                    <button type="button" class="btn-danger-outline" (click)="deleteCategory(cat)">Delete</button>
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+}
+
+<!-- Outlets & Kitchen Stations Drawer -->
+@if (outletsDrawerOpen()) {
+  <div class="drawer-backdrop" (click)="onBackdropClick($event, 'outlets')" role="dialog" aria-modal="true" aria-labelledby="outlets-drawer-title">
+    <section class="drawer-panel">
+      <div class="ops-panel-head" style="padding: 0 0 10px;">
+        <h2 id="outlets-drawer-title" class="ops-panel-title">Outlets &amp; Kitchen Stations</h2>
+        <div class="book-actions">
+          <button type="button" (click)="outletsDrawerOpen.set(false)">Close (Esc)</button>
+        </div>
+      </div>
+
+      <div class="nested-box">
+        <strong>Outlets</strong>
+        <form (ngSubmit)="saveOutlet()" class="editor-grid" style="align-items: end;">
+          <input class="desk-input" required placeholder="Outlet Name *" [(ngModel)]="outletForm.name" name="outletName" />
+          <input class="desk-input" placeholder="Code (e.g. BLR1)" [(ngModel)]="outletForm.code" name="outletCode" />
+          <div class="book-actions">
+            <button type="submit" class="book-primary" [disabled]="store.saving()">
+              {{ editingOutletId() ? 'Update' : 'Add Outlet' }}
+            </button>
+          </div>
+        </form>
+        <ul class="closure-list">
+          @for (outlet of store.outlets(); track outlet.id) {
+            <li>
+              <span><strong>{{ outlet.name }}</strong> @if (outlet.code) { <small class="book-muted">({{ outlet.code }})</small> }</span>
+              <button type="button" (click)="editOutlet(outlet)">Edit</button>
+            </li>
+          }
+        </ul>
+      </div>
+
+      <div class="nested-box">
+        <strong>Kitchen Stations</strong>
+        <form (ngSubmit)="saveStation()" class="editor-grid" style="align-items: end;">
+          <input class="desk-input" required placeholder="Station Name *" [(ngModel)]="stationForm.name" name="stationName" />
+          <select class="desk-input" [(ngModel)]="stationForm.outletId" name="stationOutlet">
+            <option [ngValue]="null">Shared (All Outlets)</option>
+            @for (outlet of store.outlets(); track outlet.id) {
+              <option [ngValue]="outlet.id">{{ outlet.name }}</option>
+            }
+          </select>
+          <div class="book-actions">
+            <button type="submit" class="book-primary" [disabled]="store.saving()">
+              {{ editingStationId() ? 'Update' : 'Add Station' }}
+            </button>
+          </div>
+        </form>
+        <ul class="closure-list">
+          @for (st of store.stations(); track st.id) {
+            <li>
+              <span><strong>{{ st.name }}</strong> <small class="book-muted">· {{ outletNameById(st.outletId) }}</small></span>
+              <span class="book-row-actions">
+                <button type="button" (click)="editStation(st)">Edit</button>
+                <button type="button" class="btn-danger-outline" (click)="deleteStation(st)">Delete</button>
+              </span>
+            </li>
+          }
+        </ul>
+      </div>
+    </section>
+  </div>
+}
+
+<!-- 86 Availability Audit Logs Drawer -->
+@if (logsPanelItem(); as logItem) {
+  <div class="drawer-backdrop" (click)="onBackdropClick($event, 'logs')" role="dialog" aria-modal="true" aria-labelledby="logs-drawer-title">
+    <section class="drawer-panel">
+      <div class="ops-panel-head" style="padding: 0 0 10px;">
+        <h2 id="logs-drawer-title" class="ops-panel-title">86 Availability Audit Logs · {{ logItem.name }}</h2>
+        <div class="book-actions">
+          <button type="button" (click)="logsPanelItem.set(null)">Close (Esc)</button>
+        </div>
+      </div>
+
+      @if (store.availabilityLogs().length === 0) {
+        <p class="book-empty">No availability toggles logged for this dish yet.</p>
+      } @else {
+        <div class="book-table-wrap">
+          <table class="book-table">
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>Transition</th>
+                <th>Outlet</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (log of store.availabilityLogs(); track log.id) {
+                <tr>
+                  <td>{{ log.changedAt | date: 'short' }}</td>
+                  <td>{{ log.previousAvailable ? 'In Stock' : "86'd" }} → {{ log.newAvailable ? 'In Stock' : "86'd" }}</td>
+                  <td>{{ outletNameById(log.outletId) }}</td>
+                  <td>{{ log.reason || '—' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </section>
+  </div>
+}

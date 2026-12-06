@@ -54,6 +54,12 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></svg>
             <span class="platform-link-label">Dashboard</span>
           </a>
+          @if (permissionService.hasPermission('menu:read')) {
+            <a class="platform-link" routerLink="/menu" routerLinkActive="is-active" aria-label="Menu" data-tooltip="Menu" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v14H4zM13 5h7v14h-7z" /><path d="M7 9h2M16 9h2M16 13h2" /></svg>
+              <span class="platform-link-label">Menu</span>
+            </a>
+          }
           @if (permissionService.hasPermission('tenant:manage')) {
             <a class="platform-link" routerLink="/setup" routerLinkActive="is-active" aria-label="Setup" data-tooltip="Setup" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /><circle cx="9" cy="8" r="2" /><circle cx="15" cy="16" r="2" /></svg>

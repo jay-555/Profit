@@ -1,0 +1,469 @@
+import { DatePipe, DecimalPipe } from '@angular/common';
+import {
+  Component,
+  ElementRef,
+  HostListener,
+  OnInit,
+  ViewChild,
+  inject,
+  signal
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { PermissionService } from '../../core/auth/permission.service';
+import { TenantService } from '../../core/tenant/tenant.service';
+import { MenuStore } from './menu.store';
+import {
+  KitchenStation,
+  MenuCategory,
+  MenuItem,
+  Outlet,
+  UpsertKitchenStationRequest,
+  UpsertMenuCategoryRequest,
+  UpsertMenuItemRequest,
+  UpsertOutletMenuItemRequest,
+  UpsertOutletRequest
+} from './models/menu.models';
+
+interface OutletOverrideDraft {
+  isEnabled: boolean;
+  isAvailable: boolean;
+  priceOverride: number | null;
+}
+
+@Component({
+  selector: 'app-menu',
+  standalone: true,
+  imports: [FormsModule, DatePipe, DecimalPipe],
+  templateUrl: './menu.component.html',
+  styleUrl: './menu.component.css'
+})
+export class MenuComponent implements OnInit {
+  readonly store = inject(MenuStore);
+  readonly tenantService = inject(TenantService);
+  readonly permissionService = inject(PermissionService);
+
+  @ViewChild('dishNameInput') dishNameInput?: ElementRef<HTMLInputElement>;
+
+  readonly categoryDrawerOpen = signal(false);
+  readonly outletsDrawerOpen = signal(false);
+  readonly logsPanelItem = signal<MenuItem | null>(null);
+
+  readonly editingItemId = signal<string | null>(null);
+  readonly editingItemForm = signal<UpsertMenuItemRequest | null>(null);
+  readonly formErrorMessage = signal<string | null>(null);
+  readonly outletDrafts = signal<Record<string, OutletOverrideDraft>>({});
+
+  readonly editingCategoryId = signal<string | null>(null);
+  categoryForm: UpsertMenuCategoryRequest = {
+    name: '',
+    slug: '',
+    description: '',
+    sortOrder: 0,
+    isActive: true
+  };
+
+  readonly editingOutletId = signal<string | null>(null);
+  outletForm: UpsertOutletRequest = { name: '', code: '', isActive: true };
+
+  readonly editingStationId = signal<string | null>(null);
+  stationForm: UpsertKitchenStationRequest = {
+    name: '',
+    outletId: null,
+    sortOrder: 0,
+    isActive: true
+  };
+
+  @HostListener('document:keydown.escape')
+  onEscapeKey(): void {
+    if (this.editingItemForm()) {
+      this.closeItemDrawer();
+    } else if (this.categoryDrawerOpen()) {
+      this.closeCategoryDrawer();
+    } else if (this.outletsDrawerOpen()) {
+      this.outletsDrawerOpen.set(false);
+    } else if (this.logsPanelItem()) {
+      this.logsPanelItem.set(null);
+    }
+  }
+
+  async ngOnInit(): Promise<void> {
+    await this.store.loadAll();
+  }
+
+  onBackdropClick(event: MouseEvent, target: 'item' | 'category' | 'outlets' | 'logs'): void {
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+    if (target === 'item') this.closeItemDrawer();
+    if (target === 'category') this.closeCategoryDrawer();
+    if (target === 'outlets') this.outletsDrawerOpen.set(false);
+    if (target === 'logs') this.logsPanelItem.set(null);
+  }
+
+  outletNameById(outletId: string | null): string {
+    if (!outletId) {
+      return 'All Outlets';
+    }
+    return this.store.outlets().find((o) => o.id === outletId)?.name ?? 'Outlet';
+  }
+
+  foodCostPercent(): number {
+    const form = this.editingItemForm();
+    if (!form || form.basePrice <= 0) {
+      return 0;
+    }
+    return Math.max(0, (Number(form.costPrice || 0) / Number(form.basePrice)) * 100);
+  }
+
+  grossMarginAmount(): number {
+    const form = this.editingItemForm();
+    if (!form) {
+      return 0;
+    }
+    return Number(form.basePrice || 0) - Number(form.costPrice || 0);
+  }
+
+  grossMarginPercent(): number {
+    const form = this.editingItemForm();
+    if (!form || form.basePrice <= 0) {
+      return 0;
+    }
+    return (this.grossMarginAmount() / Number(form.basePrice)) * 100;
+  }
+
+  openNewItemDrawer(): void {
+    const defaultCategoryId = this.store.activeCategories()[0]?.id ?? '';
+    if (!defaultCategoryId) {
+      this.store.errorMessage.set('Create at least one active category before adding dishes.');
+      this.openCategoryDrawer();
+      return;
+    }
+
+    this.formErrorMessage.set(null);
+    this.editingItemId.set(null);
+    this.editingItemForm.set({
+      categoryId: defaultCategoryId,
+      stationId: null,
+      name: '',
+      shortCode: '',
+      description: '',
+      imageUrl: null,
+      dietaryType: 'veg',
+      isBestseller: false,
+      isAvailable: true,
+      basePrice: 0,
+      costPrice: 0,
+      prepTimeMinutes: 15,
+      taxCategory: 'food',
+      variants: [],
+      modifierGroups: []
+    });
+
+    const drafts: Record<string, OutletOverrideDraft> = {};
+    for (const outlet of this.store.outlets()) {
+      drafts[outlet.id] = { isEnabled: true, isAvailable: true, priceOverride: null };
+    }
+    this.outletDrafts.set(drafts);
+    this.focusDishName();
+  }
+
+  openEditItemDrawer(item: MenuItem): void {
+    this.formErrorMessage.set(null);
+    this.editingItemId.set(item.id);
+    this.editingItemForm.set({
+      categoryId: item.categoryId,
+      stationId: item.stationId,
+      name: item.name,
+      shortCode: item.shortCode ?? '',
+      description: item.description ?? '',
+      imageUrl: item.imageUrl,
+      dietaryType: item.dietaryType,
+      isBestseller: item.isBestseller,
+      isAvailable: item.isAvailable,
+      basePrice: item.basePrice,
+      costPrice: item.costPrice,
+      prepTimeMinutes: item.prepTimeMinutes,
+      taxCategory: item.taxCategory,
+      variants: item.variants.map((v) => ({
+        name: v.name,
+        price: v.price,
+        costPrice: v.costPrice,
+        sku: v.sku ?? '',
+        sortOrder: v.sortOrder,
+        isAvailable: v.isAvailable
+      })),
+      modifierGroups: item.modifierGroups.map((g) => ({
+        name: g.name,
+        minSelections: g.minSelections,
+        maxSelections: g.maxSelections,
+        sortOrder: g.sortOrder,
+        options: g.options.map((o) => ({
+          name: o.name,
+          price: o.price,
+          dietaryType: o.dietaryType,
+          isAvailable: o.isAvailable,
+          sortOrder: o.sortOrder
+        }))
+      }))
+    });
+
+    const drafts: Record<string, OutletOverrideDraft> = {};
+    for (const outlet of this.store.outlets()) {
+      const existing = item.outletOverrides.find((o) => o.outletId === outlet.id);
+      drafts[outlet.id] = {
+        isEnabled: existing?.isEnabled ?? true,
+        isAvailable: existing?.isAvailable ?? item.isAvailable,
+        priceOverride: existing?.priceOverride ?? null
+      };
+    }
+    this.outletDrafts.set(drafts);
+    this.focusDishName();
+  }
+
+  closeItemDrawer(): void {
+    this.editingItemId.set(null);
+    this.editingItemForm.set(null);
+    this.formErrorMessage.set(null);
+  }
+
+  private focusDishName(): void {
+    setTimeout(() => this.dishNameInput?.nativeElement?.focus(), 0);
+  }
+
+  addVariantRow(): void {
+    const form = this.editingItemForm();
+    if (!form) return;
+    form.variants.push({
+      name: '',
+      price: form.basePrice,
+      costPrice: form.costPrice,
+      sku: '',
+      sortOrder: form.variants.length,
+      isAvailable: true
+    });
+  }
+
+  removeVariantRow(index: number): void {
+    this.editingItemForm()?.variants.splice(index, 1);
+  }
+
+  addModifierGroup(): void {
+    const form = this.editingItemForm();
+    if (!form) return;
+    form.modifierGroups.push({
+      name: '',
+      minSelections: 0,
+      maxSelections: 1,
+      sortOrder: form.modifierGroups.length,
+      options: []
+    });
+  }
+
+  removeModifierGroup(index: number): void {
+    this.editingItemForm()?.modifierGroups.splice(index, 1);
+  }
+
+  addModifierOption(groupIndex: number): void {
+    const group = this.editingItemForm()?.modifierGroups[groupIndex];
+    if (!group) return;
+    group.options.push({
+      name: '',
+      price: 0,
+      dietaryType: 'veg',
+      isAvailable: true,
+      sortOrder: group.options.length
+    });
+  }
+
+  removeModifierOption(groupIndex: number, optionIndex: number): void {
+    this.editingItemForm()?.modifierGroups[groupIndex]?.options.splice(optionIndex, 1);
+  }
+
+  validateItemForm(form: UpsertMenuItemRequest): string | null {
+    if (!form.name.trim()) {
+      return 'Dish name is required.';
+    }
+    if (!form.categoryId) {
+      return 'Category is required.';
+    }
+    if (form.basePrice < 0 || form.costPrice < 0) {
+      return 'Base price and cost price must be non-negative.';
+    }
+    if (form.prepTimeMinutes <= 0) {
+      return 'Prep time must be greater than zero.';
+    }
+    for (const group of form.modifierGroups) {
+      if (!group.name.trim()) {
+        return 'Modifier group name is required.';
+      }
+      if (group.minSelections < 0 || group.maxSelections < 1 || group.maxSelections < group.minSelections) {
+        return `Modifier group '${group.name}' has invalid min/max selection bounds.`;
+      }
+    }
+    return null;
+  }
+
+  async saveItem(): Promise<void> {
+    const form = this.editingItemForm();
+    if (!form) return;
+
+    const validationError = this.validateItemForm(form);
+    if (validationError) {
+      this.formErrorMessage.set(validationError);
+      return;
+    }
+
+    this.formErrorMessage.set(null);
+    const overrides: { outletId: string; request: UpsertOutletMenuItemRequest }[] = [];
+    for (const [outletId, draft] of Object.entries(this.outletDrafts())) {
+      const hasOverride =
+        !draft.isEnabled ||
+        draft.isAvailable !== form.isAvailable ||
+        (draft.priceOverride !== null && draft.priceOverride !== undefined);
+      if (hasOverride || this.editingItemId()) {
+        overrides.push({
+          outletId,
+          request: {
+            isEnabled: draft.isEnabled,
+            isAvailable: draft.isAvailable,
+            priceOverride:
+              draft.priceOverride === null || draft.priceOverride === undefined
+                ? null
+                : Number(draft.priceOverride),
+            reason: null
+          }
+        });
+      }
+    }
+
+    const saved = await this.store.createOrUpdateItem(this.editingItemId(), form, overrides);
+    if (saved) {
+      this.closeItemDrawer();
+    } else {
+      this.formErrorMessage.set(this.store.errorMessage());
+    }
+  }
+
+  async quickToggle86(item: MenuItem): Promise<void> {
+    if (!this.store.canToggle86()) {
+      return;
+    }
+    const nextAvailable = !this.store.effectiveAvailability(item);
+    const reason = window.prompt(
+      nextAvailable
+        ? `Reason to restore '${item.name}' in stock (optional):`
+        : `Reason to 86 '${item.name}' (optional):`,
+      nextAvailable ? 'Restocked' : 'Out of stock'
+    );
+    if (reason === null) {
+      return;
+    }
+    await this.store.toggleItem86(item, reason.trim() || null);
+  }
+
+  async openAvailabilityLogs(item: MenuItem): Promise<void> {
+    this.logsPanelItem.set(item);
+    await this.store.loadAvailabilityLogs(item.id);
+  }
+
+  async toggleItemArchive(item: MenuItem): Promise<void> {
+    await this.store.setItemArchived(item.id, !item.archivedAt);
+  }
+
+  async deleteItem(item: MenuItem): Promise<void> {
+    if (!window.confirm(`Delete '${item.name}' permanently?`)) return;
+    await this.store.deleteItem(item.id);
+  }
+
+  openCategoryDrawer(): void {
+    this.resetCategoryForm();
+    this.categoryDrawerOpen.set(true);
+  }
+
+  closeCategoryDrawer(): void {
+    this.categoryDrawerOpen.set(false);
+    this.resetCategoryForm();
+  }
+
+  editCategory(cat: MenuCategory): void {
+    this.editingCategoryId.set(cat.id);
+    this.categoryForm = {
+      name: cat.name,
+      slug: cat.slug,
+      description: cat.description ?? '',
+      sortOrder: cat.sortOrder,
+      isActive: cat.isActive
+    };
+  }
+
+  resetCategoryForm(): void {
+    this.editingCategoryId.set(null);
+    this.categoryForm = { name: '', slug: '', description: '', sortOrder: 0, isActive: true };
+  }
+
+  async saveCategory(): Promise<void> {
+    const ok = await this.store.saveCategory(this.editingCategoryId(), this.categoryForm);
+    if (ok) {
+      this.resetCategoryForm();
+    }
+  }
+
+  async moveCategory(index: number, delta: -1 | 1): Promise<void> {
+    const list = [...this.store.categories()];
+    const target = index + delta;
+    if (target < 0 || target >= list.length) {
+      return;
+    }
+    [list[index], list[target]] = [list[target], list[index]];
+    await this.store.reorderCategories(
+      list.map((cat, idx) => ({ categoryId: cat.id, sortOrder: idx }))
+    );
+  }
+
+  async toggleCategoryArchive(cat: MenuCategory): Promise<void> {
+    await this.store.setCategoryArchived(cat.id, !cat.archivedAt);
+  }
+
+  async deleteCategory(cat: MenuCategory): Promise<void> {
+    if (!window.confirm(`Delete category '${cat.name}'?`)) return;
+    await this.store.deleteCategory(cat.id);
+  }
+
+  openOutletsDrawer(): void {
+    this.outletsDrawerOpen.set(true);
+  }
+
+  editOutlet(outlet: Outlet): void {
+    this.editingOutletId.set(outlet.id);
+    this.outletForm = { name: outlet.name, code: outlet.code ?? '', isActive: outlet.isActive };
+  }
+
+  async saveOutlet(): Promise<void> {
+    if (await this.store.saveOutlet(this.editingOutletId(), this.outletForm)) {
+      this.editingOutletId.set(null);
+      this.outletForm = { name: '', code: '', isActive: true };
+    }
+  }
+
+  editStation(station: KitchenStation): void {
+    this.editingStationId.set(station.id);
+    this.stationForm = {
+      name: station.name,
+      outletId: station.outletId,
+      sortOrder: station.sortOrder,
+      isActive: station.isActive
+    };
+  }
+
+  async saveStation(): Promise<void> {
+    if (await this.store.saveStation(this.editingStationId(), this.stationForm)) {
+      this.editingStationId.set(null);
+      this.stationForm = { name: '', outletId: null, sortOrder: 0, isActive: true };
+    }
+  }
+
+  async deleteStation(station: KitchenStation): Promise<void> {
+    if (!window.confirm(`Delete station '${station.name}'?`)) return;
+    await this.store.deleteStation(station.id);
+  }
+}

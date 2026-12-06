@@ -17,6 +17,10 @@ public static class Permissions
     public const string GuestsRead = "guests:read";
     public const string GuestsManage = "guests:manage";
 
+    public const string MenuRead = "menu:read";
+    public const string MenuManage = "menu:manage";
+    public const string MenuToggleAvailability = "menu:toggle_availability";
+
     public const string ReportsRead = "reports:read";
 
     public static readonly IReadOnlyList<string> All =
@@ -31,6 +35,9 @@ public static class Permissions
         BookingsManage,
         GuestsRead,
         GuestsManage,
+        MenuRead,
+        MenuManage,
+        MenuToggleAvailability,
         ReportsRead
     ];
 }

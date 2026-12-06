@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -20,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\HospitalityOS.Domain\HospitalityOS.Domain.csproj" />
     <ProjectReference Include="..\..\src\HospitalityOS.Application\HospitalityOS.Application.csproj" />
+    <ProjectReference Include="..\..\src\HospitalityOS.Api\HospitalityOS.Api.csproj" />
   </ItemGroup>
 
 </Project>
