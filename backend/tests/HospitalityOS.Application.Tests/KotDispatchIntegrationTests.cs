@@ -28,10 +28,11 @@ public sealed class KotDispatchIntegrationTests
             return await cmd.ExecuteScalarAsync(ct);
         }
         Assert.Equal("YES",await Sql("SELECT current_setting('hospitalityos.disposable',true)"));
-        var outlet=Guid.NewGuid();var category=Guid.NewGuid();var stationA=Guid.NewGuid();var stationB=Guid.NewGuid();
+        var other=Guid.NewGuid();var outlet=Guid.NewGuid();var category=Guid.NewGuid();var stationA=Guid.NewGuid();var stationB=Guid.NewGuid();
         var menuA=Guid.NewGuid();var menuB=Guid.NewGuid();var order=Guid.NewGuid();var dispatch=Guid.NewGuid();
         try{
             await Sql("INSERT INTO public.outlets(id,tenant_id,name) VALUES(@o,@t,'KOT fixture')",("o",outlet),("t",tenant));
+            await Sql("INSERT INTO public.outlets(id,tenant_id,name) VALUES(@o,@t,'KOT isolation fixture')",("o",other),("t",tenant));
             var area=(Guid)(await Sql("INSERT INTO public.dining_areas(outlet_id,name) VALUES(@o,'Kitchen test') RETURNING id",("o",outlet)))!;
             var table=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'KOT',4) RETURNING id",("o",outlet),("a",area)))!;
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Open,0,2,ct)).StatusCode);
@@ -73,6 +74,25 @@ public sealed class KotDispatchIntegrationTests
             Assert.NotEqual(Assert.Single(page.Tickets).Id,Assert.Single(second.Tickets).Id);
             var hot=Assert.Single(Assert.IsType<KotPage>((await kot.ListAsync(tenant,outlet,actor,stationA,"queued",0,50,ct)).Data).Tickets);
             async Task<KotDetail> Detail()=>Assert.IsType<KotDetail>((await kot.DetailAsync(tenant,outlet,actor,hot.Id,ct)).Data);
+            // An authorized owner of another outlet cannot discover or mutate this ticket.
+            Assert.Empty(Assert.IsType<KotPage>((await kot.ListAsync(tenant,other,actor,null,null,0,50,ct)).Data).Tickets);
+            Assert.Equal(404,(await kot.DetailAsync(tenant,other,actor,hot.Id,ct)).StatusCode);
+            Assert.Equal(404,(await kot.EventsAsync(tenant,other,actor,hot.Id,0,50,ct)).StatusCode);
+            Assert.Equal(404,(await kot.TransitionAsync(tenant,other,actor,hot.Id,0,"start",ct)).StatusCode);
+            Assert.Equal(404,(await kot.DispatchAsync(tenant,other,actor,order,dispatch,3,ct)).StatusCode);
+            async Task Denied(Guid t,Guid o,Guid a){
+                await Assert.ThrowsAsync<LiveDiningAccessException>(()=>kot.ListAsync(t,o,a,null,null,0,50,ct));
+                await Assert.ThrowsAsync<LiveDiningAccessException>(()=>kot.DetailAsync(t,o,a,hot.Id,ct));
+                await Assert.ThrowsAsync<LiveDiningAccessException>(()=>kot.EventsAsync(t,o,a,hot.Id,0,50,ct));
+                await Assert.ThrowsAsync<LiveDiningAccessException>(()=>kot.TransitionAsync(t,o,a,hot.Id,0,"start",ct));
+                await Assert.ThrowsAsync<LiveDiningAccessException>(()=>kot.DispatchAsync(t,o,a,order,dispatch,3,ct));
+            }
+            await Denied(Guid.NewGuid(),outlet,actor);
+            await Denied(tenant,outlet,Guid.NewGuid());
+            await Sql("UPDATE public.outlets SET is_active=false WHERE id=@o",("o",outlet));
+            try{await Denied(tenant,outlet,actor);}
+            finally{await Sql("UPDATE public.outlets SET is_active=true WHERE id=@o",("o",outlet));}
+            Assert.Equal(2L,await Count("restaurant_kot_events"));
             var before=await Detail();
             Assert.Equal(order,before.OrderId);
             Assert.Equal(session,before.SessionId);
@@ -134,9 +154,9 @@ public sealed class KotDispatchIntegrationTests
                 DELETE FROM public.menu_items WHERE id IN (@m1,@m2) AND tenant_id=@t;
                 DELETE FROM public.kitchen_stations WHERE outlet_id=@o AND tenant_id=@t;
                 DELETE FROM public.menu_categories WHERE id=@c AND tenant_id=@t;
-                DELETE FROM public.outlets WHERE id=@o AND tenant_id=@t;
+                DELETE FROM public.outlets WHERE id IN (@o,@other) AND tenant_id=@t;
                 """;
-            cleanup.Parameters.AddWithValue("o",outlet);cleanup.Parameters.AddWithValue("t",tenant);
+            cleanup.Parameters.AddWithValue("other",other);cleanup.Parameters.AddWithValue("o",outlet);cleanup.Parameters.AddWithValue("t",tenant);
             cleanup.Parameters.AddWithValue("m1",menuA);cleanup.Parameters.AddWithValue("m2",menuB);cleanup.Parameters.AddWithValue("c",category);
             await cleanup.ExecuteNonQueryAsync(CancellationToken.None);
         }
