@@ -169,7 +169,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
 })
 export class RestaurantShellComponent implements OnInit, OnDestroy {
   private readonly router = inject(Router);
-  private readonly host = inject(ElementRef<HTMLElement>);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private focusFrame?: number;
   private focusAfterRender(selector: string): void {
     if (this.focusFrame !== undefined) cancelAnimationFrame(this.focusFrame);

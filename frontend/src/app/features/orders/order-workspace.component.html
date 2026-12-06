@@ -2,10 +2,11 @@
 <header class="book-bar"><div><p class="book-note">OPERATIONS · ORDERS</p><h1 class="book-title">Order workspace</h1>@if(current();as data){<p>{{ data.tables[0].areaName }} · {{ data.tables[0].label }} · {{ data.tables[0].guestCount }} guests · {{ data.tables.length }} table(s)</p>}</div><div class="book-actions"><a routerLink="/live-tables">Back to live tables</a><button type="button" [disabled]="store.busy() || unsaved()" (click)="refresh()">Refresh workspace</button></div></header>
 @if(unsaved()){<p role="status">Unsaved edits: save or discard before switching outlets, orders or leaving this page.</p><button type="button" [disabled]="store.busy()" (click)="discardEdits()">Discard unsaved edits</button>}
 <p role="status">Live connection: {{realtime.state()}}. @if(realtime.state()!=='subscribed'){Periodic refresh every 30 seconds when safe.} @if(remoteDirty()){Updates waiting until current editing or saving finishes.}</p>
+@let data = current();
 @if(!context()){<p role="status">Select the original outlet and open an active session from Live Tables.</p>}
 @else if(error()){<p role="alert">{{error()}}</p>}
-@else if(!current()){<p role="status">Loading session and menu…</p>}
-@else if(current();as data){
+@else if(!data){<p role="status">Loading session and menu…</p>}
+@else{
 <div class="order-layout">
 <nav class="book-card categories" aria-label="Menu categories"><h2>Categories</h2><button type="button" [attr.aria-pressed]="!category()" (click)="category.set('')">All items</button>@for(c of data.menu.categories;track c.id){<button type="button" [attr.aria-pressed]="category()===c.id" (click)="category.set(c.id)">{{c.name}}</button>}</nav>
 <section class="book-card menu-panel"><h2>Menu</h2><label>Search dishes<input class="desk-input" type="search" [value]="search()" (input)="search.set($any($event.target).value)" /></label>@if(customization();as c){
@@ -32,8 +33,9 @@
 <section class="order-line" aria-label="Order activity history" [attr.aria-busy]="!audit()">
 <h3>Order activity</h3>
 @if(audit();as history){
+@let page = history.page;
 @if(history.error){<p role="alert">{{history.error}}</p><button type="button" (click)="retryAudit()">Retry history</button>}
-@else if(history.page;as page){
+@else if(page){
 <ol class="audit-timeline">@for(e of page.events;track e.version){<li><strong>{{auditLabel(e.eventType)}}</strong><p>Version {{e.version}} · {{e.occurredAt | date:'dd/MM/yyyy HH:mm:ss':'+0530'}} IST</p><p class="audit-actor">Actor: {{e.actorId}}</p>@if(e.reason){<p>Reason: {{e.reason}}</p>}</li>}@empty{<li>No recorded events on this page.</li>}</ol>
 <div class="book-actions"><button type="button" [disabled]="history.offset===0 || store.busy() || store.loading()" (click)="changeAuditPage(-1)">Previous events</button><button type="button" [disabled]="!page.hasMore || store.busy() || store.loading()" (click)="changeAuditPage(1)">Next events</button></div>
 <p class="book-note">Page {{history.offset/50+1}} · {{page.hasMore?'More events available':'End of history'}}</p>

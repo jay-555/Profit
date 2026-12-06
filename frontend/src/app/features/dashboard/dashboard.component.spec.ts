@@ -1,3 +1,4 @@
+import { TenantService } from '../../core/tenant/tenant.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { restaurantSetup } from '../../core/models/restaurant-setup.models';
 import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
@@ -10,6 +11,7 @@ describe('DashboardComponent', () => {
     await TestBed.configureTestingModule({
       imports: [DashboardComponent],
       providers: [
+        { provide: TenantService, useValue: { activeTenant: () => null } },
         {
           provide: RestaurantSetupService,
           useValue: {

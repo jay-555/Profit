@@ -791,9 +791,7 @@ public sealed class MenuRepository : IMenuRepository
         bool? prevAvail = null;
         await using (var prevCmd = new NpgsqlCommand(prevSql, connection, tx))
         {
-            preif(v.Id.HasValue)vCmd.Parameters.AddWithValue("id",v.Id.Value);
-            if(v.Id.HasValue)vCmd.Parameters.AddWithValue("id",v.Id.Value);
-            vCmd.Parameters.AddWithValue("tenantId", tenantId);
+            prevCmd.Parameters.AddWithValue("tenantId", tenantId);
             prevCmd.Parameters.AddWithValue("outletId", outletId);
             prevCmd.Parameters.AddWithValue("menuItemId", menuItemId);
             var raw = await prevCmd.ExecuteScalarAsync(cancellationToken);

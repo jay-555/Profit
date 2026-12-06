@@ -25,7 +25,7 @@ export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
   readonly realtime=inject(LiveTablesRealtimeService);
   readonly remoteDirty=signal(false);
-  readonly noteDrafts=signal<Record<string,string>>({});
+  readonly noteDrafts=signal<Partial<Record<string,string>>>({});
   readonly notesEditing=computed(()=>Object.keys(this.noteDrafts()).length>0);
   editNote(line:OrderLine,value:string){
     this.noteDrafts.update(old=>{const next={...old};if(value===(line.notes??''))delete next[line.id];else next[line.id]=value;return next;});
@@ -42,8 +42,8 @@ export class OrderWorkspaceComponent {
     const scope=this.store.scope(),session=this.session();
     return scope&&session&&this.query().get('outlet')===scope.outletId?{scope,session}:null;
   });
-  private readonly result=signal<{context:NonNullable<ReturnType<typeof this.context>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[]}|null>(null);
-  private readonly failure=signal<{context:NonNullable<ReturnType<typeof this.context>>;message:string}|null>(null);
+  private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[]}|null>(null);
+  private readonly failure=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;message:string}|null>(null);
   private readonly reload=signal(0);
   readonly current=computed(()=>{const r=this.result();return r&&r.context===this.context()?r:null;});
   readonly error=computed(()=>{const f=this.failure();return f&&f.context===this.context()?f.message:'';});
@@ -53,19 +53,19 @@ export class OrderWorkspaceComponent {
   readonly details=computed(()=>{const d=this.store.details();return this.context()&&d?.order.sessionId===this.session()?d:null;});
   readonly auditLabel=auditLabel;
   private readonly auditKey=computed(()=>{const context=this.context(),order=this.details()?.order;return context&&order?{context,id:order.id,version:order.version}:null;}, {equal:(a,b)=>a===b||!!a&&!!b&&a.context===b.context&&a.id===b.id&&a.version===b.version});
-  private readonly auditRequest=signal<{key:NonNullable<ReturnType<typeof this.auditKey>>;offset:number;retry:number}|null>(null);
+  private readonly auditRequest=signal<{key:NonNullable<ReturnType<OrderWorkspaceComponent['auditKey']>>;offset:number;retry:number}|null>(null);
   readonly auditOffset=computed(()=>{const r=this.auditRequest();return r?.key===this.auditKey()?r?.offset??0:0;});
-  private readonly auditResult=signal<{key:NonNullable<ReturnType<typeof this.auditKey>>;offset:number;page:OrderAuditPage|null;error:string}|null>(null);
+  private readonly auditResult=signal<{key:NonNullable<ReturnType<OrderWorkspaceComponent['auditKey']>>;offset:number;page:OrderAuditPage|null;error:string}|null>(null);
   readonly audit=computed(()=>{const r=this.auditResult();return r&&r.key===this.auditKey()&&r.offset===this.auditOffset()?r:null;});
   changeAuditPage(delta:number){
     const key=this.auditKey(),r=this.audit();if(!key||!r?.page||this.store.loading()||this.store.busy()||(delta>0&&!r.page.hasMore))return;
     this.auditRequest.set({key,offset:Math.max(0,r.offset+delta*50),retry:0});
   }
   retryAudit(){const key=this.auditKey();if(key)this.auditRequest.set({key,offset:this.auditOffset(),retry:(this.auditRequest()?.retry??0)+1});}
-  private readonly attempt=signal<{context:NonNullable<ReturnType<typeof this.context>>;id:string}|null>(null);
+  private readonly attempt=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;id:string}|null>(null);
   readonly pendingCreate=computed(()=>{const a=this.attempt();return a&&a.context===this.context()?a:null;});
   readonly storageError=signal('');
-  readonly review=signal<{context:NonNullable<ReturnType<typeof this.context>>;id:string;version:number;action:'confirm'|'cancel'}|null>(null);
+  readonly review=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;id:string;version:number;action:'confirm'|'cancel'}|null>(null);
   readonly reason=signal('');
   readonly presets=cancellationPresets;
   readonly preset=signal('');
@@ -106,8 +106,8 @@ export class OrderWorkspaceComponent {
   readonly canEdit=computed(()=>!!this.current()&&!!this.details()&&this.store.editable()&&!this.pendingCreate());
   private readonly pageOffset=signal(0);
   readonly offset=this.pageOffset.asReadonly();
-  private readonly known=signal<{context:NonNullable<ReturnType<typeof this.context>>;orders:OrderHeader[]}|null>(null);
-  private readonly summaryResult=signal<{context:NonNullable<ReturnType<typeof this.context>>;summary:SessionOrderSummary|null}|null>(null);
+  private readonly known=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;orders:OrderHeader[]}|null>(null);
+  private readonly summaryResult=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;summary:SessionOrderSummary|null}|null>(null);
   readonly summary=computed(()=>{const r=this.summaryResult();return r?.context===this.context()?r?.summary:null;});
   readonly orders=computed(()=>{
     const rows=this.current()?.page.orders??[],d=this.details()?.order;
@@ -139,7 +139,7 @@ export class OrderWorkspaceComponent {
     if(pending)await this.store.open(pending.id);else await this.store.refresh();
     if(this.context()===ctx&&pending&&pending.id===this.details()?.order.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,pending.id);
   }
-  readonly customization=signal<{item:CustomDish;context:NonNullable<ReturnType<typeof this.context>>;orderId:string;version:number;lineId?:string;originalTotal?:number}|null>(null);
+  readonly customization=signal<{item:CustomDish;context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;orderId:string;version:number;lineId?:string;originalTotal?:number}|null>(null);
   readonly variant=signal<string|null>(null);
   readonly options=signal<string[]>([]);
   readonly customQuantity=signal(1);

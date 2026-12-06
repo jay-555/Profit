@@ -39,7 +39,7 @@ export class LiveTablesComponent {
  readonly current=computed(()=>{const s=this.scope(), r=this.result();return s && r?.key===this.key(s)?r:null;});
  readonly rows=computed(()=>this.current()?.rows ?? []);
  private readonly ordersApi=inject(OrdersService);
- private readonly summaryResult=signal<{floor:NonNullable<ReturnType<typeof this.current>>;scope:NonNullable<ReturnType<typeof this.scope>>;rows:SessionOrderSummary[];state:'loading'|'ready'|'unavailable'}|null>(null);
+ private readonly summaryResult=signal<{floor:NonNullable<ReturnType<LiveTablesComponent['current']>>;scope:NonNullable<ReturnType<LiveTablesComponent['scope']>>;rows:SessionOrderSummary[];state:'loading'|'ready'|'unavailable'}|null>(null);
  readonly sessionIds=computed(()=>uniqueSessions(this.rows()));
  readonly summaries=computed(()=>{const r=this.summaryResult();return r&&r.floor===this.current()&&r.scope===this.scope()?r:null;});
  readonly summaryMap=computed(()=>new Map((this.summaries()?.state==='ready'?this.summaries()?.rows??[]:[]).map(r=>[r.sessionId,r])));

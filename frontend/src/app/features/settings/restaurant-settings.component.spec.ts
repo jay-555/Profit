@@ -1,3 +1,4 @@
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { restaurantSetup } from '../../core/models/restaurant-setup.models';
 import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
@@ -5,7 +6,7 @@ import { RestaurantSettingsComponent } from './restaurant-settings.component';
 
 describe('RestaurantSettingsComponent', () => {
   let fixture: ComponentFixture<RestaurantSettingsComponent>;
-  let setup: jasmine.SpyObj<Pick<RestaurantSetupService, 'get' | 'save'>>;
+  let setup: jasmine.SpyObj<Pick<RestaurantSetupService, 'availableOutlets' | 'getOutlet' | 'saveOutlet'>>;
 
   const current = restaurantSetup({
     isComplete: true,
@@ -13,12 +14,24 @@ describe('RestaurantSettingsComponent', () => {
   });
 
   beforeEach(async () => {
-    setup = jasmine.createSpyObj('RestaurantSetupService', ['get', 'save']);
-    setup.get.and.resolveTo(current);
+    setup = jasmine.createSpyObj('RestaurantSetupService', ['availableOutlets', 'getOutlet', 'saveOutlet']);
+    setup.getOutlet.and.resolveTo(current);
+    setup.availableOutlets.and.resolveTo([{ id: 'outlet-1', name: 'Main hall' }]);
 
     await TestBed.configureTestingModule({
       imports: [RestaurantSettingsComponent],
-      providers: [{ provide: RestaurantSetupService, useValue: setup }]
+      providers: [
+        { provide: RestaurantSetupService, useValue: setup },
+        {
+          provide: OutletSelectionService,
+          useValue: {
+            selected: () => ({ id: 'outlet-1', name: 'Main hall' }),
+            choices: () => [{ id: 'outlet-1', name: 'Main hall' }],
+            loading: () => false,
+            registerBlocker: () => () => undefined,
+          },
+        },
+      ]
     }).compileComponents();
 
     fixture = TestBed.createComponent(RestaurantSettingsComponent);
@@ -40,12 +53,12 @@ describe('RestaurantSettingsComponent', () => {
   });
 
   it('saves without GST or FSSAI', async () => {
-    setup.save.and.resolveTo({ ...current, city: 'Udaipur' });
+    setup.saveOutlet.and.resolveTo({ ...current, city: 'Udaipur' });
     fixture.componentInstance.city = 'Udaipur';
     fixture.componentInstance.touch();
     await fixture.componentInstance.save();
 
-    expect(setup.save).toHaveBeenCalledWith(jasmine.objectContaining({
+    expect(setup.saveOutlet).toHaveBeenCalledWith('outlet-1', jasmine.objectContaining({
       tradingName: 'Amber House',
       city: 'Udaipur',
       phone: null,
@@ -56,7 +69,7 @@ describe('RestaurantSettingsComponent', () => {
   });
 
   it('saves address, composition GST, a daily window, and one closure', async () => {
-    setup.save.and.resolveTo({
+    setup.saveOutlet.and.resolveTo({
       ...current,
       address: 'MI Road',
       gstScheme: 'composition',
@@ -75,7 +88,7 @@ describe('RestaurantSettingsComponent', () => {
     await component.save();
     fixture.detectChanges();
 
-    expect(setup.save).toHaveBeenCalledWith(jasmine.objectContaining({
+    expect(setup.saveOutlet).toHaveBeenCalledWith('outlet-1', jasmine.objectContaining({
       address: 'MI Road',
       gstScheme: 'composition',
       taxMode: 'inclusive',
