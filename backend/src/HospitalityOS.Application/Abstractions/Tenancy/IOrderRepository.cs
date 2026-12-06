@@ -1,8 +1,27 @@
 namespace HospitalityOS.Application.Abstractions.Tenancy;
 public sealed record OrderHeader(Guid Id, Guid SessionId, string Status, string Currency, long Version);
 public sealed record OrderResult(int StatusCode, OrderHeader? Order=null, string? Error=null);
+public sealed record OrderModifier(Guid Id,string GroupName,string OptionName,decimal UnitPrice);
+public sealed record OrderLine(Guid Id,Guid MenuItemId,Guid? VariantId,string ItemName,string? VariantName,string TaxCategory,decimal UnitPrice,int Quantity,string? Notes,IReadOnlyList<OrderModifier> Modifiers)
+{
+    public decimal LineTotal => Quantity * (UnitPrice + Modifiers.Sum(x=>x.UnitPrice));
+}
+public sealed record OrderDetails(OrderHeader Order,IReadOnlyList<OrderLine> Items)
+{
+    public decimal Subtotal => Items.Sum(x=>x.LineTotal);
+}
+public sealed record OrderPage(IReadOnlyList<OrderHeader> Orders,int Offset,int Limit,bool HasMore);
+public sealed record OrderDataResult(int StatusCode,object? Data=null,string? Error=null);
+public enum OrderItemAction { Add, Update, Remove }
+public static class OrderItemRules
+{
+    public static bool Valid(int quantity,string? notes) => quantity is >=1 and <=99 && (notes?.Length??0)<=500;
+}
 public interface IOrderRepository
 {
+    Task<OrderDataResult> ListAsync(Guid tenant,Guid outlet,Guid actor,Guid? session,int offset,int limit,CancellationToken ct);
+    Task<OrderDataResult> DetailsAsync(Guid tenant,Guid outlet,Guid actor,Guid order,CancellationToken ct);
+    Task<OrderDataResult> ChangeItemAsync(Guid tenant,Guid outlet,Guid actor,Guid order,Guid item,Guid? menuItem,long version,int quantity,string? notes,OrderItemAction action,CancellationToken ct);
     Task<OrderResult> CreateAsync(Guid tenant, Guid outlet, Guid actor, Guid session, Guid order, CancellationToken ct);
     Task<OrderResult> ReadAsync(Guid tenant, Guid outlet, Guid actor, Guid order, CancellationToken ct);
     Task<OrderResult> CancelAsync(Guid tenant, Guid outlet, Guid actor, Guid order, long version, string reason, CancellationToken ct);
