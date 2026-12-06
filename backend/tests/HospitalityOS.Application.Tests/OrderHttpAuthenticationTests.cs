@@ -76,6 +76,8 @@ public sealed class OrderHttpAuthenticationTests
             builder.UseSetting("Database:AutoMigrate", "false");
             builder.UseSetting("ConnectionStrings:DefaultConnection", database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1");
             builder.UseSetting("Orders:Enabled", (ordersEnabled ?? (orders is not null || database is not null || realtime)) ? "true" : "false");
+            builder.UseSetting("Kot:Enabled", kotEnabled ? "true" : "false");
+            builder.UseSetting("Realtime:KotEnabled", realtime && kotEnabled ? "true" : "false");
             builder.UseSetting("Realtime:OrdersEnabled", realtime ? "true" : "false");
             builder.UseSetting("Realtime:LiveTablesEnabled", realtime ? "true" : "false");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
@@ -88,6 +90,7 @@ public sealed class OrderHttpAuthenticationTests
                     ["ConnectionStrings:DefaultConnection"] = database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1",
                     ["Orders:Enabled"] = (ordersEnabled ?? (orders is not null || database is not null || realtime)) ? "true" : "false",
                     ["Kot:Enabled"] = kotEnabled ? "true" : "false",
+                    ["Realtime:KotEnabled"] = realtime && kotEnabled ? "true" : "false",
                     ["Realtime:OrdersEnabled"] = realtime ? "true" : "false",
                     ["Realtime:LiveTablesEnabled"] = realtime ? "true" : "false"
                 }));
@@ -1058,12 +1061,13 @@ public sealed class OrderHttpAuthenticationTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SignalRNotificationsRespectCurrentOutletAndAuthorization(bool orders)
+    [InlineData("FloorChanged")]
+    [InlineData("OrdersChanged")]
+    [InlineData("KitchenChanged")]
+    public async Task SignalRNotificationsRespectCurrentOutletAndAuthorization(string eventName)
     {
         var access = true;
-        using var factory = new Factory(accessAllowed: () => Volatile.Read(ref access), realtime: true);
+        using var factory = new Factory(accessAllowed: () => Volatile.Read(ref access), realtime: true, kotEnabled: true);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
         async Task<System.Net.WebSockets.WebSocket> Connect()
@@ -1120,7 +1124,7 @@ public sealed class OrderHttpAuthenticationTests
                 var message = await Receive(socket);
                 if (message.GetProperty("type").GetInt32() == 6) continue;
                 Assert.Equal(1, message.GetProperty("type").GetInt32());
-                Assert.Equal(orders ? "OrdersChanged" : "FloorChanged", message.GetProperty("target").GetString());
+                Assert.Equal(eventName, message.GetProperty("target").GetString());
                 Assert.Equal(0, message.GetProperty("arguments").GetArrayLength());
                 return;
             }
@@ -1134,7 +1138,7 @@ public sealed class OrderHttpAuthenticationTests
         await Invoke(other, "1", "Subscribe", new object[] { Tenant, SecondOutlet });
         using var scope = factory.Services.CreateScope();
         var notifier = scope.ServiceProvider.GetRequiredService<HospitalityOS.Api.Realtime.LiveTableNotifier>();
-        Task Notify() => orders ? notifier.OrdersAfterCommitAsync(Tenant, Outlet) : notifier.AfterCommitAsync(Tenant, Outlet);
+        Task Notify() => eventName switch { "KitchenChanged" => notifier.KitchenAfterCommitAsync(Tenant, Outlet), "OrdersChanged" => notifier.OrdersAfterCommitAsync(Tenant, Outlet), _ => notifier.AfterCommitAsync(Tenant, Outlet) };
         await Notify();
         await ExpectEvent(a);
         await ExpectEvent(b);
