@@ -89,6 +89,45 @@ public sealed class OrderTransactionIntegrationTests
             Assert.Equal(409,(await orders.CancelAsync(tenant,outlet,actor,order,3,"Test",ct)).StatusCode);
             Assert.Equal(4L,(long)(await Sql("SELECT count(*) FROM public.restaurant_order_events WHERE order_id=@id",("id",order)))!);
             Assert.Equal(409,(await Close(table,(await Row(table)).Version)).StatusCode);
+            // Assignment changes must preserve the session, order and historical snapshots.
+            var destination=await Table();var linked=await Table();
+            var original=await Details();
+            var extra=Guid.NewGuid();
+            Assert.Equal(201,(await Create(extra)).StatusCode);
+            async Task AssertPreserved(){
+                var actual=await Details();
+                Assert.Equal(original.Order,actual.Order);
+                Assert.Equal(original.Subtotal,actual.Subtotal);
+                Assert.Equal(item,Assert.Single(actual.Items).Id);
+                Assert.Equal(320m,Assert.Single(actual.Items).UnitPrice);
+                Assert.Equal(4L,(long)(await Sql("SELECT count(*) FROM public.restaurant_order_events WHERE order_id=@id",("id",order)))!);
+                var summary=Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<SessionOrderSummary>>((await orders.SessionSummariesAsync(tenant,outlet,actor,[session,session],ct)).Data));
+                Assert.Equal(session,summary.SessionId);
+                Assert.Equal(1L,summary.ConfirmedCount);
+                Assert.Equal(1L,summary.DraftCount);
+                Assert.Equal(original.Subtotal,summary.ConfirmedSubtotal);
+                Assert.Equal(0m,summary.DraftSubtotal);
+            }
+            var sourceVersion=(await Row(table)).Version;
+            Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,table,destination,sourceVersion,(await Row(destination)).Version,ct)).StatusCode);
+            Assert.Equal("cleaning",(await Row(table)).Status);
+            Assert.Equal(session,(await Row(destination)).SessionId);
+            await AssertPreserved();
+            var destinationVersion=(await Row(destination)).Version;
+            Assert.Equal(204,(await dining.MergeAsync(tenant,outlet,actor,destination,linked,destinationVersion,(await Row(linked)).Version,ct)).StatusCode);
+            Assert.Equal(session,(await Row(linked)).SessionId);
+            Assert.Equal(409,(await dining.ReleaseAsync(tenant,outlet,actor,destination,destinationVersion,ct)).StatusCode);
+            await AssertPreserved();
+            Assert.Equal(204,(await dining.ReleaseAsync(tenant,outlet,actor,linked,(await Row(linked)).Version,ct)).StatusCode);
+            Assert.Equal("cleaning",(await Row(linked)).Status);
+            Assert.Equal(session,(await Row(destination)).SessionId);
+            Assert.Equal(409,(await Close(destination,(await Row(destination)).Version)).StatusCode);
+            await AssertPreserved();
+            Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,extra,0,"Assignment test cleanup",ct)).StatusCode);
+            // Restore the original table for the remainder of the existing fixture.
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Ready,(await Row(table)).Version,null,ct)).StatusCode);
+            Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,destination,table,(await Row(destination)).Version,(await Row(table)).Version,ct)).StatusCode);
+            Assert.Equal(session,(await Row(table)).SessionId);
             var variant=Guid.NewGuid();
             await Sql("INSERT INTO public.menu_item_variants(id,tenant_id,menu_item_id,name,price) VALUES(@id,@t,@m,'Large',450)",("id",variant),("t",tenant),("m",menu));
             var variantOrder=Guid.NewGuid();var variantLine=Guid.NewGuid();
