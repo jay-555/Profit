@@ -7,10 +7,14 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { LiveTable, GroupAction, LiveTableAction, LiveTableStatus, LiveTablesService } from '../../core/tenant/live-tables.service';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, forkJoin } from 'rxjs';
+import { CurrencyPipe } from '@angular/common';
+import { OrdersService } from '../../core/tenant/orders.service';
+import { SessionOrderSummary } from '../../core/models/order.models';
+import { uniqueSessions, aggregateSummaries } from './session-summary';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
- selector:'app-live-tables', standalone:true, imports:[RouterLink,PageStateComponent],
+ selector:'app-live-tables', standalone:true, imports:[RouterLink,PageStateComponent,CurrencyPipe],
  providers:[LiveTablesRealtimeService],
  templateUrl:'./live-tables.component.html', styleUrl:'./live-tables.component.css'
 })
@@ -32,6 +36,12 @@ export class LiveTablesComponent {
  private key(s: NonNullable<ReturnType<typeof this.scope>>) { return JSON.stringify([s.tenant,s.outlet,s.user]); }
  readonly current=computed(()=>{const s=this.scope(), r=this.result();return s && r?.key===this.key(s)?r:null;});
  readonly rows=computed(()=>this.current()?.rows ?? []);
+ private readonly ordersApi=inject(OrdersService);
+ private readonly summaryResult=signal<{floor:NonNullable<ReturnType<typeof this.current>>;scope:NonNullable<ReturnType<typeof this.scope>>;rows:SessionOrderSummary[];state:'loading'|'ready'|'unavailable'}|null>(null);
+ readonly sessionIds=computed(()=>uniqueSessions(this.rows()));
+ readonly summaries=computed(()=>{const r=this.summaryResult();return r&&r.floor===this.current()&&r.scope===this.scope()?r:null;});
+ readonly summaryMap=computed(()=>new Map((this.summaries()?.state==='ready'?this.summaries()?.rows??[]:[]).map(r=>[r.sessionId,r])));
+ readonly orderTotals=computed(()=>this.summaries()?.state==='ready'?aggregateSummaries(this.sessionIds(),this.summaries()!.rows):null);
  readonly area=signal('');
  readonly status=signal<LiveTableStatus|'all'>('all');
  readonly selectedId=signal<string|null>(null);
@@ -87,6 +97,21 @@ export class LiveTablesComponent {
    }
  }
  constructor(){
+   effect(onCleanup=>{
+     const scope=this.scope(),floor=this.current();
+     if(!scope||!floor||floor.loading||floor.error){this.summaryResult.set(null);return;}
+     const ids=uniqueSessions(floor.rows);
+     if(!ids.length){this.summaryResult.set({scope,floor,rows:[],state:'ready'});return;}
+     this.summaryResult.set({scope,floor,rows:[],state:'loading'});
+     const requests=[];
+     for(let i=0;i<ids.length;i+=100)requests.push(this.ordersApi.sessionSummaries({tenantId:scope.tenant,outletId:scope.outlet},ids.slice(i,i+100)));
+     const live=()=>!this.destroyed&&this.scope()===scope&&this.current()===floor;
+     const sub=forkJoin(requests).subscribe({
+       next:batches=>{if(live()){const rows=batches.flat();this.summaryResult.set({scope,floor,rows,state:aggregateSummaries(ids,rows)?'ready':'unavailable'});}},
+       error:()=>{if(live())this.summaryResult.set({scope,floor,rows:[],state:'unavailable'});}
+     });
+     onCleanup(()=>sub.unsubscribe());
+   });
    const release=this.outlets.registerBlocker(()=>this.busy());
    this.destroyRef.onDestroy(()=>{this.destroyed=true;release();});
    effect(()=>{this.scope();untracked(()=>{this.feedback.set(null);this.resetGroup();this.confirming.set(false);this.guests.set(1);});});
