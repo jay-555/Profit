@@ -1,0 +1,55 @@
+name: Phase 9 database rehearsal
+on:
+  pull_request:
+    branches: [feature/phase-9-orders]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 54322:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 54322
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Rehearse schema and rollback
+        run: bash scripts/rehearse-phase9-ci.sh
+      - name: Execute repository integration fixtures
+        env:
+          HOS_ORDER_TEST_DISPOSABLE: YES
+          HOS_LIVE_TEST_DISPOSABLE: YES
+          HOS_ORDER_TEST_CONNECTION: Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable
+          HOS_LIVE_TEST_CONNECTION: Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable
+          HOS_ORDER_TEST_TENANT: 10000000-0000-0000-0000-000000000001
+          HOS_LIVE_TEST_TENANT: 10000000-0000-0000-0000-000000000001
+          HOS_ORDER_TEST_OWNER: 20000000-0000-0000-0000-000000000001
+          HOS_LIVE_TEST_OWNER: 20000000-0000-0000-0000-000000000001
+        run: |
+          dotnet test backend/tests/HospitalityOS.Application.Tests/HospitalityOS.Application.Tests.csproj --filter 'FullyQualifiedName~LiveDiningIntegrationTests|FullyQualifiedName~OrderTransactionIntegrationTests' --results-directory "$RUNNER_TEMP/phase9-results" --logger 'trx;LogFileName=phase9.trx'
+          python3 -c 'import sys,xml.etree.ElementTree as E; r=E.parse(sys.argv[1]); rows=r.findall(".//{*}UnitTestResult"); assert len(rows)==2 and all(x.get("outcome")=="Passed" for x in rows), [(x.get("testName"),x.get("outcome")) for x in rows]' "$RUNNER_TEMP/phase9-results/phase9.trx"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase9-rehearsal-results
+          path: ${{ runner.temp }}/phase9-results
