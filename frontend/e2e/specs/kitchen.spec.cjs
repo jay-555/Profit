@@ -56,3 +56,51 @@ test('lost kitchen dispatch response retries identical request after reload',asy
  expect(f.dispatchAttempts).toHaveLength(2);
  expect(f.dispatchAttempts[1]).toEqual(f.dispatchAttempts[0]);
 });
+
+test('kitchen terminals synchronize and recover missed events after reconnect',async({context,page,browser})=>{
+ test.setTimeout(60000);
+ const {f,dispatch}=await confirmed(context,page);
+ const peers=new Map(),held=[];
+ let hold=false;
+ const sep='\u001e';
+ async function hub(ctx){
+  await ctx.route('**/hubs/live-tables/negotiate*',r=>r.fulfill({json:{negotiateVersion:1,connectionId:'fixture',connectionToken:'fixture',availableTransports:[{transport:'WebSockets',transferFormats:['Text']}]}}));
+  await ctx.routeWebSocket('**/hubs/live-tables*',ws=>{
+   const p={ws,subscribed:false};peers.set(ws,p);
+   ws.onClose(()=>peers.delete(ws));
+   ws.onMessage(raw=>{for(const frame of String(raw).split(sep).filter(Boolean)){
+    const m=JSON.parse(frame);
+    if(m.protocol==='json'){ws.send('{}'+sep);continue;}
+    if(m.type===1&&m.target==='Subscribe'){
+     expect(m.arguments).toEqual([f.tenantId,f.outlets[0].id]);
+     const complete=()=>{if(!peers.has(ws))return;p.subscribed=true;ws.send(JSON.stringify({type:3,invocationId:m.invocationId})+sep);};
+     if(hold)held.push(complete);else complete();
+    }
+   }});
+  });
+ }
+ const contexts=[];
+ try{
+  for(let i=0;i<2;i++){const c=await browser.newContext({baseURL:'http://127.0.0.1:4200',serviceWorkers:'block'});contexts.push(c);await f.attach(c);await hub(c);}
+  const a=await contexts[0].newPage(),b=await contexts[1].newPage();
+  for(const p of [a,b]){await p.goto('/kitchen');await expect(p.getByText(/Live connection: subscribed/)).toBeVisible();await expect(p.getByRole('region',{name:'queued',exact:true})).toContainText('No tickets');}
+  await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+  await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
+  await expect(dispatch).toContainText('Kitchen dispatch recorded');
+  const notify=()=>{for(const p of peers.values())if(p.subscribed)p.ws.send(JSON.stringify({type:1,target:'KitchenChanged',arguments:[]})+sep);};
+  notify();
+  for(const p of [a,b])await expect(p.getByRole('region',{name:'queued',exact:true})).toContainText('2 × Paneer');
+  hold=true;
+  for(const p of peers.values()){p.subscribed=false;p.ws.close({code:1011,reason:'fixture disconnect'});}
+  await a.getByRole('button',{name:'Start preparation'}).click();
+  await expect(a.getByRole('region',{name:'preparing',exact:true})).toContainText('2 × Paneer');
+  await expect(b.getByRole('region',{name:'queued',exact:true})).toContainText('2 × Paneer');
+  hold=false;for(const complete of held.splice(0))complete();
+  await expect(b.getByText(/Live connection: subscribed/)).toBeVisible({timeout:20000});
+  await expect(b.getByRole('region',{name:'preparing',exact:true})).toContainText('2 × Paneer',{timeout:10000});
+  await b.getByRole('button',{name:'Mark ready'}).click();
+  await expect(b.getByRole('region',{name:'ready',exact:true})).toContainText('2 × Paneer');
+  notify();
+  await expect(a.getByRole('region',{name:'ready',exact:true})).toContainText('2 × Paneer');
+ }finally{for(const c of contexts)await c.close();}
+});
