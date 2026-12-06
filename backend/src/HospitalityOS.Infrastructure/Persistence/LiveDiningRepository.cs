@@ -12,7 +12,7 @@ public sealed class LiveDiningRepository(IConfiguration configuration) : ILiveDi
         cmd.Parameters.AddWithValue("actor",actor); cmd.Parameters.AddWithValue("table",table);
         return cmd;
     }
-    private static async Task Authorize(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
+    internal static async Task Authorize(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
     {
         await using var cmd = Command(c,tx,"""
             SELECT 1 FROM public.tenants t JOIN public.outlets o ON o.tenant_id=t.id
@@ -43,7 +43,7 @@ public sealed class LiveDiningRepository(IConfiguration configuration) : ILiveDi
         } catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable) { throw new LiveDiningUnavailableException(); }
     }
     // Serialize operational writers per outlet until group-aware locking is introduced.
-    private static async Task LockOutlet(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
+    internal static async Task LockOutlet(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
     {
         await using var cmd=Command(c,tx,"SELECT pg_advisory_xact_lock(hashtextextended(@outlet::text, 0))",tenant,outlet,actor);
         await cmd.ExecuteNonQueryAsync(ct);
@@ -150,6 +150,12 @@ public sealed class LiveDiningRepository(IConfiguration configuration) : ILiveDi
             if(action=="release" && members.Count==1) return new(409,"Cannot release final table; close session instead.");
             if(action!="close" && remaining<guests) return new(400,"Remaining capacity is insufficient.");
             if(action=="close"){
+                // Before schema activation no order writer can succeed. Once present, fail closed on unresolved orders.
+                await using var exists=GroupSql("SELECT to_regclass('public.restaurant_orders') IS NOT NULL");
+                if((bool)(await exists.ExecuteScalarAsync(ct))!){
+                    await using var unresolved=GroupSql("SELECT EXISTS(SELECT 1 FROM public.restaurant_orders WHERE session_id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND status IN ('draft','confirmed'))");
+                    if((bool)(await unresolved.ExecuteScalarAsync(ct))!) return new(409,"Resolve outstanding orders before closing the session.");
+                }
                 await using var close=GroupSql("UPDATE public.dining_sessions SET closed_at=now(),closed_by=@actor WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL");
                 if(await close.ExecuteNonQueryAsync(ct)!=1) return new(409,"Session conflict.");
             }
