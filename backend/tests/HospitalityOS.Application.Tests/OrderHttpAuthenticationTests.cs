@@ -22,6 +22,13 @@ public sealed class OrderHttpAuthenticationTests
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Testing");
+            // Host settings are available during minimal-host bootstrap, before AddInfrastructure.
+            builder.UseSetting("Supabase:Url", "https://fixture.invalid");
+            builder.UseSetting("Supabase:Audience", "authenticated");
+            builder.UseSetting("Supabase:JwtSecret", Secret);
+            builder.UseSetting("Database:AutoMigrate", "false");
+            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1");
+            builder.UseSetting("Orders:Enabled", "false");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
