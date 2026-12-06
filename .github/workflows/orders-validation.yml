@@ -18,7 +18,19 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
+      - name: Clean dependency installation
+        id: clean-install
+        run: npm ci
+      - name: Generate lockfile repair artifact on install failure
+        if: failure() && steps.clean-install.outcome == 'failure'
+        run: npm install --package-lock-only --ignore-scripts
+      - name: Upload candidate lockfile
+        if: failure() && steps.clean-install.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-lockfile-repair
+          path: frontend/package-lock.json
+          if-no-files-found: error
       - run: npm run build
       - run: npm test
   backend:
