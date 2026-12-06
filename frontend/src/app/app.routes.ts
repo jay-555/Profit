@@ -156,6 +156,11 @@ export const routes: Routes = [
         ]
       },
       {
+        path: 'menu/outlet-pricing',
+        canActivate: [permissionGuard(DESK_ACCESS.setup), setupRequiredGuard],
+        loadComponent: () => import('./features/menu/outlet-pricing.component').then(m => m.OutletPricingComponent)
+      },
+      {
         path: 'menu/settings',
         canActivate: [permissionGuard(DESK_ACCESS.menuSettings), setupRequiredGuard],
         data: { menuSettings: true },

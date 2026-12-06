@@ -1,0 +1,36 @@
+<div class="book-page">
+<header class="book-bar"><div><p class="book-kicker">Menu settings · Outlet configuration</p><h1 class="book-title">Outlet pricing</h1></div><a routerLink="/menu/settings">Back to menu settings</a></header>
+<p class="book-note">Choose the active outlet in the desk switcher. Changes affect only that outlet. Blank price inherits the master price.</p>
+@if (!scope()) { <p role="status">Select an active outlet with owner access.</p> }
+@else {
+<section class="book-card pricing" [attr.aria-busy]="busy() || loading()">
+<h2>{{ outlets.selected()?.name }}</h2>
+<button type="button" (click)="load()" [disabled]="busy() || loading()">Reload catalog</button>
+@if (error()) {<p role="alert" class="desk-alert is-error">{{error()}}</p>}
+@if (message()) {<p role="status">{{message()}}</p>}
+@if (loading()) {<p role="status">Loading…</p>}
+<label>Dish <select class="desk-input" [value]="dishId()" [disabled]="busy()" (change)="chooseDish($any($event.target).value)"><option value="">Choose dish</option>@for (i of items();track i.id){<option [value]="i.id">{{i.name}}</option>}</select></label>
+@if (dish();as d){
+<h3>Variants</h3>
+@for(v of d.variants;track v.id){<button type="button" [disabled]="busy()" (click)="choose('variants',v.id,v.name)">{{v.name}} · {{v.price | currency:'INR'}}</button>} @empty {<p>No variants.</p>}
+@for(g of d.modifierGroups;track g.id){
+<h3>{{g.name}}</h3><p class="book-note">Required selections: {{g.minSelections}}–{{g.maxSelections}}. Disabling options may make this group impossible to satisfy.</p>
+@for(o of g.options;track o.id){<button type="button" [disabled]="busy()" (click)="choose('modifier-options',o.id,o.name)">{{o.name}} · {{o.price | currency:'INR'}}</button>}
+}
+}
+@if(selected();as v){
+<h3>{{v.name}}</h3>
+@if(config();as c){
+<p>Master price: {{c.catalogPrice | currency:'INR'}} · {{c.catalogAvailable?'Available':'Unavailable'}}</p>
+<p>Saved effective price: {{c.effectivePrice | currency:'INR'}} · {{c.effectiveAvailable?'Available':'Unavailable'}}</p>
+<p>{{c.priceOverride===null?'Inherited price':'Outlet price override'}}</p>
+<label>Outlet price (INR)<input class="desk-input" inputmode="decimal" [value]="price()" [disabled]="busy()" (input)="price.set($any($event.target).value)" placeholder="Inherit master price"></label>
+@if(!valid()){<p role="alert">Enter a nonnegative price with at most two decimal places and eight whole digits.</p>}
+<label><input type="checkbox" [checked]="available()" [disabled]="busy()" (change)="available.set($any($event.target).checked)"> Available at this outlet</label>
+<p class="book-note">Global and parent availability restrictions still apply.</p>
+<div class="book-actions"><button class="book-primary" type="button" [disabled]="busy() || !valid()" (click)="write()">Save configuration</button><button type="button" [disabled]="busy()" (click)="write(true)">Reset to master</button></div>
+} @else {<button type="button" [disabled]="busy() || loading()" (click)="choose(v.kind,v.id,v.name)">Reload configuration</button>}
+}
+</section>
+}
+</div>

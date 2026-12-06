@@ -1,0 +1,1 @@
+.pricing{display:grid;gap:12px;max-width:760px}.pricing label{display:grid;gap:6px}.pricing input,.pricing select,.pricing button{min-height:44px;max-width:100%}.pricing button{white-space:normal;text-align:start}.pricing :focus-visible{outline:2px solid #B84A1A;outline-offset:2px}.pricing input[type=checkbox]{min-height:0;width:20px;height:20px}.pricing h3{margin:12px 0 0}
