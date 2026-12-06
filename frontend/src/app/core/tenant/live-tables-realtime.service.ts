@@ -1,11 +1,16 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, InjectionToken, inject, signal } from '@angular/core';
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import { AuthService } from '../auth/auth.service';
 import { environment } from '../../../environments/environment';
 
+export const LIVE_TABLES_HUB_BUILDER = new InjectionToken<() => HubConnectionBuilder>('Live tables hub builder', {
+ providedIn: 'root', factory: () => () => new HubConnectionBuilder()
+});
+
 @Injectable()
 export class LiveTablesRealtimeService {
  private readonly auth=inject(AuthService);
+ private readonly buildHub=inject(LIVE_TABLES_HUB_BUILDER);
  private stopCurrent?:()=>void;
  readonly state=signal<'offline'|'connecting'|'subscribed'|'reconnecting'>('offline');
 
@@ -18,7 +23,7 @@ export class LiveTablesRealtimeService {
    let subscribed=false;
    let orderTimer:ReturnType<typeof setTimeout>|undefined;
    const valid=()=>active&&this.auth.user()?.id===user;
-   const connection=new HubConnectionBuilder()
+   const connection=this.buildHub()
      .withUrl(environment.apiBaseUrl.replace(/\/api\/?$/,'')+'/hubs/live-tables',{
        accessTokenFactory:async()=>{
          if(!valid())throw new Error('Session changed');
