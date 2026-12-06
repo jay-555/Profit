@@ -41,10 +41,10 @@ describe('Dining session business workflow', () => {
   function checkTotals(rows: LiveTable[]) {
     const ids = uniqueSessions(rows);
     expect(ids).toEqual(['session']);
-    let totals: ReturnType<typeof aggregateSummaries> = null;
-    orders.sessionSummaries(scope, ids).subscribe(result => { totals = aggregateSummaries(ids, result); });
+    const received: ReturnType<typeof aggregateSummaries>[] = [];
+    orders.sessionSummaries(scope, ids).subscribe(result => { received.push(aggregateSummaries(ids, result)); });
     post('/orders/session-summaries', { sessionIds: ['session'] }).flush([summary]);
-    expect(totals).toEqual({ orders: 3, subtotal: 750 });
+    expect(received).toEqual([{ orders: 3, subtotal: 750 }]);
   }
 
   it('preserves one session total through transfer, merge and release', () => {
