@@ -37,15 +37,17 @@ public sealed partial class OrderRepository
                         OR NOT coalesce(o.is_enabled,true) OR NOT coalesce(o.is_available,true)
                         OR i.unit_price IS DISTINCT FROM (CASE WHEN i.variant_id IS NOT NULL THEN v.price ELSE coalesce(o.price_override,m.base_price) END)
                         OR i.tax_category IS DISTINCT FROM m.tax_category
+                        OR i.item_name IS DISTINCT FROM m.name
+                        OR (i.variant_id IS NOT NULL AND i.variant_name IS DISTINCT FROM v.name)
                         OR (i.variant_id IS NOT NULL AND (v.id IS NULL OR NOT v.is_available))
                         OR EXISTS(
                             SELECT 1 FROM public.restaurant_order_item_modifiers s
                             LEFT JOIN public.modifier_options x ON x.id=s.modifier_option_id AND x.tenant_id=i.tenant_id
                             LEFT JOIN public.modifier_groups g ON g.id=x.modifier_group_id AND g.tenant_id=i.tenant_id AND g.menu_item_id=i.menu_item_id
                             WHERE s.order_item_id=i.id AND s.tenant_id=i.tenant_id AND s.outlet_id=i.outlet_id
-                              AND (g.id IS NULL OR x.id IS NULL OR NOT x.is_available OR s.unit_price IS DISTINCT FROM x.price)
+                              AND (g.id IS NULL OR x.id IS NULL OR NOT x.is_available OR s.unit_price IS DISTINCT FROM x.price OR s.option_name IS DISTINCT FROM x.name OR s.group_name IS DISTINCT FROM g.name)
                         )
-                        OR (i.variant_id IS NULL AND EXISTS(SELECT 1 FROM public.menu_item_variants x WHERE x.menu_item_id=m.id))
+                        OR (i.variant_id IS NULL AND EXISTS(SELECT 1 FROM public.menu_item_variants x WHERE x.menu_item_id=m.id AND x.tenant_id=m.tenant_id))
                         OR EXISTS(
                             SELECT 1 FROM public.modifier_groups g WHERE g.menu_item_id=m.id AND g.tenant_id=i.tenant_id
                               AND (SELECT count(*) FROM public.restaurant_order_item_modifiers s
