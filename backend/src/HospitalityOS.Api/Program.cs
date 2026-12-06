@@ -111,3 +111,6 @@ app.MapHub<HospitalityOS.Api.Realtime.LiveTablesHub>("/hubs/live-tables", option
 }).RequireAuthorization();
 
 app.Run();
+
+// Expose the entry point to the in-process HTTP integration test host.
+public partial class Program { }
