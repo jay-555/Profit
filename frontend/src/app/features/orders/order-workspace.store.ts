@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
-import { Observable, firstValueFrom } from 'rxjs';
+import { Observable, firstValueFrom, switchMap } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
@@ -100,6 +100,12 @@ export class OrderWorkspaceStore implements OnDestroy {
   confirm(){
     if(!this.details()?.items.length)return;
     return this.mutate((s,d)=>this.api.confirm(s,d.order.id,d.order.version));
+  }
+  cancel(reason:string){
+    const text=reason.trim();
+    if(!text||text.length>500)return;
+    return this.mutate((s,d)=>this.api.cancel(s,d.order.id,d.order.version,text).pipe(
+      switchMap(()=>this.api.details(s,d.order.id))));
   }
   ngOnDestroy(){this.destroyed=true;++this.sequence;this.state.set(null);this.unblock();}
 }

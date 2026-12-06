@@ -11,6 +11,7 @@ import { OrdersService } from '../../core/tenant/orders.service';
 import { LiveTablesService, LiveTable } from '../../core/tenant/live-tables.service';
 import { OrderWorkspaceStore, orderError } from './order-workspace.store';
 import { browseMenu } from './order-menu';
+import { recoveryKey, readRecovery } from './order-recovery';
 
 @Component({standalone:true,imports:[RouterLink,CurrencyPipe],providers:[OrderWorkspaceStore],
   templateUrl:'./order-workspace.component.html',styleUrl:'./order-workspace.component.css'})
@@ -38,6 +39,34 @@ export class OrderWorkspaceComponent {
   readonly details=computed(()=>{const d=this.store.details();return this.context()&&d?.order.sessionId===this.session()?d:null;});
   private readonly attempt=signal<{context:NonNullable<ReturnType<typeof this.context>>;id:string}|null>(null);
   readonly pendingCreate=computed(()=>{const a=this.attempt();return a&&a.context===this.context()?a:null;});
+  readonly storageError=signal('');
+  readonly review=signal<{id:string;version:number;action:'confirm'|'cancel'}|null>(null);
+  readonly reason=signal('');
+  readonly feedback=signal('');
+  private key(ctx:NonNullable<ReturnType<typeof this.context>>){return recoveryKey(ctx.scope,ctx.session);}
+  private clearAttempt(ctx:NonNullable<ReturnType<typeof this.context>>,id:string){
+    try{const key=this.key(ctx);if(readRecovery(sessionStorage,key)===id)sessionStorage.removeItem(key);}
+    catch{this.storageError.set('Could not clear recovery record. Reopen the same draft before creating another.');return;}
+    this.attempt.set(null);
+  }
+  canLeave(){return !this.store.busy();}
+  beginReview(action:'confirm'|'cancel'){
+    const d=this.details();
+    if(!this.canEdit()||!d||(action==='confirm'&&!d.items.length))return;
+    this.reason.set('');this.feedback.set('');
+    this.review.set({id:d.order.id,version:d.order.version,action});
+  }
+  async submitReview(){
+    const ctx=this.context(),d=this.details(),review=this.review();
+    if(!ctx||!d||!review||!this.canEdit()||d.order.id!==review.id||d.order.version!==review.version)return;
+    if(review.action==='cancel'&&(!this.reason().trim()||this.reason().trim().length>500))return;
+    if(review.action==='confirm'&&!d.items.length)return;
+    this.review.set(null);
+    if(review.action==='confirm')await this.store.confirm();else await this.store.cancel(this.reason());
+    const expected=review.action==='confirm'?'confirmed':'cancelled';
+    if(this.context()===ctx&&this.details()?.order.id===review.id&&this.details()?.order.status===expected&&!this.store.recoveryRequired())
+      this.feedback.set('Order '+expected+'.');
+  }
   readonly canEdit=computed(()=>!!this.current()&&!!this.details()&&this.store.editable()&&!this.pendingCreate());
   readonly orders=computed(()=>{
     const rows=this.current()?.page.orders??[],d=this.details()?.order;
@@ -47,15 +76,19 @@ export class OrderWorkspaceComponent {
     const ctx=this.context();
     if(!ctx||!this.current()||this.store.busy()||this.store.loading()||this.store.recoveryRequired()&&!this.pendingCreate())return;
     const a=this.pendingCreate()??{context:ctx,id:crypto.randomUUID()};
+    try{sessionStorage.setItem(this.key(ctx),a.id);this.storageError.set('');}
+    catch{this.storageError.set('Draft recovery storage is unavailable. Creation is blocked to avoid duplicate orders.');return;}
     this.attempt.set(a);
     await this.store.create(a.id,ctx.session);
-    if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired())this.attempt.set(null);
+    if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,a.id);
   }
   async recover(){
     const ctx=this.context();
     if(!ctx||!this.current()||this.store.busy()||this.store.loading())return;
-    await this.store.refresh();
-    if(this.context()===ctx&&this.pendingCreate()?.id===this.details()?.order.id&&!this.store.recoveryRequired())this.attempt.set(null);
+    const pending=this.pendingCreate();
+    this.review.set(null);this.feedback.set('');
+    if(pending)await this.store.open(pending.id);else await this.store.refresh();
+    if(this.context()===ctx&&pending&&pending.id===this.details()?.order.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,pending.id);
   }
   addDish(id:string){
     const item=this.current()?.menu.items.find(i=>i.id===id);
@@ -75,6 +108,14 @@ export class OrderWorkspaceComponent {
     if(this.canEdit()&&this.details()?.items.includes(line))void this.store.remove(line.id);
   }
   constructor(){
+    effect(()=>{
+      const ctx=this.context();
+      untracked(()=>{
+        this.review.set(null);this.feedback.set('');this.attempt.set(null);this.storageError.set('');
+        if(ctx)try{const id=readRecovery(sessionStorage,this.key(ctx));if(id)this.attempt.set({context:ctx,id});}
+        catch{this.storageError.set('Draft recovery storage is unavailable.');}
+      });
+    });
     effect(cleanup=>{
       const ctx=this.context();this.reload();
       untracked(()=>{this.result.set(null);this.failure.set(null);this.category.set('');this.search.set('');});
@@ -96,5 +137,5 @@ export class OrderWorkspaceComponent {
     });
   }
   refresh(){if(!this.store.busy())this.reload.update(n=>n+1);}
-  selectOrder(id:string){if(!this.pendingCreate()&&!this.store.busy()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
+  selectOrder(id:string){this.review.set(null);this.feedback.set('');if(!this.pendingCreate()&&!this.store.busy()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
 }
