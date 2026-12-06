@@ -59,6 +59,21 @@ describe('TableSetupComponent', () => {
     expect(summary).toContain('10');
     expect(fixture.nativeElement.textContent).toContain('Ground Floor');
     expect(fixture.nativeElement.textContent).toContain('2 tables · 10 seats');
+    expect(fixture.nativeElement.querySelectorAll('.table-add-card').length).toBe(1);
+  });
+
+  it('opens add table from the dotted card in that area', async () => {
+    dining.get.and.resolveTo(floor);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const card: HTMLButtonElement = fixture.nativeElement.querySelector('.table-add-card');
+    card.click();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Add table');
+    expect(fixture.componentInstance.tableAreaId).toBe('area-1');
   });
 
   it('uses the singular when an area has one table', async () => {

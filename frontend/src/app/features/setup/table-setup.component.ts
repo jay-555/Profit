@@ -20,9 +20,14 @@ type SetupDialog =
   template: `
     <div class="book-page">
       <header class="table-setup-head">
-        <div>
-          <h1 class="book-title">Table Setup</h1>
-          <p class="book-note">Manage your restaurant's dining areas, tables, and seating capacity.</p>
+        <div class="setup-page-title">
+          <span class="setup-page-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="8" rx="1" /><path d="M7 8V5M17 8V5M7 16v3M17 16v3" /></svg>
+          </span>
+          <div>
+            <h1 class="book-title">Table Setup</h1>
+            <p class="book-note">Manage your restaurant's dining areas, tables, and seating capacity.</p>
+          </div>
         </div>
         <button type="button" class="book-primary" (click)="openAddArea()" [disabled]="outletMissing() || saving()">
           Add Area
@@ -34,9 +39,18 @@ type SetupDialog =
       }
 
       <section class="table-summary" aria-label="Table summary">
-        <div class="stat"><span>Total areas</span><strong>{{ totals().areas }}</strong></div>
-        <div class="stat"><span>Total tables</span><strong>{{ totals().tables }}</strong></div>
-        <div class="stat"><span>Total seats</span><strong>{{ totals().seats }}</strong></div>
+        <div class="stat">
+          <span class="setup-page-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20V7l8-3 8 3v13" /><path d="M9 20v-6h6v6" /></svg></span>
+          <div><span>Total areas</span><strong>{{ totals().areas }}</strong></div>
+        </div>
+        <div class="stat">
+          <span class="setup-page-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="8" rx="1" /><path d="M7 8V5M17 8V5M7 16v3M17 16v3" /></svg></span>
+          <div><span>Total tables</span><strong>{{ totals().tables }}</strong></div>
+        </div>
+        <div class="stat">
+          <span class="setup-page-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0" /></svg></span>
+          <div><span>Total seats</span><strong>{{ totals().seats }}</strong></div>
+        </div>
       </section>
 
       @if (loading()) {
@@ -47,12 +61,18 @@ type SetupDialog =
           <p class="book-note">Add an area such as Ground Floor or Rooftop, then add the tables in it.</p>
         </section>
       } @else {
+        <h2 class="desk-section-title">Dining areas</h2>
         @for (area of areas(); track area.id) {
           <section class="book-card" [attr.aria-labelledby]="'area-' + area.id">
             <div class="table-area-head">
-              <div>
-                <h2 [id]="'area-' + area.id">{{ area.name }}</h2>
-                <p class="table-area-meta">{{ countPhrase(area.tables.length, 'table', 'tables') }} · {{ countPhrase(seatCount(area), 'seat', 'seats') }}</p>
+              <div class="setup-page-title">
+                <span class="setup-page-mark" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M4 20V7l8-3 8 3v13" /><path d="M9 20v-6h6v6" /></svg>
+                </span>
+                <div>
+                  <h2 [id]="'area-' + area.id">{{ area.name }}</h2>
+                  <p class="table-area-meta">{{ countPhrase(area.tables.length, 'table', 'tables') }} · {{ countPhrase(seatCount(area), 'seat', 'seats') }}</p>
+                </div>
               </div>
               <div class="book-row-actions">
                 <button type="button" (click)="openAddTable(area.id)">Add Table</button>
@@ -67,27 +87,30 @@ type SetupDialog =
               </div>
             </div>
 
-            @if (area.tables.length === 0) {
-              <p class="book-note">No tables in this area yet.</p>
-            } @else {
-              <div class="table-grid">
-                @for (table of area.tables; track table.id) {
-                  <article class="table-card">
-                    <div>
-                      <strong>Table {{ table.label }}</strong>
-                      <span>{{ table.seats }} seats</span>
+            <div class="table-grid">
+              @for (table of area.tables; track table.id) {
+                <article class="table-card">
+                  <span class="setup-page-mark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="8" rx="1" /><path d="M7 8V5M17 8V5M7 16v3M17 16v3" /></svg>
+                  </span>
+                  <div>
+                    <strong>Table {{ table.label }}</strong>
+                    <span>{{ table.seats }} seats</span>
+                  </div>
+                  <details class="table-menu">
+                    <summary [attr.aria-label]="'Actions for table ' + table.label">···</summary>
+                    <div class="table-menu-panel">
+                      <button type="button" (click)="openEditTable(area.id, table)">Edit</button>
+                      <button type="button" (click)="openDeleteTable(table)">Delete</button>
                     </div>
-                    <details class="table-menu">
-                      <summary [attr.aria-label]="'Actions for table ' + table.label">···</summary>
-                      <div class="table-menu-panel">
-                        <button type="button" (click)="openEditTable(area.id, table)">Edit</button>
-                        <button type="button" (click)="openDeleteTable(table)">Delete</button>
-                      </div>
-                    </details>
-                  </article>
-                }
-              </div>
-            }
+                  </details>
+                </article>
+              }
+              <button type="button" class="table-add-card" (click)="openAddTable(area.id)" [disabled]="saving()">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                Add Table
+              </button>
+            </div>
           </section>
         }
       }

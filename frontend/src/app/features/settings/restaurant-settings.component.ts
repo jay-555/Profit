@@ -21,9 +21,14 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
   template: `
     <div class="book-page">
       <header class="book-bar">
-        <div>
-          <p class="book-kicker">{{ dirty() ? 'Unsaved changes' : 'Saved' }}</p>
-          <h1 class="book-title">General Setup</h1>
+        <div class="setup-page-title">
+          <span class="setup-page-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 20V7l8-3 8 3v13" /><path d="M9 20v-6h6v6" /></svg>
+          </span>
+          <div>
+            <p class="book-kicker">{{ dirty() ? 'Unsaved changes' : 'Saved' }}</p>
+            <h1 class="book-title">General Setup</h1>
+          </div>
         </div>
       </header>
 

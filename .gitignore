@@ -39,3 +39,6 @@ supabase/.branches/
 supabase/.temp/
 .env
 .env.local
+
+
+environment.development.ts

@@ -1224,6 +1224,93 @@
   flex-wrap: wrap;
 }
 
+.setup-page-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.setup-page-mark {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+}
+
+.stat .setup-page-mark {
+  display: inline-flex;
+  color: var(--accent-ink);
+  font-size: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.setup-page-mark svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.table-summary .stat {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.table-card .setup-page-mark,
+.table-summary .setup-page-mark,
+.table-area-head .setup-page-mark {
+  width: 36px;
+  height: 36px;
+}
+
+.table-add-card {
+  min-height: 72px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.table-add-card svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.table-add-card:hover {
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  border-color: var(--accent-ink);
+}
+
+.table-add-card:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .table-summary {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1261,7 +1348,7 @@
 .table-card {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   min-height: 72px;
   padding: 10px 8px 10px 12px;
