@@ -7,6 +7,37 @@ namespace HospitalityOS.Application.Tests;
 public class RolePermissionsTests
 {
     [Fact]
+    public void Reserved_Permissions_Are_Unique_And_Not_Granted()
+    {
+        Assert.Equal(Permissions.Reserved.Count, Permissions.Reserved.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        foreach (var permission in Permissions.Reserved)
+        {
+            Assert.DoesNotContain(permission, Permissions.All);
+            foreach (var role in AppRoles.All)
+                Assert.False(RolePermissions.HasPermission(role, permission));
+        }
+    }
+
+    [Theory]
+    [InlineData("owner")]
+    [InlineData("admin")]
+    [InlineData("staff")]
+    [InlineData("viewer")]
+    public void Unknown_Permission_Is_Denied(string role)
+    {
+        Assert.False(RolePermissions.HasPermission(role, "unknown:permission"));
+        Assert.False(RolePermissions.HasPermission(role, ""));
+    }
+
+    [Fact]
+    public void Returned_Grants_Cannot_Mutate_Role_Map()
+    {
+        var grants = RolePermissions.GetPermissionsForRole(AppRoles.Staff);
+        Assert.Throws<NotSupportedException>(() => ((ICollection<string>)grants).Add(Permissions.TenantManage));
+        Assert.False(RolePermissions.HasPermission(AppRoles.Staff, Permissions.TenantManage));
+    }
+
+    [Fact]
     public void Owner_Has_All_Permissions()
     {
         foreach (var permission in Permissions.All)

@@ -52,7 +52,7 @@ public static class RolePermissions
             return Array.Empty<string>();
         }
 
-        return permissions;
+        return Array.AsReadOnly(permissions.ToArray());
     }
 
     public static bool HasPermission(string? role, string permission)
@@ -62,6 +62,8 @@ public static class RolePermissions
             return false;
         }
 
-        return permissions.Contains(permission);
+        return !string.IsNullOrWhiteSpace(permission) &&
+            Permissions.All.Contains(permission, StringComparer.OrdinalIgnoreCase) &&
+            permissions.Contains(permission);
     }
 }
