@@ -1,0 +1,87 @@
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { firstValueFrom, forkJoin, timeout } from 'rxjs';
+import { environment } from '../../../environments/environment';
+import { OrderWorkspaceStore } from '../orders/order-workspace.store';
+import { KitchenTicket, validTickets } from '../orders/kot-dispatch.component';
+type Status='queued'|'preparing'|'ready'|'served';
+type Line={id:string;itemName:string;variantName:string|null;quantity:number;notes:string|null;modifiers:{groupName:string;optionName:string}[]};
+type Detail={ticket:KitchenTicket;orderId:string;sessionId:string;lines:Line[]};
+type Page={tickets:KitchenTicket[];hasMore:boolean;offset:number;limit:number};
+@Component({standalone:true,providers:[OrderWorkspaceStore],template:`
+<section class="book-page">
+<header class="book-bar"><div><p class="book-note">OPERATIONS · KITCHEN</p><h1 class="book-title">Kitchen display</h1><p>Selected outlet · preparation queue</p></div><button type="button" [disabled]="busy() || loading() || !scope()" (click)="refresh()">Refresh kitchen</button></header>
+@if(!scope()){<p role="status">Select an active outlet with owner access.</p>}
+@else{
+<label>Kitchen station <select class="desk-input" [value]="station()" [disabled]="busy()" (change)="station.set($any($event.target).value)"><option value="">All stations on this page</option>@for(s of stations();track s.id){<option [value]="s.id">{{s.name}}</option>}</select></label>
+<button type="button" [disabled]="busy()" (click)="history.set(!history());refresh()">{{history()?'Show active tickets':'Show served history'}}</button>
+@if(error()){<p role="alert">{{error()}}</p>}
+@if(loading()){<p role="status">Loading kitchen tickets…</p>}
+@if(!loading() && !error()){
+<div class="kds-grid">
+@for(lane of lanes();track lane){
+<section class="book-card kds-lane" [attr.aria-label]="lane"><h2>{{lane}} · {{visible(lane).length}}</h2>
+@for(d of visible(lane);track d.ticket.id){
+<article class="kds-ticket" [attr.data-status]="lane"><h3>Ticket {{d.ticket.id.slice(0,8)}}</h3><p>{{d.ticket.stationName}} · Order {{d.orderId.slice(0,8)}}</p><p>Session {{d.sessionId.slice(0,8)}}</p>
+@for(i of d.lines;track i.id){<div class="kds-line"><strong>{{i.quantity}} × {{i.itemName}}</strong>@if(i.variantName){<p>{{i.variantName}}</p>}@for(m of i.modifiers;track $index){<p>{{m.groupName}}: {{m.optionName}}</p>}@if(i.notes){<p class="kds-note">Instructions: {{i.notes}}</p>}</div>}
+@if(lane!=='served'){<button class="book-primary" type="button" [disabled]="busy() || loading()" (click)="transition(d)">{{lane==='queued'?'Start preparation':lane==='preparing'?'Mark ready':'Mark served'}}</button>}
+</article>
+}@empty{<p>No tickets on this page.</p>}
+<div class="book-actions"><button type="button" [disabled]="busy() || offsets()[lane]===0" (click)="page(lane,-1)">Previous</button><button type="button" [disabled]="busy() || !more()[lane]" (click)="page(lane,1)">Next</button></div>
+</section>
+}
+</div>}
+}
+</section>`,styles:[`
+.kds-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;margin-top:1rem}.kds-lane{padding:1rem;min-width:0}.kds-ticket{border:1px solid #a1a1aa;border-top:4px solid #d97706;border-radius:.6rem;padding:.8rem;margin:.8rem 0;overflow-wrap:anywhere}.kds-ticket[data-status=preparing]{border-top-color:#2563eb}.kds-ticket[data-status=ready]{border-top-color:#15803d}.kds-line{border-top:1px solid #a1a1aa;padding:.6rem 0}.kds-note{font-weight:600}.kds-ticket button{min-height:44px;width:100%}@media(max-width:900px){.kds-grid{grid-template-columns:1fr}}
+`]})
+export class KitchenComponent{
+ private readonly store=inject(OrderWorkspaceStore);
+ private readonly http=inject(HttpClient);
+ readonly scope=this.store.scope;
+ readonly station=signal('');
+ readonly history=signal(false);
+ readonly lanes=computed<Status[]>(()=>this.history()?['served']:['queued','preparing','ready']);
+ readonly rows=signal<Detail[]>([]);
+ readonly loading=signal(false);
+ readonly busy=signal(false);
+ readonly error=signal('');
+ readonly offsets=signal<Record<Status,number>>({queued:0,preparing:0,ready:0,served:0});
+ readonly more=signal<Partial<Record<Status,boolean>>>({});
+ readonly stations=computed(()=>Array.from(new Map(this.rows().map(d=>[d.ticket.stationId,{id:d.ticket.stationId,name:d.ticket.stationName}])).values()));
+ private generation=0;
+ private readonly base=environment.apiBaseUrl+'/tenants/current/kot/tickets';
+ constructor(){effect(cleanup=>{const s=this.scope();untracked(()=>{this.rows.set([]);this.station.set('');this.offsets.set({queued:0,preparing:0,ready:0,served:0});this.error.set('');this.loading.set(false);if(s)void this.refresh();});cleanup(()=>{++this.generation;});});}
+ visible(lane:Status){return this.rows().filter(d=>d.ticket.status===lane&&(!this.station()||d.ticket.stationId===this.station()));}
+ private headers(s:NonNullable<ReturnType<typeof this.scope>>){return {'X-Tenant-Id':s.tenantId,'X-Outlet-Id':s.outletId};}
+ async page(lane:Status,delta:number){if(this.busy()||this.loading()||(delta>0&&!this.more()[lane]))return;this.offsets.update(o=>({...o,[lane]:Math.max(0,o[lane]+delta*20)}));await this.refresh();}
+ async refresh(){
+  const s=this.scope();if(!s||this.busy())return;
+  const seq=++this.generation,headers=this.headers(s),lanes=this.lanes(),offsets=this.offsets();
+  this.loading.set(true);this.error.set('');this.rows.set([]);
+  try{
+   const pages=await firstValueFrom(forkJoin(lanes.map(status=>this.http.get<Page>(this.base,{headers,params:{status,offset:offsets[status],limit:20}}))).pipe(timeout(15000)));
+   if(seq!==this.generation||this.scope()!==s)return;
+   if(pages.some((p,i)=>!Array.isArray(p.tickets)||p.tickets.length>20||(p.tickets.length>0&&!validTickets(p.tickets))||p.tickets.some(t=>t.status!==lanes[i])||p.offset!==offsets[lanes[i]]||p.limit!==20||typeof p.hasMore!=='boolean'))throw new Error('Invalid queue');
+   const tickets=pages.flatMap(p=>p.tickets);
+   const details=tickets.length?await firstValueFrom(forkJoin(tickets.map(t=>this.http.get<Detail>(this.base+'/'+t.id,{headers}))).pipe(timeout(15000))):[];
+   if(seq!==this.generation||this.scope()!==s)return;
+   if(details.some((d,i)=>!validTickets([d.ticket])||d.ticket.id!==tickets[i].id||d.ticket.status!==tickets[i].status||d.ticket.version!==tickets[i].version||!Array.isArray(d.lines)||!d.lines.length||d.lines.some(l=>typeof l.itemName!=='string'||!Number.isInteger(l.quantity)||l.quantity<1||!Array.isArray(l.modifiers))))throw new Error('Queue changed');
+   this.rows.set(details);this.more.set(Object.fromEntries(lanes.map((l,i)=>[l,pages[i].hasMore])));
+   if(!this.stations().some(x=>x.id===this.station()))this.station.set('');
+  }catch(e){if(seq===this.generation&&this.scope()===s)this.error.set(this.message(e));}
+  finally{if(seq===this.generation)this.loading.set(false);}
+ }
+ private message(e:unknown){const status=e instanceof HttpErrorResponse?e.status:0;return status===503?'Kitchen operations are unavailable.':status===401||status===403?'Kitchen access denied.':status===409?'Ticket changed. Refresh before retrying.':'Kitchen data could not be verified. Refresh before retrying.';}
+ async transition(d:Detail){
+  const s=this.scope(),action=({queued:'start',preparing:'ready',ready:'serve'} as Record<string,string>)[d.ticket.status];
+  if(!s||!action||this.busy()||this.loading()||this.error()||!this.rows().includes(d))return;
+  this.busy.set(true);let failure='';
+  try{const t=await firstValueFrom(this.http.post<unknown>(this.base+'/'+d.ticket.id+'/'+action,{version:d.ticket.version},{headers:this.headers(s)}).pipe(timeout(15000)));if(!validTickets([t])||(t as KitchenTicket).id!==d.ticket.id||(t as KitchenTicket).version!==d.ticket.version+1)throw new Error('Invalid transition');}
+  catch(e){failure=this.message(e);}
+  finally{this.busy.set(false);}
+  if(this.scope()!==s){void this.refresh();return;}
+  if(failure){this.rows.set([]);this.error.set(failure);return;}
+  await this.refresh();
+ }
+}
