@@ -1,4 +1,5 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { DiningArea, bulkPreview, floorTotals } from '../../core/models/dining-setup.models';
@@ -16,9 +17,10 @@ type SetupDialog =
 @Component({
   selector: 'app-table-setup',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, RouterLink],
   template: `
     <div class="book-page">
+      <nav aria-label="Breadcrumb"><a routerLink="/setup">Setup</a> / Tables &amp; Areas</nav>
       <header class="table-setup-head">
         <div class="setup-page-title">
           <span class="setup-page-mark" aria-hidden="true">
@@ -29,7 +31,7 @@ type SetupDialog =
             <p class="book-note">Manage your restaurant's dining areas, tables, and seating capacity.</p>
           </div>
         </div>
-        <button type="button" class="book-primary" (click)="openAddArea()" [disabled]="outletMissing() || saving()">
+        <button type="button" class="book-primary" (click)="openAddArea()" [disabled]="!ready() || saving()">
           Add Area
         </button>
       </header>
@@ -38,6 +40,13 @@ type SetupDialog =
         <div class="desk-alert auth-alert is-error" role="alert">{{ errorMessage() }}</div>
       }
 
+      @if (successMessage()) {
+        <p class="desk-alert" role="status">{{ successMessage() }}</p>
+      }
+      @if (outletMissing()) {
+        <p class="book-note">Create an active outlet before configuring tables. <a routerLink="/setup/outlets">Manage outlets</a></p>
+      }
+      <p class="book-note">Tables are configured for the first active outlet. Table numbers must be unique across its dining areas.</p>
       <section class="table-summary" aria-label="Table summary">
         <div class="stat">
           <span class="setup-page-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20V7l8-3 8 3v13" /><path d="M9 20v-6h6v6" /></svg></span>
@@ -55,6 +64,8 @@ type SetupDialog =
 
       @if (loading()) {
         <p class="book-note">Loading tables...</p>
+      } @else if (!ready()) {
+        <button type="button" (click)="reload()">Retry loading tables</button>
       } @else if (areas().length === 0) {
         <section class="book-card">
           <h2>No dining areas yet</h2>
@@ -62,7 +73,11 @@ type SetupDialog =
         </section>
       } @else {
         <h2 class="desk-section-title">Dining areas</h2>
-        @for (area of areas(); track area.id) {
+        <label>Find dining areas or tables
+          <input class="desk-input" type="search" [ngModel]="search()" (ngModelChange)="search.set($event)" placeholder="Area name or table number" />
+        </label>
+        @if (!visibleAreas().length) { <p class="book-note">No matching areas or tables.</p> }
+        @for (area of visibleAreas(); track area.id) {
           <section class="book-card" [attr.aria-labelledby]="'area-' + area.id">
             <div class="table-area-head">
               <div class="setup-page-title">
@@ -88,7 +103,7 @@ type SetupDialog =
             </div>
 
             <div class="table-grid">
-              @for (table of area.tables; track table.id) {
+              @for (table of visibleTables(area); track table.id) {
                 <article class="table-card">
                   <span class="setup-page-mark" aria-hidden="true">
                     <svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="8" rx="1" /><path d="M7 8V5M17 8V5M7 16v3M17 16v3" /></svg>
@@ -128,7 +143,7 @@ type SetupDialog =
               <h2 id="dialog-title">Add area</h2>
               <label>
                 Area name
-                <input class="desk-input" name="areaName" [(ngModel)]="areaName" />
+                <input class="desk-input" name="areaName" maxlength="80" [(ngModel)]="areaName" />
               </label>
               <div class="book-row-actions">
                 <button type="button" (click)="closeDialog()">Cancel</button>
@@ -139,7 +154,7 @@ type SetupDialog =
               <h2 id="dialog-title">Rename area</h2>
               <label>
                 Area name
-                <input class="desk-input" name="areaName" [(ngModel)]="areaName" />
+                <input class="desk-input" name="areaName" maxlength="80" [(ngModel)]="areaName" />
               </label>
               <div class="book-row-actions">
                 <button type="button" (click)="closeDialog()">Cancel</button>
@@ -166,11 +181,11 @@ type SetupDialog =
               </label>
               <label>
                 Table number
-                <input class="desk-input" name="tableLabel" [(ngModel)]="tableLabel" />
+                <input class="desk-input" name="tableLabel" maxlength="40" [(ngModel)]="tableLabel" />
               </label>
               <label>
                 Seating capacity
-                <input class="desk-input" name="tableSeats" type="number" min="1" max="99" [(ngModel)]="tableSeats" />
+                <input class="desk-input" name="tableSeats" type="number" step="1" min="1" max="99" [(ngModel)]="tableSeats" />
               </label>
               <div class="book-row-actions">
                 <button type="button" (click)="closeDialog()">Cancel</button>
@@ -189,11 +204,11 @@ type SetupDialog =
               </label>
               <label>
                 Table number
-                <input class="desk-input" name="tableLabel" [(ngModel)]="tableLabel" />
+                <input class="desk-input" name="tableLabel" maxlength="40" [(ngModel)]="tableLabel" />
               </label>
               <label>
                 Seating capacity
-                <input class="desk-input" name="tableSeats" type="number" min="1" max="99" [(ngModel)]="tableSeats" />
+                <input class="desk-input" name="tableSeats" type="number" step="1" min="1" max="99" [(ngModel)]="tableSeats" />
               </label>
               <div class="book-row-actions">
                 <button type="button" (click)="closeDialog()">Cancel</button>
@@ -220,22 +235,26 @@ type SetupDialog =
               </label>
               <label>
                 Starting number
-                <input class="desk-input" name="bulkStart" type="number" min="1" [(ngModel)]="bulkStart" />
+                <input class="desk-input" name="bulkStart" type="number" step="1" min="1" [(ngModel)]="bulkStart" />
               </label>
               <label>
                 Ending number
-                <input class="desk-input" name="bulkEnd" type="number" min="1" [(ngModel)]="bulkEnd" />
+                <input class="desk-input" name="bulkEnd" type="number" step="1" min="1" [(ngModel)]="bulkEnd" />
               </label>
               <label>
                 Seats per table
-                <input class="desk-input" name="bulkSeats" type="number" min="1" max="99" [(ngModel)]="bulkSeats" />
+                <input class="desk-input" name="bulkSeats" type="number" step="1" min="1" max="99" [(ngModel)]="bulkSeats" />
               </label>
               @if (preview(); as count) {
                 <p class="book-note">{{ countPhrase(count.tables, 'table', 'tables') }} · {{ countPhrase(count.seats, 'seat', 'seats') }}</p>
               }
+              @if (bulkConflictLabels().length) {
+                <p role="alert">A table with this number already exists. Conflicting numbers: {{ bulkConflictLabels().join(', ') }}</p>
+              }
+              @if (!preview()) { <p class="book-note">Enter a valid range of up to 100 tables and 1–99 seats per table.</p> }
               <div class="book-row-actions">
                 <button type="button" (click)="closeDialog()">Cancel</button>
-                <button type="button" class="book-primary" (click)="saveBulk()" [disabled]="saving() || !preview()">
+                <button type="button" class="book-primary" (click)="saveBulk()" [disabled]="saving() || !preview() || bulkConflictLabels().length > 0">
                   Create {{ countPhrase(preview()?.tables ?? 0, 'table', 'tables') }}
                 </button>
               </div>
@@ -256,6 +275,14 @@ export class TableSetupComponent implements OnInit {
   readonly errorMessage = signal<string | null>(null);
   readonly dialogError = signal<string | null>(null);
   readonly dialog = signal<SetupDialog | null>(null);
+  readonly ready = signal(false);
+  readonly successMessage = signal<string | null>(null);
+  readonly search = signal('');
+  readonly visibleAreas = computed(() => {
+    const query = this.search().trim().toLowerCase();
+    return this.areas().filter(area => !query || area.name.toLowerCase().includes(query) ||
+      area.tables.some(table => table.label.toLowerCase().includes(query)));
+  });
   readonly totals = computed(() => floorTotals(this.areas()));
 
   areaName = '';
@@ -276,6 +303,26 @@ export class TableSetupComponent implements OnInit {
 
   seatCount(area: DiningArea): number {
     return area.tables.reduce((sum, table) => sum + table.seats, 0);
+  }
+
+  visibleTables(area: DiningArea): DiningArea['tables'] {
+    const query = this.search().trim().toLowerCase();
+    return !query || area.name.toLowerCase().includes(query) ? area.tables :
+      area.tables.filter(table => table.label.toLowerCase().includes(query));
+  }
+
+  bulkConflictLabels(): string[] {
+    if (!this.preview()) return [];
+    const labels = new Set(this.areas().flatMap(area => area.tables.map(table => table.label)));
+    return Array.from({ length: Number(this.bulkEnd) - Number(this.bulkStart) + 1 },
+      (_, index) => String(Number(this.bulkStart) + index)).filter(label => labels.has(label));
+  }
+
+  private validAreaName(): boolean {
+    const name = this.areaName.trim();
+    if (name.length > 0 && name.length <= 80) return true;
+    this.dialogError.set('Enter an area name of 1–80 characters.');
+    return false;
   }
 
   preview() {
@@ -331,7 +378,8 @@ export class TableSetupComponent implements OnInit {
   }
 
   async saveArea(): Promise<void> {
-    await this.commit(() => this.dining.addArea(this.areaName));
+    if (this.dialog()?.type !== 'add-area' || !this.validAreaName()) return;
+    await this.commit(() => this.dining.addArea(this.areaName.trim()));
   }
 
   async saveRename(): Promise<void> {
@@ -339,7 +387,8 @@ export class TableSetupComponent implements OnInit {
     if (current?.type !== 'rename-area') {
       return;
     }
-    await this.commit(() => this.dining.renameArea(current.areaId, this.areaName));
+    if (!this.validAreaName()) return;
+    await this.commit(() => this.dining.renameArea(current.areaId, this.areaName.trim()));
   }
 
   async confirmDeleteArea(): Promise<void> {
@@ -352,12 +401,26 @@ export class TableSetupComponent implements OnInit {
 
   async saveTable(): Promise<void> {
     const current = this.dialog();
+    if (current?.type !== 'add-table' && current?.type !== 'edit-table') return;
     const seats = Number(this.tableSeats);
-    if (current?.type === 'edit-table') {
-      await this.commit(() => this.dining.updateTable(current.tableId, this.tableAreaId, this.tableLabel, seats));
+    const label = this.tableLabel.trim();
+    if (!label || label.length > 40) {
+      this.dialogError.set('Enter a table number of 1–40 characters.');
       return;
     }
-    await this.commit(() => this.dining.addTable(this.tableAreaId, this.tableLabel, seats));
+    if (!Number.isInteger(seats) || seats < 1 || seats > 99) {
+      this.dialogError.set('Seating capacity must be a whole number from 1 to 99.');
+      return;
+    }
+    if (!this.areas().some(area => area.id === this.tableAreaId)) {
+      this.dialogError.set('Select a dining area.');
+      return;
+    }
+    if (current?.type === 'edit-table') {
+      await this.commit(() => this.dining.updateTable(current.tableId, this.tableAreaId, label, seats));
+      return;
+    }
+    await this.commit(() => this.dining.addTable(this.tableAreaId, label, seats));
   }
 
   async confirmDeleteTable(): Promise<void> {
@@ -369,9 +432,12 @@ export class TableSetupComponent implements OnInit {
   }
 
   async saveBulk(): Promise<void> {
-    if (!this.preview()) {
+    if (this.dialog()?.type !== 'bulk' || !this.preview()) return;
+    if (this.bulkConflictLabels().length) {
+      this.dialogError.set('A table with this number already exists.');
       return;
     }
+    if (!this.areas().some(area => area.id === this.tableAreaId)) return;
     await this.commit(() => this.dining.addTables(
       this.tableAreaId,
       Number(this.bulkStart),
@@ -385,13 +451,16 @@ export class TableSetupComponent implements OnInit {
     this.dialog.set(next);
   }
 
-  private async reload(): Promise<void> {
+  async reload(): Promise<void> {
+    if (this.saving()) return;
+    this.ready.set(false);
     this.loading.set(true);
     this.errorMessage.set(null);
     try {
       const floor = await this.dining.get();
       this.areas.set(floor.areas);
       this.outletMissing.set(false);
+      this.ready.set(true);
     } catch (error) {
       const message = extractApiErrorMessage(error);
       this.errorMessage.set(message);
@@ -402,12 +471,15 @@ export class TableSetupComponent implements OnInit {
   }
 
   private async commit(request: () => Promise<{ areas: DiningArea[] }>): Promise<void> {
+    if (this.saving() || !this.ready()) return;
     this.dialogError.set(null);
+    this.successMessage.set(null);
     this.saving.set(true);
     try {
       const floor = await request();
       this.areas.set(floor.areas);
       this.dialog.set(null);
+      this.successMessage.set('Table configuration saved.');
     } catch (error) {
       this.dialogError.set(extractApiErrorMessage(error));
     } finally {
