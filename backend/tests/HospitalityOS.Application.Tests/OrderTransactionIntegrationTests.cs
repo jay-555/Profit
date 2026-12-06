@@ -147,6 +147,35 @@ public sealed class OrderTransactionIntegrationTests
             Assert.Equal(409,(await Customize(3,[cheese])).StatusCode);
             Assert.Equal(1020m,(await CustomDetails()).Subtotal);
             Assert.Equal(4L,(long)(await Sql("SELECT count(*) FROM public.restaurant_order_events WHERE order_id=@id",("id",custom)))!);
+            // Optional second gate: both pending override schemas must be installed in the disposable DB.
+            if(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_OUTLET_PRICING")=="YES"){
+                var enabledConfig=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
+                    ["ConnectionStrings:DefaultConnection"]=connection,["OutletPricing:Enabled"]="true"}).Build();
+                var priced=new OrderRepository(enabledConfig);
+                var variants=new OutletVariantRepository(enabledConfig);
+                var modifiers=new OutletModifierRepository(enabledConfig);
+                Assert.Equal(200,(await variants.WriteAsync(tenant,outlet,actor,variant,480m,true,false,ct)).StatusCode);
+                Assert.Equal(200,(await modifiers.WriteAsync(tenant,outlet,actor,cheese,0m,true,false,ct)).StatusCode);
+                Assert.Equal(404,(await variants.WriteAsync(tenant,outlet,actor,Guid.NewGuid(),0m,true,false,ct)).StatusCode);
+                var pricedOrder=Guid.NewGuid();var pricedLine=Guid.NewGuid();
+                Assert.Equal(201,(await Create(pricedOrder)).StatusCode);
+                var result=await priced.ChangeItemAsync(tenant,outlet,actor,pricedOrder,pricedLine,menu,0,2,null,OrderItemAction.Add,ct,variant,[cheese]);
+                Assert.Equal(200,result.StatusCode);
+                Assert.Equal(960m,Assert.IsType<OrderDetails>(result.Data).Subtotal);
+                Assert.Equal(200,(await modifiers.WriteAsync(tenant,outlet,actor,cheese,null,true,true,ct)).StatusCode);
+                Assert.Equal(409,(await priced.ConfirmAsync(tenant,outlet,actor,pricedOrder,1,ct)).StatusCode);
+                var refreshed=await priced.ChangeItemAsync(tenant,outlet,actor,pricedOrder,pricedLine,null,1,2,null,OrderItemAction.Customize,ct,variant,[cheese]);
+                Assert.Equal(200,refreshed.StatusCode);
+                Assert.Equal(1040m,Assert.IsType<OrderDetails>(refreshed.Data).Subtotal);
+                Assert.Equal(200,(await variants.WriteAsync(tenant,outlet,actor,variant,null,false,false,ct)).StatusCode);
+                Assert.Equal(409,(await priced.ConfirmAsync(tenant,outlet,actor,pricedOrder,2,ct)).StatusCode);
+                Assert.Equal(200,(await variants.WriteAsync(tenant,outlet,actor,variant,480m,true,false,ct)).StatusCode);
+                Assert.Equal(200,(await priced.ConfirmAsync(tenant,outlet,actor,pricedOrder,2,ct)).StatusCode);
+                Assert.Equal(200,(await variants.WriteAsync(tenant,outlet,actor,variant,0m,true,false,ct)).StatusCode);
+                Assert.Equal(1040m,Assert.IsType<OrderDetails>((await priced.DetailsAsync(tenant,outlet,actor,pricedOrder,ct)).Data).Subtotal);
+                Assert.Equal(1020m,(await CustomDetails()).Subtotal);
+                Assert.Equal(200,(await variants.WriteAsync(tenant,outlet,actor,variant,null,true,true,ct)).StatusCode);
+            }
             var draft=Guid.NewGuid();
             Assert.Equal(201,(await Create(draft)).StatusCode);
             Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,draft,0,"Test cancellation",ct)).StatusCode);
