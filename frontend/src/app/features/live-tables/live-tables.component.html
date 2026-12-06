@@ -28,7 +28,8 @@
        @for (t of group.tables; track t.tableId) {
          <button type="button" class="live-table" [attr.data-status]="t.status" [attr.aria-pressed]="selectedId()===t.tableId" [disabled]="busy()" (click)="select(t.tableId)">
            <strong>{{ t.label }}</strong><span>{{ t.seats }} seats</span><span class="live-status">{{ t.status }}</span>
-           @if (t.guestCount !== null) {<span>{{ t.guestCount }} guests</span>}
+           @if (t.guestCount !== null) {<span>{{ t.guestCount }} session guests</span>}
+           @if (linkedCount(t)>1) {<span>Linked · {{ linkedCount(t) }} tables</span>}
          </button>
        }
      </div></section>
@@ -36,16 +37,27 @@
    @if (selected(); as t) {
      <section class="book-card"><div class="book-bar"><h2>{{ t.label }} — {{ t.areaName }}</h2><div class="book-actions"><button type="button" [disabled]="busy()" (click)="select(null)">Close details</button></div></div>
        <p>Status: {{ t.status }} · Capacity: {{ t.seats }} seats</p>
-       @if(t.sessionId){<p>Active dining session · {{ t.guestCount }} guests</p>}
+       @if(t.sessionId){<p>Active dining session · {{ t.guestCount }} guests across {{ members().length }} table(s) · {{ capacity() }} combined seats</p>
+       <div class="live-grid">@for(m of members();track m.tableId){<button type="button" class="live-table" data-status="occupied" [disabled]="busy()" [attr.aria-pressed]="m.tableId===t.tableId" (click)="select(m.tableId)"><strong>{{ m.label }}</strong><span>{{ m.areaName }} · {{ m.seats }} seats</span></button>}</div>}
        <div class="desk-form">
        @if(t.status==='available' && !t.sessionId){
          <label>Number of guests <input class="desk-input" type="number" min="1" [max]="t.seats" step="1" [disabled]="busy()" [value]="guests()" (input)="guests.set($any($event.target).valueAsNumber)" /></label>
          <div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || !canChange(t,'open',guests())" (click)="change('open')">Open dining session</button></div>
        } @else if(t.status==='occupied' && t.sessionId){
-         @if(confirming()){
-           <p>Confirm closing this dining session and moving the table to cleaning. Order and billing checks are not integrated yet.</p>
+         @if(groupAction(); as a){
+           <h3>{{ a === 'merge' ? 'Merge table' : a === 'transfer' ? 'Transfer table' : 'Release table' }}</h3>
+           @if(a!=='release'){
+             <label>Destination <select class="desk-input" [disabled]="busy()" [value]="destinationId()" (change)="destinationId.set($any($event.target).value)"><option value="">Select available table</option>@for(d of destinations();track d.tableId){<option [value]="d.tableId">{{ d.areaName }} · {{ d.label }} · {{ d.seats }} seats</option>}</select></label>
+             @if(!destinations().length){<p>No eligible destination tables.</p>}
+           }
+           @if(a==='release'){<p>Release {{ t.label }} for cleaning while keeping the session active.</p>}
+           @if(a==='transfer'){<p>Move this assignment to the destination and mark {{ t.label }} for cleaning.</p>}
+           @if(a==='merge'){<p>Attach the destination to this dining session.</p>}
+           <div class="book-actions"><button type="button" [disabled]="busy()" (click)="resetGroup()">Cancel</button><button type="button" class="book-primary" [disabled]="busy() || !groupAllowed()" (click)="submitGroup()">Confirm {{ a }}</button></div>
+         } @else if(confirming()){
+           <p>Confirm closing this dining session and moving all {{ members().length }} assigned table(s) to cleaning. Order and billing checks are not integrated yet.</p>
            <div class="book-actions"><button type="button" [disabled]="busy()" (click)="confirming.set(false)">Cancel</button><button type="button" class="book-primary" [disabled]="busy()" (click)="change('close')">Confirm close</button></div>
-         } @else {<div class="book-actions"><button type="button" [disabled]="busy()" (click)="confirming.set(true)">Close dining session</button></div>}
+         } @else {<div class="book-actions"><button type="button" [disabled]="busy()" (click)="beginGroup('transfer')">Transfer table</button><button type="button" [disabled]="busy()" (click)="beginGroup('merge')">Merge table</button><button type="button" [disabled]="busy() || !canRelease()" (click)="beginGroup('release')">Release table</button><button type="button" [disabled]="busy()" (click)="confirming.set(true)">Close dining session</button></div>}
        } @else if(t.status==='cleaning' && !t.sessionId){
          <div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || !canChange(t,'ready',guests())" (click)="change('ready')">Mark table ready</button></div>
        } @else {<p role="alert">Table and session status disagree. Refresh and contact your administrator if this persists.</p>}

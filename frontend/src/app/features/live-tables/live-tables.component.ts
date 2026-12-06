@@ -4,10 +4,10 @@ import { RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
-import { LiveTable, LiveTableAction, LiveTableStatus, LiveTablesService } from '../../core/tenant/live-tables.service';
+import { LiveTable, GroupAction, LiveTableAction, LiveTableStatus, LiveTablesService } from '../../core/tenant/live-tables.service';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { firstValueFrom } from 'rxjs';
-import { canChange } from './live-table-actions';
+import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
  selector:'app-live-tables', standalone:true, imports:[RouterLink,PageStateComponent],
  templateUrl:'./live-tables.component.html', styleUrl:'./live-tables.component.css'
@@ -42,14 +42,32 @@ export class LiveTablesComponent {
  private destroyed=false;
  private readonly destroyRef=inject(DestroyRef);
  readonly canChange=canChange;
- select(id:string|null){if(this.busy())return;this.selectedId.set(id);this.guests.set(1);this.confirming.set(false);}
+ readonly groupAction=signal<GroupAction|null>(null);
+ readonly destinationId=signal('');
+ readonly members=computed(()=>{const t=this.selected();return t?sessionMembers(this.rows(),t):[];});
+ readonly capacity=computed(()=>{const t=this.selected();return t?groupCapacity(this.rows(),t):0;});
+ readonly destinations=computed(()=>{const t=this.selected(),a=this.groupAction();return t&&a&&a!=='release'?this.rows().filter(d=>canGroupChange(this.rows(),t,a,d)):[];});
+ readonly destination=computed(()=>this.destinations().find(t=>t.tableId===this.destinationId()));
+ readonly groupAllowed=computed(()=>{const t=this.selected(),a=this.groupAction();return !!t&&!!a&&canGroupChange(this.rows(),t,a,this.destination());});
+ readonly canRelease=computed(()=>{const t=this.selected();return !!t&&canGroupChange(this.rows(),t,'release');});
+ linkedCount(t:LiveTable){return sessionMembers(this.rows(),t).length;}
+ resetGroup(){this.groupAction.set(null);this.destinationId.set('');}
+ beginGroup(action:GroupAction){if(this.busy())return;this.confirming.set(false);this.destinationId.set('');this.groupAction.set(action);}
+ async submitGroup(){
+   const s=this.scope(),t=this.selected(),a=this.groupAction(),d=this.destination();
+   if(!s||!t||!a||!this.groupAllowed()||this.busy()||this.current()?.loading||this.current()?.error)return;
+   await this.mutate(()=>firstValueFrom(this.api.groupChange(s.tenant,s.outlet,t,a,d)),this.key(s));
+ }
+ select(id:string|null){if(this.busy())return;this.resetGroup();this.selectedId.set(id);this.guests.set(1);this.confirming.set(false);}
  async change(action:LiveTableAction){
    const s=this.scope(), t=this.selected();
    if(!s||!t||this.busy()||this.current()?.loading||this.current()?.error||!canChange(t,action,this.guests())||(action==='close'&&!this.confirming()))return;
-   const key=this.key(s);
+   await this.mutate(()=>firstValueFrom(this.api.change(s.tenant,s.outlet,t.tableId,action,t.version,this.guests())),this.key(s));
+ }
+ private async mutate(request:()=>Promise<void>,key:string){
    this.busy.set(true);this.feedback.set(null);this.confirming.set(false);
    let message='Table updated successfully.',error=false;
-   try{await firstValueFrom(this.api.change(s.tenant,s.outlet,t.tableId,action,t.version,this.guests()));}
+   try{await request();}
    catch(e:unknown){error=true;message=e instanceof HttpErrorResponse && e.status===409?'Table changed. Review the refreshed status before retrying.':'Operation could not be confirmed. Review the refreshed floor before retrying.';}
    finally{
      if(!this.destroyed){
@@ -66,7 +84,7 @@ export class LiveTablesComponent {
  constructor(){
    const release=this.outlets.registerBlocker(()=>this.busy());
    this.destroyRef.onDestroy(()=>{this.destroyed=true;release();});
-   effect(()=>{this.scope();untracked(()=>{this.feedback.set(null);this.confirming.set(false);this.guests.set(1);});});
+   effect(()=>{this.scope();untracked(()=>{this.feedback.set(null);this.resetGroup();this.confirming.set(false);this.guests.set(1);});});
    effect((onCleanup)=>{const s=this.scope(); this.refreshCount();
      untracked(()=>this.clearFilters());
      if(!s){this.result.set(null);return;}
@@ -80,5 +98,5 @@ export class LiveTablesComponent {
    });
  }
  refresh(){if(this.busy())return;this.feedback.set(null);this.selectedId.set(null);this.refreshCount.update(n=>n+1);}
- clearFilters(){this.confirming.set(false);this.guests.set(1);this.area.set('');this.status.set('all');this.selectedId.set(null);}
+ clearFilters(){this.resetGroup();this.confirming.set(false);this.guests.set(1);this.area.set('');this.status.set('all');this.selectedId.set(null);}
 }
