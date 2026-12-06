@@ -1,7 +1,7 @@
 const {installOwner}=require('./owner.cjs');
 const base='/api/tenants/current';
 const session='50000000-0000-0000-0000-000000000002';
-async function installOrders(context,{custom=false, conflict=false, loseCreate=false}={}){
+async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false}={}){
  const tenantId='10000000-0000-0000-0000-000000000001';
  const category={id:'60000000-0000-0000-0000-000000000001',tenantId,name:'Mains',isActive:true,archivedAt:null,sortOrder:0};
  const dish={id:'70000000-0000-0000-0000-000000000001',tenantId,categoryId:category.id,name:'Paneer',description:null,dietaryType:'veg',basePrice:125,isAvailable:true,archivedAt:null,outletOverrides:[],variants:[],modifierGroups:[]};
@@ -18,7 +18,9 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
   return {id,menuItemId:dish.id,variantId:variant.id,itemName:dish.name,variantName:variant.name,taxCategory:'standard',unitPrice:175,quantity:body.quantity,notes:body.notes,modifiers:[{id:selected.id,modifierOptionId:selected.id,groupName:group.name,optionName:selected.id===option.id?option.name:alternate.name,unitPrice:selected.price}],lineTotal:(175+selected.price)*body.quantity};
  };
  const table={tableId:'40000000-0000-0000-0000-000000000001',areaId:'main',areaName:'Main',label:'T1',seats:4,status:'occupied',version:1,sessionId:session,guestCount:2};
- let order=null,items=[];
+ let order=null,items=[],ticket=null,dispatch=null;
+ const dispatchAttempts=[],kitchenActions=[];
+ const ticketId='81000000-0000-0000-0000-000000000001',stationId='82000000-0000-0000-0000-000000000001';
  const mutations=[],events=[],createAttempts=[];
  const audit=(eventType,reason=null)=>events.push({version:order.version,eventType,reason,actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'});
  const subtotal=()=>items.reduce((sum,i)=>sum+i.lineTotal,0);
@@ -26,6 +28,33 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  const scopedHandler=async({route,url,headers,respond})=>{
   const path=url.pathname,method=route.request().method();
   const send=async(data,status=200)=>{await respond(data,status);return true;};
+  if(path.startsWith(base+'/kot/')){
+   if(headers['x-outlet-id']!=='30000000-0000-0000-0000-000000000001')return send({detail:'Wrong outlet'},403);
+   const root=base+'/kot/tickets';
+   if(method==='POST'&&path===base+'/kot/dispatch'){
+    const body=route.request().postDataJSON();dispatchAttempts.push(body);
+    if(!order||order.status!=='confirmed'||body.orderId!==order.id||body.version!==order.version||!body.dispatchId)return send({detail:'Invalid dispatch'},409);
+    if(ticket)return body.dispatchId===dispatch?send([ticket]):send({detail:'Already dispatched'},409);
+    dispatch=body.dispatchId;ticket={id:ticketId,stationId,stationName:'Hot kitchen',status:'queued',version:0};
+    if(loseDispatch){loseDispatch=false;await route.abort();return true;}
+    return send([ticket],201);
+   }
+   if(method==='GET'&&path===root){
+    const offset=Number(url.searchParams.get('offset')),limit=Number(url.searchParams.get('limit'));
+    const rows=ticket&&ticket.status===url.searchParams.get('status')?[ticket]:[];
+    return send({tickets:rows.slice(offset,offset+limit),offset,limit,hasMore:rows.length>offset+limit});
+   }
+   if(ticket&&method==='GET'&&path===root+'/'+ticketId)return send({ticket,orderId:order.id,sessionId:session,lines:items.map(i=>({id:i.id,itemName:i.itemName,variantName:i.variantName,quantity:i.quantity,notes:i.notes,modifiers:i.modifiers}))});
+   if(ticket&&method==='POST'&&path.startsWith(root+'/'+ticketId+'/')){
+    const action=path.split('/').pop(),body=route.request().postDataJSON();
+    kitchenActions.push({action,version:body.version});
+    if(kitchenConflict){kitchenConflict=false;return send({detail:'Stale ticket'},409);}
+    const next={queued:['start','preparing'],preparing:['ready','ready'],ready:['serve','served']}[ticket.status];
+    if(!next||next[0]!==action||body.version!==ticket.version)return send({detail:'Invalid transition'},409);
+    ticket={...ticket,status:next[1],version:ticket.version+1};return send(ticket);
+   }
+   return send({detail:'Unknown kitchen operation'},404);
+  }
   if(method==='GET'){
    if(path===base+'/live-tables')return send([table]);
    if(path===base+'/menu/categories')return send([category]);
@@ -75,6 +104,6 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  };
  const fixture=await installOwner(context,{scopedHandler});
  const attach=async(other)=>{const peer=await installOwner(other,{scopedHandler});return peer;};
- return {...fixture,attach,session,dish,mutations,variant,option,alternate,createAttempts};
+ return {...fixture,attach,session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions};
 }
 module.exports={installOrders};
