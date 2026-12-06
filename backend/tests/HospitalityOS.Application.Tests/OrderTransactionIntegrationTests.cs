@@ -220,6 +220,18 @@ public sealed class OrderTransactionIntegrationTests
             Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,draft,0,"Test cancellation",ct)).StatusCode);
             Assert.Equal(409,(await orders.CancelAsync(tenant,outlet,actor,draft,0,"Retry",ct)).StatusCode);
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,raceTable,LiveTableAction.Open,0,2,ct)).StatusCode);
+            var cancellationTable=await Table();
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,cancellationTable,LiveTableAction.Open,0,2,ct)).StatusCode);
+            var cancellationRow=await Row(cancellationTable);
+            var emptyDraft=Guid.NewGuid();
+            Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,cancellationRow.SessionId!.Value,emptyDraft,ct)).StatusCode);
+            var blocked=await Close(cancellationTable,cancellationRow.Version);
+            Assert.Equal(409,blocked.StatusCode);
+            Assert.Contains("1 draft",blocked.Error!);
+            Assert.Equal(cancellationRow,await Row(cancellationTable));
+            Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,emptyDraft,0,"Closure test",ct)).StatusCode);
+            Assert.Equal(204,(await Close(cancellationTable,cancellationRow.Version)).StatusCode);
+            Assert.Equal("cleaning",(await Row(cancellationTable)).Status);
             var raceRow=await Row(raceTable);var raceId=Guid.NewGuid();
             var createRace=orders.CreateAsync(tenant,outlet,actor,raceRow.SessionId!.Value,raceId,ct);
             var closeRace=Close(raceTable,raceRow.Version);
