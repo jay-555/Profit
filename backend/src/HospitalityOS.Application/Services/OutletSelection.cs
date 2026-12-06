@@ -9,4 +9,9 @@ public static class OutletSelection
     }
     public static IReadOnlyList<OutletDto> Accessible(Guid tenantId, IEnumerable<OutletDto> outlets) =>
         outlets.Where(o => o.TenantId == tenantId && o.IsActive).ToArray();
+    public static IReadOnlyList<OutletDto> Assigned(Guid tenantId, IEnumerable<OutletDto> outlets, IEnumerable<Guid> assignedIds)
+    {
+        var ids = assignedIds.ToHashSet();
+        return Accessible(tenantId, outlets).Where(o => ids.Contains(o.Id)).ToArray();
+    }
 }

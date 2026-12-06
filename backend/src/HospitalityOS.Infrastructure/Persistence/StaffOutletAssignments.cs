@@ -44,7 +44,7 @@ public sealed class StaffOutletAssignments(IConfiguration configuration) : IStaf
         while(await reader.ReadAsync(ct)) { found=true; if(!reader.IsDBNull(0)) ids.Add(reader.GetGuid(0)); }
         return found ? ids.ToArray() : null;
     }
-    public async Task<bool> ReplaceAsync(Guid tenantId, Guid memberId, Guid[] outletIds, CancellationToken ct)
+    public async Task<bool> ReplaceAsync(Guid tenantId, Guid actorId, Guid memberId, Guid[] outletIds, CancellationToken ct)
     {
         await using var db = Connect();
         await db.OpenAsync(ct);
@@ -54,8 +54,13 @@ public sealed class StaffOutletAssignments(IConfiguration configuration) : IStaf
             cmd.Parameters.AddWithValue("tenant",tenantId);
             cmd.Parameters.AddWithValue("member",memberId);
             cmd.Parameters.AddWithValue("ids",outletIds);
+            cmd.Parameters.AddWithValue("actor",actorId);
             return cmd;
         }
+        await using(var tenant = Command("SELECT id FROM public.tenants WHERE id=@tenant AND is_active FOR UPDATE"))
+            if(await tenant.ExecuteScalarAsync(ct) is null) throw new MembershipMutationConflictException();
+        await using(var actor = Command("SELECT id FROM public.tenant_members WHERE tenant_id=@tenant AND user_id=@actor AND is_active AND role='owner' FOR UPDATE"))
+            if(await actor.ExecuteScalarAsync(ct) is null) throw new MembershipMutationConflictException();
         await using(var member = Command("SELECT id FROM public.tenant_members WHERE id=@member AND tenant_id=@tenant AND is_active AND role <> 'owner' FOR UPDATE"))
             if(await member.ExecuteScalarAsync(ct) is null) return false;
         await using(var outlets = Command("SELECT id FROM public.outlets WHERE tenant_id=@tenant AND is_active AND id=ANY(@ids) ORDER BY id FOR SHARE"))

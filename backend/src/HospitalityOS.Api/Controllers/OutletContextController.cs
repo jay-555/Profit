@@ -16,17 +16,17 @@ public sealed class OutletContextController(ITenantContext tenant, ICurrentUserS
     [HttpGet("available")]
     public async Task<IActionResult> Available(CancellationToken ct)
     {
-        if (!tenant.HasTenant || user.UserId is not Guid userId) return Forbid();
+        if (!tenant.HasTenant || !user.IsAuthenticated || user.UserId is not Guid userId) return Forbid();
         var tenantId = tenant.TenantId!.Value;
         var available = OutletSelection.Accessible(tenantId, await menu.GetOutletsAsync(tenantId, ct));
         if (string.Equals(tenant.MembershipRole, AppRoles.Owner, StringComparison.OrdinalIgnoreCase)) return Ok(available);
         var ids = await assignments.AccessibleIdsAsync(tenantId, userId, ct);
-        return Ok(available.Where(o => ids.Contains(o.Id)).ToArray());
+        return Ok(OutletSelection.Assigned(tenantId, available, ids));
     }
     [HttpGet]
     public async Task<IActionResult> Current(CancellationToken ct)
     {
-        if (!tenant.HasTenant || user.UserId is not Guid userId) return Forbid();
+        if (!tenant.HasTenant || !user.IsAuthenticated || user.UserId is not Guid userId) return Forbid();
         if (!OutletSelection.TryParse(Request.Headers["X-Outlet-Id"].ToArray(), out var id))
             return Problem(statusCode:400, detail:"Select a valid outlet.");
         var tenantId = tenant.TenantId!.Value;
