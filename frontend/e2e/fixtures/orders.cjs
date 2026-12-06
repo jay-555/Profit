@@ -1,10 +1,22 @@
 const {installOwner}=require('./owner.cjs');
 const base='/api/tenants/current';
 const session='50000000-0000-0000-0000-000000000002';
-async function installOrders(context){
+async function installOrders(context,{custom=false}={}){
  const tenantId='10000000-0000-0000-0000-000000000001';
  const category={id:'60000000-0000-0000-0000-000000000001',tenantId,name:'Mains',isActive:true,archivedAt:null,sortOrder:0};
  const dish={id:'70000000-0000-0000-0000-000000000001',tenantId,categoryId:category.id,name:'Paneer',description:null,dietaryType:'veg',basePrice:125,isAvailable:true,archivedAt:null,outletOverrides:[],variants:[],modifierGroups:[]};
+ const variant={id:'71000000-0000-0000-0000-000000000001',tenantId,menuItemId:dish.id,name:'Large',price:150,isAvailable:true,sortOrder:0};
+ const unavailable={...variant,id:'71000000-0000-0000-0000-000000000002',name:'Small',sortOrder:1};
+ const group={id:'72000000-0000-0000-0000-000000000001',tenantId,menuItemId:dish.id,name:'Extras',minSelections:1,maxSelections:1,sortOrder:0};
+ const option={id:'73000000-0000-0000-0000-000000000001',tenantId,modifierGroupId:group.id,name:'Cheese',price:10,isAvailable:true,sortOrder:0};
+ const alternate={...option,id:'73000000-0000-0000-0000-000000000002',name:'Butter',sortOrder:1};
+ if(custom){dish.variants=[variant,unavailable];dish.modifierGroups=[{...group,options:[option,alternate]}];}
+ const prices=custom?{variants:[{id:variant.id,price:175,isAvailable:true},{id:unavailable.id,price:100,isAvailable:false}],options:[{id:option.id,price:25,isAvailable:true},{id:alternate.id,price:15,isAvailable:true}]}:{variants:[],options:[]};
+ const customized=(id,body)=>{
+  const selected=prices.options.find(o=>o.id===body.modifierOptionIds?.[0]);
+  if(body.variantId!==variant.id||body.modifierOptionIds?.length!==1||!selected)return null;
+  return {id,menuItemId:dish.id,variantId:variant.id,itemName:dish.name,variantName:variant.name,taxCategory:'standard',unitPrice:175,quantity:body.quantity,notes:body.notes,modifiers:[{id:selected.id,modifierOptionId:selected.id,groupName:group.name,optionName:selected.id===option.id?option.name:alternate.name,unitPrice:selected.price}],lineTotal:(175+selected.price)*body.quantity};
+ };
  const table={tableId:'40000000-0000-0000-0000-000000000001',areaId:'main',areaName:'Main',label:'T1',seats:4,status:'occupied',version:1,sessionId:session,guestCount:2};
  let order=null,items=[];
  const mutations=[];
@@ -17,7 +29,7 @@ async function installOrders(context){
    if(path===base+'/live-tables')return send([table]);
    if(path===base+'/menu/categories')return send([category]);
    if(path===base+'/menu/items')return send([dish]);
-   if(path===base+'/orders/effective-prices')return send({variants:[],options:[]});
+   if(path===base+'/orders/effective-prices')return send(prices);
    if(path===base+'/orders/session/'+session)return send({orders:order?[order]:[],offset:0,limit:50,hasMore:false});
    if(order&&path===base+'/orders/'+order.id)return send(details());
    if(order&&path===base+'/orders/'+order.id+'/events')return send({events:[],offset:0,limit:50,hasMore:false});
@@ -35,13 +47,17 @@ async function installOrders(context){
   const itemId=path.split('/').pop();
   let action;
   if(method==='POST'&&path.endsWith('/items')&&body.menuItemId===dish.id){
-   action='add';items.push({id:body.itemId,menuItemId:dish.id,variantId:null,itemName:dish.name,variantName:null,taxCategory:'standard',unitPrice:dish.basePrice,quantity:body.quantity,notes:body.notes,modifiers:[],lineTotal:dish.basePrice*body.quantity});
+   action='add';if(custom){const line=customized(body.itemId,body);if(!line)return send({detail:'Invalid selections'},409);items.push(line);}else items.push({id:body.itemId,menuItemId:dish.id,variantId:null,itemName:dish.name,variantName:null,taxCategory:'standard',unitPrice:dish.basePrice,quantity:body.quantity,notes:body.notes,modifiers:[],lineTotal:dish.basePrice*body.quantity});
+  }else if(method==='PUT'&&path.endsWith('/customization')&&custom){
+   const id=path.split('/').at(-2),line=customized(id,body);
+   if(!line||!items.some(i=>i.id===id))return send({detail:'Invalid customization'},409);
+   action='customize';items=items.map(i=>i.id===id?line:i);
   }else if(method==='PUT'&&items.some(i=>i.id===itemId)){
    action='update';items=items.map(i=>i.id===itemId?{...i,quantity:body.quantity,notes:body.notes,lineTotal:i.unitPrice*body.quantity}:i);
   }else if(method==='DELETE'&&items.some(i=>i.id===itemId)){action='remove';items=items.filter(i=>i.id!==itemId);}
   else return send({detail:'Invalid item action'},400);
   order={...order,version:order.version+1};mutations.push({action,body,outlet:headers['x-outlet-id']});return send(details());
  }});
- return {...fixture,session,dish,mutations};
+ return {...fixture,session,dish,mutations,variant,option,alternate};
 }
 module.exports={installOrders};
