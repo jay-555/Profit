@@ -31,6 +31,16 @@ describe('OrdersService',()=>{
     expect(req.request.headers.get('X-Outlet-Id')).toBe(scope.outletId);
     expect(req.request.body).toEqual(body);req.flush({});
   });
+  it('reads audit events with explicit scope and pagination',()=>{
+    api.events(scope,'order',1,10).subscribe();
+    const req=http.expectOne(r=>r.url===url+'/order/events');
+    expect(req.request.method).toBe('GET');
+    expect(req.request.headers.get('X-Tenant-Id')).toBe(scope.tenantId);
+    expect(req.request.headers.get('X-Outlet-Id')).toBe(scope.outletId);
+    expect(req.request.params.get('offset')).toBe('1');
+    expect(req.request.params.get('limit')).toBe('10');
+    req.flush({events:[],offset:1,limit:10,hasMore:false});
+  });
   it('sends expected version in delete query',()=>{
     api.remove(scope,'order','line',4).subscribe();
     const req=http.expectOne(r=>r.url===url+'/order/items/line');expect(req.request.method).toBe('DELETE');expect(req.request.params.get('version')).toBe('4');req.flush({});

@@ -11,3 +11,6 @@ export interface UpdateOrderItem { version: number; quantity: number; notes: str
 export interface CustomizeOrderItem extends UpdateOrderItem { variantId: string | null; modifierOptionIds: string[]; }
 
 export interface SessionOrderSummary { sessionId:string; currency:string; draftCount:number; confirmedCount:number; cancelledCount:number; completedCount:number; draftSubtotal:number; confirmedSubtotal:number; }
+
+export interface OrderAuditEvent { version:number; eventType:string; actorId:string; reason:string|null; occurredAt:string; }
+export interface OrderAuditPage { events:OrderAuditEvent[]; offset:number; limit:number; hasMore:boolean; }

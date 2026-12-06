@@ -19,8 +19,11 @@ public static class OrderItemRules
 }
 public sealed record EffectiveSelectionPrice(Guid Id,decimal Price,bool IsAvailable);
 public sealed record SessionOrderSummary(Guid SessionId,string Currency,long DraftCount,long ConfirmedCount,long CancelledCount,long CompletedCount,decimal DraftSubtotal,decimal ConfirmedSubtotal);
+public sealed record OrderAuditEvent(long Version,string EventType,Guid ActorId,string? Reason,DateTimeOffset OccurredAt);
+public sealed record OrderAuditPage(IReadOnlyList<OrderAuditEvent> Events,int Offset,int Limit,bool HasMore);
 public interface IOrderRepository
 {
+    Task<OrderDataResult> EventsAsync(Guid tenant,Guid outlet,Guid actor,Guid order,int offset,int limit,CancellationToken ct);
     Task<OrderDataResult> SessionSummariesAsync(Guid tenant,Guid outlet,Guid actor,IReadOnlyList<Guid> sessions,CancellationToken ct);
     Task<OrderDataResult> EffectivePricesAsync(Guid tenant,Guid outlet,Guid actor,CancellationToken ct);
     Task<OrderDataResult> ValidateModifiersAsync(Guid tenant,Guid outlet,Guid actor,Guid menuItem,IReadOnlyList<Guid> optionIds,CancellationToken ct);

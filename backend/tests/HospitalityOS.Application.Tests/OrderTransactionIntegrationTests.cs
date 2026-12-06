@@ -232,6 +232,21 @@ public sealed class OrderTransactionIntegrationTests
             Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,emptyDraft,0,"Closure test",ct)).StatusCode);
             Assert.Equal(204,(await Close(cancellationTable,cancellationRow.Version)).StatusCode);
             Assert.Equal("cleaning",(await Row(cancellationTable)).Status);
+            var audit=Assert.IsType<OrderAuditPage>((await orders.EventsAsync(tenant,outlet,actor,emptyDraft,0,1,ct)).Data);
+            Assert.True(audit.HasMore);
+            Assert.Equal("created",Assert.Single(audit.Events).EventType);
+            var last=Assert.IsType<OrderAuditPage>((await orders.EventsAsync(tenant,outlet,actor,emptyDraft,1,1,ct)).Data);
+            Assert.False(last.HasMore);
+            var cancelledEvent=Assert.Single(last.Events);
+            Assert.Equal(1L,cancelledEvent.Version);
+            Assert.Equal("cancelled",cancelledEvent.EventType);
+            Assert.Equal(actor,cancelledEvent.ActorId);
+            Assert.Equal("Closure test",cancelledEvent.Reason);
+            Assert.Equal(404,(await orders.EventsAsync(tenant,other,actor,emptyDraft,0,50,ct)).StatusCode);
+            Assert.Equal(404,(await orders.EventsAsync(tenant,outlet,actor,Guid.NewGuid(),0,50,ct)).StatusCode);
+            Assert.Equal(400,(await orders.EventsAsync(tenant,outlet,actor,emptyDraft,-1,50,ct)).StatusCode);
+            Assert.Equal(400,(await orders.EventsAsync(tenant,outlet,actor,emptyDraft,0,101,ct)).StatusCode);
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>orders.EventsAsync(tenant,outlet,Guid.NewGuid(),emptyDraft,0,50,ct));
             // Batch summaries must distinguish empty, closed and foreign sessions.
             var raceSession=(await Row(raceTable)).SessionId!.Value;
             async Task<OrderDataResult> Summaries(params Guid[] ids)=>await orders.SessionSummariesAsync(tenant,outlet,actor,ids,ct);
