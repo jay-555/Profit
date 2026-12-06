@@ -25,6 +25,17 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
     [HttpPost("{id:guid}/open")] public Task<IActionResult> Open(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Open,ct);
     [HttpPost("{id:guid}/close")] public Task<IActionResult> Close(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Close,ct);
     [HttpPost("{id:guid}/ready")] public Task<IActionResult> Ready(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Ready,ct);
+    [HttpPost("{id:guid}/transfer")]
+    public async Task<IActionResult> Transfer(Guid id, LiveTableTransferRequest request, CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if(request.DestinationTableId is not Guid d || request.SourceVersion is not long sv || request.DestinationVersion is not long dv) return BadRequest("Destination and both versions are required.");
+        try {
+            var result=await repository.TransferAsync(t,o,u,id,d,sv,dv,ct);
+            return result.StatusCode==204?NoContent():Problem(statusCode:result.StatusCode,detail:result.Error);
+        } catch(LiveDiningAccessException) { return Forbid(); }
+          catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
+    }
     private async Task<IActionResult> Change(Guid id,LiveTableRequest request,LiveTableAction action,CancellationToken ct)
     {
         if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
@@ -37,3 +48,5 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
     }
 }
 public sealed record LiveTableRequest(long? Version,int? GuestCount);
+
+public sealed record LiveTableTransferRequest(Guid? DestinationTableId,long? SourceVersion,long? DestinationVersion);
