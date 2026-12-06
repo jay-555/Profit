@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace HospitalityOS.Api.Controllers;
 
 [ApiController]
+[RequireOutlet]
 [Route("api/tenants/current/invoice-number-preview")]
 [Authorize(Policy = PolicyNames.RequireTenant)]
 public sealed class InvoiceNumberPreviewController(IRestaurantSetupService setupService, ITenantContext tenantContext) : ControllerBase

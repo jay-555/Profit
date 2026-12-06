@@ -10,6 +10,7 @@ interface Preview { amount: number; discount: number; netAmount: number; rate: n
 @Component({ selector: 'app-billing-preview', standalone: true, imports: [FormsModule], templateUrl: './billing-preview.component.html' })
 export class BillingPreviewComponent {
   private readonly http = inject(HttpClient);
+  readonly outletId = input.required<string>();
   readonly scheme = input.required<string>();
   amount = 1000;
   discountKind = 'percent';
@@ -21,13 +22,13 @@ export class BillingPreviewComponent {
   clear(): void { this.result.set(null); this.error.set(null); }
   money(value: number): string { return value.toLocaleString('en-IN', { style: 'currency', currency: 'INR' }); }
   async calculate(): Promise<void> {
-    if (this.busy()) return;
+    if (this.busy() || !this.outletId()) return;
     this.clear();
     this.busy.set(true);
     try {
       this.result.set(await firstValueFrom(this.http.post<Preview>(`${environment.apiBaseUrl}/tenants/current/billing-preview`, {
         amount: this.amount, discountKind: this.discountKind, discountValue: this.discountValue, classification: this.classification
-      })));
+      }, { headers: { 'X-Outlet-Id': this.outletId() } })));
     } catch (error) { this.error.set(extractApiErrorMessage(error)); }
     finally { this.busy.set(false); }
   }

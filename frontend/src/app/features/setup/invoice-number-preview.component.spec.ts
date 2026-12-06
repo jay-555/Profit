@@ -9,11 +9,13 @@ describe('InvoiceNumberPreviewComponent', () => {
     TestBed.configureTestingModule({ imports: [InvoiceNumberPreviewComponent], providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
     const fixture = TestBed.createComponent(InvoiceNumberPreviewComponent);
     fixture.componentRef.setInput('prefix', 'INV');
+    fixture.componentRef.setInput('outletId', 'outlet-1');
     const component = fixture.componentInstance;
     component.date = '01/04/2027';
     const pending = component.preview();
     const http = TestBed.inject(HttpTestingController);
     const request = http.expectOne(r => r.url.endsWith('/invoice-number-preview'));
+    expect(request.request.headers.get('X-Outlet-Id')).toBe('outlet-1');
     expect(request.request.method).toBe('GET');
     expect(request.request.params.get('date')).toBe('2027-04-01');
     expect(request.request.params.has('prefix')).toBeFalse();

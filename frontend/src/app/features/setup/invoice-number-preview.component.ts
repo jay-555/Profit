@@ -12,6 +12,7 @@ interface InvoicePreview { number: string; financialYearStart: number; financial
 @Component({ selector: 'app-invoice-number-preview', standalone: true, imports: [FormsModule, RouterLink], templateUrl: './invoice-number-preview.component.html' })
 export class InvoiceNumberPreviewComponent {
   private readonly http = inject(HttpClient);
+  readonly outletId = input.required<string>();
   readonly prefix = input<string | null | undefined>();
   date = '';
   sequence = 1;
@@ -22,12 +23,12 @@ export class InvoiceNumberPreviewComponent {
   validPrefix(): boolean { return /^[A-Za-z0-9]{1,4}$/.test(this.prefix() ?? ''); }
   validDate(): boolean { return !this.date.trim() || parseSetupDate(this.date) !== null; }
   async preview(): Promise<void> {
-    if (this.busy() || !this.validPrefix() || !this.validDate() || !Number.isInteger(this.sequence) || this.sequence < 1 || this.sequence > 999999) return;
+    if (!this.outletId() || this.busy() || !this.validPrefix() || !this.validDate() || !Number.isInteger(this.sequence) || this.sequence < 1 || this.sequence > 999999) return;
     this.clear(); this.busy.set(true);
     let params = new HttpParams().set('sequence', this.sequence);
     const isoDate = parseSetupDate(this.date);
     if (isoDate) params = params.set('date', isoDate);
-    try { this.result.set(await firstValueFrom(this.http.get<InvoicePreview>(`${environment.apiBaseUrl}/tenants/current/invoice-number-preview`, { params }))); }
+    try { this.result.set(await firstValueFrom(this.http.get<InvoicePreview>(`${environment.apiBaseUrl}/tenants/current/invoice-number-preview`, { params, headers: { 'X-Outlet-Id': this.outletId() } }))); }
     catch (error) { this.error.set(extractApiErrorMessage(error)); }
     finally { this.busy.set(false); }
   }
