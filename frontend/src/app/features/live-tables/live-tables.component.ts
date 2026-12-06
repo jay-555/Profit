@@ -6,10 +6,12 @@ import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { LiveTable, GroupAction, LiveTableAction, LiveTableStatus, LiveTablesService } from '../../core/tenant/live-tables.service';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
+import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { firstValueFrom } from 'rxjs';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
  selector:'app-live-tables', standalone:true, imports:[RouterLink,PageStateComponent],
+ providers:[LiveTablesRealtimeService],
  templateUrl:'./live-tables.component.html', styleUrl:'./live-tables.component.css'
 })
 export class LiveTablesComponent {
@@ -17,6 +19,8 @@ export class LiveTablesComponent {
  private readonly auth=inject(AuthService);
  readonly outlets=inject(OutletSelectionService);
  private readonly api=inject(LiveTablesService);
+ readonly realtime=inject(LiveTablesRealtimeService);
+ private readonly pendingRefresh=signal(false);
  readonly scope=computed(()=>{
    const t=this.tenant.activeTenant(), o=this.outlets.selected(), u=this.auth.user()?.id;
    return t?.role==='owner' && o?.isActive && o.tenantId===t.tenantId && u
@@ -85,14 +89,30 @@ export class LiveTablesComponent {
    const release=this.outlets.registerBlocker(()=>this.busy());
    this.destroyRef.onDestroy(()=>{this.destroyed=true;release();});
    effect(()=>{this.scope();untracked(()=>{this.feedback.set(null);this.resetGroup();this.confirming.set(false);this.guests.set(1);});});
+   effect(onCleanup=>{
+     const s=this.scope();
+     if(!s)return;
+     const stop=this.realtime.connect(s.tenant,s.outlet,s.user,()=>{
+       if(!this.destroyed&&this.scope()===s)this.pendingRefresh.set(true);
+     });
+     const timer=setInterval(()=>{if(this.scope()===s)this.pendingRefresh.set(true);},30000);
+     onCleanup(()=>{stop();clearInterval(timer);this.pendingRefresh.set(false);});
+   });
+   effect(()=>{
+     if(!this.pendingRefresh()||this.busy()||!this.scope()||this.current()?.loading||!this.current())return;
+     untracked(()=>{
+       this.pendingRefresh.set(false);
+       this.refreshCount.update(n=>n+1);
+     });
+   });
    effect((onCleanup)=>{const s=this.scope(); this.refreshCount();
      untracked(()=>this.clearFilters());
      if(!s){this.result.set(null);return;}
      const key=this.key(s);
      this.result.set({key,rows:[],error:'',loading:true});
      const sub=this.api.get(s.tenant,s.outlet).subscribe({
-       next:rows=>{if(this.scope() && this.key(this.scope()!)===key)this.result.set({key,rows,error:'',loading:false});},
-       error:(e:unknown)=>{if(this.scope() && this.key(this.scope()!)===key)this.result.set({key,rows:[],error:e instanceof HttpErrorResponse && e.status===503?'Live table database is not available yet. Contact your administrator.':'Unable to load the restaurant floor. Please retry.',loading:false});}
+       next:rows=>{if(this.scope()===s)this.result.set({key,rows,error:'',loading:false});},
+       error:(e:unknown)=>{if(this.scope()===s)this.result.set({key,rows:[],error:e instanceof HttpErrorResponse && e.status===503?'Live table database is not available yet. Contact your administrator.':'Unable to load the restaurant floor. Please retry.',loading:false});}
      });
      onCleanup(()=>sub.unsubscribe());
    });
