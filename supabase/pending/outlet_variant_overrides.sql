@@ -1,5 +1,4 @@
 -- Candidate only; apply after disposable verification and explicit approval.
-BEGIN;
 ALTER TABLE public.menu_item_variants ADD CONSTRAINT uq_variant_tenant_scope UNIQUE(id,tenant_id);
 CREATE TABLE public.outlet_variant_overrides (
  tenant_id uuid NOT NULL,
@@ -15,4 +14,3 @@ CREATE TABLE public.outlet_variant_overrides (
 );
 ALTER TABLE public.outlet_variant_overrides ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.outlet_variant_overrides FROM PUBLIC,anon,authenticated;
-COMMIT;
