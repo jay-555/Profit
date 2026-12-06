@@ -39,12 +39,12 @@ test('two terminals synchronize orders and recover missed updates after reconnec
  const a=await open(page);
  await a.getByRole('button',{name:'New draft order'}).click();
  await page.getByRole('button',{name:'Add Paneer'}).click();
- const lineA=a.locator('.order-line');
+ const lineA=a.locator('.order-line').filter({has:page.getByRole('button',{name:'Increase Paneer'})});
  await expect(lineA).toContainText('₹125.00');
  const second=await context.newPage();
  const b=await open(second);
  await b.locator('button.order-choice').click();
- const lineB=b.locator('.order-line');
+ const lineB=b.locator('.order-line').filter({has:second.getByRole('button',{name:'Increase Paneer'})});
  await expect(lineB).toContainText('₹125.00');
  await expect.poll(()=>[...peers.values()].filter(p=>p.subscribed).length).toBe(2);
  await lineA.getByRole('button',{name:'Increase Paneer'}).click();
