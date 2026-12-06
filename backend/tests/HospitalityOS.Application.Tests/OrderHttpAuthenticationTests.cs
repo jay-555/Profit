@@ -28,12 +28,13 @@ public sealed class OrderHttpAuthenticationTests
     private const string Secret = "fixture-only-signing-key-never-use-in-production-123456789";
     private const string Route = "/api/tenants/current/orders";
 
-    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false) : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.ConfigureTestServices(services =>
             {
+                if (kot is not null) { services.RemoveAll<IKotRepository>(); services.AddSingleton(kot); }
                 if (orders is not null)
                 {
                     services.RemoveAll<IOrderRepository>();
@@ -74,7 +75,7 @@ public sealed class OrderHttpAuthenticationTests
             builder.UseSetting("Supabase:JwtSecret", Secret);
             builder.UseSetting("Database:AutoMigrate", "false");
             builder.UseSetting("ConnectionStrings:DefaultConnection", database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1");
-            builder.UseSetting("Orders:Enabled", orders is null && database is null && !realtime ? "false" : "true");
+            builder.UseSetting("Orders:Enabled", (ordersEnabled ?? (orders is not null || database is not null || realtime)) ? "true" : "false");
             builder.UseSetting("Realtime:OrdersEnabled", realtime ? "true" : "false");
             builder.UseSetting("Realtime:LiveTablesEnabled", realtime ? "true" : "false");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
@@ -85,7 +86,8 @@ public sealed class OrderHttpAuthenticationTests
                     ["Supabase:JwtSecret"] = Secret,
                     ["Database:AutoMigrate"] = "false",
                     ["ConnectionStrings:DefaultConnection"] = database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1",
-                    ["Orders:Enabled"] = orders is null && database is null && !realtime ? "false" : "true",
+                    ["Orders:Enabled"] = (ordersEnabled ?? (orders is not null || database is not null || realtime)) ? "true" : "false",
+                    ["Kot:Enabled"] = kotEnabled ? "true" : "false",
                     ["Realtime:OrdersEnabled"] = realtime ? "true" : "false",
                     ["Realtime:LiveTablesEnabled"] = realtime ? "true" : "false"
                 }));
@@ -108,7 +110,7 @@ public sealed class OrderHttpAuthenticationTests
             BaseAddress = new Uri("https://localhost"),
             AllowAutoRedirect = false
         });
-        foreach (var route in new[] { Route, "/api/tenants/current/live-tables" })
+        foreach (var route in new[] { Route, "/api/tenants/current/live-tables", "/api/tenants/current/kot/tickets" })
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, route);
             if (scenario != "anonymous")
@@ -162,6 +164,30 @@ public sealed class OrderHttpAuthenticationTests
         using var response = await client.SendAsync(request);
         Assert.Equal((HttpStatusCode)expected, response.StatusCode);
         if (expected == 503) Assert.Contains("Orders are not enabled.", await response.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData("owner",false,true,true,403)]
+    [InlineData("viewer",true,true,true,403)]
+    [InlineData("staff",true,true,true,403)]
+    [InlineData("owner",true,false,true,503)]
+    [InlineData("owner",true,true,false,503)]
+    public async Task KitchenRejectsAllOperationsBeforeRepository(string role,bool membership,bool ordersEnabled,bool kotEnabled,int expected)
+    {
+        var repository=Stub<IKotRepository>((method,args)=>throw new InvalidOperationException("Unexpected repository call: "+method.Name));
+        using var factory=new Factory(role,accessAllowed:()=>membership,kot:repository,kotEnabled:kotEnabled,ordersEnabled:ordersEnabled);
+        using var client=ScopedClient(factory);
+        const string root="/api/tenants/current/kot";
+        foreach(var path in new[]{"tickets",$"tickets/{Table}",$"tickets/{Table}/events"})
+        {
+            using var response=await client.GetAsync(root+"/"+path);
+            Assert.Equal((HttpStatusCode)expected,response.StatusCode);
+        }
+        foreach(var path in new[]{"dispatch",$"tickets/{Table}/start",$"tickets/{Table}/ready",$"tickets/{Table}/serve"})
+        {
+            using var response=await client.PostAsJsonAsync(root+"/"+path,new {orderId=Table,dispatchId=Destination,version=0});
+            Assert.Equal((HttpStatusCode)expected,response.StatusCode);
+        }
     }
 
     private const string LiveRoute = "/api/tenants/current/live-tables";
