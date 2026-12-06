@@ -1,3 +1,4 @@
+using HospitalityOS.Api.Realtime;
 using HospitalityOS.Api.Authorization;
 using HospitalityOS.Application.Abstractions.Authentication;
 using HospitalityOS.Application.Abstractions.Tenancy;
@@ -7,10 +8,10 @@ using Microsoft.AspNetCore.Mvc;
 namespace HospitalityOS.Api.Controllers;
 [ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet, RequirePermission(Permissions.TenantManage)]
 [Route("api/tenants/current/kot")]
-public sealed class KotController(IKotRepository repository,ITenantContext tenant,IOutletContext outlet,ICurrentUserService user,Microsoft.Extensions.Configuration.IConfiguration configuration):ControllerBase
+public sealed class KotController(IKotRepository repository,ITenantContext tenant,IOutletContext outlet,ICurrentUserService user,Microsoft.Extensions.Configuration.IConfiguration configuration,LiveTableNotifier notifier):ControllerBase
 {
     [HttpPost("dispatch")] public Task<IActionResult> Dispatch(KotDispatchRequest request,CancellationToken ct)
-        => Run(async(t,o,u)=>{var r=await repository.DispatchAsync(t,o,u,request.OrderId,request.DispatchId,request.Version??-1,ct);return new KotResult(r.StatusCode,r.Tickets,r.Error);});
+        => Run(async(t,o,u)=>{var r=await repository.DispatchAsync(t,o,u,request.OrderId,request.DispatchId,request.Version??-1,ct);if(r.StatusCode==201) await notifier.KitchenAfterCommitAsync(t,o);return new KotResult(r.StatusCode,r.Tickets,r.Error);});
     [HttpGet("tickets")] public Task<IActionResult> List(CancellationToken ct,[FromQuery]Guid? stationId=null,[FromQuery]string? status=null,[FromQuery]int offset=0,[FromQuery]int limit=50)
         => Run((t,o,u)=>repository.ListAsync(t,o,u,stationId,status,offset,limit,ct));
     [HttpGet("tickets/{id:guid}")] public Task<IActionResult> Detail(Guid id,CancellationToken ct)
@@ -21,7 +22,7 @@ public sealed class KotController(IKotRepository repository,ITenantContext tenan
     [HttpPost("tickets/{id:guid}/ready")] public Task<IActionResult> Ready(Guid id,KotVersionRequest request,CancellationToken ct)=>Change(id,request,"ready",ct);
     [HttpPost("tickets/{id:guid}/serve")] public Task<IActionResult> Serve(Guid id,KotVersionRequest request,CancellationToken ct)=>Change(id,request,"serve",ct);
     private Task<IActionResult> Change(Guid id,KotVersionRequest request,string action,CancellationToken ct)
-        => Run((t,o,u)=>repository.TransitionAsync(t,o,u,id,request.Version??-1,action,ct));
+        => Run(async(t,o,u)=>{var r=await repository.TransitionAsync(t,o,u,id,request.Version??-1,action,ct);if(r.StatusCode==200) await notifier.KitchenAfterCommitAsync(t,o);return r;});
     private async Task<IActionResult> Run(Func<Guid,Guid,Guid,Task<KotResult>> operation){
         if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
         if(!string.Equals(configuration["Orders:Enabled"],"true",StringComparison.OrdinalIgnoreCase) ||
