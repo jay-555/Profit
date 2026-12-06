@@ -15,6 +15,8 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
         => RunData((t,o,u)=>repository.DetailsAsync(t,o,u,id,ct));
     [HttpGet] public Task<IActionResult> List(CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
         => RunData((t,o,u)=>repository.ListAsync(t,o,u,null,offset,limit,ct));
+    [HttpGet("{id:guid}/events")] public Task<IActionResult> Events(Guid id,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
+        => RunData((t,o,u)=>repository.EventsAsync(t,o,u,id,offset,limit,ct));
     [HttpGet("session/{sessionId:guid}")] public Task<IActionResult> Session(Guid sessionId,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
         => RunData((t,o,u)=>repository.ListAsync(t,o,u,sessionId,offset,limit,ct));
     [HttpPost("session-summaries")] public Task<IActionResult> SessionSummaries(SessionSummaryRequest request,CancellationToken ct)
