@@ -103,6 +103,9 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
                       @if (permissionService.hasRole(['owner']) && member.role !== 'owner') {
                         <button class="btn btn-secondary" type="button" [disabled]="saving() || !!editing()" (click)="openAssignments(member)">Manage outlets</button>
                       }
+                      @if (permissionService.hasRole(['owner']) && member.role !== 'owner') {
+                        <button type="button" class="btn btn-secondary" [disabled]="saving() || !!editing()" (click)="changeActivation(member)">{{member.isActive ? 'Deactivate' : 'Reactivate'}}</button>
+                      }
                       <button
                         class="btn btn-danger"
                         type="button"
@@ -257,7 +260,28 @@ export class MembersComponent implements OnInit {
     }
   }
 
+  async changeActivation(member: TenantMember): Promise<void> {
+    if (this.saving() || this.editing() || !this.permissionService.hasRole(['owner']) || member.role === 'owner') return;
+    const active = !member.isActive;
+    const message = active ? 'Reactivate this member and restore eligible outlet assignments?' : 'Deactivate this member? Their restaurant access will be blocked, but outlet assignments will be retained.';
+    if (!window.confirm(message)) return;
+    const tenantId = this.tenant.activeTenantId();
+    const userId = this.auth.user()?.id;
+    this.saving.set(true);
+    this.errorMessage.set(null);
+    try {
+      const updated = await this.membersService.updateMember(member.memberId, {isActive: active});
+      if (tenantId === this.tenant.activeTenantId() && userId === this.auth.user()?.id)
+        this.members.update(list => list.map(m => m.memberId === member.memberId ? updated : m));
+    } catch (error) {
+      if (tenantId === this.tenant.activeTenantId() && userId === this.auth.user()?.id)
+        this.errorMessage.set(extractApiErrorMessage(error));
+    } finally { this.saving.set(false); }
+  }
+
   async removeMember(member: TenantMember): Promise<void> {
+    if (this.saving() || this.editing()) return;
+    if (!window.confirm('Permanently remove this restaurant membership? Outlet assignments will also be removed. Use Deactivate to retain assignments.')) return;
     this.saving.set(true);
     this.errorMessage.set(null);
     try {
