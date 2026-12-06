@@ -8,18 +8,23 @@ import { SetupReadinessService } from './setup-readiness.service';
     <header><h1 class="book-title">Set up your restaurant</h1><p class="book-note">Follow these steps using your existing configuration pages. Progress is checked from saved data.</p></header>
     <section class="book-card" aria-label="Setup progress">
       <h2>{{ outlet.selected()?.name || 'Select an outlet in the header' }}</h2>
-      <p role="status">{{ loading() ? 'Checking configuration…' : completed() + ' of 5 checks complete' }}</p>
+      <p role="status">{{ loading() ? 'Checking configuration…' : completed() + ' of ' + steps().length + ' checks complete' }}</p>
       <progress [value]="percent()" max="100" aria-label="Configuration checks completed"></progress>
       @if (!loading()) {
         <p role="status">{{ state.readiness() === 'complete' ? 'Basic configuration complete' : state.readiness() === 'unknown' ? 'Some configuration checks could not be verified' : 'Configuration needs attention' }}</p>
-        @if (state.next(); as next) { <p>Recommended next step: <a [routerLink]="next.route">{{ next.title }}</a></p> }
+        @if (!outlet.selected()) {
+          <p class="book-note">Choose an outlet in the header to check its tables.</p>
+        }
+        @if (state.outlet.selected() && state.next(); as next) {
+          <p>Recommended next step: <a [routerLink]="next.route">{{ next.title }}</a></p>
+        }
       }
       <p class="book-note">Configuration checks are not a production readiness or security certification.</p>
       <button type="button" class="book-primary" (click)="refresh()" [disabled]="loading()">Refresh progress</button>
     </section>
     <section class="book-card steps" aria-label="Setup steps">
       @for (step of steps(); track step.route; let i = $index) {
-        <article><span class="number">{{ i + 1 }}</span><div><h3>{{ step.title }}</h3><small>{{ i === 3 || i === 4 ? 'Restaurant-wide' : 'Selected outlet' }} · {{ i === 2 ? 'Required for dine-in' : 'Basic configuration' }}</small><p class="book-note">{{ step.description }}</p><span>{{ step.status === 'complete' ? 'Complete' : step.status === 'incomplete' ? 'Needs setup' : 'Not verified' }}</span></div><a [routerLink]="step.route">Configure</a></article>
+        <article><span class="number">{{ i + 1 }}</span><div><h3>{{ step.title }}</h3><small>{{ i === 2 ? 'Selected outlet' : i === 1 ? 'Workspace' : 'Restaurant-wide' }} · {{ i === 2 ? 'Required for dine-in' : 'Basic configuration' }}</small><p class="book-note">{{ step.description }}</p><span>{{ step.status === 'complete' ? 'Complete' : step.status === 'incomplete' ? 'Needs setup' : 'Not verified' }}</span></div>@if (i !== 1) { <a [routerLink]="step.route">Configure</a> }</article>
       }
     </section>
     <a routerLink="/setup">All setup sections</a>

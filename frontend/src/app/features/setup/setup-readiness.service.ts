@@ -9,7 +9,7 @@ import { MenuApiService } from '../../core/menu/menu-api.service';
 import { check, progress, nextStep, readiness, SetupStep } from './onboarding-progress';
 
 const initial: SetupStep[] = [
-  {title:'Restaurant & outlet details',description:'Save the general configuration for this outlet.',route:'/setup/general',status:'unknown'},
+  {title:'Restaurant details',description:'Save the restaurant profile in General Setup.',route:'/setup/general',status:'unknown'},
   {title:'Outlet selection',description:'Choose an active outlet in the header.',route:'/setup/outlets',status:'unknown'},
   {title:'Tables & areas',description:'Create at least one dining table.',route:'/setup/tables',status:'unknown'},
   {title:'Menu',description:'Add an active category and an unarchived menu item.',route:'/menu',status:'unknown'},
@@ -33,7 +33,7 @@ export class SetupReadinessService implements OnDestroy {
   private generation = 0;
   constructor() {
     effect(() => {
-      this.tenant.activeTenantId(); this.tenant.activeTenant()?.role; this.auth.user()?.id; this.outlet.selected()?.id;
+      this.tenant.activeTenantId(); this.tenant.activeTenant()?.role; this.auth.user()?.id; this.outlet.selected()?.id; this.outlet.loaded();
       untracked(() => void this.refresh());
     });
   }
@@ -46,8 +46,8 @@ export class SetupReadinessService implements OnDestroy {
     if (!tenant || !user || this.tenant.activeTenant()?.role !== 'owner') return;
     this.loading.set(true);
     const statuses = await Promise.all([
-      id ? check(async () => (await this.setup.getOutlet(id)).isComplete) : Promise.resolve('unknown' as const),
-      Promise.resolve(id ? 'complete' as const : 'unknown' as const),
+      check(async () => (await this.setup.get()).isComplete),
+      Promise.resolve(id ? 'complete' as const : this.outlet.loaded() ? 'incomplete' as const : 'unknown' as const),
       id ? check(async () => (await this.dining.get(id)).areas.some(a => a.tables.length > 0)) : Promise.resolve('unknown' as const),
       check(async () => { const [categories, items] = await Promise.all([this.menu.getCategories(), this.menu.getMenuItems()]); return items.some(i => i.tenantId === tenant && !i.archivedAt && categories.some(c => c.tenantId === tenant && c.id === i.categoryId && c.isActive && !c.archivedAt)); }),
       check(async () => { const p = await this.payments.get(); return p.cash || p.upi || p.debitCard || p.creditCard; })
