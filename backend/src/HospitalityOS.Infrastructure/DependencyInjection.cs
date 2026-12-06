@@ -32,6 +32,7 @@ public static class DependencyInjection
         services.AddScoped<ILiveDiningRepository, LiveDiningRepository>();
         services.AddScoped<IOrderRepository, OrderRepository>();
         services.AddScoped<IOutletVariantRepository, OutletVariantRepository>();
+        services.AddScoped<IOutletModifierRepository, OutletModifierRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();
         services.AddHttpClient<ISupabaseAuthAdminClient, SupabaseAuthAdminClient>();
 
