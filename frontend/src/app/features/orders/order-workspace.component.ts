@@ -12,6 +12,7 @@ import { LiveTablesService, LiveTable } from '../../core/tenant/live-tables.serv
 import { OrderWorkspaceStore, orderError } from './order-workspace.store';
 import { CustomDish, validCustomization, estimatedTotal } from './order-customization';
 import { browseMenu, EffectivePrices } from './order-menu';
+import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { recoveryKey, readRecovery } from './order-recovery';
 
 @Component({standalone:true,imports:[RouterLink,CurrencyPipe],providers:[OrderWorkspaceStore],
@@ -41,8 +42,13 @@ export class OrderWorkspaceComponent {
   private readonly attempt=signal<{context:NonNullable<ReturnType<typeof this.context>>;id:string}|null>(null);
   readonly pendingCreate=computed(()=>{const a=this.attempt();return a&&a.context===this.context()?a:null;});
   readonly storageError=signal('');
-  readonly review=signal<{id:string;version:number;action:'confirm'|'cancel'}|null>(null);
+  readonly review=signal<{context:NonNullable<ReturnType<typeof this.context>>;id:string;version:number;action:'confirm'|'cancel'}|null>(null);
   readonly reason=signal('');
+  readonly presets=cancellationPresets;
+  readonly preset=signal('');
+  readonly acknowledged=signal(false);
+  readonly finalReason=computed(()=>cancellationReason(this.preset(),this.reason()));
+  readonly validReview=computed(()=>{const r=this.review(),d=this.details();return !!r&&!!d&&r.context===this.context()&&r.id===d.order.id&&r.version===d.order.version&&this.canEdit()&&(r.action==='confirm'?d.items.length>0:!!this.finalReason()&&this.acknowledged());});
   readonly feedback=signal('');
   private key(ctx:NonNullable<ReturnType<typeof this.context>>){return recoveryKey(ctx.scope,ctx.session);}
   private clearAttempt(ctx:NonNullable<ReturnType<typeof this.context>>,id:string){
@@ -52,18 +58,19 @@ export class OrderWorkspaceComponent {
   }
   canLeave(){return !this.store.busy();}
   beginReview(action:'confirm'|'cancel'){
-    const d=this.details();
-    if(!this.canEdit()||!d||(action==='confirm'&&!d.items.length))return;
-    this.reason.set('');this.feedback.set('');
-    this.review.set({id:d.order.id,version:d.order.version,action});
+    const d=this.details(),context=this.context();
+    if(!context||!this.canEdit()||!d||(action==='confirm'&&!d.items.length))return;
+    this.customization.set(null);this.reason.set('');this.preset.set('');this.acknowledged.set(false);this.feedback.set('');
+    this.review.set({context,id:d.order.id,version:d.order.version,action});
   }
   async submitReview(){
     const ctx=this.context(),d=this.details(),review=this.review();
-    if(!ctx||!d||!review||!this.canEdit()||d.order.id!==review.id||d.order.version!==review.version)return;
-    if(review.action==='cancel'&&(!this.reason().trim()||this.reason().trim().length>500))return;
+    if(!ctx||!d||!review||!this.validReview())return;
+    const reason=this.finalReason();
+    if(review.action==='cancel'&&!reason)return;
     if(review.action==='confirm'&&!d.items.length)return;
     this.review.set(null);
-    if(review.action==='confirm')await this.store.confirm();else await this.store.cancel(this.reason());
+    if(review.action==='confirm')await this.store.confirm();else await this.store.cancel(reason!);
     const expected=review.action==='confirm'?'confirmed':'cancelled';
     if(this.context()===ctx&&this.details()?.order.id===review.id&&this.details()?.order.status===expected&&!this.store.recoveryRequired())
       this.feedback.set('Order '+expected+'.');
@@ -83,7 +90,7 @@ export class OrderWorkspaceComponent {
     return [...merged.values()];
   });
   async createDraft(){
-    this.customization.set(null);
+    this.customization.set(null);this.review.set(null);
     const ctx=this.context();
     if(!ctx||!this.current()||this.store.busy()||this.store.loading()||this.store.recoveryRequired()&&!this.pendingCreate())return;
     let a:{context:typeof ctx;id:string};
@@ -136,21 +143,21 @@ export class OrderWorkspaceComponent {
   }
   addDish(id:string){
     const item=this.current()?.menu.items.find(i=>i.id===id);
-    if(!this.canEdit()||!item?.available)return;
+    if(!this.canEdit()||!item?.available||this.review())return;
     if(item.requiresSelection){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});return;}
     void this.store.add(crypto.randomUUID(),id,1);
   }
   changeQuantity(line:OrderLine,delta:number){
-    if(!this.canEdit()||!this.details()?.items.includes(line))return;
+    if(!this.canEdit()||this.review()||!this.details()?.items.includes(line))return;
     const q=line.quantity+delta;
     if(q>=1&&q<=99)void this.store.update(line.id,q,line.notes);
   }
   saveNotes(line:OrderLine,notes:string){
-    if(!this.canEdit()||!this.details()?.items.includes(line)||notes.length>500)return;
+    if(!this.canEdit()||this.review()||!this.details()?.items.includes(line)||notes.length>500)return;
     void this.store.update(line.id,line.quantity,notes.trim()||null);
   }
   removeLine(line:OrderLine){
-    if(this.canEdit()&&this.details()?.items.includes(line))void this.store.remove(line.id);
+    if(this.canEdit()&&!this.review()&&this.details()?.items.includes(line))void this.store.remove(line.id);
   }
   constructor(){
     effect(()=>{
