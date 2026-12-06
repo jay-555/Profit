@@ -4,10 +4,12 @@ using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Application.DTOs.Tenants;
 using HospitalityOS.Domain.Constants;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 
 namespace HospitalityOS.Api.Controllers;
 
 [ApiController]
+[Authorize(Policy = PolicyNames.RequireTenant)]
 [Route("api/tenants/current/members")]
 public class TenantMembersController : ControllerBase
 {
