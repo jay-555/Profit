@@ -1,7 +1,7 @@
 const {installOwner}=require('./owner.cjs');
 const base='/api/tenants/current';
 const session='50000000-0000-0000-0000-000000000002';
-async function installOrders(context,{custom=false}={}){
+async function installOrders(context,{custom=false, conflict=false, loseCreate=false}={}){
  const tenantId='10000000-0000-0000-0000-000000000001';
  const category={id:'60000000-0000-0000-0000-000000000001',tenantId,name:'Mains',isActive:true,archivedAt:null,sortOrder:0};
  const dish={id:'70000000-0000-0000-0000-000000000001',tenantId,categoryId:category.id,name:'Paneer',description:null,dietaryType:'veg',basePrice:125,isAvailable:true,archivedAt:null,outletOverrides:[],variants:[],modifierGroups:[]};
@@ -19,7 +19,7 @@ async function installOrders(context,{custom=false}={}){
  };
  const table={tableId:'40000000-0000-0000-0000-000000000001',areaId:'main',areaName:'Main',label:'T1',seats:4,status:'occupied',version:1,sessionId:session,guestCount:2};
  let order=null,items=[];
- const mutations=[],events=[];
+ const mutations=[],events=[],createAttempts=[];
  const audit=(eventType,reason=null)=>events.push({version:order.version,eventType,reason,actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'});
  const subtotal=()=>items.reduce((sum,i)=>sum+i.lineTotal,0);
  const details=()=>({order,items,subtotal:subtotal()});
@@ -38,9 +38,11 @@ async function installOrders(context,{custom=false}={}){
   if(method==='POST'&&path===base+'/orders/session-summaries')return send([{sessionId:session,currency:'INR',draftCount:order?.status==='draft'?1:0,confirmedCount:order?.status==='confirmed'?1:0,cancelledCount:order?.status==='cancelled'?1:0,completedCount:0,draftSubtotal:order?.status==='draft'?subtotal():0,confirmedSubtotal:order?.status==='confirmed'?subtotal():0}]);
   if(method==='POST'&&path===base+'/orders'){
    const body=route.request().postDataJSON();
+   createAttempts.push(body.orderId);
+   if(order&&order.id===body.orderId&&body.sessionId===session)return send(order,200);
    if(order||body.sessionId!==session||!body.orderId)return send({detail:'Invalid create'},409);
    order={id:body.orderId,sessionId:session,status:'draft',currency:'INR',version:0};
-   audit('created');mutations.push({action:'create',body,outlet:headers['x-outlet-id']});return send(order,201);
+   audit('created');mutations.push({action:'create',body,outlet:headers['x-outlet-id']});if(loseCreate){loseCreate=false;await route.abort();return true;}return send(order,201);
   }
   if(order&&method==='POST'&&['confirm','cancel'].some(a=>path===base+'/orders/'+order.id+'/'+a)){
    const action=path.split('/').pop(),body=route.request().postDataJSON();
@@ -53,6 +55,10 @@ async function installOrders(context,{custom=false}={}){
   if(!order||!path.startsWith(base+'/orders/'+order.id+'/items'))return false;
   const body=method==='DELETE'?{version:Number(url.searchParams.get('version'))}:route.request().postDataJSON();
   if(order.status!=='draft'||body.version!==order.version)return send({detail:'Stale version'},409);
+  if(conflict&&method==='PUT'&&items.length){
+   conflict=false;order={...order,version:order.version+1};audit('edited');
+   return send({detail:'Stale version'},409);
+  }
   const itemId=path.split('/').pop();
   let action;
   if(method==='POST'&&path.endsWith('/items')&&body.menuItemId===dish.id){
@@ -67,6 +73,6 @@ async function installOrders(context,{custom=false}={}){
   else return send({detail:'Invalid item action'},400);
   order={...order,version:order.version+1};audit('edited');mutations.push({action,body,outlet:headers['x-outlet-id']});return send(details());
  }});
- return {...fixture,session,dish,mutations,variant,option,alternate};
+ return {...fixture,session,dish,mutations,variant,option,alternate,createAttempts};
 }
 module.exports={installOrders};
