@@ -35,15 +35,15 @@ public sealed class NpgsqlDatabaseMigrator
             await createJournal.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        var applied = new HashSet<string>(StringComparer.Ordinal);
+        var applied = new Dictionary<string, string>(StringComparer.Ordinal);
         await using (var readJournal = new NpgsqlCommand(
-            "SELECT version FROM public.app_schema_migrations;",
+            "SELECT version, name FROM public.app_schema_migrations;",
             connection))
         await using (var reader = await readJournal.ExecuteReaderAsync(cancellationToken))
         {
             while (await reader.ReadAsync(cancellationToken))
             {
-                applied.Add(reader.GetString(0));
+                applied.Add(reader.GetString(0), reader.GetString(1));
             }
         }
 
@@ -55,7 +55,8 @@ public sealed class NpgsqlDatabaseMigrator
             schemaExists = (bool)(await schemaCheck.ExecuteScalarAsync(cancellationToken) ?? false);
         }
 
-        var plan = MigrationPlan.Create(migrations, applied, schemaExists, baselineVersion);
+        MigrationPlan.ValidateJournal(migrations, applied);
+        var plan = MigrationPlan.Create(migrations, applied.Keys.ToHashSet(StringComparer.Ordinal), schemaExists, baselineVersion);
         foreach (var migration in plan.Baseline)
         {
             await RecordAsync(connection, migration, cancellationToken);
@@ -85,8 +86,7 @@ public sealed class NpgsqlDatabaseMigrator
         await using var insert = new NpgsqlCommand(
             """
             INSERT INTO public.app_schema_migrations (version, name)
-            VALUES (@version, @name)
-            ON CONFLICT (version) DO NOTHING;
+            VALUES (@version, @name);
             """,
             connection,
             transaction);

@@ -13,10 +13,31 @@ public static class MigrationPlan
 {
     public static IReadOnlyList<SqlMigration> Load(string directory)
     {
-        return Directory.GetFiles(directory, "*.sql")
+        var migrations = Directory.GetFiles(directory, "*.sql")
             .Select(path => Parse(path, File.ReadAllText(path)))
             .OrderBy(migration => migration.Version, StringComparer.Ordinal)
             .ToArray();
+        ValidateUniqueVersions(migrations);
+        return migrations;
+    }
+
+    public static void ValidateUniqueVersions(IReadOnlyList<SqlMigration> migrations)
+    {
+        var duplicate = migrations.GroupBy(m => m.Version, StringComparer.Ordinal)
+            .FirstOrDefault(group => group.Count() > 1);
+        if (duplicate is not null)
+            throw new InvalidOperationException($"Duplicate migration version {duplicate.Key}: {string.Join(", ", duplicate.Select(m => m.Name))}.");
+    }
+
+    public static void ValidateJournal(IReadOnlyList<SqlMigration> migrations, IReadOnlyDictionary<string, string> applied)
+    {
+        ValidateUniqueVersions(migrations);
+        foreach (var migration in migrations)
+        {
+            if (applied.TryGetValue(migration.Version, out var name)
+                && !string.Equals(name, migration.Name, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Migration journal conflict for {migration.Version}: recorded '{name}', file '{migration.Name}'.");
+        }
     }
 
     public static SqlMigration Parse(string path, string sql)
@@ -61,6 +82,7 @@ public static class MigrationPlan
         bool schemaExists,
         string? baselineVersion)
     {
+        ValidateUniqueVersions(all);
         var pending = all.Where(migration => !appliedVersions.Contains(migration.Version)).ToArray();
         if (appliedVersions.Count == 0
             && schemaExists

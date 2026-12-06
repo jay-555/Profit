@@ -49,6 +49,53 @@ public class MigrationPlanTests
     }
 
     [Fact]
+    public void Duplicate_versions_are_rejected_even_when_already_applied()
+    {
+        var duplicate = Foundation with { Name = "other" };
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            MigrationPlan.Create([Foundation, duplicate], new HashSet<string> { Foundation.Version }, true, null));
+        Assert.Contains(Foundation.Version, error.Message);
+    }
+
+    [Fact]
+    public void Load_rejects_duplicate_files()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "hos-duplicate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "20261205000003_menu.sql"), "select 1;");
+            File.WriteAllText(Path.Combine(root, "20261205000003_dining.sql"), "select 1;");
+            Assert.Throws<InvalidOperationException>(() => MigrationPlan.Load(root));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public void Journal_rejects_a_different_name_for_a_known_version()
+    {
+        var journal = new Dictionary<string, string> { [Foundation.Version] = "other" };
+        Assert.Throws<InvalidOperationException>(() => MigrationPlan.ValidateJournal([Foundation], journal));
+    }
+
+    [Fact]
+    public void Hosted_journal_skips_corrected_versions_and_preserves_untracked_v1()
+    {
+        var menu = new SqlMigration("20261205000003", "menu_management_v1", "select 1;");
+        var dining = new SqlMigration("20261205000004", "dining_tables", "select 1;");
+        var journal = new Dictionary<string, string>
+        {
+            [menu.Version] = menu.Name,
+            [dining.Version] = dining.Name,
+            ["20261207000001"] = "order_management_v1"
+        };
+        MigrationPlan.ValidateJournal([menu, dining], journal);
+        var plan = MigrationPlan.Create([menu, dining], journal.Keys.ToHashSet(), true, null);
+        Assert.Empty(plan.Apply);
+        Assert.Empty(plan.Baseline);
+    }
+
+    [Fact]
     public void Parse_rejects_a_file_that_does_not_start_with_a_version()
     {
         var error = Assert.Throws<InvalidOperationException>(() =>
