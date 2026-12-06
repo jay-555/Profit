@@ -23,6 +23,57 @@ public static class Permissions
 
     public const string ReportsRead = "reports:read";
 
+    // Reserved identifiers: not granted until their enforcement is implemented.
+    public const string MembersActivate = "members:activate";
+    public const string MembersAssignOutlets = "members:assign_outlets";
+    public const string RolesRead = "roles:read";
+    public const string RolesManage = "roles:manage";
+    public const string TablesRead = "tables:read";
+    public const string TablesManage = "tables:manage";
+    public const string OrdersRead = "orders:read";
+    public const string OrdersCreate = "orders:create";
+    public const string OrdersUpdate = "orders:update";
+    public const string OrdersCancel = "orders:cancel";
+    public const string KotRead = "kot:read";
+    public const string KotCreate = "kot:create";
+    public const string KotUpdateStatus = "kot:update_status";
+    public const string BillingRead = "billing:read";
+    public const string BillingCheckout = "billing:checkout";
+    public const string PaymentsCollect = "payments:collect";
+    public const string PaymentsRefund = "payments:refund";
+    public const string DiscountsApply = "discounts:apply";
+    public const string InventoryRead = "inventory:read";
+    public const string InventoryManage = "inventory:manage";
+    public const string ReportsOutletRead = "reports:outlet_read";
+    public const string ReportsFinancialRead = "reports:financial_read";
+
+    public static IReadOnlyList<string> Reserved { get; } = Array.AsReadOnly(new string[]
+    {
+        MembersActivate,
+        MembersAssignOutlets,
+        RolesRead,
+        RolesManage,
+        TablesRead,
+        TablesManage,
+        OrdersRead,
+        OrdersCreate,
+        OrdersUpdate,
+        OrdersCancel,
+        KotRead,
+        KotCreate,
+        KotUpdateStatus,
+        BillingRead,
+        BillingCheckout,
+        PaymentsCollect,
+        PaymentsRefund,
+        DiscountsApply,
+        InventoryRead,
+        InventoryManage,
+        ReportsOutletRead,
+        ReportsFinancialRead
+    });
+
+    // Active permissions only. Owner grants are derived from this list.
     public static readonly IReadOnlyList<string> All =
     [
         TenantRead,
