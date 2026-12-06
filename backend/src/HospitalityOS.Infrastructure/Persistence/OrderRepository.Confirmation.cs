@@ -21,7 +21,7 @@ public sealed partial class OrderRepository
             }
             var details=await Details(c,tx,tenant,outlet,header,ct);
             if(!OrderLifecycle.CanConfirm(header.Status,details.Items.Count)) return new(409,Error:"Cannot confirm an empty order.");
-            // Base items only. Reject changed prices/tax classification rather than silently repricing.
+            // Base and variant items. Reject changed prices/tax classification rather than silently repricing.
             // One statement snapshot for all catalog checks; independent catalog writers are not yet coordinated.
             await using(var validate=Sql("""
                 SELECT EXISTS(
@@ -29,16 +29,17 @@ public sealed partial class OrderRepository
                     LEFT JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id
                     LEFT JOIN public.menu_categories k ON k.id=m.category_id AND k.tenant_id=m.tenant_id
                     LEFT JOIN public.outlet_menu_items o ON o.menu_item_id=m.id AND o.tenant_id=i.tenant_id AND o.outlet_id=i.outlet_id
+                    LEFT JOIN public.menu_item_variants v ON v.id=i.variant_id AND v.menu_item_id=m.id AND v.tenant_id=m.tenant_id
                     WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet
                       AND (
                         m.id IS NULL OR k.id IS NULL OR m.archived_at IS NOT NULL OR NOT m.is_available
                         OR k.archived_at IS NOT NULL OR NOT k.is_active
                         OR NOT coalesce(o.is_enabled,true) OR NOT coalesce(o.is_available,true)
-                        OR i.unit_price IS DISTINCT FROM coalesce(o.price_override,m.base_price)
+                        OR i.unit_price IS DISTINCT FROM (CASE WHEN i.variant_id IS NOT NULL THEN v.price ELSE coalesce(o.price_override,m.base_price) END)
                         OR i.tax_category IS DISTINCT FROM m.tax_category
-                        OR i.variant_id IS NOT NULL
+                        OR (i.variant_id IS NOT NULL AND (v.id IS NULL OR NOT v.is_available))
                         OR EXISTS(SELECT 1 FROM public.restaurant_order_item_modifiers x WHERE x.order_item_id=i.id)
-                        OR EXISTS(SELECT 1 FROM public.menu_item_variants v WHERE v.menu_item_id=m.id)
+                        OR (i.variant_id IS NULL AND EXISTS(SELECT 1 FROM public.menu_item_variants x WHERE x.menu_item_id=m.id))
                         OR EXISTS(SELECT 1 FROM public.modifier_groups g WHERE g.menu_item_id=m.id AND g.min_selections>0)
                       )
                 )

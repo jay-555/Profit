@@ -18,7 +18,7 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
     [HttpGet("session/{sessionId:guid}")] public Task<IActionResult> Session(Guid sessionId,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
         => RunData((t,o,u)=>repository.ListAsync(t,o,u,sessionId,offset,limit,ct));
     [HttpPost("{id:guid}/items")] public Task<IActionResult> Add(Guid id,AddOrderItemRequest request,CancellationToken ct)
-        => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,request.ItemId,request.MenuItemId,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Add,ct));
+        => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,request.ItemId,request.MenuItemId,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Add,ct,request.VariantId));
     [HttpPut("{id:guid}/items/{itemId:guid}")] public Task<IActionResult> Update(Guid id,Guid itemId,UpdateOrderItemRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,itemId,null,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Update,ct));
     [HttpDelete("{id:guid}/items/{itemId:guid}")] public Task<IActionResult> Remove(Guid id,Guid itemId,[FromQuery]long? version,CancellationToken ct)
@@ -49,7 +49,7 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
 public sealed record CreateOrderRequest(Guid OrderId,Guid SessionId);
 public sealed record CancelOrderRequest(long? Version,string? Reason);
 
-public sealed record AddOrderItemRequest(Guid ItemId,Guid MenuItemId,long? Version,int Quantity,string? Notes);
+public sealed record AddOrderItemRequest(Guid ItemId,Guid MenuItemId,long? Version,int Quantity,string? Notes,Guid? VariantId=null);
 public sealed record UpdateOrderItemRequest(long? Version,int Quantity,string? Notes);
 
 public sealed record ConfirmOrderRequest(long? Version);
