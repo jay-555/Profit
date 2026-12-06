@@ -567,6 +567,118 @@ public sealed class OrderHttpAuthenticationTests
         }
     }
 
+    [Theory]
+    [InlineData("update", "update")]
+    [InlineData("confirm", "confirm")]
+    [InlineData("confirm", "cancel")]
+    [InlineData("create", "create")]
+    public async Task ConcurrentOrderRequestsPreserveScopeAndExposeConflict(string first, string second)
+    {
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sync = new object();
+        var arrivals = 0;
+        var commits = 0;
+        var version = 7L;
+        var status = "draft";
+        var repository = Stub<IOrderRepository>((method, args) =>
+        {
+            Assert.Equal(Tenant, (Guid)args![0]!);
+            Assert.Equal(Outlet, (Guid)args[1]!);
+            Assert.Equal(Actor, (Guid)args[2]!);
+            if (method.Name == "CreateAsync")
+            {
+                Assert.Equal(Session, (Guid)args[3]!);
+                Assert.Equal(Order, (Guid)args[4]!);
+                return Create();
+            }
+            Assert.Equal(Order, (Guid)args[3]!);
+            if (method.Name == "ChangeItemAsync")
+            {
+                Assert.Equal(Item, (Guid)args[4]!);
+                Assert.Equal(OrderItemAction.Update, (OrderItemAction)args[9]!);
+                Assert.Equal(7L, (long)args[6]!);
+                return Mutate("update");
+            }
+            Assert.Equal(7L, (long)args[4]!);
+            if (method.Name == "ConfirmAsync") return Mutate("confirm");
+            Assert.Equal("CancelAsync", method.Name);
+            Assert.Equal("Race cancellation", (string)args[5]!);
+            return Cancel();
+        });
+        async Task Rendezvous()
+        {
+            if (Interlocked.Increment(ref arrivals) == 2) gate.TrySetResult(true);
+            await gate.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        async Task<OrderResult> Create()
+        {
+            await Rendezvous();
+            lock (sync)
+            {
+                var created = commits == 0;
+                if (created) commits++;
+                return new(created ? 201 : 200, new OrderHeader(Order, Session, "draft", "INR", 0));
+            }
+        }
+        async Task<OrderDataResult> Mutate(string action)
+        {
+            await Rendezvous();
+            lock (sync)
+            {
+                if (version != 7 || status != "draft") return new(409, Error: "Fixture version conflict");
+                version++;
+                commits++;
+                if (action == "confirm") status = "confirmed";
+                return new(200, new OrderDetails(new OrderHeader(Order, Session, status, "INR", version), Array.Empty<OrderLine>()));
+            }
+        }
+        async Task<OrderResult> Cancel()
+        {
+            await Rendezvous();
+            lock (sync)
+            {
+                if (version != 7 || status != "draft") return new(409, Error: "Fixture version conflict");
+                version++;
+                commits++;
+                status = "cancelled";
+                return new(200, new OrderHeader(Order, Session, status, "INR", version));
+            }
+        }
+        using var factory = new Factory(orders: repository);
+        using var terminalA = ScopedClient(factory);
+        using var terminalB = ScopedClient(factory);
+        Task<HttpResponseMessage> Send(HttpClient client, string operation) => operation switch
+        {
+            "create" => client.PostAsJsonAsync(Route, new { orderId = Order, sessionId = Session }),
+            "update" => client.PutAsJsonAsync($"{Route}/{Order}/items/{Item}", new { version = 7, quantity = 2 }),
+            "confirm" => client.PostAsJsonAsync($"{Route}/{Order}/confirm", new { version = 7 }),
+            "cancel" => client.PostAsJsonAsync($"{Route}/{Order}/cancel", new { version = 7, reason = "Race cancellation" }),
+            _ => throw new InvalidOperationException(operation)
+        };
+        var responses = await Task.WhenAll(Send(terminalA, first), Send(terminalB, second));
+        using var a = responses[0];
+        using var b = responses[1];
+        Assert.Equal(2, arrivals);
+        Assert.Equal(1, commits);
+        Assert.Equal(first == "create" ? new[] { 200, 201 } : new[] { 200, 409 },
+            responses.Select(r => (int)r.StatusCode).OrderBy(x => x).ToArray());
+        foreach (var response in responses)
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            if (response.StatusCode == HttpStatusCode.Conflict)
+            {
+                Assert.Contains("Fixture version conflict", body);
+                continue;
+            }
+            using var json = JsonDocument.Parse(body);
+            var root = json.RootElement;
+            var header = root.TryGetProperty("order", out var nested) ? nested : root;
+            Assert.Equal(Order, header.GetProperty("id").GetGuid());
+            Assert.Equal(first == "create" ? 0L : 8L, header.GetProperty("version").GetInt64());
+            Assert.Equal(status, header.GetProperty("status").GetString());
+        }
+    }
+
     private static T Stub<T>(Func<MethodInfo, object?[]?, object?> handler) where T : class
     {
         var instance = DispatchProxy.Create<T, ScopeProxy>();
