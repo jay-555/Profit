@@ -1,0 +1,2 @@
+# Phase 6C.2
+Dining endpoints require owner and validated outlet context. Repository rechecks active tenant/outlet and never falls back to first outlet. Table Setup selects explicitly for multiple outlets and auto-selects one. Selection is local to Table Setup; global selection deferred until other modules migrate. Existing non-owner dining GET is now owner-only, pending staff access design. No migration; composite area/outlet FK and concurrent deletion integrity remain for 6C.5. Builds and tests not run.

@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace HospitalityOS.Api.Controllers;
 
 [ApiController]
+[RequireOutlet]
+[RequirePermission(Permissions.TenantManage)]
 [Route("api/tenants/current/dining")]
 public sealed class DiningSetupController : ControllerBase
 {
