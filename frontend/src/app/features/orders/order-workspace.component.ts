@@ -1,4 +1,4 @@
-import { CurrencyPipe } from '@angular/common';
+import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -6,16 +6,17 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { forkJoin, catchError, of } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { MenuCategory, MenuItem } from '../../core/models/menu.models';
-import { OrderPage, OrderLine, OrderHeader, SessionOrderSummary } from '../../core/models/order.models';
+import { OrderAuditPage, OrderPage, OrderLine, OrderHeader, SessionOrderSummary } from '../../core/models/order.models';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { LiveTablesService, LiveTable } from '../../core/tenant/live-tables.service';
 import { OrderWorkspaceStore, orderError } from './order-workspace.store';
 import { CustomDish, validCustomization, estimatedTotal } from './order-customization';
 import { browseMenu, EffectivePrices } from './order-menu';
 import { cancellationPresets, cancellationReason } from './order-cancellation';
+import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery } from './order-recovery';
 
-@Component({standalone:true,imports:[RouterLink,CurrencyPipe],providers:[OrderWorkspaceStore],
+@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe],providers:[OrderWorkspaceStore],
   templateUrl:'./order-workspace.component.html',styleUrl:'./order-workspace.component.css'})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
@@ -39,6 +40,17 @@ export class OrderWorkspaceComponent {
   readonly search=signal('');
   readonly visible=computed(()=>this.current()?.menu.items.filter(i=>(!this.category()||i.categoryId===this.category())&&i.name.toLowerCase().includes(this.search().trim().toLowerCase()))??[]);
   readonly details=computed(()=>{const d=this.store.details();return this.context()&&d?.order.sessionId===this.session()?d:null;});
+  readonly auditLabel=auditLabel;
+  private readonly auditKey=computed(()=>{const context=this.context(),order=this.details()?.order;return context&&order?{context,id:order.id,version:order.version}:null;}, {equal:(a,b)=>a===b||!!a&&!!b&&a.context===b.context&&a.id===b.id&&a.version===b.version});
+  private readonly auditRequest=signal<{key:NonNullable<ReturnType<typeof this.auditKey>>;offset:number;retry:number}|null>(null);
+  readonly auditOffset=computed(()=>{const r=this.auditRequest();return r?.key===this.auditKey()?r?.offset??0:0;});
+  private readonly auditResult=signal<{key:NonNullable<ReturnType<typeof this.auditKey>>;offset:number;page:OrderAuditPage|null;error:string}|null>(null);
+  readonly audit=computed(()=>{const r=this.auditResult();return r&&r.key===this.auditKey()&&r.offset===this.auditOffset()?r:null;});
+  changeAuditPage(delta:number){
+    const key=this.auditKey(),r=this.audit();if(!key||!r?.page||this.store.loading()||this.store.busy()||(delta>0&&!r.page.hasMore))return;
+    this.auditRequest.set({key,offset:Math.max(0,r.offset+delta*50),retry:0});
+  }
+  retryAudit(){const key=this.auditKey();if(key)this.auditRequest.set({key,offset:this.auditOffset(),retry:(this.auditRequest()?.retry??0)+1});}
   private readonly attempt=signal<{context:NonNullable<ReturnType<typeof this.context>>;id:string}|null>(null);
   readonly pendingCreate=computed(()=>{const a=this.attempt();return a&&a.context===this.context()?a:null;});
   readonly storageError=signal('');
@@ -160,6 +172,15 @@ export class OrderWorkspaceComponent {
     if(this.canEdit()&&!this.review()&&this.details()?.items.includes(line))void this.store.remove(line.id);
   }
   constructor(){
+    effect(cleanup=>{
+      const key=this.auditKey(),offset=this.auditOffset();this.auditRequest();this.reload();
+      this.auditResult.set(null);if(!key)return;
+      const sub=this.api.events(key.context.scope,key.id,offset,50).subscribe({next:page=>{
+        if(this.auditKey()!==key||this.auditOffset()!==offset)return;
+        this.auditResult.set({key,offset,page:validAuditPage(page,offset,50)?page:null,error:validAuditPage(page,offset,50)?'':'Invalid audit response.'});
+      },error:e=>{if(this.auditKey()===key&&this.auditOffset()===offset)this.auditResult.set({key,offset,page:null,error:orderError(e)});}});
+      cleanup(()=>sub.unsubscribe());
+    });
     effect(()=>{
       const ctx=this.context();
       untracked(()=>{this.pageOffset.set(0);this.known.set(null);this.summaryResult.set(null);
