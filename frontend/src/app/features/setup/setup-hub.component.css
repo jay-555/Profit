@@ -25,3 +25,7 @@
   color: var(--accent-ink);
   font-weight: 600;
 }
+
+.setup-card { overflow-wrap: anywhere; }
+.setup-action { min-height: 44px; align-items: center; }
+@media (max-width: 520px) { .setup-grid { grid-template-columns: minmax(0,1fr); } }

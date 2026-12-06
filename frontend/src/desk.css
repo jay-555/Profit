@@ -1539,3 +1539,33 @@
 @media (prefers-reduced-motion: reduce) {
   .restaurant-shell .platform-sidebar { transition: none; }
 }
+
+/* Phase 7.4: restaurant page layout, not platform administration. */
+.restaurant-shell .book-page, .restaurant-shell .book-card,
+.restaurant-shell .desk-panel, .restaurant-shell .book-bar > *,
+.restaurant-shell .desk-grid > *, .restaurant-shell .setup-page-title > div { min-width: 0; }
+.restaurant-shell .book-page { overflow-wrap: anywhere; }
+.restaurant-shell .desk-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.restaurant-shell .book-table-wrap { max-width: 100%; min-width: 0; }
+.restaurant-shell .desk-input { max-width: 100%; min-width: 0; box-sizing: border-box; }
+.restaurant-shell .desk-form-actions { flex-wrap: wrap; }
+.restaurant-shell .setup-page-mark { flex-shrink: 0; }
+@media (max-width: 768px) {
+  .restaurant-shell .book-card, .restaurant-shell .desk-panel { padding: 12px; }
+  .restaurant-shell .book-bar { align-items: stretch; gap: 12px; }
+  .restaurant-shell .book-bar > .book-actions { width: 100%; }
+  .restaurant-shell .book-filters > label { flex: 1 1 140px; }
+  .restaurant-shell .book-search { min-width: 0; }
+  .restaurant-shell .book-page :is(.book-actions button,.book-actions a,.book-row-actions button,.book-filters button,.book-primary,.desk-input,.table-menu summary,.table-menu-panel button) { min-height: 44px; }
+  .restaurant-shell .desk-form-actions > button { flex: 1 1 120px; min-height: 44px; }
+  .restaurant-shell .stat-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .restaurant-shell .table-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .restaurant-shell .desk-dialog { box-sizing: border-box; max-height: calc(100dvh - 32px); }
+}
+@media (max-width: 520px) {
+  .restaurant-shell .desk-grid, .restaurant-shell .closure-add { grid-template-columns: minmax(0,1fr); }
+  .restaurant-shell .book-title { font-size: 1.3rem; }
+  .restaurant-shell .book-bar > .book-actions > :is(button,a) { flex: 1 1 auto; justify-content: center; }
+  .restaurant-shell .book-filters > .book-search { flex-basis: 100%; }
+  .restaurant-shell .table-grid { grid-template-columns: minmax(0,1fr); }
+}

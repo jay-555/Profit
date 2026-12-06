@@ -21,8 +21,7 @@
         <a routerLink="/menu">Back to Menu</a>
       } @else {
       <select
-        class="desk-input"
-        style="width: auto; min-width: 210px; min-height: 38px;"
+        class="desk-input menu-outlet"
         aria-label="Outlet switcher"
         [ngModel]="store.selectedOutletId()"
         (ngModelChange)="store.setOutlet($event)">
@@ -96,8 +95,8 @@
 
       <input
         type="search"
-        class="desk-input book-search"
-        style="min-height: 36px; margin-left: auto; max-width: 220px;"
+        class="desk-input book-search menu-search"
+        aria-label="Search dishes"
         placeholder="Search dish or short code..."
         [ngModel]="store.searchQuery()"
         (ngModelChange)="store.searchQuery.set($event)" />
