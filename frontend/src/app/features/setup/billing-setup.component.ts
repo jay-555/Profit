@@ -1,0 +1,34 @@
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { RestaurantSetup } from '../../core/models/restaurant-setup.models';
+import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
+import { extractApiErrorMessage } from '../../core/http/error.interceptor';
+
+@Component({
+  selector: 'app-billing-setup',
+  standalone: true,
+  imports: [RouterLink],
+  templateUrl: './billing-setup.component.html'
+})
+export class BillingSetupComponent implements OnInit {
+  private readonly service = inject(RestaurantSetupService);
+  readonly setup = signal<RestaurantSetup | null>(null);
+  readonly loading = signal(false);
+  readonly error = signal<string | null>(null);
+
+  ngOnInit(): void { void this.load(); }
+
+  async load(): Promise<void> {
+    if (this.loading()) return;
+    this.loading.set(true);
+    this.error.set(null);
+    this.setup.set(null);
+    try {
+      this.setup.set(await this.service.get());
+    } catch (error) {
+      this.error.set(extractApiErrorMessage(error));
+    } finally {
+      this.loading.set(false);
+    }
+  }
+}
