@@ -103,6 +103,11 @@ export const routes: Routes = [
           import('./features/dashboard/dashboard.component').then((m) => m.DashboardComponent)
       },
       {
+        path: 'live-tables',
+        canActivate: [permissionGuard(DESK_ACCESS.liveTables), setupRequiredGuard],
+        loadComponent: () => import('./features/live-tables/live-tables.component').then(m => m.LiveTablesComponent)
+      },
+      {
         path: 'setup',
         canActivate: [permissionGuard(DESK_ACCESS.setup)],
         canActivateChild: [permissionGuard(DESK_ACCESS.setup)],
