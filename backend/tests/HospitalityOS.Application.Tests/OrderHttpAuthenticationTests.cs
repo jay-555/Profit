@@ -348,6 +348,106 @@ public sealed class OrderHttpAuthenticationTests
         }
     }
 
+    private static readonly Guid Variant = Guid.Parse("50000000-0000-0000-0000-000000000005");
+    private static readonly Guid Option = Guid.Parse("50000000-0000-0000-0000-000000000006");
+
+    [Theory]
+    [InlineData("add", 200)]
+    [InlineData("customize", 200)]
+    [InlineData("customize", 409)]
+    [InlineData("customize", 400)]
+    [InlineData("validate", 200)]
+    [InlineData("validate", 409)]
+    [InlineData("validate", 400)]
+    [InlineData("validate-empty", 409)]
+    [InlineData("prices", 200)]
+    [InlineData("prices", 503)]
+    public async Task OrderCustomizationHttpContracts(string operation, int expected)
+    {
+        var calls = 0;
+        var options = operation == "validate-empty" ? Array.Empty<Guid>()
+            : expected == 400 ? new[] { Option, Option } : new[] { Option };
+        var repository = Stub<IOrderRepository>((method, args) =>
+        {
+            calls++;
+            Assert.Equal(Tenant, (Guid)args![0]!);
+            Assert.Equal(Outlet, (Guid)args[1]!);
+            Assert.Equal(Actor, (Guid)args[2]!);
+            object? data;
+            if (operation == "prices")
+            {
+                Assert.Equal("EffectivePricesAsync", method.Name);
+                data = new
+                {
+                    variants = new[] { new EffectiveSelectionPrice(Variant, 125.50m, true) },
+                    options = new[] { new EffectiveSelectionPrice(Option, 15m, false) }
+                };
+            }
+            else if (operation.StartsWith("validate", StringComparison.Ordinal))
+            {
+                Assert.Equal("ValidateModifiersAsync", method.Name);
+                Assert.Equal(MenuItem, (Guid)args[3]!);
+                Assert.Equal(options, ((IReadOnlyList<Guid>)args[4]!).ToArray());
+                data = new { valid = true };
+            }
+            else
+            {
+                Assert.Equal("ChangeItemAsync", method.Name);
+                Assert.Equal(Order, (Guid)args[3]!);
+                Assert.Equal(Item, (Guid)args[4]!);
+                Assert.Equal(operation == "add" ? (Guid?)MenuItem : null, (Guid?)args[5]);
+                Assert.Equal(7L, (long)args[6]!);
+                Assert.Equal(2, (int)args[7]!);
+                Assert.Equal("Extra hot", (string?)args[8]);
+                Assert.Equal(operation == "add" ? OrderItemAction.Add : OrderItemAction.Customize, (OrderItemAction)args[9]!);
+                Assert.Equal((Guid?)Variant, (Guid?)args[11]);
+                Assert.Equal(options, ((IReadOnlyList<Guid>)args[12]!).ToArray());
+                data = new OrderDetails(new OrderHeader(Order, Session, "draft", "INR", 8),
+                    new[] { new OrderLine(Item, MenuItem, Variant, "Tea", "Large", "food", 125.50m, 2, "Extra hot",
+                        new[] { new OrderModifier(Guid.NewGuid(), "Extras", "Milk", 15m, Option) }) });
+            }
+            return Task.FromResult(new OrderDataResult(expected, expected == 200 ? data : null,
+                expected == 200 ? null : "Fixture selection rejected"));
+        });
+        using var factory = new Factory(orders: repository);
+        using var client = ScopedClient(factory);
+        using var response = operation switch
+        {
+            "prices" => await client.GetAsync($"{Route}/effective-prices"),
+            "validate" => await client.PostAsJsonAsync($"{Route}/modifier-validation", new { menuItemId = MenuItem, modifierOptionIds = options }),
+            "validate-empty" => await client.PostAsJsonAsync($"{Route}/modifier-validation", new { menuItemId = MenuItem }),
+            "add" => await client.PostAsJsonAsync($"{Route}/{Order}/items", new { itemId = Item, menuItemId = MenuItem, version = 7, quantity = 2, notes = "Extra hot", variantId = Variant, modifierOptionIds = options }),
+            _ => await client.PutAsJsonAsync($"{Route}/{Order}/items/{Item}/customization", new { version = 7, quantity = 2, notes = "Extra hot", variantId = Variant, modifierOptionIds = options })
+        };
+        Assert.Equal((HttpStatusCode)expected, response.StatusCode);
+        Assert.Equal(1, calls);
+        if (expected != 200)
+        {
+            Assert.Contains("Fixture selection rejected", await response.Content.ReadAsStringAsync());
+            return;
+        }
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = json.RootElement;
+        if (operation == "prices")
+        {
+            Assert.Equal(Variant, root.GetProperty("variants")[0].GetProperty("id").GetGuid());
+            Assert.Equal(125.50m, root.GetProperty("variants")[0].GetProperty("price").GetDecimal());
+            Assert.True(root.GetProperty("variants")[0].GetProperty("isAvailable").GetBoolean());
+            Assert.Equal(Option, root.GetProperty("options")[0].GetProperty("id").GetGuid());
+            Assert.Equal(15m, root.GetProperty("options")[0].GetProperty("price").GetDecimal());
+            Assert.False(root.GetProperty("options")[0].GetProperty("isAvailable").GetBoolean());
+        }
+        else if (operation == "validate") Assert.True(root.GetProperty("valid").GetBoolean());
+        else
+        {
+            var line = root.GetProperty("items")[0];
+            Assert.Equal(Variant, line.GetProperty("variantId").GetGuid());
+            Assert.Equal(Option, line.GetProperty("modifiers")[0].GetProperty("modifierOptionId").GetGuid());
+            Assert.Equal(281m, line.GetProperty("lineTotal").GetDecimal());
+            Assert.Equal(281m, root.GetProperty("subtotal").GetDecimal());
+        }
+    }
+
     private static T Stub<T>(Func<MethodInfo, object?[]?, object?> handler) where T : class
     {
         var instance = DispatchProxy.Create<T, ScopeProxy>();
