@@ -17,7 +17,8 @@ public sealed class PermissionHandler : AuthorizationHandler<PermissionRequireme
         AuthorizationHandlerContext context,
         PermissionRequirement requirement)
     {
-        if (_tenantContext.HasTenant &&
+        if (context.User.Identities.Any(identity => identity.IsAuthenticated) &&
+            _tenantContext.HasTenant &&
             RolePermissions.HasPermission(_tenantContext.MembershipRole, requirement.Permission))
         {
             context.Succeed(requirement);

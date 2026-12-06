@@ -1,3 +1,4 @@
+import { DESK_ACCESS } from './core/auth/desk-access';
 import { Routes } from '@angular/router';
 import { platformAdminGuard } from './core/admin/platform-admin.guard';
 import { authGuard } from './core/auth/auth.guard';
@@ -97,33 +98,80 @@ export const routes: Routes = [
     children: [
       {
         path: '',
-        canActivate: [setupRequiredGuard],
+        canActivate: [permissionGuard(DESK_ACCESS.dashboard), setupRequiredGuard],
         loadComponent: () =>
           import('./features/dashboard/dashboard.component').then((m) => m.DashboardComponent)
       },
       {
+        path: 'live-tables',
+        canActivate: [permissionGuard(DESK_ACCESS.liveTables), setupRequiredGuard],
+        loadComponent: () => import('./features/live-tables/live-tables.component').then(m => m.LiveTablesComponent)
+      },
+      {
         path: 'setup',
-        canActivate: [permissionGuard('tenant:manage')],
+        canActivate: [permissionGuard(DESK_ACCESS.setup)],
+        canActivateChild: [permissionGuard(DESK_ACCESS.setup)],
+        children: [
+          {
+            path: '',
+            pathMatch: 'full',
+            loadComponent: () =>
+              import('./features/setup/setup-hub.component').then((m) => m.SetupHubComponent)
+          },
+          {
+            path: 'onboarding',
+            loadComponent: () => import('./features/setup/onboarding.component').then(m => m.OnboardingComponent)
+          },
+          {
+            path: 'general',
+            loadComponent: () =>
+              import('./features/settings/restaurant-settings.component').then((m) => m.RestaurantSettingsComponent)
+          },
+          {
+            path: 'outlets',
+            loadComponent: () =>
+              import('./features/setup/outlet-setup.component').then((m) => m.OutletSetupComponent)
+          },
+          {
+            path: 'billing',
+            loadComponent: () =>
+              import('./features/setup/billing-setup.component').then(m => m.BillingSetupComponent)
+          },
+          {
+            path: 'tables',
+            loadComponent: () =>
+              import('./features/setup/table-setup.component').then((m) => m.TableSetupComponent)
+          },
+          {
+            path: 'menu',
+            redirectTo: '/menu/settings',
+            pathMatch: 'full'
+          }
+        ]
+      },
+      {
+        path: 'menu/settings',
+        canActivate: [permissionGuard(DESK_ACCESS.menuSettings), setupRequiredGuard],
+        data: { menuSettings: true },
         loadComponent: () =>
-          import('./features/setup/restaurant-setup.component').then((m) => m.RestaurantSetupComponent)
+          import('./features/menu/menu.component').then((m) => m.MenuComponent)
       },
       {
         path: 'menu',
-        canActivate: [permissionGuard('menu:read'), setupRequiredGuard],
+        canActivate: [permissionGuard(DESK_ACCESS.menu), setupRequiredGuard],
         loadComponent: () =>
           import('./features/menu/menu.component').then((m) => m.MenuComponent)
       },
       {
         path: 'members',
-        canActivate: [permissionGuard('members:read'), setupRequiredGuard],
+        canActivate: [permissionGuard(DESK_ACCESS.team), setupRequiredGuard],
         loadComponent: () =>
           import('./features/members/members.component').then((m) => m.MembersComponent)
       },
       {
         path: 'settings',
-        canActivate: [permissionGuard('tenant:manage'), setupRequiredGuard],
-        loadComponent: () =>
-          import('./features/settings/restaurant-settings.component').then((m) => m.RestaurantSettingsComponent)
+        redirectTo: 'setup/general',
+        pathMatch: 'full'
       }
     ]
   },

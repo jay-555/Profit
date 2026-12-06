@@ -84,7 +84,7 @@ describe('LoginComponent', () => {
     expect(router.navigateByUrl).toHaveBeenCalledWith('/');
   });
 
-  it('sends an owner who has not finished setup to the setup page', async () => {
+  it('sends an owner who has not finished restaurant details to the desk', async () => {
     const router = TestBed.inject(Router);
     spyOn(router, 'navigateByUrl').and.resolveTo(true);
     auth.login.and.resolveTo({ success: true });
@@ -103,7 +103,7 @@ describe('LoginComponent', () => {
 
     await fixture.componentInstance.onSubmit();
 
-    expect(router.navigateByUrl).toHaveBeenCalledWith('/setup');
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/');
   });
 
   it('sends a user with several restaurants to tenant selection', async () => {

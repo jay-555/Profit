@@ -14,14 +14,18 @@ export function permissionGuard(...requiredPermissions: Permission[]): CanActiva
     const router = inject(Router);
 
     if (!tenantService.isLoaded()) {
-      await tenantService.loadUserTenants();
+      try {
+        await tenantService.loadUserTenants();
+      } catch {
+        return router.createUrlTree(['/select-tenant']);
+      }
     }
 
     if (!tenantService.activeTenantId()) {
       return router.createUrlTree(['/select-tenant']);
     }
 
-    if (permissionService.hasAllPermissions(requiredPermissions)) {
+    if (requiredPermissions.length > 0 && permissionService.hasAllPermissions(requiredPermissions)) {
       return true;
     }
 

@@ -1,5 +1,9 @@
-import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
+import { effect } from '@angular/core';
+import { DESK_ACCESS } from '../../core/auth/desk-access';
+import { Component, ElementRef, HostListener, OnInit, OnDestroy, computed, inject, signal } from '@angular/core';
+import { OutletContextSelectorComponent } from '../setup/outlet-context-selector.component';
+import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
@@ -19,20 +23,23 @@ function readSidebarChoice(): 'full' | 'rail' | null {
 @Component({
   selector: 'app-restaurant-shell',
   standalone: true,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent],
   template: `
     <div
-      class="platform-shell"
+      class="platform-shell restaurant-shell"
       [class.is-rail]="mode() === 'rail'"
       [class.is-drawer]="mode() === 'drawer'"
       [class.is-nav-open]="navOpen()"
     >
       @if (mode() === 'drawer' && navOpen()) {
-        <button type="button" class="platform-backdrop" aria-label="Close navigation" (click)="closeNav()"></button>
+        <button type="button" class="platform-backdrop" tabindex="-1" aria-label="Close navigation" (click)="closeNav()"></button>
       }
 
       <aside
         id="desk-sidebar"
+        [attr.role]="mode() === 'drawer' ? 'dialog' : null"
+        [attr.aria-modal]="mode() === 'drawer' && navOpen() ? 'true' : null"
+        aria-label="Restaurant navigation"
         class="platform-sidebar"
         [attr.inert]="mode() === 'drawer' && !navOpen() ? '' : null"
       >
@@ -50,32 +57,33 @@ function readSidebarChoice(): 'full' | 'rail' | null {
         </div>
 
         <nav class="platform-nav" aria-label="Restaurant">
-          <a class="platform-link" routerLink="/" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }" aria-label="Dashboard" data-tooltip="Dashboard" (click)="closeNav()">
+          @if (permissionService.hasPermission(access.dashboard)) {
+          <a class="platform-link" routerLink="/" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page" aria-label="Dashboard" data-tooltip="Dashboard" (click)="closeNav()">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></svg>
             <span class="platform-link-label">Dashboard</span>
           </a>
-          @if (permissionService.hasPermission('menu:read')) {
-            <a class="platform-link" routerLink="/menu" routerLinkActive="is-active" aria-label="Menu" data-tooltip="Menu" (click)="closeNav()">
+          }
+          @if (tenantService.activeTenant()?.role === 'owner' && permissionService.hasPermission(access.liveTables)) {
+            <a class="platform-link" routerLink="/live-tables" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Live Tables" data-tooltip="Live Tables" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M19 9h3M2 15h3M19 15h3"/></svg><span class="platform-link-label">Live Tables</span>
+            </a>
+          }
+          @if (permissionService.hasPermission(access.menu)) {
+            <a class="platform-link" routerLink="/menu" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Menu" data-tooltip="Menu" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v14H4zM13 5h7v14h-7z" /><path d="M7 9h2M16 9h2M16 13h2" /></svg>
               <span class="platform-link-label">Menu</span>
             </a>
           }
-          @if (permissionService.hasPermission('tenant:manage')) {
-            <a class="platform-link" routerLink="/setup" routerLinkActive="is-active" aria-label="Setup" data-tooltip="Setup" (click)="closeNav()">
+          @if (permissionService.hasPermission(access.setup)) {
+            <a class="platform-link" routerLink="/setup" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Setup" data-tooltip="Setup" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /><circle cx="9" cy="8" r="2" /><circle cx="15" cy="16" r="2" /></svg>
               <span class="platform-link-label">Setup</span>
             </a>
           }
-          @if (permissionService.hasPermission('members:read')) {
+          @if (permissionService.hasPermission(access.team)) {
             <a class="platform-link" routerLink="/members" routerLinkActive="is-active" aria-label="Team" data-tooltip="Team" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0" /><circle cx="17" cy="9" r="2" /><path d="M16 14.5a4 4 0 0 1 4.5 3.5" /></svg>
               <span class="platform-link-label">Team</span>
-            </a>
-          }
-          @if (permissionService.hasPermission('tenant:manage')) {
-            <a class="platform-link" routerLink="/settings" routerLinkActive="is-active" aria-label="Settings" data-tooltip="Settings" (click)="closeNav()">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4" /></svg>
-              <span class="platform-link-label">Settings</span>
             </a>
           }
         </nav>
@@ -83,7 +91,6 @@ function readSidebarChoice(): 'full' | 'rail' | null {
         @if (tip(); as hint) {
           <div class="platform-tip" [style.top.px]="hint.top" role="tooltip">{{ hint.text }}</div>
         }
-
         @if (mode() !== 'drawer') {
           <button
             type="button"
@@ -102,7 +109,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
         }
       </aside>
 
-      <div class="restaurant-column">
+      <div class="restaurant-column" [attr.inert]="mode() === 'drawer' && navOpen() ? '' : null">
         <header class="desk-header">
           <div class="desk-header-side">
             @if (mode() === 'drawer') {
@@ -119,12 +126,13 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             }
             <strong>{{ tenantService.activeTenant()?.name || 'Restaurant desk' }}</strong>
           </div>
+          @if (permissionService.hasPermission('tenant:read') && tenantService.activeTenant()) { <app-outlet-context-selector /> }
           <div class="desk-account">
             <button
               type="button"
               class="desk-control"
               aria-label="Signed-in level"
-              aria-haspopup="menu"
+              aria-controls="desk-account-actions"
               [attr.aria-expanded]="accountOpen()"
               (click)="toggleAccount($event)"
             >
@@ -136,14 +144,18 @@ function readSidebarChoice(): 'full' | 'rail' | null {
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
             </button>
             @if (accountOpen()) {
-              <div class="desk-popover" role="menu">
-                <button type="button" class="desk-menu-row" role="menuitem" (click)="logout()">Sign out</button>
+              <div class="desk-popover" id="desk-account-actions">
+                <button type="button" class="desk-menu-row" (click)="logout()">Sign out</button>
               </div>
             }
           </div>
         </header>
-        <main class="restaurant-viewport">
-          <router-outlet />
+        <main class="restaurant-viewport" tabindex="-1">
+          @if (accessReady()) {
+            <router-outlet />
+          } @else {
+            <p class="book-note" role="status">Checking restaurant access…</p>
+          }
         </main>
       </div>
     </div>
@@ -155,10 +167,32 @@ function readSidebarChoice(): 'full' | 'rail' | null {
     '(focusout)': 'hideTip($event)'
   }
 })
-export class RestaurantShellComponent implements OnInit {
+export class RestaurantShellComponent implements OnInit, OnDestroy {
+  private readonly router = inject(Router);
+  private readonly host = inject(ElementRef<HTMLElement>);
+  private focusFrame?: number;
+  private focusAfterRender(selector: string): void {
+    if (this.focusFrame !== undefined) cancelAnimationFrame(this.focusFrame);
+    this.focusFrame = requestAnimationFrame(() => { if (!this.destroyed) this.host.nativeElement.querySelector<HTMLElement>(selector)?.focus(); });
+  }
+  readonly accessReady = signal(true);
+  private checking = false;
+  private destroyed = false;
+  private timer?: ReturnType<typeof setInterval>;
   private readonly authService = inject(AuthService);
   readonly tenantService = inject(TenantService);
   readonly permissionService = inject(PermissionService);
+  readonly access = DESK_ACCESS;
+  private readonly outlets = inject(OutletSelectionService);
+
+  constructor() {
+    effect(() => {
+      if (!this.authService.isAuthenticated()) {
+        this.accessReady.set(false);
+        void this.router.navigateByUrl('/login', {replaceUrl:true});
+      }
+    });
+  }
 
   private readonly viewport = signal<PlatformSidebarMode>(
     platformSidebarMode(typeof window === 'undefined' ? 1440 : window.innerWidth)
@@ -178,14 +212,51 @@ export class RestaurantShellComponent implements OnInit {
 
   ngOnInit(): void {
     this.syncMode();
+    this.timer = setInterval(() => void this.refreshAccess(), 60000);
+  }
+
+  ngOnDestroy(): void {
+    this.destroyed = true;
+    clearInterval(this.timer);
+    if (this.focusFrame !== undefined) cancelAnimationFrame(this.focusFrame);
+  }
+
+  @HostListener('window:focus')
+  async refreshAccess(): Promise<void> {
+    if (this.checking || this.destroyed) return;
+    const before = this.tenantService.activeTenant();
+    const user = this.authService.user()?.id;
+    if (!before || !user) return;
+    this.checking = true;
+    try {
+      await this.tenantService.loadUserTenants(true);
+      if (this.destroyed || this.authService.user()?.id !== user) return;
+      const after = this.tenantService.activeTenant();
+      if (!after || after.tenantId !== before.tenantId || after.role !== before.role) {
+        this.accessReady.set(false);
+        await this.router.navigateByUrl(after ? '/unauthorized' : '/select-tenant', {replaceUrl:true});
+        return;
+      }
+      const revoked = await this.outlets.revalidate();
+      if (revoked && !this.destroyed && this.authService.user()?.id === user && this.tenantService.activeTenantId() === before.tenantId) {
+        this.accessReady.set(false);
+        await this.router.navigateByUrl('/unauthorized', {replaceUrl:true});
+      }
+    } catch {
+      // A transient network failure is not proof of revocation. API remains authoritative.
+    } finally { this.checking = false; }
   }
 
   @HostListener('window:resize')
   syncMode(): void {
     const next = platformSidebarMode(window.innerWidth);
+    const previous = this.viewport();
     this.viewport.set(next);
-    if (next === 'drawer') {
+    if (next !== previous) {
+      const wasOpen = this.navOpen();
       this.navOpen.set(false);
+      this.accountOpen.set(false);
+      if (wasOpen) this.focusAfterRender(next === 'drawer' ? '[aria-label="Open navigation"]' : '.restaurant-viewport');
     }
     if (this.mode() !== 'rail') {
       this.tip.set(null);
@@ -198,7 +269,8 @@ export class RestaurantShellComponent implements OnInit {
 
   toggleSidebar(): void {
     if (this.viewport() === 'drawer') {
-      this.navOpen.update((open) => !open);
+      if (this.navOpen()) this.closeNav();
+      else { this.accountOpen.set(false); this.navOpen.set(true); this.focusAfterRender('#desk-sidebar button[aria-label="Close navigation"]'); }
       return;
     }
 
@@ -224,8 +296,25 @@ export class RestaurantShellComponent implements OnInit {
 
   @HostListener('document:keydown.escape')
   closeNav(): void {
+    const wasOpen = this.navOpen();
+    const accountWasOpen = this.accountOpen();
     this.navOpen.set(false);
     this.accountOpen.set(false);
+    if (wasOpen && this.mode() === 'drawer') this.focusAfterRender('[aria-label="Open navigation"]');
+    else if (accountWasOpen) this.focusAfterRender('.desk-account > button');
+  }
+
+  @HostListener('document:keydown.tab', ['$event'])
+  trapDrawerFocus(event: KeyboardEvent): void {
+    if (this.mode() !== 'drawer' || !this.navOpen()) return;
+    const items = Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('#desk-sidebar button:not([disabled]), #desk-sidebar a[href]'));
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    const active = this.host.nativeElement.ownerDocument.activeElement;
+    if (!items.includes(active as HTMLElement) || (event.shiftKey ? active === first : active === last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
   }
 
   displayName(): string {

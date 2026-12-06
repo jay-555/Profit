@@ -1,0 +1,24 @@
+namespace HospitalityOS.Application.Abstractions.Tenancy;
+public sealed record LiveTableDto(Guid TableId, Guid AreaId, string AreaName, string Label, int Seats, string Status, long Version, Guid? SessionId, int? GuestCount);
+public sealed record LiveTableResult(int StatusCode, string? Error = null);
+public enum LiveTableAction { Open, Close, Ready }
+public interface ILiveDiningRepository
+{
+    Task<IReadOnlyList<LiveTableDto>> ReadAsync(Guid tenant, Guid outlet, Guid actor, CancellationToken ct);
+    Task<LiveTableResult> MergeAsync(Guid tenant, Guid outlet, Guid actor, Guid source, Guid destination, long sourceVersion, long destinationVersion, CancellationToken ct);
+    Task<LiveTableResult> ReleaseAsync(Guid tenant, Guid outlet, Guid actor, Guid table, long version, CancellationToken ct);
+    Task<LiveTableResult> TransferAsync(Guid tenant, Guid outlet, Guid actor, Guid source, Guid destination, long sourceVersion, long destinationVersion, CancellationToken ct);
+    Task<LiveTableResult> ChangeAsync(Guid tenant, Guid outlet, Guid actor, Guid table, LiveTableAction action, long version, int? guests, CancellationToken ct);
+}
+public sealed class LiveDiningUnavailableException : Exception { }
+public sealed class LiveDiningAccessException : Exception { }
+public static class LiveDiningRules
+{
+    public static string? Next(string status, LiveTableAction action, bool hasSession) => (status, action, hasSession) switch
+    {
+        ("available", LiveTableAction.Open, false) => "occupied",
+        ("occupied", LiveTableAction.Close, true) => "cleaning",
+        ("cleaning", LiveTableAction.Ready, false) => "available",
+        _ => null
+    };
+}

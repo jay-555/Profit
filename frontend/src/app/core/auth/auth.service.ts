@@ -129,6 +129,7 @@ export class AuthService {
   }
 
   private applySession(session: Session | null): void {
+    if (this._user()?.id && this._user()?.id !== session?.user.id) this.tenantService.clear();
     this._session.set(session);
     this._user.set(session?.user ?? null);
   }

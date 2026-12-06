@@ -40,7 +40,7 @@
 }
 
 .item-grid {
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: 14px;
 }
 
@@ -99,7 +99,7 @@
 
 .editor-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
   gap: 10px;
 }
 
@@ -138,4 +138,24 @@
   font-weight: 600;
   color: var(--ink-secondary);
   cursor: pointer;
+}
+
+.item-card, .editor-grid > *, .nested-box { min-width: 0; overflow-wrap: anywhere; }
+.drawer-panel { box-sizing: border-box; min-width: 0; max-width: 100%; overscroll-behavior: contain; }
+.menu-outlet { width: auto; min-width: min(210px, 100%); max-width: 100%; min-height: 38px; }
+.menu-search { min-height: 36px; margin-left: auto; max-width: 220px; }
+@media (max-width: 899px) {
+  .item-card .book-row-actions button, .status-toggle { min-height: 44px; }
+}
+@media (max-width: 768px) {
+  .menu-outlet, .menu-search { width: 100%; max-width: 100%; margin-left: 0; min-height: 44px; }
+  .menu-search { flex-basis: 100%; }
+  .drawer-panel { padding: 12px; height: 100dvh; }
+  .drawer-panel :is(button,select,input:not([type=checkbox]):not([type=radio])) { max-width: 100%; min-height: 44px; }
+  .drawer-panel .ops-panel-head { gap: 8px; }
+  .inline-check { min-height: 44px; }
+}
+@media (max-width: 520px) {
+  .editor-grid { grid-template-columns: minmax(0,1fr); }
+  .item-card .book-row-actions button { flex: 1 1 auto; justify-content: center; }
 }

@@ -1,0 +1,18 @@
+.receipt-sample { box-sizing: border-box; width: 80mm; max-width: 100%; padding: 12px; margin-inline: auto; background: var(--bg-elevated); border: 1px solid var(--border-hairline); color: var(--ink-primary); font-family: monospace; font-size: 12px; text-align: center; overflow-wrap: anywhere; }
+.receipt-sample.narrow { width: 58mm; }
+.receipt-sample hr { border: 0; border-top: 1px dashed var(--border-hairline); margin: 8px 0; }
+
+.receipt-fields {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+}
+
+.receipt-fields legend {
+  padding-inline: 4px;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}

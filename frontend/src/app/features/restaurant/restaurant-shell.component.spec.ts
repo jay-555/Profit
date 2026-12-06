@@ -1,9 +1,13 @@
+import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { RestaurantShellComponent } from './restaurant-shell.component';
+
+@Component({ standalone: true, template: '' })
+class RouteStubComponent {}
 
 describe('RestaurantShellComponent', () => {
   const choiceKey = 'hospitality_os_sidebar_mode';
@@ -22,7 +26,7 @@ describe('RestaurantShellComponent', () => {
     TestBed.configureTestingModule({
       imports: [RestaurantShellComponent],
       providers: [
-        provideRouter([]),
+        provideRouter([{ path: 'setup', component: RouteStubComponent }, { path: 'setup/general', component: RouteStubComponent }]),
         PermissionService,
         {
           provide: TenantService,
@@ -49,24 +53,58 @@ describe('RestaurantShellComponent', () => {
     TestBed.resetTestingModule();
   });
 
-  it('shows Dashboard, Setup, Team, and Settings to an owner', () => {
+  it('shows Dashboard, Setup, and Team to an owner', () => {
     const fixture = render('owner', 1440);
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
     );
-    expect(labels).toEqual(['Dashboard', 'Setup', 'Team', 'Settings']);
+    expect(labels).toEqual(['Dashboard', 'Menu', 'Setup', 'Team']);
+    expect(fixture.nativeElement.querySelectorAll('a[href="/setup"]').length).toBe(1);
     const header = fixture.nativeElement.querySelector('.desk-header');
     expect(header.textContent).toContain('Amber House');
     expect(header.textContent).toContain('Asha');
     expect(header.textContent).toContain('Owner');
   });
 
-  it('hides Setup and Settings from a staff user', () => {
+  it('navigates directly to Setup from the icon rail', async () => {
+    const fixture = render('owner', 1000);
+    const setup: HTMLAnchorElement = fixture.nativeElement.querySelector('[aria-label="Setup"]');
+    expect(setup.getAttribute('href')).toBe('/setup');
+    expect(setup.getAttribute('data-tooltip')).toBe('Setup');
+    setup.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(TestBed.inject(Router).url).toBe('/setup');
+    expect(fixture.nativeElement.querySelector('#setup-flyout')).toBeNull();
+    expect(fixture.componentInstance.mode()).toBe('rail');
+  });
+
+  it('keeps Setup active on a child route', async () => {
+    const fixture = render('owner', 1440);
+    await TestBed.inject(Router).navigateByUrl('/setup/general');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[aria-label="Setup"]').classList).toContain('is-active');
+  });
+
+  it('closes the mobile drawer when Setup is selected', async () => {
+    const fixture = render('owner', 700);
+    fixture.nativeElement.querySelector('[aria-label="Open navigation"]').click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.navOpen()).toBeTrue();
+    fixture.nativeElement.querySelector('[aria-label="Setup"]').click();
+    await fixture.whenStable();
+    expect(fixture.componentInstance.navOpen()).toBeFalse();
+    expect(TestBed.inject(Router).url).toBe('/setup');
+  });
+
+  it('hides Setup from a staff user', () => {
     const fixture = render('staff', 1440);
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
     );
-    expect(labels).toEqual(['Dashboard']);
+    expect(labels).toEqual(['Dashboard', 'Menu']);
     expect(fixture.nativeElement.querySelector('.desk-header')?.textContent).toContain('Staff');
   });
 

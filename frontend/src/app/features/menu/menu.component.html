@@ -6,18 +6,22 @@
         @if (!store.canManageMenu()) { · Read-Only View }
       </p>
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-        <h1 class="book-title">Menu Management</h1>
+        <h1 class="book-title">{{ settingsView ? "Menu Settings" : "Menu Management" }}</h1>
+        @if (!settingsView) {
         <span class="sa-pill">{{ store.totalItemCount() }} items</span>
         <span class="sa-pill" [class.is-suspended]="store.soldOutCount() > 0">
           {{ store.soldOutCount() }} 86'd
         </span>
+        }
       </div>
     </div>
 
     <div class="book-actions">
+      @if (settingsView) {
+        <a routerLink="/menu">Back to Menu</a>
+      } @else {
       <select
-        class="desk-input"
-        style="width: auto; min-width: 210px; min-height: 38px;"
+        class="desk-input menu-outlet"
         aria-label="Outlet switcher"
         [ngModel]="store.selectedOutletId()"
         (ngModelChange)="store.setOutlet($event)">
@@ -28,11 +32,11 @@
       </select>
 
       @if (store.canManageMenu()) {
-        <button type="button" (click)="openCategoryDrawer()">Manage Categories</button>
-        <button type="button" (click)="openOutletsDrawer()">Outlets &amp; Stations</button>
-        <button type="button" class="book-primary" (click)="openNewItemDrawer()">
+        <a routerLink="/menu/settings">Menu Settings</a>
+        <button type="button" class="book-primary" (click)="openNewItemDrawer()" [disabled]="store.loading() || !!store.loadError() || store.saving()">
           + New Dish
         </button>
+      }
       }
     </div>
   </header>
@@ -44,6 +48,28 @@
     <div class="desk-alert is-info" role="status">{{ store.successMessage() }}</div>
   }
 
+  @if (store.loading()) {
+    <app-page-state kind="loading" heading="Loading menu catalog…" />
+  } @else if (store.loadError(); as error) {
+    <app-page-state kind="error" heading="Unable to load menu" [detail]="error" actionLabel="Try again" (action)="store.loadAll()" />
+  } @else if (settingsView) {
+    @if (store.canManageMenu()) {
+      <p class="book-note">Configure the catalog structure and kitchen routing. Dish prices, variants, modifiers and outlet overrides remain in the dish editor.</p>
+      <section class="book-card">
+        <h2>Categories</h2>
+        <p class="book-note">Create, rename, reorder and archive menu categories.</p>
+        <div class="book-actions"><button type="button" (click)="openCategoryDrawer()" [disabled]="store.loading()">Manage Categories</button></div>
+      </section>
+      <section class="book-card">
+        <h2>Outlets &amp; Kitchen Stations</h2>
+        <p class="book-note">Manage outlet names and codes and assign kitchen stations to an outlet or share them across outlets.</p>
+        <div class="book-actions"><button type="button" (click)="openOutletsDrawer()" [disabled]="store.loading()">Outlets &amp; Stations</button></div>
+      </section>
+      @if (store.errorMessage()) {
+        <div class="book-actions"><button type="button" (click)="store.loadAll()" [disabled]="store.loading()">Retry loading menu</button></div>
+      }
+    }
+  } @else {
   <section class="desk-panel" style="padding: 12px 14px;">
     <div class="book-filters" style="align-items: center;">
       <button
@@ -73,8 +99,8 @@
 
       <input
         type="search"
-        class="desk-input book-search"
-        style="min-height: 36px; margin-left: auto; max-width: 220px;"
+        class="desk-input book-search menu-search"
+        aria-label="Search dishes"
         placeholder="Search dish or short code..."
         [ngModel]="store.searchQuery()"
         (ngModelChange)="store.searchQuery.set($event)" />
@@ -102,10 +128,12 @@
     </div>
   </section>
 
-  @if (store.loading()) {
-    <div class="book-empty">Loading menu catalog...</div>
-  } @else if (store.filteredItems().length === 0) {
-    <div class="book-empty">No dishes match the current filters.</div>
+  @if (store.filteredItems().length === 0) {
+    @if (store.items().length === 0 && !store.selectedOutletId() && !store.includeArchived()) {
+      <app-page-state kind="empty" heading="No active dishes yet" detail="Add a dish or include archived dishes to review your catalog." [actionLabel]="store.canManageMenu() ? 'Add dish' : ''" (action)="openNewItemDrawer()" />
+    } @else {
+      <app-page-state kind="empty" heading="No matching dishes" detail="Try another outlet or clear the current filters." actionLabel="Clear filters" (action)="store.searchQuery.set(''); store.selectedCategoryId.set(null); store.dietaryFilter.set('all'); store.only86.set(false)" />
+    }
   } @else {
     <!-- Desktop Table View -->
     <div class="book-table-wrap desktop-only">
@@ -246,6 +274,7 @@
         </article>
       }
     </div>
+  }
   }
 </div>
 
@@ -536,26 +565,7 @@
         </div>
       </div>
 
-      <div class="nested-box">
-        <strong>Outlets</strong>
-        <form (ngSubmit)="saveOutlet()" class="editor-grid" style="align-items: end;">
-          <input class="desk-input" required placeholder="Outlet Name *" [(ngModel)]="outletForm.name" name="outletName" />
-          <input class="desk-input" placeholder="Code (e.g. BLR1)" [(ngModel)]="outletForm.code" name="outletCode" />
-          <div class="book-actions">
-            <button type="submit" class="book-primary" [disabled]="store.saving()">
-              {{ editingOutletId() ? 'Update' : 'Add Outlet' }}
-            </button>
-          </div>
-        </form>
-        <ul class="closure-list">
-          @for (outlet of store.outlets(); track outlet.id) {
-            <li>
-              <span><strong>{{ outlet.name }}</strong> @if (outlet.code) { <small class="book-muted">({{ outlet.code }})</small> }</span>
-              <button type="button" (click)="editOutlet(outlet)">Edit</button>
-            </li>
-          }
-        </ul>
-      </div>
+      <app-outlet-editor (outletsChanged)="store.loadAll()" />
 
       <div class="nested-box">
         <strong>Kitchen Stations</strong>

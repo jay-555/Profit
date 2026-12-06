@@ -1,4 +1,7 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, DestroyRef, effect } from '@angular/core';
+import { TenantService } from '../../core/tenant/tenant.service';
+import { AuthService } from '../../core/auth/auth.service';
+import { RoleCatalogComponent } from './role-catalog.component';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { PermissionService } from '../../core/auth/permission.service';
@@ -9,7 +12,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 @Component({
   selector: 'app-members',
   standalone: true,
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, RoleCatalogComponent],
   template: `
     <div style="max-width: 900px; margin: 2rem auto; padding: 0 1rem;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
@@ -17,6 +20,15 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
         <a class="btn btn-secondary" routerLink="/">Back to Dashboard</a>
       </div>
 
+      @if (permissionService.hasPermission('members:read')) {
+        <nav aria-label="Team sections" class="book-actions" style="margin-bottom:1rem">
+          <button type="button" class="btn btn-secondary" [attr.aria-pressed]="!showRoles()" [disabled]="saving() || !!editing()" (click)="showRoles.set(false)">Members</button>
+          <button type="button" class="btn btn-secondary" [attr.aria-pressed]="showRoles()" [disabled]="saving() || !!editing()" (click)="showRoles.set(true)">Roles &amp; permissions</button>
+        </nav>
+      }
+      @if (showRoles() && permissionService.hasPermission('members:read')) {
+        <app-role-catalog />
+      } @else {
       @if (errorMessage()) {
         <div class="alert-error">{{ errorMessage() }}</div>
       }
@@ -48,18 +60,24 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
               </select>
             </div>
 
-            <button class="btn btn-primary" type="submit" [disabled]="saving()">
+            <button class="btn btn-primary" type="submit" [disabled]="saving() || !!editing()">
               {{ saving() ? 'Adding...' : 'Add Member' }}
             </button>
           </form>
         </section>
       }
 
-      <section class="card">
+      <section class="book-card">
+        <div class="desk-form" style="margin-bottom:1rem;">
+          <label for="team-search">Search members</label>
+          <input id="team-search" class="desk-input" [ngModel]="search()" (ngModelChange)="search.set($event)" placeholder="Email or role" />
+          <label for="team-status">Status</label>
+          <select id="team-status" class="desk-input" [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event)"><option value="all">All</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+        </div>
         @if (loading()) {
           <p>Loading members...</p>
         } @else {
-          <table style="width: 100%; border-collapse: collapse;">
+          <div style="overflow-x:auto;"><table style="width: 100%; border-collapse: collapse;">
             <thead>
               <tr style="text-align: left; border-bottom: 1px solid #e2e8f0;">
                 <th style="padding: 0.5rem;">Email</th>
@@ -71,7 +89,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
               </tr>
             </thead>
             <tbody>
-              @for (member of members(); track member.memberId) {
+              @for (member of visibleMembers(); track member.memberId) {
                 <tr style="border-bottom: 1px solid #f1f5f9;">
                   <td style="padding: 0.5rem;">{{ member.email }}</td>
                   <td style="padding: 0.5rem;">
@@ -79,7 +97,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
                       <select
                         [ngModel]="member.role"
                         (ngModelChange)="changeRole(member, $event)"
-                        [disabled]="saving()">
+                        [disabled]="saving() || !!editing()">
                         <option value="owner">owner</option>
                         <option value="admin">admin</option>
                         <option value="staff">staff</option>
@@ -92,11 +110,17 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
                   <td style="padding: 0.5rem;">{{ member.isActive ? 'Active' : 'Inactive' }}</td>
                   @if (permissionService.hasPermission('members:manage')) {
                     <td style="padding: 0.5rem;">
+                      @if (permissionService.hasRole(['owner']) && member.role !== 'owner') {
+                        <button class="btn btn-secondary" type="button" [disabled]="saving() || !!editing()" (click)="openAssignments(member)">Manage outlets</button>
+                      }
+                      @if (permissionService.hasRole(['owner']) && member.role !== 'owner') {
+                        <button type="button" class="btn btn-secondary" [disabled]="saving() || !!editing()" (click)="changeActivation(member)">{{member.isActive ? 'Deactivate' : 'Reactivate'}}</button>
+                      }
                       <button
                         class="btn btn-danger"
                         type="button"
                         (click)="removeMember(member)"
-                        [disabled]="saving()">
+                        [disabled]="saving() || !!editing()">
                         Remove
                       </button>
                     </td>
@@ -104,15 +128,93 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
                 </tr>
               }
             </tbody>
-          </table>
+          </table></div>
+          @if (!visibleMembers().length) { <p class="book-note">No matching team members.</p> }
         }
       </section>
+      @if (editing(); as member) {
+        <section class="book-card" style="margin-top:1rem;" aria-labelledby="assignment-heading">
+          <h2 id="assignment-heading">Outlet access</h2><p>{{member.email}}</p>
+          @if (assignmentError()) { <p role="alert" class="alert-error">{{assignmentError()}}</p> }
+          @if (assignmentBusy()) { <p role="status">Loading or saving assignments…</p> }
+          @if (assignmentReady()) {
+            @for (outlet of outletChoices(); track outlet.id) {
+              <label style="display:flex;align-items:center;gap:.5rem;margin:.5rem 0;"><input type="checkbox" [checked]="assigned().includes(outlet.id)" [disabled]="assignmentBusy() || !member.isActive" (change)="toggleOutlet(outlet.id,$any($event.target).checked)" />{{outlet.name}}</label>
+            }
+            @if (!outletChoices().length) { <p>No active outlets.</p> }
+            @if (hiddenAssignments()) { <p class="book-note">Saving removes assignments to outlets that are no longer active.</p> }
+            @if (!assigned().length) { <p class="book-note">No outlet access will be assigned.</p> }
+            @if (!member.isActive) { <p class="book-note">Reactivate this member before editing assignments.</p> }
+          }
+          <div class="book-actions"><button type="button" class="btn btn-secondary" [disabled]="assignmentBusy()" (click)="closeAssignments()">Close</button><button type="button" class="book-primary" [disabled]="!assignmentReady() || assignmentBusy() || !member.isActive" (click)="saveAssignments()">Save assignments</button></div>
+        </section>
+      }
+      }
     </div>
   `
 })
 export class MembersComponent implements OnInit {
   private readonly membersService = inject(TenantMembersService);
   readonly permissionService = inject(PermissionService);
+
+  private readonly tenant = inject(TenantService);
+  private readonly auth = inject(AuthService);
+  private generation = 0;
+  readonly showRoles = signal(false);
+  readonly search = signal('');
+  readonly statusFilter = signal('all');
+  readonly visibleMembers = computed(() => this.members().filter(m =>
+    (m.email + ' ' + m.role).toLowerCase().includes(this.search().trim().toLowerCase()) &&
+    (this.statusFilter() === 'all' || m.isActive === (this.statusFilter() === 'active'))));
+  readonly editing = signal<TenantMember | null>(null);
+  readonly outletChoices = signal<{id:string;name:string}[]>([]);
+  readonly assigned = signal<string[]>([]);
+  readonly assignmentBusy = signal(false);
+  readonly assignmentReady = signal(false);
+  readonly assignmentError = signal<string | null>(null);
+  readonly hiddenAssignments = signal(false);
+  constructor() {
+    effect(() => {
+      this.tenant.activeTenantId(); this.auth.user()?.id;
+      this.closeAssignments();
+    });
+    inject(DestroyRef).onDestroy(() => { this.generation++; });
+  }
+  closeAssignments(): void {
+    this.generation++;
+    this.editing.set(null); this.assignmentBusy.set(false); this.assignmentReady.set(false);
+    this.assigned.set([]); this.outletChoices.set([]); this.assignmentError.set(null); this.hiddenAssignments.set(false);
+  }
+  async openAssignments(member: TenantMember): Promise<void> {
+    if (!this.permissionService.hasRole(['owner']) || member.role === 'owner' || this.saving()) return;
+    this.closeAssignments();
+    const generation = this.generation;
+    this.editing.set(member); this.assignmentBusy.set(true);
+    try {
+      const [outlets, result] = await Promise.all([this.membersService.availableOutlets(), this.membersService.getAssignments(member.memberId)]);
+      if (generation !== this.generation) return;
+      this.outletChoices.set(outlets);
+      this.assigned.set(result.outletIds.filter(id => outlets.some(o => o.id === id)));
+      this.hiddenAssignments.set(result.outletIds.some(id => !outlets.some(o => o.id === id)));
+      this.assignmentReady.set(true);
+    } catch (error) { if (generation === this.generation) this.assignmentError.set(extractApiErrorMessage(error)); }
+    finally { if (generation === this.generation) this.assignmentBusy.set(false); }
+  }
+  toggleOutlet(id: string, checked: boolean): void {
+    if (this.assignmentBusy() || !this.assignmentReady() || !this.outletChoices().some(o => o.id === id)) return;
+    this.assigned.update(ids => checked ? [...new Set([...ids,id])] : ids.filter(x => x !== id));
+  }
+  async saveAssignments(): Promise<void> {
+    const member = this.editing();
+    if (!member?.isActive || !this.permissionService.hasRole(['owner']) || !this.assignmentReady() || this.assignmentBusy()) return;
+    const generation = this.generation;
+    this.assignmentBusy.set(true); this.assignmentError.set(null);
+    try {
+      await this.membersService.replaceAssignments(member.memberId, this.assigned());
+      if (generation === this.generation) this.closeAssignments();
+    } catch (error) { if (generation === this.generation) this.assignmentError.set(extractApiErrorMessage(error)); }
+    finally { if (generation === this.generation) this.assignmentBusy.set(false); }
+  }
 
   readonly members = signal<TenantMember[]>([]);
   readonly loading = signal(false);
@@ -170,7 +272,28 @@ export class MembersComponent implements OnInit {
     }
   }
 
+  async changeActivation(member: TenantMember): Promise<void> {
+    if (this.saving() || this.editing() || !this.permissionService.hasRole(['owner']) || member.role === 'owner') return;
+    const active = !member.isActive;
+    const message = active ? 'Reactivate this member and restore eligible outlet assignments?' : 'Deactivate this member? Their restaurant access will be blocked, but outlet assignments will be retained.';
+    if (!window.confirm(message)) return;
+    const tenantId = this.tenant.activeTenantId();
+    const userId = this.auth.user()?.id;
+    this.saving.set(true);
+    this.errorMessage.set(null);
+    try {
+      const updated = await this.membersService.updateMember(member.memberId, {isActive: active});
+      if (tenantId === this.tenant.activeTenantId() && userId === this.auth.user()?.id)
+        this.members.update(list => list.map(m => m.memberId === member.memberId ? updated : m));
+    } catch (error) {
+      if (tenantId === this.tenant.activeTenantId() && userId === this.auth.user()?.id)
+        this.errorMessage.set(extractApiErrorMessage(error));
+    } finally { this.saving.set(false); }
+  }
+
   async removeMember(member: TenantMember): Promise<void> {
+    if (this.saving() || this.editing()) return;
+    if (!window.confirm('Permanently remove this restaurant membership? Outlet assignments will also be removed. Use Deactivate to retain assignments.')) return;
     this.saving.set(true);
     this.errorMessage.set(null);
     try {

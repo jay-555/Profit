@@ -1,0 +1,47 @@
+<section class="book-card desk-form" aria-labelledby="billing-receipts">
+  <h2 id="billing-receipts">Receipt &amp; invoice preferences</h2>
+  <p class="book-note">Receipt layout applies to all outlets. Choose which details from General Setup appear in the receipt preview.</p>
+  @if (error()) { <p class="desk-alert is-error" role="alert">{{ error() }}</p> }
+  @if (success()) { <p role="status">Receipt preferences saved.</p> }
+  @if (draft(); as value) {
+    <div class="desk-grid">
+      <div class="desk-form">
+        <label>Paper width<select class="desk-input" [ngModel]="value.paperWidth" (ngModelChange)="edit({paperWidth: $event})" [disabled]="busy()"><option [ngValue]="58">58 mm</option><option [ngValue]="80">80 mm</option></select></label>
+        <label>Receipt footer<input class="desk-input" maxlength="200" [ngModel]="value.footer" (ngModelChange)="edit({footer: $event})" [disabled]="busy()" /></label>
+        <fieldset class="receipt-fields desk-form">
+          <legend>Show on receipt</legend>
+          @for (field of optionalFields; track field.key) {
+            <label class="desk-checkbox">
+              <input type="checkbox" [ngModel]="value[field.key] ?? field.defaultVisible" (ngModelChange)="toggleField(field.key, $event)" [disabled]="busy()" />
+              <span>{{ field.label }}</span>
+            </label>
+          }
+          <label class="desk-checkbox">
+            <input type="checkbox" [ngModel]="value.showPayment" (ngModelChange)="edit({showPayment: $event})" [disabled]="busy()" />
+            <span>Payment method</span>
+          </label>
+        </fieldset>
+        <div class="book-actions"><button type="button" (click)="cancel()" [disabled]="busy() || !dirty()">Cancel</button><button type="button" class="book-primary" (click)="save()" [disabled]="busy() || !dirty() || !valid()">Save changes</button></div>
+      </div>
+      <div class="receipt-sample" [class.narrow]="value.paperWidth === 58">
+        <strong>{{ setup().tradingName }}</strong>
+        @if (value.showLegalName && setup().legalName && setup().legalName !== setup().tradingName) { <div>{{ setup().legalName }}</div> }
+        <div>{{ setup().outletName }} · {{ setup().city }}</div>
+        @if (value.showAddress && outletAddress()) { <div>{{ outletAddress() }}</div> }
+        @if (value.showPhone && setup().phone) { <div>Phone: {{ setup().phone }}</div> }
+        @if ((value.showGstin ?? true) && setup().gstNumber) { <div>GSTIN: {{ setup().gstNumber }}</div> }
+        @if ((value.showFssai ?? true) && setup().fssaiNumber) { <div>FSSAI: {{ setup().fssaiNumber }}</div> }
+        <hr />
+        <strong>SAMPLE — NOT AN INVOICE</strong>
+        <div>Prefix: {{ setup().invoicePrefix || 'Not configured' }}</div>
+        <div>Sample item × 1</div>
+        <div>Illustrative total: ₹100.00</div>
+        @if (value.showPayment) { <div>Sample payment: UPI</div> }
+        <hr />
+        <div>{{ value.footer }}</div>
+      </div>
+    </div>
+  } @else if (busy()) { <p role="status">Loading receipt preferences…</p> }
+  @else { <div class="book-actions"><button type="button" (click)="load()">Retry</button></div> }
+  <p class="book-note">Preview only. No invoice number is allocated, no payment is recorded and no printer is activated.</p>
+</section>

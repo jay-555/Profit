@@ -1,0 +1,37 @@
+<section class="book-card desk-form" aria-label="Outlet management">
+  <h2>Outlets</h2>
+  <p class="book-note">Manage outlet names and codes. Active status is displayed but not changed here.</p>
+  @if (error()) { <p class="desk-alert auth-alert is-error" role="alert">{{ error() }}</p> }
+  @if (success()) { <p class="desk-alert" role="status">{{ success() }}</p> }
+  @if (loading()) { <p role="status">Loading outlets…</p> }
+  @else if (!loaded()) {
+    <div class="book-actions"><button type="button" (click)="load()">Retry</button></div>
+  } @else {
+    <form (ngSubmit)="save()" class="desk-form">
+      <h3>{{ editingId() ? 'Edit outlet' : 'Add outlet' }}</h3>
+      <div class="desk-grid">
+        <label>Outlet name
+          <input class="desk-input" name="outletName" required [(ngModel)]="form.name" [disabled]="saving()" />
+        </label>
+        <label>Outlet code (optional)
+          <input class="desk-input" name="outletCode" [(ngModel)]="form.code" [disabled]="saving()" />
+        </label>
+      </div>
+      <div class="book-actions">
+        <button class="book-primary" type="submit" [disabled]="saving() || !form.name.trim()">{{ saving() ? 'Saving…' : editingId() ? 'Update outlet' : 'Add outlet' }}</button>
+        @if (editingId()) { <button type="button" (click)="reset()" [disabled]="saving()">Cancel</button> }
+      </div>
+    </form>
+    @if (!outlets().length) { <p class="book-note">No outlets yet. Add your first outlet above.</p> }
+    <ul class="outlet-list">
+      @for (outlet of outlets(); track outlet.id) {
+        <li>
+          <span><strong>{{ outlet.name }}</strong><small>{{ outlet.code || 'No code' }} · {{ outlet.isActive ? 'Active' : 'Inactive' }}</small></span>
+          <div class="book-row-actions">
+            <button type="button" (click)="edit(outlet)" [disabled]="saving()" [attr.aria-label]="'Edit ' + outlet.name">Edit</button>
+          </div>
+        </li>
+      }
+    </ul>
+  }
+</section>

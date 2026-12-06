@@ -1,3 +1,6 @@
+import { DestroyRef, effect, untracked } from '@angular/core';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
+import { formatSetupDate, parseSetupDate } from '../setup/setup-date';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
@@ -21,9 +24,14 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
   template: `
     <div class="book-page">
       <header class="book-bar">
-        <div>
-          <p class="book-kicker">{{ dirty() ? 'Unsaved changes' : 'Saved' }}</p>
-          <h1 class="book-title">Settings</h1>
+        <div class="setup-page-title">
+          <span class="setup-page-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 20V7l8-3 8 3v13" /><path d="M9 20v-6h6v6" /></svg>
+          </span>
+          <div>
+            <p class="book-kicker">{{ dirty() ? 'Unsaved changes' : 'Saved' }}</p>
+            <h1 class="book-title">General Setup</h1>
+          </div>
         </div>
       </header>
 
@@ -42,13 +50,11 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
             <input class="desk-input" name="tradingName" [(ngModel)]="tradingName" (ngModelChange)="touch()" />
           </label>
           <label>
-            Legal name
-            <span class="book-note">Optional</span>
+            <span>Legal name <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="legalName" [(ngModel)]="legalName" (ngModelChange)="touch()" />
           </label>
           <label>
-            PAN
-            <span class="book-note">Optional</span>
+            <span>PAN <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="pan" [(ngModel)]="pan" (ngModelChange)="touch()" maxlength="10" placeholder="ABCDE1234F" />
           </label>
           <label>
@@ -62,6 +68,18 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
         </div>
       </section>
 
+      <section class="book-card desk-form">
+        <h2>Configuration scope</h2>
+        <p class="book-note">Restaurant identity is shared across outlets. Address, taxes, hours and closures apply to the selected outlet. Save or cancel changes before switching.</p>
+        <label>Outlet
+          <select class="desk-input" [ngModel]="selectedOutlet()" (ngModelChange)="globalOutlet.choose($event)" [disabled]="loading() || saving() || dirty()">
+            <option value="">Select an outlet</option>
+            @for (outlet of outlets(); track outlet.id) { <option [value]="outlet.id">{{ outlet.name }}</option> }
+          </select>
+        </label>
+        @if (loading()) { <p role="status">Loading configuration…</p> }
+        @if (!loading() && !outlets().length) { <p class="book-note">Create an active outlet in Outlet Management, or complete initial onboarding.</p> }
+      </section>
       <section class="book-card desk-form" aria-labelledby="set-outlet">
         <h2 id="set-outlet">Outlet</h2>
         <div class="desk-grid">
@@ -70,8 +88,7 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
             <input class="desk-input" name="outletName" [(ngModel)]="outletName" (ngModelChange)="touch()" />
           </label>
           <label>
-            Address
-            <span class="book-note">Optional</span>
+            <span>Address <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="address" [(ngModel)]="address" (ngModelChange)="touch()" />
           </label>
           <label>
@@ -79,13 +96,11 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
             <input class="desk-input" name="city" [(ngModel)]="city" (ngModelChange)="touch()" />
           </label>
           <label>
-            State
-            <span class="book-note">Optional</span>
+            <span>State <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="state" [(ngModel)]="state" (ngModelChange)="touch()" />
           </label>
           <label>
-            Pincode
-            <span class="book-note">Optional</span>
+            <span>Pincode <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="pincode" [(ngModel)]="pincode" (ngModelChange)="touch()" />
           </label>
           <label>
@@ -99,13 +114,11 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
         <h2 id="set-tax">Tax and licences</h2>
         <div class="desk-grid">
           <label>
-            GST number
-            <span class="book-note">Optional</span>
+            <span>GST number <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="gstNumber" [(ngModel)]="gstNumber" (ngModelChange)="touch()" placeholder="15-character GSTIN" />
           </label>
           <label>
-            FSSAI number
-            <span class="book-note">Optional</span>
+            <span>FSSAI number <span class="book-note book-optional">Optional</span></span>
             <input class="desk-input" name="fssaiNumber" [(ngModel)]="fssaiNumber" (ngModelChange)="touch()" placeholder="14 digits" />
           </label>
           <label>
@@ -123,8 +136,7 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
             </select>
           </label>
           <label>
-            Invoice prefix
-            <span class="book-note">Optional, 1–4 letters or digits</span>
+            <span>Invoice prefix <span class="book-note book-optional">Optional, 1–4 letters or digits</span></span>
             <input class="desk-input" name="invoicePrefix" [(ngModel)]="invoicePrefix" (ngModelChange)="touch()" maxlength="4" />
           </label>
         </div>
@@ -150,15 +162,18 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
         <div class="closure-add">
           <label>
             Closed date
-            <input class="desk-input" name="closureDate" type="date" [(ngModel)]="closureDate" />
+            <input class="desk-input" name="closureDate" type="text" placeholder="DD/MM/YYYY" [(ngModel)]="closureDate" [attr.aria-invalid]="closureDate && !validClosureDate() ? true : null" />
           </label>
-          <button type="button" (click)="addClosure()">Add closure</button>
+          <div class="book-actions"><button type="button" (click)="addClosure()" [disabled]="!validClosureDate()">Add closure</button></div>
         </div>
-        @if (closures.length > 0) {
+        @if (closureDate && !validClosureDate()) {
+            <p class="desk-alert is-error" role="alert">Enter a valid date in DD/MM/YYYY format.</p>
+          }
+          @if (closures.length > 0) {
           <ul class="closure-list">
             @for (closure of closures; track closure.closedOn) {
               <li>
-                <time [attr.datetime]="closure.closedOn">{{ closure.closedOn }}</time>
+                <time [attr.datetime]="closure.closedOn">{{ formatDate(closure.closedOn) }}</time>
                 <button type="button" (click)="removeClosure(closure.closedOn)">Remove</button>
               </li>
             }
@@ -174,7 +189,26 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
   `
 })
 export class RestaurantSettingsComponent implements OnInit {
+  readonly globalOutlet = inject(OutletSelectionService);
+  constructor() {
+    const unregister = this.globalOutlet.registerBlocker(() => this.loading() || this.saving() || this.dirty());
+    inject(DestroyRef).onDestroy(unregister);
+    effect(() => {
+      const id = this.globalOutlet.selected()?.id ?? '';
+      const loading = this.globalOutlet.loading();
+      const choices = this.globalOutlet.choices();
+      if (loading) return;
+      untracked(() => {
+        this.outlets.set(choices);
+        if (id !== this.selectedOutlet()) void this.switchOutlet(id);
+      });
+    });
+  }
+
   private readonly setupService = inject(RestaurantSetupService);
+  readonly outlets = signal<{ id: string; name: string }[]>([]);
+  readonly selectedOutlet = signal('');
+  readonly loading = signal(false);
   private loaded: RestaurantSetup | null = null;
 
   tradingName = '';
@@ -196,6 +230,8 @@ export class RestaurantSettingsComponent implements OnInit {
   openTime = '';
   closeTime = '';
   closureDate = '';
+  readonly formatDate = formatSetupDate;
+  validClosureDate(): boolean { return parseSetupDate(this.closureDate) !== null; }
   closures: OutletClosure[] = [];
 
   readonly saving = signal(false);
@@ -204,11 +240,29 @@ export class RestaurantSettingsComponent implements OnInit {
   private readonly revision = signal(0);
 
   async ngOnInit(): Promise<void> {
+    this.loading.set(true);
     try {
-      this.apply(await this.setupService.get());
+      const outlets = await this.setupService.availableOutlets();
+      this.outlets.set(outlets);
+      if (this.globalOutlet.selected()) {
+        const id = this.globalOutlet.selected()!.id;
+        this.selectedOutlet.set(id);
+        this.apply(await this.setupService.getOutlet(id));
+      }
     } catch (error) {
       this.errorMessage.set(extractApiErrorMessage(error));
-    }
+    } finally { this.loading.set(false); }
+  }
+
+  async switchOutlet(id: string): Promise<void> {
+    if (this.loading() || this.saving() || this.dirty()) return;
+    this.loaded = null; this.revision.update(v => v + 1);
+    this.selectedOutlet.set(''); this.savedMessage.set(null); this.errorMessage.set(null);
+    if (!this.outlets().some(o => o.id === id)) return;
+    this.selectedOutlet.set(id); this.loading.set(true);
+    try { this.apply(await this.setupService.getOutlet(id)); }
+    catch (error) { this.selectedOutlet.set(''); this.errorMessage.set(extractApiErrorMessage(error)); }
+    finally { this.loading.set(false); }
   }
 
   touch(): void {
@@ -221,15 +275,16 @@ export class RestaurantSettingsComponent implements OnInit {
   }
 
   addClosure(): void {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(this.closureDate)) {
+    const closedOn = parseSetupDate(this.closureDate);
+    if (!closedOn) {
       return;
     }
 
-    if (this.closures.some((closure) => closure.closedOn === this.closureDate)) {
+    if (this.closures.some((closure) => closure.closedOn === closedOn)) {
       return;
     }
 
-    this.closures = [...this.closures, { closedOn: this.closureDate, reason: null }];
+    this.closures = [...this.closures, { closedOn, reason: null }];
     this.closureDate = '';
     this.touch();
   }
@@ -268,7 +323,7 @@ export class RestaurantSettingsComponent implements OnInit {
   }
 
   canSave(): boolean {
-    return this.dirty()
+    return !!this.selectedOutlet() && !this.loading() && this.dirty()
       && !this.saving()
       && this.hoursReady()
       && this.tradingName.trim().length > 0
@@ -291,9 +346,9 @@ export class RestaurantSettingsComponent implements OnInit {
     this.savedMessage.set(null);
     this.saving.set(true);
     try {
-      const saved = await this.setupService.save(buildSaveRestaurantSetup(this.fields()));
+      const saved = await this.setupService.saveOutlet(this.selectedOutlet(), buildSaveRestaurantSetup(this.fields()));
       this.apply(saved);
-      this.savedMessage.set('Settings saved.');
+      this.savedMessage.set('General setup saved.');
     } catch (error) {
       this.errorMessage.set(extractApiErrorMessage(error));
     } finally {

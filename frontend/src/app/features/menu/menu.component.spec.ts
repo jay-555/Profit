@@ -71,7 +71,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     outletOverrides: []
   };
 
-  function setup(role: 'owner' | 'admin' | 'staff' | 'viewer'): {
+  function setup(role: 'owner' | 'admin' | 'staff' | 'viewer', settings = false): {
     fixture: ComponentFixture<MenuComponent>;
     component: MenuComponent;
     api: jasmine.SpyObj<MenuApiService>;
@@ -122,8 +122,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
       tenantId: 'tenant-1',
       name: 'Bistro 99',
       slug: 'bistro-99',
-      role,
-      isActive: true
+      role
     });
 
     TestBed.configureTestingModule({
@@ -141,6 +140,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     });
 
     const fixture = TestBed.createComponent(MenuComponent);
+    Object.defineProperty(fixture.componentInstance, 'settingsView', { value: settings });
     return { fixture, component: fixture.componentInstance, api };
   }
 
@@ -219,5 +219,37 @@ describe('MenuComponent & MenuStore & RBAC', () => {
 
     component.onEscapeKey();
     expect(component.editingItemForm()).toBeNull();
+  });
+  it('shows configuration actions instead of the dish catalog in settings', async () => {
+    const { fixture, component } = setup('admin', true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Menu Settings');
+    expect(fixture.nativeElement.textContent).toContain('Manage Categories');
+    expect(fixture.nativeElement.textContent).not.toContain('Paneer Tikka');
+    component.openCategoryDrawer();
+    expect(component.categoryDrawerOpen()).toBeTrue();
+  });
+
+  it('does not expose configuration actions to staff', async () => {
+    const { fixture, component } = setup('staff', true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('Manage Categories');
+    component.openCategoryDrawer();
+    component.openOutletsDrawer();
+    expect(component.categoryDrawerOpen()).toBeFalse();
+    expect(component.outletsDrawerOpen()).toBeFalse();
+  });
+
+  it('links the catalog to settings for administrators', async () => {
+    const { fixture } = setup('admin');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('a[href="/menu/settings"]')).not.toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Paneer Tikka');
   });
 });

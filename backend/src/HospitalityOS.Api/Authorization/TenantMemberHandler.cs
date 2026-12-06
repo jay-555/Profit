@@ -16,7 +16,7 @@ public sealed class TenantMemberHandler : AuthorizationHandler<TenantMemberRequi
         AuthorizationHandlerContext context,
         TenantMemberRequirement requirement)
     {
-        if (_tenantContext.HasTenant)
+        if (context.User.Identities.Any(identity => identity.IsAuthenticated) && _tenantContext.HasTenant)
         {
             context.Succeed(requirement);
         }

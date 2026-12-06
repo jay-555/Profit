@@ -11,9 +11,14 @@ public static class DependencyInjection
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
         services.AddScoped<ITenantContext, TenantContext>();
+        services.AddScoped<IOutletContext, OutletContext>();
         services.AddScoped<ITenantMembershipService, TenantMembershipService>();
         services.AddScoped<IPlatformAdminService, PlatformAdminService>();
         services.AddScoped<IRestaurantSetupService, RestaurantSetupService>();
+        services.AddScoped<PaymentPreferencesService>();
+        services.AddScoped<ReceiptPreferencesService>();
+        services.AddScoped<IDiningSetupService, DiningSetupService>();
+
         services.AddScoped<IMenuService, MenuService>();
 
         return services;

@@ -23,8 +23,13 @@ public static class DependencyInjection
         services.AddSingleton<IDbConnectionFactory, NpgsqlDbConnectionFactory>();
         services.AddScoped<ICurrentUserService, CurrentUserService>();
         services.AddScoped<ITenantMembershipRepository, TenantMembershipRepository>();
+        services.AddScoped<IStaffOutletAssignments, StaffOutletAssignments>();
         services.AddScoped<IPlatformAdminRepository, PlatformAdminRepository>();
         services.AddScoped<IRestaurantSetupRepository, RestaurantSetupRepository>();
+        services.AddScoped<IPaymentPreferencesRepository, PaymentPreferencesRepository>();
+        services.AddScoped<IReceiptPreferencesRepository, ReceiptPreferencesRepository>();
+        services.AddScoped<IDiningSetupRepository, DiningSetupRepository>();
+        services.AddScoped<ILiveDiningRepository, LiveDiningRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();
         services.AddHttpClient<ISupabaseAuthAdminClient, SupabaseAuthAdminClient>();
 

@@ -1,0 +1,52 @@
+<div class="book-page">
+  <header class="book-bar">
+    <div class="setup-page-title">
+      <span class="setup-page-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM8 7h8M8 11h8M8 15h5" /></svg>
+      </span>
+      <div>
+        <p class="book-kicker"><a routerLink="/setup">Setup</a></p>
+        <h1 class="book-title">Billing &amp; Payments</h1>
+        <p class="book-note">Review billing preferences for your restaurant in India.</p>
+      </div>
+    </div>
+  </header>
+  <section class="book-card desk-form">
+    <h2>Billing outlet</h2>
+    <p class="book-note">Tax and invoice previews use the selected outlet. Payment methods and receipt preferences are shared across the restaurant. Save receipt preference edits before switching.</p>
+    <label>Outlet
+      <select class="desk-input" [value]="outletId()" (change)="globalOutlet.choose($any($event.target).value)" [disabled]="switchingBlocked()">
+        <option value="">Select an outlet</option>
+        @for (outlet of outlets(); track outlet.id) { <option [value]="outlet.id">{{ outlet.name }}</option> }
+      </select>
+    </label>
+    @if (switchingBlocked() && !loading()) { <p class="book-note" role="status">Finish loading or save or cancel receipt changes before switching outlets.</p> }
+    @if (!loading() && !error() && !outlets().length) { <p class="book-note">No active outlets. Add one in Outlet Management.</p> }
+  </section>
+  @if (loading()) {
+    <p class="book-note" role="status">Loading billing preferences…</p>
+  } @else if (error()) {
+    <div class="desk-alert is-error" role="alert">{{ error() }}</div>
+    <div class="book-actions"><button type="button" class="book-primary" (click)="load()">Retry</button></div>
+  } @else {
+    @if (setup(); as config) {
+      <section class="book-card desk-form" aria-labelledby="billing-tax">
+        <h2 id="billing-tax">GST &amp; invoice preferences</h2>
+        <p class="book-note">Review the tax and invoice settings saved in General Setup.</p>
+        <dl class="desk-grid billing-facts">
+          <div><dt>GSTIN</dt><dd>{{ config.gstNumber || 'Not provided' }}</dd></div>
+          <div><dt>GST scheme</dt><dd>{{ config.gstScheme === 'composition' ? 'Composition scheme' : 'Regular GST' }}</dd></div>
+          <div><dt>Menu prices</dt><dd>{{ config.taxMode === 'exclusive' ? 'Tax-exclusive' : 'Tax-inclusive' }}</dd></div>
+          <div><dt>Invoice prefix</dt><dd>{{ config.invoicePrefix || 'Not configured' }}</dd></div>
+          <div><dt>Currency</dt><dd>{{ config.currency === 'INR' ? 'INR (₹)' : config.currency }}</dd></div>
+          <div><dt>FSSAI number</dt><dd>{{ config.fssaiNumber || 'Not provided' }}</dd></div>
+        </dl>
+        <div class="book-actions"><a routerLink="/setup/general">Edit in General Setup</a></div>
+      </section>
+    }
+  }
+  <app-payment-preferences />
+  @if (setup(); as config) { <app-billing-preview [scheme]="config.gstScheme" [outletId]="outletId()" /> }
+  @if (setup(); as config) { <app-invoice-number-preview [prefix]="config.invoicePrefix" [outletId]="outletId()" /> }
+  @if (setup(); as config) { <app-receipt-preferences [setup]="config" /> }
+</div>

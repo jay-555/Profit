@@ -24,6 +24,8 @@ export class MenuStore {
 
   readonly loading = signal(false);
   readonly saving = signal(false);
+  readonly loadError = signal<string | null>(null);
+  private loadGeneration = 0;
   readonly errorMessage = signal<string | null>(null);
   readonly successMessage = signal<string | null>(null);
 
@@ -123,7 +125,9 @@ export class MenuStore {
   }
 
   async loadAll(): Promise<void> {
+    const generation = ++this.loadGeneration;
     this.loading.set(true);
+    this.loadError.set(null);
     this.errorMessage.set(null);
     try {
       const [outlets, stations, categories, items] = await Promise.all([
@@ -135,14 +139,15 @@ export class MenuStore {
           includeArchived: this.includeArchived()
         })
       ]);
+      if (generation !== this.loadGeneration) return;
       this.outlets.set(outlets);
       this.stations.set(stations);
       this.categories.set(categories);
       this.items.set(items);
     } catch (error) {
-      this.errorMessage.set(extractApiErrorMessage(error));
+      if (generation === this.loadGeneration) this.loadError.set(extractApiErrorMessage(error));
     } finally {
-      this.loading.set(false);
+      if (generation === this.loadGeneration) this.loading.set(false);
     }
   }
 
@@ -157,16 +162,7 @@ export class MenuStore {
   }
 
   async reloadItems(): Promise<void> {
-    this.errorMessage.set(null);
-    try {
-      const items = await this.menuApi.getMenuItems({
-        outletId: this.selectedOutletId(),
-        includeArchived: this.includeArchived()
-      });
-      this.items.set(items);
-    } catch (error) {
-      this.errorMessage.set(extractApiErrorMessage(error));
-    }
+    await this.loadAll();
   }
 
   async createOrUpdateItem(
@@ -345,6 +341,7 @@ export class MenuStore {
   }
 
   private async runMutation<T>(action: () => Promise<T>): Promise<T | null> {
+    if (this.saving() || this.loading() || this.loadError()) return null;
     this.saving.set(true);
     this.errorMessage.set(null);
     this.successMessage.set(null);

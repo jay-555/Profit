@@ -1,15 +1,15 @@
 import { buildSaveRestaurantSetup, deskPathAfterSetup, hoursArePaired } from './restaurant-setup.models';
 
 describe('deskPathAfterSetup', () => {
-  it('sends an owner with unfinished setup to the setup page', () => {
-    expect(deskPathAfterSetup('owner', { isComplete: false })).toBe('/setup');
+  it('opens the desk for an owner who has not finished restaurant details', () => {
+    expect(deskPathAfterSetup('owner', { isComplete: false })).toBe('/');
   });
 
-  it('sends an owner who already finished setup to the desk', () => {
+  it('opens the desk for an owner who already finished restaurant details', () => {
     expect(deskPathAfterSetup('owner', { isComplete: true })).toBe('/');
   });
 
-  it('sends other roles to the desk even when setup is unfinished', () => {
+  it('opens the desk for other roles', () => {
     expect(deskPathAfterSetup('staff', { isComplete: false })).toBe('/');
   });
 });
