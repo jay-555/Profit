@@ -46,7 +46,13 @@ type SetupDialog =
       @if (outletMissing()) {
         <p class="book-note">Create an active outlet before configuring tables. <a routerLink="/setup/outlets">Manage outlets</a></p>
       }
-      <p class="book-note">Tables are configured for the first active outlet. Table numbers must be unique across its dining areas.</p>
+      <p class="book-note">Tables are configured for the selected outlet. Table numbers must be unique across its dining areas.</p>
+      <label>Outlet
+        <select class="desk-input" [ngModel]="outletId()" (ngModelChange)="switchOutlet($event)" [disabled]="loading() || saving() || !!dialog()">
+          <option value="">Select an outlet</option>
+          @for (outlet of outlets(); track outlet.id) { <option [value]="outlet.id">{{ outlet.name }}</option> }
+        </select>
+      </label>
       <section class="table-summary" aria-label="Table summary">
         <div class="stat">
           <span class="setup-page-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20V7l8-3 8 3v13" /><path d="M9 20v-6h6v6" /></svg></span>
@@ -65,7 +71,7 @@ type SetupDialog =
       @if (loading()) {
         <p class="book-note">Loading tables...</p>
       } @else if (!ready()) {
-        <button type="button" (click)="reload()">Retry loading tables</button>
+        <button type="button" (click)="outletId() ? reload() : loadOutlets()">Retry loading tables</button>
       } @else if (areas().length === 0) {
         <section class="book-card">
           <h2>No dining areas yet</h2>
@@ -268,6 +274,8 @@ type SetupDialog =
 export class TableSetupComponent implements OnInit {
   private readonly dining = inject(DiningSetupService);
 
+  readonly outlets = signal<{ id: string; name: string }[]>([]);
+  readonly outletId = signal('');
   readonly areas = signal<DiningArea[]>([]);
   readonly loading = signal(true);
   readonly saving = signal(false);
@@ -294,6 +302,24 @@ export class TableSetupComponent implements OnInit {
   bulkSeats = 4;
 
   async ngOnInit(): Promise<void> {
+    await this.loadOutlets();
+  }
+
+  async loadOutlets(): Promise<void> {
+    this.loading.set(true); this.ready.set(false); this.areas.set([]); this.outletId.set('');
+    try {
+      const outlets = await this.dining.availableOutlets();
+      this.outlets.set(outlets);
+      this.outletMissing.set(outlets.length === 0);
+      if (outlets.length === 1) this.outletId.set(outlets[0].id);
+      await this.reload();
+    } catch (error) { this.errorMessage.set(extractApiErrorMessage(error)); this.loading.set(false); }
+  }
+
+  async switchOutlet(id: string): Promise<void> {
+    if (this.saving() || this.loading() || this.dialog()) return;
+    this.outletId.set(this.outlets().some(o => o.id === id) ? id : '');
+    this.areas.set([]); this.search.set(''); this.successMessage.set(null);
     await this.reload();
   }
 
@@ -379,7 +405,7 @@ export class TableSetupComponent implements OnInit {
 
   async saveArea(): Promise<void> {
     if (this.dialog()?.type !== 'add-area' || !this.validAreaName()) return;
-    await this.commit(() => this.dining.addArea(this.areaName.trim()));
+    await this.commit(() => this.dining.addArea(this.outletId(), this.areaName.trim()));
   }
 
   async saveRename(): Promise<void> {
@@ -388,7 +414,7 @@ export class TableSetupComponent implements OnInit {
       return;
     }
     if (!this.validAreaName()) return;
-    await this.commit(() => this.dining.renameArea(current.areaId, this.areaName.trim()));
+    await this.commit(() => this.dining.renameArea(this.outletId(), current.areaId, this.areaName.trim()));
   }
 
   async confirmDeleteArea(): Promise<void> {
@@ -396,7 +422,7 @@ export class TableSetupComponent implements OnInit {
     if (current?.type !== 'delete-area') {
       return;
     }
-    await this.commit(() => this.dining.deleteArea(current.areaId));
+    await this.commit(() => this.dining.deleteArea(this.outletId(), current.areaId));
   }
 
   async saveTable(): Promise<void> {
@@ -417,10 +443,10 @@ export class TableSetupComponent implements OnInit {
       return;
     }
     if (current?.type === 'edit-table') {
-      await this.commit(() => this.dining.updateTable(current.tableId, this.tableAreaId, label, seats));
+      await this.commit(() => this.dining.updateTable(this.outletId(), current.tableId, this.tableAreaId, label, seats));
       return;
     }
-    await this.commit(() => this.dining.addTable(this.tableAreaId, label, seats));
+    await this.commit(() => this.dining.addTable(this.outletId(), this.tableAreaId, label, seats));
   }
 
   async confirmDeleteTable(): Promise<void> {
@@ -428,7 +454,7 @@ export class TableSetupComponent implements OnInit {
     if (current?.type !== 'delete-table') {
       return;
     }
-    await this.commit(() => this.dining.deleteTable(current.tableId));
+    await this.commit(() => this.dining.deleteTable(this.outletId(), current.tableId));
   }
 
   async saveBulk(): Promise<void> {
@@ -438,7 +464,7 @@ export class TableSetupComponent implements OnInit {
       return;
     }
     if (!this.areas().some(area => area.id === this.tableAreaId)) return;
-    await this.commit(() => this.dining.addTables(
+    await this.commit(() => this.dining.addTables(this.outletId(), 
       this.tableAreaId,
       Number(this.bulkStart),
       Number(this.bulkEnd),
@@ -454,10 +480,12 @@ export class TableSetupComponent implements OnInit {
   async reload(): Promise<void> {
     if (this.saving()) return;
     this.ready.set(false);
+    this.areas.set([]);
+    if (!this.outletId()) { this.loading.set(false); return; }
     this.loading.set(true);
     this.errorMessage.set(null);
     try {
-      const floor = await this.dining.get();
+      const floor = await this.dining.get(this.outletId());
       this.areas.set(floor.areas);
       this.outletMissing.set(false);
       this.ready.set(true);

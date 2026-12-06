@@ -9,9 +9,11 @@ namespace HospitalityOS.Infrastructure.Persistence;
 public sealed class DiningSetupRepository : IDiningSetupRepository
 {
     private readonly string _connectionString;
+    private readonly IOutletContext _outletContext;
 
-    public DiningSetupRepository(IConfiguration configuration)
+    public DiningSetupRepository(IConfiguration configuration, IOutletContext outletContext)
     {
+        _outletContext = outletContext;
         _connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException(
                 "ConnectionStrings:DefaultConnection must be configured.");
@@ -234,7 +236,7 @@ public sealed class DiningSetupRepository : IDiningSetupRepository
         return connection;
     }
 
-    private static async Task<DiningCommandResult> LoadAsync(
+    private async Task<DiningCommandResult> LoadAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction? transaction,
         Guid tenantId,
@@ -252,7 +254,7 @@ public sealed class DiningSetupRepository : IDiningSetupRepository
         const string sql = """
             SELECT a.id, a.name, t.id, t.label, t.seats
             FROM public.dining_areas a
-            LEFT JOIN public.dining_tables t ON t.area_id = a.id
+            LEFT JOIN public.dining_tables t ON t.area_id = a.id AND t.outlet_id = a.outlet_id
             WHERE a.outlet_id = @outletId
             ORDER BY a.created_at, a.name, t.created_at, t.label;
             """;
@@ -292,7 +294,7 @@ public sealed class DiningSetupRepository : IDiningSetupRepository
         return new DiningCommandResult(DiningStatus.Ok, new DiningFloorDto(areas));
     }
 
-    private static async Task<Guid?> FindOutletIdAsync(
+    private async Task<Guid?> FindOutletIdAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction? transaction,
         Guid tenantId,
@@ -301,12 +303,12 @@ public sealed class DiningSetupRepository : IDiningSetupRepository
         const string sql = """
             SELECT id
             FROM public.outlets
-            WHERE tenant_id = @tenantId AND is_active = true
-            ORDER BY created_at, id
-            LIMIT 1;
+            WHERE tenant_id = @tenantId AND id = @selectedOutletId AND is_active = true;
             """;
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("tenantId", tenantId);
+        if (_outletContext.OutletId is not Guid selectedOutletId) return null;
+        command.Parameters.AddWithValue("selectedOutletId", selectedOutletId);
         var result = await command.ExecuteScalarAsync(cancellationToken);
         return result is Guid id ? id : null;
     }

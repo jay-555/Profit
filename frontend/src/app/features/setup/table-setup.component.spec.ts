@@ -24,8 +24,9 @@ describe('TableSetupComponent', () => {
 
   beforeEach(async () => {
     dining = jasmine.createSpyObj('DiningSetupService', [
-      'get', 'addArea', 'renameArea', 'deleteArea', 'addTable', 'updateTable', 'deleteTable', 'addTables'
+      'availableOutlets', 'get', 'addArea', 'renameArea', 'deleteArea', 'addTable', 'updateTable', 'deleteTable', 'addTables'
     ]);
+    dining.availableOutlets.and.resolveTo([{ id: 'outlet-1', name: 'Main' }]);
     dining.get.and.resolveTo({ areas: [] });
 
     await TestBed.configureTestingModule({
