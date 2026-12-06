@@ -10,9 +10,11 @@ namespace HospitalityOS.Infrastructure.Persistence;
 public sealed class RestaurantSetupRepository : IRestaurantSetupRepository
 {
     private readonly string _connectionString;
+    private readonly IOutletContext _outletContext;
 
-    public RestaurantSetupRepository(IConfiguration configuration)
+    public RestaurantSetupRepository(IConfiguration configuration, IOutletContext outletContext)
     {
+        _outletContext = outletContext;
         _connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException(
                 "ConnectionStrings:DefaultConnection must be configured.");
@@ -65,6 +67,7 @@ public sealed class RestaurantSetupRepository : IRestaurantSetupRepository
         var outletId = await FindPrimaryOutletIdAsync(connection, transaction, tenantId, cancellationToken);
         if (outletId is null)
         {
+            if (_outletContext.OutletId.HasValue) return null;
             const string insertOutlet = """
                 INSERT INTO public.outlets (
                     tenant_id, name, address, city, state, pincode, phone,
@@ -94,7 +97,7 @@ public sealed class RestaurantSetupRepository : IRestaurantSetupRepository
                     tax_mode = @taxMode,
                     invoice_prefix = @invoicePrefix,
                     updated_at = now()
-                WHERE id = @outletId;
+                WHERE id = @outletId AND tenant_id = @tenantId AND is_active = true;
                 """;
             await using var updateOutletCommand = new NpgsqlCommand(updateOutlet, connection, transaction);
             BindOutlet(updateOutletCommand, tenantId, write);
@@ -170,7 +173,7 @@ public sealed class RestaurantSetupRepository : IRestaurantSetupRepository
         command.Parameters.AddWithValue("invoicePrefix", (object?)write.InvoicePrefix ?? DBNull.Value);
     }
 
-    private static async Task<Guid?> FindPrimaryOutletIdAsync(
+    private async Task<Guid?> FindPrimaryOutletIdAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         Guid tenantId,
@@ -180,17 +183,19 @@ public sealed class RestaurantSetupRepository : IRestaurantSetupRepository
             SELECT id
             FROM public.outlets
             WHERE tenant_id = @tenantId AND is_active = true
+              AND (@selectedOutletId IS NULL OR id = @selectedOutletId)
             ORDER BY created_at, id
             LIMIT 1
             FOR UPDATE;
             """;
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("tenantId", tenantId);
+        command.Parameters.Add(new NpgsqlParameter("selectedOutletId", NpgsqlDbType.Uuid) { Value = (object?)_outletContext.OutletId ?? DBNull.Value });
         var result = await command.ExecuteScalarAsync(cancellationToken);
         return result is Guid id ? id : null;
     }
 
-    private static async Task<RestaurantSetupDto?> LoadAsync(
+    private async Task<RestaurantSetupDto?> LoadAsync(
         NpgsqlConnection connection,
         Guid tenantId,
         CancellationToken cancellationToken)
@@ -220,6 +225,7 @@ public sealed class RestaurantSetupRepository : IRestaurantSetupRepository
                 SELECT *
                 FROM public.outlets
                 WHERE tenant_id = t.id AND is_active = true
+                  AND (@selectedOutletId IS NULL OR id = @selectedOutletId)
                 ORDER BY created_at, id
                 LIMIT 1
             ) o ON true
@@ -228,6 +234,7 @@ public sealed class RestaurantSetupRepository : IRestaurantSetupRepository
 
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("tenantId", tenantId);
+        command.Parameters.Add(new NpgsqlParameter("selectedOutletId", NpgsqlDbType.Uuid) { Value = (object?)_outletContext.OutletId ?? DBNull.Value });
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
         {
@@ -236,6 +243,7 @@ public sealed class RestaurantSetupRepository : IRestaurantSetupRepository
 
         var completedAt = reader.IsDBNull(5) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(5);
         var outletId = reader.IsDBNull(6) ? (Guid?)null : reader.GetGuid(6);
+        if (_outletContext.OutletId.HasValue && outletId is null) return null;
         var tradingName = reader.GetString(0);
         var legalName = ReadString(reader, 1);
         var pan = ReadString(reader, 2);

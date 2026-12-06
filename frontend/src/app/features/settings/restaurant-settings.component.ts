@@ -66,6 +66,18 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
         </div>
       </section>
 
+      <section class="book-card desk-form">
+        <h2>Configuration scope</h2>
+        <p class="book-note">Restaurant identity is shared across outlets. Address, taxes, hours and closures apply to the selected outlet. Save or cancel changes before switching.</p>
+        <label>Outlet
+          <select class="desk-input" [ngModel]="selectedOutlet()" (ngModelChange)="switchOutlet($event)" [disabled]="loading() || saving() || dirty()">
+            <option value="">Select an outlet</option>
+            @for (outlet of outlets(); track outlet.id) { <option [value]="outlet.id">{{ outlet.name }}</option> }
+          </select>
+        </label>
+        @if (loading()) { <p role="status">Loading configuration…</p> }
+        @if (!loading() && !outlets().length) { <p class="book-note">Create an active outlet in Outlet Management, or complete initial onboarding.</p> }
+      </section>
       <section class="book-card desk-form" aria-labelledby="set-outlet">
         <h2 id="set-outlet">Outlet</h2>
         <div class="desk-grid">
@@ -176,6 +188,9 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
 })
 export class RestaurantSettingsComponent implements OnInit {
   private readonly setupService = inject(RestaurantSetupService);
+  readonly outlets = signal<{ id: string; name: string }[]>([]);
+  readonly selectedOutlet = signal('');
+  readonly loading = signal(false);
   private loaded: RestaurantSetup | null = null;
 
   tradingName = '';
@@ -207,11 +222,28 @@ export class RestaurantSettingsComponent implements OnInit {
   private readonly revision = signal(0);
 
   async ngOnInit(): Promise<void> {
+    this.loading.set(true);
     try {
-      this.apply(await this.setupService.get());
+      const outlets = await this.setupService.availableOutlets();
+      this.outlets.set(outlets);
+      if (outlets.length === 1) {
+        this.selectedOutlet.set(outlets[0].id);
+        this.apply(await this.setupService.getOutlet(outlets[0].id));
+      }
     } catch (error) {
       this.errorMessage.set(extractApiErrorMessage(error));
-    }
+    } finally { this.loading.set(false); }
+  }
+
+  async switchOutlet(id: string): Promise<void> {
+    if (this.loading() || this.saving() || this.dirty()) return;
+    this.loaded = null; this.revision.update(v => v + 1);
+    this.selectedOutlet.set(''); this.savedMessage.set(null); this.errorMessage.set(null);
+    if (!this.outlets().some(o => o.id === id)) return;
+    this.selectedOutlet.set(id); this.loading.set(true);
+    try { this.apply(await this.setupService.getOutlet(id)); }
+    catch (error) { this.selectedOutlet.set(''); this.errorMessage.set(extractApiErrorMessage(error)); }
+    finally { this.loading.set(false); }
   }
 
   touch(): void {
@@ -272,7 +304,7 @@ export class RestaurantSettingsComponent implements OnInit {
   }
 
   canSave(): boolean {
-    return this.dirty()
+    return !!this.selectedOutlet() && !this.loading() && this.dirty()
       && !this.saving()
       && this.hoursReady()
       && this.tradingName.trim().length > 0
@@ -295,7 +327,7 @@ export class RestaurantSettingsComponent implements OnInit {
     this.savedMessage.set(null);
     this.saving.set(true);
     try {
-      const saved = await this.setupService.save(buildSaveRestaurantSetup(this.fields()));
+      const saved = await this.setupService.saveOutlet(this.selectedOutlet(), buildSaveRestaurantSetup(this.fields()));
       this.apply(saved);
       this.savedMessage.set('General setup saved.');
     } catch (error) {

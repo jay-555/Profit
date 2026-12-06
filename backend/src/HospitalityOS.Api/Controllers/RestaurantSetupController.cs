@@ -20,6 +20,18 @@ public sealed class RestaurantSetupController : ControllerBase
         _tenantContext = tenantContext;
     }
 
+    [HttpGet("outlet")]
+    [Authorize(Policy = PolicyNames.RequireTenant)]
+    [RequireOutlet]
+    [RequirePermission(Permissions.TenantManage)]
+    public Task<IActionResult> GetOutlet(CancellationToken cancellationToken) => Get(cancellationToken);
+
+    [HttpPut("outlet")]
+    [RequireOutlet]
+    [RequirePermission(Permissions.TenantManage)]
+    [Authorize(Policy = PolicyNames.RequireTenant)]
+    public Task<IActionResult> SaveOutlet([FromBody] SaveRestaurantSetupRequest request, CancellationToken cancellationToken) => Save(request, cancellationToken);
+
     [HttpGet]
     [Authorize(Policy = PolicyNames.RequireTenant)]
     [ProducesResponseType(typeof(RestaurantSetupDto), StatusCodes.Status200OK)]
