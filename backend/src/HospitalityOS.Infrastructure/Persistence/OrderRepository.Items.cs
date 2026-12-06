@@ -123,7 +123,7 @@ public sealed partial class OrderRepository
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(write?System.Data.IsolationLevel.ReadCommitted:System.Data.IsolationLevel.RepeatableRead,ct);
             await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,ct);
-            if(write) await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);
+            if(write){await CatalogTransactionLock.Acquire(c,tx,tenant,ct);await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);}
             var result=await work(c,tx);
             if(result.StatusCode==200) await tx.CommitAsync(ct);
             return result;

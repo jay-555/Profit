@@ -16,7 +16,7 @@ public sealed class OutletVariantRepository(IConfiguration configuration):IOutle
             await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
             await c.OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
             await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,ct);
-            if(write)await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);
+            if(write){await CatalogTransactionLock.Acquire(c,tx,tenant,ct);await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);}
             NpgsqlCommand Sql(string sql){
                 var cmd=new NpgsqlCommand(sql,c,tx);
                 cmd.Parameters.AddWithValue("tenant",tenant);cmd.Parameters.AddWithValue("outlet",outlet);cmd.Parameters.AddWithValue("variant",variant);return cmd;

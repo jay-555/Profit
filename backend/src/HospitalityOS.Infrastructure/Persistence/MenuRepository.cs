@@ -125,7 +125,9 @@ public sealed class MenuRepository : IMenuRepository
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection, tx);
         cmd.Parameters.AddWithValue("outletId", outletId);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
         cmd.Parameters.AddWithValue("name", request.Name);
@@ -133,7 +135,10 @@ public sealed class MenuRepository : IMenuRepository
         cmd.Parameters.AddWithValue("isActive", request.IsActive);
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadOutlet(reader) : null;
+        var result = await reader.ReadAsync(cancellationToken) ? ReadOutlet(reader) : null;
+        await reader.DisposeAsync();
+        await tx.CommitAsync(cancellationToken);
+        return result;
     }
 
     public async Task<IReadOnlyList<KitchenStationDto>> GetKitchenStationsAsync(
@@ -364,7 +369,9 @@ public sealed class MenuRepository : IMenuRepository
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection, tx);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
         cmd.Parameters.AddWithValue("name", request.Name);
         cmd.Parameters.AddWithValue("slug", normalizedSlug);
@@ -374,7 +381,10 @@ public sealed class MenuRepository : IMenuRepository
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         await reader.ReadAsync(cancellationToken);
-        return ReadCategory(reader);
+        var result = ReadCategory(reader);
+        await reader.DisposeAsync();
+        await tx.CommitAsync(cancellationToken);
+        return result;
     }
 
     public async Task<MenuCategoryDto?> UpdateCategoryAsync(
@@ -397,7 +407,9 @@ public sealed class MenuRepository : IMenuRepository
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection, tx);
         cmd.Parameters.AddWithValue("categoryId", categoryId);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
         cmd.Parameters.AddWithValue("name", request.Name);
@@ -407,7 +419,10 @@ public sealed class MenuRepository : IMenuRepository
         cmd.Parameters.AddWithValue("isActive", request.IsActive);
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadCategory(reader) : null;
+        var result = await reader.ReadAsync(cancellationToken) ? ReadCategory(reader) : null;
+        await reader.DisposeAsync();
+        await tx.CommitAsync(cancellationToken);
+        return result;
     }
 
     public async Task<IReadOnlyList<MenuCategoryDto>> ReorderCategoriesAsync(
@@ -454,13 +469,18 @@ public sealed class MenuRepository : IMenuRepository
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection, tx);
         cmd.Parameters.AddWithValue("categoryId", categoryId);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
         cmd.Parameters.AddWithValue("archived", archived);
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadCategory(reader) : null;
+        var result = await reader.ReadAsync(cancellationToken) ? ReadCategory(reader) : null;
+        await reader.DisposeAsync();
+        await tx.CommitAsync(cancellationToken);
+        return result;
     }
 
     public async Task<bool> CategoryHasActiveItemsAsync(
@@ -506,10 +526,14 @@ public sealed class MenuRepository : IMenuRepository
     {
         const string sql = "DELETE FROM public.menu_categories WHERE id = @categoryId AND tenant_id = @tenantId;";
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection, tx);
         cmd.Parameters.AddWithValue("categoryId", categoryId);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
-        return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+        var result = await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+        await tx.CommitAsync(cancellationToken);
+        return result;
     }
 
     public async Task<IReadOnlyList<MenuItemDto>> GetMenuItemsAsync(
@@ -617,6 +641,7 @@ public sealed class MenuRepository : IMenuRepository
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
 
         const string insertSql = """
             INSERT INTO public.menu_items (
@@ -652,6 +677,7 @@ public sealed class MenuRepository : IMenuRepository
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
 
         const string updateSql = """
             UPDATE public.menu_items
@@ -707,7 +733,9 @@ public sealed class MenuRepository : IMenuRepository
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using (var cmd = new NpgsqlCommand(sql, connection))
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using (var cmd = new NpgsqlCommand(sql, connection, tx))
         {
             cmd.Parameters.AddWithValue("itemId", itemId);
             cmd.Parameters.AddWithValue("tenantId", tenantId);
@@ -718,6 +746,7 @@ public sealed class MenuRepository : IMenuRepository
             }
         }
 
+        await tx.CommitAsync(cancellationToken);
         return await LoadSingleMenuItemAsync(connection, null, tenantId, itemId, cancellationToken);
     }
 
@@ -728,10 +757,14 @@ public sealed class MenuRepository : IMenuRepository
     {
         const string sql = "DELETE FROM public.menu_items WHERE id = @itemId AND tenant_id = @tenantId;";
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection, tx);
         cmd.Parameters.AddWithValue("itemId", itemId);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
-        return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+        var result = await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+        await tx.CommitAsync(cancellationToken);
+        return result;
     }
 
     public async Task<OutletMenuItemOverrideDto> UpsertOutletMenuItemAsync(
@@ -744,6 +777,7 @@ public sealed class MenuRepository : IMenuRepository
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
 
         const string prevSql = """
             SELECT is_available
@@ -814,6 +848,7 @@ public sealed class MenuRepository : IMenuRepository
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
 
         const string itemCheckSql = "SELECT is_available FROM public.menu_items WHERE id = @itemId AND tenant_id = @tenantId LIMIT 1;";
         bool? currentItemAvailable = null;
