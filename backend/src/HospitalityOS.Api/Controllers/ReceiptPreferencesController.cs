@@ -27,10 +27,20 @@ public sealed class ReceiptPreferencesController(ReceiptPreferencesService servi
             return Problem(statusCode: 400, detail: "Provide all receipt preferences.");
         try
         {
-            var value = await service.SaveAsync(tenantContext.TenantId!.Value, new(request.PaperWidth.Value, request.Footer, request.ShowPayment.Value), ct);
+            var value = await service.SaveAsync(tenantContext.TenantId!.Value, new(
+                request.PaperWidth.Value, request.Footer, request.ShowPayment.Value,
+                request.ShowGstin, request.ShowFssai, request.ShowAddress, request.ShowPhone, request.ShowLegalName), ct);
             return value is null ? NotFound() : Ok(value);
         }
         catch (ArgumentException error) { return Problem(statusCode: 400, detail: error.Message); }
     }
 }
-public sealed record ReceiptPreferencesRequest(int? PaperWidth, string? Footer, bool? ShowPayment);
+public sealed record ReceiptPreferencesRequest(
+    int? PaperWidth,
+    string? Footer,
+    bool? ShowPayment,
+    bool? ShowGstin = null,
+    bool? ShowFssai = null,
+    bool? ShowAddress = null,
+    bool? ShowPhone = null,
+    bool? ShowLegalName = null);

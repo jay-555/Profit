@@ -1,3 +1,5 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { PaymentPreferencesService } from '../../core/tenant/payment-preferences.service';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
@@ -10,7 +12,7 @@ describe('BillingSetupComponent', () => {
   function setup() {
     const service = jasmine.createSpyObj<RestaurantSetupService>('RestaurantSetupService', ['get', 'save']);
     service.get.and.resolveTo(config);
-    TestBed.configureTestingModule({ imports: [BillingSetupComponent], providers: [provideRouter([]), { provide: PaymentPreferencesService, useValue: { get: async () => ({ cash: true, upi: true, debitCard: true, creditCard: true }) } }, { provide: RestaurantSetupService, useValue: service }] });
+    TestBed.configureTestingModule({ imports: [BillingSetupComponent], providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting(), { provide: PaymentPreferencesService, useValue: { get: async () => ({ cash: true, upi: true, debitCard: true, creditCard: true }) } }, { provide: RestaurantSetupService, useValue: service }] });
     const fixture = TestBed.createComponent(BillingSetupComponent);
     return { fixture, service, component: fixture.componentInstance };
   }

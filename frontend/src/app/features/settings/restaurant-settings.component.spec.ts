@@ -70,7 +70,7 @@ describe('RestaurantSettingsComponent', () => {
     component.gstScheme = 'composition';
     component.openTime = '09:00';
     component.closeTime = '23:00';
-    component.closureDate = '2026-12-25';
+    component.closureDate = '25/12/2026';
     component.addClosure();
     await component.save();
     fixture.detectChanges();
@@ -83,13 +83,13 @@ describe('RestaurantSettingsComponent', () => {
       closeTime: '23:00',
       closures: [{ closedOn: '2026-12-25', reason: null }]
     }));
-    expect(fixture.nativeElement.textContent).toContain('2026-12-25');
+    expect(fixture.nativeElement.textContent).toContain('25/12/2026');
     expect(fixture.nativeElement.textContent).toContain('General setup saved.');
   });
 
   it('cancel restores the loaded closure list', () => {
     const component = fixture.componentInstance;
-    component.closureDate = '2026-12-25';
+    component.closureDate = '25/12/2026';
     component.addClosure();
     expect(component.dirty()).toBeTrue();
 

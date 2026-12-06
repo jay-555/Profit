@@ -4,20 +4,22 @@
   @if (error()) { <p class="desk-alert is-error" role="alert">{{ error() }}</p> }
   @if (success()) { <p class="desk-alert" role="status">Payment preferences saved.</p> }
   @if (loading()) { <p role="status">Loading payment methods…</p> }
-  @else if (draft(); as value) {
-    @for (method of methods; track method.key) {
-      <label>
-        <input type="checkbox" [checked]="value[method.key]" [disabled]="saving()" (change)="toggle(method.key, $any($event.target).checked)" />
-        <strong>{{ method.label }}</strong>
-        <span class="book-note">{{ method.note }}</span>
-      </label>
+  @else {
+    @if (draft(); as value) {
+      @for (method of methods; track method.key) {
+        <label class="desk-checkbox">
+          <input type="checkbox" [checked]="value[method.key]" [disabled]="saving()" (change)="toggle(method.key, $any($event.target).checked)" />
+          <strong>{{ method.label }}</strong>
+          <span class="book-note">{{ method.note }}</span>
+        </label>
+      }
+      @if (!valid()) { <p role="alert">At least one payment method must be enabled.</p> }
+      <div class="book-actions">
+        <button type="button" (click)="cancel()" [disabled]="saving() || !dirty()">Cancel</button>
+        <button type="button" class="book-primary" (click)="save()" [disabled]="saving() || !dirty() || !valid()">{{ saving() ? 'Saving…' : 'Save changes' }}</button>
+      </div>
+    } @else {
+      <div class="book-actions"><button type="button" (click)="load()">Retry</button></div>
     }
-    @if (!valid()) { <p role="alert">At least one payment method must be enabled.</p> }
-    <div class="book-actions">
-      <button type="button" (click)="cancel()" [disabled]="saving() || !dirty()">Cancel</button>
-      <button type="button" class="book-primary" (click)="save()" [disabled]="saving() || !dirty() || !valid()">{{ saving() ? 'Saving…' : 'Save changes' }}</button>
-    </div>
-  } @else {
-    <button type="button" (click)="load()">Retry</button>
   }
 </section>
