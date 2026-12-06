@@ -1,3 +1,4 @@
+import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom, forkJoin, timeout } from 'rxjs';
@@ -8,9 +9,9 @@ type Status='queued'|'preparing'|'ready'|'served';
 type Line={id:string;itemName:string;variantName:string|null;quantity:number;notes:string|null;modifiers:{groupName:string;optionName:string}[]};
 type Detail={ticket:KitchenTicket;orderId:string;sessionId:string;lines:Line[]};
 type Page={tickets:KitchenTicket[];hasMore:boolean;offset:number;limit:number};
-@Component({standalone:true,providers:[OrderWorkspaceStore],template:`
+@Component({standalone:true,providers:[OrderWorkspaceStore,LiveTablesRealtimeService],template:`
 <section class="book-page">
-<header class="book-bar"><div><p class="book-note">OPERATIONS · KITCHEN</p><h1 class="book-title">Kitchen display</h1><p>Selected outlet · preparation queue</p></div><button type="button" [disabled]="busy() || loading() || !scope()" (click)="refresh()">Refresh kitchen</button></header>
+<header class="book-bar"><div><p class="book-note">OPERATIONS · KITCHEN</p><h1 class="book-title">Kitchen display</h1><p>Selected outlet · preparation queue</p><p role="status">Live connection: {{realtime.state()}} · periodic refresh every 30 seconds</p></div><button type="button" [disabled]="busy() || loading() || !scope()" (click)="refresh()">Refresh kitchen</button></header>
 @if(!scope()){<p role="status">Select an active outlet with owner access.</p>}
 @else{
 <label>Kitchen station <select class="desk-input" [value]="station()" [disabled]="busy()" (change)="station.set($any($event.target).value)"><option value="">All stations on this page</option>@for(s of stations();track s.id){<option [value]="s.id">{{s.name}}</option>}</select></label>
@@ -36,6 +37,8 @@ type Page={tickets:KitchenTicket[];hasMore:boolean;offset:number;limit:number};
 .kds-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;margin-top:1rem}.kds-lane{padding:1rem;min-width:0}.kds-ticket{border:1px solid #a1a1aa;border-top:4px solid #d97706;border-radius:.6rem;padding:.8rem;margin:.8rem 0;overflow-wrap:anywhere}.kds-ticket[data-status=preparing]{border-top-color:#2563eb}.kds-ticket[data-status=ready]{border-top-color:#15803d}.kds-line{border-top:1px solid #a1a1aa;padding:.6rem 0}.kds-note{font-weight:600}.kds-ticket button{min-height:44px;width:100%}@media(max-width:900px){.kds-grid{grid-template-columns:1fr}}
 `]})
 export class KitchenComponent{
+ readonly realtime=inject(LiveTablesRealtimeService);
+ private readonly dirty=signal(false);
  private readonly store=inject(OrderWorkspaceStore);
  private readonly http=inject(HttpClient);
  readonly scope=this.store.scope;
@@ -51,18 +54,27 @@ export class KitchenComponent{
  readonly stations=computed(()=>Array.from(new Map(this.rows().map(d=>[d.ticket.stationId,{id:d.ticket.stationId,name:d.ticket.stationName}])).values()));
  private generation=0;
  private readonly base=environment.apiBaseUrl+'/tenants/current/kot/tickets';
- constructor(){effect(cleanup=>{const s=this.scope();untracked(()=>{this.rows.set([]);this.station.set('');this.offsets.set({queued:0,preparing:0,ready:0,served:0});this.error.set('');this.loading.set(false);if(s)void this.refresh();});cleanup(()=>{++this.generation;});});}
+ constructor(){
+  effect(cleanup=>{const s=this.scope();untracked(()=>{this.rows.set([]);this.station.set('');this.offsets.set({queued:0,preparing:0,ready:0,served:0});this.error.set('');this.loading.set(false);this.dirty.set(!!s);});
+   if(!s)return;
+   const invalidate=()=>{if(this.scope()===s)this.dirty.set(true);};
+   const stop=this.realtime.connect(s.tenantId,s.outletId,s.userId,()=>{},undefined,invalidate);
+   const timer=setInterval(invalidate,30000);
+   cleanup(()=>{++this.generation;stop();clearInterval(timer);});
+  });
+  effect(()=>{if(this.dirty()&&!this.busy()&&!this.loading()&&this.scope()&&!this.error()){untracked(()=>{this.dirty.set(false);void this.refresh();});}});
+ }
  visible(lane:Status){return this.rows().filter(d=>d.ticket.status===lane&&(!this.station()||d.ticket.stationId===this.station()));}
  private headers(s:NonNullable<ReturnType<typeof this.scope>>){return {'X-Tenant-Id':s.tenantId,'X-Outlet-Id':s.outletId};}
  async page(lane:Status,delta:number){if(this.busy()||this.loading()||(delta>0&&!this.more()[lane]))return;this.offsets.update(o=>({...o,[lane]:Math.max(0,o[lane]+delta*20)}));await this.refresh();}
  async refresh(){
   const s=this.scope();if(!s||this.busy())return;
   const seq=++this.generation,headers=this.headers(s),lanes=this.lanes(),offsets=this.offsets();
-  this.loading.set(true);this.error.set('');this.rows.set([]);
+  this.dirty.set(false);this.loading.set(true);this.error.set('');this.rows.set([]);
   try{
    const pages=await firstValueFrom(forkJoin(lanes.map(status=>this.http.get<Page>(this.base,{headers,params:{status,offset:offsets[status],limit:20}}))).pipe(timeout(15000)));
    if(seq!==this.generation||this.scope()!==s)return;
-   if(pages.some((p,i)=>!Array.isArray(p.tickets)||p.tickets.length>20||(p.tickets.length>0&&!validTickets(p.tickets))||p.tickets.some(t=>t.status!==lanes[i])||p.offset!==offsets[lanes[i]]||p.limit!==20||typeof p.hasMore!=='boolean'))throw new Error('Invalid queue');
+   if(pages.some((p,i)=>!Array.isArray(p.tickets)||p.tickets.length>20||(p.tickets.length>0&&!p.tickets.every(t=>validTickets([t])))||p.tickets.some(t=>t.status!==lanes[i])||p.offset!==offsets[lanes[i]]||p.limit!==20||typeof p.hasMore!=='boolean'))throw new Error('Invalid queue');
    const tickets=pages.flatMap(p=>p.tickets);
    const details=tickets.length?await firstValueFrom(forkJoin(tickets.map(t=>this.http.get<Detail>(this.base+'/'+t.id,{headers}))).pipe(timeout(15000))):[];
    if(seq!==this.generation||this.scope()!==s)return;
@@ -77,7 +89,7 @@ export class KitchenComponent{
   const s=this.scope(),action=({queued:'start',preparing:'ready',ready:'serve'} as Record<string,string>)[d.ticket.status];
   if(!s||!action||this.busy()||this.loading()||this.error()||!this.rows().includes(d))return;
   this.busy.set(true);let failure='';
-  try{const t=await firstValueFrom(this.http.post<unknown>(this.base+'/'+d.ticket.id+'/'+action,{version:d.ticket.version},{headers:this.headers(s)}).pipe(timeout(15000)));if(!validTickets([t])||(t as KitchenTicket).id!==d.ticket.id||(t as KitchenTicket).version!==d.ticket.version+1)throw new Error('Invalid transition');}
+  try{const t=await firstValueFrom(this.http.post<unknown>(this.base+'/'+d.ticket.id+'/'+action,{version:d.ticket.version},{headers:this.headers(s)}).pipe(timeout(15000)));if(!validTickets([t])||(t as KitchenTicket).id!==d.ticket.id||(t as KitchenTicket).version!==d.ticket.version+1||(t as KitchenTicket).status!==({start:'preparing',ready:'ready',serve:'served'} as Record<string,string>)[action])throw new Error('Invalid transition');}
   catch(e){failure=this.message(e);}
   finally{this.busy.set(false);}
   if(this.scope()!==s){void this.refresh();return;}
