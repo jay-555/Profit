@@ -31,10 +31,7 @@
       <div class="book-actions"><a routerLink="/setup/general">Edit in General Setup</a></div>
     </section>
   }
-  <section class="book-card desk-form" aria-labelledby="billing-methods">
-    <h2 id="billing-methods">Payment methods</h2>
-    <p class="book-note">Planned configuration: Cash, UPI, debit and credit cards. Payment method settings and payment processing are not available yet.</p>
-  </section>
+  <app-payment-preferences />
   <section class="book-card desk-form" aria-labelledby="billing-receipts">
     <h2 id="billing-receipts">Receipts &amp; billing rules</h2>
     <p class="book-note">Receipt templates, invoice sequencing, discounts and service charge rules require billing integration. No charges or tax rates are configured by this page.</p>
