@@ -49,10 +49,11 @@
     <div class="desk-alert is-info" role="status">{{ store.successMessage() }}</div>
   }
 
+  @let loadError = store.loadError();
   @if (store.loading()) {
     <app-page-state kind="loading" heading="Loading menu catalog…" />
-  } @else if (store.loadError(); as error) {
-    <app-page-state kind="error" heading="Unable to load menu" [detail]="error" actionLabel="Try again" (action)="store.loadAll()" />
+  } @else if (loadError) {
+    <app-page-state kind="error" heading="Unable to load menu" [detail]="loadError" actionLabel="Try again" (action)="store.loadAll()" />
   } @else if (settingsView) {
     @if (store.canManageMenu()) {
       <p class="book-note">Configure the catalog structure and kitchen routing. Dish prices, variants, modifiers and outlet overrides remain in the dish editor.</p>

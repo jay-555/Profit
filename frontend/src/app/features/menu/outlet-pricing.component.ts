@@ -14,7 +14,7 @@ export class OutletPricingComponent {
   private tenant=inject(TenantService);private auth=inject(AuthService);readonly outlets=inject(OutletSelectionService);
   private http=inject(HttpClient);private api=inject(OutletPricingService);
   readonly scope=computed(()=>{const t=this.tenant.activeTenant(),o=this.outlets.selected(),u=this.auth.user()?.id;return t?.role.toLowerCase()==='owner'&&o?.isActive&&o.tenantId===this.tenant.activeTenantId()&&u?{tenantId:o.tenantId,outletId:o.id,user:u}:null;});
-  readonly catalog=signal<{scope:NonNullable<ReturnType<typeof this.scope>>;items:MenuItem[]}|null>(null);
+  readonly catalog=signal<{scope:NonNullable<ReturnType<OutletPricingComponent['scope']>>;items:MenuItem[]}|null>(null);
   readonly items=computed(()=>{const c=this.catalog();return c&&c.scope===this.scope()?c.items:[];});
   readonly dishId=signal('');readonly dish=computed(()=>this.items().find(i=>i.id===this.dishId()));
   readonly selected=signal<{kind:PricingKind;id:string;name:string}|null>(null);
