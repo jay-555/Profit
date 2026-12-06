@@ -2,7 +2,7 @@ using HospitalityOS.Application.Abstractions.Tenancy;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 namespace HospitalityOS.Infrastructure.Persistence;
-public sealed class KotRepository(IConfiguration configuration) : IKotRepository
+public sealed partial class KotRepository(IConfiguration configuration) : IKotRepository
 {
     public async Task<KotDispatchResult> DispatchAsync(Guid tenant,Guid outlet,Guid actor,Guid order,Guid dispatch,long version,CancellationToken ct)
     {
