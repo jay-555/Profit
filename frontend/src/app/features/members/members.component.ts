@@ -1,6 +1,7 @@
 import { Component, OnInit, computed, inject, signal, DestroyRef, effect } from '@angular/core';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
+import { RoleCatalogComponent } from './role-catalog.component';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { PermissionService } from '../../core/auth/permission.service';
@@ -11,7 +12,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 @Component({
   selector: 'app-members',
   standalone: true,
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, RoleCatalogComponent],
   template: `
     <div style="max-width: 900px; margin: 2rem auto; padding: 0 1rem;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
@@ -19,6 +20,15 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
         <a class="btn btn-secondary" routerLink="/">Back to Dashboard</a>
       </div>
 
+      @if (permissionService.hasPermission('members:read')) {
+        <nav aria-label="Team sections" class="book-actions" style="margin-bottom:1rem">
+          <button type="button" class="btn btn-secondary" [attr.aria-pressed]="!showRoles()" [disabled]="saving() || !!editing()" (click)="showRoles.set(false)">Members</button>
+          <button type="button" class="btn btn-secondary" [attr.aria-pressed]="showRoles()" [disabled]="saving() || !!editing()" (click)="showRoles.set(true)">Roles &amp; permissions</button>
+        </nav>
+      }
+      @if (showRoles() && permissionService.hasPermission('members:read')) {
+        <app-role-catalog />
+      } @else {
       @if (errorMessage()) {
         <div class="alert-error">{{ errorMessage() }}</div>
       }
@@ -139,6 +149,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
           <div class="book-actions"><button type="button" class="btn btn-secondary" [disabled]="assignmentBusy()" (click)="closeAssignments()">Close</button><button type="button" class="book-primary" [disabled]="!assignmentReady() || assignmentBusy() || !member.isActive" (click)="saveAssignments()">Save assignments</button></div>
         </section>
       }
+      }
     </div>
   `
 })
@@ -149,6 +160,7 @@ export class MembersComponent implements OnInit {
   private readonly tenant = inject(TenantService);
   private readonly auth = inject(AuthService);
   private generation = 0;
+  readonly showRoles = signal(false);
   readonly search = signal('');
   readonly statusFilter = signal('all');
   readonly visibleMembers = computed(() => this.members().filter(m =>
