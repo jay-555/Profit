@@ -1,3 +1,4 @@
+import { KotDispatchComponent } from './kot-dispatch.component';
 import { DestroyRef, HostListener } from '@angular/core';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { CurrencyPipe, DatePipe } from '@angular/common';
@@ -19,7 +20,7 @@ import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery } from './order-recovery';
 
-@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
+@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
   templateUrl:'./order-workspace.component.html',styleUrl:'./order-workspace.component.css'})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);

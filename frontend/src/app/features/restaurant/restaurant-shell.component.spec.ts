@@ -76,7 +76,7 @@ describe('RestaurantShellComponent', () => {
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
     );
-    expect(labels).toEqual(['Dashboard', 'Live Tables', 'Menu', 'Setup', 'Team']);
+    expect(labels).toEqual(['Dashboard', 'Live Tables', 'Kitchen', 'Menu', 'Setup', 'Team']);
     expect(fixture.nativeElement.querySelectorAll('a[href="/setup"]').length).toBe(1);
     const header = fixture.nativeElement.querySelector('.desk-header');
     expect(header.textContent).toContain('Amber House');
