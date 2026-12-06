@@ -789,7 +789,8 @@ public sealed class MenuRepository : IMenuRepository
         bool? prevAvail = null;
         await using (var prevCmd = new NpgsqlCommand(prevSql, connection, tx))
         {
-            prevCmd.Parameters.AddWithValue("tenantId", tenantId);
+            preif(v.Id.HasValue)vCmd.Parameters.AddWithValue("id",v.Id.Value);
+            vCmd.Parameters.AddWithValue("tenantId", tenantId);
             prevCmd.Parameters.AddWithValue("outletId", outletId);
             prevCmd.Parameters.AddWithValue("menuItemId", menuItemId);
             var raw = await prevCmd.ExecuteScalarAsync(cancellationToken);
@@ -1032,24 +1033,41 @@ public sealed class MenuRepository : IMenuRepository
         UpsertMenuItemRequest request,
         CancellationToken cancellationToken)
     {
-        const string clearSql = """
-            DELETE FROM public.menu_item_variants WHERE menu_item_id = @itemId AND tenant_id = @tenantId;
-            DELETE FROM public.modifier_groups WHERE menu_item_id = @itemId AND tenant_id = @tenantId;
-            """;
-        await using (var clr = new NpgsqlCommand(clearSql, connection, tx))
+        // Validate supplied identities against the exact parent before changing children.
+        async Task Check(string table,string parent,Guid parentId,Guid? id)
         {
-            clr.Parameters.AddWithValue("itemId", itemId);
-            clr.Parameters.AddWithValue("tenantId", tenantId);
-            await clr.ExecuteNonQueryAsync(cancellationToken);
+            if(id is null)return;
+            await using var cmd=new NpgsqlCommand($"SELECT 1 FROM public.{table} WHERE id=@id AND tenant_id=@tenant AND {parent}=@parent",connection,tx);
+            cmd.Parameters.AddWithValue("id",id.Value);cmd.Parameters.AddWithValue("tenant",tenantId);cmd.Parameters.AddWithValue("parent",parentId);
+            if(await cmd.ExecuteScalarAsync(cancellationToken) is null)throw new CatalogIdentityException();
         }
-
+        async Task Prune(string table,string parent,Guid parentId,Guid[] keep)
+        {
+            await using var cmd=new NpgsqlCommand($"DELETE FROM public.{table} WHERE tenant_id=@tenant AND {parent}=@parent AND NOT(id=ANY(@keep))",connection,tx);
+            cmd.Parameters.AddWithValue("tenant",tenantId);cmd.Parameters.AddWithValue("parent",parentId);cmd.Parameters.AddWithValue("keep",keep);
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+        }
+        var variants=request.Variants??[];
+        var groups=request.ModifierGroups??[];
+        var ids=variants.Select(v=>v.Id).Concat(groups.Select(g=>g.Id)).Concat(groups.SelectMany(g=>(g.Options??[]).Select(o=>o.Id))).Where(id=>id.HasValue).Select(id=>id!.Value).ToArray();
+        if(ids.Contains(Guid.Empty)||ids.Distinct().Count()!=ids.Length)throw new CatalogIdentityException();
+        foreach(var v in variants)await Check("menu_item_variants","menu_item_id",itemId,v.Id);
+        foreach(var g in groups){
+            await Check("modifier_groups","menu_item_id",itemId,g.Id);
+            foreach(var o in g.Options??[]){
+                if(o.Id.HasValue&&!g.Id.HasValue)throw new CatalogIdentityException();
+                if(g.Id.HasValue)await Check("modifier_options","modifier_group_id",g.Id.Value,o.Id);
+            }
+        }
+        await Prune("menu_item_variants","menu_item_id",itemId,variants.Where(v=>v.Id.HasValue).Select(v=>v.Id!.Value).ToArray());
+        await Prune("modifier_groups","menu_item_id",itemId,groups.Where(g=>g.Id.HasValue).Select(g=>g.Id!.Value).ToArray());
         const string insertVariantSql = """
             INSERT INTO public.menu_item_variants (tenant_id, menu_item_id, name, price, cost_price, sku, sort_order, is_available)
             VALUES (@tenantId, @itemId, @name, @price, @costPrice, @sku, @sortOrder, @isAvailable);
             """;
         foreach (var v in request.Variants ?? [])
         {
-            await using var vCmd = new NpgsqlCommand(insertVariantSql, connection, tx);
+            await using var vCmd = new NpgsqlCommand(v.Id.HasValue ? "UPDATE public.menu_item_variants SET name=@name,price=@price,cost_price=@costPrice,sku=@sku,sort_order=@sortOrder,is_available=@isAvailable WHERE id=@id AND tenant_id=@tenantId AND menu_item_id=@itemId" : insertVariantSql, connection, tx);
             vCmd.Parameters.AddWithValue("tenantId", tenantId);
             vCmd.Parameters.AddWithValue("itemId", itemId);
             vCmd.Parameters.AddWithValue("name", v.Name);
@@ -1074,8 +1092,9 @@ public sealed class MenuRepository : IMenuRepository
         foreach (var g in request.ModifierGroups ?? [])
         {
             Guid groupId;
-            await using (var gCmd = new NpgsqlCommand(insertGroupSql, connection, tx))
+            await using (var gCmd = new NpgsqlCommand(g.Id.HasValue ? "UPDATE public.modifier_groups SET name=@name,min_selections=@minSel,max_selections=@maxSel,sort_order=@sortOrder WHERE id=@id AND tenant_id=@tenantId AND menu_item_id=@itemId RETURNING id" : insertGroupSql, connection, tx))
             {
+                if(g.Id.HasValue)gCmd.Parameters.AddWithValue("id",g.Id.Value);
                 gCmd.Parameters.AddWithValue("tenantId", tenantId);
                 gCmd.Parameters.AddWithValue("itemId", itemId);
                 gCmd.Parameters.AddWithValue("name", g.Name);
@@ -1085,9 +1104,11 @@ public sealed class MenuRepository : IMenuRepository
                 groupId = (Guid)(await gCmd.ExecuteScalarAsync(cancellationToken))!;
             }
 
+            await Prune("modifier_options","modifier_group_id",groupId,(g.Options??[]).Where(o=>o.Id.HasValue).Select(o=>o.Id!.Value).ToArray());
             foreach (var o in g.Options ?? [])
             {
-                await using var oCmd = new NpgsqlCommand(insertOptionSql, connection, tx);
+                await using var oCmd = new NpgsqlCommand(o.Id.HasValue ? "UPDATE public.modifier_options SET name=@name,price=@price,dietary_type=@diet,is_available=@isAvailable,sort_order=@sortOrder WHERE id=@id AND tenant_id=@tenantId AND modifier_group_id=@groupId" : insertOptionSql, connection, tx);
+                if(o.Id.HasValue)oCmd.Parameters.AddWithValue("id",o.Id.Value);
                 oCmd.Parameters.AddWithValue("tenantId", tenantId);
                 oCmd.Parameters.AddWithValue("groupId", groupId);
                 oCmd.Parameters.AddWithValue("name", o.Name);

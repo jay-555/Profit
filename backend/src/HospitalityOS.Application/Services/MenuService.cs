@@ -373,8 +373,9 @@ public sealed partial class MenuService : IMenuService
             return Fail<MenuItemDto>(normalizedResult.StatusCode, normalizedResult.ErrorMessage!);
         }
 
-        var created = await _repository.CreateMenuItemAsync(tenantId, normalizedResult.Data, cancellationToken);
-        return Ok(201, created);
+        try { var created = await _repository.CreateMenuItemAsync(tenantId, normalizedResult.Data, cancellationToken);
+        return Ok(201, created); }
+        catch(CatalogIdentityException){return Fail<MenuItemDto>(409,"Invalid or stale catalog identity; reload menu.");}
     }
 
     public async Task<MenuResult<MenuItemDto>> UpdateMenuItemAsync(
@@ -394,8 +395,9 @@ public sealed partial class MenuService : IMenuService
             return Fail<MenuItemDto>(normalizedResult.StatusCode, normalizedResult.ErrorMessage!);
         }
 
-        var updated = await _repository.UpdateMenuItemAsync(tenantId, itemId, normalizedResult.Data, cancellationToken);
-        return updated is null ? Fail<MenuItemDto>(404, "Menu item not found.") : Ok(200, updated);
+        try { var updated = await _repository.UpdateMenuItemAsync(tenantId, itemId, normalizedResult.Data, cancellationToken);
+        return updated is null ? Fail<MenuItemDto>(404, "Menu item not found.") : Ok(200, updated); }
+        catch(CatalogIdentityException){return Fail<MenuItemDto>(409,"Invalid or stale catalog identity; reload menu.");}
     }
 
     public async Task<MenuResult<MenuItemDto>> SetMenuItemArchivedAsync(
