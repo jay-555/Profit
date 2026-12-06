@@ -19,6 +19,7 @@ public static class OrderItemRules
 }
 public interface IOrderRepository
 {
+    Task<OrderDataResult> ConfirmAsync(Guid tenant,Guid outlet,Guid actor,Guid order,long version,CancellationToken ct);
     Task<OrderDataResult> ListAsync(Guid tenant,Guid outlet,Guid actor,Guid? session,int offset,int limit,CancellationToken ct);
     Task<OrderDataResult> DetailsAsync(Guid tenant,Guid outlet,Guid actor,Guid order,CancellationToken ct);
     Task<OrderDataResult> ChangeItemAsync(Guid tenant,Guid outlet,Guid actor,Guid order,Guid item,Guid? menuItem,long version,int quantity,string? notes,OrderItemAction action,CancellationToken ct);
@@ -28,5 +29,6 @@ public interface IOrderRepository
 }
 public static class OrderLifecycle
 {
+    public static bool CanConfirm(string status,int itemCount) => status == "draft" && itemCount>0;
     public static bool CanCancel(string status) => status == "draft";
 }

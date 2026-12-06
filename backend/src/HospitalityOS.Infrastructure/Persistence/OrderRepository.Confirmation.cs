@@ -1,0 +1,59 @@
+using HospitalityOS.Application.Abstractions.Tenancy;
+using Npgsql;
+namespace HospitalityOS.Infrastructure.Persistence;
+public sealed partial class OrderRepository
+{
+    public Task<OrderDataResult> ConfirmAsync(Guid tenant,Guid outlet,Guid actor,Guid order,long version,CancellationToken ct)
+    {
+        if(order==Guid.Empty || version<0) return Task.FromResult(new OrderDataResult(400,Error:"Order and expected version are required."));
+        return Data(tenant,outlet,actor,true,async(c,tx)=>{
+            var header=await LoadHeader(c,tx,tenant,outlet,order,true,ct);
+            if(header is null) return new(404);
+            if(header.Status!="draft" || header.Version!=version) return new(409,Error:"Order changed or is not a draft.");
+            NpgsqlCommand Sql(string sql){
+                var cmd=Scoped(c,tx,tenant,outlet,sql);
+                cmd.Parameters.AddWithValue("order",order);
+                return cmd;
+            }
+            await using(var active=Sql("SELECT 1 FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL FOR UPDATE")){
+                active.Parameters.AddWithValue("session",header.SessionId);
+                if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"Dining session is closed.");
+            }
+            var details=await Details(c,tx,tenant,outlet,header,ct);
+            if(!OrderLifecycle.CanConfirm(header.Status,details.Items.Count)) return new(409,Error:"Cannot confirm an empty order.");
+            // Base items only. Reject changed prices/tax classification rather than silently repricing.
+            // One statement snapshot for all catalog checks; independent catalog writers are not yet coordinated.
+            await using(var validate=Sql("""
+                SELECT EXISTS(
+                    SELECT 1 FROM public.restaurant_order_items i
+                    LEFT JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id
+                    LEFT JOIN public.menu_categories k ON k.id=m.category_id AND k.tenant_id=m.tenant_id
+                    LEFT JOIN public.outlet_menu_items o ON o.menu_item_id=m.id AND o.tenant_id=i.tenant_id AND o.outlet_id=i.outlet_id
+                    WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet
+                      AND (
+                        m.id IS NULL OR k.id IS NULL OR m.archived_at IS NOT NULL OR NOT m.is_available
+                        OR k.archived_at IS NOT NULL OR NOT k.is_active
+                        OR NOT coalesce(o.is_enabled,true) OR NOT coalesce(o.is_available,true)
+                        OR i.unit_price IS DISTINCT FROM coalesce(o.price_override,m.base_price)
+                        OR i.tax_category IS DISTINCT FROM m.tax_category
+                        OR i.variant_id IS NOT NULL
+                        OR EXISTS(SELECT 1 FROM public.restaurant_order_item_modifiers x WHERE x.order_item_id=i.id)
+                        OR EXISTS(SELECT 1 FROM public.menu_item_variants v WHERE v.menu_item_id=m.id)
+                        OR EXISTS(SELECT 1 FROM public.modifier_groups g WHERE g.menu_item_id=m.id AND g.min_selections>0)
+                      )
+                )
+                """)){
+                if((bool)(await validate.ExecuteScalarAsync(ct))!) return new(409,Error:"Menu availability, price, tax category or required selections changed. Review and re-add affected items.");
+            }
+            await using(var update=Sql("UPDATE public.restaurant_orders SET status='confirmed',version=version+1,updated_at=now() WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND status='draft' AND version=@version")){
+                update.Parameters.AddWithValue("version",version);
+                if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"Order version conflict.");
+            }
+            await using(var evt=Sql("INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id) VALUES(@order,@tenant,@outlet,@version,'confirmed',@actor)")){
+                evt.Parameters.AddWithValue("version",version+1);evt.Parameters.AddWithValue("actor",actor);
+                await evt.ExecuteNonQueryAsync(ct);
+            }
+            return new(200,details with {Order=header with {Status="confirmed",Version=version+1}});
+        },ct);
+    }
+}
