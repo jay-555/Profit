@@ -3,6 +3,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text;
+using System.Net.Http.Json;
+using System.Text.Json;
 using System.Reflection;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Application.Abstractions.Menu;
@@ -25,12 +27,17 @@ public sealed class OrderHttpAuthenticationTests
     private const string Secret = "fixture-only-signing-key-never-use-in-production-123456789";
     private const string Route = "/api/tenants/current/orders";
 
-    private sealed class Factory(string membershipRole = "owner") : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.ConfigureTestServices(services =>
             {
+                if (live is not null)
+                {
+                    services.RemoveAll<ILiveDiningRepository>();
+                    services.AddSingleton(live);
+                }
                 services.RemoveAll<ITenantMembershipService>();
                 services.AddSingleton(Stub<ITenantMembershipService>((method, args) =>
                 {
@@ -60,6 +67,7 @@ public sealed class OrderHttpAuthenticationTests
             builder.UseSetting("Database:AutoMigrate", "false");
             builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1");
             builder.UseSetting("Orders:Enabled", "false");
+            builder.UseSetting("Realtime:LiveTablesEnabled", "false");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
@@ -68,7 +76,8 @@ public sealed class OrderHttpAuthenticationTests
                     ["Supabase:JwtSecret"] = Secret,
                     ["Database:AutoMigrate"] = "false",
                     ["ConnectionStrings:DefaultConnection"] = "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1",
-                    ["Orders:Enabled"] = "false"
+                    ["Orders:Enabled"] = "false",
+                    ["Realtime:LiveTablesEnabled"] = "false"
                 }));
         }
     }
@@ -142,6 +151,108 @@ public sealed class OrderHttpAuthenticationTests
         using var response = await client.SendAsync(request);
         Assert.Equal((HttpStatusCode)expected, response.StatusCode);
         if (expected == 503) Assert.Contains("Orders are not enabled.", await response.Content.ReadAsStringAsync());
+    }
+
+    private const string LiveRoute = "/api/tenants/current/live-tables";
+    private static readonly Guid Table = Guid.Parse("40000000-0000-0000-0000-000000000001");
+    private static readonly Guid Destination = Guid.Parse("40000000-0000-0000-0000-000000000002");
+
+    [Theory]
+    [InlineData("open", 204)]
+    [InlineData("close", 204)]
+    [InlineData("ready", 204)]
+    [InlineData("transfer", 204)]
+    [InlineData("merge", 204)]
+    [InlineData("release", 204)]
+    [InlineData("open", 409)]
+    [InlineData("transfer", 409)]
+    [InlineData("close", 403)]
+    [InlineData("ready", 503)]
+    [InlineData("release", 400)]
+    [InlineData("merge", 400)]
+    public async Task LiveDiningMutationForwardsScopeAndMapsResult(string action, int expected)
+    {
+        var calls = 0;
+        var repository = Stub<ILiveDiningRepository>((method, args) =>
+        {
+            calls++;
+            Assert.Equal(Tenant, (Guid)args![0]!);
+            Assert.Equal(Outlet, (Guid)args[1]!);
+            Assert.Equal(Actor, (Guid)args[2]!);
+            Assert.Equal(Table, (Guid)args[3]!);
+            if (action is "transfer" or "merge")
+            {
+                Assert.Equal(action == "transfer" ? "TransferAsync" : "MergeAsync", method.Name);
+                Assert.Equal(Destination, (Guid)args[4]!);
+                Assert.Equal(7L, (long)args[5]!);
+                Assert.Equal(9L, (long)args[6]!);
+            }
+            else if (action == "release")
+            {
+                Assert.Equal("ReleaseAsync", method.Name);
+                Assert.Equal(7L, (long)args[4]!);
+            }
+            else
+            {
+                Assert.Equal("ChangeAsync", method.Name);
+                Assert.Equal(Enum.Parse<LiveTableAction>(action, true), (LiveTableAction)args[4]!);
+                Assert.Equal(7L, (long)args[5]!);
+                Assert.Equal(2, (int)args[6]!);
+            }
+            if (expected == 403) throw new LiveDiningAccessException();
+            if (expected == 503) throw new LiveDiningUnavailableException();
+            return Task.FromResult(new LiveTableResult(expected, expected == 409 ? "Fixture conflict" : null));
+        });
+        using var factory = new Factory(live: repository);
+        using var client = ScopedClient(factory);
+        object body = expected == 400 ? new { } : action is "transfer" or "merge"
+            ? new { destinationTableId = Destination, sourceVersion = 7L, destinationVersion = 9L }
+            : new { version = 7L, guestCount = 2 };
+        using var response = await client.PostAsJsonAsync($"{LiveRoute}/{Table}/{action}", body);
+        Assert.Equal((HttpStatusCode)expected, response.StatusCode);
+        Assert.Equal(expected == 400 ? 0 : 1, calls);
+        if (expected == 409) Assert.Contains("Fixture conflict", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task LiveDiningReadReturnsScopedRowsAndMissingTable()
+    {
+        var calls = 0;
+        var repository = Stub<ILiveDiningRepository>((method, args) =>
+        {
+            calls++;
+            Assert.Equal("ReadAsync", method.Name);
+            Assert.Equal(Tenant, (Guid)args![0]!);
+            Assert.Equal(Outlet, (Guid)args[1]!);
+            Assert.Equal(Actor, (Guid)args[2]!);
+            return Task.FromResult<IReadOnlyList<LiveTableDto>>(new LiveTableDto[]
+            {
+                new(Table, Guid.NewGuid(), "Main", "T1", 4, "available", 7, null, null)
+            });
+        });
+        using var factory = new Factory(live: repository);
+        using var client = ScopedClient(factory);
+        using var list = await client.GetAsync(LiveRoute);
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        using var json = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+        Assert.Equal(Table, json.RootElement[0].GetProperty("tableId").GetGuid());
+        using var detail = await client.GetAsync($"{LiveRoute}/{Table}");
+        Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        using var missing = await client.GetAsync($"{LiveRoute}/{Destination}");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal(3, calls);
+    }
+
+    private static HttpClient ScopedClient(Factory factory)
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false
+        });
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token("valid"));
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", Tenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Outlet-Id", Outlet.ToString());
+        return client;
     }
 
     private static T Stub<T>(Func<MethodInfo, object?[]?, object?> handler) where T : class
