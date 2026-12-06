@@ -114,6 +114,10 @@ export const routes: Routes = [
               import('./features/setup/setup-hub.component').then((m) => m.SetupHubComponent)
           },
           {
+            path: 'onboarding',
+            loadComponent: () => import('./features/setup/onboarding.component').then(m => m.OnboardingComponent)
+          },
+          {
             path: 'general',
             loadComponent: () =>
               import('./features/settings/restaurant-settings.component').then((m) => m.RestaurantSettingsComponent)
