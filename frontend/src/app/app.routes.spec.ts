@@ -15,7 +15,9 @@ describe('Setup route configuration', () => {
     expect(setup.children!.find(route => route.path === 'general')?.loadComponent).toBeDefined();
     expect(setup.children!.find(route => route.path === 'outlets')?.loadComponent).toBeDefined();
     expect(setup.children!.find(route => route.path === 'tables')?.loadComponent).toBeDefined();
-    expect(setup.children!.find(route => route.path === 'menu')?.redirectTo).toBe('/menu');
+    expect(setup.children!.find(route => route.path === 'menu')?.redirectTo).toBe('/menu/settings');
+    expect(desk.children!.find(route => route.path === 'menu/settings')?.data?.['menuSettings']).toBeTrue();
+    expect(desk.children!.find(route => route.path === 'menu/settings')?.canActivate?.length).toBe(2);
     expect(desk.children!.find(route => route.path === 'settings')?.redirectTo).toBe('setup/general');
   });
 });

@@ -8,6 +8,7 @@ import {
   inject,
   signal
 } from '@angular/core';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
@@ -32,11 +33,12 @@ interface OutletOverrideDraft {
 @Component({
   selector: 'app-menu',
   standalone: true,
-  imports: [FormsModule, DatePipe, DecimalPipe, OutletEditorComponent],
+  imports: [FormsModule, DatePipe, DecimalPipe, OutletEditorComponent, RouterLink],
   templateUrl: './menu.component.html',
   styleUrl: './menu.component.css'
 })
 export class MenuComponent implements OnInit {
+  readonly settingsView = inject(ActivatedRoute).snapshot.data['menuSettings'] === true;
   readonly store = inject(MenuStore);
   readonly tenantService = inject(TenantService);
   readonly permissionService = inject(PermissionService);
@@ -372,6 +374,7 @@ export class MenuComponent implements OnInit {
   }
 
   openCategoryDrawer(): void {
+    if (!this.store.canManageMenu()) return;
     this.resetCategoryForm();
     this.categoryDrawerOpen.set(true);
   }
@@ -426,6 +429,7 @@ export class MenuComponent implements OnInit {
   }
 
   openOutletsDrawer(): void {
+    if (!this.store.canManageMenu()) return;
     this.outletsDrawerOpen.set(true);
   }
 

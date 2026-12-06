@@ -6,15 +6,20 @@
         @if (!store.canManageMenu()) { · Read-Only View }
       </p>
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-        <h1 class="book-title">Menu Management</h1>
+        <h1 class="book-title">{{ settingsView ? "Menu Settings" : "Menu Management" }}</h1>
+        @if (!settingsView) {
         <span class="sa-pill">{{ store.totalItemCount() }} items</span>
         <span class="sa-pill" [class.is-suspended]="store.soldOutCount() > 0">
           {{ store.soldOutCount() }} 86'd
         </span>
+        }
       </div>
     </div>
 
     <div class="book-actions">
+      @if (settingsView) {
+        <a routerLink="/menu">Back to Menu</a>
+      } @else {
       <select
         class="desk-input"
         style="width: auto; min-width: 210px; min-height: 38px;"
@@ -28,11 +33,11 @@
       </select>
 
       @if (store.canManageMenu()) {
-        <button type="button" (click)="openCategoryDrawer()">Manage Categories</button>
-        <button type="button" (click)="openOutletsDrawer()">Outlets &amp; Stations</button>
+        <a routerLink="/menu/settings">Menu Settings</a>
         <button type="button" class="book-primary" (click)="openNewItemDrawer()">
           + New Dish
         </button>
+      }
       }
     </div>
   </header>
@@ -44,6 +49,24 @@
     <div class="desk-alert is-info" role="status">{{ store.successMessage() }}</div>
   }
 
+  @if (settingsView) {
+    @if (store.canManageMenu()) {
+      <p class="book-note">Configure the catalog structure and kitchen routing. Dish prices, variants, modifiers and outlet overrides remain in the dish editor.</p>
+      <section class="book-card">
+        <h2>Categories</h2>
+        <p class="book-note">Create, rename, reorder and archive menu categories.</p>
+        <button type="button" (click)="openCategoryDrawer()" [disabled]="store.loading()">Manage Categories</button>
+      </section>
+      <section class="book-card">
+        <h2>Outlets &amp; Kitchen Stations</h2>
+        <p class="book-note">Manage outlet names and codes and assign kitchen stations to an outlet or share them across outlets.</p>
+        <button type="button" (click)="openOutletsDrawer()" [disabled]="store.loading()">Outlets &amp; Stations</button>
+      </section>
+      @if (store.errorMessage()) {
+        <button type="button" (click)="store.loadAll()" [disabled]="store.loading()">Retry loading menu</button>
+      }
+    }
+  } @else {
   <section class="desk-panel" style="padding: 12px 14px;">
     <div class="book-filters" style="align-items: center;">
       <button
@@ -246,6 +269,7 @@
         </article>
       }
     </div>
+  }
   }
 </div>
 
