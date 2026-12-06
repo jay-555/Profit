@@ -33,5 +33,6 @@
   }
   <app-payment-preferences />
   @if (setup(); as config) { <app-billing-preview [scheme]="config.gstScheme" /> }
+  @if (setup(); as config) { <app-invoice-number-preview [prefix]="config.invoicePrefix" /> }
   @if (setup(); as config) { <app-receipt-preferences [setup]="config" /> }
 </div>
