@@ -229,7 +229,13 @@ public sealed class OrderTransactionIntegrationTests
             Assert.Equal(409,blocked.StatusCode);
             Assert.Contains("1 draft",blocked.Error!);
             Assert.Equal(cancellationRow,await Row(cancellationTable));
-            Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,emptyDraft,0,"Closure test",ct)).StatusCode);
+            Assert.Equal(400,(await orders.CancelAsync(tenant,outlet,actor,emptyDraft,0,"   ",ct)).StatusCode);
+            Assert.Equal(400,(await orders.CancelAsync(tenant,outlet,actor,emptyDraft,0,new string('x',501),ct)).StatusCode);
+            Assert.Equal(400,(await orders.CancelAsync(tenant,outlet,actor,emptyDraft,-1,"Valid reason",ct)).StatusCode);
+            Assert.Equal(409,(await orders.CancelAsync(tenant,outlet,actor,emptyDraft,1,"Stale version",ct)).StatusCode);
+            Assert.Equal(404,(await orders.CancelAsync(tenant,other,actor,emptyDraft,0,"Wrong outlet",ct)).StatusCode);
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>orders.CancelAsync(tenant,outlet,Guid.NewGuid(),emptyDraft,0,"Unauthorized",ct));
+            Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,emptyDraft,0,"  Closure test  ",ct)).StatusCode);
             Assert.Equal(204,(await Close(cancellationTable,cancellationRow.Version)).StatusCode);
             Assert.Equal("cleaning",(await Row(cancellationTable)).Status);
             var audit=Assert.IsType<OrderAuditPage>((await orders.EventsAsync(tenant,outlet,actor,emptyDraft,0,1,ct)).Data);
