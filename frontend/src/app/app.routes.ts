@@ -122,6 +122,11 @@ export const routes: Routes = [
               import('./features/setup/outlet-setup.component').then((m) => m.OutletSetupComponent)
           },
           {
+            path: 'billing',
+            loadComponent: () =>
+              import('./features/setup/billing-setup.component').then(m => m.BillingSetupComponent)
+          },
+          {
             path: 'tables',
             loadComponent: () =>
               import('./features/setup/table-setup.component').then((m) => m.TableSetupComponent)

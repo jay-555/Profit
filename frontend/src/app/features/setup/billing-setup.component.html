@@ -1,0 +1,42 @@
+<div class="book-page">
+  <header class="book-bar">
+    <div class="setup-page-title">
+      <span class="setup-page-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM8 7h8M8 11h8M8 15h5" /></svg>
+      </span>
+      <div>
+        <p class="book-kicker"><a routerLink="/setup">Setup</a></p>
+        <h1 class="book-title">Billing &amp; Payments</h1>
+        <p class="book-note">Review billing preferences for your restaurant in India.</p>
+      </div>
+    </div>
+  </header>
+  @if (loading()) {
+    <p class="book-note" role="status">Loading billing preferences…</p>
+  } @else if (error()) {
+    <div class="desk-alert is-error" role="alert">{{ error() }}</div>
+    <button type="button" (click)="load()">Retry</button>
+  } @else if (setup(); as config) {
+    <section class="book-card desk-form" aria-labelledby="billing-tax">
+      <h2 id="billing-tax">GST &amp; invoice preferences</h2>
+      <p class="book-note">These values are saved in General Setup. No separate tax configuration is maintained here.</p>
+      <dl class="desk-grid">
+        <div><dt>GSTIN</dt><dd>{{ config.gstNumber || 'Not provided' }}</dd></div>
+        <div><dt>GST scheme</dt><dd>{{ config.gstScheme === 'composition' ? 'Composition scheme' : 'Regular GST' }}</dd></div>
+        <div><dt>Menu prices</dt><dd>{{ config.taxMode === 'exclusive' ? 'Tax-exclusive' : 'Tax-inclusive' }}</dd></div>
+        <div><dt>Invoice prefix</dt><dd>{{ config.invoicePrefix || 'Not configured' }}</dd></div>
+        <div><dt>Currency</dt><dd>{{ config.currency === 'INR' ? 'INR (₹)' : config.currency }}</dd></div>
+        <div><dt>FSSAI number</dt><dd>{{ config.fssaiNumber || 'Not provided' }}</dd></div>
+      </dl>
+      <div class="book-actions"><a routerLink="/setup/general">Edit in General Setup</a></div>
+    </section>
+  }
+  <section class="book-card desk-form" aria-labelledby="billing-methods">
+    <h2 id="billing-methods">Payment methods</h2>
+    <p class="book-note">Planned configuration: Cash, UPI, debit and credit cards. Payment method settings and payment processing are not available yet.</p>
+  </section>
+  <section class="book-card desk-form" aria-labelledby="billing-receipts">
+    <h2 id="billing-receipts">Receipts &amp; billing rules</h2>
+    <p class="book-note">Receipt templates, invoice sequencing, discounts and service charge rules require billing integration. No charges or tax rates are configured by this page.</p>
+  </section>
+</div>
