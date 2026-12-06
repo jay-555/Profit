@@ -18,6 +18,8 @@ public static class DependencyInjection
         services.AddScoped<ReceiptPreferencesService>();
         services.AddScoped<IDiningSetupService, DiningSetupService>();
 
+        services.AddScoped<IMenuService, MenuService>();
+
         return services;
     }
 }
