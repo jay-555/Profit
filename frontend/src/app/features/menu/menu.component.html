@@ -33,7 +33,7 @@
 
       @if (store.canManageMenu()) {
         <a routerLink="/menu/settings">Menu Settings</a>
-        <button type="button" class="book-primary" (click)="openNewItemDrawer()">
+        <button type="button" class="book-primary" (click)="openNewItemDrawer()" [disabled]="store.loading() || !!store.loadError() || store.saving()">
           + New Dish
         </button>
       }
@@ -48,7 +48,11 @@
     <div class="desk-alert is-info" role="status">{{ store.successMessage() }}</div>
   }
 
-  @if (settingsView) {
+  @if (store.loading()) {
+    <app-page-state kind="loading" heading="Loading menu catalog…" />
+  } @else if (store.loadError(); as error) {
+    <app-page-state kind="error" heading="Unable to load menu" [detail]="error" actionLabel="Try again" (action)="store.loadAll()" />
+  } @else if (settingsView) {
     @if (store.canManageMenu()) {
       <p class="book-note">Configure the catalog structure and kitchen routing. Dish prices, variants, modifiers and outlet overrides remain in the dish editor.</p>
       <section class="book-card">
@@ -124,10 +128,12 @@
     </div>
   </section>
 
-  @if (store.loading()) {
-    <div class="book-empty">Loading menu catalog...</div>
-  } @else if (store.filteredItems().length === 0) {
-    <div class="book-empty">No dishes match the current filters.</div>
+  @if (store.filteredItems().length === 0) {
+    @if (store.items().length === 0 && !store.selectedOutletId() && !store.includeArchived()) {
+      <app-page-state kind="empty" heading="No active dishes yet" detail="Add a dish or include archived dishes to review your catalog." [actionLabel]="store.canManageMenu() ? 'Add dish' : ''" (action)="openNewItemDrawer()" />
+    } @else {
+      <app-page-state kind="empty" heading="No matching dishes" detail="Try another outlet or clear the current filters." actionLabel="Clear filters" (action)="store.searchQuery.set(''); store.selectedCategoryId.set(null); store.dietaryFilter.set('all'); store.only86.set(false)" />
+    }
   } @else {
     <!-- Desktop Table View -->
     <div class="book-table-wrap desktop-only">
