@@ -28,7 +28,7 @@ public sealed class OrderHttpAuthenticationTests
     private const string Secret = "fixture-only-signing-key-never-use-in-production-123456789";
     private const string Route = "/api/tenants/current/orders";
 
-    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null) : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -49,7 +49,7 @@ public sealed class OrderHttpAuthenticationTests
                 services.AddSingleton(Stub<ITenantMembershipService>((method, args) =>
                 {
                     if (method.Name != "GetMembershipAsync") throw new InvalidOperationException(method.Name);
-                    var allowed = (Guid)args![0]! == Actor && (Guid)args[1]! == Tenant && membershipRole != "inactive";
+                    var allowed = (Guid)args![0]! == Actor && (Guid)args[1]! == Tenant && membershipRole != "inactive" && (accessAllowed?.Invoke() ?? true);
                     return Task.FromResult<UserTenantDto?>(allowed ? new(Tenant, "Fixture", "fixture", membershipRole) : null);
                 }));
                 services.RemoveAll<IMenuService>();
@@ -62,6 +62,7 @@ public sealed class OrderHttpAuthenticationTests
                     {
                         new(Outlet, Tenant, "Active", null, true, now, now),
                         new(InactiveOutlet, Tenant, "Inactive", null, false, now, now),
+                        new(SecondOutlet, Tenant, "Second", null, true, now, now),
                         new(ForeignOutlet, ForeignTenant, "Foreign", null, true, now, now)
                     });
                 }));
@@ -73,9 +74,9 @@ public sealed class OrderHttpAuthenticationTests
             builder.UseSetting("Supabase:JwtSecret", Secret);
             builder.UseSetting("Database:AutoMigrate", "false");
             builder.UseSetting("ConnectionStrings:DefaultConnection", database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1");
-            builder.UseSetting("Orders:Enabled", orders is null && database is null ? "false" : "true");
-            builder.UseSetting("Realtime:OrdersEnabled", "false");
-            builder.UseSetting("Realtime:LiveTablesEnabled", "false");
+            builder.UseSetting("Orders:Enabled", orders is null && database is null && !realtime ? "false" : "true");
+            builder.UseSetting("Realtime:OrdersEnabled", realtime ? "true" : "false");
+            builder.UseSetting("Realtime:LiveTablesEnabled", realtime ? "true" : "false");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
@@ -84,9 +85,9 @@ public sealed class OrderHttpAuthenticationTests
                     ["Supabase:JwtSecret"] = Secret,
                     ["Database:AutoMigrate"] = "false",
                     ["ConnectionStrings:DefaultConnection"] = database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1",
-                    ["Orders:Enabled"] = orders is null && database is null ? "false" : "true",
-                    ["Realtime:OrdersEnabled"] = "false",
-                    ["Realtime:LiveTablesEnabled"] = "false"
+                    ["Orders:Enabled"] = orders is null && database is null && !realtime ? "false" : "true",
+                    ["Realtime:OrdersEnabled"] = realtime ? "true" : "false",
+                    ["Realtime:LiveTablesEnabled"] = realtime ? "true" : "false"
                 }));
         }
     }
@@ -124,6 +125,7 @@ public sealed class OrderHttpAuthenticationTests
     private static readonly Guid ForeignTenant = Guid.Parse("10000000-0000-0000-0000-000000000002");
     private static readonly Guid Outlet = Guid.Parse("30000000-0000-0000-0000-000000000001");
     private static readonly Guid InactiveOutlet = Guid.Parse("30000000-0000-0000-0000-000000000002");
+    private static readonly Guid SecondOutlet = Guid.Parse("30000000-0000-0000-0000-000000000004");
     private static readonly Guid ForeignOutlet = Guid.Parse("30000000-0000-0000-0000-000000000003");
 
     [Theory]
@@ -762,6 +764,202 @@ public sealed class OrderHttpAuthenticationTests
             cleanup.Parameters.AddWithValue("c", category);
             await cleanup.ExecuteNonQueryAsync(CancellationToken.None);
         }
+    }
+
+    [Theory]
+    [InlineData("anonymous")]
+    [InlineData("wrong-signature")]
+    [InlineData("wrong-issuer")]
+    [InlineData("wrong-audience")]
+    [InlineData("expired")]
+    public async Task SignalRNegotiationRejectsInvalidAuthentication(string scenario)
+    {
+        using var factory = new Factory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false
+        });
+        if (scenario != "anonymous")
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(scenario));
+        using var response = await client.PostAsync("/hubs/live-tables/negotiate?negotiateVersion=1", null);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("owner", "active", true)]
+    [InlineData("owner", "inactive", false)]
+    [InlineData("owner", "foreign-outlet", false)]
+    [InlineData("owner", "foreign-tenant", false)]
+    [InlineData("owner", "empty", false)]
+    [InlineData("staff", "active", false)]
+    [InlineData("viewer", "active", false)]
+    [InlineData("admin", "active", false)]
+    [InlineData("inactive", "active", false)]
+    public async Task SignalRWebSocketSubscriptionEnforcesScope(string role, string scope, bool allowed)
+    {
+        using var factory = new Factory(role);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var ct = timeout.Token;
+        var client = factory.Server.CreateWebSocketClient();
+        client.ConfigureRequest = request => request.Headers.Authorization = "Bearer " + Token("valid");
+        using var socket = await client.ConnectAsync(new Uri("wss://localhost/hubs/live-tables"), ct);
+        var registry = factory.Services.GetRequiredService<HospitalityOS.Api.Realtime.LiveTableSubscriptions>();
+        var tenant = scope == "foreign-tenant" ? ForeignTenant : Tenant;
+        var outlet = scope switch
+        {
+            "inactive" => InactiveOutlet, "foreign-outlet" => ForeignOutlet,
+            "empty" => Guid.Empty, _ => Outlet
+        };
+        var pending = new StringBuilder();
+        var frames = new Queue<string>();
+        async Task Send(object message)
+        {
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message) + "\u001e");
+            await socket.SendAsync(new ArraySegment<byte>(bytes), System.Net.WebSockets.WebSocketMessageType.Text, true, ct);
+        }
+        async Task<JsonElement> Receive()
+        {
+            while (frames.Count == 0)
+            {
+                var buffer = new byte[8192];
+                var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
+                Assert.Equal(System.Net.WebSockets.WebSocketMessageType.Text, result.MessageType);
+                pending.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+                var parts = pending.ToString().Split('\u001e');
+                pending.Clear().Append(parts[^1]);
+                foreach (var part in parts.Take(parts.Length - 1)) frames.Enqueue(part);
+            }
+            using var json = JsonDocument.Parse(frames.Dequeue());
+            return json.RootElement.Clone();
+        }
+        async Task<JsonElement> Invoke(string id, string target, object[] arguments)
+        {
+            await Send(new { type = 1, invocationId = id, target, arguments });
+            while (true)
+            {
+                var message = await Receive();
+                if (message.TryGetProperty("type", out var type) && type.GetInt32() == 6) continue;
+                Assert.Equal(3, message.GetProperty("type").GetInt32());
+                Assert.Equal(id, message.GetProperty("invocationId").GetString());
+                return message;
+            }
+        }
+        await Send(new { protocol = "json", version = 1 });
+        Assert.Empty((await Receive()).EnumerateObject().ToArray());
+        var completion = await Invoke("1", "Subscribe", new object[] { tenant, outlet });
+        Assert.Equal(!allowed, completion.TryGetProperty("error", out _));
+        if (allowed)
+        {
+            var entry = Assert.Single(registry.ForOutlet(Tenant, Outlet));
+            Assert.Equal(Actor, entry.User);
+            Assert.True(registry.IsCurrent(entry));
+            var denied = await Invoke("2", "Subscribe", new object[] { Tenant, InactiveOutlet });
+            Assert.Contains("Outlet access denied.", denied.GetProperty("error").GetString());
+            Assert.Empty(registry.ForOutlet(Tenant, Outlet));
+            Assert.False(registry.IsCurrent(entry));
+            Assert.False((await Invoke("3", "Subscribe", new object[] { Tenant, Outlet })).TryGetProperty("error", out _));
+            Assert.Single(registry.ForOutlet(Tenant, Outlet));
+            Assert.False((await Invoke("4", "Unsubscribe", Array.Empty<object>())).TryGetProperty("error", out _));
+        }
+        Assert.Empty(registry.ForOutlet(Tenant, Outlet));
+        Assert.Empty(registry.ForOutlet(tenant, outlet));
+        await socket.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "test complete", ct);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SignalRNotificationsRespectCurrentOutletAndAuthorization(bool orders)
+    {
+        var access = true;
+        using var factory = new Factory(accessAllowed: () => Volatile.Read(ref access), realtime: true);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        async Task<System.Net.WebSockets.WebSocket> Connect()
+        {
+            var client = factory.Server.CreateWebSocketClient();
+            client.ConfigureRequest = request => request.Headers.Authorization = "Bearer " + Token("valid");
+            var socket = await client.ConnectAsync(new Uri("wss://localhost/hubs/live-tables"), ct);
+            await Send(socket, new { protocol = "json", version = 1 });
+            Assert.Empty((await Receive(socket)).EnumerateObject().ToArray());
+            return socket;
+        }
+        var buffers = new Dictionary<System.Net.WebSockets.WebSocket, Queue<string>>();
+        var partial = new Dictionary<System.Net.WebSockets.WebSocket, StringBuilder>();
+        async Task Send(System.Net.WebSockets.WebSocket socket, object message)
+        {
+            await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message) + "\u001e")),
+                System.Net.WebSockets.WebSocketMessageType.Text, true, ct);
+        }
+        async Task<JsonElement> Receive(System.Net.WebSockets.WebSocket socket)
+        {
+            if (!buffers.TryGetValue(socket, out var frames)) buffers[socket] = frames = new();
+            if (!partial.TryGetValue(socket, out var pending)) partial[socket] = pending = new();
+            while (frames.Count == 0)
+            {
+                var bytes = new byte[8192];
+                var result = await socket.ReceiveAsync(new ArraySegment<byte>(bytes), ct);
+                Assert.Equal(System.Net.WebSockets.WebSocketMessageType.Text, result.MessageType);
+                pending.Append(Encoding.UTF8.GetString(bytes, 0, result.Count));
+                var parts = pending.ToString().Split('\u001e');
+                pending.Clear().Append(parts[^1]);
+                foreach (var part in parts.Take(parts.Length - 1)) frames.Enqueue(part);
+            }
+            using var json = JsonDocument.Parse(frames.Dequeue());
+            return json.RootElement.Clone();
+        }
+        async Task Invoke(System.Net.WebSockets.WebSocket socket, string id, string target, object[] arguments)
+        {
+            await Send(socket, new { type = 1, invocationId = id, target, arguments });
+            while (true)
+            {
+                var message = await Receive(socket);
+                if (message.GetProperty("type").GetInt32() == 6) continue;
+                // An unexpected notification before this completion fails the isolation assertion.
+                Assert.Equal(3, message.GetProperty("type").GetInt32());
+                Assert.Equal(id, message.GetProperty("invocationId").GetString());
+                Assert.False(message.TryGetProperty("error", out _));
+                return;
+            }
+        }
+        async Task ExpectEvent(System.Net.WebSockets.WebSocket socket)
+        {
+            while (true)
+            {
+                var message = await Receive(socket);
+                if (message.GetProperty("type").GetInt32() == 6) continue;
+                Assert.Equal(1, message.GetProperty("type").GetInt32());
+                Assert.Equal(orders ? "OrdersChanged" : "FloorChanged", message.GetProperty("target").GetString());
+                Assert.Equal(0, message.GetProperty("arguments").GetArrayLength());
+                return;
+            }
+        }
+        using var a = await Connect();
+        using var b = await Connect();
+        using var other = await Connect();
+        using var idle = await Connect();
+        await Invoke(a, "1", "Subscribe", new object[] { Tenant, Outlet });
+        await Invoke(b, "1", "Subscribe", new object[] { Tenant, Outlet });
+        await Invoke(other, "1", "Subscribe", new object[] { Tenant, SecondOutlet });
+        using var scope = factory.Services.CreateScope();
+        var notifier = scope.ServiceProvider.GetRequiredService<HospitalityOS.Api.Realtime.LiveTableNotifier>();
+        Task Notify() => orders ? notifier.OrdersAfterCommitAsync(Tenant, Outlet) : notifier.AfterCommitAsync(Tenant, Outlet);
+        await Notify();
+        await ExpectEvent(a);
+        await ExpectEvent(b);
+        await Invoke(other, "2", "Subscribe", new object[] { Tenant, SecondOutlet });
+        await Invoke(idle, "2", "Unsubscribe", Array.Empty<object>());
+        await Invoke(b, "2", "Unsubscribe", Array.Empty<object>());
+        await Notify();
+        await ExpectEvent(a);
+        await Invoke(b, "3", "Unsubscribe", Array.Empty<object>());
+        Volatile.Write(ref access, false);
+        await Notify();
+        await Invoke(a, "3", "Unsubscribe", Array.Empty<object>());
+        await Invoke(other, "3", "Unsubscribe", Array.Empty<object>());
+        await Invoke(idle, "3", "Unsubscribe", Array.Empty<object>());
+        foreach (var socket in new[] { a, b, other, idle })
+            await socket.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "test complete", ct);
     }
 
     private static T Stub<T>(Func<MethodInfo, object?[]?, object?> handler) where T : class
