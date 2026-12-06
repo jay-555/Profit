@@ -1516,3 +1516,26 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Restaurant desk only: keep the platform admin shell unchanged. */
+.restaurant-shell .desk-header-side { flex: 1 1 0; }
+.restaurant-shell .desk-account { flex: 0 0 auto; min-width: 0; max-width: 45%; }
+.restaurant-shell .desk-control { max-width: 100%; }
+.restaurant-shell .desk-role-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.restaurant-shell .platform-sidebar { overflow-y: auto; }
+.restaurant-shell.is-drawer .platform-sidebar { width: min(var(--sidebar-width), 90vw); }
+.restaurant-shell.is-drawer.is-nav-open .restaurant-column { pointer-events: none; }
+.restaurant-shell :is(button,a,select):focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+@media (max-width: 768px) {
+  .restaurant-shell .desk-header { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; padding: 10px 12px; }
+  .restaurant-shell .desk-header-side { grid-column: 1; grid-row: 1; gap: 8px; }
+  .restaurant-shell .desk-header-side .platform-icon-btn { flex-shrink: 0; }
+  .restaurant-shell .desk-account { grid-column: 2; grid-row: 1; max-width: none; }
+  .restaurant-shell .desk-role-copy { display: none; }
+  .restaurant-shell app-outlet-context-selector { grid-column: 1 / -1; grid-row: 2; }
+  .restaurant-shell .restaurant-viewport { padding: 16px 12px 24px; }
+  .restaurant-shell .desk-popover { max-width: calc(100vw - 24px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .restaurant-shell .platform-sidebar { transition: none; }
+}
