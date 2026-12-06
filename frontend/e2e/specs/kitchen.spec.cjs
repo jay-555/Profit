@@ -10,9 +10,11 @@ async function confirmed(context,page,options={}){
  await page.getByRole('button',{name:'Add Paneer'}).click();
  const line=panel.locator('.order-line').filter({has:page.getByRole('button',{name:'Increase Paneer'})});
  await line.getByRole('button',{name:'Increase Paneer'}).click();
+ await expect(line).toContainText('₹250.00');
  await line.getByRole('textbox',{name:'Cooking instructions (save before leaving)'}).fill('Less spicy');
  await line.getByRole('button',{name:'Save notes'}).click();
- await expect(line.getByRole('button',{name:'Save notes'})).toBeDisabled();
+ await expect(page.getByText(/Unsaved edits: save or discard/)).toHaveCount(0);
+ await expect.poll(()=>f.mutations.filter(m=>m.action==='update').at(-1)?.body.notes).toBe('Less spicy');
  await panel.getByRole('button',{name:'Review and confirm'}).click();
  await panel.getByRole('region',{name:'Review order action'}).getByRole('button',{name:'Confirm order',exact:true}).click();
  await expect(panel.getByRole('heading',{name:'Current order · confirmed'})).toBeVisible();
