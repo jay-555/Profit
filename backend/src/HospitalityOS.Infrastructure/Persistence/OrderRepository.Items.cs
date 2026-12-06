@@ -152,7 +152,7 @@ public sealed partial class OrderRepository
         await using(var cmd=Scoped(c,tx,tenant,outlet,"SELECT m.order_item_id,m.id,m.group_name,m.option_name,m.unit_price,m.modifier_option_id FROM public.restaurant_order_item_modifiers m JOIN public.restaurant_order_items i ON i.id=m.order_item_id AND i.tenant_id=m.tenant_id AND i.outlet_id=m.outlet_id WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet ORDER BY m.id")){
             cmd.Parameters.AddWithValue("order",header.Id);
             await using var rd=await cmd.ExecuteReaderAsync(ct);
-            while(await rd.ReadAsync(ct)) modifiers[rd.GetGuid(0)].Add(new(rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetDecimal(4)));
+            while(await rd.ReadAsync(ct)) modifiers[rd.GetGuid(0)].Add(new(rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetDecimal(4),rd.GetGuid(5)));
         }
         return new(header,lines.Values.ToArray());
     }
