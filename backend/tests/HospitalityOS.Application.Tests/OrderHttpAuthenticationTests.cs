@@ -764,6 +764,106 @@ public sealed class OrderHttpAuthenticationTests
         }
     }
 
+    [Theory]
+    [InlineData("anonymous")]
+    [InlineData("wrong-signature")]
+    [InlineData("wrong-issuer")]
+    [InlineData("wrong-audience")]
+    [InlineData("expired")]
+    public async Task SignalRNegotiationRejectsInvalidAuthentication(string scenario)
+    {
+        using var factory = new Factory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false
+        });
+        if (scenario != "anonymous")
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(scenario));
+        using var response = await client.PostAsync("/hubs/live-tables/negotiate?negotiateVersion=1", null);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("owner", "active", true)]
+    [InlineData("owner", "inactive", false)]
+    [InlineData("owner", "foreign-outlet", false)]
+    [InlineData("owner", "foreign-tenant", false)]
+    [InlineData("owner", "empty", false)]
+    [InlineData("staff", "active", false)]
+    [InlineData("viewer", "active", false)]
+    [InlineData("admin", "active", false)]
+    [InlineData("inactive", "active", false)]
+    public async Task SignalRWebSocketSubscriptionEnforcesScope(string role, string scope, bool allowed)
+    {
+        using var factory = new Factory(role);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var ct = timeout.Token;
+        var client = factory.Server.CreateWebSocketClient();
+        client.ConfigureRequest = request => request.Headers.Authorization = "Bearer " + Token("valid");
+        using var socket = await client.ConnectAsync(new Uri("wss://localhost/hubs/live-tables"), ct);
+        var registry = factory.Services.GetRequiredService<HospitalityOS.Api.Realtime.LiveTableSubscriptions>();
+        var tenant = scope == "foreign-tenant" ? ForeignTenant : Tenant;
+        var outlet = scope switch
+        {
+            "inactive" => InactiveOutlet, "foreign-outlet" => ForeignOutlet,
+            "empty" => Guid.Empty, _ => Outlet
+        };
+        var pending = new StringBuilder();
+        var frames = new Queue<string>();
+        async Task Send(object message)
+        {
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message) + "\\u001e");
+            await socket.SendAsync(new ArraySegment<byte>(bytes), System.Net.WebSockets.WebSocketMessageType.Text, true, ct);
+        }
+        async Task<JsonElement> Receive()
+        {
+            while (frames.Count == 0)
+            {
+                var buffer = new byte[8192];
+                var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
+                Assert.Equal(System.Net.WebSockets.WebSocketMessageType.Text, result.MessageType);
+                pending.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+                var parts = pending.ToString().Split('\\u001e');
+                pending.Clear().Append(parts[^1]);
+                foreach (var part in parts.Take(parts.Length - 1)) frames.Enqueue(part);
+            }
+            using var json = JsonDocument.Parse(frames.Dequeue());
+            return json.RootElement.Clone();
+        }
+        async Task<JsonElement> Invoke(string id, string target, object[] arguments)
+        {
+            await Send(new { type = 1, invocationId = id, target, arguments });
+            while (true)
+            {
+                var message = await Receive();
+                if (message.TryGetProperty("type", out var type) && type.GetInt32() == 6) continue;
+                Assert.Equal(3, message.GetProperty("type").GetInt32());
+                Assert.Equal(id, message.GetProperty("invocationId").GetString());
+                return message;
+            }
+        }
+        await Send(new { protocol = "json", version = 1 });
+        Assert.Empty((await Receive()).EnumerateObject().ToArray());
+        var completion = await Invoke("1", "Subscribe", new object[] { tenant, outlet });
+        Assert.Equal(!allowed, completion.TryGetProperty("error", out _));
+        if (allowed)
+        {
+            var entry = Assert.Single(registry.ForOutlet(Tenant, Outlet));
+            Assert.Equal(Actor, entry.User);
+            Assert.True(registry.IsCurrent(entry));
+            var denied = await Invoke("2", "Subscribe", new object[] { Tenant, InactiveOutlet });
+            Assert.Contains("Outlet access denied.", denied.GetProperty("error").GetString());
+            Assert.Empty(registry.ForOutlet(Tenant, Outlet));
+            Assert.False(registry.IsCurrent(entry));
+            Assert.False((await Invoke("3", "Subscribe", new object[] { Tenant, Outlet })).TryGetProperty("error", out _));
+            Assert.Single(registry.ForOutlet(Tenant, Outlet));
+            Assert.False((await Invoke("4", "Unsubscribe", Array.Empty<object>())).TryGetProperty("error", out _));
+        }
+        Assert.Empty(registry.ForOutlet(Tenant, Outlet));
+        Assert.Empty(registry.ForOutlet(tenant, outlet));
+        await socket.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "test complete", ct);
+    }
+
     private static T Stub<T>(Func<MethodInfo, object?[]?, object?> handler) where T : class
     {
         var instance = DispatchProxy.Create<T, ScopeProxy>();
