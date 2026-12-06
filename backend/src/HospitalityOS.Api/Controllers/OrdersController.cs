@@ -31,6 +31,8 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
             return result.StatusCode==200?Ok(result.Data):Problem(statusCode:result.StatusCode,detail:result.Error);
         }catch(LiveDiningAccessException){return Forbid();}
     }
+    [HttpPost("{id:guid}/confirm")] public Task<IActionResult> Confirm(Guid id,ConfirmOrderRequest request,CancellationToken ct)
+        => RunData((t,o,u)=>repository.ConfirmAsync(t,o,u,id,request.Version??-1,ct));
     [HttpPost("{id:guid}/cancel")] public Task<IActionResult> Cancel(Guid id,CancelOrderRequest request,CancellationToken ct)
         => Run((t,o,u)=>repository.CancelAsync(t,o,u,id,request.Version??-1,request.Reason??"",ct));
     private async Task<IActionResult> Run(Func<Guid,Guid,Guid,Task<OrderResult>> operation){
@@ -49,3 +51,5 @@ public sealed record CancelOrderRequest(long? Version,string? Reason);
 
 public sealed record AddOrderItemRequest(Guid ItemId,Guid MenuItemId,long? Version,int Quantity,string? Notes);
 public sealed record UpdateOrderItemRequest(long? Version,int Quantity,string? Notes);
+
+public sealed record ConfirmOrderRequest(long? Version);
