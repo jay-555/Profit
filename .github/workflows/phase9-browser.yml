@@ -24,6 +24,8 @@ jobs:
         run: npm install --prefix e2e --no-save --package-lock=false @playwright/test@1.56.1
       - run: ./e2e/node_modules/.bin/playwright install --with-deps chromium
       - run: ./e2e/node_modules/.bin/playwright test --config=e2e/playwright.config.cjs
+      - name: Verify complete browser regression results
+        run: node e2e/verify-results.cjs test-results/phase9-browser.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
