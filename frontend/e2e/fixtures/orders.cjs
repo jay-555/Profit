@@ -23,7 +23,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  const audit=(eventType,reason=null)=>events.push({version:order.version,eventType,reason,actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'});
  const subtotal=()=>items.reduce((sum,i)=>sum+i.lineTotal,0);
  const details=()=>({order,items,subtotal:subtotal()});
- const fixture=await installOwner(context,{scopedHandler:async({route,url,headers,respond})=>{
+ const scopedHandler=async({route,url,headers,respond})=>{
   const path=url.pathname,method=route.request().method();
   const send=async(data,status=200)=>{await respond(data,status);return true;};
   if(method==='GET'){
@@ -72,7 +72,9 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
   }else if(method==='DELETE'&&items.some(i=>i.id===itemId)){action='remove';items=items.filter(i=>i.id!==itemId);}
   else return send({detail:'Invalid item action'},400);
   order={...order,version:order.version+1};audit('edited');mutations.push({action,body,outlet:headers['x-outlet-id']});return send(details());
- }});
- return {...fixture,session,dish,mutations,variant,option,alternate,createAttempts};
+ };
+ const fixture=await installOwner(context,{scopedHandler});
+ const attach=async(other)=>{const peer=await installOwner(other,{scopedHandler});return peer;};
+ return {...fixture,attach,session,dish,mutations,variant,option,alternate,createAttempts};
 }
 module.exports={installOrders};
