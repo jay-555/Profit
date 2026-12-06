@@ -87,14 +87,13 @@ export class OutletSelectionService {
     return generation === this.generation && tenant === this.tenant.activeTenantId() && user === this.auth.user()?.id && this.requestRole === this.tenant.activeTenant()?.role;
   }
   async choose(id: string, restoring = false) {
-    if (!restoring && (this.blocked() || this.loading())) return;
+    if ((!restoring && (this.blocked() || this.loading())) || !this.choices().some(outlet => outlet.id === id)) return;
     const tenant = this.tenant.activeTenantId(), user = this.auth.user()?.id;
     this.requestRole = this.tenant.activeTenant()?.role;
     const generation = ++this.generation;
     this.selected.set(null); this.error.set(''); this.loading.set(false);
     if (!tenant || !user) return;
     this.write(this.key(tenant, user), '');
-    if (!this.choices().some(o => o.id === id)) return;
     this.loading.set(true);
     try {
       const item = await firstValueFrom(this.http.get<OutletChoice>(this.url, { headers: { 'X-Outlet-Id': id } }));

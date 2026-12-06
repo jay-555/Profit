@@ -27,7 +27,9 @@
       @for (outlet of outlets(); track outlet.id) {
         <li>
           <span><strong>{{ outlet.name }}</strong><small>{{ outlet.code || 'No code' }} · {{ outlet.isActive ? 'Active' : 'Inactive' }}</small></span>
-          <button type="button" (click)="edit(outlet)" [disabled]="saving()" [attr.aria-label]="'Edit ' + outlet.name">Edit</button>
+          <div class="book-row-actions">
+            <button type="button" (click)="edit(outlet)" [disabled]="saving()" [attr.aria-label]="'Edit ' + outlet.name">Edit</button>
+          </div>
         </li>
       }
     </ul>
