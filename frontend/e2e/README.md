@@ -1,0 +1,3 @@
+# Phase 9.13a browser smoke
+
+From frontend, run npm ci, npm install --prefix e2e --no-save --package-lock=false @playwright/test@1.56.1, then npx --prefix e2e playwright install chromium and npx --prefix e2e playwright test --config=e2e/playwright.config.cjs. The runner is isolated from the Angular lockfile; its transitive dependencies are not independently locked yet. The suite starts a fresh loopback Angular server and blocks external browser requests and local API calls. No real credentials, backend or hosted database are needed. This is anonymous browser smoke only, not authenticated end-to-end proof. CI artifacts retain failure screenshots and traces. Next: isolated authenticated browser fixtures and disposable API/database orchestration.
