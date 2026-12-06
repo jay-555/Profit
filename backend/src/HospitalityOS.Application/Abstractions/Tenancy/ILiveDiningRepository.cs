@@ -5,6 +5,7 @@ public enum LiveTableAction { Open, Close, Ready }
 public interface ILiveDiningRepository
 {
     Task<IReadOnlyList<LiveTableDto>> ReadAsync(Guid tenant, Guid outlet, Guid actor, CancellationToken ct);
+    Task<LiveTableResult> TransferAsync(Guid tenant, Guid outlet, Guid actor, Guid source, Guid destination, long sourceVersion, long destinationVersion, CancellationToken ct);
     Task<LiveTableResult> ChangeAsync(Guid tenant, Guid outlet, Guid actor, Guid table, LiveTableAction action, long version, int? guests, CancellationToken ct);
 }
 public sealed class LiveDiningUnavailableException : Exception { }
