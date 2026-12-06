@@ -87,7 +87,7 @@ export class OrderWorkspaceComponent {
 
   beginReview(action:'confirm'|'cancel'){
     const d=this.details(),context=this.context();
-    if(this.notesEditing()||!context||!this.canEdit()||!d||(action==='confirm'&&!d.items.length))return;
+    if(this.unsaved()||!context||!this.canEdit()||!d||(action==='confirm'&&!d.items.length))return;
     this.customization.set(null);this.reason.set('');this.preset.set('');this.acknowledged.set(false);this.feedback.set('');
     this.review.set({context,id:d.order.id,version:d.order.version,action});
   }
@@ -157,7 +157,7 @@ export class OrderWorkspaceComponent {
   }
   editCustomization(line:OrderLine){
     const context=this.context(),d=this.details(),item=this.current()?.menu.items.find(i=>i.id===line.menuItemId);
-    if(this.notesEditing()||!context||!d||!this.canEdit()||!d.items.includes(line)||!item?.available)return;
+    if(this.unsaved()||!context||!d||!this.canEdit()||!d.items.includes(line)||!item?.available)return;
     this.review.set(null);
     this.variant.set(item.variants.some(v=>v.id===line.variantId&&v.isAvailable)?line.variantId:null);
     this.options.set(line.modifiers.flatMap(m=>m.modifierOptionId&&item.groups.some(g=>g.options.some(o=>o.id===m.modifierOptionId&&o.isAvailable))?[m.modifierOptionId]:[]));
@@ -173,7 +173,7 @@ export class OrderWorkspaceComponent {
   }
   addDish(id:string){
     const item=this.current()?.menu.items.find(i=>i.id===id);
-    if(this.notesEditing()||!this.canEdit()||!item?.available||this.review())return;
+    if(this.unsaved()||!this.canEdit()||!item?.available||this.review())return;
     if(item.requiresSelection){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});return;}
     void this.store.add(crypto.randomUUID(),id,1);
   }
@@ -192,7 +192,7 @@ export class OrderWorkspaceComponent {
     }
   }
   removeLine(line:OrderLine){
-    if(!this.notesEditing()&&this.canEdit()&&!this.review()&&this.details()?.items.includes(line))void this.store.remove(line.id);
+    if(!this.unsaved()&&this.canEdit()&&!this.review()&&this.details()?.items.includes(line))void this.store.remove(line.id);
   }
   constructor(){
     const unblock=inject(OutletSelectionService).registerBlocker(()=>this.unsaved());
