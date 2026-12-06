@@ -1,3 +1,4 @@
+import { DESK_ACCESS } from '../../core/auth/desk-access';
 import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
 import { OutletContextSelectorComponent } from '../setup/outlet-context-selector.component';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
@@ -51,23 +52,25 @@ function readSidebarChoice(): 'full' | 'rail' | null {
         </div>
 
         <nav class="platform-nav" aria-label="Restaurant">
+          @if (permissionService.hasPermission(access.dashboard)) {
           <a class="platform-link" routerLink="/" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }" aria-label="Dashboard" data-tooltip="Dashboard" (click)="closeNav()">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></svg>
             <span class="platform-link-label">Dashboard</span>
           </a>
-          @if (permissionService.hasPermission('menu:read')) {
+          }
+          @if (permissionService.hasPermission(access.menu)) {
             <a class="platform-link" routerLink="/menu" routerLinkActive="is-active" aria-label="Menu" data-tooltip="Menu" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v14H4zM13 5h7v14h-7z" /><path d="M7 9h2M16 9h2M16 13h2" /></svg>
               <span class="platform-link-label">Menu</span>
             </a>
           }
-          @if (permissionService.hasPermission('tenant:manage')) {
+          @if (permissionService.hasPermission(access.setup)) {
             <a class="platform-link" routerLink="/setup" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Setup" data-tooltip="Setup" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /><circle cx="9" cy="8" r="2" /><circle cx="15" cy="16" r="2" /></svg>
               <span class="platform-link-label">Setup</span>
             </a>
           }
-          @if (permissionService.hasPermission('members:read')) {
+          @if (permissionService.hasPermission(access.team)) {
             <a class="platform-link" routerLink="/members" routerLinkActive="is-active" aria-label="Team" data-tooltip="Team" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0" /><circle cx="17" cy="9" r="2" /><path d="M16 14.5a4 4 0 0 1 4.5 3.5" /></svg>
               <span class="platform-link-label">Team</span>
@@ -154,6 +157,7 @@ export class RestaurantShellComponent implements OnInit {
   private readonly authService = inject(AuthService);
   readonly tenantService = inject(TenantService);
   readonly permissionService = inject(PermissionService);
+  readonly access = DESK_ACCESS;
 
   private readonly viewport = signal<PlatformSidebarMode>(
     platformSidebarMode(typeof window === 'undefined' ? 1440 : window.innerWidth)
