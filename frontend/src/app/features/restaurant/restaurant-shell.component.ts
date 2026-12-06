@@ -1,4 +1,5 @@
 import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
+import { OutletContextSelectorComponent } from '../setup/outlet-context-selector.component';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
@@ -19,7 +20,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
 @Component({
   selector: 'app-restaurant-shell',
   standalone: true,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent],
   template: `
     <div
       class="platform-shell"
@@ -112,6 +113,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             }
             <strong>{{ tenantService.activeTenant()?.name || 'Restaurant desk' }}</strong>
           </div>
+          @if (tenantService.activeTenant()?.role === 'owner') { <app-outlet-context-selector /> }
           <div class="desk-account">
             <button
               type="button"

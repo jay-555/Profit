@@ -1,3 +1,5 @@
+import { DestroyRef, effect, untracked } from '@angular/core';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -48,7 +50,7 @@ type SetupDialog =
       }
       <p class="book-note">Tables are configured for the selected outlet. Table numbers must be unique across its dining areas.</p>
       <label>Outlet
-        <select class="desk-input" [ngModel]="outletId()" (ngModelChange)="switchOutlet($event)" [disabled]="loading() || saving() || !!dialog()">
+        <select class="desk-input" [ngModel]="outletId()" (ngModelChange)="globalOutlet.choose($event)" [disabled]="loading() || saving() || !!dialog()">
           <option value="">Select an outlet</option>
           @for (outlet of outlets(); track outlet.id) { <option [value]="outlet.id">{{ outlet.name }}</option> }
         </select>
@@ -272,6 +274,22 @@ type SetupDialog =
   `
 })
 export class TableSetupComponent implements OnInit {
+  readonly globalOutlet = inject(OutletSelectionService);
+  constructor() {
+    const unregister = this.globalOutlet.registerBlocker(() => this.loading() || this.saving() || !!this.dialog());
+    inject(DestroyRef).onDestroy(unregister);
+    effect(() => {
+      const id = this.globalOutlet.selected()?.id ?? '';
+      const loading = this.globalOutlet.loading();
+      const choices = this.globalOutlet.choices();
+      if (loading) return;
+      untracked(() => {
+        this.outlets.set(choices);
+        if (id !== this.outletId()) void this.switchOutlet(id);
+      });
+    });
+  }
+
   private readonly dining = inject(DiningSetupService);
 
   readonly outlets = signal<{ id: string; name: string }[]>([]);
@@ -311,7 +329,7 @@ export class TableSetupComponent implements OnInit {
       const outlets = await this.dining.availableOutlets();
       this.outlets.set(outlets);
       this.outletMissing.set(outlets.length === 0);
-      if (outlets.length === 1) this.outletId.set(outlets[0].id);
+      if (this.globalOutlet.selected()) this.outletId.set(this.globalOutlet.selected()!.id);
       await this.reload();
     } catch (error) { this.errorMessage.set(extractApiErrorMessage(error)); this.loading.set(false); }
   }

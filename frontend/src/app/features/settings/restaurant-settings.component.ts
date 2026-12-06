@@ -1,3 +1,5 @@
+import { DestroyRef, effect, untracked } from '@angular/core';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { formatSetupDate, parseSetupDate } from '../setup/setup-date';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -70,7 +72,7 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
         <h2>Configuration scope</h2>
         <p class="book-note">Restaurant identity is shared across outlets. Address, taxes, hours and closures apply to the selected outlet. Save or cancel changes before switching.</p>
         <label>Outlet
-          <select class="desk-input" [ngModel]="selectedOutlet()" (ngModelChange)="switchOutlet($event)" [disabled]="loading() || saving() || dirty()">
+          <select class="desk-input" [ngModel]="selectedOutlet()" (ngModelChange)="globalOutlet.choose($event)" [disabled]="loading() || saving() || dirty()">
             <option value="">Select an outlet</option>
             @for (outlet of outlets(); track outlet.id) { <option [value]="outlet.id">{{ outlet.name }}</option> }
           </select>
@@ -187,6 +189,22 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
   `
 })
 export class RestaurantSettingsComponent implements OnInit {
+  readonly globalOutlet = inject(OutletSelectionService);
+  constructor() {
+    const unregister = this.globalOutlet.registerBlocker(() => this.loading() || this.saving() || this.dirty());
+    inject(DestroyRef).onDestroy(unregister);
+    effect(() => {
+      const id = this.globalOutlet.selected()?.id ?? '';
+      const loading = this.globalOutlet.loading();
+      const choices = this.globalOutlet.choices();
+      if (loading) return;
+      untracked(() => {
+        this.outlets.set(choices);
+        if (id !== this.selectedOutlet()) void this.switchOutlet(id);
+      });
+    });
+  }
+
   private readonly setupService = inject(RestaurantSetupService);
   readonly outlets = signal<{ id: string; name: string }[]>([]);
   readonly selectedOutlet = signal('');
@@ -226,9 +244,10 @@ export class RestaurantSettingsComponent implements OnInit {
     try {
       const outlets = await this.setupService.availableOutlets();
       this.outlets.set(outlets);
-      if (outlets.length === 1) {
-        this.selectedOutlet.set(outlets[0].id);
-        this.apply(await this.setupService.getOutlet(outlets[0].id));
+      if (this.globalOutlet.selected()) {
+        const id = this.globalOutlet.selected()!.id;
+        this.selectedOutlet.set(id);
+        this.apply(await this.setupService.getOutlet(id));
       }
     } catch (error) {
       this.errorMessage.set(extractApiErrorMessage(error));
