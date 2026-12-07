@@ -13,6 +13,32 @@ namespace HospitalityOS.Api.Controllers;
 [Route("api/tenants/current/billing")]
 public sealed class CheckoutBillingController(IBillingRepository repository, ITenantContext tenant, IOutletContext outlet, ICurrentUserService user, IConfiguration configuration):ControllerBase
 {
+    [HttpGet("bills/{billId:guid}")]
+    public async Task<IActionResult> Detail(Guid billId,CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if(!ReadsEnabled()) return Problem(statusCode:503,detail:"Billing is disabled.");
+        return ReadResult(await repository.DetailAsync(new(t,o,u),billId,ct));
+    }
+
+    [HttpGet("bills/{billId:guid}/events")]
+    public async Task<IActionResult> Events(Guid billId,CancellationToken ct,int offset=0,int limit=50)
+    {
+        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if(!ReadsEnabled()) return Problem(statusCode:503,detail:"Billing is disabled.");
+        return ReadResult(await repository.EventsAsync(new(t,o,u),billId,offset,limit,ct));
+    }
+
+    private bool ReadsEnabled()=>new[]{"Orders:Enabled","Kot:Enabled","Billing:Enabled"}.All(key=>string.Equals(configuration[key],"true",StringComparison.OrdinalIgnoreCase));
+    private IActionResult ReadResult<T>(BillingResult<T> result) where T:class => result.Outcome switch
+    {
+        BillingOutcome.Success=>Ok(result.Data),
+        BillingOutcome.Forbidden=>Forbid(),
+        BillingOutcome.Invalid=>Problem(statusCode:400,detail:result.ErrorCode),
+        BillingOutcome.NotFound=>Problem(statusCode:404,detail:result.ErrorCode),
+        _=>Problem(statusCode:503,detail:result.ErrorCode)
+    };
+
     [HttpPost("bills")]
     public async Task<IActionResult> Issue(CheckoutIssueInput input,CancellationToken ct)
     {
