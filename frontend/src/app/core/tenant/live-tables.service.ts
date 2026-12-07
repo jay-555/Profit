@@ -4,6 +4,9 @@ import { environment } from '../../../environments/environment';
 export type LiveTableStatus = 'available' | 'occupied' | 'cleaning';
 export type LiveTableAction = 'open' | 'close' | 'ready';
 export type GroupAction = 'merge' | 'transfer' | 'release';
+export interface DiningCustomer { phone: string; name: string | null; }
+export interface DiningCustomerScope { tenantId: string; outletId: string; }
+
 export interface LiveTable {
  tableId: string; areaId: string; areaName: string; label: string; seats: number;
  status: LiveTableStatus; version: number; sessionId: string | null; guestCount: number | null;
@@ -15,9 +18,17 @@ export class LiveTablesService {
    return this.http.get<LiveTable[]>(environment.apiBaseUrl + '/tenants/current/live-tables',
      {headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});
  }
- change(tenantId:string,outletId:string,tableId:string,action:LiveTableAction,version:number,guestCount?:number) {
+ change(tenantId:string,outletId:string,tableId:string,action:LiveTableAction,version:number,guestCount?:number,customer?:DiningCustomer|null) {
    return this.http.post<void>(environment.apiBaseUrl + '/tenants/current/live-tables/' + encodeURIComponent(tableId) + '/' + action,
-     {version,...(action==='open'?{guestCount}: {})},{headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});
+     {version,...(action==='open'?{guestCount,...(customer ? {customer} : {})}: {})},{headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});
+ }
+ findCustomer(scope: DiningCustomerScope, phone: string) {
+   return this.http.post<{customer: {name: string | null} | null}>(environment.apiBaseUrl + '/tenants/current/live-tables/customers/lookup',
+     {phone}, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ attachCustomer(scope: DiningCustomerScope, sessionId: string, customer: DiningCustomer) {
+   return this.http.put<void>(environment.apiBaseUrl + '/tenants/current/live-tables/sessions/' + encodeURIComponent(sessionId) + '/customer',
+     customer, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
  }
  groupChange(tenantId:string,outletId:string,source:LiveTable,action:GroupAction,destination?:LiveTable) {
    const body=action==='release'?{version:source.version}:{sourceVersion:source.version,destinationTableId:destination?.tableId,destinationVersion:destination?.version};

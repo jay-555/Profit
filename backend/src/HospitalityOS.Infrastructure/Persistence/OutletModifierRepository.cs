@@ -1,3 +1,4 @@
+using HospitalityOS.Domain.Constants;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
@@ -15,7 +16,7 @@ public sealed class OutletModifierRepository(IConfiguration configuration):IOutl
         try{
             await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
             await c.OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
-            await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,ct);
+            await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.TenantManage,ct);
             if(write){await CatalogTransactionLock.Acquire(c,tx,tenant,ct);await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);}
             NpgsqlCommand Sql(string sql){
                 var cmd=new NpgsqlCommand(sql,c,tx);

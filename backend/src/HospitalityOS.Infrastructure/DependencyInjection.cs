@@ -22,7 +22,9 @@ public static class DependencyInjection
         services.AddHttpContextAccessor();
         services.AddSingleton<IDbConnectionFactory, NpgsqlDbConnectionFactory>();
         services.AddScoped<ICurrentUserService, CurrentUserService>();
-        services.AddScoped<ITenantMembershipRepository, TenantMembershipRepository>();
+        services.AddScoped<TenantMembershipRepository>();
+        services.AddScoped<ITenantMembershipRepository>(sp => sp.GetRequiredService<TenantMembershipRepository>());
+        services.AddScoped<ITenantRoleRepository>(sp => sp.GetRequiredService<TenantMembershipRepository>());
         services.AddScoped<IStaffOutletAssignments, StaffOutletAssignments>();
         services.AddScoped<IPlatformAdminRepository, PlatformAdminRepository>();
         services.AddScoped<IRestaurantSetupRepository, RestaurantSetupRepository>();

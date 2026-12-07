@@ -58,7 +58,7 @@ public class TenantsController : ControllerBase
             name = _tenantContext.TenantName,
             slug = _tenantContext.TenantSlug,
             role = _tenantContext.MembershipRole,
-            permissions = RolePermissions.GetPermissionsForRole(_tenantContext.MembershipRole)
+            permissions = _tenantContext.EffectivePermissions ?? RolePermissions.GetPermissionsForRole(_tenantContext.MembershipRole)
         });
     }
 }

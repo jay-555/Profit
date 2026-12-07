@@ -1,46 +1,43 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit, computed, inject, signal, DestroyRef, effect } from '@angular/core';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
-import { RoleCatalogComponent } from './role-catalog.component';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
-import { AppRole, TenantMember } from '../../core/models/rbac.models';
+import { TenantMember } from '../../core/models/rbac.models';
 import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 
 @Component({
   selector: 'app-members',
   standalone: true,
-  imports: [FormsModule, RouterLink, RoleCatalogComponent],
+  imports: [FormsModule, RouterLink],
+  styles: [".book-row-actions .member-remove { color: var(--status-danger-ink); border-color: var(--status-danger-border); } .book-table select { width: auto; min-height: 36px; }"],
   template: `
-    <div style="max-width: 900px; margin: 2rem auto; padding: 0 1rem;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-        <h1 style="margin: 0; font-size: 1.25rem;">Team Members</h1>
-        <a class="btn btn-secondary" routerLink="/">Back to Dashboard</a>
+    <div class="book-page">
+      <div class="book-bar">
+        <h1 class="book-title">Team Members</h1>
+        <div class="book-actions">
+          @if (permissionService.hasPermission('roles:read')) {
+            <a routerLink="/settings/roles" [class.disabled]="saving() || !!editing()">Roles &amp; permissions</a>
+          }
+          <a routerLink="/">Back to Dashboard</a>
+        </div>
       </div>
 
-      @if (permissionService.hasPermission('members:read')) {
-        <nav aria-label="Team sections" class="book-actions" style="margin-bottom:1rem">
-          <button type="button" class="btn btn-secondary" [attr.aria-pressed]="!showRoles()" [disabled]="saving() || !!editing()" (click)="showRoles.set(false)">Members</button>
-          <button type="button" class="btn btn-secondary" [attr.aria-pressed]="showRoles()" [disabled]="saving() || !!editing()" (click)="showRoles.set(true)">Roles &amp; permissions</button>
-        </nav>
-      }
-      @if (showRoles() && permissionService.hasPermission('members:read')) {
-        <app-role-catalog />
-      } @else {
       @if (errorMessage()) {
         <div class="alert-error">{{ errorMessage() }}</div>
       }
 
       @if (permissionService.hasPermission('members:manage')) {
-        <section class="card" style="margin-bottom: 1.5rem;">
-          <h2 style="margin-top: 0; font-size: 1rem;">Add Member</h2>
-          <form (ngSubmit)="addMember()" style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: flex-end;">
-            <div class="form-field" style="flex: 1; min-width: 220px; margin-bottom: 0;">
+        <section class="book-card">
+          <h2>Add Member</h2>
+          <form class="book-filters" (ngSubmit)="addMember()" style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: flex-end;">
+            <div style="flex: 2 1 13rem; min-width: 0;">
               <label for="memberEmail">User Email</label>
               <input
-                id="memberEmail"
+                class="desk-input" id="memberEmail"
                 name="memberEmail"
                 type="email"
                 required
@@ -48,19 +45,17 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
                 placeholder="user@example.com" />
             </div>
 
-            <div class="form-field" style="width: 150px; margin-bottom: 0;">
+            <div style="flex: 1 1 9rem; min-width: 0;">
               <label for="memberRole">Role</label>
-              <select id="memberRole" name="memberRole" [(ngModel)]="newMemberRole">
-                <option value="admin">Admin</option>
-                <option value="staff">Staff</option>
-                <option value="viewer">Viewer</option>
-                @if (permissionService.hasRole(['owner'])) {
-                  <option value="owner">Owner</option>
+              <select class="desk-input" id="memberRole" name="memberRole" [(ngModel)]="newMemberRole">
+                <option value="" disabled>Choose a role</option>
+                @for (role of assignableRoles(); track role.id) {
+                  <option [ngValue]="role.id">{{ role.label }}</option>
                 }
               </select>
             </div>
 
-            <button class="btn btn-primary" type="submit" [disabled]="saving() || !!editing()">
+            <button class="book-primary" type="submit" [disabled]="saving() || !!editing() || !newMemberRole">
               {{ saving() ? 'Adding...' : 'Add Member' }}
             </button>
           </form>
@@ -77,7 +72,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
         @if (loading()) {
           <p>Loading members...</p>
         } @else {
-          <div style="overflow-x:auto;"><table style="width: 100%; border-collapse: collapse;">
+          <div class="book-table-wrap"><table class="book-table">
             <thead>
               <tr style="text-align: left; border-bottom: 1px solid #e2e8f0;">
                 <th style="padding: 0.5rem;">Email</th>
@@ -93,37 +88,39 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
                 <tr style="border-bottom: 1px solid #f1f5f9;">
                   <td style="padding: 0.5rem;">{{ member.email }}</td>
                   <td style="padding: 0.5rem;">
-                    @if (permissionService.hasPermission('members:manage')) {
-                      <select
+                    @if (permissionService.hasPermission('members:manage') && roleIsAssignable(member.role)) {
+                      <select class="desk-input" [attr.aria-label]="'Role for ' + member.email"
                         [ngModel]="member.role"
                         (ngModelChange)="changeRole(member, $event)"
                         [disabled]="saving() || !!editing()">
-                        <option value="owner">owner</option>
-                        <option value="admin">admin</option>
-                        <option value="staff">staff</option>
-                        <option value="viewer">viewer</option>
+                        @for (role of assignableRoles(); track role.id) {
+                          <option [ngValue]="role.id">{{ role.label }}</option>
+                        }
                       </select>
                     } @else {
-                      {{ member.role }}
+                      {{ roleLabel(member.role) }}
                     }
                   </td>
                   <td style="padding: 0.5rem;">{{ member.isActive ? 'Active' : 'Inactive' }}</td>
                   @if (permissionService.hasPermission('members:manage')) {
-                    <td style="padding: 0.5rem;">
-                      @if (permissionService.hasRole(['owner']) && member.role !== 'owner') {
-                        <button class="btn btn-secondary" type="button" [disabled]="saving() || !!editing()" (click)="openAssignments(member)">Manage outlets</button>
+                    <td><div class="book-row-actions">
+                      @if (permissionService.hasPermission('roles:manage') && member.role !== 'owner' && !isOwnMembership(member)) {
+                        <a [routerLink]="['/members', member.memberId, 'access']">Staff access</a>
                       }
                       @if (permissionService.hasRole(['owner']) && member.role !== 'owner') {
-                        <button type="button" class="btn btn-secondary" [disabled]="saving() || !!editing()" (click)="changeActivation(member)">{{member.isActive ? 'Deactivate' : 'Reactivate'}}</button>
+                        <button type="button" [disabled]="saving() || !!editing()" (click)="openAssignments(member)">Manage outlets</button>
+                      }
+                      @if (permissionService.hasRole(['owner']) && member.role !== 'owner') {
+                        <button type="button" [disabled]="saving() || !!editing()" (click)="changeActivation(member)">{{member.isActive ? 'Deactivate' : 'Reactivate'}}</button>
                       }
                       <button
-                        class="btn btn-danger"
+                        class="member-remove"
                         type="button"
                         (click)="removeMember(member)"
                         [disabled]="saving() || !!editing()">
                         Remove
                       </button>
-                    </td>
+                    </div></td>
                   }
                 </tr>
               }
@@ -146,9 +143,8 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
             @if (!assigned().length) { <p class="book-note">No outlet access will be assigned.</p> }
             @if (!member.isActive) { <p class="book-note">Reactivate this member before editing assignments.</p> }
           }
-          <div class="book-actions"><button type="button" class="btn btn-secondary" [disabled]="assignmentBusy()" (click)="closeAssignments()">Close</button><button type="button" class="book-primary" [disabled]="!assignmentReady() || assignmentBusy() || !member.isActive" (click)="saveAssignments()">Save assignments</button></div>
+          <div class="book-actions"><button type="button" [disabled]="assignmentBusy()" (click)="closeAssignments()">Close</button><button type="button" class="book-primary" [disabled]="!assignmentReady() || assignmentBusy() || !member.isActive" (click)="saveAssignments()">Save assignments</button></div>
         </section>
-      }
       }
     </div>
   `
@@ -160,7 +156,6 @@ export class MembersComponent implements OnInit {
   private readonly tenant = inject(TenantService);
   private readonly auth = inject(AuthService);
   private generation = 0;
-  readonly showRoles = signal(false);
   readonly search = signal('');
   readonly statusFilter = signal('all');
   readonly visibleMembers = computed(() => this.members().filter(m =>
@@ -176,9 +171,14 @@ export class MembersComponent implements OnInit {
   constructor() {
     effect(() => {
       this.tenant.activeTenantId(); this.auth.user()?.id;
+      const canManage = this.permissionService.hasPermission('members:manage');
+      const request = ++this.rolesRequest;
+      this.assignableRoles.set([]);
+      this.newMemberRole = '';
       this.closeAssignments();
+      if (canManage) void this.loadAssignableRoles(request);
     });
-    inject(DestroyRef).onDestroy(() => { this.generation++; });
+    inject(DestroyRef).onDestroy(() => { this.generation++; this.rolesRequest++; });
   }
   closeAssignments(): void {
     this.generation++;
@@ -222,7 +222,22 @@ export class MembersComponent implements OnInit {
   readonly errorMessage = signal<string | null>(null);
 
   newMemberEmail = '';
-  newMemberRole: AppRole = 'staff';
+  readonly assignableRoles = signal<{id: string; label: string}[]>([]);
+  newMemberRole = '';
+  private rolesRequest = 0;
+
+  roleLabel(key: string): string {
+    return this.assignableRoles().find(role => role.id === key)?.label ?? key;
+  }
+
+  isOwnMembership(member: TenantMember): boolean {
+    return member.userId === this.auth.user()?.id;
+  }
+
+  roleIsAssignable(role: string): boolean {
+    return this.assignableRoles().some(option => option.id === role);
+  }
+
 
   async ngOnInit(): Promise<void> {
     await this.loadMembers();
@@ -240,7 +255,31 @@ export class MembersComponent implements OnInit {
     }
   }
 
+  private async loadAssignableRoles(request: number): Promise<void> {
+    try {
+      const roles = await this.membersService.getAssignableRoles();
+      if (request !== this.rolesRequest) return;
+      this.assignableRoles.set(roles);
+      this.newMemberRole = roles.find(role => role.id === 'staff')?.id ?? '';
+    } catch (error) {
+      if (request !== this.rolesRequest) return;
+      if (!(error instanceof HttpErrorResponse) || (error.status !== 404 && error.status !== 405)) {
+        this.errorMessage.set(extractApiErrorMessage(error));
+        return;
+      }
+
+      // A frontend reload can precede the API update in local development.
+      const roles: {id: string; label: string}[] = [
+        {id: 'admin', label: 'Admin'}, {id: 'staff', label: 'Staff'}, {id: 'viewer', label: 'Viewer'}
+      ];
+      if (this.permissionService.hasRole(['owner'])) roles.push({id: 'owner', label: 'Owner'});
+      this.assignableRoles.set(roles);
+      this.newMemberRole = 'staff';
+    }
+  }
+
   async addMember(): Promise<void> {
+    if (this.saving() || !this.newMemberRole || !this.roleIsAssignable(this.newMemberRole)) return;
     this.saving.set(true);
     this.errorMessage.set(null);
     try {
@@ -257,7 +296,8 @@ export class MembersComponent implements OnInit {
     }
   }
 
-  async changeRole(member: TenantMember, role: AppRole): Promise<void> {
+  async changeRole(member: TenantMember, role: string): Promise<void> {
+    if (this.saving() || !this.roleIsAssignable(role)) return;
     this.saving.set(true);
     this.errorMessage.set(null);
     try {

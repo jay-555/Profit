@@ -6,13 +6,13 @@
  @let loadError = current()?.error;
  @if (!scope()) {
    <app-page-state kind="empty" heading="Select an outlet" detail="Choose an accessible outlet in the restaurant header." />
- } @else if (!current() || current()?.loading) {
+ } @else if (!current() || (current()?.loading && !rows().length)) {
    <app-page-state kind="loading" heading="Loading restaurant floor…" />
  } @else if (loadError) {
    <app-page-state kind="error" heading="Unable to load live tables" [detail]="loadError" actionLabel="Try again" (action)="refresh()" />
  } @else if (!rows().length) {
    <app-page-state kind="empty" heading="No tables configured" detail="Add dining areas and tables for this outlet." />
-   <a routerLink="/setup/tables">Configure tables</a>
+   @if(permissions.hasPermission('tenant:manage')) { <a routerLink="/setup/tables">Configure tables</a> }
  } @else {
    <div class="live-summary">
      <div class="book-card">Total <strong>{{ counts().total }}</strong></div>
@@ -20,6 +20,7 @@
      <div class="book-card">Occupied <strong>{{ counts().occupied }}</strong></div>
      <div class="book-card">Cleaning <strong>{{ counts().cleaning }}</strong></div>
    </div>
+   @if(permissions.hasPermission('orders:read')) {
    <div class="book-card order-floor-summary" role="status">
      <strong>Outlet order summary · {{ sessionIds().length }} active sessions</strong>
      @if(orderTotals(); as totals){<span>{{ totals.orders }} active orders · {{ totals.subtotal | currency:'INR':'symbol':'1.2-2' }} subtotal</span>}
@@ -27,17 +28,18 @@
      @else {<span>Loading order totals…</span>}
      <small>All areas · excludes tax, discounts and payments</small>
    </div>
-   <div class="book-card live-filters">
-     <label>Area <select aria-label="Area" [disabled]="busy()" class="desk-input" [value]="area()" (change)="area.set($any($event.target).value); select(null)"><option value="">All areas</option>@for (a of areas(); track a.id) {<option [value]="a.id">{{ a.name }}</option>}</select></label>
-     <label>Status <select aria-label="Status" [disabled]="busy()" class="desk-input" [value]="status()" (change)="status.set($any($event.target).value); select(null)"><option value="all">All statuses</option><option value="available">Available</option><option value="occupied">Occupied</option><option value="cleaning">Cleaning</option></select></label>
+   }
+   <div class="book-card book-filters live-filters" role="group" aria-label="Floor filters">
+     <label>Area <select aria-label="Area" [disabled]="busy() || current()?.loading" class="desk-input" [value]="area()" (change)="area.set($any($event.target).value); select(null)"><option value="">All areas</option>@for (a of areas(); track a.id) {<option [value]="a.id">{{ a.name }}</option>}</select></label>
+     <label>Status <select aria-label="Status" [disabled]="busy() || current()?.loading" class="desk-input" [value]="status()" (change)="status.set($any($event.target).value); select(null)"><option value="all">All statuses</option><option value="available">Available</option><option value="occupied">Occupied</option><option value="cleaning">Cleaning</option></select></label>
    </div>
    @for (group of groups(); track group.id) {
      <section class="book-card"><h2>{{ group.name }}</h2><div class="live-grid">
        @for (t of group.tables; track t.tableId) {
-         <button type="button" class="live-table" [attr.data-status]="t.status" [attr.aria-pressed]="selectedId()===t.tableId" [disabled]="busy()" (click)="select(t.tableId)">
+         <button type="button" class="live-table" [attr.data-status]="t.status" aria-haspopup="dialog" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)">
            <strong>{{ t.label }}</strong><span>{{ t.seats }} seats</span><span class="live-status">{{ t.status }}</span>
            @if (t.guestCount !== null) {<span>{{ t.guestCount }} session guests</span>}
-           @if(t.status==='occupied' && t.sessionId){
+           @if(t.status==='occupied' && t.sessionId && permissions.hasPermission('orders:read')){
              @if(summaryMap().get(t.sessionId); as summary){
                <span>{{ summary.draftCount }} draft · {{ summary.confirmedCount }} confirmed</span>
                <strong>{{ summary.draftSubtotal + summary.confirmedSubtotal | currency:'INR':'symbol':'1.2-2' }}</strong>
@@ -50,35 +52,51 @@
      </div></section>
    } @empty { <app-page-state kind="empty" heading="No matching tables" actionLabel="Clear filters" (action)="clearFilters()" /> }
    @if (selected(); as t) {
-     <section class="book-card"><div class="book-bar"><h2>{{ t.label }} — {{ t.areaName }}</h2><div class="book-actions"><button type="button" [disabled]="busy()" (click)="select(null)">Close details</button></div></div>
-       <p>Status: {{ t.status }} · Capacity: {{ t.seats }} seats</p>
+     <dialog #tableDrawer class="book-card live-drawer" aria-labelledby="table-drawer-title" (cancel)="closeDrawer($event)"><div class="book-bar"><h2 id="table-drawer-title">Table {{ t.label }} in {{ t.areaName }}</h2><div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="closeDrawer()">Close details</button></div></div>
+       @if (notice(); as feedback) {
+         <p class="desk-alert" [class.is-error]="feedback.error" [attr.role]="feedback.error ? 'alert' : 'status'">{{ feedback.message }}</p>
+       }
+       <p class="book-note">Status: {{ t.status }} · Capacity: {{ t.seats }} seats</p>
        @if(t.sessionId){<p>Active dining session · {{ t.guestCount }} guests across {{ members().length }} table(s) · {{ capacity() }} combined seats</p>
-       <div class="live-grid">@for(m of members();track m.tableId){<button type="button" class="live-table" data-status="occupied" [disabled]="busy()" [attr.aria-pressed]="m.tableId===t.tableId" (click)="select(m.tableId)"><strong>{{ m.label }}</strong><span>{{ m.areaName }} · {{ m.seats }} seats</span></button>}</div>}
+       <div class="live-grid">@for(m of members();track m.tableId){<button type="button" class="live-table" data-status="occupied" [disabled]="busy() || current()?.loading" [attr.aria-pressed]="m.tableId===t.tableId" (click)="select(m.tableId)"><strong>{{ m.label }}</strong><span>{{ m.areaName }} · {{ m.seats }} seats</span></button>}</div>}
        <div class="desk-form">
        @if(t.status==='available' && !t.sessionId){
-         <label>Number of guests <input class="desk-input" type="number" min="1" [max]="t.seats" step="1" [disabled]="busy()" [value]="guests()" (input)="guests.set($any($event.target).valueAsNumber)" /></label>
-         <div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || !canChange(t,'open',guests())" (click)="change('open')">Open dining session</button></div>
+         @if(permissions.hasPermission('tables:manage')) {
+         <label>Number of guests <input class="desk-input" type="number" min="1" [max]="t.seats" step="1" [disabled]="busy() || current()?.loading" [value]="guests()" (input)="guests.set($any($event.target).valueAsNumber)" /></label>
+         @if (permissions.hasAllPermissions(['guests:read', 'guests:manage'])) {
+         @if (customerScope(); as customerContext) {
+           <app-dining-customer [scope]="customerContext" [disabled]="busy() || !!current()?.loading" (customerChange)="customer.set($event)" />
+         }
+         }
+         <div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || current()?.loading || !canChange(t,'open',guests())" (click)="change('open')">Open dining session</button></div>
+         }
        } @else if(t.status==='occupied' && t.sessionId){
-         <a [routerLink]="['/orders/session',t.sessionId]" [queryParams]="{outlet:scope()?.outlet}">View orders</a>
+         @if(permissions.hasAllPermissions(['orders:read', 'menu:read'])) {
+         <div class="book-actions"><a class="book-primary" [routerLink]="['/orders/session',t.sessionId]" [queryParams]="{outlet:scope()?.outlet}">Open orders</a></div>
+         }
+         @if(permissions.hasPermission('tables:manage')) {
          @if(groupAction(); as a){
            <h3>{{ a === 'merge' ? 'Merge table' : a === 'transfer' ? 'Transfer table' : 'Release table' }}</h3>
            @if(a!=='release'){
-             <label>Destination <select class="desk-input" [disabled]="busy()" [value]="destinationId()" (change)="destinationId.set($any($event.target).value)"><option value="">Select available table</option>@for(d of destinations();track d.tableId){<option [value]="d.tableId">{{ d.areaName }} · {{ d.label }} · {{ d.seats }} seats</option>}</select></label>
+             <label>Destination <select class="desk-input" [disabled]="busy() || current()?.loading" [value]="destinationId()" (change)="destinationId.set($any($event.target).value)"><option value="">Select available table</option>@for(d of destinations();track d.tableId){<option [value]="d.tableId">{{ d.areaName }} · {{ d.label }} · {{ d.seats }} seats</option>}</select></label>
              @if(!destinations().length){<p>No eligible destination tables.</p>}
            }
            @if(a==='release'){<p>Release {{ t.label }} for cleaning while keeping the session active.</p>}
            @if(a==='transfer'){<p>Move this assignment to the destination and mark {{ t.label }} for cleaning.</p>}
            @if(a==='merge'){<p>Attach the destination to this dining session.</p>}
-           <div class="book-actions"><button type="button" [disabled]="busy()" (click)="resetGroup()">Cancel</button><button type="button" class="book-primary" [disabled]="busy() || !groupAllowed()" (click)="submitGroup()">Confirm {{ a }}</button></div>
+           <div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="resetGroup()">Cancel</button><button type="button" class="book-primary" [disabled]="busy() || !groupAllowed()" (click)="submitGroup()">Confirm {{ a }}</button></div>
          } @else if(confirming()){
-           <p>Confirm closing this dining session and moving all {{ members().length }} assigned table(s) to cleaning. Order and billing checks are not integrated yet.</p>
-           <div class="book-actions"><button type="button" [disabled]="busy()" (click)="confirming.set(false)">Cancel</button><button type="button" class="book-primary" [disabled]="busy()" (click)="change('close')">Confirm close</button></div>
-         } @else {<div class="book-actions"><button type="button" [disabled]="busy()" (click)="beginGroup('transfer')">Transfer table</button><button type="button" [disabled]="busy()" (click)="beginGroup('merge')">Merge table</button><button type="button" [disabled]="busy() || !canRelease()" (click)="beginGroup('release')">Release table</button><button type="button" [disabled]="busy()" (click)="confirming.set(true)">Close dining session</button></div>}
+           <p>Confirm closing this dining session and moving all {{ members().length }} assigned table(s) to cleaning. Unresolved orders may prevent the session from closing.</p>
+           <div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="confirming.set(false)">Cancel</button><button type="button" class="book-primary" [disabled]="busy() || current()?.loading" (click)="change('close')">Confirm close</button></div>
+         } @else {<div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="beginGroup('transfer')">Transfer table</button><button type="button" [disabled]="busy() || current()?.loading" (click)="beginGroup('merge')">Merge table</button><button type="button" [disabled]="busy() || !canRelease()" (click)="beginGroup('release')">Release table</button><button type="button" [disabled]="busy() || current()?.loading" (click)="confirming.set(true)">Close dining session</button></div>}
+         }
        } @else if(t.status==='cleaning' && !t.sessionId){
+         @if(permissions.hasPermission('tables:manage')) {
          <div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || !canChange(t,'ready',guests())" (click)="change('ready')">Mark table ready</button></div>
+         }
        } @else {<p role="alert">Table and session status disagree. Refresh and contact your administrator if this persists.</p>}
        </div>
-     </section>
+     </dialog>
    }
  }
 </section>

@@ -15,6 +15,18 @@ export type Permission =
   | 'tenant:manage'
   | 'members:read'
   | 'members:manage'
+  | 'roles:read'
+  | 'roles:manage'
+  | 'tables:read'
+  | 'tables:manage'
+  | 'orders:read'
+  | 'orders:create'
+  | 'orders:update'
+  | 'orders:cancel'
+  | 'kot:read'
+  | 'kot:create'
+  | 'kot:update_status'
+  | 'billing:read'
   | 'properties:read'
   | 'properties:manage'
   | 'bookings:read'
@@ -30,6 +42,18 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
   owner: [
     'tenant:read',
     'tenant:manage',
+    'roles:read',
+    'roles:manage',
+    'tables:read',
+    'tables:manage',
+    'orders:read',
+    'orders:create',
+    'orders:update',
+    'orders:cancel',
+    'kot:read',
+    'kot:create',
+    'kot:update_status',
+    'billing:read',
     'members:read',
     'members:manage',
     'properties:read',
@@ -44,6 +68,7 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'menu:toggle_availability'
   ],
   admin: [
+    'roles:read',
     'tenant:read',
     'members:read',
     'members:manage',
@@ -82,17 +107,17 @@ export interface TenantMember {
   userId: string;
   email: string;
   fullName: string | null;
-  role: AppRole;
+  role: string;
   isActive: boolean;
   createdAt: string;
 }
 
 export interface AddTenantMemberRequest {
   email: string;
-  role: AppRole;
+  role: string;
 }
 
 export interface UpdateTenantMemberRequest {
-  role?: AppRole;
+  role?: string;
   isActive?: boolean;
 }

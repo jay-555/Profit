@@ -1,3 +1,4 @@
+using HospitalityOS.Domain.Constants;
 using Microsoft.Extensions.Configuration;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using Npgsql;
@@ -21,7 +22,7 @@ public sealed partial class KotRepository
         try {
             await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection") ?? throw new InvalidOperationException("Missing database connection"));
             await c.OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
-            await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,ct);
+            await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,write ? Permissions.KotUpdateStatus : Permissions.KotRead,ct);
             if(write) await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);
             NpgsqlCommand Sql(string sql){
                 var cmd=new NpgsqlCommand(sql,c,tx);

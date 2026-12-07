@@ -25,6 +25,10 @@ export class TenantMembersService {
     return firstValueFrom(this.http.put<{outletIds: string[]}>(`${this.baseUrl}/${memberId}/outlets`, {outletIds}));
   }
 
+  getAssignableRoles(): Promise<{id: string; label: string}[]> {
+    return firstValueFrom(this.http.get<{id: string; label: string}[]>(this.baseUrl + '/assignable-roles'));
+  }
+
   getMembers(): Promise<TenantMember[]> {
     return firstValueFrom(this.http.get<TenantMember[]>(this.baseUrl));
   }

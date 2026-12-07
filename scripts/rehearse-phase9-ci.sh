@@ -17,6 +17,7 @@ ALTER DATABASE postgres SET hospitalityos.disposable = 'YES';
 SQL
 python3 scripts/validate-migration-versions.py
 for file in supabase/migrations/*.sql; do p -f "$file"; done
+p -f supabase/tests/tenant_role_permissions_gate.sql
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 python3 scripts/build-phase9-migration-package.py > "$tmp/package.sql"

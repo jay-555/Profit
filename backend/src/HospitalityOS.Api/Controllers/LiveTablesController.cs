@@ -6,12 +6,12 @@ using HospitalityOS.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 namespace HospitalityOS.Api.Controllers;
-[ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet, RequirePermission(Permissions.TenantManage)]
+[ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet(AllowAssigned = true)]
 [Route("api/tenants/current/live-tables")]
 public sealed class LiveTablesController(ILiveDiningRepository repository, ITenantContext tenant, IOutletContext outlet, ICurrentUserService user, LiveTableNotifier notifier) : ControllerBase
 {
-    [HttpGet] public Task<IActionResult> Get(CancellationToken ct)=>Read(null,ct);
-    [HttpGet("{id:guid}")] public Task<IActionResult> GetOne(Guid id,CancellationToken ct)=>Read(id,ct);
+    [HttpGet] [RequirePermission(Permissions.TablesRead)] public Task<IActionResult> Get(CancellationToken ct)=>Read(null,ct);
+    [HttpGet("{id:guid}")] [RequirePermission(Permissions.TablesRead)] public Task<IActionResult> GetOne(Guid id,CancellationToken ct)=>Read(id,ct);
     private async Task<IActionResult> Read(Guid? id,CancellationToken ct)
     {
         if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
@@ -23,10 +23,10 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         } catch(LiveDiningAccessException) { return Forbid(); }
           catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
     }
-    [HttpPost("{id:guid}/open")] public Task<IActionResult> Open(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Open,ct);
-    [HttpPost("{id:guid}/close")] public Task<IActionResult> Close(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Close,ct);
-    [HttpPost("{id:guid}/ready")] public Task<IActionResult> Ready(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Ready,ct);
-    [HttpPost("{id:guid}/transfer")]
+    [HttpPost("{id:guid}/open")] [RequirePermission(Permissions.TablesManage)] public Task<IActionResult> Open(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Open,ct);
+    [HttpPost("{id:guid}/close")] [RequirePermission(Permissions.TablesManage)] public Task<IActionResult> Close(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Close,ct);
+    [HttpPost("{id:guid}/ready")] [RequirePermission(Permissions.TablesManage)] public Task<IActionResult> Ready(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Ready,ct);
+    [HttpPost("{id:guid}/transfer")] [RequirePermission(Permissions.TablesManage)]
     public async Task<IActionResult> Transfer(Guid id, LiveTableTransferRequest request, CancellationToken ct)
     {
         if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
@@ -38,7 +38,7 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         } catch(LiveDiningAccessException) { return Forbid(); }
           catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
     }
-    [HttpPost("{id:guid}/merge")]
+    [HttpPost("{id:guid}/merge")] [RequirePermission(Permissions.TablesManage)]
     public async Task<IActionResult> Merge(Guid id, LiveTableTransferRequest request, CancellationToken ct)
     {
         if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
@@ -50,7 +50,7 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         } catch(LiveDiningAccessException) { return Forbid(); }
           catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
     }
-    [HttpPost("{id:guid}/release")]
+    [HttpPost("{id:guid}/release")] [RequirePermission(Permissions.TablesManage)]
     public async Task<IActionResult> Release(Guid id, LiveTableRequest request, CancellationToken ct)
     {
         if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
@@ -62,18 +62,47 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         } catch(LiveDiningAccessException) { return Forbid(); }
           catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
     }
+    [HttpPost("customers/lookup")] [RequirePermission(Permissions.GuestsRead)]
+    public async Task<IActionResult> FindCustomer(DiningCustomerInput request, CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if (DiningCustomerRules.NormalizePhone(request.Phone) is not { } phone)
+            return Problem(statusCode: 400, detail: "Enter a valid phone number.");
+        Response.Headers.CacheControl = "no-store";
+        try
+        {
+            var match = await repository.FindCustomerAsync(t, o, u, phone, ct);
+            return Ok(new { customer = match });
+        }
+        catch (LiveDiningAccessException) { return Forbid(); }
+        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "Customer lookup is unavailable."); }
+    }
+
+    [HttpPut("sessions/{sessionId:guid}/customer")] [RequirePermission(Permissions.GuestsManage)]
+    public async Task<IActionResult> AttachCustomer(Guid sessionId, DiningCustomerInput request, CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        try
+        {
+            var result = await repository.AttachCustomerAsync(t, o, u, sessionId, request, ct);
+            return result.StatusCode == 204 ? NoContent() : Problem(statusCode: result.StatusCode, detail: result.Error);
+        }
+        catch (LiveDiningAccessException) { return Forbid(); }
+        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "Customer records are unavailable."); }
+    }
+
     private async Task<IActionResult> Change(Guid id,LiveTableRequest request,LiveTableAction action,CancellationToken ct)
     {
         if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
         if(request.Version is not long v) return BadRequest("Version is required.");
         try {
-            var result=await repository.ChangeAsync(t,o,u,id,action,v,request.GuestCount,ct);
+            var result=await repository.ChangeAsync(t,o,u,id,action,v,request.GuestCount,ct,request.Customer);
             if(result.StatusCode==204) { await notifier.AfterCommitAsync(t,o); return NoContent(); }
             return Problem(statusCode:result.StatusCode,detail:result.Error);
         } catch(LiveDiningAccessException) { return Forbid(); }
           catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
     }
 }
-public sealed record LiveTableRequest(long? Version,int? GuestCount);
+public sealed record LiveTableRequest(long? Version,int? GuestCount,DiningCustomerInput? Customer = null);
 
 public sealed record LiveTableTransferRequest(Guid? DestinationTableId,long? SourceVersion,long? DestinationVersion);

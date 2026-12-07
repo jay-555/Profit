@@ -1,0 +1,83 @@
+<div class="book-page">
+  <header class="book-bar">
+    <h1 class="book-title">Roles &amp; Permissions</h1>
+    <div class="book-actions">
+      @if (canManage()) {
+        <button class="book-primary" type="button" [disabled]="loading() || busy()" (click)="select(null)">Create role</button>
+      }
+    </div>
+  </header>
+
+  @if (error()) { <p class="alert-error" role="alert">{{ error() }}</p> }
+  @if (status()) { <p role="status">{{ status() }}</p> }
+  @if (loading()) {
+    <p role="status">Loading roles…</p>
+  } @else if (roles().length === 0 && error()) {
+    <button type="button" (click)="load()">Retry</button>
+  } @else {
+    <div class="role-workspace">
+      <nav class="book-card role-list" aria-label="Restaurant roles">
+        @for (role of roles(); track role.id) {
+          <button type="button" [attr.aria-pressed]="editor()?.role?.id === role.id" [disabled]="busy()" (click)="select(role)">
+            <strong>{{ role.label }}</strong>
+            <small>{{ role.isSystem ? 'Seeded' : 'Custom' }} · {{ role.permissionKeys.length }} {{ role.permissionKeys.length === 1 ? 'permission' : 'permissions' }}</small>
+          </button>
+        } @empty {
+          <p>No roles available.</p>
+        }
+      </nav>
+      @if (editor(); as form) {
+        <section class="book-card" aria-labelledby="role-editor-title">
+          <h2 id="role-editor-title">{{ form.role?.label ?? 'Create role' }}</h2>
+          <form (ngSubmit)="save(form)">
+            @if (editable()) {
+              <div class="role-fields">
+                <label>Display name<input class="desk-input" name="label" [(ngModel)]="form.label" maxlength="80" required /></label>
+                @if (!form.role) {
+                  <label>Role key
+                    <input class="desk-input" name="key" [(ngModel)]="form.key" pattern="[a-z][a-z0-9_]{0,39}" aria-describedby="role-key-help" required />
+                  </label>
+                  <small id="role-key-help">Start with a lowercase letter. Use lowercase letters, numbers, and underscores.</small>
+                }
+              </div>
+            }
+            <div class="grants">
+              @for (group of groups(); track group[0]) {
+                <fieldset [disabled]="!editable() || busy()">
+                  <legend>{{ group[0] }}</legend>
+                  @for (key of group[1]; track key) {
+                    <label class="grant">
+                      <input type="checkbox" [checked]="form.grants.includes(key)" [disabled]="!canDelegate(key)"
+                        (change)="toggle(key, $any($event.target).checked)" />
+                      {{ labelFor(key) }}
+                    </label>
+                  }
+                </fieldset>
+              }
+            </div>
+            <div class="book-actions">
+              @if (editable()) {
+                <button class="book-primary" type="submit" [disabled]="busy() || !form.label.trim() || !form.key">Save role</button>
+                @if (form.role; as role) {
+                  @if (deletePending()) {
+                    <span>Delete {{ role.label }}?</span>
+                    <button type="button" [disabled]="busy()" (click)="remove(role)">Confirm deletion</button>
+                    <button type="button" [disabled]="busy()" (click)="deletePending.set(false)">Cancel</button>
+                  } @else {
+                    <button type="button" [disabled]="busy()" (click)="deletePending.set(true)">Delete role</button>
+                  }
+                } @else {
+                  <button type="button" [disabled]="busy()" (click)="cancelCreate()">Cancel</button>
+                }
+              } @else if (canManage() && form.role) {
+                @if (form.role; as role) {
+                  <button type="button" [disabled]="!canUseTemplate(role)" (click)="select(null, role)">Use as template</button>
+                }
+              }
+            </div>
+          </form>
+        </section>
+      }
+    </div>
+  }
+</div>

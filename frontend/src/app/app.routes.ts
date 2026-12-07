@@ -109,13 +109,13 @@ export const routes: Routes = [
       },
       {
         path: 'kitchen',
-        canActivate: [permissionGuard(DESK_ACCESS.liveTables), setupRequiredGuard],
+        canActivate: [permissionGuard(DESK_ACCESS.kitchen), setupRequiredGuard],
         loadComponent: () => import('./features/kitchen/kitchen.component').then(m => m.KitchenComponent)
       },
       {
         path: 'orders/session/:sessionId',
         canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
-        canActivate: [permissionGuard(DESK_ACCESS.liveTables), setupRequiredGuard],
+        canActivate: [permissionGuard(DESK_ACCESS.orders, 'menu:read', DESK_ACCESS.liveTables), setupRequiredGuard],
         loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
       },
       {
@@ -183,6 +183,18 @@ export const routes: Routes = [
         canActivate: [permissionGuard(DESK_ACCESS.team), setupRequiredGuard],
         loadComponent: () =>
           import('./features/members/members.component').then((m) => m.MembersComponent)
+      },
+      {
+        path: 'members/:memberId/access',
+        canActivate: [permissionGuard('roles:read', 'roles:manage', 'members:manage')],
+        loadComponent: () =>
+          import('./features/members/member-access.component').then(m => m.MemberAccessComponent)
+      },
+      {
+        path: 'settings/roles',
+        canActivate: [permissionGuard('roles:read')],
+        loadComponent: () =>
+          import('./features/members/tenant-roles.component').then(m => m.TenantRolesComponent)
       },
       {
         path: 'settings',

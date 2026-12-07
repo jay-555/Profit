@@ -8,6 +8,9 @@ public sealed class TenantMembershipService : ITenantMembershipService
 {
     private readonly ITenantMembershipRepository _repository;
 
+    private static bool IsRoleKey(string key) =>
+        System.Text.RegularExpressions.Regex.IsMatch(key, "^[a-z][a-z0-9_]{0,39}$");
+
     public TenantMembershipService(ITenantMembershipRepository repository)
     {
         _repository = repository;
@@ -38,7 +41,7 @@ public sealed class TenantMembershipService : ITenantMembershipService
         CancellationToken cancellationToken = default)
     {
         var normalizedRole = role.Trim().ToLowerInvariant();
-        if (!AppRoles.IsValid(normalizedRole))
+        if (!IsRoleKey(normalizedRole) || !await _repository.RoleExistsAsync(tenantId, normalizedRole, cancellationToken))
         {
             return new MemberMutationResult(false, 400, "Invalid role specified.");
         }
@@ -57,6 +60,7 @@ public sealed class TenantMembershipService : ITenantMembershipService
 
         TenantMemberDto? added;
         try { added = await _repository.AddMemberAsync(tenantId, profile, normalizedRole, actorId, actorRole, cancellationToken); }
+        catch (RoleMutationException ex) { return new MemberMutationResult(false, ex.Status, ex.Message); }
         catch (MembershipMutationConflictException) { return new MemberMutationResult(false, 409, "Membership changed. Refresh and retry."); }
         if (added is null)
         {
@@ -75,7 +79,7 @@ public sealed class TenantMembershipService : ITenantMembershipService
         Guid actorId,
         CancellationToken cancellationToken = default)
     {
-        if (role is not null && !AppRoles.IsValid(role.Trim()))
+        if (role is not null && !IsRoleKey(role.Trim().ToLowerInvariant()))
         {
             return new MemberMutationResult(false, 400, "Invalid role specified.");
         }
@@ -115,6 +119,7 @@ public sealed class TenantMembershipService : ITenantMembershipService
         {
             await _repository.UpdateMemberAsync(tenantId, memberId, targetRole, targetActive, actorId, actorRole, existing, cancellationToken);
         }
+        catch (RoleMutationException ex) { return new MemberMutationResult(false, ex.Status, ex.Message); }
         catch (MembershipMutationConflictException)
         {
             return new MemberMutationResult(false, 409, "Membership changed or mutation would remove the last active owner. Refresh and retry.");
@@ -156,6 +161,7 @@ public sealed class TenantMembershipService : ITenantMembershipService
         {
             await _repository.RemoveMemberAsync(tenantId, memberId, actorId, actorRole, existing, cancellationToken);
         }
+        catch (RoleMutationException ex) { return new MemberMutationResult(false, ex.Status, ex.Message); }
         catch (MembershipMutationConflictException)
         {
             return new MemberMutationResult(false, 409, "Membership changed or mutation would remove the last active owner. Refresh and retry.");

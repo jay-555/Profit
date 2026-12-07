@@ -13,6 +13,7 @@ public static class RolePermissions
                 Permissions.TenantRead,
                 Permissions.MembersRead,
                 Permissions.MembersManage,
+                Permissions.RolesRead,
                 Permissions.PropertiesRead,
                 Permissions.PropertiesManage,
                 Permissions.BookingsRead,

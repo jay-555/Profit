@@ -4,7 +4,8 @@ public sealed record UserTenantDto(
     Guid TenantId,
     string Name,
     string Slug,
-    string Role);
+    string Role,
+    IReadOnlyCollection<string>? Permissions = null);
 
 public sealed record TenantMemberDto(
     Guid MemberId,

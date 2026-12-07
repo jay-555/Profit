@@ -1,6 +1,8 @@
 namespace HospitalityOS.Application.Abstractions.Tenancy;
 public sealed record LiveTableDto(Guid TableId, Guid AreaId, string AreaName, string Label, int Seats, string Status, long Version, Guid? SessionId, int? GuestCount);
 public sealed record LiveTableResult(int StatusCode, string? Error = null);
+public sealed record DiningCustomerInput(string? Phone, string? Name);
+public sealed record DiningCustomerMatch(string? Name);
 public enum LiveTableAction { Open, Close, Ready }
 public interface ILiveDiningRepository
 {
@@ -8,7 +10,9 @@ public interface ILiveDiningRepository
     Task<LiveTableResult> MergeAsync(Guid tenant, Guid outlet, Guid actor, Guid source, Guid destination, long sourceVersion, long destinationVersion, CancellationToken ct);
     Task<LiveTableResult> ReleaseAsync(Guid tenant, Guid outlet, Guid actor, Guid table, long version, CancellationToken ct);
     Task<LiveTableResult> TransferAsync(Guid tenant, Guid outlet, Guid actor, Guid source, Guid destination, long sourceVersion, long destinationVersion, CancellationToken ct);
-    Task<LiveTableResult> ChangeAsync(Guid tenant, Guid outlet, Guid actor, Guid table, LiveTableAction action, long version, int? guests, CancellationToken ct);
+    Task<LiveTableResult> ChangeAsync(Guid tenant, Guid outlet, Guid actor, Guid table, LiveTableAction action, long version, int? guests, CancellationToken ct, DiningCustomerInput? customer = null);
+    Task<DiningCustomerMatch?> FindCustomerAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct);
+    Task<LiveTableResult> AttachCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, DiningCustomerInput customer, CancellationToken ct);
 }
 public sealed class LiveDiningUnavailableException : Exception { }
 public sealed class LiveDiningAccessException : Exception { }

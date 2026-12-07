@@ -35,7 +35,7 @@ export class OrderWorkspaceStore implements OnDestroy {
   private readonly unblock=this.outlets.registerBlocker(()=>this.pending());
   readonly scope=computed<Scope|null>(()=>{
     const t=this.tenant.activeTenant(),o=this.outlets.selected(),u=this.auth.user();
-    return t?.role==='owner'&&o?.isActive&&o.tenantId===t.tenantId&&u
+    return t&&o?.isActive&&o.tenantId===t.tenantId&&u
       ?{tenantId:t.tenantId,outletId:o.id,userId:u.id}:null;
   },{equal:(a,b)=>a===b||!!a&&!!b&&a.tenantId===b.tenantId&&a.outletId===b.outletId&&a.userId===b.userId});
   private readonly current=computed(()=>{const s=this.state();return s&&s.scope===this.scope()?s:null;});

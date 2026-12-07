@@ -24,26 +24,16 @@
     },
     {
       "sequence": 5,
-      "file": "restaurant_role_integration.sql",
-      "hostedDisposition": "pending"
-    },
-    {
-      "sequence": 6,
-      "file": "staff_outlet_assignments.sql",
-      "hostedDisposition": "pending"
-    },
-    {
-      "sequence": 7,
       "file": "outlet_variant_overrides.sql",
       "hostedDisposition": "pending"
     },
     {
-      "sequence": 8,
+      "sequence": 6,
       "file": "outlet_modifier_overrides.sql",
       "hostedDisposition": "pending"
     },
     {
-      "sequence": 9,
+      "sequence": 7,
       "file": "order_foundation.sql",
       "hostedDisposition": "pending"
     }

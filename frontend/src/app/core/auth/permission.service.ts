@@ -16,7 +16,7 @@ export class PermissionService {
 
   readonly permissions = computed<readonly Permission[]>(() => {
     const role = this.currentRole();
-    return role ? ROLE_PERMISSIONS[role] : [];
+    return this.tenantService.activeTenant()?.permissions ?? (role ? ROLE_PERMISSIONS[role] : []);
   });
 
   hasPermission(permission: Permission): boolean {

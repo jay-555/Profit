@@ -1,3 +1,5 @@
+import { PermissionService } from '../../core/auth/permission.service';
+import { DiningCustomerComponent } from '../live-tables/dining-customer.component';
 import { KotDispatchComponent } from './kot-dispatch.component';
 import { DestroyRef, HostListener } from '@angular/core';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
@@ -20,7 +22,7 @@ import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery } from './order-recovery';
 
-@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
+@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
   templateUrl:'./order-workspace.component.html',styleUrl:'./order-workspace.component.css'})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
@@ -72,7 +74,7 @@ export class OrderWorkspaceComponent {
   readonly preset=signal('');
   readonly acknowledged=signal(false);
   readonly finalReason=computed(()=>cancellationReason(this.preset(),this.reason()));
-  readonly validReview=computed(()=>{const r=this.review(),d=this.details();return !!r&&!!d&&r.context===this.context()&&r.id===d.order.id&&r.version===d.order.version&&this.canEdit()&&(r.action==='confirm'?d.items.length>0:!!this.finalReason()&&this.acknowledged());});
+  readonly validReview=computed(()=>{const r=this.review(),d=this.details();return !!r&&!!d&&r.context===this.context()&&r.id===d.order.id&&r.version===d.order.version&&(r.action==='confirm'?this.canEdit()&&d.items.length>0:this.canCancel()&&!!this.finalReason()&&this.acknowledged());});
   readonly feedback=signal('');
   private key(ctx:NonNullable<ReturnType<typeof this.context>>){return recoveryKey(ctx.scope,ctx.session);}
   private clearAttempt(ctx:NonNullable<ReturnType<typeof this.context>>,id:string){
@@ -88,13 +90,13 @@ export class OrderWorkspaceComponent {
 
   beginReview(action:'confirm'|'cancel'){
     const d=this.details(),context=this.context();
-    if(this.unsaved()||!context||!this.canEdit()||!d||(action==='confirm'&&!d.items.length))return;
+    if(this.unsaved()||!context||(action==='cancel'?!this.canCancel():!this.canEdit())||!d||(action==='confirm'&&!d.items.length))return;
     this.customization.set(null);this.reason.set('');this.preset.set('');this.acknowledged.set(false);this.feedback.set('');
     this.review.set({context,id:d.order.id,version:d.order.version,action});
   }
   async submitReview(){
     const ctx=this.context(),d=this.details(),review=this.review();
-    if(!ctx||!d||!review||!this.validReview())return;
+    if(!ctx||!d||!review||!this.validReview()||(review.action==='cancel'?!this.canCancel():!this.canEdit()))return;
     const reason=this.finalReason();
     if(review.action==='cancel'&&!reason)return;
     if(review.action==='confirm'&&!d.items.length)return;
@@ -104,7 +106,12 @@ export class OrderWorkspaceComponent {
     if(this.context()===ctx&&this.details()?.order.id===review.id&&this.details()?.order.status===expected&&!this.store.recoveryRequired())
       this.feedback.set('Order '+expected+'.');
   }
-  readonly canEdit=computed(()=>!!this.current()&&!!this.details()&&this.store.editable()&&!this.pendingCreate());
+  readonly permissions = inject(PermissionService);
+  readonly canEdit=computed(()=>this.permissions.hasPermission('orders:update')&&this.draftActionAvailable());
+  readonly canCancel = computed(() => this.permissions.hasPermission('orders:cancel') && this.draftActionAvailable());
+  private draftActionAvailable(): boolean {
+    return !!this.current() && !!this.details() && this.store.editable() && !this.pendingCreate();
+  }
   private readonly pageOffset=signal(0);
   readonly offset=this.pageOffset.asReadonly();
   private readonly known=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;orders:OrderHeader[]}|null>(null);
@@ -119,7 +126,7 @@ export class OrderWorkspaceComponent {
     return [...merged.values()];
   });
   async createDraft(){
-    if(this.unsaved())return;
+    if(!this.permissions.hasPermission('orders:create') || this.unsaved())return;
     this.customization.set(null);this.review.set(null);
     const ctx=this.context();
     if(!ctx||!this.current()||this.store.busy()||this.store.loading()||this.store.recoveryRequired()&&!this.pendingCreate())return;
