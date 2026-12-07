@@ -163,6 +163,22 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(BillingOutcome.Conflict,(await billing.IssueAsync(scope,issue with {PreviewFingerprint=new string('0',64)},ct)).Outcome);
             Assert.Equal(BillingOutcome.NotFound,(await billing.IssueAsync(scope with {OutletId=other},issue,ct)).Outcome);
             Assert.Equal(BillingOutcome.Forbidden,(await billing.IssueAsync(scope with {ActorId=Guid.NewGuid()},issue,ct)).Outcome);
+            // Force failure at the last write, after sequence, header, lines and tax inserts.
+            await Sql("CREATE FUNCTION public.billing_fixture_fail_event() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN IF NEW.outlet_id::text = TG_ARGV[0] THEN RAISE EXCEPTION 'forced billing audit failure'; END IF; RETURN NEW; END $");
+            try
+            {
+                await Sql("CREATE TRIGGER billing_fixture_fail_event BEFORE INSERT ON public.restaurant_bill_events FOR EACH ROW EXECUTE FUNCTION public.billing_fixture_fail_event('"+outlet.ToString("D")+"')");
+                Assert.Equal(BillingOutcome.Unavailable,(await billing.IssueAsync(scope,issue,ct)).Outcome);
+                Assert.Equal(0L,await Count("restaurant_bills"));
+                Assert.Equal(0L,await Count("restaurant_bill_lines"));
+                foreach(var name in new[]{"restaurant_bill_tax_components","restaurant_bill_events","restaurant_bill_sequences"})
+                    Assert.Equal(0L,(long)(await Sql("SELECT count(*) FROM public."+name+" WHERE outlet_id=@o",("o",outlet)))!);
+            }
+            finally
+            {
+                await Sql("DROP TRIGGER IF EXISTS billing_fixture_fail_event ON public.restaurant_bill_events");
+                await Sql("DROP FUNCTION IF EXISTS public.billing_fixture_fail_event()");
+            }
             var issued=await Task.WhenAll(billing.IssueAsync(scope,issue,ct),billing.IssueAsync(scope,issue,ct));
             Assert.Single(issued.Where(x=>x.Outcome==BillingOutcome.Created));
             Assert.Single(issued.Where(x=>x.Outcome==BillingOutcome.Success));
