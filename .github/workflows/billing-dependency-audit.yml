@@ -45,6 +45,9 @@ jobs:
                   raise SystemExit('npm audit evidence unavailable')
               counts = d['metadata']['vulnerabilities']
               print(name, counts)
+              for package, finding in sorted(d['vulnerabilities'].items()):
+                  if finding['severity'] in ('high', 'critical'):
+                      print(name, package, finding['severity'], finding['range'], 'fix:', finding['fixAvailable'])
               failed |= bool(counts['high'] or counts['critical'])
           codes = dict(line.split('=', 1) for line in (p/'exit-codes.txt').read_text().splitlines())
           if codes['nuget'] != '0' or any(codes[k] not in ('0','1') for k in ('npm-all','npm-runtime')):
