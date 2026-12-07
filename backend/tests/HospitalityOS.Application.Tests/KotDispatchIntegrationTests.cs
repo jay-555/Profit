@@ -191,6 +191,28 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(2L,(long)(await Sql("SELECT next_number FROM public.restaurant_bill_sequences WHERE outlet_id=@o",("o",outlet)))!);
             Assert.Equal(BillingOutcome.Conflict,(await billing.IssueAsync(scope,issue with {OperationId=Guid.NewGuid()},ct)).Outcome);
             Assert.Equal(BillingOutcome.Conflict,(await billing.IssueAsync(scope,issue with {PreviewFingerprint=new string('0',64)},ct)).Outcome);
+            var billId=issued[0].Data!.Id;
+            // Historical reads must not depend on current tax/receipt configuration.
+            config[prefix+"Approved"]="false";
+            var detail=Assert.IsType<IssuedBill>((await billing.DetailAsync(scope,billId,ct)).Data);
+            Assert.Equal(issued[0].Data!.Totals,detail.Totals);
+            Assert.Equal(issued[0].Data!.BillNumber,detail.BillNumber);
+            Assert.Equal(2,detail.Lines.Count);
+            var history=Assert.IsType<BillAuditPage>((await billing.EventsAsync(scope,billId,0,1,ct)).Data);
+            Assert.False(history.HasMore);
+            var evt=Assert.Single(history.Events);
+            Assert.Equal(0L,evt.Version);
+            Assert.Equal("issued",evt.EventType);
+            Assert.Equal(actor,evt.ActorId);
+            Assert.Empty(Assert.IsType<BillAuditPage>((await billing.EventsAsync(scope,billId,1,1,ct)).Data).Events);
+            Assert.Equal(BillingOutcome.Invalid,(await billing.EventsAsync(scope,billId,-1,50,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Invalid,(await billing.EventsAsync(scope,billId,0,101,ct)).Outcome);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.DetailAsync(scope with {OutletId=other},billId,ct)).Outcome);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.EventsAsync(scope with {OutletId=other},billId,0,50,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Forbidden,(await billing.DetailAsync(scope with {ActorId=Guid.NewGuid()},billId,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Forbidden,(await billing.EventsAsync(scope with {ActorId=Guid.NewGuid()},billId,0,50,ct)).Outcome);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.DetailAsync(scope,Guid.NewGuid(),ct)).Outcome);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.EventsAsync(scope,Guid.NewGuid(),0,50,ct)).Outcome);
             var unchanged=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,order,ct)).Data);
             Assert.Equal("confirmed",unchanged.Order.Status);
             Assert.Equal(3L,unchanged.Order.Version);
