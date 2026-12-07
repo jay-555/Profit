@@ -29,9 +29,13 @@ public sealed class KotDispatchIntegrationTests
             return await cmd.ExecuteScalarAsync(ct);
         }
         Assert.Equal("YES",await Sql("SELECT current_setting('hospitalityos.disposable',true)"));
-        var other=Guid.NewGuid();var outlet=Guid.NewGuid();var category=Guid.NewGuid();var stationA=Guid.NewGuid();var stationB=Guid.NewGuid();
+        var foreignTenant=Guid.NewGuid();var foreignActor=Guid.NewGuid();var foreignOutlet=Guid.NewGuid();var other=Guid.NewGuid();var outlet=Guid.NewGuid();var category=Guid.NewGuid();var stationA=Guid.NewGuid();var stationB=Guid.NewGuid();
         var menuA=Guid.NewGuid();var menuB=Guid.NewGuid();var order=Guid.NewGuid();var dispatch=Guid.NewGuid();
         try{
+            await Sql("INSERT INTO auth.users(id,email) VALUES(@a,@email)",("a",foreignActor),("email",foreignActor+"@example.invalid"));
+            await Sql("INSERT INTO public.tenants(id,name,slug) VALUES(@t,'Billing isolation',@slug)",("t",foreignTenant),("slug",foreignTenant.ToString()));
+            await Sql("INSERT INTO public.tenant_members(tenant_id,user_id,role) VALUES(@t,@a,'owner')",("t",foreignTenant),("a",foreignActor));
+            await Sql("INSERT INTO public.outlets(id,tenant_id,name) VALUES(@o,@t,'Foreign billing fixture')",("o",foreignOutlet),("t",foreignTenant));
             await Sql("INSERT INTO public.outlets(id,tenant_id,name) VALUES(@o,@t,'KOT fixture')",("o",outlet),("t",tenant));
             await Sql("INSERT INTO public.outlets(id,tenant_id,name) VALUES(@o,@t,'KOT isolation fixture')",("o",other),("t",tenant));
             var area=(Guid)(await Sql("INSERT INTO public.dining_areas(outlet_id,name) VALUES(@o,'Kitchen test') RETURNING id",("o",outlet)))!;
@@ -213,6 +217,38 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(BillingOutcome.Forbidden,(await billing.EventsAsync(scope with {ActorId=Guid.NewGuid()},billId,0,50,ct)).Outcome);
             Assert.Equal(BillingOutcome.NotFound,(await billing.DetailAsync(scope,Guid.NewGuid(),ct)).Outcome);
             Assert.Equal(BillingOutcome.NotFound,(await billing.EventsAsync(scope,Guid.NewGuid(),0,50,ct)).Outcome);
+            // A real owner in a different tenant must not discover the populated bill.
+            var foreignScope=new BillingScope(foreignTenant,foreignOutlet,foreignActor);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.DetailAsync(foreignScope,billId,ct)).Outcome);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.EventsAsync(foreignScope,billId,0,50,ct)).Outcome);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.IssueAsync(foreignScope,issue,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Forbidden,(await billing.DetailAsync(scope with {ActorId=foreignActor},billId,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Forbidden,(await billing.IssueAsync(scope with {ActorId=foreignActor},issue,ct)).Outcome);
+            config[prefix+"Approved"]="true";
+            async Task<BillIssueRequest> PrepareAnother()
+            {
+                var id=Guid.NewGuid();
+                Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,session,id,ct)).StatusCode);
+                Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,id,Guid.NewGuid(),menuA,0,1,null,OrderItemAction.Add,ct)).StatusCode);
+                Assert.Equal(200,(await orders.ConfirmAsync(tenant,outlet,actor,id,1,ct)).StatusCode);
+                var sent=await kot.DispatchAsync(tenant,outlet,actor,id,Guid.NewGuid(),2,ct);
+                Assert.Equal(201,sent.StatusCode);
+                var ticket=Assert.Single(sent.Tickets!);
+                foreach(var (action,version) in new[]{("start",0L),("ready",1L),("serve",2L)})
+                    Assert.Equal(200,(await kot.TransitionAsync(tenant,outlet,actor,ticket.Id,version,action,ct)).StatusCode);
+                var req=new BillPreviewRequest(id,2,Array.Empty<RequestedItemDiscount>(),null);
+                var p=Assert.IsType<BillPreview>((await billing.PreviewAsync(scope,req,ct)).Data);
+                return new BillIssueRequest(req,Guid.NewGuid(),p.PreviewFingerprint);
+            }
+            var nextA=await PrepareAnother();
+            var nextB=await PrepareAnother();
+            Assert.Equal(BillingOutcome.Conflict,(await billing.IssueAsync(scope,nextA with {OperationId=issue.OperationId},ct)).Outcome);
+            var parallel=await Task.WhenAll(billing.IssueAsync(scope,nextA,ct),billing.IssueAsync(scope,nextB,ct));
+            Assert.All(parallel,r=>Assert.Equal(BillingOutcome.Created,r.Outcome));
+            Assert.Equal(new[]{"TEST/000000002","TEST/000000003"},parallel.Select(r=>r.Data!.BillNumber).OrderBy(n=>n).ToArray());
+            Assert.Equal(4L,(long)(await Sql("SELECT next_number FROM public.restaurant_bill_sequences WHERE outlet_id=@o",("o",outlet)))!);
+            Assert.Equal(3L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bills WHERE outlet_id=@o",("o",outlet)))!);
+            Assert.Equal(3L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_events WHERE outlet_id=@o",("o",outlet)))!);
             var unchanged=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,order,ct)).Data);
             Assert.Equal("confirmed",unchanged.Order.Status);
             Assert.Equal(3L,unchanged.Order.Version);
@@ -238,7 +274,12 @@ public sealed class KotDispatchIntegrationTests
                 DELETE FROM public.kitchen_stations WHERE outlet_id=@o AND tenant_id=@t;
                 DELETE FROM public.menu_categories WHERE id=@c AND tenant_id=@t;
                 DELETE FROM public.outlets WHERE id IN (@o,@other) AND tenant_id=@t;
+                DELETE FROM public.outlets WHERE id=@fo AND tenant_id=@ft;
+                DELETE FROM public.tenant_members WHERE tenant_id=@ft AND user_id=@fa;
+                DELETE FROM public.tenants WHERE id=@ft;
+                DELETE FROM auth.users WHERE id=@fa;
                 """;
+            cleanup.Parameters.AddWithValue("fo",foreignOutlet);cleanup.Parameters.AddWithValue("ft",foreignTenant);cleanup.Parameters.AddWithValue("fa",foreignActor);
             cleanup.Parameters.AddWithValue("other",other);cleanup.Parameters.AddWithValue("o",outlet);cleanup.Parameters.AddWithValue("t",tenant);
             cleanup.Parameters.AddWithValue("m1",menuA);cleanup.Parameters.AddWithValue("m2",menuB);cleanup.Parameters.AddWithValue("c",category);
             await cleanup.ExecuteNonQueryAsync(CancellationToken.None);
