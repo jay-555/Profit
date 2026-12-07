@@ -1,0 +1,35 @@
+using HospitalityOS.Api.Authorization;
+using HospitalityOS.Application.Abstractions.Authentication;
+using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Application.Billing;
+using HospitalityOS.Domain.Constants;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
+
+namespace HospitalityOS.Api.Controllers;
+
+[ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet, RequirePermission(Permissions.TenantManage)]
+[Route("api/tenants/current/billing")]
+public sealed class CheckoutBillingController(IBillingRepository repository, ITenantContext tenant, IOutletContext outlet, ICurrentUserService user, IConfiguration configuration):ControllerBase
+{
+    [HttpPost("preview")]
+    public async Task<IActionResult> Preview(CheckoutPreviewInput input,CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if(new[]{"Orders:Enabled","Kot:Enabled","Billing:Enabled"}.Any(key=>!string.Equals(configuration[key],"true",StringComparison.OrdinalIgnoreCase)))
+            return Problem(statusCode:503,detail:"Checkout is disabled.");
+        if(input.ExpectedOrderVersion is null || input.ItemDiscounts is null) return BadRequest();
+        var result=await repository.PreviewAsync(new(t,o,u),new(input.OrderId,input.ExpectedOrderVersion.Value,input.ItemDiscounts,input.BillDiscount),ct);
+        return result.Outcome switch
+        {
+            BillingOutcome.Success=>Ok(result.Data),
+            BillingOutcome.Forbidden=>Forbid(),
+            BillingOutcome.Invalid=>Problem(statusCode:400,detail:result.ErrorCode),
+            BillingOutcome.NotFound=>Problem(statusCode:404,detail:result.ErrorCode),
+            BillingOutcome.Conflict=>Problem(statusCode:409,detail:result.ErrorCode),
+            _=>Problem(statusCode:503,detail:result.ErrorCode)
+        };
+    }
+}
+public sealed record CheckoutPreviewInput(Guid OrderId,long? ExpectedOrderVersion,IReadOnlyList<RequestedItemDiscount>? ItemDiscounts,RequestedDiscount? BillDiscount);
