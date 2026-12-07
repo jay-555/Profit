@@ -243,6 +243,26 @@ public sealed class KotDispatchIntegrationTests
             var nextA=await PrepareAnother();
             var nextB=await PrepareAnother();
             Assert.Equal(BillingOutcome.Conflict,(await billing.IssueAsync(scope,nextA with {OperationId=issue.OperationId},ct)).Outcome);
+            // Revoke a dedicated owner after preview; even an exact replay must reauthorize.
+            var revokedActor=Guid.NewGuid();
+            var revokedScope=scope with {ActorId=revokedActor};
+            await Sql("INSERT INTO auth.users(id,email) VALUES(@a,@email)",("a",revokedActor),("email",revokedActor+"@example.invalid"));
+            try{
+                await Sql("INSERT INTO public.tenant_members(tenant_id,user_id,role) VALUES(@t,@a,'owner')",("t",tenant),("a",revokedActor));
+                Assert.Equal(BillingOutcome.Success,(await billing.PreviewAsync(revokedScope,nextA.Preview,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Success,(await billing.DetailAsync(revokedScope,billId,ct)).Outcome);
+                await Sql("UPDATE public.tenant_members SET is_active=false WHERE tenant_id=@t AND user_id=@a",("t",tenant),("a",revokedActor));
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.PreviewAsync(revokedScope,nextA.Preview,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.IssueAsync(revokedScope,nextA,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.IssueAsync(revokedScope,issue,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.DetailAsync(revokedScope,billId,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.EventsAsync(revokedScope,billId,0,50,ct)).Outcome);
+                Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bills WHERE outlet_id=@o",("o",outlet)))!);
+                Assert.Equal(2L,(long)(await Sql("SELECT next_number FROM public.restaurant_bill_sequences WHERE outlet_id=@o",("o",outlet)))!);
+            }finally{
+                await Sql("DELETE FROM public.tenant_members WHERE tenant_id=@t AND user_id=@a",("t",tenant),("a",revokedActor));
+                await Sql("DELETE FROM auth.users WHERE id=@a",("a",revokedActor));
+            }
             var parallel=await Task.WhenAll(billing.IssueAsync(scope,nextA,ct),billing.IssueAsync(scope,nextB,ct));
             Assert.All(parallel,r=>Assert.Equal(BillingOutcome.Created,r.Outcome));
             Assert.Equal(new[]{"TEST/000000002","TEST/000000003"},parallel.Select(r=>r.Data!.BillNumber).OrderBy(n=>n).ToArray());
