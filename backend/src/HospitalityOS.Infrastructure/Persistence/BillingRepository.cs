@@ -13,16 +13,30 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
     public async Task<BillingResult<BillPreview>> PreviewAsync(BillingScope scope, BillPreviewRequest request, CancellationToken ct)
     {
         BillingResult<BillPreview> Fail(BillingOutcome outcome,string code)=>new(outcome,ErrorCode:code);
-        if(request.OrderId==Guid.Empty || request.ExpectedOrderVersion<0 || request.ItemDiscounts is null ||
-           request.ItemDiscounts.Count>1000 || request.ItemDiscounts.Any(x=>x is null || x.Discount is null) ||
-           request.ItemDiscounts.Select(x=>x.OrderItemId).Distinct().Count()!=request.ItemDiscounts.Count)
-            return Fail(BillingOutcome.Invalid,"invalid_request");
         try
         {
             await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection"));
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
             await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,ct);
+            var result=await CalculatePreviewAsync(c,tx,scope,request,_=>{},ct);
+            await tx.CommitAsync(ct);
+            return result;
+        }
+        catch(LiveDiningAccessException){return Fail(BillingOutcome.Forbidden,"access_denied");}
+        catch(ArgumentException){return Fail(BillingOutcome.Unavailable,"invalid_financial_policy_or_data");}
+        catch(OverflowException){return Fail(BillingOutcome.Unavailable,"financial_bound_exceeded");}
+        catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.SerializationFailure || e.SqlState==PostgresErrorCodes.DeadlockDetected){return Fail(BillingOutcome.Conflict,"concurrent_change");}
+        catch(NpgsqlException){return Fail(BillingOutcome.Unavailable,"billing_storage_unavailable");}
+    }
+    private async Task<BillingResult<BillPreview>> CalculatePreviewAsync(NpgsqlConnection c,NpgsqlTransaction tx,BillingScope scope,BillPreviewRequest request,Action<ReceiptPolicy> receiptCapture,CancellationToken ct)
+    {
+        BillingResult<BillPreview> Fail(BillingOutcome outcome,string code)=>new(outcome,ErrorCode:code);
+        if(request.OrderId==Guid.Empty || request.ExpectedOrderVersion<0 || request.ItemDiscounts is null ||
+           request.ItemDiscounts.Count>1000 || request.ItemDiscounts.Any(x=>x is null || x.Discount is null) ||
+           request.ItemDiscounts.Select(x=>x.OrderItemId).Distinct().Count()!=request.ItemDiscounts.Count)
+            return Fail(BillingOutcome.Invalid,"invalid_request");
+        {
             NpgsqlCommand Sql(string sql)
             {
                 var cmd=new NpgsqlCommand(sql,c,tx);
@@ -80,16 +94,10 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
             var receipt=ReadReceiptPolicy(policySection);
             if(receipt is null) return Fail(BillingOutcome.Unavailable,"receipt_policy_unavailable");
             var fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {scope,request.OrderId,request.ExpectedOrderVersion,CheckoutCalculator.CalculationVersion,totals,lines,receipt}))).ToLowerInvariant();
-            await tx.CommitAsync(ct);
+            receiptCapture(receipt);
             return new(BillingOutcome.Success,new(request.OrderId,request.ExpectedOrderVersion,"INR",CheckoutCalculator.CalculationVersion,fingerprint,totals,lines));
         }
-        catch(LiveDiningAccessException){return Fail(BillingOutcome.Forbidden,"access_denied");}
-        catch(ArgumentException){return Fail(BillingOutcome.Unavailable,"invalid_financial_policy_or_data");}
-        catch(OverflowException){return Fail(BillingOutcome.Unavailable,"financial_bound_exceeded");}
-        catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.SerializationFailure || e.SqlState==PostgresErrorCodes.DeadlockDetected){return Fail(BillingOutcome.Conflict,"concurrent_change");}
-        catch(NpgsqlException){return Fail(BillingOutcome.Unavailable,"billing_storage_unavailable");}
     }
-    public Task<BillingResult<IssuedBill>> IssueAsync(BillingScope scope,BillIssueRequest request,CancellationToken ct)=>Task.FromResult(new BillingResult<IssuedBill>(BillingOutcome.Unavailable,ErrorCode:"not_implemented"));
     public Task<BillingResult<IssuedBill>> DetailAsync(BillingScope scope,Guid billId,CancellationToken ct)=>Task.FromResult(new BillingResult<IssuedBill>(BillingOutcome.Unavailable,ErrorCode:"not_implemented"));
     public Task<BillingResult<BillAuditPage>> EventsAsync(BillingScope scope,Guid billId,int offset,int limit,CancellationToken ct)=>Task.FromResult(new BillingResult<BillAuditPage>(BillingOutcome.Unavailable,ErrorCode:"not_implemented"));
 }
