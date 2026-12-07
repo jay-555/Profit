@@ -13,7 +13,11 @@ public interface IInventoryRepository
     Task<IReadOnlyList<InventoryItemDto>> GetItemsAsync(Guid tenantId, CancellationToken cancellationToken = default);
     Task<InventoryItemDto?> GetItemByIdAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default);
     Task<bool> SkuExistsAsync(Guid tenantId, string sku, Guid? excludeId = null, CancellationToken cancellationToken = default);
-    Task<InventoryItemDto> CreateItemAsync(Guid tenantId, UpsertInventoryItemRequest request, CancellationToken cancellationToken = default);
+    Task<InventoryItemDto> CreateItemAsync(
+        Guid tenantId,
+        UpsertInventoryItemRequest request,
+        Guid? initialOutletId = null,
+        CancellationToken cancellationToken = default);
     Task<InventoryItemDto?> UpdateItemAsync(Guid tenantId, Guid itemId, UpsertInventoryItemRequest request, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<OutletStockItemDto>> GetOutletStockAsync(
@@ -43,6 +47,7 @@ public interface IInventoryRepository
         Guid? referenceId,
         string? reason,
         Guid? actorId,
+        string idempotencyKey,
         CancellationToken cancellationToken = default);
 
     Task<InventoryResult<OutletStockItemDto>> ApplyAdjustmentMovementAsync(
@@ -53,6 +58,7 @@ public interface IInventoryRepository
         decimal quantity,
         string reason,
         Guid? actorId,
+        long? expectedVersion = null,
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<InventoryMovementDto>> GetMovementsAsync(

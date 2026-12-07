@@ -40,6 +40,9 @@ export class InventoryStore {
   readonly recipes = signal<MenuItemRecipeLine[]>([]);
   readonly menuItems = signal<MenuItem[]>([]);
 
+  private loadAllSeq = 0;
+  private outletScopeSeq = 0;
+
   readonly levelFilter = signal<'all' | InventoryStockLevel>('all');
   readonly storeCategoryFilter = signal('all');
   readonly searchQuery = signal('');
@@ -82,6 +85,7 @@ export class InventoryStore {
   });
 
   async loadAll(): Promise<void> {
+    const seq = ++this.loadAllSeq;
     this.loading.set(true);
     this.errorMessage.set(null);
     const outletId = this.selectedOutletId();
@@ -92,33 +96,48 @@ export class InventoryStore {
         this.api.getRecipes(),
         this.menuApi.getMenuItems()
       ]);
+      if (seq !== this.loadAllSeq) return;
       this.suppliers.set(suppliers);
       this.items.set(items);
       this.recipes.set(recipes);
       this.menuItems.set(menuItems);
 
-      if (outletId) {
-        await this.loadOutletScope(outletId);
+      const currentOutletId = this.selectedOutletId();
+      if (currentOutletId) {
+        await this.loadOutletScope(currentOutletId);
       } else {
+        this.outletScopeSeq++;
         this.stock.set([]);
         this.movements.set([]);
       }
     } catch (error) {
+      if (seq !== this.loadAllSeq) return;
       this.errorMessage.set(this.formatError(error));
     } finally {
-      this.loading.set(false);
+      if (seq === this.loadAllSeq) {
+        this.loading.set(false);
+      }
     }
   }
 
   async loadOutletScope(outletId: string): Promise<void> {
+    const seq = ++this.outletScopeSeq;
+    this.stock.set([]);
+    this.movements.set([]);
     try {
       const [stock, movements] = await Promise.all([
         this.api.getStock(outletId),
         this.api.getMovements(outletId, null, 150)
       ]);
+      if (seq !== this.outletScopeSeq || this.selectedOutletId() !== outletId) {
+        return;
+      }
       this.stock.set(stock);
       this.movements.set(movements);
     } catch (error) {
+      if (seq !== this.outletScopeSeq || this.selectedOutletId() !== outletId) {
+        return;
+      }
       this.errorMessage.set(this.formatError(error));
     }
   }
@@ -160,46 +179,59 @@ export class InventoryStore {
     return res === true;
   }
 
-  async updatePar(itemId: string, request: UpdateOutletParRequest): Promise<boolean> {
-    const outletId = this.selectedOutletId();
-    if (!outletId) {
-      this.errorMessage.set('Select an outlet first.');
-      return false;
-    }
+  async updatePar(
+    itemId: string,
+    request: UpdateOutletParRequest,
+    targetOutletId?: string
+  ): Promise<boolean> {
+    const outletId = this.resolveTargetOutlet(targetOutletId);
+    if (!outletId) return false;
     const res = await this.runMutation(async () => {
       await this.api.updatePar(outletId, itemId, request);
       this.successMessage.set('Par level updated.');
-      await this.loadOutletScope(outletId);
+      if (this.selectedOutletId() === outletId) {
+        await this.loadOutletScope(outletId);
+      }
       return true;
     });
     return res === true;
   }
 
-  async restock(itemId: string, request: RestockInventoryRequest): Promise<boolean> {
-    const outletId = this.selectedOutletId();
-    if (!outletId) {
-      this.errorMessage.set('Select an outlet first.');
-      return false;
-    }
+  async restock(
+    itemId: string,
+    request: RestockInventoryRequest,
+    targetOutletId?: string
+  ): Promise<boolean> {
+    const outletId = this.resolveTargetOutlet(targetOutletId);
+    if (!outletId) return false;
+    const payload: RestockInventoryRequest = {
+      ...request,
+      idempotencyKey: request.idempotencyKey?.trim() || this.createIdempotencyKey()
+    };
     const res = await this.runMutation(async () => {
-      await this.api.restock(outletId, itemId, request);
+      await this.api.restock(outletId, itemId, payload);
       this.successMessage.set('Stock received and ledger recorded.');
-      await this.loadOutletScope(outletId);
+      if (this.selectedOutletId() === outletId) {
+        await this.loadOutletScope(outletId);
+      }
       return true;
     });
     return res === true;
   }
 
-  async adjustStock(itemId: string, request: AdjustInventoryRequest): Promise<boolean> {
-    const outletId = this.selectedOutletId();
-    if (!outletId) {
-      this.errorMessage.set('Select an outlet first.');
-      return false;
-    }
+  async adjustStock(
+    itemId: string,
+    request: AdjustInventoryRequest,
+    targetOutletId?: string
+  ): Promise<boolean> {
+    const outletId = this.resolveTargetOutlet(targetOutletId);
+    if (!outletId) return false;
     const res = await this.runMutation(async () => {
       await this.api.adjustStock(outletId, itemId, request);
       this.successMessage.set('Stock adjustment logged.');
-      await this.loadOutletScope(outletId);
+      if (this.selectedOutletId() === outletId) {
+        await this.loadOutletScope(outletId);
+      }
       return true;
     });
     return res === true;
@@ -227,6 +259,23 @@ export class InventoryStore {
     } finally {
       this.saving.set(false);
     }
+  }
+
+  private resolveTargetOutlet(targetOutletId?: string): string | null {
+    const selected = this.selectedOutletId();
+    if (!selected) {
+      this.errorMessage.set('Select an outlet first.');
+      return null;
+    }
+    if (targetOutletId && targetOutletId !== selected) {
+      this.errorMessage.set('Active outlet changed before submission. Refresh and retry.');
+      return null;
+    }
+    return selected;
+  }
+
+  private createIdempotencyKey(): string {
+    return globalThis.crypto?.randomUUID?.() ?? `inv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   }
 
   private formatError(error: unknown): string {

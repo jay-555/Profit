@@ -397,6 +397,7 @@
         <h2 class="ops-panel-title">Par &amp; Reorder · {{ row.name }}</h2>
         <div class="book-actions"><button type="button" (click)="parTarget.set(null)">Close (Esc)</button></div>
       </div>
+      @if (drawerError()) { <div class="desk-alert is-error">{{ drawerError() }}</div> }
       <form (ngSubmit)="submitPar()" class="desk-form">
         <label>
           Par Level ({{ row.baseUnit }})

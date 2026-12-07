@@ -55,7 +55,8 @@ describe('InventoryComponent & InventoryStore & RBAC', () => {
     valuation: 6240,
     stockLevel: 'healthy',
     lastRestockedAt: '2026-12-07T08:00:00Z',
-    updatedAt: '2026-12-07T08:00:00Z'
+    updatedAt: '2026-12-07T08:00:00Z',
+    version: 3
   };
 
   const criticalStock: OutletStockItem = {
@@ -74,13 +75,15 @@ describe('InventoryComponent & InventoryStore & RBAC', () => {
     valuation: 0,
     stockLevel: 'critical',
     lastRestockedAt: null,
-    updatedAt: '2026-12-07T08:00:00Z'
+    updatedAt: '2026-12-07T08:00:00Z',
+    version: 1
   };
 
   function setup(role: AppRole): {
     fixture: ComponentFixture<InventoryComponent>;
     component: InventoryComponent;
     inventoryApi: jasmine.SpyObj<InventoryApiService>;
+    selectedOutlet: ReturnType<typeof signal<{ id: string; tenantId: string; name: string; isActive: boolean }>>;
   } {
     const inventoryApi = jasmine.createSpyObj<InventoryApiService>('InventoryApiService', [
       'getSuppliers',
@@ -138,7 +141,7 @@ describe('InventoryComponent & InventoryStore & RBAC', () => {
     });
 
     const fixture = TestBed.createComponent(InventoryComponent);
-    return { fixture, component: fixture.componentInstance, inventoryApi };
+    return { fixture, component: fixture.componentInstance, inventoryApi, selectedOutlet };
   }
 
   it('grants inventory:read to all roles and inventory:manage only to owner and admin', () => {
@@ -215,5 +218,39 @@ describe('InventoryComponent & InventoryStore & RBAC', () => {
     component.onEscape();
     expect(component.restockTarget()).toBeNull();
     expect(component.adjustTarget()).toBeNull();
+  });
+
+  it('clears stale drawers and drops out-of-order responses on outlet switch', async () => {
+    const { fixture, component, inventoryApi, selectedOutlet } = setup('owner');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    component.openRestockDrawer(criticalStock);
+    expect(component.restockForm.idempotencyKey).toBeTruthy();
+
+    let resolveOutlet1!: (rows: OutletStockItem[]) => void;
+    const delayedOutlet1 = new Promise<OutletStockItem[]>((res) => {
+      resolveOutlet1 = res;
+    });
+    const outlet2Row: OutletStockItem = { ...healthyStock, outletId: 'outlet-2', quantityOnHand: 99 };
+
+    inventoryApi.getStock.and.callFake((outletId: string) =>
+      outletId === 'outlet-1' ? delayedOutlet1 : Promise.resolve([outlet2Row])
+    );
+    inventoryApi.getMovements.and.resolveTo([]);
+
+    const load1 = component.store.loadOutletScope('outlet-1');
+    selectedOutlet.set({ id: 'outlet-2', tenantId: 'tenant-1', name: 'Koramangala', isActive: true });
+    fixture.detectChanges();
+    await component.store.loadOutletScope('outlet-2');
+
+    // Open drawer was automatically closed on outlet change
+    expect(component.restockTarget()).toBeNull();
+
+    // Resolving the delayed outlet-1 response must not overwrite outlet-2 stock
+    resolveOutlet1([criticalStock]);
+    await load1;
+    expect(component.store.stock()).toEqual([outlet2Row]);
   });
 });

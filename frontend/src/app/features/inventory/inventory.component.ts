@@ -105,6 +105,10 @@ export class InventoryComponent implements OnInit {
       const outletId = this.outletSelection.selected()?.id ?? null;
       if (this.initialized) {
         untracked(() => {
+          this.restockTarget.set(null);
+          this.adjustTarget.set(null);
+          this.parTarget.set(null);
+          this.drawerError.set(null);
           if (outletId) {
             void this.store.loadOutletScope(outletId);
           } else {
@@ -144,11 +148,15 @@ export class InventoryComponent implements OnInit {
   openRestockDrawer(row: OutletStockItem): void {
     this.drawerError.set(null);
     this.restockTarget.set(row);
+    const idempotencyKey =
+      globalThis.crypto?.randomUUID?.() ??
+      `grn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     this.restockForm = {
       quantity: Math.max(1, row.parLevel - row.quantityOnHand || 1),
       unitCost: row.avgUnitCost,
       movementType: 'grn_receipt',
-      reason: ''
+      reason: '',
+      idempotencyKey
     };
   }
 
@@ -163,11 +171,15 @@ export class InventoryComponent implements OnInit {
       this.drawerError.set('Unit cost must be non-negative.');
       return;
     }
-    const ok = await this.store.restock(row.inventoryItemId, {
-      ...this.restockForm,
-      quantity: Number(this.restockForm.quantity),
-      unitCost: Number(this.restockForm.unitCost)
-    });
+    const ok = await this.store.restock(
+      row.inventoryItemId,
+      {
+        ...this.restockForm,
+        quantity: Number(this.restockForm.quantity),
+        unitCost: Number(this.restockForm.unitCost)
+      },
+      row.outletId
+    );
     if (ok) this.restockTarget.set(null);
     else this.drawerError.set(this.store.errorMessage());
   }
@@ -175,7 +187,12 @@ export class InventoryComponent implements OnInit {
   openAdjustDrawer(row: OutletStockItem): void {
     this.drawerError.set(null);
     this.adjustTarget.set(row);
-    this.adjustForm = { movementType: 'wastage', quantity: 1, reason: '' };
+    this.adjustForm = {
+      movementType: 'wastage',
+      quantity: 1,
+      reason: '',
+      expectedVersion: row.version ?? 0
+    };
   }
 
   async submitAdjust(): Promise<void> {
@@ -185,10 +202,15 @@ export class InventoryComponent implements OnInit {
       this.drawerError.set('Reason is required for wastage or stock adjustment.');
       return;
     }
-    const ok = await this.store.adjustStock(row.inventoryItemId, {
-      ...this.adjustForm,
-      quantity: Number(this.adjustForm.quantity)
-    });
+    const ok = await this.store.adjustStock(
+      row.inventoryItemId,
+      {
+        ...this.adjustForm,
+        quantity: Number(this.adjustForm.quantity),
+        expectedVersion: row.version ?? this.adjustForm.expectedVersion ?? 0
+      },
+      row.outletId
+    );
     if (ok) this.adjustTarget.set(null);
     else this.drawerError.set(this.store.errorMessage());
   }
@@ -202,11 +224,16 @@ export class InventoryComponent implements OnInit {
   async submitPar(): Promise<void> {
     const row = this.parTarget();
     if (!row) return;
-    const ok = await this.store.updatePar(row.inventoryItemId, {
-      parLevel: Number(this.parForm.parLevel || 0),
-      reorderPoint: Number(this.parForm.reorderPoint || 0)
-    });
+    const ok = await this.store.updatePar(
+      row.inventoryItemId,
+      {
+        parLevel: Number(this.parForm.parLevel || 0),
+        reorderPoint: Number(this.parForm.reorderPoint || 0)
+      },
+      row.outletId
+    );
     if (ok) this.parTarget.set(null);
+    else this.drawerError.set(this.store.errorMessage());
   }
 
   openNewItemDrawer(): void {

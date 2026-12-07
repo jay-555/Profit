@@ -86,11 +86,15 @@ export class InventoryApiService {
   }
 
   restock(outletId: string, itemId: string, request: RestockInventoryRequest): Promise<OutletStockItem> {
+    const headers: Record<string, string> = { 'X-Outlet-Id': outletId };
+    if (request.idempotencyKey) {
+      headers['Idempotency-Key'] = request.idempotencyKey;
+    }
     return firstValueFrom(
       this.http.post<OutletStockItem>(
         `${this.baseUrl}/stock/${itemId}/restock`,
         request,
-        this.outletHeaders(outletId)
+        { headers }
       )
     );
   }

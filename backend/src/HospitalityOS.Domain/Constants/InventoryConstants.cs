@@ -19,6 +19,44 @@ public static class InventoryUnits
         var normalized = unit.Trim().ToLowerInvariant();
         return All.Contains(normalized) ? normalized : null;
     }
+
+    public static bool AreCompatible(string? unitA, string? unitB)
+    {
+        var a = Normalize(unitA);
+        var b = Normalize(unitB);
+        if (a is null || b is null) return false;
+        return GetFamilyFactor(a).Family == GetFamilyFactor(b).Family;
+    }
+
+    public static decimal? ConvertQuantity(decimal quantity, string? fromUnit, string? toUnit)
+    {
+        var from = Normalize(fromUnit);
+        var to = Normalize(toUnit);
+        if (from is null || to is null) return null;
+
+        var f = GetFamilyFactor(from);
+        var t = GetFamilyFactor(to);
+        if (f.Family != t.Family) return null;
+        if (from == to) return quantity;
+
+        return quantity * f.ToBaseFactor / t.ToBaseFactor;
+    }
+
+    public static decimal ConvertCostPerUnit(decimal avgCostPerBaseUnit, string? baseUnit, string? targetUnit)
+    {
+        var convertedQtyOfOneTargetInBase = ConvertQuantity(1m, targetUnit, baseUnit);
+        if (convertedQtyOfOneTargetInBase is null) return avgCostPerBaseUnit;
+        return Math.Round(avgCostPerBaseUnit * convertedQtyOfOneTargetInBase.Value, 4, MidpointRounding.AwayFromZero);
+    }
+
+    private static (string Family, decimal ToBaseFactor) GetFamilyFactor(string unit) => unit switch
+    {
+        Kilogram => ("mass", 1000m),
+        Gram => ("mass", 1m),
+        Liter => ("volume", 1000m),
+        Milliliter => ("volume", 1m),
+        _ => ("count", 1m)
+    };
 }
 
 public static class InventoryMovementTypes

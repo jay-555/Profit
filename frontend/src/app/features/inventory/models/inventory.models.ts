@@ -66,6 +66,7 @@ export interface OutletStockItem {
   stockLevel: InventoryStockLevel;
   lastRestockedAt: string | null;
   updatedAt: string | null;
+  version?: number;
 }
 
 export interface UpdateOutletParRequest {
@@ -78,12 +79,14 @@ export interface RestockInventoryRequest {
   unitCost: number;
   movementType: 'restock' | 'grn_receipt' | 'transfer_in';
   reason?: string | null;
+  idempotencyKey?: string | null;
 }
 
 export interface AdjustInventoryRequest {
   movementType: InventoryAdjustmentType;
   quantity: number;
   reason: string;
+  expectedVersion?: number | null;
 }
 
 export interface InventoryMovement {

@@ -85,26 +85,18 @@ public sealed class InventoryService : IInventoryService
         Guid? activeOutletId = null,
         CancellationToken cancellationToken = default)
     {
+        if (request.InitialParLevel is < 0 || request.InitialReorderPoint is < 0)
+        {
+            return Fail<InventoryItemDto>(400, "Initial par level and reorder point must be zero or positive.");
+        }
+
         var normalized = await ValidateAndNormalizeItemAsync(tenantId, request, null, cancellationToken);
         if (!normalized.Succeeded || normalized.Data is null)
         {
             return Fail<InventoryItemDto>(normalized.StatusCode, normalized.ErrorMessage!);
         }
 
-        var created = await _repository.CreateItemAsync(tenantId, normalized.Data, cancellationToken);
-
-        if (activeOutletId is Guid outletId &&
-            (request.InitialParLevel is > 0 || request.InitialReorderPoint is > 0))
-        {
-            await _repository.UpdateOutletParAsync(
-                tenantId,
-                outletId,
-                created.Id,
-                Math.Max(0, request.InitialParLevel ?? 0),
-                Math.Max(0, request.InitialReorderPoint ?? 0),
-                cancellationToken);
-        }
-
+        var created = await _repository.CreateItemAsync(tenantId, normalized.Data, activeOutletId, cancellationToken);
         return Ok(201, created);
     }
 
@@ -197,6 +189,16 @@ public sealed class InventoryService : IInventoryService
             return Fail<OutletStockItemDto>(400, "Inbound movement type must be grn_receipt, restock, or transfer_in.");
         }
 
+        var idempotencyKey = NormalizeOptional(request.IdempotencyKey);
+        if (idempotencyKey is null)
+        {
+            return Fail<OutletStockItemDto>(400, "An idempotency key is required for restock submissions.");
+        }
+        if (idempotencyKey.Length > 128)
+        {
+            return Fail<OutletStockItemDto>(400, "Idempotency key cannot exceed 128 characters.");
+        }
+
         if (await _repository.GetItemByIdAsync(tenantId, itemId, cancellationToken) is null)
         {
             return Fail<OutletStockItemDto>(404, "Ingredient not found.");
@@ -213,6 +215,7 @@ public sealed class InventoryService : IInventoryService
             request.ReferenceId,
             NormalizeOptional(request.Reason),
             actorId,
+            idempotencyKey,
             cancellationToken);
     }
 
@@ -242,6 +245,10 @@ public sealed class InventoryService : IInventoryService
             {
                 return Fail<OutletStockItemDto>(400, "Counted stock-take quantity cannot be negative.");
             }
+            if (request.ExpectedVersion is null or < 0)
+            {
+                return Fail<OutletStockItemDto>(400, "Expected balance version is required for stock-take reconciliation.");
+            }
         }
         else if (movementType is InventoryMovementTypes.Wastage or InventoryMovementTypes.Spoilage)
         {
@@ -268,6 +275,7 @@ public sealed class InventoryService : IInventoryService
             request.Quantity,
             reason,
             actorId,
+            request.ExpectedVersion,
             cancellationToken);
     }
 
@@ -324,6 +332,13 @@ public sealed class InventoryService : IInventoryService
             if (unit is null)
             {
                 return Fail<IReadOnlyList<MenuItemRecipeLineDto>>(400, "Recipe unit must be kg, g, l, ml, or pcs.");
+            }
+
+            if (!InventoryUnits.AreCompatible(ingredient.BaseUnit, unit))
+            {
+                return Fail<IReadOnlyList<MenuItemRecipeLineDto>>(
+                    400,
+                    $"Recipe unit '{unit}' is incompatible with '{ingredient.Name}' base unit '{ingredient.BaseUnit}'.");
             }
 
             var dedupeKey = $"{line.VariantId?.ToString("N") ?? "base"}:{line.InventoryItemId:N}";

@@ -70,22 +70,38 @@ public class InventoryServiceTests
             _outletId)).Data!;
         var actorId = Guid.NewGuid();
 
+        var missingKey = await _service.RestockAsync(
+            _tenantId, _outletId, item.Id,
+            new RestockInventoryRequest(10m, 100m, "grn_receipt", Reason: "Missing key"),
+            actorId);
+        Assert.Equal(400, missingKey.StatusCode);
+
         var firstIn = await _service.RestockAsync(
             _tenantId, _outletId, item.Id,
-            new RestockInventoryRequest(10m, 100m, "grn_receipt", Reason: "Morning delivery"),
+            new RestockInventoryRequest(10m, 100m, "grn_receipt", Reason: "Morning delivery", IdempotencyKey: "grn-001"),
             actorId);
         Assert.True(firstIn.Succeeded);
         Assert.Equal(10m, firstIn.Data!.QuantityOnHand);
         Assert.Equal(100m, firstIn.Data.AvgUnitCost);
         Assert.Equal("healthy", firstIn.Data.StockLevel);
+        Assert.Equal(2L, firstIn.Data.Version); // 1 from CreateItem initial par + 1 from restock
+
+        // Retry with same idempotency key does NOT double-credit
+        var replayIn = await _service.RestockAsync(
+            _tenantId, _outletId, item.Id,
+            new RestockInventoryRequest(10m, 100m, "grn_receipt", Reason: "Morning delivery", IdempotencyKey: "grn-001"),
+            actorId);
+        Assert.True(replayIn.Succeeded);
+        Assert.Equal(10m, replayIn.Data!.QuantityOnHand);
 
         var secondIn = await _service.RestockAsync(
             _tenantId, _outletId, item.Id,
-            new RestockInventoryRequest(10m, 140m, "grn_receipt", Reason: "Evening topup"),
+            new RestockInventoryRequest(10m, 140m, "grn_receipt", Reason: "Evening topup", IdempotencyKey: "grn-002"),
             actorId);
         Assert.True(secondIn.Succeeded);
         Assert.Equal(20m, secondIn.Data!.QuantityOnHand);
         Assert.Equal(120m, secondIn.Data.AvgUnitCost);
+        Assert.Equal(3L, secondIn.Data.Version);
 
         // Missing reason blocked
         var noReason = await _service.AdjustStockAsync(
@@ -101,14 +117,28 @@ public class InventoryServiceTests
             actorId);
         Assert.Equal(409, tooMuch.StatusCode);
 
-        // Stock take down to 3kg flips stock level to critical (<= reorder 4)
-        var stockTake = await _service.AdjustStockAsync(
+        // Stock take without ExpectedVersion rejected (400); stale version rejected (409)
+        var missingVersion = await _service.AdjustStockAsync(
             _tenantId, _outletId, item.Id,
             new AdjustInventoryRequest("stock_take", 3m, "Night audit"),
+            actorId);
+        Assert.Equal(400, missingVersion.StatusCode);
+
+        var staleVersion = await _service.AdjustStockAsync(
+            _tenantId, _outletId, item.Id,
+            new AdjustInventoryRequest("stock_take", 3m, "Night audit", ExpectedVersion: 1L),
+            actorId);
+        Assert.Equal(409, staleVersion.StatusCode);
+
+        // Stock take with matching version down to 3kg flips stock level to critical (<= reorder 4)
+        var stockTake = await _service.AdjustStockAsync(
+            _tenantId, _outletId, item.Id,
+            new AdjustInventoryRequest("stock_take", 3m, "Night audit", ExpectedVersion: secondIn.Data.Version),
             actorId);
         Assert.True(stockTake.Succeeded);
         Assert.Equal(3m, stockTake.Data!.QuantityOnHand);
         Assert.Equal("critical", stockTake.Data.StockLevel);
+        Assert.Equal(4L, stockTake.Data.Version);
 
         var movements = await _service.GetMovementsAsync(_tenantId, _outletId, item.Id);
         Assert.Equal(3, movements.Count);
@@ -116,7 +146,7 @@ public class InventoryServiceTests
     }
 
     [Fact]
-    public async Task SaveMenuItemRecipe_ValidatesDishAndIngredients()
+    public async Task SaveMenuItemRecipe_ValidatesDishIngredientsAndUnitFamilies()
     {
         var menuItem = _menuRepo.SeedItem(_tenantId, "Matar Paneer");
         var paneer = (await _service.CreateItemAsync(_tenantId, new UpsertInventoryItemRequest("Paneer", null, "Dairy & Fresh", "kg"))).Data!;
@@ -127,21 +157,31 @@ public class InventoryServiceTests
             new SaveMenuItemRecipeRequest([new RecipeIngredientInput(paneer.Id, 0m)]));
         Assert.Equal(400, zeroQty.StatusCode);
 
+        var incompatibleUnit = await _service.SaveMenuItemRecipeAsync(
+            _tenantId,
+            menuItem.Id,
+            new SaveMenuItemRecipeRequest([new RecipeIngredientInput(paneer.Id, 150m, "ml")]));
+        Assert.Equal(400, incompatibleUnit.StatusCode);
+
         var dupIng = await _service.SaveMenuItemRecipeAsync(
             _tenantId,
             menuItem.Id,
             new SaveMenuItemRecipeRequest([
-                new RecipeIngredientInput(paneer.Id, 0.15m, "kg"),
-                new RecipeIngredientInput(paneer.Id, 0.05m, "kg")
+                new RecipeIngredientInput(paneer.Id, 150m, "g"),
+                new RecipeIngredientInput(paneer.Id, 50m, "g")
             ]));
         Assert.Equal(400, dupIng.StatusCode);
 
         var saved = await _service.SaveMenuItemRecipeAsync(
             _tenantId,
             menuItem.Id,
-            new SaveMenuItemRecipeRequest([new RecipeIngredientInput(paneer.Id, 0.15m, "kg")]));
+            new SaveMenuItemRecipeRequest([new RecipeIngredientInput(paneer.Id, 150m, "g")]));
         Assert.True(saved.Succeeded);
         Assert.Single(saved.Data!);
+        Assert.Equal("g", saved.Data![0].Unit);
+
+        Assert.Equal(0.15m, InventoryUnits.ConvertQuantity(150m, "g", "kg"));
+        Assert.Equal(0.52m, InventoryUnits.ConvertCostPerUnit(520m, "kg", "g"));
     }
 
     [Theory]
@@ -322,6 +362,7 @@ public class InventoryServiceTests
         private readonly List<OutletStockItemDto> _stock = [];
         private readonly List<InventoryMovementDto> _movements = [];
         private readonly List<MenuItemRecipeLineDto> _recipes = [];
+        private readonly Dictionary<(Guid TenantId, Guid OutletId, string Key), Guid> _idempotency = [];
 
         public Task<IReadOnlyList<InventorySupplierDto>> GetSuppliersAsync(Guid tenantId, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<InventorySupplierDto>>(_suppliers.Where(s => s.TenantId == tenantId).ToList());
@@ -358,12 +399,18 @@ public class InventoryServiceTests
         public Task<bool> SkuExistsAsync(Guid tenantId, string sku, Guid? excludeId = null, CancellationToken ct = default) =>
             Task.FromResult(_items.Any(i => i.TenantId == tenantId && string.Equals(i.Sku, sku, StringComparison.OrdinalIgnoreCase) && i.Id != excludeId));
 
-        public Task<InventoryItemDto> CreateItemAsync(Guid tenantId, UpsertInventoryItemRequest req, CancellationToken ct = default)
+        public Task<InventoryItemDto> CreateItemAsync(Guid tenantId, UpsertInventoryItemRequest req, Guid? initialOutletId = null, CancellationToken ct = default)
         {
             var sup = _suppliers.FirstOrDefault(s => s.Id == req.DefaultSupplierId);
             var now = DateTimeOffset.UtcNow;
             var dto = new InventoryItemDto(Guid.NewGuid(), tenantId, req.Name, req.Sku, req.StoreCategory, req.BaseUnit, req.DefaultSupplierId, sup?.Name, req.IsActive, now, now);
             _items.Add(dto);
+            if (initialOutletId is Guid outletId && (req.InitialParLevel is > 0 || req.InitialReorderPoint is > 0))
+            {
+                var par = Math.Max(0, req.InitialParLevel ?? 0);
+                var reo = Math.Max(0, req.InitialReorderPoint ?? 0);
+                _stock.Add(new OutletStockItemDto(dto.Id, tenantId, outletId, dto.Name, dto.Sku, dto.StoreCategory, dto.BaseUnit, dto.DefaultSupplierName, 0m, par, reo, 0m, 0m, InventoryStockLevels.Compute(0m, par, reo), null, now, 1));
+            }
             return Task.FromResult(dto);
         }
 
@@ -384,34 +431,48 @@ public class InventoryServiceTests
         {
             var item = _items.First(i => i.Id == itemId);
             var idx = _stock.FindIndex(s => s.OutletId == outletId && s.InventoryItemId == itemId);
-            var existing = idx >= 0 ? _stock[idx] : new OutletStockItemDto(itemId, tenantId, outletId, item.Name, item.Sku, item.StoreCategory, item.BaseUnit, item.DefaultSupplierName, 0m, parLevel, reorderPoint, 0m, 0m, InventoryStockLevels.Compute(0m, parLevel, reorderPoint), null, DateTimeOffset.UtcNow);
-            var updated = existing with { ParLevel = parLevel, ReorderPoint = reorderPoint, StockLevel = InventoryStockLevels.Compute(existing.QuantityOnHand, parLevel, reorderPoint) };
+            var existing = idx >= 0 ? _stock[idx] : new OutletStockItemDto(itemId, tenantId, outletId, item.Name, item.Sku, item.StoreCategory, item.BaseUnit, item.DefaultSupplierName, 0m, parLevel, reorderPoint, 0m, 0m, InventoryStockLevels.Compute(0m, parLevel, reorderPoint), null, DateTimeOffset.UtcNow, 0);
+            var updated = existing with { ParLevel = parLevel, ReorderPoint = reorderPoint, StockLevel = InventoryStockLevels.Compute(existing.QuantityOnHand, parLevel, reorderPoint), Version = existing.Version + 1 };
             if (idx >= 0) _stock[idx] = updated; else _stock.Add(updated);
             return Task.FromResult<OutletStockItemDto?>(updated);
         }
 
-        public Task<InventoryResult<OutletStockItemDto>> ApplyInboundMovementAsync(Guid tenantId, Guid outletId, Guid itemId, decimal quantity, decimal unitCost, string movementType, string? referenceType, Guid? referenceId, string? reason, Guid? actorId, CancellationToken ct = default)
+        public Task<InventoryResult<OutletStockItemDto>> ApplyInboundMovementAsync(Guid tenantId, Guid outletId, Guid itemId, decimal quantity, decimal unitCost, string movementType, string? referenceType, Guid? referenceId, string? reason, Guid? actorId, string idempotencyKey, CancellationToken ct = default)
         {
             var item = _items.First(i => i.Id == itemId);
+            if (_idempotency.TryGetValue((tenantId, outletId, idempotencyKey), out var existingItemId))
+            {
+                if (existingItemId != itemId)
+                {
+                    return Task.FromResult(new InventoryResult<OutletStockItemDto>(false, 409, "Idempotency key already used for another item."));
+                }
+                var replay = _stock.First(s => s.OutletId == outletId && s.InventoryItemId == itemId);
+                return Task.FromResult(new InventoryResult<OutletStockItemDto>(true, 200, Data: replay));
+            }
             var idx = _stock.FindIndex(s => s.OutletId == outletId && s.InventoryItemId == itemId);
-            var current = idx >= 0 ? _stock[idx] : new OutletStockItemDto(itemId, tenantId, outletId, item.Name, item.Sku, item.StoreCategory, item.BaseUnit, item.DefaultSupplierName, 0m, 0m, 0m, 0m, 0m, "healthy", null, DateTimeOffset.UtcNow);
+            var current = idx >= 0 ? _stock[idx] : new OutletStockItemDto(itemId, tenantId, outletId, item.Name, item.Sku, item.StoreCategory, item.BaseUnit, item.DefaultSupplierName, 0m, 0m, 0m, 0m, 0m, "healthy", null, DateTimeOffset.UtcNow, 0);
             var newQty = current.QuantityOnHand + quantity;
             var newAvg = newQty > 0 ? Math.Round(((current.QuantityOnHand * current.AvgUnitCost) + (quantity * unitCost)) / newQty, 2) : unitCost;
-            var updated = current with { QuantityOnHand = newQty, AvgUnitCost = newAvg, Valuation = Math.Round(newQty * newAvg, 2), StockLevel = InventoryStockLevels.Compute(newQty, current.ParLevel, current.ReorderPoint), LastRestockedAt = DateTimeOffset.UtcNow };
+            var updated = current with { QuantityOnHand = newQty, AvgUnitCost = newAvg, Valuation = Math.Round(newQty * newAvg, 2), StockLevel = InventoryStockLevels.Compute(newQty, current.ParLevel, current.ReorderPoint), LastRestockedAt = DateTimeOffset.UtcNow, Version = current.Version + 1 };
             if (idx >= 0) _stock[idx] = updated; else _stock.Add(updated);
+            _idempotency[(tenantId, outletId, idempotencyKey)] = itemId;
             _movements.Insert(0, new InventoryMovementDto(Guid.NewGuid(), tenantId, outletId, itemId, item.Name, item.BaseUnit, movementType, quantity, newQty, unitCost, referenceType, referenceId, reason, actorId, DateTimeOffset.UtcNow));
             return Task.FromResult(new InventoryResult<OutletStockItemDto>(true, 200, Data: updated));
         }
 
-        public Task<InventoryResult<OutletStockItemDto>> ApplyAdjustmentMovementAsync(Guid tenantId, Guid outletId, Guid itemId, string movementType, decimal quantity, string reason, Guid? actorId, CancellationToken ct = default)
+        public Task<InventoryResult<OutletStockItemDto>> ApplyAdjustmentMovementAsync(Guid tenantId, Guid outletId, Guid itemId, string movementType, decimal quantity, string reason, Guid? actorId, long? expectedVersion = null, CancellationToken ct = default)
         {
             var item = _items.First(i => i.Id == itemId);
             var idx = _stock.FindIndex(s => s.OutletId == outletId && s.InventoryItemId == itemId);
-            var current = idx >= 0 ? _stock[idx] : new OutletStockItemDto(itemId, tenantId, outletId, item.Name, item.Sku, item.StoreCategory, item.BaseUnit, item.DefaultSupplierName, 0m, 0m, 0m, 0m, 0m, "healthy", null, DateTimeOffset.UtcNow);
+            var current = idx >= 0 ? _stock[idx] : new OutletStockItemDto(itemId, tenantId, outletId, item.Name, item.Sku, item.StoreCategory, item.BaseUnit, item.DefaultSupplierName, 0m, 0m, 0m, 0m, 0m, "healthy", null, DateTimeOffset.UtcNow, 0);
+            if (expectedVersion.HasValue && current.Version != expectedVersion.Value)
+            {
+                return Task.FromResult(new InventoryResult<OutletStockItemDto>(false, 409, "Balance changed; refresh and retry."));
+            }
             var delta = movementType is "wastage" or "spoilage" ? -Math.Abs(quantity) : movementType == "stock_take" ? quantity - current.QuantityOnHand : quantity;
             var newQty = current.QuantityOnHand + delta;
             if (newQty < 0) return Task.FromResult(new InventoryResult<OutletStockItemDto>(false, 409, "Insufficient stock."));
-            var updated = current with { QuantityOnHand = newQty, Valuation = Math.Round(newQty * current.AvgUnitCost, 2), StockLevel = InventoryStockLevels.Compute(newQty, current.ParLevel, current.ReorderPoint) };
+            var updated = current with { QuantityOnHand = newQty, Valuation = Math.Round(newQty * current.AvgUnitCost, 2), StockLevel = InventoryStockLevels.Compute(newQty, current.ParLevel, current.ReorderPoint), Version = current.Version + 1 };
             if (idx >= 0) _stock[idx] = updated; else _stock.Add(updated);
             _movements.Insert(0, new InventoryMovementDto(Guid.NewGuid(), tenantId, outletId, itemId, item.Name, item.BaseUnit, movementType, delta, newQty, current.AvgUnitCost, null, null, reason, actorId, DateTimeOffset.UtcNow));
             return Task.FromResult(new InventoryResult<OutletStockItemDto>(true, 200, Data: updated));

@@ -216,6 +216,7 @@ public sealed class InventoryRepository : IInventoryRepository
     public async Task<InventoryItemDto> CreateItemAsync(
         Guid tenantId,
         UpsertInventoryItemRequest request,
+        Guid? initialOutletId = null,
         CancellationToken cancellationToken = default)
     {
         const string insertSql = """
@@ -225,14 +226,40 @@ public sealed class InventoryRepository : IInventoryRepository
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+
         Guid itemId;
-        await using (var cmd = new NpgsqlCommand(insertSql, connection))
+        await using (var cmd = new NpgsqlCommand(insertSql, connection, tx))
         {
             cmd.Parameters.AddWithValue("tenantId", tenantId);
             BindItemParams(cmd, request);
             itemId = (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
         }
 
+        if (initialOutletId is Guid outletId &&
+            (request.InitialParLevel is > 0 || request.InitialReorderPoint is > 0))
+        {
+            const string parSql = """
+                INSERT INTO public.outlet_inventory_balances (
+                    tenant_id, outlet_id, inventory_item_id, quantity_on_hand, par_level, reorder_point)
+                VALUES (
+                    @tenantId, @outletId, @itemId, 0, @parLevel, @reorderPoint)
+                ON CONFLICT (outlet_id, inventory_item_id) DO UPDATE SET
+                    par_level = EXCLUDED.par_level,
+                    reorder_point = EXCLUDED.reorder_point,
+                    version = public.outlet_inventory_balances.version + 1,
+                    updated_at = now();
+                """;
+            await using var parCmd = new NpgsqlCommand(parSql, connection, tx);
+            parCmd.Parameters.AddWithValue("tenantId", tenantId);
+            parCmd.Parameters.AddWithValue("outletId", outletId);
+            parCmd.Parameters.AddWithValue("itemId", itemId);
+            parCmd.Parameters.AddWithValue("parLevel", Math.Max(0, request.InitialParLevel ?? 0));
+            parCmd.Parameters.AddWithValue("reorderPoint", Math.Max(0, request.InitialReorderPoint ?? 0));
+            await parCmd.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await tx.CommitAsync(cancellationToken);
         return (await GetItemByIdAsync(tenantId, itemId, cancellationToken))!;
     }
 
@@ -286,7 +313,8 @@ public sealed class InventoryRepository : IInventoryRepository
                 COALESCE(b.reorder_point, 0) AS reorder_point,
                 COALESCE(b.avg_unit_cost, 0) AS avg_unit_cost,
                 b.last_restocked_at,
-                b.updated_at
+                b.updated_at,
+                COALESCE(b.version, 0) AS version
             FROM public.inventory_items i
             LEFT JOIN public.inventory_suppliers s ON s.id = i.default_supplier_id
             LEFT JOIN public.outlet_inventory_balances b
@@ -340,6 +368,7 @@ public sealed class InventoryRepository : IInventoryRepository
             ON CONFLICT (outlet_id, inventory_item_id) DO UPDATE SET
                 par_level = EXCLUDED.par_level,
                 reorder_point = EXCLUDED.reorder_point,
+                version = public.outlet_inventory_balances.version + 1,
                 updated_at = now();
             """;
 
@@ -368,12 +397,41 @@ public sealed class InventoryRepository : IInventoryRepository
         Guid? referenceId,
         string? reason,
         Guid? actorId,
+        string idempotencyKey,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(cancellationToken);
 
-        var (oldQty, _, _, oldAvgCost) = await LockOrCreateBalanceRowAsync(connection, tx, tenantId, outletId, itemId, cancellationToken);
+        var (oldQty, _, _, oldAvgCost, _) = await LockOrCreateBalanceRowAsync(connection, tx, tenantId, outletId, itemId, cancellationToken);
+
+        const string existingKeySql = """
+            SELECT inventory_item_id
+            FROM public.inventory_movements
+            WHERE tenant_id = @tenantId AND outlet_id = @outletId AND idempotency_key = @idempotencyKey
+            LIMIT 1;
+            """;
+        await using (var keyCmd = new NpgsqlCommand(existingKeySql, connection, tx))
+        {
+            keyCmd.Parameters.AddWithValue("tenantId", tenantId);
+            keyCmd.Parameters.AddWithValue("outletId", outletId);
+            keyCmd.Parameters.AddWithValue("idempotencyKey", idempotencyKey);
+            var existingObj = await keyCmd.ExecuteScalarAsync(cancellationToken);
+            if (existingObj is Guid existingItemId)
+            {
+                if (existingItemId != itemId)
+                {
+                    return new InventoryResult<OutletStockItemDto>(
+                        false,
+                        409,
+                        "Idempotency key was already used for another ingredient.");
+                }
+
+                var replayDto = await LoadSingleOutletStockAsync(connection, tx, tenantId, outletId, itemId, cancellationToken);
+                return new InventoryResult<OutletStockItemDto>(true, 200, Data: replayDto);
+            }
+        }
+
         var newQty = Math.Round(oldQty + quantity, 3, MidpointRounding.AwayFromZero);
         var newAvgCost = newQty > 0
             ? Math.Round(((oldQty * oldAvgCost) + (quantity * unitCost)) / newQty, 2, MidpointRounding.AwayFromZero)
@@ -384,6 +442,7 @@ public sealed class InventoryRepository : IInventoryRepository
             SET quantity_on_hand = @newQty,
                 avg_unit_cost = @newAvgCost,
                 last_restocked_at = now(),
+                version = version + 1,
                 updated_at = now()
             WHERE tenant_id = @tenantId AND outlet_id = @outletId AND inventory_item_id = @itemId;
             """;
@@ -399,7 +458,7 @@ public sealed class InventoryRepository : IInventoryRepository
 
         await InsertMovementAsync(
             connection, tx, tenantId, outletId, itemId, movementType,
-            quantity, newQty, unitCost, referenceType, referenceId, reason, actorId, cancellationToken);
+            quantity, newQty, unitCost, referenceType, referenceId, idempotencyKey, reason, actorId, cancellationToken);
 
         await tx.CommitAsync(cancellationToken);
         var dto = await LoadSingleOutletStockAsync(connection, null, tenantId, outletId, itemId, cancellationToken);
@@ -414,12 +473,21 @@ public sealed class InventoryRepository : IInventoryRepository
         decimal quantity,
         string reason,
         Guid? actorId,
+        long? expectedVersion = null,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(cancellationToken);
 
-        var (oldQty, _, _, oldAvgCost) = await LockOrCreateBalanceRowAsync(connection, tx, tenantId, outletId, itemId, cancellationToken);
+        var (oldQty, _, _, oldAvgCost, currentVersion) = await LockOrCreateBalanceRowAsync(connection, tx, tenantId, outletId, itemId, cancellationToken);
+
+        if (expectedVersion.HasValue && currentVersion != expectedVersion.Value)
+        {
+            return new InventoryResult<OutletStockItemDto>(
+                false,
+                409,
+                $"Stock balance changed (expected version {expectedVersion.Value}, current {currentVersion}). Refresh and retry.");
+        }
 
         decimal delta = movementType switch
         {
@@ -445,6 +513,7 @@ public sealed class InventoryRepository : IInventoryRepository
         const string updateSql = """
             UPDATE public.outlet_inventory_balances
             SET quantity_on_hand = @newQty,
+                version = version + 1,
                 updated_at = now()
             WHERE tenant_id = @tenantId AND outlet_id = @outletId AND inventory_item_id = @itemId;
             """;
@@ -459,7 +528,7 @@ public sealed class InventoryRepository : IInventoryRepository
 
         await InsertMovementAsync(
             connection, tx, tenantId, outletId, itemId, movementType,
-            delta, newQty, oldAvgCost, null, null, reason, actorId, cancellationToken);
+            delta, newQty, oldAvgCost, null, null, null, reason, actorId, cancellationToken);
 
         await tx.CommitAsync(cancellationToken);
         var dto = await LoadSingleOutletStockAsync(connection, null, tenantId, outletId, itemId, cancellationToken);
@@ -528,6 +597,7 @@ public sealed class InventoryRepository : IInventoryRepository
             SELECT
                 r.id, r.menu_item_id, r.variant_id, r.inventory_item_id,
                 i.name AS ingredient_name, r.quantity_required, r.unit,
+                i.base_unit,
                 COALESCE((
                     SELECT AVG(b.avg_unit_cost)
                     FROM public.outlet_inventory_balances b
@@ -549,6 +619,10 @@ public sealed class InventoryRepository : IInventoryRepository
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
+            var recipeUnit = reader.GetString(6);
+            var baseUnit = reader.GetString(7);
+            var baseCost = reader.GetDecimal(8);
+            var convertedUnitCost = InventoryUnits.ConvertCostPerUnit(baseCost, baseUnit, recipeUnit);
             list.Add(new MenuItemRecipeLineDto(
                 reader.GetGuid(0),
                 reader.GetGuid(1),
@@ -556,8 +630,8 @@ public sealed class InventoryRepository : IInventoryRepository
                 reader.GetGuid(3),
                 reader.GetString(4),
                 reader.GetDecimal(5),
-                reader.GetString(6),
-                Math.Round(reader.GetDecimal(7), 2, MidpointRounding.AwayFromZero)));
+                recipeUnit,
+                Math.Round(convertedUnitCost, 4, MidpointRounding.AwayFromZero)));
         }
         return list;
     }
@@ -599,7 +673,7 @@ public sealed class InventoryRepository : IInventoryRepository
         return await GetRecipesAsync(tenantId, menuItemId, cancellationToken);
     }
 
-    private static async Task<(decimal Qty, decimal Par, decimal Reorder, decimal AvgCost)> LockOrCreateBalanceRowAsync(
+    private static async Task<(decimal Qty, decimal Par, decimal Reorder, decimal AvgCost, long Version)> LockOrCreateBalanceRowAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction tx,
         Guid tenantId,
@@ -621,7 +695,7 @@ public sealed class InventoryRepository : IInventoryRepository
         }
 
         const string lockSql = """
-            SELECT quantity_on_hand, par_level, reorder_point, avg_unit_cost
+            SELECT quantity_on_hand, par_level, reorder_point, avg_unit_cost, version
             FROM public.outlet_inventory_balances
             WHERE tenant_id = @tenantId AND outlet_id = @outletId AND inventory_item_id = @itemId
             FOR UPDATE;
@@ -636,7 +710,7 @@ public sealed class InventoryRepository : IInventoryRepository
         {
             throw new InvalidOperationException("Failed to lock or initialize outlet inventory balance row.");
         }
-        return (reader.GetDecimal(0), reader.GetDecimal(1), reader.GetDecimal(2), reader.GetDecimal(3));
+        return (reader.GetDecimal(0), reader.GetDecimal(1), reader.GetDecimal(2), reader.GetDecimal(3), reader.GetInt64(4));
     }
 
     private static async Task InsertMovementAsync(
@@ -651,6 +725,7 @@ public sealed class InventoryRepository : IInventoryRepository
         decimal unitCost,
         string? referenceType,
         Guid? referenceId,
+        string? idempotencyKey,
         string? reason,
         Guid? actorId,
         CancellationToken cancellationToken)
@@ -658,10 +733,10 @@ public sealed class InventoryRepository : IInventoryRepository
         const string sql = """
             INSERT INTO public.inventory_movements (
                 tenant_id, outlet_id, inventory_item_id, movement_type, quantity_delta,
-                balance_after, unit_cost, reference_type, reference_id, reason, actor_id)
+                balance_after, unit_cost, reference_type, reference_id, idempotency_key, reason, actor_id)
             VALUES (
                 @tenantId, @outletId, @itemId, @movementType, @delta,
-                @balanceAfter, @unitCost, @refType, @refId, @reason, @actorId);
+                @balanceAfter, @unitCost, @refType, @refId, @idempotencyKey, @reason, @actorId);
             """;
 
         await using var cmd = new NpgsqlCommand(sql, connection, tx);
@@ -674,6 +749,7 @@ public sealed class InventoryRepository : IInventoryRepository
         cmd.Parameters.AddWithValue("unitCost", unitCost);
         AddNullableText(cmd, "refType", referenceType);
         cmd.Parameters.Add(new NpgsqlParameter("refId", NpgsqlDbType.Uuid) { Value = (object?)referenceId ?? DBNull.Value });
+        AddNullableText(cmd, "idempotencyKey", idempotencyKey);
         AddNullableText(cmd, "reason", reason);
         cmd.Parameters.Add(new NpgsqlParameter("actorId", NpgsqlDbType.Uuid) { Value = (object?)actorId ?? DBNull.Value });
         await cmd.ExecuteNonQueryAsync(cancellationToken);
@@ -696,7 +772,8 @@ public sealed class InventoryRepository : IInventoryRepository
                 COALESCE(b.reorder_point, 0) AS reorder_point,
                 COALESCE(b.avg_unit_cost, 0) AS avg_unit_cost,
                 b.last_restocked_at,
-                b.updated_at
+                b.updated_at,
+                COALESCE(b.version, 0) AS version
             FROM public.inventory_items i
             LEFT JOIN public.inventory_suppliers s ON s.id = i.default_supplier_id
             LEFT JOIN public.outlet_inventory_balances b
@@ -788,6 +865,7 @@ public sealed class InventoryRepository : IInventoryRepository
             Math.Round(qty * avgCost, 2, MidpointRounding.AwayFromZero),
             InventoryStockLevels.Compute(qty, par, reorder),
             r.IsDBNull(12) ? null : r.GetFieldValue<DateTimeOffset>(12),
-            r.IsDBNull(13) ? null : r.GetFieldValue<DateTimeOffset>(13));
+            r.IsDBNull(13) ? null : r.GetFieldValue<DateTimeOffset>(13),
+            r.GetInt64(14));
     }
 }

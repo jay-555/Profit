@@ -59,7 +59,8 @@ public sealed record OutletStockItemDto(
     decimal Valuation,
     string StockLevel,
     DateTimeOffset? LastRestockedAt,
-    DateTimeOffset? UpdatedAt);
+    DateTimeOffset? UpdatedAt,
+    long Version = 0);
 
 public sealed record UpdateOutletParRequest(
     decimal ParLevel,
@@ -71,12 +72,14 @@ public sealed record RestockInventoryRequest(
     string MovementType = "restock",
     string? ReferenceType = null,
     Guid? ReferenceId = null,
-    string? Reason = null);
+    string? Reason = null,
+    string? IdempotencyKey = null);
 
 public sealed record AdjustInventoryRequest(
     string MovementType,
     decimal Quantity,
-    string Reason);
+    string Reason,
+    long? ExpectedVersion = null);
 
 public sealed record InventoryMovementDto(
     Guid Id,

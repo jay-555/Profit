@@ -153,11 +153,15 @@ public sealed class InventoryController : ControllerBase
         GuardAsync(async () =>
         {
             if (!TryGetScope(out var tenantId, out var outletId, out var error)) return error!;
+            var effectiveRequest = string.IsNullOrWhiteSpace(request.IdempotencyKey) &&
+                                   Request?.Headers.TryGetValue("Idempotency-Key", out var headerKey) == true
+                ? request with { IdempotencyKey = headerKey.FirstOrDefault() }
+                : request;
             return ToActionResult(await _inventoryService.RestockAsync(
                 tenantId,
                 outletId,
                 itemId,
-                request,
+                effectiveRequest,
                 _currentUserService.UserId,
                 cancellationToken));
         });

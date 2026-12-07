@@ -38,6 +38,7 @@ public sealed class OutletInventoryBalance
     public decimal ParLevel { get; set; }
     public decimal ReorderPoint { get; set; }
     public decimal AvgUnitCost { get; set; }
+    public long Version { get; set; }
     public DateTimeOffset? LastRestockedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -55,6 +56,7 @@ public sealed class InventoryMovement
     public decimal UnitCost { get; set; }
     public string? ReferenceType { get; set; }
     public Guid? ReferenceId { get; set; }
+    public string? IdempotencyKey { get; set; }
     public string? Reason { get; set; }
     public Guid? ActorId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
