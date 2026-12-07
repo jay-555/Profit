@@ -19,4 +19,5 @@ p --single-transaction -c "SET LOCAL lock_timeout='5s'" -f supabase/pending/bill
 if p --single-transaction -f supabase/pending/billing_foundation.sql > "$tmp/replay.log" 2>&1; then exit 1; fi
 grep -q 'already exists' "$tmp/replay.log"
 p -f supabase/tests/billing_security_release_gate.sql
+p -f supabase/tests/billing_constraint_gate.sql
 echo 'Billing candidate and security gate passed'
