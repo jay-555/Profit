@@ -36,9 +36,9 @@ public static class GstCalculator
         var net=baseline.Lines.Select(x=>x.GrossMinor-discounts[x.Id]).ToArray();
         var service=checked((long)decimal.Round((decimal)net.Sum()*serviceBps/10000,0,MidpointRounding.AwayFromZero));
         var services=CheckoutCalculator.Allocate(service,net);
-        var result=baseline.Lines.Select((original,i)=>
+        var result=baseline.Lines.Select((original,lineIndex)=>
         {
-            var line=original with {DiscountMinor=discounts[original.Id],ServiceMinor=services[i]};
+            var line=original with {DiscountMinor=discounts[original.Id],ServiceMinor=services[lineIndex]};
             var policy=policies[line.Id];
             var amount=checked(line.GrossMinor-line.DiscountMinor+line.ServiceMinor);
             var rates=new[]{("CGST",policy.CgstBps),("SGST",policy.SgstBps),("IGST",policy.IgstBps)}.Where(x=>x.Item2>0).ToArray();
