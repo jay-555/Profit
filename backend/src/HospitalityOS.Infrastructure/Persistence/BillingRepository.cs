@@ -98,6 +98,6 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
             return new(BillingOutcome.Success,new(request.OrderId,request.ExpectedOrderVersion,"INR",CheckoutCalculator.CalculationVersion,fingerprint,totals,lines));
         }
     }
-    public Task<BillingResult<IssuedBill>> DetailAsync(BillingScope scope,Guid billId,CancellationToken ct)=>Task.FromResult(new BillingResult<IssuedBill>(BillingOutcome.Unavailable,ErrorCode:"not_implemented"));
-    public Task<BillingResult<BillAuditPage>> EventsAsync(BillingScope scope,Guid billId,int offset,int limit,CancellationToken ct)=>Task.FromResult(new BillingResult<BillAuditPage>(BillingOutcome.Unavailable,ErrorCode:"not_implemented"));
+
+
 }
