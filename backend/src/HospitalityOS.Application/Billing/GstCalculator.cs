@@ -21,8 +21,24 @@ public static class GstCalculator
         foreach(var line in lines) Validate(line.Policy);
         var policies=lines.ToDictionary(x=>x.Id,x=>x.Policy);
         var allocation=BillingCalculator.Calculate(lines.Select(x=>new BillingInputLine(x.Id,x.UnitMinor,x.ModifierMinor,x.Quantity,0)).ToArray(),discountMinor,serviceBps);
-        var result=allocation.Lines.Select(line=>
+        return CalculateAllocated(lines,allocation.Lines.ToDictionary(x=>x.Id,x=>x.DiscountMinor),serviceBps);
+    }
+
+    internal static GstCalculation CalculateAllocated(IReadOnlyList<GstInputLine> lines,IReadOnlyDictionary<Guid,long> discounts,int serviceBps)
+    {
+        foreach(var line in lines) Validate(line.Policy);
+        var policies=lines.ToDictionary(x=>x.Id,x=>x.Policy);
+        var baseline=BillingCalculator.Calculate(lines.Select(x=>new BillingInputLine(x.Id,x.UnitMinor,x.ModifierMinor,x.Quantity,0)).ToArray(),0,0);
+        if(discounts.Count!=baseline.Lines.Count || baseline.Lines.Any(x=>!discounts.TryGetValue(x.Id,out var d)||d<0||d>x.GrossMinor))
+            throw new ArgumentException("Invalid allocated discounts.");
+        if(serviceBps is < 0 or > 10000) throw new ArgumentOutOfRangeException(nameof(serviceBps));
+        var discountMinor=discounts.Values.Sum();
+        var net=baseline.Lines.Select(x=>x.GrossMinor-discounts[x.Id]).ToArray();
+        var service=checked((long)decimal.Round((decimal)net.Sum()*serviceBps/10000,0,MidpointRounding.AwayFromZero));
+        var services=CheckoutCalculator.Allocate(service,net);
+        var result=baseline.Lines.Select((original,i)=>
         {
+            var line=original with {DiscountMinor=discounts[original.Id],ServiceMinor=services[i]};
             var policy=policies[line.Id];
             var amount=checked(line.GrossMinor-line.DiscountMinor+line.ServiceMinor);
             var rates=new[]{("CGST",policy.CgstBps),("SGST",policy.SgstBps),("IGST",policy.IgstBps)}.Where(x=>x.Item2>0).ToArray();
@@ -49,7 +65,7 @@ public static class GstCalculator
         }).ToArray();
         var total=result.Sum(x=>x.TotalMinor);
         if(total>BillingCalculator.MaximumMinor) throw new ArgumentOutOfRangeException(nameof(lines));
-        return new(Array.AsReadOnly(result),allocation.SubtotalMinor,discountMinor,allocation.ServiceMinor,result.Sum(x=>x.TaxableMinor),result.Sum(x=>x.Components.Sum(c=>c.AmountMinor)),total);
+        return new(Array.AsReadOnly(result),baseline.SubtotalMinor,discountMinor,service,result.Sum(x=>x.TaxableMinor),result.Sum(x=>x.Components.Sum(c=>c.AmountMinor)),total);
     }
 
     private static void Validate(GstPolicy policy)
