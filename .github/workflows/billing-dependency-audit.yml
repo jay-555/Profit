@@ -22,6 +22,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/dependency-audit"
           cd frontend
           npm ci --ignore-scripts
+          cd ..
+          dotnet restore backend/tests/HospitalityOS.Application.Tests/HospitalityOS.Application.Tests.csproj
+          cd frontend
           set +e
           npm audit --json > "$RUNNER_TEMP/dependency-audit/npm-all.json"
           all=$?
@@ -43,6 +46,9 @@ jobs:
               counts = d['metadata']['vulnerabilities']
               print(name, counts)
               failed |= bool(counts['high'] or counts['critical'])
+          codes = dict(line.split('=', 1) for line in (p/'exit-codes.txt').read_text().splitlines())
+          if codes['nuget'] != '0' or any(codes[k] not in ('0','1') for k in ('npm-all','npm-runtime')):
+              raise SystemExit('Dependency scanner execution failed')
           d = json.loads((p/'nuget.json').read_text())
           if not d.get('projects') or 'problems' in d:
               raise SystemExit('NuGet audit evidence unavailable or incomplete')
