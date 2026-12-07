@@ -164,7 +164,7 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(BillingOutcome.NotFound,(await billing.IssueAsync(scope with {OutletId=other},issue,ct)).Outcome);
             Assert.Equal(BillingOutcome.Forbidden,(await billing.IssueAsync(scope with {ActorId=Guid.NewGuid()},issue,ct)).Outcome);
             // Force failure at the last write, after sequence, header, lines and tax inserts.
-            await Sql("CREATE FUNCTION public.billing_fixture_fail_event() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN IF NEW.outlet_id::text = TG_ARGV[0] THEN RAISE EXCEPTION 'forced billing audit failure'; END IF; RETURN NEW; END $");
+            await Sql("CREATE FUNCTION public.billing_fixture_fail_event() RETURNS trigger LANGUAGE plpgsql AS $billing$ BEGIN IF NEW.outlet_id::text = TG_ARGV[0] THEN RAISE EXCEPTION 'forced billing audit failure'; END IF; RETURN NEW; END; $billing$");
             try
             {
                 await Sql("CREATE TRIGGER billing_fixture_fail_event BEFORE INSERT ON public.restaurant_bill_events FOR EACH ROW EXECUTE FUNCTION public.billing_fixture_fail_event('"+outlet.ToString("D")+"')");
