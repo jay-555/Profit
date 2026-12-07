@@ -32,10 +32,10 @@ function validTotals(t:Totals):boolean {
 @if(error()){<p role="alert">{{error()}}</p>}
 @if(bill();as b){<h4>{{b.billNumber}}</h4><p role="status">Bill {{b.status}}</p><button type="button" [disabled]="busy() || disabled()" (click)="retrieve()">Refresh issued bill</button>}
 @else if(attempt()){<p role="status">A bill issuance may already exist. Recover the same request; do not create another.</p><button type="button" [disabled]="busy() || disabled() || blocked()" (click)="issue()">Recover issued bill</button>}
-@else if(preview();as p){
+@else if(preview()){
 
-@if(review()){<p>Issue this bill? The invoice number and financial snapshot will be recorded.</p><button type="button" [disabled]="busy() || disabled() || blocked() || p.orderVersion!==version()" (click)="issue()">Confirm bill issuance</button><button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button>}
-@else{<button type="button" [disabled]="busy() || disabled() || blocked() || p.orderVersion!==version()" (click)="review.set(true)">Review bill issuance</button><button type="button" [disabled]="busy() || disabled()" (click)="loadPreview()">Refresh bill preview</button>}
+@if(review()){<p>Issue this bill? The invoice number and financial snapshot will be recorded.</p><button type="button" [disabled]="busy() || disabled() || blocked() || preview()?.orderVersion!==version()" (click)="issue()">Confirm bill issuance</button><button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button>}
+@else{<button type="button" [disabled]="busy() || disabled() || blocked() || preview()?.orderVersion!==version()" (click)="review.set(true)">Review bill issuance</button><button type="button" [disabled]="busy() || disabled()" (click)="loadPreview()">Refresh bill preview</button>}
 }@else{<button type="button" [disabled]="busy() || disabled() || blocked()" (click)="loadPreview()">Preview bill</button>}
 @if(bill() ?? preview();as data){
 <section aria-label="Item-wise billing"><h4>Bill items</h4>
