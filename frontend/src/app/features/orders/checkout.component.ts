@@ -5,9 +5,17 @@ import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { OrderScope } from '../../core/models/order.models';
 
-interface Totals { subtotalMinor:number; discountMinor:number; serviceMinor:number; taxableMinor:number; taxMinor:number; roundingMinor:number; totalMinor:number; }
-interface Preview { orderId:string; orderVersion:number; currency:string; previewFingerprint:string; totals:Totals; }
-interface Bill { id:string; orderId:string; orderVersion:number; billNumber:string; currency:string; status:string; totals:Totals; }
+export interface Totals { subtotalMinor:number; discountMinor:number; serviceMinor:number; taxableMinor:number; taxMinor:number; roundingMinor:number; totalMinor:number; }
+interface Preview { orderId:string; orderVersion:number; currency:string; previewFingerprint:string; totals:Totals; lines:BillLine[]; }
+interface Bill { id:string; orderId:string; orderVersion:number; billNumber:string; currency:string; status:string; totals:Totals; lines:BillLine[]; }
+interface TaxComponent {code:string;rateBps:number;amountMinor:number;}
+interface BillLine {orderItemId:string;itemName:string;variantName:string|null;quantity:number;unitMinor:number;modifierMinor:number;modifiers:{groupName:string;optionName:string;unitMinor:number}[];grossMinor:number;itemDiscountMinor:number;billDiscountMinor:number;serviceMinor:number;taxableMinor:number;taxMinor:number;totalMinor:number;policy:{priceMode:number|string;treatment:number|string};taxComponents:TaxComponent[];}
+const minor=(n:number)=>Number.isSafeInteger(n)&&n>=0&&n<=100000000000;
+function validLines(lines:BillLine[],t:Totals):boolean {
+ if(!Array.isArray(lines)||!lines.length||lines.length>1000||new Set(lines.map(l=>l?.orderItemId)).size!==lines.length)return false;
+ return lines.every(l=>!!l&&uuid.test(l.orderItemId)&&typeof l.itemName==='string'&&!!l.itemName.trim()&&Number.isInteger(l.quantity)&&l.quantity>=1&&l.quantity<=99&&[l.unitMinor,l.modifierMinor,l.grossMinor,l.itemDiscountMinor,l.billDiscountMinor,l.serviceMinor,l.taxableMinor,l.taxMinor,l.totalMinor].every(minor)&&l.totalMinor===l.taxableMinor+l.taxMinor&&Array.isArray(l.modifiers)&&l.modifiers.every(m=>!!m&&typeof m.groupName==='string'&&typeof m.optionName==='string'&&minor(m.unitMinor))&&!!l.policy&&[0,1,'Exclusive','Inclusive','exclusive','inclusive'].includes(l.policy.priceMode)&&Array.isArray(l.taxComponents)&&l.taxComponents.every(c=>!!c&&['CGST','SGST','IGST'].includes(c.code.toUpperCase())&&Number.isInteger(c.rateBps)&&c.rateBps>=0&&c.rateBps<=10000&&minor(c.amountMinor))&&l.taxComponents.reduce((a,c)=>a+c.amountMinor,0)===l.taxMinor)
+ &&lines.reduce((a,l)=>a+l.grossMinor,0)===t.subtotalMinor&&lines.reduce((a,l)=>a+l.itemDiscountMinor+l.billDiscountMinor,0)===t.discountMinor&&lines.reduce((a,l)=>a+l.serviceMinor,0)===t.serviceMinor&&lines.reduce((a,l)=>a+l.taxableMinor,0)===t.taxableMinor&&lines.reduce((a,l)=>a+l.taxMinor,0)===t.taxMinor;
+}
 interface Attempt { operationId:string; preview:{orderId:string;expectedOrderVersion:number;itemDiscounts:never[];billDiscount:null};previewFingerprint:string;billId?:string; }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hash=/^[0-9a-f]{64}$/;
@@ -20,15 +28,25 @@ function validTotals(t:Totals):boolean {
 <h3>Checkout</h3>
 <p>All kitchen tickets must be served before billing. Payment is not collected here.</p>
 @if(error()){<p role="alert">{{error()}}</p>}
-@if(bill();as b){<h4>{{b.billNumber}}</h4><p role="status">Bill {{b.status}}</p><strong>{{b.totals.totalMinor/100 | currency:'INR'}}</strong><button type="button" [disabled]="busy() || disabled()" (click)="retrieve()">Refresh issued bill</button>}
+@if(bill();as b){<h4>{{b.billNumber}}</h4><p role="status">Bill {{b.status}}</p><button type="button" [disabled]="busy() || disabled()" (click)="retrieve()">Refresh issued bill</button>}
 @else if(attempt()){<p role="status">A bill issuance may already exist. Recover the same request; do not create another.</p><button type="button" [disabled]="busy() || disabled() || blocked()" (click)="issue()">Recover issued bill</button>}
 @else if(preview();as p){
-<dl><dt>Subtotal</dt><dd>{{p.totals.subtotalMinor/100 | currency:'INR'}}</dd><dt>Discount</dt><dd>{{p.totals.discountMinor/100 | currency:'INR'}}</dd><dt>Service charge</dt><dd>{{p.totals.serviceMinor/100 | currency:'INR'}}</dd><dt>GST</dt><dd>{{p.totals.taxMinor/100 | currency:'INR'}}</dd><dt>Round-off</dt><dd>{{p.totals.roundingMinor/100 | currency:'INR'}}</dd><dt>Total payable</dt><dd><strong>{{p.totals.totalMinor/100 | currency:'INR'}}</strong></dd></dl>
+
 @if(review()){<p>Issue this bill? The invoice number and financial snapshot will be recorded.</p><button type="button" [disabled]="busy() || disabled() || blocked() || p.orderVersion!==version()" (click)="issue()">Confirm bill issuance</button><button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button>}
 @else{<button type="button" [disabled]="busy() || disabled() || blocked() || p.orderVersion!==version()" (click)="review.set(true)">Review bill issuance</button><button type="button" [disabled]="busy() || disabled()" (click)="loadPreview()">Refresh bill preview</button>}
 }@else{<button type="button" [disabled]="busy() || disabled() || blocked()" (click)="loadPreview()">Preview bill</button>}
+@if(bill() ?? preview();as data){
+<section aria-label="Item-wise billing"><h4>Bill items</h4>
+@for(l of data.lines;track l.orderItemId){<article class="bill-item"><strong>{{l.itemName}} @if(l.variantName){ · {{l.variantName}}}</strong><p>{{l.quantity}} × {{l.unitMinor/100 | currency:'INR'}} · {{priceMode(l.policy.priceMode)}}</p>
+@for(m of l.modifiers;track $index){<p>{{m.groupName}}: {{m.optionName}} · {{m.unitMinor/100 | currency:'INR'}} per unit</p>}
+<dl><dt>Entered subtotal</dt><dd>{{l.grossMinor/100 | currency:'INR'}}</dd><dt>Item discount</dt><dd>{{l.itemDiscountMinor/100 | currency:'INR'}}</dd><dt>Bill discount allocation</dt><dd>{{l.billDiscountMinor/100 | currency:'INR'}}</dd><dt>Taxable amount</dt><dd>{{l.taxableMinor/100 | currency:'INR'}}</dd>
+@for(c of l.taxComponents;track $index){<dt>{{c.code}} ({{c.rateBps/100}}%)</dt><dd>{{c.amountMinor/100 | currency:'INR'}}</dd>}<dt>Line total</dt><dd>{{l.totalMinor/100 | currency:'INR'}}</dd></dl></article>}
+</section>
+<h4>Financial summary</h4><p>Discounts are read-only until authorized discount policies are available.</p>
+<dl><dt>Subtotal</dt><dd>{{data.totals.subtotalMinor/100 | currency:'INR'}}</dd><dt>Discount</dt><dd>{{data.totals.discountMinor/100 | currency:'INR'}}</dd><dt>Service charge</dt><dd>{{data.totals.serviceMinor/100 | currency:'INR'}}</dd><dt>Taxable amount</dt><dd>{{data.totals.taxableMinor/100 | currency:'INR'}}</dd><dt>GST</dt><dd>{{data.totals.taxMinor/100 | currency:'INR'}}</dd><dt>Round-off</dt><dd>{{data.totals.roundingMinor/100 | currency:'INR'}}</dd><dt>Total payable</dt><dd><strong>{{data.totals.totalMinor/100 | currency:'INR'}}</strong></dd></dl>
+}
 @if(busy()){<p role="status">Contacting billing service…</p>}
-</section>`,styles:[`.checkout{border:1px solid var(--border,#d1d5db);border-radius:12px;padding:12px;margin-top:12px;overflow-wrap:anywhere}.checkout dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0}.checkout dd{margin:0;text-align:right}.checkout button{margin:4px 4px 4px 0;min-height:44px;max-width:100%}`]})
+</section>`,styles:[`.checkout{border:1px solid var(--border,#d1d5db);border-radius:12px;padding:12px;margin-top:12px;overflow-wrap:anywhere}.bill-item{border-top:1px solid var(--border,#d1d5db);padding:10px 0}.bill-item p{margin:4px 0}.checkout dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0}.checkout dd{margin:0;text-align:right}.checkout button{margin:4px 4px 4px 0;min-height:44px;max-width:100%}`]})
 export class CheckoutComponent {
  readonly scope=input.required<OrderScope & {userId:string}>();
  readonly orderId=input.required<string>();
@@ -36,6 +54,7 @@ export class CheckoutComponent {
  readonly disabled=input(false);
  readonly busy=signal(false);readonly blocked=signal(false);readonly error=signal('');
  readonly review=signal(false);readonly preview=signal<Preview|null>(null);readonly bill=signal<Bill|null>(null);readonly attempt=signal<Attempt|null>(null);
+ priceMode(mode:number|string){return mode===1||String(mode).toLowerCase()==='inclusive'?'GST inclusive':'GST exclusive';}
  private readonly http=inject(HttpClient);
  private readonly key=computed(()=>{const s=this.scope();return ['hos_bill_v1',s.userId,s.tenantId,s.outletId,this.orderId()].join(':');});
  private readonly base=environment.apiBaseUrl+'/tenants/current/billing';
@@ -54,11 +73,11 @@ export class CheckoutComponent {
   const key=this.key(),request=this.request();this.busy.set(true);this.error.set('');this.preview.set(null);this.review.set(false);
   try{const p=await firstValueFrom(this.http.post<Preview>(this.base+'/preview',request,{headers:this.headers()}));
    if(this.key()!==key||this.version()!==request.expectedOrderVersion)return;
-   if(!p||p.orderId!==request.orderId||p.orderVersion!==request.expectedOrderVersion||p.currency!=='INR'||!hash.test(p.previewFingerprint)||!validTotals(p.totals))throw Error('Invalid preview');
+   if(!p||p.orderId!==request.orderId||p.orderVersion!==request.expectedOrderVersion||p.currency!=='INR'||!hash.test(p.previewFingerprint)||(!validTotals(p.totals)||!validLines(p.lines,p.totals)))throw Error('Invalid preview');
    this.preview.set(p);
   }catch(e){if(this.key()===key)this.error.set(this.message(e));}finally{this.busy.set(false);}
  }
- private validBill(b:Bill,a:Attempt){return !!b&&uuid.test(b.id)&&b.orderId===a.preview.orderId&&b.orderVersion===a.preview.expectedOrderVersion&&b.currency==='INR'&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&['issued','partially_paid','paid'].includes(b.status)&&validTotals(b.totals)&&(!a.billId||a.billId===b.id);}
+ private validBill(b:Bill,a:Attempt){return !!b&&uuid.test(b.id)&&b.orderId===a.preview.orderId&&b.orderVersion===a.preview.expectedOrderVersion&&b.currency==='INR'&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&['issued','partially_paid','paid'].includes(b.status)&&validTotals(b.totals)&&validLines(b.lines,b.totals)&&(!a.billId||a.billId===b.id);}
  async issue(){
   if(this.busy()||this.disabled()||this.blocked()||this.bill())return;
   const key=this.key();let a:Attempt|null;
