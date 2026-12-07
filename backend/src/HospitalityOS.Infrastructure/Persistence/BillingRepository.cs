@@ -8,7 +8,7 @@ using Npgsql;
 
 namespace HospitalityOS.Infrastructure.Persistence;
 
-public sealed class BillingRepository(IConfiguration configuration) : IBillingRepository
+public sealed partial class BillingRepository(IConfiguration configuration) : IBillingRepository
 {
     public async Task<BillingResult<BillPreview>> PreviewAsync(BillingScope scope, BillPreviewRequest request, CancellationToken ct)
     {
@@ -77,8 +77,9 @@ public sealed class BillingRepository(IConfiguration configuration) : IBillingRe
                 return new BillLineSnapshot(x.Id,s.Name,s.Variant,input.Item.Quantity,input.Item.UnitMinor,input.Item.ModifierMinor,s.Modifiers,x.GrossMinor,0,0,false,x.ServiceMinor,x.TaxableMinor,x.Components.Sum(t=>t.AmountMinor),x.TotalMinor,x.Policy,x.Components);
             }).ToArray();
             var totals=new BillTotals(result.EnteredSubtotalMinor,result.DiscountMinor,result.Calculation.ServiceMinor,result.Calculation.TaxableMinor,result.Calculation.TaxMinor,result.RoundingMinor,result.PayableMinor);
-            // Preview-only fingerprint; issuance must extend this with trusted receipt configuration.
-            var fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {scope,request.OrderId,request.ExpectedOrderVersion,CheckoutCalculator.CalculationVersion,totals,lines}))).ToLowerInvariant();
+            var receipt=ReadReceiptPolicy(policySection);
+            if(receipt is null) return Fail(BillingOutcome.Unavailable,"receipt_policy_unavailable");
+            var fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {scope,request.OrderId,request.ExpectedOrderVersion,CheckoutCalculator.CalculationVersion,totals,lines,receipt}))).ToLowerInvariant();
             await tx.CommitAsync(ct);
             return new(BillingOutcome.Success,new(request.OrderId,request.ExpectedOrderVersion,"INR",CheckoutCalculator.CalculationVersion,fingerprint,totals,lines));
         }
