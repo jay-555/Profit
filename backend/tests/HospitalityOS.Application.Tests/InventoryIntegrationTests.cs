@@ -69,11 +69,12 @@ public class InventoryIntegrationTests
 
         // 1. PostgreSQL rejects cross-tenant FK references directly at DB constraint level (23503)
         await using (var crossFk = new NpgsqlCommand(
-            "INSERT INTO public.outlet_inventory_balances(tenant_id, outlet_id, inventory_item_id) VALUES(@tb, @oa, @ia)", db))
+            "INSERT INTO public.outlet_inventory_balances(tenant_id, outlet_id, inventory_item_id) VALUES(@tb, @oa, @ib)", db))
         {
             crossFk.Parameters.AddWithValue("tb", tenantB);
             crossFk.Parameters.AddWithValue("oa", outletA);
-            crossFk.Parameters.AddWithValue("ia", itemA.Id);
+            // Use an unseeded outlet/item pair so uniqueness cannot mask the foreign key violation.
+            crossFk.Parameters.AddWithValue("ib", itemB.Id);
             var ex = await Assert.ThrowsAsync<PostgresException>(() => crossFk.ExecuteNonQueryAsync(ct));
             Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, ex.SqlState);
         }
