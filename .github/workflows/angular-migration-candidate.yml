@@ -1,14 +1,14 @@
-name: Angular 20 migration candidate
+name: Angular build dependency remediation candidate
 on:
   pull_request:
     branches: [feature/phase-9-orders]
-    paths: ['.github/workflows/angular-migration-candidate.yml']
+    paths: ['.github/workflows/angular-migration-candidate.yml', 'frontend/**']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   migrate:
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feature/phase-11-3-checkout'
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feature/phase-11-4-payments'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -18,31 +18,52 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.16.0'
+          node-version: '24'
       - name: Generate candidate
         working-directory: frontend
         run: |
           npm ci
-          npx --no-install ng update @angular/core@20 @angular/cli@20
+          npm run build
+          npm test
+          npm explain http-proxy-middleware
+          npm view http-proxy-middleware@latest version
+          npm view http-proxy-middleware@'>4.2.1 <5' version
+          npm pkg set 'overrides.http-proxy-middleware=^4.2.2'
+          npm install --package-lock-only --ignore-scripts
           npm ci
+          npm explain http-proxy-middleware
       - name: Save migration patch
-        if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/angular-candidate"
           git add -N -- frontend
-          git diff --binary HEAD -- frontend > "$RUNNER_TEMP/angular-candidate/angular20.patch"
+          git diff --binary HEAD -- frontend > "$RUNNER_TEMP/angular-candidate/build-remediation.patch"
           git rev-parse HEAD > "$RUNNER_TEMP/angular-candidate/base-sha.txt"
           git status --short > "$RUNNER_TEMP/angular-candidate/status.txt"
       - name: Build candidate
         working-directory: frontend
         run: npm run build
+      - name: Unit tests
+        working-directory: frontend
+        run: npm test
       - name: Audit candidate
         working-directory: frontend
         run: |
           npm audit --json > "$RUNNER_TEMP/angular-candidate/npm-all.json" || test "$?" = 1
           npm audit --omit=dev --json > "$RUNNER_TEMP/angular-candidate/npm-runtime.json" || test "$?" = 1
+      - name: Enforce candidate security gate
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'angular-candidate'
+          for name in ('npm-all', 'npm-runtime'):
+              report = json.loads((root / (name + '.json')).read_text())
+              counts = report['metadata']['vulnerabilities']
+              print(name, counts)
+              if counts['high'] or counts['critical'] or (name == 'npm-runtime' and counts['total']):
+                  raise SystemExit('Candidate still has blocking findings')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: angular20-migration-candidate
+          name: build-remediation-migration-candidate
           path: ${{ runner.temp }}/angular-candidate

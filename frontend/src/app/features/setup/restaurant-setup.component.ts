@@ -1,5 +1,5 @@
 import { formatSetupDate, parseSetupDate } from './setup-date';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
@@ -20,6 +20,7 @@ import { TenantService } from '../../core/tenant/tenant.service';
   selector: 'app-restaurant-setup',
   standalone: true,
   imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="book-page">
       <section class="desk-panel">

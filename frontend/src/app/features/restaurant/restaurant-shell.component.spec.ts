@@ -1,5 +1,5 @@
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
-import { Component } from '@angular/core';
+import { Component, ChangeDetectionStrategy } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
@@ -7,7 +7,8 @@ import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { RestaurantShellComponent } from './restaurant-shell.component';
 
-@Component({ standalone: true, template: '' })
+@Component({ standalone: true, changeDetection: ChangeDetectionStrategy.Eager,
+ template: '' })
 class RouteStubComponent {}
 
 describe('RestaurantShellComponent', () => {

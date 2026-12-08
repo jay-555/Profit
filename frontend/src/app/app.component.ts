@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { LoadingService } from './core/http/loading.service';
 
@@ -6,6 +6,7 @@ import { LoadingService } from './core/http/loading.service';
   selector: 'app-root',
   standalone: true,
   imports: [RouterOutlet],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @if (loadingService.isLoading()) {
       <div style="position: fixed; top: 0; left: 0; right: 0; height: 3px; background: #B84A1A; z-index: 1000;"></div>

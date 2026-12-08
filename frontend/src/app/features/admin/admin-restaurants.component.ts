@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
@@ -10,6 +10,7 @@ import { RestaurantSummary } from '../../core/models/admin.models';
   selector: 'app-admin-restaurants',
   standalone: true,
   imports: [FormsModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div style="max-width: 980px; margin: 2rem auto; padding: 0 1rem;">
       <header class="card" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; gap: 1rem; flex-wrap: wrap;">

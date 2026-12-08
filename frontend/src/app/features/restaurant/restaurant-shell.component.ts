@@ -1,5 +1,5 @@
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
-import { effect } from '@angular/core';
+import { effect, ChangeDetectionStrategy } from '@angular/core';
 import { DESK_ACCESS } from '../../core/auth/desk-access';
 import { Component, ElementRef, HostListener, OnInit, OnDestroy, computed, inject, signal } from '@angular/core';
 import { OutletContextSelectorComponent } from '../setup/outlet-context-selector.component';
@@ -163,6 +163,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
       </div>
     </div>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   host: {
     '(mouseover)': 'showTip($event)',
     '(mouseout)': 'hideTip($event)',
@@ -308,7 +309,8 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   }
 
   @HostListener('document:keydown.tab', ['$event'])
-  trapDrawerFocus(event: KeyboardEvent): void {
+  trapDrawerFocus(event: Event): void {
+    if (!(event instanceof KeyboardEvent) || event.key !== 'Tab') return;
     if (this.mode() !== 'drawer' || !this.navOpen()) return;
     const items = Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('#desk-sidebar button:not([disabled]), #desk-sidebar a[href]'));
     if (!items.length) return;

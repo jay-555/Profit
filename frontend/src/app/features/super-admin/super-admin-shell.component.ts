@@ -1,4 +1,4 @@
-import { Component, HostListener, OnInit, inject, signal } from '@angular/core';
+import { Component, HostListener, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
 import { platformSidebarMode } from './platform-sidebar-mode';
@@ -82,6 +82,7 @@ import { platformSidebarMode } from './platform-sidebar-mode';
       </main>
     </div>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   host: {
     '(mouseover)': 'showTip($event)',
     '(mouseout)': 'hideTip($event)',

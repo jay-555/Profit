@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { Component, computed, effect, inject, input, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
@@ -9,7 +9,8 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function validTickets(value:unknown):value is KitchenTicket[]{
   return Array.isArray(value)&&value.length>0&&value.every(t=>t&&uuid.test(t.id)&&uuid.test(t.stationId)&&typeof t.stationName==='string'&&!!t.stationName.trim()&&['queued','preparing','ready','served'].includes(t.status)&&Number.isSafeInteger(t.version)&&t.version>=0)&&new Set(value.map(t=>t.id)).size===value.length&&new Set(value.map(t=>t.stationId)).size===value.length;
 }
-@Component({selector:'app-kot-dispatch',standalone:true,template:`
+@Component({selector:'app-kot-dispatch',standalone:true,changeDetection: ChangeDetectionStrategy.Eager,
+template:`
 <section class="order-line" aria-label="Kitchen dispatch">
 <h3>Kitchen dispatch</h3>
 @if(error()){<p role="alert">{{error()}}</p>}

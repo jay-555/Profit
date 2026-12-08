@@ -1,6 +1,6 @@
 import { CheckoutComponent } from './checkout.component';
 import { KotDispatchComponent } from './kot-dispatch.component';
-import { DestroyRef, HostListener } from '@angular/core';
+import { DestroyRef, HostListener, ChangeDetectionStrategy } from '@angular/core';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
@@ -22,7 +22,8 @@ import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery } from './order-recovery';
 
 @Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,CheckoutComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
-  templateUrl:'./order-workspace.component.html',styleUrl:'./order-workspace.component.css'})
+  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,
+styleUrl:'./order-workspace.component.css'})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
   readonly realtime=inject(LiveTablesRealtimeService);

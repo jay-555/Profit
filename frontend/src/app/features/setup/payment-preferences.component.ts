@@ -1,10 +1,11 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { PaymentPreferences, PaymentPreferencesService } from '../../core/tenant/payment-preferences.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 
 @Component({
   selector: 'app-payment-preferences',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './payment-preferences.component.html'
 })
 export class PaymentPreferencesComponent implements OnInit {
