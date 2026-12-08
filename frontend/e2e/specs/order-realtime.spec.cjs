@@ -35,7 +35,7 @@ test('two terminals synchronize orders and recover missed updates after reconnec
  async function open(p){
   await p.goto('/live-tables');
   await p.locator('button.live-table').filter({hasText:'T1'}).first().click();
-  await p.getByRole('link',{name:'View orders'}).click();
+  await p.getByRole('link',{name:'Open orders'}).click();
   await expect(p.getByRole('heading',{name:'Order workspace'})).toBeVisible();
   return p.getByRole('complementary',{name:'Session orders'});
  }
@@ -123,7 +123,7 @@ test('remote order updates preserve unsaved notes and reject stale saves',async(
  async function open(p){
   await p.goto('/live-tables');
   await p.locator('button.live-table').filter({hasText:'T1'}).first().click();
-  await p.getByRole('link',{name:'View orders'}).click();
+  await p.getByRole('link',{name:'Open orders'}).click();
   await expect(p.getByRole('heading',{name:'Order workspace'})).toBeVisible();
   return p.getByRole('complementary',{name:'Session orders'});
  }
