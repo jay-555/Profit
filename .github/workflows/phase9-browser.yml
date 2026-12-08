@@ -2,6 +2,8 @@ name: Phase 9 browser smoke
 on:
   pull_request:
     branches: [feature/phase-9-orders, dev]
+  push:
+    branches: [dev]
   workflow_dispatch:
 permissions:
   contents: read
