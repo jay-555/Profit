@@ -1,4 +1,5 @@
-import { provideHttpClient } from '@angular/common/http';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { PaymentPreferencesService } from '../../core/tenant/payment-preferences.service';
 import { TestBed } from '@angular/core/testing';
@@ -9,11 +10,11 @@ import { BillingSetupComponent } from './billing-setup.component';
 
 describe('BillingSetupComponent', () => {
   const config = { gstNumber: '08ABCDE1234F1Z5', gstScheme: 'regular', taxMode: 'inclusive', invoicePrefix: 'INV', currency: 'INR' } as RestaurantSetup;
-  function setup() {
+  function setup(selectedOutlet: { id: string } | null = { id: 'outlet-1' }) {
     const service = jasmine.createSpyObj<RestaurantSetupService>('RestaurantSetupService', ['getOutlet', 'availableOutlets', 'save', 'saveOutlet']);
     service.availableOutlets.and.resolveTo([{ id: 'outlet-1', name: 'Main' }]);
     service.getOutlet.and.resolveTo(config);
-    TestBed.configureTestingModule({ imports: [BillingSetupComponent], providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting(), { provide: PaymentPreferencesService, useValue: { get: async () => ({ cash: true, upi: true, debitCard: true, creditCard: true }) } }, { provide: RestaurantSetupService, useValue: service }] });
+    TestBed.configureTestingModule({ imports: [BillingSetupComponent], providers: [provideRouter([]), provideHttpClient(withXhr()), provideHttpClientTesting(), { provide: OutletSelectionService, useValue: { selected: () => selectedOutlet, loading: () => false, choices: () => [], registerBlocker: () => () => undefined } }, { provide: PaymentPreferencesService, useValue: { get: async () => ({ cash: true, upi: true, debitCard: true, creditCard: true }) } }, { provide: RestaurantSetupService, useValue: service }] });
     const fixture = TestBed.createComponent(BillingSetupComponent);
     return { fixture, service, component: fixture.componentInstance };
   }
@@ -32,7 +33,7 @@ describe('BillingSetupComponent', () => {
   });
 
   it('requires explicit selection for multiple outlets and loads the selected outlet', async () => {
-    const { component, service } = setup();
+    const { component, service } = setup(null);
     service.availableOutlets.and.resolveTo([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
     await component.load();
     expect(component.setup()).toBeNull();

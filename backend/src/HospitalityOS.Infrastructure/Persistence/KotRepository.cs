@@ -1,0 +1,61 @@
+using HospitalityOS.Application.Abstractions.Tenancy;
+using Microsoft.Extensions.Configuration;
+using Npgsql;
+namespace HospitalityOS.Infrastructure.Persistence;
+public sealed partial class KotRepository(IConfiguration configuration) : IKotRepository
+{
+    public async Task<KotDispatchResult> DispatchAsync(Guid tenant,Guid outlet,Guid actor,Guid order,Guid dispatch,long version,CancellationToken ct)
+    {
+        if(order==Guid.Empty || dispatch==Guid.Empty || version<0) return new(400,Error:"Invalid dispatch request.");
+        try {
+            await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection") ?? throw new InvalidOperationException("Missing database connection"));
+            await c.OpenAsync(ct);
+            await using var tx=await c.BeginTransactionAsync(ct);
+            await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,ct);
+            await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);
+            NpgsqlCommand Sql(string sql){
+                var cmd=new NpgsqlCommand(sql,c,tx);
+                cmd.Parameters.AddWithValue("tenant",tenant);cmd.Parameters.AddWithValue("outlet",outlet);
+                cmd.Parameters.AddWithValue("actor",actor);cmd.Parameters.AddWithValue("order",order);
+                cmd.Parameters.AddWithValue("dispatch",dispatch);cmd.Parameters.AddWithValue("version",version);
+                return cmd;
+            }
+            await using(var cmd=Sql("SELECT 1 FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet FOR UPDATE"))
+                if(await cmd.ExecuteScalarAsync(ct) is null) return new(404);
+            async Task<List<KotTicket>> Read(){
+                await using var cmd=Sql("SELECT id,station_id,station_name,status,version FROM public.restaurant_kot_tickets WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet ORDER BY station_id");
+                await using var rd=await cmd.ExecuteReaderAsync(ct);
+                var tickets=new List<KotTicket>();
+                while(await rd.ReadAsync(ct)) tickets.Add(new(rd.GetGuid(0),rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetInt64(4)));
+                return tickets;
+            }
+            var existing=await Read();
+            if(existing.Count>0){
+                await using var replay=Sql("SELECT count(*) FROM public.restaurant_kot_tickets WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND dispatch_id=@dispatch AND order_version=@version AND created_by=@actor");
+                if((long)(await replay.ExecuteScalarAsync(ct))! != existing.Count) return new(409,Error:"Order already dispatched.");
+                await tx.CommitAsync(ct);return new(200,existing);
+            }
+            await using(var active=Sql("SELECT 1 FROM public.restaurant_orders o JOIN public.dining_sessions s ON s.id=o.session_id AND s.tenant_id=o.tenant_id AND s.outlet_id=o.outlet_id WHERE o.id=@order AND o.tenant_id=@tenant AND o.outlet_id=@outlet AND o.status='confirmed' AND o.version=@version AND s.closed_at IS NULL FOR UPDATE OF s"))
+                if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"Order must be confirmed at the current version in an active session.");
+            // Freeze catalog routing for this transaction; existing catalog writers need not share advisory locks.
+            await using(var locks=Sql("LOCK TABLE public.menu_items,public.kitchen_stations IN SHARE MODE"))
+                await locks.ExecuteNonQueryAsync(ct);
+            const string scope="i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet";
+            const string route=" JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id AND m.archived_at IS NULL JOIN public.kitchen_stations s ON s.id=m.station_id AND s.tenant_id=i.tenant_id AND s.outlet_id=i.outlet_id AND s.is_active ";
+            long count;
+            await using(var total=Sql("SELECT count(*) FROM public.restaurant_order_items i WHERE "+scope))
+                count=(long)(await total.ExecuteScalarAsync(ct))!;
+            await using(var routed=Sql("SELECT count(*) FROM public.restaurant_order_items i"+route+" WHERE "+scope))
+                if(count==0 || (long)(await routed.ExecuteScalarAsync(ct))! != count) return new(409,Error:"Every item must have an active outlet kitchen station.");
+            await using(var tickets=Sql("INSERT INTO public.restaurant_kot_tickets(tenant_id,outlet_id,order_id,dispatch_id,order_version,station_id,station_name,created_by) SELECT DISTINCT @tenant,@outlet,@order,@dispatch,@version,s.id,s.name,@actor FROM public.restaurant_order_items i"+route+" WHERE "+scope))
+                await tickets.ExecuteNonQueryAsync(ct);
+            await using(var lines=Sql("INSERT INTO public.restaurant_kot_lines(ticket_id,order_id,order_item_id,tenant_id,outlet_id,item_name,variant_name,quantity,notes,modifiers) SELECT t.id,i.order_id,i.id,i.tenant_id,i.outlet_id,i.item_name,i.variant_name,i.quantity,i.notes,COALESCE((SELECT jsonb_agg(jsonb_build_object('groupName',x.group_name,'optionName',x.option_name) ORDER BY x.id) FROM public.restaurant_order_item_modifiers x WHERE x.order_item_id=i.id AND x.tenant_id=i.tenant_id AND x.outlet_id=i.outlet_id),'[]'::jsonb) FROM public.restaurant_order_items i"+route+" JOIN public.restaurant_kot_tickets t ON t.order_id=i.order_id AND t.tenant_id=i.tenant_id AND t.outlet_id=i.outlet_id AND t.station_id=s.id WHERE "+scope))
+                if(await lines.ExecuteNonQueryAsync(ct)!=count) return new(409,Error:"Incomplete dispatch.");
+            await using(var events=Sql("INSERT INTO public.restaurant_kot_events(ticket_id,order_id,tenant_id,outlet_id,version,event_type,actor_id) SELECT id,order_id,tenant_id,outlet_id,0,'queued',@actor FROM public.restaurant_kot_tickets WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet"))
+                await events.ExecuteNonQueryAsync(ct);
+            var result=await Read();
+            await tx.CommitAsync(ct);return new(201,result);
+        } catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Kitchen schema unavailable.");}
+          catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:"Concurrent dispatch conflict.");}
+    }
+}

@@ -125,7 +125,9 @@ public sealed class MenuRepository : IMenuRepository
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection, tx);
         cmd.Parameters.AddWithValue("outletId", outletId);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
         cmd.Parameters.AddWithValue("name", request.Name);
@@ -133,7 +135,10 @@ public sealed class MenuRepository : IMenuRepository
         cmd.Parameters.AddWithValue("isActive", request.IsActive);
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadOutlet(reader) : null;
+        var result = await reader.ReadAsync(cancellationToken) ? ReadOutlet(reader) : null;
+        await reader.DisposeAsync();
+        await tx.CommitAsync(cancellationToken);
+        return result;
     }
 
     public async Task<IReadOnlyList<KitchenStationDto>> GetKitchenStationsAsync(
@@ -364,7 +369,9 @@ public sealed class MenuRepository : IMenuRepository
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection, tx);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
         cmd.Parameters.AddWithValue("name", request.Name);
         cmd.Parameters.AddWithValue("slug", normalizedSlug);
@@ -374,7 +381,10 @@ public sealed class MenuRepository : IMenuRepository
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         await reader.ReadAsync(cancellationToken);
-        return ReadCategory(reader);
+        var result = ReadCategory(reader);
+        await reader.DisposeAsync();
+        await tx.CommitAsync(cancellationToken);
+        return result;
     }
 
     public async Task<MenuCategoryDto?> UpdateCategoryAsync(
@@ -397,7 +407,9 @@ public sealed class MenuRepository : IMenuRepository
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection, tx);
         cmd.Parameters.AddWithValue("categoryId", categoryId);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
         cmd.Parameters.AddWithValue("name", request.Name);
@@ -407,7 +419,10 @@ public sealed class MenuRepository : IMenuRepository
         cmd.Parameters.AddWithValue("isActive", request.IsActive);
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadCategory(reader) : null;
+        var result = await reader.ReadAsync(cancellationToken) ? ReadCategory(reader) : null;
+        await reader.DisposeAsync();
+        await tx.CommitAsync(cancellationToken);
+        return result;
     }
 
     public async Task<IReadOnlyList<MenuCategoryDto>> ReorderCategoriesAsync(
@@ -454,13 +469,18 @@ public sealed class MenuRepository : IMenuRepository
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection, tx);
         cmd.Parameters.AddWithValue("categoryId", categoryId);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
         cmd.Parameters.AddWithValue("archived", archived);
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadCategory(reader) : null;
+        var result = await reader.ReadAsync(cancellationToken) ? ReadCategory(reader) : null;
+        await reader.DisposeAsync();
+        await tx.CommitAsync(cancellationToken);
+        return result;
     }
 
     public async Task<bool> CategoryHasActiveItemsAsync(
@@ -506,10 +526,14 @@ public sealed class MenuRepository : IMenuRepository
     {
         const string sql = "DELETE FROM public.menu_categories WHERE id = @categoryId AND tenant_id = @tenantId;";
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection, tx);
         cmd.Parameters.AddWithValue("categoryId", categoryId);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
-        return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+        var result = await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+        await tx.CommitAsync(cancellationToken);
+        return result;
     }
 
     public async Task<IReadOnlyList<MenuItemDto>> GetMenuItemsAsync(
@@ -617,6 +641,7 @@ public sealed class MenuRepository : IMenuRepository
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
 
         const string insertSql = """
             INSERT INTO public.menu_items (
@@ -652,7 +677,9 @@ public sealed class MenuRepository : IMenuRepository
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
 
+        if(request.ExpectedUpdatedAt is null)throw new CatalogIdentityException();
         const string updateSql = """
             UPDATE public.menu_items
             SET category_id = @categoryId,
@@ -668,8 +695,8 @@ public sealed class MenuRepository : IMenuRepository
                 cost_price = @costPrice,
                 prep_time_minutes = @prepTimeMinutes,
                 tax_category = @taxCategory,
-                updated_at = now()
-            WHERE id = @itemId AND tenant_id = @tenantId;
+                updated_at = clock_timestamp()
+            WHERE id = @itemId AND tenant_id = @tenantId AND updated_at = @expected;
             """;
 
         int affected;
@@ -677,13 +704,14 @@ public sealed class MenuRepository : IMenuRepository
         {
             cmd.Parameters.AddWithValue("itemId", itemId);
             cmd.Parameters.AddWithValue("tenantId", tenantId);
+            cmd.Parameters.AddWithValue("expected",request.ExpectedUpdatedAt.Value);
             BindMenuItemParams(cmd, request);
             affected = await cmd.ExecuteNonQueryAsync(cancellationToken);
         }
 
         if (affected == 0)
         {
-            return null;
+            throw new CatalogIdentityException();
         }
 
         await ReplaceVariantsAndModifiersAsync(connection, tx, tenantId, itemId, request, cancellationToken);
@@ -707,7 +735,9 @@ public sealed class MenuRepository : IMenuRepository
             """;
 
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using (var cmd = new NpgsqlCommand(sql, connection))
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using (var cmd = new NpgsqlCommand(sql, connection, tx))
         {
             cmd.Parameters.AddWithValue("itemId", itemId);
             cmd.Parameters.AddWithValue("tenantId", tenantId);
@@ -718,6 +748,7 @@ public sealed class MenuRepository : IMenuRepository
             }
         }
 
+        await tx.CommitAsync(cancellationToken);
         return await LoadSingleMenuItemAsync(connection, null, tenantId, itemId, cancellationToken);
     }
 
@@ -728,10 +759,14 @@ public sealed class MenuRepository : IMenuRepository
     {
         const string sql = "DELETE FROM public.menu_items WHERE id = @itemId AND tenant_id = @tenantId;";
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection, tx);
         cmd.Parameters.AddWithValue("itemId", itemId);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
-        return await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+        var result = await cmd.ExecuteNonQueryAsync(cancellationToken) > 0;
+        await tx.CommitAsync(cancellationToken);
+        return result;
     }
 
     public async Task<OutletMenuItemOverrideDto> UpsertOutletMenuItemAsync(
@@ -744,6 +779,7 @@ public sealed class MenuRepository : IMenuRepository
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
 
         const string prevSql = """
             SELECT is_available
@@ -814,6 +850,7 @@ public sealed class MenuRepository : IMenuRepository
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
 
         const string itemCheckSql = "SELECT is_available FROM public.menu_items WHERE id = @itemId AND tenant_id = @tenantId LIMIT 1;";
         bool? currentItemAvailable = null;
@@ -997,24 +1034,47 @@ public sealed class MenuRepository : IMenuRepository
         UpsertMenuItemRequest request,
         CancellationToken cancellationToken)
     {
-        const string clearSql = """
-            DELETE FROM public.menu_item_variants WHERE menu_item_id = @itemId AND tenant_id = @tenantId;
-            DELETE FROM public.modifier_groups WHERE menu_item_id = @itemId AND tenant_id = @tenantId;
-            """;
-        await using (var clr = new NpgsqlCommand(clearSql, connection, tx))
+        // Validate supplied identities against the exact parent before changing children.
+        async Task Check(string table,string parent,Guid parentId,Guid? id)
         {
-            clr.Parameters.AddWithValue("itemId", itemId);
-            clr.Parameters.AddWithValue("tenantId", tenantId);
-            await clr.ExecuteNonQueryAsync(cancellationToken);
+            if(id is null)return;
+            await using var cmd=new NpgsqlCommand($"SELECT 1 FROM public.{table} WHERE id=@id AND tenant_id=@tenant AND {parent}=@parent",connection,tx);
+            cmd.Parameters.AddWithValue("id",id.Value);cmd.Parameters.AddWithValue("tenant",tenantId);cmd.Parameters.AddWithValue("parent",parentId);
+            if(await cmd.ExecuteScalarAsync(cancellationToken) is null)throw new CatalogIdentityException();
         }
-
+        async Task Prune(string table,string parent,Guid parentId,Guid[] keep)
+        {
+            await using var cmd=new NpgsqlCommand($"SELECT id FROM public.{table} WHERE tenant_id=@tenant AND {parent}=@parent AND NOT(id=ANY(@keep))",connection,tx);
+            cmd.Parameters.AddWithValue("tenant",tenantId);cmd.Parameters.AddWithValue("parent",parentId);cmd.Parameters.AddWithValue("keep",keep);
+            var removed=new List<Guid>();
+            await using(var rd=await cmd.ExecuteReaderAsync(cancellationToken))
+                while(await rd.ReadAsync(cancellationToken))removed.Add(rd.GetGuid(0));
+            if(removed.Any(id=>!(request.DeleteChildIds??[]).Contains(id)))throw new CatalogIdentityException();
+            await using var del=new NpgsqlCommand($"DELETE FROM public.{table} WHERE tenant_id=@tenant AND {parent}=@parent AND id=ANY(@removed)",connection,tx);
+            del.Parameters.AddWithValue("tenant",tenantId);del.Parameters.AddWithValue("parent",parentId);del.Parameters.AddWithValue("removed",removed.ToArray());
+            await del.ExecuteNonQueryAsync(cancellationToken);
+        }
+        var variants=request.Variants??[];
+        var groups=request.ModifierGroups??[];
+        var ids=variants.Select(v=>v.Id).Concat(groups.Select(g=>g.Id)).Concat(groups.SelectMany(g=>(g.Options??[]).Select(o=>o.Id))).Where(id=>id.HasValue).Select(id=>id!.Value).ToArray();
+        if(ids.Contains(Guid.Empty)||ids.Distinct().Count()!=ids.Length)throw new CatalogIdentityException();
+        foreach(var v in variants)await Check("menu_item_variants","menu_item_id",itemId,v.Id);
+        foreach(var g in groups){
+            await Check("modifier_groups","menu_item_id",itemId,g.Id);
+            foreach(var o in g.Options??[]){
+                if(o.Id.HasValue&&!g.Id.HasValue)throw new CatalogIdentityException();
+                if(g.Id.HasValue)await Check("modifier_options","modifier_group_id",g.Id.Value,o.Id);
+            }
+        }
+        await Prune("menu_item_variants","menu_item_id",itemId,variants.Where(v=>v.Id.HasValue).Select(v=>v.Id!.Value).ToArray());
+        await Prune("modifier_groups","menu_item_id",itemId,groups.Where(g=>g.Id.HasValue).Select(g=>g.Id!.Value).ToArray());
         const string insertVariantSql = """
             INSERT INTO public.menu_item_variants (tenant_id, menu_item_id, name, price, cost_price, sku, sort_order, is_available)
             VALUES (@tenantId, @itemId, @name, @price, @costPrice, @sku, @sortOrder, @isAvailable);
             """;
         foreach (var v in request.Variants ?? [])
         {
-            await using var vCmd = new NpgsqlCommand(insertVariantSql, connection, tx);
+            await using var vCmd = new NpgsqlCommand(v.Id.HasValue ? "UPDATE public.menu_item_variants SET name=@name,price=@price,cost_price=@costPrice,sku=@sku,sort_order=@sortOrder,is_available=@isAvailable WHERE id=@id AND tenant_id=@tenantId AND menu_item_id=@itemId" : insertVariantSql, connection, tx);
             vCmd.Parameters.AddWithValue("tenantId", tenantId);
             vCmd.Parameters.AddWithValue("itemId", itemId);
             vCmd.Parameters.AddWithValue("name", v.Name);
@@ -1039,8 +1099,9 @@ public sealed class MenuRepository : IMenuRepository
         foreach (var g in request.ModifierGroups ?? [])
         {
             Guid groupId;
-            await using (var gCmd = new NpgsqlCommand(insertGroupSql, connection, tx))
+            await using (var gCmd = new NpgsqlCommand(g.Id.HasValue ? "UPDATE public.modifier_groups SET name=@name,min_selections=@minSel,max_selections=@maxSel,sort_order=@sortOrder WHERE id=@id AND tenant_id=@tenantId AND menu_item_id=@itemId RETURNING id" : insertGroupSql, connection, tx))
             {
+                if(g.Id.HasValue)gCmd.Parameters.AddWithValue("id",g.Id.Value);
                 gCmd.Parameters.AddWithValue("tenantId", tenantId);
                 gCmd.Parameters.AddWithValue("itemId", itemId);
                 gCmd.Parameters.AddWithValue("name", g.Name);
@@ -1050,9 +1111,11 @@ public sealed class MenuRepository : IMenuRepository
                 groupId = (Guid)(await gCmd.ExecuteScalarAsync(cancellationToken))!;
             }
 
+            await Prune("modifier_options","modifier_group_id",groupId,(g.Options??[]).Where(o=>o.Id.HasValue).Select(o=>o.Id!.Value).ToArray());
             foreach (var o in g.Options ?? [])
             {
-                await using var oCmd = new NpgsqlCommand(insertOptionSql, connection, tx);
+                await using var oCmd = new NpgsqlCommand(o.Id.HasValue ? "UPDATE public.modifier_options SET name=@name,price=@price,dietary_type=@diet,is_available=@isAvailable,sort_order=@sortOrder WHERE id=@id AND tenant_id=@tenantId AND modifier_group_id=@groupId" : insertOptionSql, connection, tx);
+                if(o.Id.HasValue)oCmd.Parameters.AddWithValue("id",o.Id.Value);
                 oCmd.Parameters.AddWithValue("tenantId", tenantId);
                 oCmd.Parameters.AddWithValue("groupId", groupId);
                 oCmd.Parameters.AddWithValue("name", o.Name);

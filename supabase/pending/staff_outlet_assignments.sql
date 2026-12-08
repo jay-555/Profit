@@ -1,6 +1,6 @@
 -- Candidate only; generate and verify versioned migration locally.
 ALTER TABLE public.tenant_members ADD CONSTRAINT uq_tenant_members_id_tenant UNIQUE (id, tenant_id);
-ALTER TABLE public.outlets ADD CONSTRAINT uq_outlets_id_tenant UNIQUE (id, tenant_id);
+-- Requires dining live foundation: uq_live_outlet_tenant UNIQUE (id, tenant_id).
 CREATE TABLE public.staff_outlet_assignments (
     tenant_id uuid NOT NULL,
     member_id uuid NOT NULL,

@@ -7,7 +7,8 @@ import {
   OnInit,
   ViewChild,
   inject,
-  signal
+  signal,
+  ChangeDetectionStrategy
 } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -36,6 +37,7 @@ interface OutletOverrideDraft {
   standalone: true,
   imports: [PageStateComponent, FormsModule, DatePipe, DecimalPipe, OutletEditorComponent, RouterLink],
   templateUrl: './menu.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './menu.component.css'
 })
 export class MenuComponent implements OnInit {
@@ -170,6 +172,8 @@ export class MenuComponent implements OnInit {
     this.formErrorMessage.set(null);
     this.editingItemId.set(item.id);
     this.editingItemForm.set({
+      expectedUpdatedAt: item.updatedAt,
+      deleteChildIds: [],
       categoryId: item.categoryId,
       stationId: item.stationId,
       name: item.name,
@@ -184,6 +188,7 @@ export class MenuComponent implements OnInit {
       prepTimeMinutes: item.prepTimeMinutes,
       taxCategory: item.taxCategory,
       variants: item.variants.map((v) => ({
+        id: v.id,
         name: v.name,
         price: v.price,
         costPrice: v.costPrice,
@@ -192,11 +197,13 @@ export class MenuComponent implements OnInit {
         isAvailable: v.isAvailable
       })),
       modifierGroups: item.modifierGroups.map((g) => ({
+        id: g.id,
         name: g.name,
         minSelections: g.minSelections,
         maxSelections: g.maxSelections,
         sortOrder: g.sortOrder,
         options: g.options.map((o) => ({
+        id: o.id,
           name: o.name,
           price: o.price,
           dietaryType: o.dietaryType,
@@ -243,6 +250,10 @@ export class MenuComponent implements OnInit {
   }
 
   removeVariantRow(index: number): void {
+    const form=this.editingItemForm();if(!form)return;
+    const id=form.variants[index]?.id;
+    if(id&&!window.confirm('Remove this catalog entry and its outlet overrides when saving?'))return;
+    if(id)form.deleteChildIds=[...(form.deleteChildIds??[]),id];
     this.editingItemForm()?.variants.splice(index, 1);
   }
 
@@ -259,6 +270,10 @@ export class MenuComponent implements OnInit {
   }
 
   removeModifierGroup(index: number): void {
+    const form=this.editingItemForm();if(!form)return;
+    const id=form.modifierGroups[index]?.id;
+    if(id&&!window.confirm('Remove this catalog entry and its outlet overrides when saving?'))return;
+    if(id)form.deleteChildIds=[...(form.deleteChildIds??[]),id];
     this.editingItemForm()?.modifierGroups.splice(index, 1);
   }
 
@@ -275,6 +290,10 @@ export class MenuComponent implements OnInit {
   }
 
   removeModifierOption(groupIndex: number, optionIndex: number): void {
+    const form=this.editingItemForm();if(!form)return;
+    const id=form.modifierGroups[groupIndex]?.options[optionIndex]?.id;
+    if(id&&!window.confirm('Remove this catalog entry and its outlet overrides when saving?'))return;
+    if(id)form.deleteChildIds=[...(form.deleteChildIds??[]),id];
     this.editingItemForm()?.modifierGroups[groupIndex]?.options.splice(optionIndex, 1);
   }
 

@@ -1,0 +1,75 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { orderError, validOrderItem } from './order-workspace.store';
+describe('Order workspace rules',()=>{
+  it('validates integer quantities and notes',()=>{
+    expect(validOrderItem(1,null)).toBeTrue();expect(validOrderItem(99,'a'.repeat(500))).toBeTrue();
+    for(const q of [0,100,1.5,NaN])expect(validOrderItem(q,null)).toBeFalse();
+    expect(validOrderItem(1,'a'.repeat(501))).toBeFalse();
+  });
+  it('requires refresh after conflict or ambiguous network failure',()=>{
+    expect(orderError(new HttpErrorResponse({status:409}))).toContain('Refresh');
+    expect(orderError(new HttpErrorResponse({status:0}))).toContain('Refresh');
+  });
+});
+
+import { TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
+import { of, Subject } from 'rxjs';
+import { AuthService } from '../../core/auth/auth.service';
+import { TenantService } from '../../core/tenant/tenant.service';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
+import { OrdersService } from '../../core/tenant/orders.service';
+import { OrderDetails } from '../../core/models/order.models';
+import { OrderWorkspaceStore } from './order-workspace.store';
+
+describe('OrderWorkspaceStore regression',()=>{
+  let store:OrderWorkspaceStore;
+  let api:jasmine.SpyObj<OrdersService>;
+  const selected=signal({id:'a',tenantId:'t',isActive:true});
+  const user=signal<{id:string}|null>({id:'u'});
+  const tenant=signal({tenantId:'t',role:'owner'});
+  const details=(version=0,status:OrderDetails['order']['status']='draft'):OrderDetails=>({
+    order:{id:'order',sessionId:'session',version,status,currency:'INR'},items:[],subtotal:0
+  });
+  beforeEach(()=>{
+    selected.set({id:'a',tenantId:'t',isActive:true});user.set({id:'u'});tenant.set({tenantId:'t',role:'owner'});
+    api=jasmine.createSpyObj<OrdersService>('OrdersService',['details','add','confirm','cancel']);
+    TestBed.configureTestingModule({providers:[OrderWorkspaceStore,
+      {provide:OrdersService,useValue:api},{provide:AuthService,useValue:{user}},
+      {provide:TenantService,useValue:{activeTenant:tenant}},
+      {provide:OutletSelectionService,useValue:{selected,registerBlocker:()=>()=>{}}}]});
+    store=TestBed.inject(OrderWorkspaceStore);api.details.and.returnValue(of(details()));
+  });
+  it('serializes mutations and adopts server version',async()=>{
+    await store.open('order');const response=new Subject<OrderDetails>();api.add.and.returnValue(response);
+    const first=store.add('line','menu',1);expect(store.busy()).toBeTrue();
+    await store.add('other','menu',1);expect(api.add.calls.count()).toBe(1);
+    response.next(details(1));await first;expect(store.details()?.order.version).toBe(1);expect(store.busy()).toBeFalse();
+  });
+  it('requires explicit refresh after conflict',async()=>{
+    await store.open('order');const response=new Subject<OrderDetails>();api.add.and.returnValue(response);
+    const pending=store.add('line','menu',1);response.error(new HttpErrorResponse({status:409}));await pending;
+    expect(store.recoveryRequired()).toBeTrue();expect(store.editable()).toBeFalse();
+    await store.add('other','menu',1);expect(api.add.calls.count()).toBe(1);
+    api.details.and.returnValue(of(details(2)));await store.refresh();expect(store.editable()).toBeTrue();
+  });
+  it('ignores delayed read after outlet switch',async()=>{
+    const response=new Subject<OrderDetails>();api.details.and.returnValue(response);
+    const pending=store.open('order');selected.set({id:'b',tenantId:'t',isActive:true});
+    expect(store.details()).toBeNull();response.next(details());await pending;expect(store.details()).toBeNull();
+  });
+  it('ignores delayed mutation after logout',async()=>{
+    await store.open('order');const response=new Subject<OrderDetails>();api.add.and.returnValue(response);
+    const pending=store.add('line','menu',1);user.set(null);response.next(details(1));await pending;
+    expect(store.details()).toBeNull();expect(store.editable()).toBeFalse();
+  });
+  it('does not edit confirmed orders or confirm empty drafts',async()=>{
+    await store.open('order');await store.confirm();expect(api.confirm).not.toHaveBeenCalled();
+    api.details.and.returnValue(of(details(1,'confirmed')));await store.refresh();
+    await store.add('line','menu',1);expect(api.add).not.toHaveBeenCalled();
+  });
+  it('rejects a non-advancing mutation response',async()=>{
+    await store.open('order');api.add.and.returnValue(of(details()));
+    await store.add('line','menu',1);expect(store.recoveryRequired()).toBeTrue();
+  });
+});

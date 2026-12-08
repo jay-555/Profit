@@ -1,0 +1,117 @@
+import { Component, computed, effect, inject, input, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
+import { CurrencyPipe, DatePipe } from '@angular/common';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
+import { environment } from '../../../environments/environment';
+import { OrderScope } from '../../core/models/order.models';
+
+export interface Totals { subtotalMinor:number; discountMinor:number; serviceMinor:number; taxableMinor:number; taxMinor:number; roundingMinor:number; totalMinor:number; }
+interface Preview { orderId:string; orderVersion:number; currency:string; previewFingerprint:string; totals:Totals; lines:BillLine[]; }
+interface Bill { id:string; orderId:string; orderVersion:number; billNumber:string; currency:string; status:string; totals:Totals; lines:BillLine[]; }
+interface TaxComponent {code:string;rateBps:number;amountMinor:number;}
+interface BillLine {orderItemId:string;itemName:string;variantName:string|null;quantity:number;unitMinor:number;modifierMinor:number;modifiers:{groupName:string;optionName:string;unitMinor:number}[];grossMinor:number;itemDiscountMinor:number;billDiscountMinor:number;serviceMinor:number;taxableMinor:number;taxMinor:number;totalMinor:number;policy:{priceMode:number|string;treatment:number|string};taxComponents:TaxComponent[];}
+const minor=(n:number)=>Number.isSafeInteger(n)&&n>=0&&n<=100000000000;
+function validLines(lines:BillLine[],t:Totals):boolean {
+ if(!Array.isArray(lines)||!lines.length||lines.length>1000||new Set(lines.map(l=>l?.orderItemId)).size!==lines.length)return false;
+ return lines.every(l=>!!l&&uuid.test(l.orderItemId)&&typeof l.itemName==='string'&&!!l.itemName.trim()&&Number.isInteger(l.quantity)&&l.quantity>=1&&l.quantity<=99&&[l.unitMinor,l.modifierMinor,l.grossMinor,l.itemDiscountMinor,l.billDiscountMinor,l.serviceMinor,l.taxableMinor,l.taxMinor,l.totalMinor].every(minor)&&l.totalMinor===l.taxableMinor+l.taxMinor&&Array.isArray(l.modifiers)&&l.modifiers.every(m=>!!m&&typeof m.groupName==='string'&&typeof m.optionName==='string'&&minor(m.unitMinor))&&!!l.policy&&[0,1,'Exclusive','Inclusive','exclusive','inclusive'].includes(l.policy.priceMode)&&Array.isArray(l.taxComponents)&&l.taxComponents.every(c=>!!c&&['CGST','SGST','IGST'].includes(c.code.toUpperCase())&&Number.isInteger(c.rateBps)&&c.rateBps>=0&&c.rateBps<=10000&&minor(c.amountMinor))&&l.taxComponents.reduce((a,c)=>a+c.amountMinor,0)===l.taxMinor)
+ &&lines.reduce((a,l)=>a+l.grossMinor,0)===t.subtotalMinor&&lines.reduce((a,l)=>a+l.itemDiscountMinor+l.billDiscountMinor,0)===t.discountMinor&&lines.reduce((a,l)=>a+l.serviceMinor,0)===t.serviceMinor&&lines.reduce((a,l)=>a+l.taxableMinor,0)===t.taxableMinor&&lines.reduce((a,l)=>a+l.taxMinor,0)===t.taxMinor;
+}
+interface AuditEvent {version:number;eventType:string;actorId:string;occurredAt:string;}
+interface AuditPage {events:AuditEvent[];offset:number;limit:number;hasMore:boolean;}
+interface Attempt { operationId:string; preview:{orderId:string;expectedOrderVersion:number;itemDiscounts:never[];billDiscount:null};previewFingerprint:string;billId?:string; }
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const hash=/^[0-9a-f]{64}$/;
+function validTotals(t:Totals):boolean {
+ return !!t && [t.subtotalMinor,t.discountMinor,t.serviceMinor,t.taxableMinor,t.taxMinor,t.totalMinor].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100000000000)
+ && Number.isSafeInteger(t.roundingMinor)&&t.roundingMinor>=-49&&t.roundingMinor<=50&&t.discountMinor<=t.subtotalMinor&&t.totalMinor===t.taxableMinor+t.taxMinor+t.roundingMinor;
+}
+@Component({selector:'app-checkout',standalone:true,imports:[CurrencyPipe,DatePipe],template:`
+<section class="checkout" aria-label="Checkout workspace" [attr.aria-busy]="busy()">
+<h3>Checkout</h3>
+<p>All kitchen tickets must be served before billing. Payment is not collected here.</p>
+@if(error()){<p role="alert">{{error()}}</p>}
+@if(bill();as b){<h4>{{b.billNumber}}</h4><p role="status">Bill {{b.status}}</p><button type="button" [disabled]="busy() || disabled()" (click)="retrieve()">Refresh issued bill</button>}
+@else if(attempt()){<p role="status">A bill issuance may already exist. Recover the same request; do not create another.</p><button type="button" [disabled]="busy() || disabled() || blocked()" (click)="issue()">Recover issued bill</button>}
+@else if(preview()){
+
+@if(review()){<p>Issue this bill? The invoice number and financial snapshot will be recorded.</p><button type="button" [disabled]="busy() || disabled() || blocked() || preview()?.orderVersion!==version()" (click)="issue()">Confirm bill issuance</button><button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button>}
+@else{<button type="button" [disabled]="busy() || disabled() || blocked() || preview()?.orderVersion!==version()" (click)="review.set(true)">Review bill issuance</button><button type="button" [disabled]="busy() || disabled()" (click)="loadPreview()">Refresh bill preview</button>}
+}@else{<button type="button" [disabled]="busy() || disabled() || blocked()" (click)="loadPreview()">Preview bill</button>}
+@if(bill() ?? preview();as data){
+<section aria-label="Item-wise billing"><h4>Bill items</h4>
+@for(l of data.lines;track l.orderItemId){<article class="bill-item"><strong>{{l.itemName}} @if(l.variantName){ · {{l.variantName}}}</strong><p>{{l.quantity}} × {{l.unitMinor/100 | currency:'INR'}} · {{priceMode(l.policy.priceMode)}}</p>
+@for(m of l.modifiers;track $index){<p>{{m.groupName}}: {{m.optionName}} · {{m.unitMinor/100 | currency:'INR'}} per unit</p>}
+<dl><dt>Entered subtotal</dt><dd>{{l.grossMinor/100 | currency:'INR'}}</dd><dt>Item discount</dt><dd>{{l.itemDiscountMinor/100 | currency:'INR'}}</dd><dt>Bill discount allocation</dt><dd>{{l.billDiscountMinor/100 | currency:'INR'}}</dd><dt>Taxable amount</dt><dd>{{l.taxableMinor/100 | currency:'INR'}}</dd>
+@for(c of l.taxComponents;track $index){<dt>{{c.code}} ({{c.rateBps/100}}%)</dt><dd>{{c.amountMinor/100 | currency:'INR'}}</dd>}<dt>Line total</dt><dd>{{l.totalMinor/100 | currency:'INR'}}</dd></dl></article>}
+</section>
+<h4>Financial summary</h4><p>Discounts are read-only until authorized discount policies are available.</p>
+<dl><dt>Subtotal</dt><dd>{{data.totals.subtotalMinor/100 | currency:'INR'}}</dd><dt>Discount</dt><dd>{{data.totals.discountMinor/100 | currency:'INR'}}</dd><dt>Service charge</dt><dd>{{data.totals.serviceMinor/100 | currency:'INR'}}</dd><dt>Taxable amount</dt><dd>{{data.totals.taxableMinor/100 | currency:'INR'}}</dd><dt>GST</dt><dd>{{data.totals.taxMinor/100 | currency:'INR'}}</dd><dt>Round-off</dt><dd>{{data.totals.roundingMinor/100 | currency:'INR'}}</dd><dt>Total payable</dt><dd><strong>{{data.totals.totalMinor/100 | currency:'INR'}}</strong></dd></dl>
+}
+@if(bill()){
+<section aria-label="Bill audit history"><h4>Bill activity</h4>
+@if(auditError()){<p role="alert">{{auditError()}}</p>}
+@if(audit();as page){@for(e of page.events;track e.version){<p><strong>{{e.eventType}}</strong> · Version {{e.version}}<br>{{e.occurredAt | date:'dd/MM/yyyy HH:mm:ss':'+0530'}} IST<br>Actor: {{e.actorId}}</p>}@empty{<p>No events on this page.</p>}
+<button type="button" [disabled]="auditBusy() || disabled() || page.offset===0" (click)="loadAudit(page.offset-50)">Previous bill events</button>
+<button type="button" [disabled]="auditBusy() || disabled() || !page.hasMore" (click)="loadAudit(page.offset+50)">Next bill events</button>
+}
+<button type="button" [disabled]="auditBusy() || disabled()" (click)="loadAudit(0)">Load bill history</button>
+@if(auditBusy()){<p role="status">Loading bill history…</p>}
+</section>}
+@if(busy()){<p role="status">Contacting billing service…</p>}
+</section>`,changeDetection: ChangeDetectionStrategy.Eager,
+styles:[`.checkout{border:1px solid var(--border,#d1d5db);border-radius:12px;padding:12px;margin-top:12px;overflow-wrap:anywhere}.bill-item{border-top:1px solid var(--border,#d1d5db);padding:10px 0}.bill-item p{margin:4px 0}.checkout dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0}.checkout dd{margin:0;text-align:right}.checkout button{margin:4px 4px 4px 0;min-height:44px;max-width:100%}`]})
+export class CheckoutComponent {
+ readonly scope=input.required<OrderScope & {userId:string}>();
+ readonly orderId=input.required<string>();
+ readonly version=input.required<number>();
+ readonly disabled=input(false);
+ readonly busy=signal(false);readonly blocked=signal(false);readonly error=signal('');
+ readonly audit=signal<AuditPage|null>(null);readonly auditBusy=signal(false);readonly auditError=signal('');
+ readonly review=signal(false);readonly preview=signal<Preview|null>(null);readonly bill=signal<Bill|null>(null);readonly attempt=signal<Attempt|null>(null);
+ priceMode(mode:number|string){return mode===1||String(mode).toLowerCase()==='inclusive'?'GST inclusive':'GST exclusive';}
+ private readonly http=inject(HttpClient);
+ private readonly key=computed(()=>{const s=this.scope();return ['hos_bill_v1',s.userId,s.tenantId,s.outletId,this.orderId()].join(':');});
+ private readonly base=environment.apiBaseUrl+'/tenants/current/billing';
+ private headers(){const s=this.scope();return {'X-Tenant-Id':s.tenantId,'X-Outlet-Id':s.outletId};}
+ private request(){return {orderId:this.orderId(),expectedOrderVersion:this.version(),itemDiscounts:[] as never[],billDiscount:null};}
+ private read(key:string):Attempt|null {
+  const raw=localStorage.getItem(key);if(!raw)return null;
+  const a=JSON.parse(raw) as Attempt;
+  if(!uuid.test(a.operationId)||!hash.test(a.previewFingerprint)||a.preview?.orderId!==this.orderId()||!Number.isSafeInteger(a.preview.expectedOrderVersion)||a.preview.expectedOrderVersion<0||!Array.isArray(a.preview.itemDiscounts)||a.preview.itemDiscounts.length||a.preview.billDiscount!==null||(a.billId!==undefined&&!uuid.test(a.billId)))throw Error('Invalid recovery');
+  return a;
+ }
+ constructor(){effect(()=>{const key=this.key();untracked(()=>{this.preview.set(null);this.bill.set(null);this.audit.set(null);this.auditError.set('');this.review.set(false);this.error.set('');this.blocked.set(false);this.attempt.set(null);try{this.attempt.set(this.read(key));}catch{this.blocked.set(true);this.error.set('Billing recovery storage unavailable or invalid. Issuance blocked.');}});});}
+ private message(e:unknown){const status=e instanceof HttpErrorResponse?e.status:0;return status===409?'Checkout conflict. Review order and kitchen status. If issuance was attempted, recover the same request.':status===503?'Billing is unavailable or not enabled.':status===401||status===403?'Billing access denied.':'Billing response could not be verified.';}
+ async loadPreview(){
+  if(this.busy()||this.disabled()||this.blocked()||this.attempt())return;
+  const key=this.key(),request=this.request();this.busy.set(true);this.error.set('');this.preview.set(null);this.review.set(false);
+  try{const p=await firstValueFrom(this.http.post<Preview>(this.base+'/preview',request,{headers:this.headers()}));
+   if(this.key()!==key||this.version()!==request.expectedOrderVersion)return;
+   if(!p||p.orderId!==request.orderId||p.orderVersion!==request.expectedOrderVersion||p.currency!=='INR'||!hash.test(p.previewFingerprint)||(!validTotals(p.totals)||!validLines(p.lines,p.totals)))throw Error('Invalid preview');
+   this.preview.set(p);
+  }catch(e){if(this.key()===key)this.error.set(this.message(e));}finally{this.busy.set(false);}
+ }
+ private validBill(b:Bill,a:Attempt){return !!b&&uuid.test(b.id)&&b.orderId===a.preview.orderId&&b.orderVersion===a.preview.expectedOrderVersion&&b.currency==='INR'&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&['issued','partially_paid','paid'].includes(b.status)&&validTotals(b.totals)&&validLines(b.lines,b.totals)&&(!a.billId||a.billId===b.id);}
+ async issue(){
+  if(this.busy()||this.disabled()||this.blocked()||this.bill())return;
+  const key=this.key();let a:Attempt|null;
+  try{a=this.read(key);if(!a){const p=this.preview();if(!this.review()||!p||p.orderVersion!==this.version())return;a={operationId:crypto.randomUUID(),preview:this.request(),previewFingerprint:p.previewFingerprint};localStorage.setItem(key,JSON.stringify(a));}}
+  catch{this.blocked.set(true);this.error.set('Cannot persist billing recovery. No request sent.');return;}
+  this.attempt.set(a);this.busy.set(true);this.error.set('');this.review.set(false);
+  try{const b=await firstValueFrom(a.billId?this.http.get<Bill>(this.base+'/bills/'+a.billId,{headers:this.headers()}):this.http.post<Bill>(this.base+'/bills',{operationId:a.operationId,preview:a.preview,previewFingerprint:a.previewFingerprint},{headers:this.headers()}));
+   if(!this.validBill(b,a))throw Error('Invalid bill');
+   const saved={...a,billId:b.id};localStorage.setItem(key,JSON.stringify(saved));
+   if(this.key()===key){this.attempt.set(saved);this.bill.set(b);this.preview.set(null);}
+  }catch(e){if(this.key()===key)this.error.set(this.message(e));}finally{this.busy.set(false);}
+ }
+ async loadAudit(offset:number){
+  const b=this.bill();if(!b||this.disabled()||this.auditBusy()||!Number.isSafeInteger(offset)||offset<0)return;
+  const key=this.key();this.auditBusy.set(true);this.auditError.set('');
+  try{const p=await firstValueFrom(this.http.get<AuditPage>(this.base+'/bills/'+b.id+'/events',{headers:this.headers(),params:{offset,limit:50}}));
+   if(this.key()!==key||this.bill()!==b)return;
+   if(!p||p.offset!==offset||p.limit!==50||typeof p.hasMore!=='boolean'||!Array.isArray(p.events)||p.events.length>50||!p.events.every((e,i)=>!!e&&Number.isSafeInteger(e.version)&&e.version>=0&&(i===0||e.version>p.events[i-1].version)&&typeof e.eventType==='string'&&uuid.test(e.actorId)&&typeof e.occurredAt==='string'&&Number.isFinite(Date.parse(e.occurredAt))))throw Error('Invalid audit');
+   this.audit.set(p);
+  }catch(e){if(this.key()===key&&this.bill()===b)this.auditError.set(this.message(e));}finally{this.auditBusy.set(false);}
+ }
+ async retrieve(){if(this.busy()||this.disabled())return;this.bill.set(null);this.audit.set(null);this.auditError.set('');await this.issue();}
+}

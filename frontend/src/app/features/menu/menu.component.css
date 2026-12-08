@@ -63,7 +63,11 @@
   white-space: nowrap;
 }
 
-.diet-veg, .diet-vegan { color: var(--status-success-ink); }
+.diet-veg, .diet-vegan {
+  color: var(--status-success-ink);
+  background: var(--status-success-bg);
+  border-color: var(--status-success-dot);
+}
 .diet-egg { color: #b45309; }
 .diet-non_veg { color: var(--status-danger-ink); }
 

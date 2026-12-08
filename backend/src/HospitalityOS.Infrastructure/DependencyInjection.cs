@@ -1,3 +1,4 @@
+using HospitalityOS.Application.Billing;
 using System.Text;
 using HospitalityOS.Application.Abstractions.Admin;
 using HospitalityOS.Application.Abstractions.Authentication;
@@ -30,6 +31,11 @@ public static class DependencyInjection
         services.AddScoped<IReceiptPreferencesRepository, ReceiptPreferencesRepository>();
         services.AddScoped<IDiningSetupRepository, DiningSetupRepository>();
         services.AddScoped<ILiveDiningRepository, LiveDiningRepository>();
+        services.AddScoped<IOrderRepository, OrderRepository>();
+        services.AddScoped<IKotRepository, KotRepository>();
+        services.AddScoped<IBillingRepository, BillingRepository>();
+        services.AddScoped<IOutletVariantRepository, OutletVariantRepository>();
+        services.AddScoped<IOutletModifierRepository, OutletModifierRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();
         services.AddHttpClient<ISupabaseAuthAdminClient, SupabaseAuthAdminClient>();
 

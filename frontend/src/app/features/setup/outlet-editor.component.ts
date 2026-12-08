@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, output, signal } from '@angular/core';
+import { Component, OnInit, inject, output, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MenuApiService } from '../../core/menu/menu-api.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
@@ -9,6 +9,7 @@ import { Outlet, UpsertOutletRequest } from '../menu/models/menu.models';
   standalone: true,
   imports: [FormsModule],
   templateUrl: './outlet-editor.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
     .outlet-list { list-style: none; padding: 0; margin: 16px 0 0; }
     .outlet-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border-hairline); }

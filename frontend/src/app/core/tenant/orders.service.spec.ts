@@ -1,0 +1,48 @@
+import { TestBed } from '@angular/core/testing';
+import { provideHttpClient, withXhr } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { OrdersService } from './orders.service';
+import { environment } from '../../../environments/environment';
+describe('OrdersService',()=>{
+  const scope={tenantId:'tenant-a',outletId:'outlet-b'};
+  const url=environment.apiBaseUrl+'/tenants/current/orders';
+  let api:OrdersService,http:HttpTestingController;
+  beforeEach(()=>{TestBed.configureTestingModule({providers:[provideHttpClient(withXhr()),provideHttpClientTesting()]});api=TestBed.inject(OrdersService);http=TestBed.inject(HttpTestingController);});
+  afterEach(()=>http.verify());
+  it('sends explicit scope and paging for session orders',()=>{
+    api.list(scope,'session',10,20).subscribe();
+    const req=http.expectOne(r=>r.url===url+'/session/session');
+    expect(req.request.headers.get('X-Tenant-Id')).toBe('tenant-a');
+    expect(req.request.headers.get('X-Outlet-Id')).toBe('outlet-b');
+    expect(req.request.params.get('offset')).toBe('10');expect(req.request.params.get('limit')).toBe('20');
+    req.flush({orders:[],offset:10,limit:20,hasMore:false});
+  });
+  it('sends only selection and version when adding an item',()=>{
+    const body={itemId:'line',menuItemId:'menu',quantity:2,notes:null,version:3};
+    api.add(scope,'order',body).subscribe();
+    const req=http.expectOne(url+'/order/items');expect(req.request.method).toBe('POST');expect(req.request.body).toEqual(body);req.flush({});
+  });
+  it('replaces customization using scoped PUT and no client prices',()=>{
+    const body={version:3,quantity:2,notes:'Edited',variantId:'variant',modifierOptionIds:['option']};
+    api.customize(scope,'order','line',body).subscribe();
+    const req=http.expectOne(url+'/order/items/line/customization');
+    expect(req.request.method).toBe('PUT');
+    expect(req.request.headers.get('X-Tenant-Id')).toBe(scope.tenantId);
+    expect(req.request.headers.get('X-Outlet-Id')).toBe(scope.outletId);
+    expect(req.request.body).toEqual(body);req.flush({});
+  });
+  it('reads audit events with explicit scope and pagination',()=>{
+    api.events(scope,'order',1,10).subscribe();
+    const req=http.expectOne(r=>r.url===url+'/order/events');
+    expect(req.request.method).toBe('GET');
+    expect(req.request.headers.get('X-Tenant-Id')).toBe(scope.tenantId);
+    expect(req.request.headers.get('X-Outlet-Id')).toBe(scope.outletId);
+    expect(req.request.params.get('offset')).toBe('1');
+    expect(req.request.params.get('limit')).toBe('10');
+    req.flush({events:[],offset:1,limit:10,hasMore:false});
+  });
+  it('sends expected version in delete query',()=>{
+    api.remove(scope,'order','line',4).subscribe();
+    const req=http.expectOne(r=>r.url===url+'/order/items/line');expect(req.request.method).toBe('DELETE');expect(req.request.params.get('version')).toBe('4');req.flush({});
+  });
+});

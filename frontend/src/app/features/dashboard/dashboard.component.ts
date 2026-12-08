@@ -1,12 +1,13 @@
 import { ReadinessSummaryComponent } from '../setup/readiness-summary.component';
 import { TenantService } from '../../core/tenant/tenant.service';
-import { Component, computed, inject } from '@angular/core';
+import { Component, computed, inject, ChangeDetectionStrategy } from '@angular/core';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 
 @Component({
   selector: 'app-dashboard',
   standalone: true,
   imports: [ReadinessSummaryComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="ops-page">
       <header class="ops-header">

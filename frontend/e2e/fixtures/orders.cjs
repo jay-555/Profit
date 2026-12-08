@@ -1,0 +1,134 @@
+const {installOwner}=require('./owner.cjs');
+const base='/api/tenants/current';
+const session='50000000-0000-0000-0000-000000000002';
+async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false,loseBill=false}={}){
+ const tenantId='10000000-0000-0000-0000-000000000001';
+ const category={id:'60000000-0000-0000-0000-000000000001',tenantId,name:'Mains',isActive:true,archivedAt:null,sortOrder:0};
+ const dish={id:'70000000-0000-0000-0000-000000000001',tenantId,categoryId:category.id,name:'Paneer',description:null,dietaryType:'veg',basePrice:125,isAvailable:true,archivedAt:null,outletOverrides:[],variants:[],modifierGroups:[]};
+ const variant={id:'71000000-0000-0000-0000-000000000001',tenantId,menuItemId:dish.id,name:'Large',price:150,isAvailable:true,sortOrder:0};
+ const unavailable={...variant,id:'71000000-0000-0000-0000-000000000002',name:'Small',sortOrder:1};
+ const group={id:'72000000-0000-0000-0000-000000000001',tenantId,menuItemId:dish.id,name:'Extras',minSelections:1,maxSelections:1,sortOrder:0};
+ const option={id:'73000000-0000-0000-0000-000000000001',tenantId,modifierGroupId:group.id,name:'Cheese',price:10,isAvailable:true,sortOrder:0};
+ const alternate={...option,id:'73000000-0000-0000-0000-000000000002',name:'Butter',sortOrder:1};
+ if(custom){dish.variants=[variant,unavailable];dish.modifierGroups=[{...group,options:[option,alternate]}];}
+ const prices=custom?{variants:[{id:variant.id,price:175,isAvailable:true},{id:unavailable.id,price:100,isAvailable:false}],options:[{id:option.id,price:25,isAvailable:true},{id:alternate.id,price:15,isAvailable:true}]}:{variants:[],options:[]};
+ const customized=(id,body)=>{
+  const selected=prices.options.find(o=>o.id===body.modifierOptionIds?.[0]);
+  if(body.variantId!==variant.id||body.modifierOptionIds?.length!==1||!selected)return null;
+  return {id,menuItemId:dish.id,variantId:variant.id,itemName:dish.name,variantName:variant.name,taxCategory:'standard',unitPrice:175,quantity:body.quantity,notes:body.notes,modifiers:[{id:selected.id,modifierOptionId:selected.id,groupName:group.name,optionName:selected.id===option.id?option.name:alternate.name,unitPrice:selected.price}],lineTotal:(175+selected.price)*body.quantity};
+ };
+ const table={tableId:'40000000-0000-0000-0000-000000000001',areaId:'main',areaName:'Main',label:'T1',seats:4,status:'occupied',version:1,sessionId:session,guestCount:2};
+ let order=null,items=[],ticket=null,dispatch=null;
+ const dispatchAttempts=[],kitchenActions=[],billAttempts=[],billPreviews=[]; let bill=null,issuedRequest=null;
+ const ticketId='81000000-0000-0000-0000-000000000001',stationId='82000000-0000-0000-0000-000000000001';
+ const mutations=[],events=[],createAttempts=[];
+ const audit=(eventType,reason=null)=>events.push({version:order.version,eventType,reason,actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'});
+ const subtotal=()=>items.reduce((sum,i)=>sum+i.lineTotal,0);
+ const details=()=>({order,items,subtotal:subtotal()});
+ const scopedHandler=async({route,url,headers,respond})=>{
+  const path=url.pathname,method=route.request().method();
+  const send=async(data,status=200)=>{await respond(data,status);return true;};
+  if(path.startsWith(base+'/billing/')){
+   if(headers['x-outlet-id']!=='30000000-0000-0000-0000-000000000001'||headers['x-tenant-id']!==tenantId)return send({detail:'Wrong scope'},403);
+   const root=base+'/billing',fingerprint='a'.repeat(64),billId='91000000-0000-0000-0000-000000000001';
+   const valid=p=>order?.status==='confirmed'&&ticket?.status==='served'&&p?.orderId===order.id&&p.expectedOrderVersion===order.version&&Array.isArray(p.itemDiscounts)&&!p.itemDiscounts.length&&p.billDiscount===null;
+   const snapshot=()=>{
+    const lines=items.map(i=>{const grossMinor=Math.round(i.unitPrice*100)*i.quantity,component=Math.round(grossMinor*0.025);return {orderItemId:i.id,itemName:i.itemName,variantName:i.variantName,quantity:i.quantity,unitMinor:Math.round(i.unitPrice*100),modifierMinor:0,modifiers:[],grossMinor,itemDiscountMinor:0,billDiscountMinor:0,serviceMinor:0,taxableMinor:grossMinor,taxMinor:component*2,totalMinor:grossMinor+component*2,policy:{priceMode:0,treatment:1},taxComponents:['CGST','SGST'].map(code=>({code,rateBps:250,amountMinor:component}))};});
+    const subtotalMinor=lines.reduce((a,l)=>a+l.grossMinor,0),taxMinor=lines.reduce((a,l)=>a+l.taxMinor,0);
+    return {orderId:order.id,orderVersion:order.version,currency:'INR',calculationVersion:'fixture',lines,totals:{subtotalMinor,discountMinor:0,serviceMinor:0,taxableMinor:subtotalMinor,taxMinor,roundingMinor:0,totalMinor:subtotalMinor+taxMinor}};
+   };
+   if(method==='POST'&&path===root+'/preview'){
+    const p=route.request().postDataJSON();billPreviews.push(p);
+    return valid(p)?send({...snapshot(),previewFingerprint:fingerprint}):send({detail:'Not eligible'},409);
+   }
+   if(method==='POST'&&path===root+'/bills'){
+    const b=route.request().postDataJSON();billAttempts.push(b);
+    if(bill)return JSON.stringify(b)===JSON.stringify(issuedRequest)?send(bill):send({detail:'Already issued'},409);
+    if(!valid(b.preview)||!b.operationId||b.previewFingerprint!==fingerprint)return send({detail:'Invalid issuance'},409);
+    issuedRequest=b;bill={...snapshot(),id:billId,billNumber:'TEST/000000001',status:'issued',version:0};
+    if(loseBill){loseBill=false;await route.abort();return true;}
+    return send(bill,201);
+   }
+   if(method==='GET'&&bill&&path===root+'/bills/'+billId)return send(bill);
+   if(method==='GET'&&bill&&path===root+'/bills/'+billId+'/events')return send({events:[{version:0,eventType:'issued',actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'}],offset:0,limit:50,hasMore:false});
+   return send({detail:'Unknown billing operation'},404);
+  }
+  if(path.startsWith(base+'/kot/')){
+   if(headers['x-outlet-id']!=='30000000-0000-0000-0000-000000000001')return send({detail:'Wrong outlet'},403);
+   const root=base+'/kot/tickets';
+   if(method==='POST'&&path===base+'/kot/dispatch'){
+    const body=route.request().postDataJSON();dispatchAttempts.push(body);
+    if(!order||order.status!=='confirmed'||body.orderId!==order.id||body.version!==order.version||!body.dispatchId)return send({detail:'Invalid dispatch'},409);
+    if(ticket)return body.dispatchId===dispatch?send([ticket]):send({detail:'Already dispatched'},409);
+    dispatch=body.dispatchId;ticket={id:ticketId,stationId,stationName:'Hot kitchen',status:'queued',version:0};
+    if(loseDispatch){loseDispatch=false;await route.abort();return true;}
+    return send([ticket],201);
+   }
+   if(method==='GET'&&path===root){
+    const offset=Number(url.searchParams.get('offset')),limit=Number(url.searchParams.get('limit'));
+    const rows=ticket&&ticket.status===url.searchParams.get('status')?[ticket]:[];
+    return send({tickets:rows.slice(offset,offset+limit),offset,limit,hasMore:rows.length>offset+limit});
+   }
+   if(ticket&&method==='GET'&&path===root+'/'+ticketId)return send({ticket,orderId:order.id,sessionId:session,lines:items.map(i=>({id:i.id,itemName:i.itemName,variantName:i.variantName,quantity:i.quantity,notes:i.notes,modifiers:i.modifiers}))});
+   if(ticket&&method==='POST'&&path.startsWith(root+'/'+ticketId+'/')){
+    const action=path.split('/').pop(),body=route.request().postDataJSON();
+    kitchenActions.push({action,version:body.version});
+    if(kitchenConflict){kitchenConflict=false;return send({detail:'Stale ticket'},409);}
+    const next={queued:['start','preparing'],preparing:['ready','ready'],ready:['serve','served']}[ticket.status];
+    if(!next||next[0]!==action||body.version!==ticket.version)return send({detail:'Invalid transition'},409);
+    ticket={...ticket,status:next[1],version:ticket.version+1};return send(ticket);
+   }
+   return send({detail:'Unknown kitchen operation'},404);
+  }
+  if(method==='GET'){
+   if(path===base+'/live-tables')return send([table]);
+   if(path===base+'/menu/categories')return send([category]);
+   if(path===base+'/menu/items')return send([dish]);
+   if(path===base+'/orders/effective-prices')return send(prices);
+   if(path===base+'/orders/session/'+session)return send({orders:order?[order]:[],offset:0,limit:50,hasMore:false});
+   if(order&&path===base+'/orders/'+order.id)return send(details());
+   if(order&&path===base+'/orders/'+order.id+'/events')return send({events,offset:0,limit:50,hasMore:false});
+  }
+  if(method==='POST'&&path===base+'/orders/session-summaries')return send([{sessionId:session,currency:'INR',draftCount:order?.status==='draft'?1:0,confirmedCount:order?.status==='confirmed'?1:0,cancelledCount:order?.status==='cancelled'?1:0,completedCount:0,draftSubtotal:order?.status==='draft'?subtotal():0,confirmedSubtotal:order?.status==='confirmed'?subtotal():0}]);
+  if(method==='POST'&&path===base+'/orders'){
+   const body=route.request().postDataJSON();
+   createAttempts.push(body.orderId);
+   if(order&&order.id===body.orderId&&body.sessionId===session)return send(order,200);
+   if(order||body.sessionId!==session||!body.orderId)return send({detail:'Invalid create'},409);
+   order={id:body.orderId,sessionId:session,status:'draft',currency:'INR',version:0};
+   audit('created');mutations.push({action:'create',body,outlet:headers['x-outlet-id']});if(loseCreate){loseCreate=false;await route.abort();return true;}return send(order,201);
+  }
+  if(order&&method==='POST'&&['confirm','cancel'].some(a=>path===base+'/orders/'+order.id+'/'+a)){
+   const action=path.split('/').pop(),body=route.request().postDataJSON();
+   if(order.status!=='draft'||body.version!==order.version||(action==='confirm'&&!items.length)||(action==='cancel'&&!body.reason?.trim()))return send({detail:'Invalid lifecycle transition'},409);
+   order={...order,status:action==='confirm'?'confirmed':'cancelled',version:order.version+1};
+   audit(order.status,action==='cancel'?body.reason:null);
+   mutations.push({action,body,outlet:headers['x-outlet-id']});
+   return send(action==='confirm'?details():order);
+  }
+  if(!order||!path.startsWith(base+'/orders/'+order.id+'/items'))return false;
+  const body=method==='DELETE'?{version:Number(url.searchParams.get('version'))}:route.request().postDataJSON();
+  if(order.status!=='draft'||body.version!==order.version)return send({detail:'Stale version'},409);
+  if(conflict&&method==='PUT'&&items.length){
+   conflict=false;order={...order,version:order.version+1};audit('edited');
+   return send({detail:'Stale version'},409);
+  }
+  const itemId=path.split('/').pop();
+  let action;
+  if(method==='POST'&&path.endsWith('/items')&&body.menuItemId===dish.id){
+   action='add';if(custom){const line=customized(body.itemId,body);if(!line)return send({detail:'Invalid selections'},409);items.push(line);}else items.push({id:body.itemId,menuItemId:dish.id,variantId:null,itemName:dish.name,variantName:null,taxCategory:'standard',unitPrice:dish.basePrice,quantity:body.quantity,notes:body.notes,modifiers:[],lineTotal:dish.basePrice*body.quantity});
+  }else if(method==='PUT'&&path.endsWith('/customization')&&custom){
+   const id=path.split('/').at(-2),line=customized(id,body);
+   if(!line||!items.some(i=>i.id===id))return send({detail:'Invalid customization'},409);
+   action='customize';items=items.map(i=>i.id===id?line:i);
+  }else if(method==='PUT'&&items.some(i=>i.id===itemId)){
+   action='update';items=items.map(i=>i.id===itemId?{...i,quantity:body.quantity,notes:body.notes,lineTotal:i.unitPrice*body.quantity}:i);
+  }else if(method==='DELETE'&&items.some(i=>i.id===itemId)){action='remove';items=items.filter(i=>i.id!==itemId);}
+  else return send({detail:'Invalid item action'},400);
+  order={...order,version:order.version+1};audit('edited');mutations.push({action,body,outlet:headers['x-outlet-id']});return send(details());
+ };
+ const fixture=await installOwner(context,{scopedHandler});
+ const attach=async(other)=>{const peer=await installOwner(other,{scopedHandler});return peer;};
+ return {...fixture,attach,session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews};
+}
+module.exports={installOrders};

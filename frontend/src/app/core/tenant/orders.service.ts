@@ -1,0 +1,46 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { environment } from '../../../environments/environment';
+import { OrderAuditPage, SessionOrderSummary, CustomizeOrderItem, AddOrderItem, OrderDetails, OrderHeader, OrderPage, OrderScope, UpdateOrderItem } from '../models/order.models';
+
+@Injectable({providedIn:'root'})
+export class OrdersService {
+  private readonly http = inject(HttpClient);
+  private readonly url = environment.apiBaseUrl + '/tenants/current/orders';
+  private options(scope: OrderScope) {
+    return {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}};
+  }
+  private order(id:string) { return this.url+'/'+encodeURIComponent(id); }
+  list(scope:OrderScope,sessionId?:string,offset=0,limit=50) {
+    const url=sessionId?this.url+'/session/'+encodeURIComponent(sessionId):this.url;
+    return this.http.get<OrderPage>(url,{...this.options(scope),params:{offset,limit}});
+  }
+  sessionSummaries(scope:OrderScope,sessionIds:string[]) {
+    return this.http.post<SessionOrderSummary[]>(this.url+'/session-summaries',{sessionIds},this.options(scope));
+  }
+  events(scope:OrderScope,id:string,offset=0,limit=50) {
+    return this.http.get<OrderAuditPage>(this.order(id)+'/events',{...this.options(scope),params:{offset,limit}});
+  }
+  details(scope:OrderScope,id:string) { return this.http.get<OrderDetails>(this.order(id),this.options(scope)); }
+  create(scope:OrderScope,orderId:string,sessionId:string) {
+    return this.http.post<OrderHeader>(this.url,{orderId,sessionId},this.options(scope));
+  }
+  add(scope:OrderScope,id:string,body:AddOrderItem) {
+    return this.http.post<OrderDetails>(this.order(id)+'/items',body,this.options(scope));
+  }
+  update(scope:OrderScope,id:string,itemId:string,body:UpdateOrderItem) {
+    return this.http.put<OrderDetails>(this.order(id)+'/items/'+encodeURIComponent(itemId),body,this.options(scope));
+  }
+  customize(scope:OrderScope,id:string,itemId:string,body:CustomizeOrderItem) {
+    return this.http.put<OrderDetails>(this.order(id)+'/items/'+encodeURIComponent(itemId)+'/customization',body,this.options(scope));
+  }
+  remove(scope:OrderScope,id:string,itemId:string,version:number) {
+    return this.http.delete<OrderDetails>(this.order(id)+'/items/'+encodeURIComponent(itemId),{...this.options(scope),params:{version}});
+  }
+  confirm(scope:OrderScope,id:string,version:number) {
+    return this.http.post<OrderDetails>(this.order(id)+'/confirm',{version},this.options(scope));
+  }
+  cancel(scope:OrderScope,id:string,version:number,reason:string) {
+    return this.http.post<OrderHeader>(this.order(id)+'/cancel',{version,reason},this.options(scope));
+  }
+}

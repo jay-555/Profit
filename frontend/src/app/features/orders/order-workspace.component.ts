@@ -1,0 +1,270 @@
+import { CheckoutComponent } from './checkout.component';
+import { KotDispatchComponent } from './kot-dispatch.component';
+import { DestroyRef, HostListener, ChangeDetectionStrategy } from '@angular/core';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
+import { CurrencyPipe, DatePipe } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { forkJoin, catchError, of } from 'rxjs';
+import { environment } from '../../../environments/environment';
+import { MenuCategory, MenuItem } from '../../core/models/menu.models';
+import { OrderAuditPage, OrderPage, OrderLine, OrderHeader, SessionOrderSummary } from '../../core/models/order.models';
+import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
+import { OrdersService } from '../../core/tenant/orders.service';
+import { LiveTablesService, LiveTable } from '../../core/tenant/live-tables.service';
+import { OrderWorkspaceStore, orderError } from './order-workspace.store';
+import { CustomDish, validCustomization, estimatedTotal } from './order-customization';
+import { browseMenu, EffectivePrices } from './order-menu';
+import { cancellationPresets, cancellationReason } from './order-cancellation';
+import { auditLabel, validAuditPage } from './order-audit';
+import { recoveryKey, readRecovery } from './order-recovery';
+
+@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,CheckoutComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
+  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,
+styleUrl:'./order-workspace.component.css'})
+export class OrderWorkspaceComponent {
+  readonly store=inject(OrderWorkspaceStore);
+  readonly realtime=inject(LiveTablesRealtimeService);
+  readonly remoteDirty=signal(false);
+  readonly noteDrafts=signal<Partial<Record<string,string>>>({});
+  readonly notesEditing=computed(()=>Object.keys(this.noteDrafts()).length>0);
+  editNote(line:OrderLine,value:string){
+    this.noteDrafts.update(old=>{const next={...old};if(value===(line.notes??''))delete next[line.id];else next[line.id]=value;return next;});
+  }
+  readonly workspaceLoading=signal(false);
+  private readonly route=inject(ActivatedRoute);
+  private readonly params=toSignal(this.route.paramMap,{initialValue:this.route.snapshot.paramMap});
+  private readonly query=toSignal(this.route.queryParamMap,{initialValue:this.route.snapshot.queryParamMap});
+  private readonly api=inject(OrdersService);
+  private readonly floor=inject(LiveTablesService);
+  private readonly http=inject(HttpClient);
+  readonly session=computed(()=>this.params().get('sessionId')??'');
+  readonly context=computed(()=>{
+    const scope=this.store.scope(),session=this.session();
+    return scope&&session&&this.query().get('outlet')===scope.outletId?{scope,session}:null;
+  });
+  private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[]}|null>(null);
+  private readonly failure=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;message:string}|null>(null);
+  private readonly reload=signal(0);
+  readonly current=computed(()=>{const r=this.result();return r&&r.context===this.context()?r:null;});
+  readonly error=computed(()=>{const f=this.failure();return f&&f.context===this.context()?f.message:'';});
+  readonly category=signal('');
+  readonly search=signal('');
+  readonly visible=computed(()=>this.current()?.menu.items.filter(i=>(!this.category()||i.categoryId===this.category())&&i.name.toLowerCase().includes(this.search().trim().toLowerCase()))??[]);
+  readonly details=computed(()=>{const d=this.store.details();return this.context()&&d?.order.sessionId===this.session()?d:null;});
+  readonly auditLabel=auditLabel;
+  private readonly auditKey=computed(()=>{const context=this.context(),order=this.details()?.order;return context&&order?{context,id:order.id,version:order.version}:null;}, {equal:(a,b)=>a===b||!!a&&!!b&&a.context===b.context&&a.id===b.id&&a.version===b.version});
+  private readonly auditRequest=signal<{key:NonNullable<ReturnType<OrderWorkspaceComponent['auditKey']>>;offset:number;retry:number}|null>(null);
+  readonly auditOffset=computed(()=>{const r=this.auditRequest();return r?.key===this.auditKey()?r?.offset??0:0;});
+  private readonly auditResult=signal<{key:NonNullable<ReturnType<OrderWorkspaceComponent['auditKey']>>;offset:number;page:OrderAuditPage|null;error:string}|null>(null);
+  readonly audit=computed(()=>{const r=this.auditResult();return r&&r.key===this.auditKey()&&r.offset===this.auditOffset()?r:null;});
+  changeAuditPage(delta:number){
+    const key=this.auditKey(),r=this.audit();if(!key||!r?.page||this.store.loading()||this.store.busy()||(delta>0&&!r.page.hasMore))return;
+    this.auditRequest.set({key,offset:Math.max(0,r.offset+delta*50),retry:0});
+  }
+  retryAudit(){const key=this.auditKey();if(key)this.auditRequest.set({key,offset:this.auditOffset(),retry:(this.auditRequest()?.retry??0)+1});}
+  private readonly attempt=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;id:string}|null>(null);
+  readonly pendingCreate=computed(()=>{const a=this.attempt();return a&&a.context===this.context()?a:null;});
+  readonly storageError=signal('');
+  readonly review=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;id:string;version:number;action:'confirm'|'cancel'}|null>(null);
+  readonly reason=signal('');
+  readonly presets=cancellationPresets;
+  readonly preset=signal('');
+  readonly acknowledged=signal(false);
+  readonly finalReason=computed(()=>cancellationReason(this.preset(),this.reason()));
+  readonly validReview=computed(()=>{const r=this.review(),d=this.details();return !!r&&!!d&&r.context===this.context()&&r.id===d.order.id&&r.version===d.order.version&&this.canEdit()&&(r.action==='confirm'?d.items.length>0:!!this.finalReason()&&this.acknowledged());});
+  readonly feedback=signal('');
+  private key(ctx:NonNullable<ReturnType<typeof this.context>>){return recoveryKey(ctx.scope,ctx.session);}
+  private clearAttempt(ctx:NonNullable<ReturnType<typeof this.context>>,id:string){
+    try{const key=this.key(ctx);if(readRecovery(sessionStorage,key)===id)sessionStorage.removeItem(key);}
+    catch{this.storageError.set('Could not clear recovery record. Reopen the same draft before creating another.');return;}
+    this.attempt.set(null);
+  }
+  readonly unsaved=computed(()=>this.notesEditing()||!!this.customization()||!!this.review());
+  canLeave(){return !this.store.busy()&&!this.unsaved();}
+  @HostListener('window:beforeunload',['$event'])
+  beforeUnload(event:BeforeUnloadEvent){if(!this.canLeave()){event.preventDefault();event.returnValue='';}}
+  discardEdits(){if(this.store.busy())return;this.noteDrafts.set({});this.customization.set(null);this.review.set(null);}
+
+  beginReview(action:'confirm'|'cancel'){
+    const d=this.details(),context=this.context();
+    if(this.unsaved()||!context||!this.canEdit()||!d||(action==='confirm'&&!d.items.length))return;
+    this.customization.set(null);this.reason.set('');this.preset.set('');this.acknowledged.set(false);this.feedback.set('');
+    this.review.set({context,id:d.order.id,version:d.order.version,action});
+  }
+  async submitReview(){
+    const ctx=this.context(),d=this.details(),review=this.review();
+    if(!ctx||!d||!review||!this.validReview())return;
+    const reason=this.finalReason();
+    if(review.action==='cancel'&&!reason)return;
+    if(review.action==='confirm'&&!d.items.length)return;
+    this.review.set(null);
+    if(review.action==='confirm')await this.store.confirm();else await this.store.cancel(reason!);
+    const expected=review.action==='confirm'?'confirmed':'cancelled';
+    if(this.context()===ctx&&this.details()?.order.id===review.id&&this.details()?.order.status===expected&&!this.store.recoveryRequired())
+      this.feedback.set('Order '+expected+'.');
+  }
+  readonly canEdit=computed(()=>!!this.current()&&!!this.details()&&this.store.editable()&&!this.pendingCreate());
+  private readonly pageOffset=signal(0);
+  readonly offset=this.pageOffset.asReadonly();
+  private readonly known=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;orders:OrderHeader[]}|null>(null);
+  private readonly summaryResult=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;summary:SessionOrderSummary|null}|null>(null);
+  readonly summary=computed(()=>{const r=this.summaryResult();return r?.context===this.context()?r?.summary:null;});
+  readonly orders=computed(()=>{
+    const rows=this.current()?.page.orders??[],d=this.details()?.order;
+    const known=this.known();
+    const merged=new Map((known&&known.context===this.context()?known.orders:[]).map(o=>[o.id,o] as const));
+    for(const o of rows)merged.set(o.id,o);
+    if(d)merged.set(d.id,d);
+    return [...merged.values()];
+  });
+  async createDraft(){
+    if(this.unsaved())return;
+    this.customization.set(null);this.review.set(null);
+    const ctx=this.context();
+    if(!ctx||!this.current()||this.store.busy()||this.store.loading()||this.store.recoveryRequired()&&!this.pendingCreate())return;
+    let a:{context:typeof ctx;id:string};
+    try{a={context:ctx,id:readRecovery(sessionStorage,this.key(ctx))??this.pendingCreate()?.id??crypto.randomUUID()};sessionStorage.setItem(this.key(ctx),a.id);this.storageError.set('');}
+    catch{this.storageError.set('Draft recovery storage is unavailable. Creation is blocked to avoid duplicate orders.');return;}
+    this.attempt.set(a);
+    await this.store.create(a.id,ctx.session);
+    if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,a.id);
+  }
+  async recover(){
+    if(this.unsaved())return;
+    this.customization.set(null);
+    const ctx=this.context();
+    if(!ctx||!this.current()||this.store.busy()||this.store.loading())return;
+    const pending=this.pendingCreate();
+    this.review.set(null);this.feedback.set('');
+    if(pending)await this.store.open(pending.id);else await this.store.refresh();
+    if(this.context()===ctx&&pending&&pending.id===this.details()?.order.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,pending.id);
+  }
+  readonly customization=signal<{item:CustomDish;context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;orderId:string;version:number;lineId?:string;originalTotal?:number}|null>(null);
+  readonly variant=signal<string|null>(null);
+  readonly options=signal<string[]>([]);
+  readonly customQuantity=signal(1);
+  readonly customNotes=signal('');
+  readonly customValid=computed(()=>{
+    const c=this.customization(),d=this.details();
+    return !!c&&this.canEdit()&&c.context===this.context()&&c.orderId===d?.order.id&&c.version===d.order.version&&this.current()?.menu.items.includes(c.item)===true&&validCustomization(c.item,this.variant(),this.options(),this.customQuantity(),this.customNotes());
+  });
+  readonly estimate=computed(()=>{const c=this.customization();return c?estimatedTotal(c.item,this.variant(),this.options(),this.customQuantity()):0;});
+  groupCount(id:string){return this.customization()?.item.groups.find(g=>g.id===id)?.options.filter(o=>this.options().includes(o.id)).length??0;}
+  toggleOption(id:string,checked:boolean){
+    const c=this.customization(),g=c?.item.groups.find(g=>g.options.some(o=>o.id===id&&o.isAvailable));
+    if(!g)return;
+    this.options.update(ids=>!checked?ids.filter(x=>x!==id):ids.includes(id)||ids.length>=100||ids.filter(x=>g.options.some(o=>o.id===x)).length>=g.maxSelections?ids:[...ids,id]);
+  }
+  editCustomization(line:OrderLine){
+    const context=this.context(),d=this.details(),item=this.current()?.menu.items.find(i=>i.id===line.menuItemId);
+    if(this.unsaved()||!context||!d||!this.canEdit()||!d.items.includes(line)||!item?.available)return;
+    this.review.set(null);
+    this.variant.set(item.variants.some(v=>v.id===line.variantId&&v.isAvailable)?line.variantId:null);
+    this.options.set(line.modifiers.flatMap(m=>m.modifierOptionId&&item.groups.some(g=>g.options.some(o=>o.id===m.modifierOptionId&&o.isAvailable))?[m.modifierOptionId]:[]));
+    this.customQuantity.set(line.quantity);this.customNotes.set(line.notes??'');
+    this.customization.set({item,context,orderId:d.order.id,version:d.order.version,lineId:line.id,originalTotal:line.lineTotal});
+  }
+  async submitCustomization(){
+    const c=this.customization();if(!c||!this.customValid())return;
+    const id=c.lineId??crypto.randomUUID();
+    if(c.lineId)await this.store.customize(id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()]);
+    else await this.store.add(id,c.item.id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()]);
+    if(this.customization()===c&&!this.store.recoveryRequired()&&(this.details()?.order.version??-1)>c.version&&this.details()?.items.some(i=>i.id===id))this.customization.set(null);
+  }
+  addDish(id:string){
+    const item=this.current()?.menu.items.find(i=>i.id===id);
+    if(this.unsaved()||!this.canEdit()||!item?.available||this.review())return;
+    if(item.requiresSelection){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});return;}
+    void this.store.add(crypto.randomUUID(),id,1);
+  }
+  changeQuantity(line:OrderLine,delta:number){
+    if(this.notesEditing()||!this.canEdit()||this.review()||!this.details()?.items.includes(line))return;
+    const q=line.quantity+delta;
+    if(q>=1&&q<=99)void this.store.update(line.id,q,line.notes);
+  }
+  async saveNotes(line:OrderLine,notes:string){
+    if(!this.canEdit()||this.review()||!this.details()?.items.includes(line)||notes.length>500)return;
+    const ctx=this.context(),order=this.details()?.order;
+    await this.store.update(line.id,line.quantity,notes.trim()||null);
+    if(this.context()===ctx&&this.details()?.order.id===order?.id&&
+      (this.details()?.order.version??-1)>(order?.version??-1)&&!this.store.recoveryRequired()){
+      this.noteDrafts.update(old=>{const next={...old};if(next[line.id]===notes)delete next[line.id];return next;});
+    }
+  }
+  removeLine(line:OrderLine){
+    if(!this.unsaved()&&this.canEdit()&&!this.review()&&this.details()?.items.includes(line))void this.store.remove(line.id);
+  }
+  constructor(){
+    const unblock=inject(OutletSelectionService).registerBlocker(()=>this.unsaved());
+    inject(DestroyRef).onDestroy(unblock);
+    effect(cleanup=>{
+      const ctx=this.context();
+      this.remoteDirty.set(false);this.noteDrafts.set({});
+      if(!ctx)return;
+      const invalidate=()=>{if(this.context()===ctx)this.remoteDirty.set(true);};
+      const stop=this.realtime.connect(ctx.scope.tenantId,ctx.scope.outletId,ctx.scope.userId,invalidate,invalidate);
+      const timer=setInterval(invalidate,30000);
+      cleanup(()=>{clearInterval(timer);stop();});
+    });
+    effect(()=>{
+      const ctx=this.context(),dirty=this.remoteDirty(),blocked=this.store.busy()||this.store.loading()||this.workspaceLoading()||!!this.review()||!!this.customization()||this.notesEditing()||!!this.pendingCreate()||this.store.recoveryRequired();
+      if(ctx&&dirty&&!blocked)untracked(()=>{
+        this.remoteDirty.set(false);this.known.set(null);this.workspaceLoading.set(true);
+        this.reload.update(n=>n+1);
+        if(this.details())void this.store.refresh();
+      });
+    });
+    effect(cleanup=>{
+      const key=this.auditKey(),offset=this.auditOffset();this.auditRequest();this.reload();
+      this.auditResult.set(null);if(!key)return;
+      const sub=this.api.events(key.context.scope,key.id,offset,50).subscribe({next:page=>{
+        if(this.auditKey()!==key||this.auditOffset()!==offset)return;
+        this.auditResult.set({key,offset,page:validAuditPage(page,offset,50)?page:null,error:validAuditPage(page,offset,50)?'':'Invalid audit response.'});
+      },error:e=>{if(this.auditKey()===key&&this.auditOffset()===offset)this.auditResult.set({key,offset,page:null,error:orderError(e)});}});
+      cleanup(()=>sub.unsubscribe());
+    });
+    effect(()=>{
+      const ctx=this.context();
+      untracked(()=>{this.pageOffset.set(0);this.known.set(null);this.summaryResult.set(null);this.category.set('');this.search.set('');
+        this.customization.set(null);this.review.set(null);this.feedback.set('');this.attempt.set(null);this.storageError.set('');
+        if(ctx)try{const id=readRecovery(sessionStorage,this.key(ctx));if(id)this.attempt.set({context:ctx,id});}
+        catch{this.storageError.set('Draft recovery storage is unavailable.');}
+      });
+    });
+    effect(()=>{const ctx=this.context(),d=this.details()?.order;if(ctx&&d)untracked(()=>{const k=this.known();const rows=k?.context===ctx?k.orders:[];this.known.set({context:ctx,orders:[d,...rows.filter(o=>o.id!==d.id)]});});});
+    effect(cleanup=>{
+      const ctx=this.context();this.reload();this.details()?.order.version;this.details()?.order.id;
+      this.summaryResult.set(null);
+      if(!ctx)return;
+      const sub=this.api.sessionSummaries(ctx.scope,[ctx.session]).pipe(catchError(()=>of([] as SessionOrderSummary[]))).subscribe(rows=>{if(this.context()===ctx)this.summaryResult.set({context:ctx,summary:rows.length===1&&rows[0].sessionId===ctx.session&&rows[0].currency==='INR'?rows[0]:null});});
+      cleanup(()=>sub.unsubscribe());
+    });
+    effect(cleanup=>{
+      const ctx=this.context();this.reload();const offset=this.pageOffset();
+      untracked(()=>{this.result.set(null);this.failure.set(null);this.workspaceLoading.set(!!ctx);});
+      if(!ctx)return;
+      const headers={'X-Tenant-Id':ctx.scope.tenantId,'X-Outlet-Id':ctx.scope.outletId};
+      const base=environment.apiBaseUrl+'/tenants/current/menu';
+      const sub=forkJoin({
+        categories:this.http.get<MenuCategory[]>(base+'/categories',{headers}),
+        items:this.http.get<MenuItem[]>(base+'/items',{headers,params:{outletId:ctx.scope.outletId}}),
+        prices:this.http.get<EffectivePrices>(environment.apiBaseUrl+'/tenants/current/orders/effective-prices',{headers}),
+        page:this.api.list(ctx.scope,ctx.session,offset),
+        floor:this.floor.get(ctx.scope.tenantId,ctx.scope.outletId)
+      }).subscribe({next:r=>{
+        if(this.context()!==ctx)return;
+        this.workspaceLoading.set(false);
+        const tables=r.floor.filter(t=>t.sessionId===ctx.session&&t.status==='occupied');
+        if(!tables.length){this.failure.set({context:ctx,message:'This dining session is no longer active in the selected outlet.'});return;}
+        this.result.set({context:ctx,menu:browseMenu(r.categories,r.items,ctx.scope,r.prices),page:r.page,tables});
+      },error:e=>{if(this.context()===ctx){this.workspaceLoading.set(false);this.failure.set({context:ctx,message:orderError(e)});}}});
+      cleanup(()=>sub.unsubscribe());
+    });
+  }
+  changePage(delta:number){if(this.unsaved()||this.store.busy()||this.store.loading()||this.pendingCreate()||!this.current())return;if(delta>0&&!this.current()?.page.hasMore)return;this.customization.set(null);this.review.set(null);this.pageOffset.update(n=>Math.max(0,n+delta*50));}
+  refresh(){if(!this.unsaved()&&!this.store.busy()&&!this.store.loading()){this.noteDrafts.set({});this.remoteDirty.set(false);this.known.set(null);this.pageOffset.set(0);this.customization.set(null);this.review.set(null);this.feedback.set('');this.reload.update(n=>n+1);if(this.details())void this.store.refresh();}}
+  selectOrder(id:string){if(this.unsaved()||this.store.busy()||this.store.loading())return;this.noteDrafts.set({});this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id);}
+}

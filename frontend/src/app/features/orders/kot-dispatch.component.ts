@@ -1,0 +1,70 @@
+import { Component, computed, effect, inject, input, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
+import { environment } from '../../../environments/environment';
+import { OrderScope } from '../../core/models/order.models';
+export interface KitchenTicket { id:string; stationId:string; stationName:string; status:string; version:number; }
+interface Attempt { id:string; version:number; tickets?:KitchenTicket[]; }
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function validTickets(value:unknown):value is KitchenTicket[]{
+  return Array.isArray(value)&&value.length>0&&value.every(t=>t&&uuid.test(t.id)&&uuid.test(t.stationId)&&typeof t.stationName==='string'&&!!t.stationName.trim()&&['queued','preparing','ready','served'].includes(t.status)&&Number.isSafeInteger(t.version)&&t.version>=0)&&new Set(value.map(t=>t.id)).size===value.length&&new Set(value.map(t=>t.stationId)).size===value.length;
+}
+@Component({selector:'app-kot-dispatch',standalone:true,changeDetection: ChangeDetectionStrategy.Eager,
+template:`
+<section class="order-line" aria-label="Kitchen dispatch">
+<h3>Kitchen dispatch</h3>
+@if(error()){<p role="alert">{{error()}}</p>}
+@if(attempt()?.tickets;as tickets){
+  <p role="status">Kitchen dispatch recorded · {{tickets.length}} ticket(s).</p>
+  @for(t of tickets;track t.id){<p>{{t.stationName}} · {{t.id.slice(0,8)}} · {{t.status}} (last dispatch response)</p>}
+}@else if(review()){
+  <p>Send all confirmed items to their assigned kitchen stations? This action cannot be undone here.</p>
+  <button type="button" [disabled]="busy() || disabled()" (click)="send()">Confirm send to kitchen</button>
+  <button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button>
+}@else{
+  <button type="button" [disabled]="busy() || disabled() || storageFailed()" (click)="review.set(true)">{{attempt()?'Review and retry same dispatch':'Send to kitchen'}}</button>
+}
+@if(busy()){<p role="status">Sending to kitchen…</p>}
+</section>`})
+export class KotDispatchComponent {
+  readonly scope=input.required<OrderScope & {userId:string}>();
+  readonly orderId=input.required<string>();
+  readonly version=input.required<number>();
+  readonly disabled=input(false);
+  readonly busy=signal(false);
+  readonly review=signal(false);
+  readonly error=signal('');
+  readonly storageFailed=signal(false);
+  readonly attempt=signal<Attempt|null>(null);
+  private readonly http=inject(HttpClient);
+  private readonly key=computed(()=>{const s=this.scope();return ['hos_kot_v1',s.userId,s.tenantId,s.outletId,this.orderId()].join(':');});
+  constructor(){effect(()=>{const key=this.key();untracked(()=>{
+    this.review.set(false);this.error.set('');this.attempt.set(null);this.storageFailed.set(false);
+    try{const raw=localStorage.getItem(key);if(raw){const a=JSON.parse(raw) as Attempt;if(!uuid.test(a.id)||!Number.isSafeInteger(a.version)||a.version<0||(a.tickets!==undefined&&!validTickets(a.tickets)))throw new Error('Invalid recovery');this.attempt.set(a);}}
+    catch{this.storageFailed.set(true);this.error.set('Kitchen recovery storage unavailable or invalid. Dispatch blocked.');}
+  });});}
+  async send(){
+    if(this.busy()||this.disabled()||this.storageFailed()||!this.review()||this.attempt()?.tickets)return;
+    const key=this.key(),scope=this.scope(),orderId=this.orderId();
+    let a=this.attempt();
+    try{
+      const raw=localStorage.getItem(key);
+      if(raw){const saved=JSON.parse(raw) as Attempt;if(!uuid.test(saved.id)||!Number.isSafeInteger(saved.version)||saved.version<0||(saved.tickets!==undefined&&!validTickets(saved.tickets)))throw new Error('Invalid recovery');a=saved;}
+      if(a?.tickets){this.attempt.set(a);this.review.set(false);return;}
+      a=a??{id:crypto.randomUUID(),version:this.version()};
+      if(!Number.isSafeInteger(a.version)||a.version<0)throw new Error('Invalid version');
+      localStorage.setItem(key,JSON.stringify(a));
+    }catch{this.storageFailed.set(true);this.error.set('Cannot persist dispatch recovery. No request sent.');return;}
+    this.attempt.set(a);this.busy.set(true);this.review.set(false);this.error.set('');
+    try{
+      const tickets=await firstValueFrom(this.http.post<unknown>(environment.apiBaseUrl+'/tenants/current/kot/dispatch',{orderId,dispatchId:a.id,version:a.version},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}}));
+      if(!validTickets(tickets))throw new Error('Invalid response');
+      const completed={...a,tickets};
+      localStorage.setItem(key,JSON.stringify(completed));
+      if(this.key()===key)this.attempt.set(completed);
+    }catch(e){if(this.key()===key){
+      const status=e instanceof HttpErrorResponse?e.status:0;
+      this.error.set(status===409?'Dispatch conflict. Refresh and review the order or check the kitchen queue. Do not create another dispatch ID.':status===503?'Kitchen operations unavailable. Retry the same dispatch when enabled.':status===401||status===403?'Kitchen access denied.':'Dispatch outcome could not be verified. Retry the same dispatch.');
+    }}finally{this.busy.set(false);}
+  }
+}

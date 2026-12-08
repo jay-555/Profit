@@ -1,22 +1,30 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, InjectionToken, inject, signal } from '@angular/core';
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import { AuthService } from '../auth/auth.service';
 import { environment } from '../../../environments/environment';
 
+export const LIVE_TABLES_HUB_BUILDER = new InjectionToken<() => HubConnectionBuilder>('Live tables hub builder', {
+ providedIn: 'root', factory: () => () => new HubConnectionBuilder()
+});
+
 @Injectable()
 export class LiveTablesRealtimeService {
  private readonly auth=inject(AuthService);
+ private readonly buildHub=inject(LIVE_TABLES_HUB_BUILDER);
  private stopCurrent?:()=>void;
  readonly state=signal<'offline'|'connecting'|'subscribed'|'reconnecting'>('offline');
 
- connect(tenant:string,outlet:string,user:string,changed:()=>void):()=>void {
+ connect(tenant:string,outlet:string,user:string,changed:()=>void,ordersChanged?:()=>void,kitchenChanged?:()=>void):()=>void {
    this.stopCurrent?.();
    let active=true;
    let retry:ReturnType<typeof setTimeout>|undefined;
    let failures=0;
    let starting=false;
+   let subscribed=false;
+   let kitchenTimer:ReturnType<typeof setTimeout>|undefined;
+   let orderTimer:ReturnType<typeof setTimeout>|undefined;
    const valid=()=>active&&this.auth.user()?.id===user;
-   const connection=new HubConnectionBuilder()
+   const connection=this.buildHub()
      .withUrl(environment.apiBaseUrl.replace(/\/api\/?$/,'')+'/hubs/live-tables',{
        accessTokenFactory:async()=>{
          if(!valid())throw new Error('Session changed');
@@ -28,12 +36,23 @@ export class LiveTablesRealtimeService {
      .configureLogging(LogLevel.None)
      .withAutomaticReconnect()
      .build();
-   const subscribe=async()=>{
-     await connection.invoke('Subscribe',tenant,outlet);
-     if(valid()){failures=0;this.state.set('subscribed');changed();}
+   const clearOrders=()=>{if(orderTimer!==undefined){clearTimeout(orderTimer);orderTimer=undefined;}};
+   const queueOrders=()=>{
+     if(!valid()||!subscribed||!ordersChanged||orderTimer!==undefined)return;
+     orderTimer=setTimeout(()=>{orderTimer=undefined;if(valid()&&subscribed)ordersChanged();},ORDER_COALESCE_MS);
    };
-   connection.on('FloorChanged',()=>{if(valid())changed();});
-   connection.onreconnecting(()=>{if(valid())this.state.set('reconnecting');});
+   const clearKitchen=()=>{if(kitchenTimer!==undefined){clearTimeout(kitchenTimer);kitchenTimer=undefined;}};
+   const queueKitchen=()=>{if(!valid()||!subscribed||!kitchenChanged||kitchenTimer!==undefined)return;
+     kitchenTimer=setTimeout(()=>{kitchenTimer=undefined;if(valid()&&subscribed)kitchenChanged();},ORDER_COALESCE_MS);};
+   const subscribe=async()=>{
+     subscribed=false;clearOrders();clearKitchen();
+     await connection.invoke('Subscribe',tenant,outlet);
+     if(valid()){subscribed=true;failures=0;this.state.set('subscribed');changed();queueOrders();queueKitchen();}
+   };
+   connection.on('FloorChanged',()=>{if(valid()&&subscribed)changed();});
+   connection.on('OrdersChanged',queueOrders);
+   connection.on('KitchenChanged',queueKitchen);
+   connection.onreconnecting(()=>{subscribed=false;clearOrders();clearKitchen();if(valid())this.state.set('reconnecting');});
    connection.onreconnected(async()=>{
      if(!valid())return;
      try{await subscribe();}catch{if(valid())this.state.set('offline');await connection.stop().catch(()=>{});schedule();}
@@ -51,13 +70,15 @@ export class LiveTablesRealtimeService {
      catch{if(valid())this.state.set('offline');await connection.stop().catch(()=>{});schedule();}
      finally{starting=false;}
    };
-   connection.onclose(()=>{if(valid()){this.state.set('offline');schedule();}});
+   connection.onclose(()=>{subscribed=false;clearOrders();clearKitchen();if(valid()){this.state.set('offline');schedule();}});
    void start();
    const stop=()=>{
      if(!active)return;
-     active=false;
+     active=false;subscribed=false;clearOrders();clearKitchen();
      if(retry!==undefined)clearTimeout(retry);
      connection.off('FloorChanged');
+     connection.off('OrdersChanged');
+     connection.off('KitchenChanged');
      this.state.set('offline');
      void connection.stop().catch(()=>{});
    };
@@ -68,3 +89,5 @@ export class LiveTablesRealtimeService {
 
 export function retryDelay(attempt:number):number { return Math.min(30000,2000*2**Math.min(attempt,4)); }
 
+
+export const ORDER_COALESCE_MS=250;

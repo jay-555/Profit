@@ -1,0 +1,39 @@
+const fs=require('node:fs');
+const assert=require('node:assert/strict');
+const baseline={
+ 'checkout.spec.cjs':['checkout previews GST and issues only after explicit confirmation','lost bill response recovers identical issuance after reload'],
+ 'kitchen.spec.cjs':['confirmed dispatch and kitchen lifecycle with conflict recovery','lost kitchen dispatch response retries identical request after reload','kitchen terminals synchronize and recover missed events after reconnect'],
+ 'auth-smoke.spec.cjs':['anonymous protected routes redirect to login','login form requires valid email and password'],
+ 'authenticated-context.spec.cjs':['owner restores outlet selection across reload','multiple memberships require organization selection','viewer cannot navigate to order workspace'],
+ 'live-dining.spec.cjs':['floor filters and dining lifecycle','transfer, merge and release preserve session link'],
+ 'order-customization.spec.cjs':['required selections, effective pricing and editing customization'],
+ 'order-items.spec.cjs':['create draft, edit items, reopen and remove'],
+ 'order-lifecycle.spec.cjs':['confirm draft after review and retain read-only audit','cancel requires reason and acknowledgement and preserves history'],
+ 'order-realtime.spec.cjs':['two terminals synchronize orders and recover missed updates after reconnect','remote order updates preserve unsaved notes and reject stale saves'],
+ 'order-recovery.spec.cjs':['stale mutation requires refresh before retry','lost create response retries same ID after reload','unsaved notes block navigation and outlet switch until discarded']
+};
+const report=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+assert.deepEqual(report.errors,[],'Runner errors');
+const seen=new Set();
+function visit(suite){
+ for(const spec of suite.specs??[]){
+  const key=spec.file.split('/').pop()+': '+spec.title;
+  assert(!seen.has(key),'Duplicate scenario: '+key);
+  assert.equal(spec.ok,true,key);
+  assert.equal(spec.tests.length,1,key+' must execute once');
+  const test=spec.tests[0];
+  assert.equal(test.expectedStatus,'passed',key);
+  assert.equal(test.status,'expected',key);
+  assert.equal(test.results.length,1,key+' must not retry');
+  assert.equal(test.results[0].status,'passed',key);
+  seen.add(key);
+ }
+ for(const child of suite.suites??[])visit(child);
+}
+for(const suite of report.suites)visit(suite);
+for(const [file,titles] of Object.entries(baseline))for(const title of titles)assert(seen.has(file+': '+title),'Missing baseline: '+file+': '+title);
+assert.equal(report.stats.skipped,0);
+assert.equal(report.stats.unexpected,0);
+assert.equal(report.stats.flaky,0);
+assert.equal(report.stats.expected,seen.size);
+console.log('Browser regression gate passed: '+seen.size+' scenarios');

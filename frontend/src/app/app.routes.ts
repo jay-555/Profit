@@ -108,6 +108,17 @@ export const routes: Routes = [
         loadComponent: () => import('./features/live-tables/live-tables.component').then(m => m.LiveTablesComponent)
       },
       {
+        path: 'kitchen',
+        canActivate: [permissionGuard(DESK_ACCESS.liveTables), setupRequiredGuard],
+        loadComponent: () => import('./features/kitchen/kitchen.component').then(m => m.KitchenComponent)
+      },
+      {
+        path: 'orders/session/:sessionId',
+        canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
+        canActivate: [permissionGuard(DESK_ACCESS.liveTables), setupRequiredGuard],
+        loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
+      },
+      {
         path: 'setup',
         canActivate: [permissionGuard(DESK_ACCESS.setup)],
         canActivateChild: [permissionGuard(DESK_ACCESS.setup)],
@@ -148,6 +159,11 @@ export const routes: Routes = [
             pathMatch: 'full'
           }
         ]
+      },
+      {
+        path: 'menu/outlet-pricing',
+        canActivate: [permissionGuard(DESK_ACCESS.setup), setupRequiredGuard],
+        loadComponent: () => import('./features/menu/outlet-pricing.component').then(m => m.OutletPricingComponent)
       },
       {
         path: 'menu/settings',

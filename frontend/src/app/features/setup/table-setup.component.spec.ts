@@ -1,3 +1,4 @@
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { provideRouter } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -31,7 +32,19 @@ describe('TableSetupComponent', () => {
 
     await TestBed.configureTestingModule({
       imports: [TableSetupComponent],
-      providers: [provideRouter([]), { provide: DiningSetupService, useValue: dining }]
+      providers: [
+        provideRouter([]),
+        { provide: DiningSetupService, useValue: dining },
+        {
+          provide: OutletSelectionService,
+          useValue: {
+            selected: () => ({ id: 'outlet-1', name: 'Main' }),
+            choices: () => [{ id: 'outlet-1', name: 'Main' }],
+            loading: () => false,
+            registerBlocker: () => () => undefined,
+          },
+        },
+      ]
     }).compileComponents();
 
     fixture = TestBed.createComponent(TableSetupComponent);
@@ -144,7 +157,7 @@ describe('TableSetupComponent', () => {
   });
   it('filters table cards without changing floor totals', async () => {
     dining.get.and.resolveTo(floor);
-    await fixture.componentInstance.reload();
+    await fixture.componentInstance.loadOutlets();
     fixture.componentInstance.search.set('2');
     expect(fixture.componentInstance.visibleTables(floor.areas[0]).map(t => t.label)).toEqual(['2']);
     expect(fixture.componentInstance.totals().tables).toBe(2);
@@ -153,7 +166,7 @@ describe('TableSetupComponent', () => {
   it('blocks bulk ranges containing existing table numbers', async () => {
     dining.get.and.resolveTo(floor);
     const component = fixture.componentInstance;
-    await component.reload();
+    await component.loadOutlets();
     component.openBulk('area-1');
     expect(component.bulkConflictLabels()).toEqual(['1', '2']);
     await component.saveBulk();
@@ -163,7 +176,7 @@ describe('TableSetupComponent', () => {
   it('rejects fractional seating capacity before calling the API', async () => {
     dining.get.and.resolveTo(floor);
     const component = fixture.componentInstance;
-    await component.reload();
+    await component.loadOutlets();
     component.openAddTable('area-1');
     component.tableLabel = '3';
     component.tableSeats = 2.5;
@@ -175,7 +188,7 @@ describe('TableSetupComponent', () => {
   it('blocks writes after a failed load and allows retry', async () => {
     const component = fixture.componentInstance;
     dining.get.and.rejectWith(new Error('Unavailable'));
-    await component.reload();
+    await component.loadOutlets();
     component.openAddArea();
     component.areaName = 'Terrace';
     await component.saveArea();

@@ -19,6 +19,7 @@
     <div class="book-actions">
       @if (settingsView) {
         <a routerLink="/menu">Back to Menu</a>
+        @if (tenantService.activeTenant()?.role === "owner") { <a routerLink="/menu/outlet-pricing">Outlet pricing</a> }
       } @else {
       <select
         class="desk-input menu-outlet"

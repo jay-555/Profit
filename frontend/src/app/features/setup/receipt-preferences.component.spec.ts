@@ -1,11 +1,11 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ReceiptPreferencesComponent } from './receipt-preferences.component';
 
 describe('ReceiptPreferencesComponent', () => {
   it('loads, cancels and saves preferences', async () => {
-    TestBed.configureTestingModule({ imports: [ReceiptPreferencesComponent], providers: [provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ imports: [ReceiptPreferencesComponent], providers: [provideHttpClient(withXhr()), provideHttpClientTesting()] });
     const component = TestBed.createComponent(ReceiptPreferencesComponent).componentInstance;
     const http = TestBed.inject(HttpTestingController);
     const initial = { paperWidth: 80, footer: 'Thanks', showPayment: true, showGstin: true, showFssai: true, showAddress: false, showPhone: false, showLegalName: false };

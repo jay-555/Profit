@@ -1,4 +1,5 @@
-import { Component } from '@angular/core';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
+import { Component, ChangeDetectionStrategy } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
@@ -6,7 +7,8 @@ import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { RestaurantShellComponent } from './restaurant-shell.component';
 
-@Component({ standalone: true, template: '' })
+@Component({ standalone: true, changeDetection: ChangeDetectionStrategy.Eager,
+ template: '' })
 class RouteStubComponent {}
 
 describe('RestaurantShellComponent', () => {
@@ -29,6 +31,18 @@ describe('RestaurantShellComponent', () => {
         provideRouter([{ path: 'setup', component: RouteStubComponent }, { path: 'setup/general', component: RouteStubComponent }]),
         PermissionService,
         {
+          provide: OutletSelectionService,
+          useValue: {
+            selected: () => null,
+            choices: () => [],
+            loading: () => false,
+            loaded: () => true,
+            blocked: () => false,
+            error: () => null,
+            revalidate: async () => false,
+          },
+        },
+        {
           provide: TenantService,
           useValue: {
             activeTenant: () => ({ tenantId: '1', name: 'Amber House', slug: 'amber', role })
@@ -37,6 +51,7 @@ describe('RestaurantShellComponent', () => {
         {
           provide: AuthService,
           useValue: {
+            isAuthenticated: () => true,
             user: () => ({ email: 'owner@restaurant.com', user_metadata: { full_name: 'Asha' } }),
             logout: jasmine.createSpy('logout').and.resolveTo(undefined)
           }
@@ -48,6 +63,10 @@ describe('RestaurantShellComponent', () => {
     return fixture;
   }
 
+  beforeEach(() => {
+    spyOn(window, 'setInterval').and.returnValue(0);
+  });
+
   afterEach(() => {
     sessionStorage.removeItem(choiceKey);
     TestBed.resetTestingModule();
@@ -58,7 +77,7 @@ describe('RestaurantShellComponent', () => {
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
     );
-    expect(labels).toEqual(['Dashboard', 'Menu', 'Setup', 'Team']);
+    expect(labels).toEqual(['Dashboard', 'Live Tables', 'Kitchen', 'Menu', 'Setup', 'Team']);
     expect(fixture.nativeElement.querySelectorAll('a[href="/setup"]').length).toBe(1);
     const header = fixture.nativeElement.querySelector('.desk-header');
     expect(header.textContent).toContain('Amber House');
@@ -170,12 +189,12 @@ describe('RestaurantShellComponent', () => {
 
   it('opens sign out from the signed-in level', () => {
     const fixture = render('owner', 1000);
-    expect(fixture.nativeElement.querySelector('[role="menuitem"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('#desk-account-actions button')).toBeNull();
 
     fixture.nativeElement.querySelector('[aria-label="Signed-in level"]').click();
     fixture.detectChanges();
 
-    const signOut: HTMLButtonElement = fixture.nativeElement.querySelector('[role="menuitem"]');
+    const signOut: HTMLButtonElement = fixture.nativeElement.querySelector('#desk-account-actions button');
     expect(signOut.textContent?.trim()).toBe('Sign out');
     signOut.click();
     expect(TestBed.inject(AuthService).logout).toHaveBeenCalled();
