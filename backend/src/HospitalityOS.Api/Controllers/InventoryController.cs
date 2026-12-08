@@ -242,7 +242,7 @@ public sealed class InventoryController : ControllerBase
             return Problem(
                 statusCode: StatusCodes.Status503ServiceUnavailable,
                 title: "Inventory schema not migrated",
-                detail: "Inventory tables are not available in the database yet. Apply supabase/migrations/20261207000001_inventory_management_v1.sql and retry.");
+                detail: "Inventory tables are not available in the database yet. Apply supabase/migrations/20261208000001_inventory_management_v1.sql and retry.");
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
         {
