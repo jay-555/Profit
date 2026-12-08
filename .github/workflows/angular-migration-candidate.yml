@@ -2,7 +2,7 @@ name: Angular 21 migration candidate
 on:
   pull_request:
     branches: [feature/phase-9-orders]
-    paths: ['.github/workflows/angular-migration-candidate.yml']
+    paths: ['.github/workflows/angular-migration-candidate.yml', 'frontend/**']
   workflow_dispatch:
 permissions:
   contents: read
