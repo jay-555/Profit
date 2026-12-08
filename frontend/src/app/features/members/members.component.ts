@@ -6,7 +6,7 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
-import { TenantMember } from '../../core/models/rbac.models';
+import { ROLE_LABELS, TenantMember } from '../../core/models/rbac.models';
 import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 
 @Component({
@@ -271,7 +271,14 @@ export class MembersComponent implements OnInit {
 
       // A frontend reload can precede the API update in local development.
       const roles: {id: string; label: string}[] = [
-        {id: 'admin', label: 'Admin'}, {id: 'staff', label: 'Staff'}, {id: 'viewer', label: 'Viewer'}
+        {id: 'manager', label: ROLE_LABELS.manager},
+        {id: 'cashier', label: ROLE_LABELS.cashier},
+        {id: 'waiter', label: ROLE_LABELS.waiter},
+        {id: 'kitchen_staff', label: ROLE_LABELS.kitchen_staff},
+        {id: 'accountant', label: ROLE_LABELS.accountant},
+        {id: 'admin', label: ROLE_LABELS.admin},
+        {id: 'staff', label: ROLE_LABELS.staff},
+        {id: 'viewer', label: ROLE_LABELS.viewer}
       ];
       if (this.permissionService.hasRole(['owner'])) roles.push({id: 'owner', label: 'Owner'});
       this.assignableRoles.set(roles);

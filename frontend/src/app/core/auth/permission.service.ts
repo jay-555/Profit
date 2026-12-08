@@ -8,8 +8,8 @@ export class PermissionService {
 
   readonly currentRole = computed<AppRole | null>(() => {
     const role = this.tenantService.activeTenant()?.role?.toLowerCase();
-    if (role === 'owner' || role === 'admin' || role === 'staff' || role === 'viewer') {
-      return role;
+    if (role && Object.prototype.hasOwnProperty.call(ROLE_PERMISSIONS, role)) {
+      return role as AppRole;
     }
     return null;
   });
