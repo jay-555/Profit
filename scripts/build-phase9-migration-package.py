@@ -11,8 +11,7 @@ manifest = json.loads((pending / "phase-9-manifest.json").read_text())
 expected = [
     "dining_outlet_integrity", "live_dining_foundation",
     "dining_session_table_assignments", "dining_assignment_cutover",
-    "restaurant_role_integration", "staff_outlet_assignments",
-    "outlet_variant_overrides", "outlet_modifier_overrides", "order_foundation",
+    "outlet_variant_overrides", "outlet_modifier_overrides", "order_foundation", "dining_customers",
 ]
 entries = manifest["migrations"]
 if manifest["status"] != "rehearsal-only" or [

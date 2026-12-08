@@ -69,11 +69,12 @@ public class InventoryIntegrationTests
 
         // 1. PostgreSQL rejects cross-tenant FK references directly at DB constraint level (23503)
         await using (var crossFk = new NpgsqlCommand(
-            "INSERT INTO public.outlet_inventory_balances(tenant_id, outlet_id, inventory_item_id) VALUES(@tb, @oa, @ia)", db))
+            "INSERT INTO public.outlet_inventory_balances(tenant_id, outlet_id, inventory_item_id) VALUES(@tb, @oa, @ib)", db))
         {
             crossFk.Parameters.AddWithValue("tb", tenantB);
             crossFk.Parameters.AddWithValue("oa", outletA);
-            crossFk.Parameters.AddWithValue("ia", itemA.Id);
+            // Use an unseeded outlet/item pair so uniqueness cannot mask the foreign key violation.
+            crossFk.Parameters.AddWithValue("ib", itemB.Id);
             var ex = await Assert.ThrowsAsync<PostgresException>(() => crossFk.ExecuteNonQueryAsync(ct));
             Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, ex.SqlState);
         }
@@ -83,6 +84,7 @@ public class InventoryIntegrationTests
         var userB = Guid.NewGuid();
         await using (var setupUsers = new NpgsqlCommand(
             """
+            INSERT INTO auth.users(id,email) VALUES (@ua, 'inventory-a@example.invalid'), (@ub, 'inventory-b@example.invalid');
             INSERT INTO public.tenant_members(tenant_id, user_id, role, is_active) VALUES (@ta, @ua, 'owner', true);
             INSERT INTO public.tenant_members(tenant_id, user_id, role, is_active) VALUES (@tb, @ub, 'owner', true);
             """, db))
@@ -104,6 +106,8 @@ public class InventoryIntegrationTests
             await using var readCmd = new NpgsqlCommand("SELECT count(*) FROM public.inventory_items WHERE id = @ib", db, rlsTx);
             readCmd.Parameters.AddWithValue("ib", itemB.Id);
             Assert.Equal(0L, (long)(await readCmd.ExecuteScalarAsync(ct))!);
+            readCmd.Parameters["ib"].Value = itemA.Id;
+            Assert.Equal(1L, (long)(await readCmd.ExecuteScalarAsync(ct))!);
         }
 
         // 3. Concurrent duplicate restock retries with same idempotency key credit exactly once

@@ -15,14 +15,16 @@ namespace HospitalityOS.Api.Controllers;
 public class TenantMembersController : ControllerBase
 {
     private readonly ICurrentUserService _actor;
+    private readonly ITenantRoleRepository _roles;
     private readonly ITenantContext _tenantContext;
     private readonly ITenantMembershipService _membershipService;
 
     public TenantMembersController(
         ITenantContext tenantContext,
-        ITenantMembershipService membershipService, ICurrentUserService actor)
+        ITenantMembershipService membershipService, ICurrentUserService actor, ITenantRoleRepository roles)
     {
         _actor = actor;
+        _roles = roles;
         _tenantContext = tenantContext;
         _membershipService = membershipService;
     }
@@ -45,6 +47,16 @@ public class TenantMembersController : ControllerBase
             cancellationToken);
 
         return Ok(members);
+    }
+
+    [HttpGet("assignable-roles")]
+    [RequirePermission(Permissions.MembersManage)]
+    public async Task<IActionResult> ListAssignableRoles(CancellationToken ct)
+    {
+        var grants = _tenantContext.EffectivePermissions ?? Array.Empty<string>();
+        var roles = await _roles.ListAsync(_tenantContext.TenantId!.Value, ct);
+        return Ok(roles.Where(role => (role.Key != AppRoles.Owner || _tenantContext.MembershipRole == AppRoles.Owner)
+            && role.PermissionKeys.All(grants.Contains)).Select(role => new { id = role.Key, role.Label }));
     }
 
     [HttpPost]

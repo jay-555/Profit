@@ -9,6 +9,8 @@ namespace HospitalityOS.Application.Abstractions.Tenancy;
 /// </summary>
 public interface ITenantMembershipRepository
 {
+    Task<bool> RoleExistsAsync(Guid tenantId, string role, CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<UserTenantDto>> GetUserTenantsAsync(
         Guid userId,
         CancellationToken cancellationToken = default);

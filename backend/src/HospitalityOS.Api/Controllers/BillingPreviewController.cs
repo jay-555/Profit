@@ -8,13 +8,13 @@ using Microsoft.AspNetCore.Mvc;
 namespace HospitalityOS.Api.Controllers;
 
 [ApiController]
-[RequireOutlet]
+[RequireOutlet(AllowAssigned = true)]
 [Route("api/tenants/current/billing-preview")]
 [Authorize(Policy = PolicyNames.RequireTenant)]
 public sealed class BillingPreviewController(IRestaurantSetupService setupService, ITenantContext tenantContext) : ControllerBase
 {
     [HttpPost]
-    [RequirePermission(Permissions.TenantManage)]
+    [RequirePermission(Permissions.BillingRead)]
     public async Task<IActionResult> Preview([FromBody] BillingPreviewInput input, CancellationToken cancellationToken)
     {
         var setup = await setupService.GetAsync(tenantContext.TenantId!.Value, cancellationToken);

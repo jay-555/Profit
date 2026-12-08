@@ -7,7 +7,9 @@ export const DESK_ACCESS = {
   menuSettings: 'menu:manage',
   inventory: 'inventory:read',
   inventoryManage: 'inventory:manage',
-  liveTables: 'tenant:manage',
+  liveTables: 'tables:read',
+  kitchen: 'kot:read',
+  orders: 'orders:read',
   setup: 'tenant:manage',
   team: 'members:read'
 } as const satisfies Record<string, Permission>;

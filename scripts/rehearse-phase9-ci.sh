@@ -11,12 +11,28 @@ CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE service_role NOLOGIN BYPASSRLS;
 CREATE SCHEMA auth;
 CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,raw_user_meta_data jsonb DEFAULT '{}'::jsonb);
-CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULL::uuid $$;
+CREATE FUNCTION auth.uid()
+RETURNS uuid
+LANGUAGE sql
+STABLE
+AS $function$
+  SELECT (nullif(current_setting('request.jwt.claims', true), '')::jsonb->>'sub')::uuid
+$function$;
 CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT current_user::text $$;
+GRANT USAGE ON SCHEMA auth TO authenticated;
 ALTER DATABASE postgres SET hospitalityos.disposable = 'YES';
 SQL
 python3 scripts/validate-migration-versions.py
-for file in supabase/migrations/*.sql; do p -f "$file"; done
+for file in supabase/migrations/*.sql; do
+  if [[ "$file" == *20261207063200_tenant_role_permissions.sql ]]; then
+    p -f supabase/tests/permissions_upgrade_seed.sql
+  fi
+  p -f "$file"
+done
+p -f supabase/tests/permissions_upgrade_gate.sql
+# Explicitly model the inventory read grant in the disposable Supabase substitute.
+p -c 'GRANT SELECT ON public.inventory_items TO authenticated'
+p -f supabase/tests/tenant_role_permissions_gate.sql
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 python3 scripts/build-phase9-migration-package.py > "$tmp/package.sql"
@@ -31,6 +47,7 @@ grep -q 'division by zero' "$tmp/failure.log"
 p -f "$tmp/package.sql"
 p -f supabase/tests/staff_catalog_security_gate.sql
 p -f supabase/tests/order_security_release_gate.sql
+p -f supabase/tests/dining_customer_security_gate.sql
 p <<'SQL'
 INSERT INTO auth.users(id,email) VALUES ('20000000-0000-0000-0000-000000000001','fixture@example.invalid');
 INSERT INTO public.tenants(id,name,slug) VALUES ('10000000-0000-0000-0000-000000000001','Fixture','fixture');

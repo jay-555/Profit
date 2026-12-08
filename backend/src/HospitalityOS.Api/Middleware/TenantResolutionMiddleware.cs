@@ -60,6 +60,7 @@ public sealed class TenantResolutionMiddleware
                 membership.Name,
                 membership.Slug,
                 membership.Role);
+            tenantContext.SetEffectivePermissions(membership.Permissions);
         }
 
         await _next(context);

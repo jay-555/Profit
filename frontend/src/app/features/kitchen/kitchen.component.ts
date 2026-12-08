@@ -1,3 +1,4 @@
+import { PermissionService } from '../../core/auth/permission.service';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { Component, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
@@ -12,7 +13,7 @@ type Page={tickets:KitchenTicket[];hasMore:boolean;offset:number;limit:number};
 @Component({standalone:true,providers:[OrderWorkspaceStore,LiveTablesRealtimeService],template:`
 <section class="book-page">
 <header class="book-bar"><div><p class="book-note">OPERATIONS · KITCHEN</p><h1 class="book-title">Kitchen display</h1><p>Selected outlet · preparation queue</p><p role="status">Live connection: {{realtime.state()}} · periodic refresh every 30 seconds</p></div><button type="button" [disabled]="busy() || loading() || !scope()" (click)="refresh()">Refresh kitchen</button></header>
-@if(!scope()){<p role="status">Select an active outlet with owner access.</p>}
+@if(!scope()){<p role="status">Select an outlet assigned to you.</p>}
 @else{
 <label>Kitchen station <select class="desk-input" [value]="station()" [disabled]="busy()" (change)="station.set($any($event.target).value)"><option value="">All stations on this page</option>@for(s of stations();track s.id){<option [value]="s.id">{{s.name}}</option>}</select></label>
 <button type="button" [disabled]="busy()" (click)="history.set(!history());refresh()">{{history()?'Show active tickets':'Show served history'}}</button>
@@ -25,7 +26,7 @@ type Page={tickets:KitchenTicket[];hasMore:boolean;offset:number;limit:number};
 @for(d of visible(lane);track d.ticket.id){
 <article class="kds-ticket" [attr.data-status]="lane"><h3>Ticket {{d.ticket.id.slice(0,8)}}</h3><p>{{d.ticket.stationName}} · Order {{d.orderId.slice(0,8)}}</p><p>Session {{d.sessionId.slice(0,8)}}</p>
 @for(i of d.lines;track i.id){<div class="kds-line"><strong>{{i.quantity}} × {{i.itemName}}</strong>@if(i.variantName){<p>{{i.variantName}}</p>}@for(m of i.modifiers;track $index){<p>{{m.groupName}}: {{m.optionName}}</p>}@if(i.notes){<p class="kds-note">Instructions: {{i.notes}}</p>}</div>}
-@if(lane!=='served'){<button class="book-primary" type="button" [disabled]="busy() || loading()" (click)="transition(d)">{{lane==='queued'?'Start preparation':lane==='preparing'?'Mark ready':'Mark served'}}</button>}
+@if(lane!=='served' && permissions.hasPermission('kot:update_status')){<button class="book-primary" type="button" [disabled]="busy() || loading()" (click)="transition(d)">{{lane==='queued'?'Start preparation':lane==='preparing'?'Mark ready':'Mark served'}}</button>}
 </article>
 }@empty{<p>No tickets on this page.</p>}
 <div class="book-actions"><button type="button" [disabled]="busy() || offsets()[lane]===0" (click)="page(lane,-1)">Previous</button><button type="button" [disabled]="busy() || !more()[lane]" (click)="page(lane,1)">Next</button></div>
@@ -43,6 +44,7 @@ export class KitchenComponent{
  private readonly store=inject(OrderWorkspaceStore);
  private readonly http=inject(HttpClient);
  readonly scope=this.store.scope;
+ readonly permissions = inject(PermissionService);
  readonly station=signal('');
  readonly history=signal(false);
  readonly lanes=computed<Status[]>(()=>this.history()?['served']:['queued','preparing','ready']);
@@ -87,6 +89,7 @@ export class KitchenComponent{
  }
  private message(e:unknown){const status=e instanceof HttpErrorResponse?e.status:0;return status===503?'Kitchen operations are unavailable.':status===401||status===403?'Kitchen access denied.':status===409?'Ticket changed. Refresh before retrying.':'Kitchen data could not be verified. Refresh before retrying.';}
  async transition(d:Detail){
+  if (!this.permissions.hasPermission('kot:update_status')) return;
   const s=this.scope(),action=({queued:'start',preparing:'ready',ready:'serve'} as Record<string,string>)[d.ticket.status];
   if(!s||!action||this.busy()||this.loading()||this.error()||!this.rows().includes(d))return;
   this.busy.set(true);let failure='';

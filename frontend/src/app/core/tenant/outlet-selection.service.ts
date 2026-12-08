@@ -69,7 +69,7 @@ export class OutletSelectionService {
     const generation = ++this.generation;
     this.requestRole = role;
     this.loaded.set(false); this.choices.set([]); this.selected.set(null); this.error.set(''); this.loading.set(false);
-    if (!tenant || !user || !role || !['owner','admin','staff','viewer'].includes(role.toLowerCase())) return;
+    if (!tenant || !user || !role) return;
     this.loading.set(true);
     try {
       const items = await firstValueFrom(this.http.get<OutletChoice[]>(this.url + '/available'));

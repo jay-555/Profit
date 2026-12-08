@@ -6,33 +6,33 @@ using HospitalityOS.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 namespace HospitalityOS.Api.Controllers;
-[ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet, RequirePermission(Permissions.TenantManage)]
+[ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet(AllowAssigned = true)]
 [Route("api/tenants/current/orders")]
 public sealed class OrdersController(IOrderRepository repository, ITenantContext tenant,IOutletContext outlet,ICurrentUserService user,Microsoft.Extensions.Configuration.IConfiguration configuration,LiveTableNotifier notifier,ILogger<OrdersController> logger):ControllerBase
 {
-    [HttpPost] public Task<IActionResult> Create(CreateOrderRequest request,CancellationToken ct)
+    [HttpPost] [RequirePermission(Permissions.OrdersCreate)] public Task<IActionResult> Create(CreateOrderRequest request,CancellationToken ct)
         => Run((t,o,u)=>repository.CreateAsync(t,o,u,request.SessionId,request.OrderId,ct),OrderNotificationMutation.Create);
-    [HttpGet("{id:guid}")] public Task<IActionResult> Get(Guid id,CancellationToken ct)
+    [HttpGet("{id:guid}")] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> Get(Guid id,CancellationToken ct)
         => RunData((t,o,u)=>repository.DetailsAsync(t,o,u,id,ct));
-    [HttpGet] public Task<IActionResult> List(CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
+    [HttpGet] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> List(CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
         => RunData((t,o,u)=>repository.ListAsync(t,o,u,null,offset,limit,ct));
-    [HttpGet("{id:guid}/events")] public Task<IActionResult> Events(Guid id,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
+    [HttpGet("{id:guid}/events")] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> Events(Guid id,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
         => RunData((t,o,u)=>repository.EventsAsync(t,o,u,id,offset,limit,ct));
-    [HttpGet("session/{sessionId:guid}")] public Task<IActionResult> Session(Guid sessionId,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
+    [HttpGet("session/{sessionId:guid}")] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> Session(Guid sessionId,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
         => RunData((t,o,u)=>repository.ListAsync(t,o,u,sessionId,offset,limit,ct));
-    [HttpPost("session-summaries")] public Task<IActionResult> SessionSummaries(SessionSummaryRequest request,CancellationToken ct)
+    [HttpPost("session-summaries")] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> SessionSummaries(SessionSummaryRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.SessionSummariesAsync(t,o,u,request.SessionIds??Array.Empty<Guid>(),ct));
-    [HttpGet("effective-prices")] public Task<IActionResult> EffectivePrices(CancellationToken ct)
+    [HttpGet("effective-prices")] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> EffectivePrices(CancellationToken ct)
         => RunData((t,o,u)=>repository.EffectivePricesAsync(t,o,u,ct));
-    [HttpPost("modifier-validation")] public Task<IActionResult> ValidateModifiers(ValidateOrderModifiersRequest request,CancellationToken ct)
+    [HttpPost("modifier-validation")] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> ValidateModifiers(ValidateOrderModifiersRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.ValidateModifiersAsync(t,o,u,request.MenuItemId,request.ModifierOptionIds??Array.Empty<Guid>(),ct));
-    [HttpPost("{id:guid}/items")] public Task<IActionResult> Add(Guid id,AddOrderItemRequest request,CancellationToken ct)
+    [HttpPost("{id:guid}/items")] [RequirePermission(Permissions.OrdersUpdate)] public Task<IActionResult> Add(Guid id,AddOrderItemRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,request.ItemId,request.MenuItemId,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Add,ct,request.VariantId,request.ModifierOptionIds),OrderNotificationMutation.Update);
-    [HttpPut("{id:guid}/items/{itemId:guid}")] public Task<IActionResult> Update(Guid id,Guid itemId,UpdateOrderItemRequest request,CancellationToken ct)
+    [HttpPut("{id:guid}/items/{itemId:guid}")] [RequirePermission(Permissions.OrdersUpdate)] public Task<IActionResult> Update(Guid id,Guid itemId,UpdateOrderItemRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,itemId,null,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Update,ct),OrderNotificationMutation.Update);
-    [HttpPut("{id:guid}/items/{itemId:guid}/customization")] public Task<IActionResult> Customize(Guid id,Guid itemId,CustomizeOrderItemRequest request,CancellationToken ct)
+    [HttpPut("{id:guid}/items/{itemId:guid}/customization")] [RequirePermission(Permissions.OrdersUpdate)] public Task<IActionResult> Customize(Guid id,Guid itemId,CustomizeOrderItemRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,itemId,null,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Customize,ct,request.VariantId,request.ModifierOptionIds),OrderNotificationMutation.Update);
-    [HttpDelete("{id:guid}/items/{itemId:guid}")] public Task<IActionResult> Remove(Guid id,Guid itemId,[FromQuery]long? version,CancellationToken ct)
+    [HttpDelete("{id:guid}/items/{itemId:guid}")] [RequirePermission(Permissions.OrdersUpdate)] public Task<IActionResult> Remove(Guid id,Guid itemId,[FromQuery]long? version,CancellationToken ct)
         => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,itemId,null,version??-1,0,null,OrderItemAction.Remove,ct),OrderNotificationMutation.Update);
     private async Task<IActionResult> RunData(Func<Guid,Guid,Guid,Task<OrderDataResult>> operation,OrderNotificationMutation mutation=OrderNotificationMutation.None){
         if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
@@ -43,9 +43,9 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
             return result.StatusCode==200?Ok(result.Data):Problem(statusCode:result.StatusCode,detail:result.Error);
         }catch(LiveDiningAccessException){return Forbid();}
     }
-    [HttpPost("{id:guid}/confirm")] public Task<IActionResult> Confirm(Guid id,ConfirmOrderRequest request,CancellationToken ct)
+    [HttpPost("{id:guid}/confirm")] [RequirePermission(Permissions.OrdersUpdate)] public Task<IActionResult> Confirm(Guid id,ConfirmOrderRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.ConfirmAsync(t,o,u,id,request.Version??-1,ct),OrderNotificationMutation.Update);
-    [HttpPost("{id:guid}/cancel")] public Task<IActionResult> Cancel(Guid id,CancelOrderRequest request,CancellationToken ct)
+    [HttpPost("{id:guid}/cancel")] [RequirePermission(Permissions.OrdersCancel)] public Task<IActionResult> Cancel(Guid id,CancelOrderRequest request,CancellationToken ct)
         => Run((t,o,u)=>repository.CancelAsync(t,o,u,id,request.Version??-1,request.Reason??"",ct),OrderNotificationMutation.Update);
     private async Task<IActionResult> Run(Func<Guid,Guid,Guid,Task<OrderResult>> operation,OrderNotificationMutation mutation){
         if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();

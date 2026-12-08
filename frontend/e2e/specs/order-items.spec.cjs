@@ -4,7 +4,7 @@ test('create draft, edit items, reopen and remove',async({context,page})=>{
  const f=await installOrders(context);
  await page.goto('/live-tables');
  await page.locator('button.live-table').filter({hasText:'T1'}).first().click();
- await page.getByRole('link',{name:'View orders'}).click();
+ await page.getByRole('link',{name:'Open orders'}).click();
  await expect(page.getByRole('heading',{name:'Order workspace'})).toBeVisible();
  const panel=page.getByRole('complementary',{name:'Session orders'});
  const add=page.getByRole('button',{name:'Add Paneer'});

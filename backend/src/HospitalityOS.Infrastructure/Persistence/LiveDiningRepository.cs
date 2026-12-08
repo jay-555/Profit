@@ -1,8 +1,9 @@
 using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Domain.Constants;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 namespace HospitalityOS.Infrastructure.Persistence;
-public sealed class LiveDiningRepository(IConfiguration configuration) : ILiveDiningRepository
+public sealed partial class LiveDiningRepository(IConfiguration configuration) : ILiveDiningRepository
 {
     private NpgsqlConnection Connection() => new(configuration.GetConnectionString("DefaultConnection") ?? throw new InvalidOperationException("Missing database connection"));
     private static NpgsqlCommand Command(NpgsqlConnection c, NpgsqlTransaction tx, string sql, Guid tenant, Guid outlet, Guid actor, Guid table = default)
@@ -12,22 +13,28 @@ public sealed class LiveDiningRepository(IConfiguration configuration) : ILiveDi
         cmd.Parameters.AddWithValue("actor",actor); cmd.Parameters.AddWithValue("table",table);
         return cmd;
     }
-    internal static async Task Authorize(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
+    internal static async Task Authorize(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,string permission,CancellationToken ct)
     {
         await using var cmd = Command(c,tx,"""
             SELECT 1 FROM public.tenants t JOIN public.outlets o ON o.tenant_id=t.id
             JOIN public.tenant_members m ON m.tenant_id=t.id
             WHERE t.id=@tenant AND t.is_active AND o.id=@outlet AND o.is_active
-              AND m.user_id=@actor AND m.is_active AND m.role='owner'
+              AND m.user_id=@actor AND m.is_active
+              AND @permission = ANY(hospitality_private.effective_permissions(m.id))
+              AND (m.role='owner' OR EXISTS (
+                  SELECT 1 FROM public.staff_outlet_assignments a
+                  WHERE a.tenant_id=t.id AND a.member_id=m.id AND a.outlet_id=o.id
+              ))
             FOR SHARE OF t,o,m
             """,tenant,outlet,actor);
+        cmd.Parameters.AddWithValue("permission", permission);
         if(await cmd.ExecuteScalarAsync(ct) is null) throw new LiveDiningAccessException();
     }
     public async Task<IReadOnlyList<LiveTableDto>> ReadAsync(Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
     {
         try {
             await using var c=Connection(); await c.OpenAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
-            await Authorize(c,tx,tenant,outlet,actor,ct);
+            await Authorize(c,tx,tenant,outlet,actor,Permissions.TablesRead,ct);
             await using var cmd=Command(c,tx,"""
                 SELECT d.id,a.id,a.name,d.label,d.seats,coalesce(l.status,'available'),coalesce(l.version,0),s.id,s.guest_count
                 FROM public.dining_tables d JOIN public.dining_areas a ON a.id=d.area_id AND a.outlet_id=d.outlet_id
@@ -48,13 +55,21 @@ public sealed class LiveDiningRepository(IConfiguration configuration) : ILiveDi
         await using var cmd=Command(c,tx,"SELECT pg_advisory_xact_lock(hashtextextended(@outlet::text, 0))",tenant,outlet,actor);
         await cmd.ExecuteNonQueryAsync(ct);
     }
-    public async Task<LiveTableResult> ChangeAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct)
+    public async Task<LiveTableResult> ChangeAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct,DiningCustomerInput? customer = null)
     {
+        if (customer is not null)
+        {
+            if (action != LiveTableAction.Open || DiningCustomerRules.Normalize(customer) is not { } normalized)
+                return new(400, "Enter a valid customer phone number and optional name.");
+            customer = normalized;
+        }
         if(action==LiveTableAction.Close) return await GroupChange(tenant,outlet,actor,table,null,version,null,"close",ct);
         if(version<0 || (action==LiveTableAction.Open && (guests is null or <1 or >99))) return new(400,"Invalid version or guest count.");
         try {
             await using var c=Connection(); await c.OpenAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
-            await Authorize(c,tx,tenant,outlet,actor,ct);
+            await Authorize(c,tx,tenant,outlet,actor,Permissions.TablesManage,ct);
+            if (customer is not null)
+                await Authorize(c,tx,tenant,outlet,actor,Permissions.GuestsManage,ct);
             await LockOutlet(c,tx,tenant,outlet,actor,ct);
             NpgsqlCommand Sql(string sql)=>Command(c,tx,sql,tenant,outlet,actor,table);
             await using var lockTable=Sql("""
@@ -79,6 +94,8 @@ public sealed class LiveDiningRepository(IConfiguration configuration) : ILiveDi
                 await using var insert=Sql("INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tenant,@outlet,@table,@guests,@actor) RETURNING id");
                 insert.Parameters.AddWithValue("guests",guests!.Value);
                 var session=(Guid)(await insert.ExecuteScalarAsync(ct))!;
+                if (customer is not null)
+                    await LinkCustomerAsync(c, tx, tenant, outlet, actor, session, customer, ct);
                 await using var assign=Sql("INSERT INTO public.dining_session_table_assignments(session_id,table_id,tenant_id,outlet_id,assigned_by) VALUES(@session,@table,@tenant,@outlet,@actor)");
                 assign.Parameters.AddWithValue("session",session); await assign.ExecuteNonQueryAsync(ct);
             }
@@ -101,7 +118,7 @@ public sealed class LiveDiningRepository(IConfiguration configuration) : ILiveDi
         if(source==Guid.Empty || version<0 || (destination.HasValue && (destination==Guid.Empty || destination==source || destinationVersion is null or <0))) return new(400,"Invalid tables or versions.");
         try {
             await using var c=Connection(); await c.OpenAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
-            await Authorize(c,tx,tenant,outlet,actor,ct);
+            await Authorize(c,tx,tenant,outlet,actor,Permissions.TablesManage,ct);
             await LockOutlet(c,tx,tenant,outlet,actor,ct);
             NpgsqlCommand Sql(string sql) {
                 var cmd=Command(c,tx,sql,tenant,outlet,actor,source);

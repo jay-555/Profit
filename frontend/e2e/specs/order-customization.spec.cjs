@@ -4,7 +4,7 @@ test('required selections, effective pricing and editing customization',async({c
  const f=await installOrders(context,{custom:true});
  await page.goto('/live-tables');
  await page.locator('button.live-table').filter({hasText:'T1'}).first().click();
- await page.getByRole('link',{name:'View orders'}).click();
+ await page.getByRole('link',{name:'Open orders'}).click();
  const panel=page.getByRole('complementary',{name:'Session orders'});
  await panel.getByRole('button',{name:'New draft order'}).click();
  await expect(panel.getByRole('heading',{name:'Current order · draft'})).toBeVisible();

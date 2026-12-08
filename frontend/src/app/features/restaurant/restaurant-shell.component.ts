@@ -23,6 +23,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
 @Component({
   selector: 'app-restaurant-shell',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent],
   template: `
     <div
@@ -63,12 +64,12 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             <span class="platform-link-label">Dashboard</span>
           </a>
           }
-          @if (tenantService.activeTenant()?.role === 'owner' && permissionService.hasPermission(access.liveTables)) {
+          @if (permissionService.hasPermission(access.liveTables)) {
             <a class="platform-link" routerLink="/live-tables" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Live Tables" data-tooltip="Live Tables" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M19 9h3M2 15h3M19 15h3"/></svg><span class="platform-link-label">Live Tables</span>
             </a>
           }
-          @if (tenantService.activeTenant()?.role === 'owner' && permissionService.hasPermission(access.liveTables)) {
+          @if (permissionService.hasPermission(access.kitchen)) {
             <a class="platform-link" routerLink="/kitchen" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Kitchen" data-tooltip="Kitchen" (click)="closeNav()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M18 3v18M18 3c-4 3-4 8 0 9"/></svg><span class="platform-link-label">Kitchen</span></a>
           }
           @if (permissionService.hasPermission(access.menu)) {
@@ -87,6 +88,13 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             <a class="platform-link" routerLink="/setup" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Setup" data-tooltip="Setup" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /><circle cx="9" cy="8" r="2" /><circle cx="15" cy="16" r="2" /></svg>
               <span class="platform-link-label">Setup</span>
+            </a>
+          }
+          @if (permissionService.hasPermission('roles:read')) {
+            <a class="platform-link" routerLink="/settings/roles" routerLinkActive="is-active"
+              ariaCurrentWhenActive="page" data-tooltip="Roles &amp; Permissions" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+              <span class="platform-link-label">Roles &amp; Permissions</span>
             </a>
           }
           @if (permissionService.hasPermission(access.team)) {
@@ -169,7 +177,6 @@ function readSidebarChoice(): 'full' | 'rail' | null {
       </div>
     </div>
   `,
-  changeDetection: ChangeDetectionStrategy.Eager,
   host: {
     '(mouseover)': 'showTip($event)',
     '(mouseout)': 'hideTip($event)',

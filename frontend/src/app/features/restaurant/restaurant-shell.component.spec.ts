@@ -7,8 +7,7 @@ import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { RestaurantShellComponent } from './restaurant-shell.component';
 
-@Component({ standalone: true, changeDetection: ChangeDetectionStrategy.Eager,
- template: '' })
+@Component({ standalone: true, changeDetection: ChangeDetectionStrategy.Eager, template: '' })
 class RouteStubComponent {}
 
 describe('RestaurantShellComponent', () => {
@@ -72,12 +71,12 @@ describe('RestaurantShellComponent', () => {
     TestBed.resetTestingModule();
   });
 
-  it('shows Dashboard, Setup, and Team to an owner', () => {
+  it('shows the Roles & Permissions entry to an owner', () => {
     const fixture = render('owner', 1440);
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
     );
-    expect(labels).toEqual(['Dashboard', 'Live Tables', 'Kitchen', 'Menu', 'Setup', 'Team']);
+    expect(labels).toEqual(['Dashboard', 'Live Tables', 'Kitchen', 'Menu', 'Pantry', 'Setup', 'Roles & Permissions', 'Team']);
     expect(fixture.nativeElement.querySelectorAll('a[href="/setup"]').length).toBe(1);
     const header = fixture.nativeElement.querySelector('.desk-header');
     expect(header.textContent).toContain('Amber House');
@@ -118,12 +117,14 @@ describe('RestaurantShellComponent', () => {
     expect(TestBed.inject(Router).url).toBe('/setup');
   });
 
-  it('hides Setup from a staff user', () => {
+  it('shows read-only Pantry and hides Setup from a staff user', () => {
     const fixture = render('staff', 1440);
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
     );
-    expect(labels).toEqual(['Dashboard', 'Menu']);
+    expect(labels).toEqual(['Dashboard', 'Menu', 'Pantry']);
+    expect(fixture.nativeElement.querySelector('a[href="/setup"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('a[href="/settings/roles"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('.desk-header')?.textContent).toContain('Staff');
   });
 

@@ -1,3 +1,4 @@
+using HospitalityOS.Domain.Constants;
 using Microsoft.AspNetCore.SignalR;
 namespace HospitalityOS.Api.Realtime;
 
@@ -15,6 +16,12 @@ public sealed class LiveTableNotifier(IHubContext<LiveTablesHub> hub, LiveTableS
     {
         // Opt-in only after transport and security verification. Never use the request cancellation token after commit.
         if(eventName=="KitchenChanged" ? !(Enabled("Orders:Enabled") && Enabled("Kot:Enabled") && Enabled("Realtime:KotEnabled")) : eventName==OrderRealtimeContract.EventName ? !OrderRealtimeContract.Enabled(configuration) : !configuration.GetValue<bool>("Realtime:LiveTablesEnabled")) return;
+        var permission = eventName switch
+        {
+            "KitchenChanged" => Permissions.KotRead,
+            OrderRealtimeContract.EventName => Permissions.OrdersRead,
+            _ => Permissions.TablesRead
+        };
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(2));
         try
         {
@@ -22,7 +29,7 @@ public sealed class LiveTableNotifier(IHubContext<LiveTablesHub> hub, LiveTableS
             {
                 if(deadline.IsCancellationRequested) break;
                 if(!subscriptions.IsCurrent(entry)) continue;
-                if(!await access.CanSubscribeAsync(entry.User,tenant,outlet,deadline.Token)) continue;
+                if(!await access.CanSubscribeAsync(entry.User,tenant,outlet,deadline.Token,permission)) continue;
                 if(!subscriptions.IsCurrent(entry)) continue;
                 // No group broadcast: authorization is checked for each recipient.
                 // No table IDs, guest details or tenant identifiers in the message.

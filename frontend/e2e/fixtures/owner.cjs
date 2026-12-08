@@ -4,13 +4,18 @@ const tenantId = '10000000-0000-0000-0000-000000000001';
 const actor = '20000000-0000-0000-0000-000000000001';
 const outlets = ['30000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002'].map((id,i)=>({id,tenantId,name:i?'Rooftop':'Main hall',isActive:true}));
 const token = 'browser-fixture-only';
+// Simulate the API's effective permission contract, rather than relying on client fallback.
+const ownerPermissions = ['tenant:read','tenant:manage','members:read','members:manage','roles:read','roles:manage','tables:read','tables:manage','orders:read','orders:create','orders:update','orders:cancel','kot:read','kot:create','kot:update_status','billing:read','properties:read','properties:manage','bookings:read','bookings:manage','guests:read','guests:manage','reports:read','menu:read','menu:manage','menu:toggle_availability','inventory:read','inventory:manage'];
+const viewerPermissions = ['tenant:read','properties:read','bookings:read','guests:read','reports:read','menu:read','inventory:read'];
 async function installOwner(context, { role = 'owner', multiple = false, scopedHandler } = {}) {
   const requests = [];
-  const tenants = [{tenantId,name:'Fixture Restaurant',slug:'fixture',role}];
-  if (multiple) tenants.push({tenantId:'10000000-0000-0000-0000-000000000002',name:'Second Restaurant',slug:'second',role});
+  if (!['owner','viewer'].includes(role)) throw new Error('Unsupported browser fixture role: '+role);
+  const permissions = role === 'owner' ? ownerPermissions : viewerPermissions;
+  const tenants = [{tenantId,name:'Fixture Restaurant',slug:'fixture',role,permissions}];
+  if (multiple) tenants.push({tenantId:'10000000-0000-0000-0000-000000000002',name:'Second Restaurant',slug:'second',role,permissions});
   await context.addInitScript(({actor,token})=>{
     const now = Math.floor(Date.now()/1000);
-    // Development environment uses the placeholder project ref; no real auth token.
+    // Dedicated browserFixture environment uses the placeholder project ref; no real auth token.
     localStorage.setItem('sb-your_project_ref-auth-token',JSON.stringify({
       access_token:token,refresh_token:'fixture-refresh',token_type:'bearer',expires_in:3600,expires_at:now+3600,
       user:{id:actor,aud:'authenticated',role:'authenticated',email:'owner@example.invalid',app_metadata:{},user_metadata:{},created_at:new Date().toISOString()}

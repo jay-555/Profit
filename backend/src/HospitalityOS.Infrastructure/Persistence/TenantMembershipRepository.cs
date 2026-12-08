@@ -3,12 +3,11 @@ using HospitalityOS.Application.DTOs.Tenants;
 using HospitalityOS.Domain.Entities;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
-using HospitalityOS.Domain.Authorization;
 using HospitalityOS.Domain.Constants;
 
 namespace HospitalityOS.Infrastructure.Persistence;
 
-public sealed class TenantMembershipRepository : ITenantMembershipRepository
+public sealed partial class TenantMembershipRepository : ITenantMembershipRepository
 {
     private readonly string _connectionString;
 
@@ -24,7 +23,7 @@ public sealed class TenantMembershipRepository : ITenantMembershipRepository
         CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT t.id, t.name, t.slug, tm.role
+            SELECT t.id, t.name, t.slug, tm.role, hospitality_private.effective_permissions(tm.id)
             FROM public.tenant_members tm
             INNER JOIN public.tenants t ON t.id = tm.tenant_id
             WHERE tm.user_id = @userId
@@ -48,7 +47,8 @@ public sealed class TenantMembershipRepository : ITenantMembershipRepository
                 TenantId: reader.GetGuid(0),
                 Name: reader.GetString(1),
                 Slug: reader.GetString(2),
-                Role: reader.GetString(3)));
+                Role: reader.GetString(3),
+                Permissions: reader.GetFieldValue<string[]>(4)));
         }
 
         return results;
@@ -60,7 +60,7 @@ public sealed class TenantMembershipRepository : ITenantMembershipRepository
         CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT t.id, t.name, t.slug, tm.role
+            SELECT t.id, t.name, t.slug, tm.role, hospitality_private.effective_permissions(tm.id)
             FROM public.tenant_members tm
             INNER JOIN public.tenants t ON t.id = tm.tenant_id
             WHERE tm.user_id = @userId
@@ -87,7 +87,8 @@ public sealed class TenantMembershipRepository : ITenantMembershipRepository
             TenantId: reader.GetGuid(0),
             Name: reader.GetString(1),
             Slug: reader.GetString(2),
-            Role: reader.GetString(3));
+            Role: reader.GetString(3),
+            Permissions: reader.GetFieldValue<string[]>(4));
     }
 
     public async Task<IReadOnlyList<TenantMemberDto>> GetTenantMembersAsync(
@@ -169,7 +170,8 @@ public sealed class TenantMembershipRepository : ITenantMembershipRepository
 
         await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
         await LockTenantAsync(connection, transaction, tenantId, cancellationToken);
-        await VerifyActorAsync(connection, transaction, tenantId, actorId, actorRole, cancellationToken);
+        var actorGrants = await VerifyActorAsync(connection, transaction, tenantId, actorId, actorRole, cancellationToken);
+        await CheckAssignableAsync(connection, transaction, tenantId, role, actorGrants, cancellationToken);
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("tenantId", tenantId);
         command.Parameters.AddWithValue("userId", userProfile.Id);
@@ -190,6 +192,7 @@ public sealed class TenantMembershipRepository : ITenantMembershipRepository
             IsActive: true,
             CreatedAt: reader.GetFieldValue<DateTimeOffset>(1));
         await reader.DisposeAsync();
+        await AuditAsync(connection, transaction, tenantId, actorId, "member.added", added.MemberId, new { role }, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return added;
     }
@@ -264,7 +267,10 @@ public sealed class TenantMembershipRepository : ITenantMembershipRepository
 
         await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
         await LockTenantAsync(connection, transaction, tenantId, cancellationToken);
-        await VerifyActorAsync(connection, transaction, tenantId, actorId, actorRole, cancellationToken);
+        var actorGrants = await VerifyActorAsync(connection, transaction, tenantId, actorId, actorRole, cancellationToken);
+        await CheckAssignableAsync(connection, transaction, tenantId, role, actorGrants, cancellationToken);
+        if (actorRole != AppRoles.Owner)
+            await VerifyTargetGrantsAsync(connection, transaction, tenantId, memberId, actorGrants, cancellationToken);
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("role", role);
         command.Parameters.AddWithValue("isActive", isActive);
@@ -275,6 +281,9 @@ public sealed class TenantMembershipRepository : ITenantMembershipRepository
 
         if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
             throw new MembershipMutationConflictException();
+
+        await AuditAsync(connection, transaction, tenantId, actorId, "member.updated", memberId,
+            new { previousRole = expected.Role, role, isActive }, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -297,7 +306,9 @@ public sealed class TenantMembershipRepository : ITenantMembershipRepository
 
         await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
         await LockTenantAsync(connection, transaction, tenantId, cancellationToken);
-        await VerifyActorAsync(connection, transaction, tenantId, actorId, actorRole, cancellationToken);
+        var actorGrants = await VerifyActorAsync(connection, transaction, tenantId, actorId, actorRole, cancellationToken);
+        if (actorRole != AppRoles.Owner)
+            await VerifyTargetGrantsAsync(connection, transaction, tenantId, memberId, actorGrants, cancellationToken);
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("memberId", memberId);
         command.Parameters.AddWithValue("expectedRole", expected.Role);
@@ -306,19 +317,47 @@ public sealed class TenantMembershipRepository : ITenantMembershipRepository
 
         if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
             throw new MembershipMutationConflictException();
+
+        await AuditAsync(connection, transaction, tenantId, actorId, "member.removed", memberId,
+            new { role = expected.Role }, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
-    private static async Task VerifyActorAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid tenantId, Guid actorId, string expectedRole, CancellationToken ct)
+    private static async Task<string[]> VerifyActorAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Guid tenantId, Guid actorId, string expectedRole, CancellationToken ct)
     {
-        await using var command = new NpgsqlCommand(
-            "SELECT role FROM public.tenant_members WHERE tenant_id = @tenant AND user_id = @actor AND is_active FOR UPDATE", connection, transaction);
-        command.Parameters.AddWithValue("tenant", tenantId);
-        command.Parameters.AddWithValue("actor", actorId);
-        var role = await command.ExecuteScalarAsync(ct) as string;
-        if (role is null || !string.Equals(role, expectedRole, StringComparison.OrdinalIgnoreCase) ||
-            !RolePermissions.HasPermission(role, Permissions.MembersManage))
+        var actor = await ReadActorAsync(connection, transaction, tenantId, actorId, ct);
+        if (actor is not { } current || current.Role != expectedRole || !current.Permissions.Contains(Permissions.MembersManage))
             throw new MembershipMutationConflictException();
+
+        return current.Permissions;
+    }
+
+    private static async Task CheckAssignableAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid tenantId,
+        string role, string[] actorGrants, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT permission_keys FROM public.tenant_roles WHERE tenant_id = @tenant AND role_key = @role
+            """, connection, transaction);
+        command.Parameters.AddWithValue("tenant", tenantId);
+        command.Parameters.AddWithValue("role", role);
+        if (await command.ExecuteScalarAsync(ct) is not string[] grants)
+            throw new RoleMutationException(400, "Invalid role specified.");
+        EnsureDelegable(actorGrants, grants);
+    }
+
+    private static async Task VerifyTargetGrantsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid tenantId,
+        Guid memberId, string[] actorGrants, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT hospitality_private.effective_permissions(id) FROM public.tenant_members
+            WHERE tenant_id = @tenant AND id = @member
+            """, connection, transaction);
+        command.Parameters.AddWithValue("tenant", tenantId);
+        command.Parameters.AddWithValue("member", memberId);
+        if (await command.ExecuteScalarAsync(ct) is not string[] grants)
+            throw new MembershipMutationConflictException();
+        EnsureDelegable(actorGrants, grants);
     }
 
     private static async Task LockTenantAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid tenantId, CancellationToken ct)

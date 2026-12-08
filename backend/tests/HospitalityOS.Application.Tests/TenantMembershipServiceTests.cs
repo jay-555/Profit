@@ -128,6 +128,9 @@ public class TenantMembershipServiceTests
 
     private sealed class InMemoryTenantMembershipRepository : ITenantMembershipRepository
     {
+        public Task<bool> RoleExistsAsync(Guid tenantId, string role, CancellationToken cancellationToken = default) =>
+            Task.FromResult(AppRoles.IsValid(role));
+
         private readonly List<UserProfile> _profiles = [];
         private readonly List<(Guid TenantId, TenantMemberDto Member)> _members = [];
 

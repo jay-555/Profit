@@ -1,4 +1,5 @@
 using HospitalityOS.Api.Authorization;
+using HospitalityOS.Application.Abstractions.Authentication;
 using HospitalityOS.Application.Abstractions.Menu;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Application.Services;
@@ -11,9 +12,11 @@ public sealed class OutletResolutionMiddleware(RequestDelegate next)
 {
     public const string HeaderName = "X-Outlet-Id";
 
-    public async Task InvokeAsync(HttpContext http, ITenantContext tenant, IOutletContext outlet, IMenuService menu)
+    public async Task InvokeAsync(HttpContext http, ITenantContext tenant, IOutletContext outlet, IMenuService menu,
+        IStaffOutletAssignments assignments, ICurrentUserService user)
     {
-        if (http.GetEndpoint()?.Metadata.GetMetadata<RequireOutletAttribute>() is null)
+        var requirement = http.GetEndpoint()?.Metadata.GetMetadata<RequireOutletAttribute>();
+        if (requirement is null)
         {
             await next(http);
             return;
@@ -24,7 +27,8 @@ public sealed class OutletResolutionMiddleware(RequestDelegate next)
             await Reject(http, 401, "Authentication required.");
             return;
         }
-        if (!tenant.HasTenant || !string.Equals(tenant.MembershipRole, AppRoles.Owner, StringComparison.OrdinalIgnoreCase))
+        var isOwner = tenant.MembershipRole == AppRoles.Owner;
+        if (!tenant.HasTenant || (!isOwner && (!requirement.AllowAssigned || user.UserId is null)))
         {
             await Reject(http, 403, "Outlet access denied.");
             return;
@@ -37,7 +41,8 @@ public sealed class OutletResolutionMiddleware(RequestDelegate next)
 
         var available = OutletSelection.Accessible(tenant.TenantId!.Value,
             await menu.GetOutletsAsync(tenant.TenantId.Value, http.RequestAborted));
-        if (!available.Any(o => o.Id == id))
+        if (!available.Any(o => o.Id == id) ||
+            (!isOwner && !(await assignments.AccessibleIdsAsync(tenant.TenantId.Value, user.UserId!.Value, http.RequestAborted)).Contains(id)))
         {
             await Reject(http, 403, "Outlet access denied.");
             return;
