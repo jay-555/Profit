@@ -1,4 +1,4 @@
-name: Angular 21 migration candidate
+name: Angular 22 migration candidate
 on:
   pull_request:
     branches: [feature/phase-9-orders]
@@ -18,18 +18,20 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.16.0'
+          node-version: '24'
       - name: Generate candidate
         working-directory: frontend
         run: |
           npm ci
-          npx --no-install ng update @angular/core@21 @angular/cli@21
+          npm run build
+          npm test
+          npx --no-install ng update @angular/core@22 @angular/cli@22
           npm ci
       - name: Save migration patch
         run: |
           mkdir -p "$RUNNER_TEMP/angular-candidate"
           git add -N -- frontend
-          git diff --binary HEAD -- frontend > "$RUNNER_TEMP/angular-candidate/angular21.patch"
+          git diff --binary HEAD -- frontend > "$RUNNER_TEMP/angular-candidate/angular22.patch"
           git rev-parse HEAD > "$RUNNER_TEMP/angular-candidate/base-sha.txt"
           git status --short > "$RUNNER_TEMP/angular-candidate/status.txt"
       - name: Build candidate
@@ -46,5 +48,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: angular21-migration-candidate
+          name: angular22-migration-candidate
           path: ${{ runner.temp }}/angular-candidate
