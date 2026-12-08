@@ -1,3 +1,4 @@
+using HospitalityOS.Domain.Constants;
 using System.Data;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -18,7 +19,7 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
             await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection"));
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
-            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,ct);
+            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.BillingRead,ct);
             var result=await CalculatePreviewAsync(c,tx,scope,request,_=>{},ct);
             await tx.CommitAsync(ct);
             return result;

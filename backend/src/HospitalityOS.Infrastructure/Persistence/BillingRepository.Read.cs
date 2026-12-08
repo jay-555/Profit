@@ -1,3 +1,4 @@
+using HospitalityOS.Domain.Constants;
 using System.Data;
 using System.Text.Json;
 using HospitalityOS.Application.Billing;
@@ -46,7 +47,7 @@ public sealed partial class BillingRepository
             await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection"));
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
-            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,ct);
+            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.BillingRead,ct);
             NpgsqlCommand Sql(string statement)
             {
                 var cmd=new NpgsqlCommand(statement,c,tx);
