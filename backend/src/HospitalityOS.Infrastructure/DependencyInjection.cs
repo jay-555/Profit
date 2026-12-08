@@ -2,6 +2,7 @@ using HospitalityOS.Application.Billing;
 using System.Text;
 using HospitalityOS.Application.Abstractions.Admin;
 using HospitalityOS.Application.Abstractions.Authentication;
+using HospitalityOS.Application.Abstractions.Inventory;
 using HospitalityOS.Application.Abstractions.Menu;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Infrastructure.Authentication;
@@ -37,6 +38,7 @@ public static class DependencyInjection
         services.AddScoped<IOutletVariantRepository, OutletVariantRepository>();
         services.AddScoped<IOutletModifierRepository, OutletModifierRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();
+        services.AddScoped<IInventoryRepository, InventoryRepository>();
         services.AddHttpClient<ISupabaseAuthAdminClient, SupabaseAuthAdminClient>();
 
         var supabaseOptions = configuration

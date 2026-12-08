@@ -77,6 +77,12 @@ function readSidebarChoice(): 'full' | 'rail' | null {
               <span class="platform-link-label">Menu</span>
             </a>
           }
+          @if (permissionService.hasPermission(access.inventory)) {
+            <a class="platform-link" routerLink="/inventory" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Pantry" data-tooltip="Pantry" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v12H4z" /><path d="M9 7V5a3 3 0 0 1 6 0v2M8 12h8M8 15h5" /></svg>
+              <span class="platform-link-label">Pantry</span>
+            </a>
+          }
           @if (permissionService.hasPermission(access.setup)) {
             <a class="platform-link" routerLink="/setup" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Setup" data-tooltip="Setup" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /><circle cx="9" cy="8" r="2" /><circle cx="15" cy="16" r="2" /></svg>
