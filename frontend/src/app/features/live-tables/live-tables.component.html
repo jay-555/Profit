@@ -3,7 +3,7 @@
  <div class="book-actions">@if(scope()){<span role="status">{{ realtime.state()==='subscribed'?'Subscribed · periodic refresh active':realtime.state()==='connecting'?'Connecting…':realtime.state()==='reconnecting'?'Reconnecting…':'Periodic refresh · not connected' }}</span>}<button type="button" [disabled]="busy() || !scope() || !current() || current()?.loading" (click)="refresh()">Refresh floor</button></div></header>
  @if (notice(); as n) { <p class="desk-alert" [attr.role]="n.error ? 'alert' : 'status'">{{ n.message }}</p> }
  @if (busy()) { <p role="status">Updating table. Please wait…</p> }
- @let loadError = current()?.error;
+ @let loadError = $safeNavigationMigration(current()?.error);
  @if (!scope()) {
    <app-page-state kind="empty" heading="Select an outlet" detail="Choose an accessible outlet in the restaurant header." />
  } @else if (!current() || (current()?.loading && !rows().length)) {
@@ -72,7 +72,7 @@
          }
        } @else if(t.status==='occupied' && t.sessionId){
          @if(permissions.hasAllPermissions(['orders:read', 'menu:read'])) {
-         <div class="book-actions"><a class="book-primary" [routerLink]="['/orders/session',t.sessionId]" [queryParams]="{outlet:scope()?.outlet}">Open orders</a></div>
+         <div class="book-actions"><a class="book-primary" [routerLink]="['/orders/session',t.sessionId]" [queryParams]="{outlet:$safeNavigationMigration(scope()?.outlet)}">Open orders</a></div>
          }
          @if(permissions.hasPermission('tables:manage')) {
          @if(groupAction(); as a){

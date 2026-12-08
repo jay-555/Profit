@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, OnInit, computed, inject, signal, DestroyRef, effect } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, DestroyRef, effect, ChangeDetectionStrategy } from '@angular/core';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { FormsModule } from '@angular/forms';
@@ -13,6 +13,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
   selector: 'app-members',
   standalone: true,
   imports: [FormsModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [".book-row-actions .member-remove { color: var(--status-danger-ink); border-color: var(--status-danger-border); } .book-table select { width: auto; min-height: 36px; }"],
   template: `
     <div class="book-page">

@@ -1,6 +1,6 @@
 import { PermissionService } from '../../core/auth/permission.service';
 import { DiningCustomerComponent } from './dining-customer.component';
-import { Component, DestroyRef, ElementRef, viewChild, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, ElementRef, viewChild, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
@@ -18,7 +18,7 @@ import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live
 @Component({
  selector:'app-live-tables', standalone:true, imports:[RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent],
  providers:[LiveTablesRealtimeService],
- templateUrl:'./live-tables.component.html', styleUrl:'./live-tables.component.css'
+ templateUrl:'./live-tables.component.html', changeDetection: ChangeDetectionStrategy.Eager, styleUrl:'./live-tables.component.css'
 })
 export class LiveTablesComponent {
  private readonly tenant=inject(TenantService);
