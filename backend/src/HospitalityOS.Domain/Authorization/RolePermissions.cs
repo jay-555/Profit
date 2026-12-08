@@ -23,6 +23,8 @@ public static class RolePermissions
                 Permissions.MenuRead,
                 Permissions.MenuManage,
                 Permissions.MenuToggleAvailability,
+                Permissions.InventoryRead,
+                Permissions.InventoryManage,
                 Permissions.ReportsRead
             },
             [AppRoles.Staff] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -33,7 +35,8 @@ public static class RolePermissions
                 Permissions.BookingsManage,
                 Permissions.GuestsRead,
                 Permissions.GuestsManage,
-                Permissions.MenuRead
+                Permissions.MenuRead,
+                Permissions.InventoryRead
             },
             [AppRoles.Viewer] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -42,6 +45,7 @@ public static class RolePermissions
                 Permissions.BookingsRead,
                 Permissions.GuestsRead,
                 Permissions.MenuRead,
+                Permissions.InventoryRead,
                 Permissions.ReportsRead
             }
         };

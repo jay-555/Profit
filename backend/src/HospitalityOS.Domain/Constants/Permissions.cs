@@ -21,6 +21,9 @@ public static class Permissions
     public const string MenuManage = "menu:manage";
     public const string MenuToggleAvailability = "menu:toggle_availability";
 
+    public const string InventoryRead = "inventory:read";
+    public const string InventoryManage = "inventory:manage";
+
     public const string ReportsRead = "reports:read";
 
     // Reserved identifiers: not granted until their enforcement is implemented.
@@ -42,8 +45,6 @@ public static class Permissions
     public const string PaymentsCollect = "payments:collect";
     public const string PaymentsRefund = "payments:refund";
     public const string DiscountsApply = "discounts:apply";
-    public const string InventoryRead = "inventory:read";
-    public const string InventoryManage = "inventory:manage";
     public const string ReportsOutletRead = "reports:outlet_read";
     public const string ReportsFinancialRead = "reports:financial_read";
 
@@ -55,8 +56,6 @@ public static class Permissions
         PaymentsCollect,
         PaymentsRefund,
         DiscountsApply,
-        InventoryRead,
-        InventoryManage,
         ReportsOutletRead,
         ReportsFinancialRead
     });
@@ -89,6 +88,8 @@ public static class Permissions
         MenuRead,
         MenuManage,
         MenuToggleAvailability,
+        InventoryRead,
+        InventoryManage,
         ReportsRead
     ];
 }
