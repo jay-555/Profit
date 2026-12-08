@@ -54,15 +54,15 @@ RETURNS void LANGUAGE sql SET search_path = '' AS $$
         'tables:read', 'tables:manage', 'orders:read', 'orders:create', 'orders:update', 'orders:cancel',
         'kot:read', 'kot:create', 'kot:update_status', 'billing:read',
         'properties:read', 'properties:manage', 'bookings:read', 'bookings:manage',
-        'guests:read', 'guests:manage', 'menu:read', 'menu:manage', 'menu:toggle_availability', 'reports:read']),
+        'guests:read', 'guests:manage', 'menu:read', 'menu:manage', 'menu:toggle_availability', 'inventory:read', 'inventory:manage', 'reports:read']),
       (target_tenant, 'admin', 'Admin', true, ARRAY[
         'tenant:read', 'members:read', 'members:manage', 'roles:read',
         'properties:read', 'properties:manage', 'bookings:read', 'bookings:manage',
-        'guests:read', 'guests:manage', 'menu:read', 'menu:manage', 'menu:toggle_availability', 'reports:read']),
+        'guests:read', 'guests:manage', 'menu:read', 'menu:manage', 'menu:toggle_availability', 'inventory:read', 'inventory:manage', 'reports:read']),
       (target_tenant, 'staff', 'Staff', true, ARRAY[
-        'tenant:read', 'properties:read', 'bookings:read', 'bookings:manage', 'guests:read', 'guests:manage', 'menu:read']),
+        'tenant:read', 'properties:read', 'bookings:read', 'bookings:manage', 'guests:read', 'guests:manage', 'menu:read', 'inventory:read']),
       (target_tenant, 'viewer', 'Viewer', true, ARRAY[
-        'tenant:read', 'properties:read', 'bookings:read', 'guests:read', 'menu:read', 'reports:read'])
+        'tenant:read', 'properties:read', 'bookings:read', 'guests:read', 'menu:read', 'inventory:read', 'reports:read'])
     ON CONFLICT (tenant_id, role_key) DO NOTHING;
 $$;
 

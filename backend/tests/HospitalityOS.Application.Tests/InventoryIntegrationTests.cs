@@ -83,6 +83,7 @@ public class InventoryIntegrationTests
         var userB = Guid.NewGuid();
         await using (var setupUsers = new NpgsqlCommand(
             """
+            INSERT INTO auth.users(id,email) VALUES (@ua, 'inventory-a@example.invalid'), (@ub, 'inventory-b@example.invalid');
             INSERT INTO public.tenant_members(tenant_id, user_id, role, is_active) VALUES (@ta, @ua, 'owner', true);
             INSERT INTO public.tenant_members(tenant_id, user_id, role, is_active) VALUES (@tb, @ub, 'owner', true);
             """, db))
@@ -104,6 +105,8 @@ public class InventoryIntegrationTests
             await using var readCmd = new NpgsqlCommand("SELECT count(*) FROM public.inventory_items WHERE id = @ib", db, rlsTx);
             readCmd.Parameters.AddWithValue("ib", itemB.Id);
             Assert.Equal(0L, (long)(await readCmd.ExecuteScalarAsync(ct))!);
+            readCmd.Parameters["ib"].Value = itemA.Id;
+            Assert.Equal(1L, (long)(await readCmd.ExecuteScalarAsync(ct))!);
         }
 
         // 3. Concurrent duplicate restock retries with same idempotency key credit exactly once
