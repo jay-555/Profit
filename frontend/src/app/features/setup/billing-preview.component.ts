@@ -1,4 +1,4 @@
-import { Component, inject, input, signal } from '@angular/core';
+import { Component, inject, input, signal, ChangeDetectionStrategy } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
@@ -7,7 +7,8 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 
 interface Preview { amount: number; discount: number; netAmount: number; rate: number; cgst: number; sgst: number; total: number; }
 
-@Component({ selector: 'app-billing-preview', standalone: true, imports: [FormsModule], templateUrl: './billing-preview.component.html' })
+@Component({ selector: 'app-billing-preview', standalone: true, imports: [FormsModule], changeDetection: ChangeDetectionStrategy.Eager,
+ templateUrl: './billing-preview.component.html' })
 export class BillingPreviewComponent {
   private readonly http = inject(HttpClient);
   readonly outletId = input.required<string>();

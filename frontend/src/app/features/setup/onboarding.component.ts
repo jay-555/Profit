@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { SetupReadinessService } from './setup-readiness.service';
 @Component({
@@ -30,6 +30,7 @@ import { SetupReadinessService } from './setup-readiness.service';
     <a routerLink="/setup">All setup sections</a>
     <a routerLink="/">Return to dashboard</a>
   </div>`,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles:[`progress{width:100%;accent-color:var(--accent-primary)} .steps article{display:grid;grid-template-columns:2rem minmax(0,1fr) auto;gap:1rem;align-items:center;padding:1rem 0;border-bottom:1px solid var(--border-subtle)} .steps h3,.steps p{margin:0 0 .4rem}.number{font-weight:600}.steps a{color:var(--accent-ink);padding:.75rem 0}@media(max-width:520px){.steps article{grid-template-columns:2rem minmax(0,1fr)}.steps a{grid-column:2}}`]
 })
 export class OnboardingComponent {

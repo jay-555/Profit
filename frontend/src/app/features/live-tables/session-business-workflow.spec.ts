@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { LiveTable, LiveTablesService } from '../../core/tenant/live-tables.service';
 import { OrdersService } from '../../core/tenant/orders.service';
@@ -23,7 +23,7 @@ describe('Dining session business workflow', () => {
     draftCount: 1, confirmedCount: 2, cancelledCount: 1, completedCount: 1,
     draftSubtotal: 240, confirmedSubtotal: 510 };
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ providers: [provideHttpClient(withXhr()), provideHttpClientTesting()] });
     tables = TestBed.inject(LiveTablesService);
     orders = TestBed.inject(OrdersService);
     http = TestBed.inject(HttpTestingController);

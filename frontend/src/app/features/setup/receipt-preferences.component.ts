@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, input, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, input, signal, ChangeDetectionStrategy } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
@@ -17,7 +17,8 @@ export interface ReceiptPreferences {
   showLegalName?: boolean;
 }
 
-@Component({ selector: 'app-receipt-preferences', standalone: true, imports: [FormsModule], templateUrl: './receipt-preferences.component.html', styleUrls: ['./receipt-preferences.component.css'] })
+@Component({ selector: 'app-receipt-preferences', standalone: true, imports: [FormsModule], templateUrl: './receipt-preferences.component.html', changeDetection: ChangeDetectionStrategy.Eager,
+ styleUrls: ['./receipt-preferences.component.css'] })
 export class ReceiptPreferencesComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly url = `${environment.apiBaseUrl}/tenants/current/receipt-preferences`;

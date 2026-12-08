@@ -1,12 +1,12 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { InvoiceNumberPreviewComponent } from './invoice-number-preview.component';
 
 describe('InvoiceNumberPreviewComponent', () => {
   it('uses read-only preview API and clears stale result', async () => {
-    TestBed.configureTestingModule({ imports: [InvoiceNumberPreviewComponent], providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
+    TestBed.configureTestingModule({ imports: [InvoiceNumberPreviewComponent], providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([])] });
     const fixture = TestBed.createComponent(InvoiceNumberPreviewComponent);
     fixture.componentRef.setInput('prefix', 'INV');
     fixture.componentRef.setInput('outletId', 'outlet-1');

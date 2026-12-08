@@ -1,4 +1,4 @@
-import { DestroyRef, effect, untracked } from '@angular/core';
+import { DestroyRef, effect, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { Component, OnInit, inject, signal, viewChild, computed } from '@angular/core';
 import { PaymentPreferencesComponent } from './payment-preferences.component';
@@ -14,6 +14,7 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
   selector: 'app-billing-setup',
   standalone: true,
   imports: [RouterLink, PaymentPreferencesComponent, BillingPreviewComponent, ReceiptPreferencesComponent, InvoiceNumberPreviewComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './billing-setup.component.html'
 })
 export class BillingSetupComponent implements OnInit {

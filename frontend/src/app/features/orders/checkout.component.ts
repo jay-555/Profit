@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { Component, computed, effect, inject, input, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
@@ -58,7 +58,8 @@ function validTotals(t:Totals):boolean {
 @if(auditBusy()){<p role="status">Loading bill history…</p>}
 </section>}
 @if(busy()){<p role="status">Contacting billing service…</p>}
-</section>`,styles:[`.checkout{border:1px solid var(--border,#d1d5db);border-radius:12px;padding:12px;margin-top:12px;overflow-wrap:anywhere}.bill-item{border-top:1px solid var(--border,#d1d5db);padding:10px 0}.bill-item p{margin:4px 0}.checkout dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0}.checkout dd{margin:0;text-align:right}.checkout button{margin:4px 4px 4px 0;min-height:44px;max-width:100%}`]})
+</section>`,changeDetection: ChangeDetectionStrategy.Eager,
+styles:[`.checkout{border:1px solid var(--border,#d1d5db);border-radius:12px;padding:12px;margin-top:12px;overflow-wrap:anywhere}.bill-item{border-top:1px solid var(--border,#d1d5db);padding:10px 0}.bill-item p{margin:4px 0}.checkout dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0}.checkout dd{margin:0;text-align:right}.checkout button{margin:4px 4px 4px 0;min-height:44px;max-width:100%}`]})
 export class CheckoutComponent {
  readonly scope=input.required<OrderScope & {userId:string}>();
  readonly orderId=input.required<string>();

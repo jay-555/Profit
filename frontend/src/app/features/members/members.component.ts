@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal, DestroyRef, effect } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, DestroyRef, effect, ChangeDetectionStrategy } from '@angular/core';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { RoleCatalogComponent } from './role-catalog.component';
@@ -13,6 +13,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
   selector: 'app-members',
   standalone: true,
   imports: [FormsModule, RouterLink, RoleCatalogComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div style="max-width: 900px; margin: 2rem auto; padding: 0 1rem;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">

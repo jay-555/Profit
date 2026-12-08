@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
@@ -14,6 +14,7 @@ interface RestaurantRow extends RestaurantSummary {
   selector: 'app-super-admin-restaurants',
   standalone: true,
   imports: [FormsModule, DatePipe],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="book-page">
       <header class="book-bar">

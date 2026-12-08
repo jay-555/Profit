@@ -1,11 +1,11 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { BillingPreviewComponent } from './billing-preview.component';
 
 describe('BillingPreviewComponent', () => {
   it('renders backend calculation and clears stale results', async () => {
-    TestBed.configureTestingModule({ imports: [BillingPreviewComponent], providers: [provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ imports: [BillingPreviewComponent], providers: [provideHttpClient(withXhr()), provideHttpClientTesting()] });
     const fixture = TestBed.createComponent(BillingPreviewComponent);
     fixture.componentRef.setInput('scheme', 'regular');
     fixture.componentRef.setInput('outletId', 'outlet-1');

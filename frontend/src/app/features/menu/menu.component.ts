@@ -7,7 +7,8 @@ import {
   OnInit,
   ViewChild,
   inject,
-  signal
+  signal,
+  ChangeDetectionStrategy
 } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -36,6 +37,7 @@ interface OutletOverrideDraft {
   standalone: true,
   imports: [PageStateComponent, FormsModule, DatePipe, DecimalPipe, OutletEditorComponent, RouterLink],
   templateUrl: './menu.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './menu.component.css'
 })
 export class MenuComponent implements OnInit {

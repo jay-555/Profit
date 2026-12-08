@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { OutletEditorComponent } from './outlet-editor.component';
 
@@ -6,6 +6,7 @@ import { OutletEditorComponent } from './outlet-editor.component';
   selector: 'app-outlet-setup',
   standalone: true,
   imports: [RouterLink, OutletEditorComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="book-page">
       <nav aria-label="Breadcrumb"><a routerLink="/setup">Setup</a> / Outlets</nav>
