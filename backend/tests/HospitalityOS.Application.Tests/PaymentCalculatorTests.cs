@@ -6,9 +6,9 @@ public sealed class PaymentCalculatorTests
     private static readonly PaymentPreferences All = new(true,true,true,true);
 
     [Theory]
-    [InlineData(126000,150000,24000)]
-    [InlineData(1,1,0)]
-    [InlineData(100000000000L,100000000000L,0)]
+    [InlineData(126000L,150000L,24000L)]
+    [InlineData(1L,1L,0L)]
+    [InlineData(100000000000L,100000000000L,0L)]
     public void CashChange(long amount,long tender,long change)
     {
         Assert.Equal(new PaymentAmounts(amount,tender,change,0),
@@ -26,16 +26,16 @@ public sealed class PaymentCalculatorTests
     }
 
     [Theory]
-    [InlineData(0,0,0,0)]
-    [InlineData(-1,0,-1,0)]
-    [InlineData(100,1,99,100)]
-    [InlineData(100,-1,100,100)]
-    [InlineData(100,0,99,100)]
-    [InlineData(100,0,101,101)]
-    [InlineData(100,0,100,99)]
-    [InlineData(100,0,100,null)]
-    [InlineData(100,0,100,100000000001L)]
-    [InlineData(100000000001L,0,100000000001L,100000000001L)]
+    [InlineData(0L,0L,0L,0L)]
+    [InlineData(-1L,0L,-1L,0L)]
+    [InlineData(100L,1L,99L,100L)]
+    [InlineData(100L,-1L,100L,100L)]
+    [InlineData(100L,0L,99L,100L)]
+    [InlineData(100L,0L,101L,101L)]
+    [InlineData(100L,0L,100L,99L)]
+    [InlineData(100L,0L,100L,null)]
+    [InlineData(100L,0L,100L,100000000001L)]
+    [InlineData(100000000001L,0L,100000000001L,100000000001L)]
     public void InvalidAmounts(long total,long paid,long amount,long? tender)
         => Assert.Throws<ArgumentException>(()=>PaymentCalculator.Calculate(total,paid,PaymentMethod.Cash,amount,tender,All));
 
