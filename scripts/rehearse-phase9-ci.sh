@@ -11,7 +11,13 @@ CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE service_role NOLOGIN BYPASSRLS;
 CREATE SCHEMA auth;
 CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,raw_user_meta_data jsonb DEFAULT '{}'::jsonb);
-CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $ SELECT (nullif(current_setting('request.jwt.claims', true), '')::jsonb->>'sub')::uuid $;
+CREATE FUNCTION auth.uid()
+RETURNS uuid
+LANGUAGE sql
+STABLE
+AS $function$
+  SELECT (nullif(current_setting('request.jwt.claims', true), '')::jsonb->>'sub')::uuid
+$function$;
 CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT current_user::text $$;
 GRANT USAGE ON SCHEMA auth TO authenticated;
 ALTER DATABASE postgres SET hospitalityos.disposable = 'YES';
