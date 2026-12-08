@@ -1,5 +1,5 @@
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
-import { effect } from '@angular/core';
+import { effect, ChangeDetectionStrategy } from '@angular/core';
 import { DESK_ACCESS } from '../../core/auth/desk-access';
 import { Component, ElementRef, HostListener, OnInit, OnDestroy, computed, inject, signal } from '@angular/core';
 import { OutletContextSelectorComponent } from '../setup/outlet-context-selector.component';
@@ -23,6 +23,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
 @Component({
   selector: 'app-restaurant-shell',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent],
   template: `
     <div
@@ -75,6 +76,12 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             <a class="platform-link" routerLink="/menu" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Menu" data-tooltip="Menu" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v14H4zM13 5h7v14h-7z" /><path d="M7 9h2M16 9h2M16 13h2" /></svg>
               <span class="platform-link-label">Menu</span>
+            </a>
+          }
+          @if (permissionService.hasPermission(access.inventory)) {
+            <a class="platform-link" routerLink="/inventory" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Pantry" data-tooltip="Pantry" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v12H4z" /><path d="M9 7V5a3 3 0 0 1 6 0v2M8 12h8M8 15h5" /></svg>
+              <span class="platform-link-label">Pantry</span>
             </a>
           }
           @if (permissionService.hasPermission(access.setup)) {
