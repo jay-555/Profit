@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
@@ -8,6 +8,7 @@ import { RegisteredAdmin, RestaurantSummary } from '../../core/models/admin.mode
   selector: 'app-super-admin-overview',
   standalone: true,
   imports: [RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="book-page">
       <header class="book-bar">

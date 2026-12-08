@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { SetupReadinessService } from './setup-readiness.service';
 
@@ -35,6 +35,7 @@ import { SetupReadinessService } from './setup-readiness.service';
       }
     </section>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles: [`
     .readiness { display: grid; gap: 10px; }
     .readiness-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }

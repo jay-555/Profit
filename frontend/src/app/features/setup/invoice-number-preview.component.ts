@@ -1,5 +1,5 @@
 import { parseSetupDate } from './setup-date';
-import { Component, inject, input, signal } from '@angular/core';
+import { Component, inject, input, signal, ChangeDetectionStrategy } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -9,7 +9,8 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 
 interface InvoicePreview { number: string; financialYearStart: number; financialYearEnd: number; invoiceDate: string; sequence: number; }
 
-@Component({ selector: 'app-invoice-number-preview', standalone: true, imports: [FormsModule, RouterLink], templateUrl: './invoice-number-preview.component.html' })
+@Component({ selector: 'app-invoice-number-preview', standalone: true, imports: [FormsModule, RouterLink], changeDetection: ChangeDetectionStrategy.Eager,
+ templateUrl: './invoice-number-preview.component.html' })
 export class InvoiceNumberPreviewComponent {
   private readonly http = inject(HttpClient);
   readonly outletId = input.required<string>();

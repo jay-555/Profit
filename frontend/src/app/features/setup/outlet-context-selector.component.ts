@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 
@@ -14,6 +14,7 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
     @media (max-width: 768px) { .outlet-switcher select { flex: 1; width: 100%; } }
     .outlet-status { margin: 4px 0 0; font-size: 12px; color: var(--ink-secondary); }
   `],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="outlet-switcher book-actions">
       <select class="desk-input" aria-label="Active outlet"

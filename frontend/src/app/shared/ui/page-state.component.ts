@@ -1,4 +1,4 @@
-import { Component, input, output } from '@angular/core';
+import { Component, input, output, ChangeDetectionStrategy } from '@angular/core';
 @Component({
  selector:'app-page-state', standalone:true,
  template:`<section class="book-card" [attr.aria-busy]="kind() === 'loading'">
@@ -10,6 +10,7 @@ import { Component, input, output } from '@angular/core';
  @if (actionLabel()) { <div class="book-actions"><button type="button" (click)="action.emit()">{{ actionLabel() }}</button></div> }
  }
  </section>`,
+ changeDetection: ChangeDetectionStrategy.Eager,
  styles:[`.skeleton{display:grid;gap:10px}.skeleton span{height:36px;border-radius:6px;background:var(--bg-muted,#ece7dc)}`]
 })
 export class PageStateComponent {

@@ -1,4 +1,4 @@
-import { Component, computed, signal } from '@angular/core';
+import { Component, computed, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ROLE_PERMISSIONS, RESERVED_RESTAURANT_ROLES } from '../../core/models/rbac.models';
 
 const proposed: Record<string, readonly string[]> = {
@@ -60,6 +60,7 @@ export const ROLE_CATALOG = [
       </div>
     </section>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styles:[`
     .role-layout {display:grid;grid-template-columns:minmax(145px, 1fr) minmax(0, 3fr);gap:1.25rem}
     .role-choice {display:block;width:100%;text-align:left;padding:.75rem;margin-bottom:.4rem;border:1px solid #DFD9CC;border-radius:8px;background:#FCFBF8;color:#191714;cursor:pointer}

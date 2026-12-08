@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
 import { AuthService } from '../../core/auth/auth.service';
@@ -12,6 +12,7 @@ import { TenantService } from '../../core/tenant/tenant.service';
   selector: 'app-select-tenant',
   standalone: true,
   imports: [RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div style="max-width: 520px; margin: 4rem auto; padding: 0 1rem;">
       <div class="card">

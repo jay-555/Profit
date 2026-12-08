@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { OrdersService } from './orders.service';
 import { environment } from '../../../environments/environment';
@@ -7,7 +7,7 @@ describe('OrdersService',()=>{
   const scope={tenantId:'tenant-a',outletId:'outlet-b'};
   const url=environment.apiBaseUrl+'/tenants/current/orders';
   let api:OrdersService,http:HttpTestingController;
-  beforeEach(()=>{TestBed.configureTestingModule({providers:[provideHttpClient(),provideHttpClientTesting()]});api=TestBed.inject(OrdersService);http=TestBed.inject(HttpTestingController);});
+  beforeEach(()=>{TestBed.configureTestingModule({providers:[provideHttpClient(withXhr()),provideHttpClientTesting()]});api=TestBed.inject(OrdersService);http=TestBed.inject(HttpTestingController);});
   afterEach(()=>http.verify());
   it('sends explicit scope and paging for session orders',()=>{
     api.list(scope,'session',10,20).subscribe();

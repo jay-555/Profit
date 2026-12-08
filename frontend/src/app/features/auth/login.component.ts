@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
@@ -12,6 +12,7 @@ import { TenantService } from '../../core/tenant/tenant.service';
   selector: 'app-login',
   standalone: true,
   imports: [FormsModule, RouterLink, RouterLinkActive],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <main class="auth-page">
       <div class="auth-container">

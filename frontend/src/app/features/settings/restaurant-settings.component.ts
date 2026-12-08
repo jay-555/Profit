@@ -1,4 +1,4 @@
-import { DestroyRef, effect, untracked } from '@angular/core';
+import { DestroyRef, effect, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { formatSetupDate, parseSetupDate } from '../setup/setup-date';
 import { Component, OnInit, inject, signal } from '@angular/core';
@@ -21,6 +21,7 @@ import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.servi
   selector: 'app-restaurant-settings',
   standalone: true,
   imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="book-page">
       <header class="book-bar">

@@ -1,0 +1,7 @@
+# Dependency remediation — blocked
+
+Evidence: head d2a7c55348f95e28b1b4d2a1569687650b0647e8; Orders 47884661773, database 47884661934 and browser 47884661647 passed. Audit 47884661608 failed. Downloaded and inspected artifact 16089028038.
+
+Runtime: Angular common, compiler, core, router high; forms, platform-browser, platform-browser-dynamic moderate. All affected ranges <=19.2.25. Audit recommends major upgrades (22.3.2 for most, 20.0.7 for platform-browser-dynamic). These are suggestions, not a verified compatible target. Full graph critical: piscina, tar, websocket-driver. Other high: Angular build/CLI, http-proxy-middleware, pacote, postcss, serialize-javascript, sigstore, sockjs, vite, webpack-dev-middleware. NuGet report contains test project with no vulnerable package entries; not a comprehensive solution scan.
+
+Local npm registry lookup failed EAI_AGAIN; cannot resolve or regenerate a trustworthy lockfile here. Do not fabricate lockfile or force audit fixes. Use network-enabled environment to migrate Angular one major at a time with official migrations, aligned CLI/core/compiler/build versions and compatible Node/TypeScript. Inspect remaining advisories, apply compatible transitive fixes, run npm ci/build/unit/browser and all backend checks, then require clean high/critical audit at exact head. Keep feature flags disabled. No dependencies changed; merge and release remain blocked.

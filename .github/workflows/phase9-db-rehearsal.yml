@@ -37,6 +37,8 @@ jobs:
         run: bash scripts/rehearse-phase9-ci.sh
       - name: Rehearse KOT schema and security gate
         run: bash scripts/rehearse-phase10-ci.sh
+      - name: Rehearse billing schema and security gate
+        run: bash scripts/rehearse-phase11-ci.sh
       - name: Execute repository and authenticated HTTP integration fixtures
         env:
           HOS_ORDER_TEST_DISPOSABLE: YES

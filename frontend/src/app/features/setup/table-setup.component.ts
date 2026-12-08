@@ -1,4 +1,4 @@
-import { DestroyRef, effect, untracked } from '@angular/core';
+import { DestroyRef, effect, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
@@ -20,6 +20,7 @@ type SetupDialog =
   selector: 'app-table-setup',
   standalone: true,
   imports: [FormsModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="book-page">
       <nav aria-label="Breadcrumb"><a routerLink="/setup">Setup</a> / Tables &amp; Areas</nav>

@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
@@ -21,7 +21,7 @@ describe('Orders workflow HTTP integration', () => {
       items, subtotal: items.reduce((sum, item) => sum + item.lineTotal, 0) });
   beforeEach(() => {
     TestBed.configureTestingModule({ providers: [
-      provideHttpClient(), provideHttpClientTesting(), OrderWorkspaceStore,
+      provideHttpClient(withXhr()), provideHttpClientTesting(), OrderWorkspaceStore,
       { provide: AuthService, useValue: { user: signal({ id: 'user' }) } },
       { provide: TenantService, useValue: { activeTenant: signal({ tenantId: 'tenant', role: 'owner' }) } },
       { provide: OutletSelectionService, useValue: {

@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, signal, DestroyRef, untracked } from '@angular/core';
+import { Component, computed, effect, inject, signal, DestroyRef, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { CurrencyPipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
@@ -9,7 +9,8 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { AuthService } from '../../core/auth/auth.service';
 import { MenuItem } from './models/menu.models';
 import { OutletPricingService, PricingKind, PricingConfig, parseOverride } from './outlet-pricing.service';
-@Component({standalone:true,imports:[RouterLink,CurrencyPipe],templateUrl:'./outlet-pricing.component.html',styleUrl:'./outlet-pricing.component.css'})
+@Component({standalone:true,imports:[RouterLink,CurrencyPipe],templateUrl:'./outlet-pricing.component.html',changeDetection: ChangeDetectionStrategy.Eager,
+styleUrl:'./outlet-pricing.component.css'})
 export class OutletPricingComponent {
   private tenant=inject(TenantService);private auth=inject(AuthService);readonly outlets=inject(OutletSelectionService);
   private http=inject(HttpClient);private api=inject(OutletPricingService);
