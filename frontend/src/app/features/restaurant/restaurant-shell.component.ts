@@ -308,7 +308,8 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   }
 
   @HostListener('document:keydown.tab', ['$event'])
-  trapDrawerFocus(event: KeyboardEvent): void {
+  trapDrawerFocus(event: Event): void {
+    if (!(event instanceof KeyboardEvent) || event.key !== 'Tab') return;
     if (this.mode() !== 'drawer' || !this.navOpen()) return;
     const items = Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('#desk-sidebar button:not([disabled]), #desk-sidebar a[href]'));
     if (!items.length) return;
