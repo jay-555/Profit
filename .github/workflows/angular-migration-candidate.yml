@@ -1,4 +1,4 @@
-name: Angular 20 migration candidate
+name: Angular 21 migration candidate
 on:
   pull_request:
     branches: [feature/phase-9-orders]
@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   migrate:
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feature/phase-11-3-checkout'
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feature/phase-11-4-payments'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -23,19 +23,21 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
-          npx --no-install ng update @angular/core@20 @angular/cli@20
+          npx --no-install ng update @angular/core@21 @angular/cli@21
           npm ci
       - name: Save migration patch
-        if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/angular-candidate"
           git add -N -- frontend
-          git diff --binary HEAD -- frontend > "$RUNNER_TEMP/angular-candidate/angular20.patch"
+          git diff --binary HEAD -- frontend > "$RUNNER_TEMP/angular-candidate/angular21.patch"
           git rev-parse HEAD > "$RUNNER_TEMP/angular-candidate/base-sha.txt"
           git status --short > "$RUNNER_TEMP/angular-candidate/status.txt"
       - name: Build candidate
         working-directory: frontend
         run: npm run build
+      - name: Unit tests
+        working-directory: frontend
+        run: npm test
       - name: Audit candidate
         working-directory: frontend
         run: |
@@ -44,5 +46,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: angular20-migration-candidate
+          name: angular21-migration-candidate
           path: ${{ runner.temp }}/angular-candidate
