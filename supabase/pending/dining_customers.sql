@@ -1,6 +1,4 @@
 -- Apply after dining_session_table_assignments, which adds the scoped session key.
-BEGIN;
-
 CREATE TABLE public.restaurant_customers (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
@@ -30,4 +28,3 @@ ALTER TABLE public.restaurant_customers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.dining_session_customers ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.restaurant_customers, public.dining_session_customers FROM PUBLIC, anon, authenticated;
 
-COMMIT;

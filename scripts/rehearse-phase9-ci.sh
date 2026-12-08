@@ -32,6 +32,7 @@ grep -q 'division by zero' "$tmp/failure.log"
 p -f "$tmp/package.sql"
 p -f supabase/tests/staff_catalog_security_gate.sql
 p -f supabase/tests/order_security_release_gate.sql
+p -f supabase/tests/dining_customer_security_gate.sql
 p <<'SQL'
 INSERT INTO auth.users(id,email) VALUES ('20000000-0000-0000-0000-000000000001','fixture@example.invalid');
 INSERT INTO public.tenants(id,name,slug) VALUES ('10000000-0000-0000-0000-000000000001','Fixture','fixture');

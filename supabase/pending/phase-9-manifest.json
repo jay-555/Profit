@@ -36,10 +36,16 @@
       "sequence": 7,
       "file": "order_foundation.sql",
       "hostedDisposition": "pending"
+    },
+    {
+      "sequence": 8,
+      "file": "dining_customers.sql",
+      "hostedDisposition": "pending"
     }
   ],
   "gates": [
     "staff_catalog_security_gate.sql",
-    "order_security_release_gate.sql"
+    "order_security_release_gate.sql",
+    "dining_customer_security_gate.sql"
   ]
 }
