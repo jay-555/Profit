@@ -1,6 +1,6 @@
 import { PermissionService } from '../../core/auth/permission.service';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
-import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom, forkJoin, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
@@ -34,7 +34,8 @@ type Page={tickets:KitchenTicket[];hasMore:boolean;offset:number;limit:number};
 }
 </div>}
 }
-</section>`,styles:[`
+</section>`,changeDetection: ChangeDetectionStrategy.Eager,
+styles:[`
 .kds-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;margin-top:1rem}.kds-lane{padding:1rem;min-width:0}.kds-ticket{border:1px solid #a1a1aa;border-top:4px solid #d97706;border-radius:.6rem;padding:.8rem;margin:.8rem 0;overflow-wrap:anywhere}.kds-ticket[data-status=preparing]{border-top-color:#2563eb}.kds-ticket[data-status=ready]{border-top-color:#15803d}.kds-line{border-top:1px solid #a1a1aa;padding:.6rem 0}.kds-note{font-weight:600}.kds-ticket button{min-height:44px;width:100%}@media(max-width:900px){.kds-grid{grid-template-columns:1fr}}
 `]})
 export class KitchenComponent{

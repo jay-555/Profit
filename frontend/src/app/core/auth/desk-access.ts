@@ -5,6 +5,8 @@ export const DESK_ACCESS = {
   dashboard: 'tenant:read',
   menu: 'menu:read',
   menuSettings: 'menu:manage',
+  inventory: 'inventory:read',
+  inventoryManage: 'inventory:manage',
   liveTables: 'tables:read',
   kitchen: 'kot:read',
   orders: 'orders:read',
