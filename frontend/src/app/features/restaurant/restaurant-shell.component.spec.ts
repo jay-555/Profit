@@ -117,12 +117,14 @@ describe('RestaurantShellComponent', () => {
     expect(TestBed.inject(Router).url).toBe('/setup');
   });
 
-  it('hides Setup from a staff user', () => {
+  it('shows read-only Pantry and hides Setup from a staff user', () => {
     const fixture = render('staff', 1440);
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
     );
-    expect(labels).toEqual(['Dashboard', 'Menu']);
+    expect(labels).toEqual(['Dashboard', 'Menu', 'Pantry']);
+    expect(fixture.nativeElement.querySelector('a[href="/setup"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('a[href="/settings/roles"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('.desk-header')?.textContent).toContain('Staff');
   });
 
