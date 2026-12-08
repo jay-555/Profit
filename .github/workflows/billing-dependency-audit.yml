@@ -1,0 +1,71 @@
+name: Billing dependency audit
+on:
+  pull_request:
+    branches: [feature/phase-9-orders]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Collect dependency evidence
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/dependency-audit"
+          cd frontend
+          npm ci --ignore-scripts
+          cd ..
+          dotnet restore backend/tests/HospitalityOS.Application.Tests/HospitalityOS.Application.Tests.csproj
+          cd frontend
+          set +e
+          npm audit --json > "$RUNNER_TEMP/dependency-audit/npm-all.json"
+          all=$?
+          npm audit --omit=dev --json > "$RUNNER_TEMP/dependency-audit/npm-runtime.json"
+          runtime=$?
+          cd ..
+          dotnet list backend/tests/HospitalityOS.Application.Tests/HospitalityOS.Application.Tests.csproj package --vulnerable --include-transitive --format json > "$RUNNER_TEMP/dependency-audit/nuget.json"
+          nuget=$?
+          set -e
+          printf 'npm-all=%s\nnpm-runtime=%s\nnuget=%s\n' "$all" "$runtime" "$nuget" > "$RUNNER_TEMP/dependency-audit/exit-codes.txt"
+          python3 - "$RUNNER_TEMP/dependency-audit" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          failed = False
+          for name in ('npm-all', 'npm-runtime'):
+              d = json.loads((p / (name+'.json')).read_text())
+              if 'error' in d or 'vulnerabilities' not in d:
+                  raise SystemExit('npm audit evidence unavailable')
+              counts = d['metadata']['vulnerabilities']
+              print(name, counts)
+              for package, finding in sorted(d['vulnerabilities'].items()):
+                  if finding['severity'] in ('high', 'critical'):
+                      print(name, package, finding['severity'], finding['range'], 'fix:', finding['fixAvailable'])
+              failed |= bool(counts['high'] or counts['critical'])
+          codes = dict(line.split('=', 1) for line in (p/'exit-codes.txt').read_text().splitlines())
+          if codes['nuget'] != '0' or any(codes[k] not in ('0','1') for k in ('npm-all','npm-runtime')):
+              raise SystemExit('Dependency scanner execution failed')
+          d = json.loads((p/'nuget.json').read_text())
+          if not d.get('projects') or 'problems' in d:
+              raise SystemExit('NuGet audit evidence unavailable or incomplete')
+          for project in d['projects']:
+              for framework in project.get('frameworks', []):
+                  for package in framework.get('topLevelPackages', []) + framework.get('transitivePackages', []):
+                      for v in package.get('vulnerabilities', []):
+                          print(project['path'], package['id'], v['severity'], v.get('advisoryurl'))
+                          failed |= str(v['severity']).lower() in ('high','critical','2','3')
+          if failed:
+              raise SystemExit('High/critical dependency findings require remediation or explicit release disposition')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: billing-dependency-audit
+          path: ${{ runner.temp }}/dependency-audit

@@ -1,0 +1,7 @@
+# Phase 11.3b — Checkout preview
+
+POST /api/tenants/current/billing/preview is separate from the existing setup calculator. Orders:Enabled, Kot:Enabled and Billing:Enabled must all be explicitly true. Default billing false. No hosted activation.
+
+Trusted configuration path Billing:Policies:<tenant UUID>:<outlet UUID>:Approved must be true. Categories:<historical tax_category> must explicitly define Treatment, PriceMode, CgstBps, SgstBps, IgstBps. No default rate, no implicit exemption. This is an interim server configuration contract, not integration with restaurant setup or proof of GST compliance. No actual policy configured. Reject requested discounts until authorized limits are resolved; service and rounding disabled. Require confirmed INR order/current version/active session, served KOT and coverage of every order item, no issued bill. Repeatable-read transaction with existing authorization locks, no persistent writes. Historical numeric prices converted to integer paise. Fingerprint covers scope, version, calculated lines and totals; receipt configuration not yet included, so do not enable issuance. Future issuance must share calculation logic and include receipt policy, revalidate under locks and handle replay.
+
+Acceptance pending: exact-head CI, authenticated preview tests with real disposable DB, stale version, missing policy, invalid policy, unauthorized scope, incomplete KOT, historical prices, no writes, discount rejection, and fingerprint stability. Existing Phase 9.15/9.16 and hosted migration gates remain mandatory. No deployment.

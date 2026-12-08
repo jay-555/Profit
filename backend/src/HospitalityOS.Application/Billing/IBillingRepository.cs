@@ -1,0 +1,35 @@
+namespace HospitalityOS.Application.Billing;
+
+// Scope is derived from authenticated server context, never from the request body.
+public sealed record BillingScope(Guid TenantId, Guid OutletId, Guid ActorId);
+public sealed record RequestedDiscount(DiscountKind Kind, long Value);
+public sealed record RequestedItemDiscount(Guid OrderItemId, RequestedDiscount Discount);
+public sealed record BillPreviewRequest(Guid OrderId, long ExpectedOrderVersion,
+    IReadOnlyList<RequestedItemDiscount> ItemDiscounts, RequestedDiscount? BillDiscount);
+public sealed record BillIssueRequest(BillPreviewRequest Preview, Guid OperationId, string PreviewFingerprint);
+public sealed record BillTotals(long SubtotalMinor, long DiscountMinor, long ServiceMinor,
+    long TaxableMinor, long TaxMinor, long RoundingMinor, long TotalMinor);
+public sealed record BillModifierSnapshot(string GroupName, string OptionName, long UnitMinor);
+public sealed record BillLineSnapshot(Guid OrderItemId, string ItemName, string? VariantName,
+    int Quantity, long UnitMinor, long ModifierMinor, IReadOnlyList<BillModifierSnapshot> Modifiers,
+    long GrossMinor, long ItemDiscountMinor, long BillDiscountMinor, bool BillDiscountEligible,
+    long ServiceMinor, long TaxableMinor, long TaxMinor, long TotalMinor,
+    GstPolicy Policy, IReadOnlyList<GstComponent> TaxComponents);
+public sealed record BillPreview(Guid OrderId, long OrderVersion, string Currency,
+    string CalculationVersion, string PreviewFingerprint, BillTotals Totals,
+    IReadOnlyList<BillLineSnapshot> Lines);
+public sealed record IssuedBill(Guid Id, Guid OrderId, long OrderVersion, string BillNumber,
+    string Currency, string Status, long Version, string CalculationVersion,
+    BillTotals Totals, IReadOnlyList<BillLineSnapshot> Lines, Guid IssuedBy, DateTimeOffset IssuedAt);
+public sealed record BillAuditEvent(long Version, string EventType, Guid ActorId, DateTimeOffset OccurredAt);
+public sealed record BillAuditPage(IReadOnlyList<BillAuditEvent> Events, int Offset, int Limit, bool HasMore);
+public enum BillingOutcome { Success, Created, Invalid, Forbidden, NotFound, Conflict, Unavailable }
+public sealed record BillingResult<T>(BillingOutcome Outcome, T? Data = default, string? ErrorCode = null) where T : class;
+
+public interface IBillingRepository
+{
+    Task<BillingResult<BillPreview>> PreviewAsync(BillingScope scope, BillPreviewRequest request, CancellationToken ct);
+    Task<BillingResult<IssuedBill>> IssueAsync(BillingScope scope, BillIssueRequest request, CancellationToken ct);
+    Task<BillingResult<IssuedBill>> DetailAsync(BillingScope scope, Guid billId, CancellationToken ct);
+    Task<BillingResult<BillAuditPage>> EventsAsync(BillingScope scope, Guid billId, int offset, int limit, CancellationToken ct);
+}

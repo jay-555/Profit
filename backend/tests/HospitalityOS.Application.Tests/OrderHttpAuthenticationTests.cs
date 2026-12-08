@@ -1,3 +1,4 @@
+using HospitalityOS.Application.Billing;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
@@ -28,12 +29,13 @@ public sealed class OrderHttpAuthenticationTests
     private const string Secret = "fixture-only-signing-key-never-use-in-production-123456789";
     private const string Route = "/api/tenants/current/orders";
 
-    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null) : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.ConfigureTestServices(services =>
             {
+                if (billing is not null) { services.RemoveAll<IBillingRepository>(); services.AddSingleton(billing); }
                 if (kot is not null) { services.RemoveAll<IKotRepository>(); services.AddSingleton(kot); }
                 if (orders is not null)
                 {
@@ -77,6 +79,8 @@ public sealed class OrderHttpAuthenticationTests
             builder.UseSetting("ConnectionStrings:DefaultConnection", database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1");
             builder.UseSetting("Orders:Enabled", (ordersEnabled ?? (orders is not null || database is not null || realtime)) ? "true" : "false");
             builder.UseSetting("Kot:Enabled", kotEnabled ? "true" : "false");
+            builder.UseSetting("Billing:Enabled", billingEnabled ? "true" : "false");
+            builder.UseSetting("Billing:IssuanceEnabled", issuanceEnabled ? "true" : "false");
             builder.UseSetting("Realtime:KotEnabled", realtime && kotEnabled ? "true" : "false");
             builder.UseSetting("Realtime:OrdersEnabled", realtime ? "true" : "false");
             builder.UseSetting("Realtime:LiveTablesEnabled", realtime ? "true" : "false");
@@ -90,6 +94,8 @@ public sealed class OrderHttpAuthenticationTests
                     ["ConnectionStrings:DefaultConnection"] = database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1",
                     ["Orders:Enabled"] = (ordersEnabled ?? (orders is not null || database is not null || realtime)) ? "true" : "false",
                     ["Kot:Enabled"] = kotEnabled ? "true" : "false",
+                    ["Billing:Enabled"] = billingEnabled ? "true" : "false",
+                    ["Billing:IssuanceEnabled"] = issuanceEnabled ? "true" : "false",
                     ["Realtime:KotEnabled"] = realtime && kotEnabled ? "true" : "false",
                     ["Realtime:OrdersEnabled"] = realtime ? "true" : "false",
                     ["Realtime:LiveTablesEnabled"] = realtime ? "true" : "false"
@@ -221,6 +227,124 @@ public sealed class OrderHttpAuthenticationTests
             using var response=await client.PostAsJsonAsync(root+path,new {orderId=Table,dispatchId=Destination,version=0});
             Assert.Equal((HttpStatusCode)expected,response.StatusCode);
         }
+    }
+
+    private const string BillingRoute="/api/tenants/current/billing";
+    private static object BillingPreviewBody()=>new {orderId=Order,expectedOrderVersion=3L,itemDiscounts=Array.Empty<object>()};
+    private static Task<HttpResponseMessage> BillingRequest(HttpClient client,string action)=>action switch
+    {
+        "preview"=>client.PostAsJsonAsync(BillingRoute+"/preview",BillingPreviewBody()),
+        "issue"=>client.PostAsJsonAsync(BillingRoute+"/bills",new {preview=BillingPreviewBody(),operationId=Destination,previewFingerprint=new string('a',64)}),
+        "detail"=>client.GetAsync(BillingRoute+"/bills/"+Table),
+        _=>client.GetAsync(BillingRoute+"/bills/"+Table+"/events?offset=2&limit=5")
+    };
+
+    [Theory]
+    [InlineData("anonymous",401)]
+    [InlineData("malformed",401)]
+    [InlineData("wrong-signature",401)]
+    [InlineData("wrong-issuer",401)]
+    [InlineData("wrong-audience",401)]
+    [InlineData("expired",401)]
+    [InlineData("staff",403)]
+    [InlineData("viewer",403)]
+    [InlineData("admin",403)]
+    [InlineData("inactive",403)]
+    [InlineData("foreign-tenant",403)]
+    [InlineData("missing-outlet",400)]
+    [InlineData("malformed-outlet",400)]
+    [InlineData("duplicate-outlet",400)]
+    [InlineData("inactive-outlet",403)]
+    [InlineData("foreign-outlet",403)]
+    [InlineData("orders-disabled",503)]
+    [InlineData("kot-disabled",503)]
+    [InlineData("billing-disabled",503)]
+    public async Task BillingRejectsEveryEndpointBeforeRepository(string scenario,int expected)
+    {
+        var calls=0;
+        var repository=Stub<IBillingRepository>((method,args)=>{calls++;throw new InvalidOperationException(method.Name);});
+        var role=new[]{"staff","viewer","admin","inactive"}.Contains(scenario)?scenario:"owner";
+        using var factory=new Factory(role,billing:repository,ordersEnabled:scenario!="orders-disabled",kotEnabled:scenario!="kot-disabled",billingEnabled:scenario!="billing-disabled",issuanceEnabled:true);
+        using var client=ScopedClient(factory);
+        if(scenario=="anonymous")client.DefaultRequestHeaders.Authorization=null;
+        else if(scenario=="malformed")client.DefaultRequestHeaders.Authorization=new("Bearer","not-a-jwt");
+        else client.DefaultRequestHeaders.Authorization=new("Bearer",Token(scenario));
+        if(scenario=="foreign-tenant"){client.DefaultRequestHeaders.Remove("X-Tenant-Id");client.DefaultRequestHeaders.Add("X-Tenant-Id",ForeignTenant.ToString());}
+        if(scenario.EndsWith("-outlet",StringComparison.Ordinal)){
+            client.DefaultRequestHeaders.Remove("X-Outlet-Id");
+            if(scenario=="duplicate-outlet")client.DefaultRequestHeaders.Add("X-Outlet-Id",new[]{Outlet.ToString(),SecondOutlet.ToString()});
+            else if(scenario!="missing-outlet")client.DefaultRequestHeaders.Add("X-Outlet-Id",scenario switch {"malformed-outlet"=>"invalid","inactive-outlet"=>InactiveOutlet.ToString(),_=>ForeignOutlet.ToString()});
+        }
+        foreach(var action in new[]{"preview","issue","detail","events"}){
+            using var response=await BillingRequest(client,action);
+            Assert.Equal((HttpStatusCode)expected,response.StatusCode);
+        }
+        Assert.Equal(0,calls);
+    }
+
+    [Theory]
+    [InlineData("preview",BillingOutcome.Success,200)]
+    [InlineData("preview",BillingOutcome.Conflict,409)]
+    [InlineData("preview",BillingOutcome.Invalid,400)]
+    [InlineData("issue",BillingOutcome.Created,201)]
+    [InlineData("issue",BillingOutcome.Success,200)]
+    [InlineData("issue",BillingOutcome.Conflict,409)]
+    [InlineData("issue",BillingOutcome.Forbidden,403)]
+    [InlineData("detail",BillingOutcome.Success,200)]
+    [InlineData("detail",BillingOutcome.NotFound,404)]
+    [InlineData("events",BillingOutcome.Success,200)]
+    [InlineData("events",BillingOutcome.Invalid,400)]
+    [InlineData("events",BillingOutcome.Unavailable,503)]
+    public async Task BillingForwardsTrustedScopeAndMapsOutcomes(string action,BillingOutcome outcome,int expected)
+    {
+        var calls=0;
+        var totals=new BillTotals(10000,0,0,10000,500,0,10500);
+        var lines=Array.Empty<BillLineSnapshot>();
+        var bill=new IssuedBill(Table,Order,3,"TEST/000000001","INR","issued",0,"fixture",totals,lines,Actor,DateTimeOffset.UtcNow);
+        var repository=Stub<IBillingRepository>((method,args)=>{
+            calls++;
+            Assert.Equal(new BillingScope(Tenant,Outlet,Actor),Assert.IsType<BillingScope>(args![0]));
+            switch(action){
+                case "preview":
+                    Assert.Equal("PreviewAsync",method.Name);
+                    var p=Assert.IsType<BillPreviewRequest>(args[1]);Assert.Equal(Order,p.OrderId);Assert.Equal(3L,p.ExpectedOrderVersion);Assert.Empty(p.ItemDiscounts);
+                    return Task.FromResult(new BillingResult<BillPreview>(outcome,new(Order,3,"INR","fixture",new string('a',64),totals,lines),"fixture"));
+                case "issue":
+                    Assert.Equal("IssueAsync",method.Name);
+                    var i=Assert.IsType<BillIssueRequest>(args[1]);Assert.Equal(Order,i.Preview.OrderId);Assert.Equal(3L,i.Preview.ExpectedOrderVersion);Assert.Equal(Destination,i.OperationId);Assert.Equal(new string('a',64),i.PreviewFingerprint);
+                    return Task.FromResult(new BillingResult<IssuedBill>(outcome,bill,"fixture"));
+                case "detail":
+                    Assert.Equal("DetailAsync",method.Name);Assert.Equal(Table,Assert.IsType<Guid>(args[1]));
+                    return Task.FromResult(new BillingResult<IssuedBill>(outcome,bill,"fixture"));
+                default:
+                    Assert.Equal("EventsAsync",method.Name);Assert.Equal(Table,Assert.IsType<Guid>(args[1]));Assert.Equal(2,Assert.IsType<int>(args[2]));Assert.Equal(5,Assert.IsType<int>(args[3]));
+                    return Task.FromResult(new BillingResult<BillAuditPage>(outcome,new(Array.Empty<BillAuditEvent>(),2,5,false),"fixture"));
+            }
+        });
+        using var factory=new Factory(billing:repository,ordersEnabled:true,kotEnabled:true,billingEnabled:true,issuanceEnabled:true);
+        using var client=ScopedClient(factory);
+        using var response=await BillingRequest(client,action);
+        Assert.Equal((HttpStatusCode)expected,response.StatusCode);Assert.Equal(1,calls);
+    }
+
+    [Fact]
+    public async Task BillingIssuanceFlagBlocksWritesButNotReads()
+    {
+        var calls=0;
+        var repository=Stub<IBillingRepository>((method,args)=>{
+            calls++;
+            return method.Name switch {
+                "PreviewAsync"=>Task.FromResult(new BillingResult<BillPreview>(BillingOutcome.NotFound)),
+                "DetailAsync"=>Task.FromResult(new BillingResult<IssuedBill>(BillingOutcome.NotFound)),
+                "EventsAsync"=>Task.FromResult(new BillingResult<BillAuditPage>(BillingOutcome.NotFound)),
+                _=>throw new InvalidOperationException(method.Name)
+            };
+        });
+        using var factory=new Factory(billing:repository,ordersEnabled:true,kotEnabled:true,billingEnabled:true,issuanceEnabled:false);
+        using var client=ScopedClient(factory);
+        using var issue=await BillingRequest(client,"issue");Assert.Equal(HttpStatusCode.ServiceUnavailable,issue.StatusCode);Assert.Equal(0,calls);
+        foreach(var action in new[]{"preview","detail","events"}){using var response=await BillingRequest(client,action);Assert.Equal(HttpStatusCode.NotFound,response.StatusCode);}
+        Assert.Equal(3,calls);
     }
 
     private const string LiveRoute = "/api/tenants/current/live-tables";
