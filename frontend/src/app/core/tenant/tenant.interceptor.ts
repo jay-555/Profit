@@ -11,6 +11,8 @@ export const tenantInterceptor: HttpInterceptorFn = (req, next) => {
     return next(req);
   }
 
+  // Acceptance belongs to the authenticated recipient, not a selected restaurant.
+  if (req.url.startsWith(environment.apiBaseUrl + '/staff/invitations/')) return next(req);
   const tenantId = inject(TenantService).activeTenantId();
   if (!tenantId) {
     return next(req);
