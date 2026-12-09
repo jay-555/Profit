@@ -68,7 +68,7 @@ public sealed partial class BillingRepository
             long paid;
             await using(var cmd=Sql("SELECT COALESCE(sum(amount_minor),0)::bigint FROM public.restaurant_bill_payments WHERE "+scoped+" AND bill_id=@bill"))
                 paid=(long)(await cmd.ExecuteScalarAsync(ct))!;
-            PaymentPreferences preferences;
+            HospitalityOS.Application.Billing.PaymentPreferences preferences;
             await using(var cmd=Sql("SELECT payment_cash,payment_upi,payment_debit_card,payment_credit_card FROM public.tenants WHERE id=@tenant AND is_active"))
             await using(var rd=await cmd.ExecuteReaderAsync(ct)){
                 if(!await rd.ReadAsync(ct))return Fail(BillingOutcome.Forbidden,"access_denied");
