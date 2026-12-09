@@ -13,8 +13,21 @@ namespace HospitalityOS.Api.Controllers;
 [Authorize(Policy=PolicyNames.RequireTenant)]
 [RequirePermission(Permissions.MembersManage)]
 [Route("api/tenants/current/members/invitations")]
-public sealed class EmployeeInvitationsController(ITenantContext tenant,ICurrentUserService user,EmployeeInvitationService service,EmployeeInvitationDeliveryService delivery,IConfiguration config):ControllerBase
+public sealed class EmployeeInvitationsController(ITenantContext tenant,ICurrentUserService user,EmployeeInvitationService service,EmployeeInvitationDeliveryService delivery,IConfiguration config,ITenantRoleRepository roles):ControllerBase
 {
+    [HttpGet("options")]
+    public async Task<IActionResult> Options(CancellationToken ct)
+    {
+        if(!user.IsAuthenticated || user.UserId is not Guid)return Unauthorized();
+        if(tenant.TenantId is not Guid id)return BadRequest();
+        var enabled=config.GetValue<bool>("EmployeeInvitations:IntentEnabled");
+        var grants=tenant.EffectivePermissions??Array.Empty<string>();
+        var available=enabled ? (await roles.ListAsync(id,ct))
+            .Where(r=>r.Key!=AppRoles.Owner && r.PermissionKeys.All(grants.Contains))
+            .Select(r=>new {id=r.Id,key=r.Key,label=r.Label}).ToArray() : [];
+        return Ok(new {intentEnabled=enabled,deliveryEnabled=enabled && config.GetValue<bool>("EmployeeInvitations:DeliveryEnabled"),roles=available});
+    }
+
     [HttpPost]
     public async Task<IActionResult> Create(CreateEmployeeInvitation input,CancellationToken ct)
     {
