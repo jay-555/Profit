@@ -275,6 +275,40 @@ public sealed class KotDispatchIntegrationTests
                 await Sql("DELETE FROM public.tenant_members WHERE tenant_id=@t AND user_id=@a",("t",tenant),("a",revokedActor));
                 await Sql("DELETE FROM auth.users WHERE id=@a",("a",revokedActor));
             }
+            // Exercise real custom grants, deny precedence, expiry and assignment checks.
+            var cashier=Guid.NewGuid();var member=Guid.NewGuid();var roleId=Guid.NewGuid();
+            var cashierScope=scope with {ActorId=cashier};
+            var roleKey="cashier_"+roleId.ToString("N");
+            await Sql("INSERT INTO auth.users(id,email) VALUES(@a,@email)",("a",cashier),("email",cashier+"@example.invalid"));
+            try{
+                await Sql("INSERT INTO public.tenant_roles(id,tenant_id,role_key,label,permission_keys) VALUES(@id,@t,@key,'Cashier fixture',ARRAY['billing:read','billing:checkout','payments:collect','orders:update'])",("id",roleId),("t",tenant),("key",roleKey));
+                await Sql("INSERT INTO public.tenant_members(id,tenant_id,user_id,role) VALUES(@m,@t,@a,@key)",("m",member),("t",tenant),("a",cashier),("key",roleKey));
+                await Sql("INSERT INTO public.staff_outlet_assignments(tenant_id,member_id,outlet_id) VALUES(@t,@m,@o)",("t",tenant),("m",member),("o",outlet));
+                Assert.Equal(BillingOutcome.Success,(await billing.PreviewAsync(cashierScope,nextA.Preview,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Success,(await billing.DetailAsync(cashierScope,billId,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Success,(await billing.ReceiptAsync(cashierScope,billId,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.DetailAsync(cashierScope with {OutletId=other},billId,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.DetailAsync(cashierScope with {TenantId=foreignTenant,OutletId=foreignOutlet},billId,ct)).Outcome);
+                Assert.Equal(false,await Sql("SELECT 'tenant:manage'=ANY(hospitality_private.effective_permissions(@m))",("m",member)));
+                await Sql("INSERT INTO public.tenant_permission_overrides(member_id,permission_key,allowed) VALUES(@m,'billing:checkout',false),(@m,'payments:collect',false)",("m",member));
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.PreviewAsync(cashierScope,nextA.Preview,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.IssueAsync(cashierScope,nextA,ct)).Outcome);
+                var deniedPayment=new RecordPaymentRequest(billId,Guid.NewGuid(),0,PaymentMethod.Cash,detail.Totals.TotalMinor,detail.Totals.TotalMinor);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.RecordAsync(cashierScope,deniedPayment,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.CompleteAsync(cashierScope,order,3,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Success,(await billing.LedgerAsync(cashierScope,billId,ct)).Outcome);
+                await Sql("DELETE FROM public.tenant_permission_overrides WHERE member_id=@m",("m",member));
+                await Sql("UPDATE public.tenant_roles SET permission_keys=ARRAY['billing:read'] WHERE id=@id",("id",roleId));
+                await Sql("INSERT INTO public.tenant_permission_overrides(member_id,permission_key,allowed,expires_at) VALUES(@m,'billing:checkout',true,statement_timestamp()-interval '1 minute'),(@m,'payments:collect',true,statement_timestamp()-interval '1 minute')",("m",member));
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.PreviewAsync(cashierScope,nextA.Preview,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.RecordAsync(cashierScope,deniedPayment,ct)).Outcome);
+                await Sql("DELETE FROM public.staff_outlet_assignments WHERE member_id=@m",("m",member));
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.DetailAsync(cashierScope,billId,ct)).Outcome);
+            }finally{
+                await Sql("DELETE FROM public.tenant_members WHERE id=@m",("m",member));
+                await Sql("DELETE FROM public.tenant_roles WHERE id=@id",("id",roleId));
+                await Sql("DELETE FROM auth.users WHERE id=@a",("a",cashier));
+            }
             var parallel=await Task.WhenAll(billing.IssueAsync(scope,nextA,ct),billing.IssueAsync(scope,nextB,ct));
             Assert.All(parallel,r=>Assert.Equal(BillingOutcome.Created,r.Outcome));
             Assert.Equal(new[]{"TEST/000000002","TEST/000000003"},parallel.Select(r=>r.Data!.BillNumber).OrderBy(n=>n).ToArray());
