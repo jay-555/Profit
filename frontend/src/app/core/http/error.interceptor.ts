@@ -20,6 +20,15 @@ export function extractApiErrorMessage(error: unknown): string {
       if (typeof body.detail === 'string' && body.detail.length > 0) {
         return body.detail;
       }
+      const errors = body.errors;
+      if (errors && typeof errors === 'object') {
+        const messages = Object.values(errors as Record<string, unknown>)
+          .flatMap(value => Array.isArray(value) ? value : [value])
+          .filter((value): value is string => typeof value === 'string' && value.length > 0);
+        if (messages.length > 0) {
+          return messages.join(' ');
+        }
+      }
       if (typeof body.title === 'string' && body.title.length > 0) {
         return body.title;
       }

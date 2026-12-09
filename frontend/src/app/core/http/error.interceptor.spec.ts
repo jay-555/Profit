@@ -11,4 +11,12 @@ describe('API error messages', () => {
     const error = new HttpErrorResponse({ status: 400, error: { detail: 'Outlet name is required.' } });
     expect(extractApiErrorMessage(error)).toBe('Outlet name is required.');
   });
+
+  it('shows the field message from a validation response', () => {
+    const error = new HttpErrorResponse({
+      status: 400,
+      error: { title: 'One or more validation errors occurred.', errors: { Key: ['The Key field is required.'] } }
+    });
+    expect(extractApiErrorMessage(error)).toBe('The Key field is required.');
+  });
 });

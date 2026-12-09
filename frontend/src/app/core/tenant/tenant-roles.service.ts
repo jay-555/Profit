@@ -56,6 +56,11 @@ export class TenantRolesService {
   }
 }
 
+export function roleKey(value: string): string | null {
+  const key = value.trim().toLowerCase().replace(/[\s/-]+/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+  return /^[a-z][a-z0-9_]{0,39}$/.test(key) ? key : null;
+}
+
 export function permissionLabel(key: Permission): string {
   const labels: Partial<Record<Permission, string>> = {
     'tenant:read': 'Access the restaurant workspace',
