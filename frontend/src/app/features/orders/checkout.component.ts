@@ -1,9 +1,9 @@
 import { BillReceiptComponent } from './bill-receipt.component';
 import { PaymentRecordingComponent } from './payment-recording.component';
-import { Component, computed, effect, inject, input, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
+import { Component, computed, effect, inject, input, output, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { extractApiErrorInfo } from '../../core/http/error.interceptor';
 import { OrderScope } from '../../core/models/order.models';
@@ -57,8 +57,19 @@ function validTotals(t:Totals):boolean {
 <dl><dt>Subtotal</dt><dd>{{data.totals.subtotalMinor/100 | currency:'INR'}}</dd><dt>Discount</dt><dd>{{data.totals.discountMinor/100 | currency:'INR'}}</dd><dt>Service charge</dt><dd>{{data.totals.serviceMinor/100 | currency:'INR'}}</dd><dt>Taxable amount</dt><dd>{{data.totals.taxableMinor/100 | currency:'INR'}}</dd><dt>GST</dt><dd>{{data.totals.taxMinor/100 | currency:'INR'}}</dd><dt>Round-off</dt><dd>{{data.totals.roundingMinor/100 | currency:'INR'}}</dd><dt>Total payable</dt><dd><strong>{{data.totals.totalMinor/100 | currency:'INR'}}</strong></dd></dl>
 }
 @if(bill();as issued){
-@if(posMode()){@for(billKey of [issued.id];track billKey){<app-payment-recording [scope]="scope()" [billId]="billKey" [totalMinor]="issued.totals.totalMinor" [disabled]="busy()||disabled()" (statusChanged)="updatePaymentStatus($event)" />}}
+@if(posMode()&&!completed()){@for(billKey of [issued.id];track billKey){<app-payment-recording [scope]="scope()" [billId]="billKey" [totalMinor]="issued.totals.totalMinor" [disabled]="busy()||disabled()" (statusChanged)="updatePaymentStatus($event)" />}}
 @if(posMode()){@for(receiptKey of [issued.id];track receiptKey){<app-bill-receipt [scope]="scope()" [billId]="receiptKey" [totalMinor]="issued.totals.totalMinor" [billStatus]="issued.status" [disabled]="busy()||disabled()" />}}
+@if(posMode()&&completed()){<p role="status">Order completed. Close the dining session separately when all orders are resolved.</p>}
+@if(posMode()&&!completed()&&canComplete()&&issued.status==='paid'){
+<section aria-label="Order settlement">
+<h4>Complete order</h4>
+@if(settlementError()){<p role="status">{{settlementError()}}</p>}
+@if(settlementReview()){
+<p>Confirm completion of this paid order? The dining session will stay open.</p>
+<button type="button" class="book-primary" [disabled]="disabled()||busy()||settlementBusy()" (click)="completeOrder()">Confirm order completion</button>
+<button type="button" [disabled]="settlementBusy()" (click)="settlementReview.set(false)">Back</button>
+}@else{<button type="button" [disabled]="disabled()||busy()||settlementBusy()" (click)="settlementReview.set(true)">Review order completion</button>}
+</section>}
 <section aria-label="Bill audit history"><h4>Bill activity</h4>
 @if(auditError()){<p role="alert" class="desk-alert is-error">{{auditError()}}</p>}
 @if(audit();as page){@for(e of page.events;track e.version){<p><strong>{{e.eventType}}</strong> · Version {{e.version}}<br>{{e.occurredAt | date:'dd/MM/yyyy HH:mm:ss':'+0530'}} IST<br>Actor: {{e.actorId}}</p>}@empty{<p class="book-note">No events on this page.</p>}
@@ -76,6 +87,12 @@ export class CheckoutComponent {
  readonly version=input.required<number>();
  readonly disabled=input(false);
  readonly posMode=input(false);
+ readonly completed=input(false);
+ readonly canComplete=input(false);
+ readonly orderCompleted=output<void>();
+ readonly settlementReview=signal(false);
+ readonly settlementBusy=signal(false);
+ readonly settlementError=signal('');
  readonly kitchenReady=input(false);
  readonly lookupState=signal<'idle'|'loading'|'absent'|'found'|'error'>('idle');
  readonly lookupError=signal('');
@@ -95,7 +112,7 @@ export class CheckoutComponent {
   if(!uuid.test(a.operationId)||!hash.test(a.previewFingerprint)||a.preview?.orderId!==this.orderId()||!Number.isSafeInteger(a.preview.expectedOrderVersion)||a.preview.expectedOrderVersion<0||!Array.isArray(a.preview.itemDiscounts)||a.preview.itemDiscounts.length||a.preview.billDiscount!==null||(a.billId!==undefined&&!uuid.test(a.billId)))throw Error('Invalid recovery');
   return a;
  }
- constructor(){effect(()=>{const key=this.key();untracked(()=>{this.preview.set(null);this.bill.set(null);this.audit.set(null);this.auditError.set('');this.review.set(false);this.error.set('');this.blocked.set(false);this.attempt.set(null);this.lookupState.set('idle');this.lookupError.set('');try{this.attempt.set(this.read(key));}catch{this.blocked.set(true);this.error.set('Billing recovery storage unavailable or invalid. Issuance blocked.');}if(this.posMode()&&!this.attempt()&&!this.blocked())void this.discover();});});}
+ constructor(){effect(()=>{const key=this.key();untracked(()=>{this.settlementReview.set(false);this.settlementError.set('');this.preview.set(null);this.bill.set(null);this.audit.set(null);this.auditError.set('');this.review.set(false);this.error.set('');this.blocked.set(false);this.attempt.set(null);this.lookupState.set('idle');this.lookupError.set('');try{this.attempt.set(this.read(key));}catch{this.blocked.set(true);this.error.set('Billing recovery storage unavailable or invalid. Issuance blocked.');}if(this.posMode()&&!this.attempt()&&!this.blocked())void this.discover();});});}
  private message(e: unknown): string {
   const info = extractApiErrorInfo(e);
   if (info.status === 0) {
@@ -157,5 +174,17 @@ export class CheckoutComponent {
   }catch(e){if(this.key()===key&&this.bill()===b)this.auditError.set(this.message(e));}finally{this.auditBusy.set(false);}
  }
  updatePaymentStatus(status:string){const b=this.bill();if(b&&b.status!==status&&['issued','partially_paid','paid'].includes(status))this.bill.set({...b,status});}
+ async completeOrder(){
+  const b=this.bill();if(!b||b.status!=='paid'||!this.canComplete()||this.completed()||!this.settlementReview()||this.disabled()||this.busy()||this.settlementBusy())return;
+  const key=this.key(),id=this.orderId(),version=this.version();
+  this.settlementBusy.set(true);this.settlementError.set('');
+  try{
+   const result=await firstValueFrom(this.http.post<{orderId:string;billId:string;orderVersion:number;status:string}>(this.base+'/orders/'+encodeURIComponent(id)+'/complete',{expectedVersion:version},{headers:this.headers()}).pipe(timeout(15000)));
+   if(this.key()!==key)return;
+   if(!result||result.orderId!==id||result.billId!==b.id||result.orderVersion!==version+1||result.status!=='completed')throw Error('Unverified completion');
+   this.settlementReview.set(false);this.orderCompleted.emit();
+  }catch{if(this.key()===key)this.settlementError.set('Completion could not be verified. Refresh the order or retry the same version. Do not collect payment again.');}
+  finally{this.settlementBusy.set(false);}
+ }
  async retrieve(){if(this.busy()||this.disabled())return;this.bill.set(null);this.audit.set(null);this.auditError.set('');if(this.posMode()&&!this.attempt()){await this.discover();return;}await this.issue();}
 }

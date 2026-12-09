@@ -281,6 +281,7 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(4L,(long)(await Sql("SELECT next_number FROM public.restaurant_bill_sequences WHERE outlet_id=@o",("o",outlet)))!);
             Assert.Equal(3L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bills WHERE outlet_id=@o",("o",outlet)))!);
             Assert.Equal(3L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_events WHERE outlet_id=@o",("o",outlet)))!);
+            Assert.Equal(BillingOutcome.Conflict,(await billing.CompleteAsync(scope,order,3,ct)).Outcome);
             var payment=new RecordPaymentRequest(billId,Guid.NewGuid(),0,PaymentMethod.Cash,detail.Totals.TotalMinor,detail.Totals.TotalMinor+500);
             var emptyLedger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,billId,ct)).Data);
             Assert.Empty(emptyLedger.Payments);
@@ -334,6 +335,32 @@ public sealed class KotDispatchIntegrationTests
             var unchanged=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,order,ct)).Data);
             Assert.Equal("confirmed",unchanged.Order.Status);
             Assert.Equal(3L,unchanged.Order.Version);
+            var beforeClose=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table);
+            Assert.Equal(409,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Close,beforeClose.Version,null,ct)).StatusCode);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.CompleteAsync(foreignScope,order,3,ct)).Outcome);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.CompleteAsync(scope with {OutletId=other},order,3,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Forbidden,(await billing.CompleteAsync(scope with {ActorId=foreignActor},order,3,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Conflict,(await billing.CompleteAsync(scope,order,2,ct)).Outcome);
+            var completions=await Task.WhenAll(billing.CompleteAsync(scope,order,3,ct),billing.CompleteAsync(scope,order,3,ct));
+            Assert.All(completions,x=>Assert.Equal(BillingOutcome.Success,x.Outcome));
+            Assert.Equal(completions[0].Data,completions[1].Data);
+            Assert.Equal(4L,completions[0].Data!.OrderVersion);
+            Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_order_events WHERE order_id=@id AND event_type='completed'",("id",order)))!);
+            var occupied=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table);
+            Assert.Equal("occupied",occupied.Status);
+            Assert.Equal(409,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Close,occupied.Version,null,ct)).StatusCode);
+            foreach(var issuedOther in parallel){
+                var b=issuedOther.Data!;
+                var tender=new RecordPaymentRequest(b.Id,Guid.NewGuid(),0,PaymentMethod.Upi,b.Totals.TotalMinor,null);
+                Assert.Equal(BillingOutcome.Created,(await billing.RecordAsync(scope,tender,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(scope,b.OrderId,b.OrderVersion,ct)).Outcome);
+            }
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Close,occupied.Version,null,ct)).StatusCode);
+            var cleaning=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table);
+            Assert.Equal("cleaning",cleaning.Status);
+            Assert.Null(cleaning.SessionId);
+            Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(scope,order,3,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Success,(await billing.ReceiptAsync(scope,billId,ct)).Outcome);
         }finally{
             await using var cleanup=db.CreateCommand();
             cleanup.CommandText="""
