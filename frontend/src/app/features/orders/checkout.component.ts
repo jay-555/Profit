@@ -1,3 +1,4 @@
+import { PaymentRecordingComponent } from './payment-recording.component';
 import { Component, computed, effect, inject, input, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
@@ -26,10 +27,10 @@ function validTotals(t:Totals):boolean {
  return !!t && [t.subtotalMinor,t.discountMinor,t.serviceMinor,t.taxableMinor,t.taxMinor,t.totalMinor].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100000000000)
  && Number.isSafeInteger(t.roundingMinor)&&t.roundingMinor>=-49&&t.roundingMinor<=50&&t.discountMinor<=t.subtotalMinor&&t.totalMinor===t.taxableMinor+t.taxMinor+t.roundingMinor;
 }
-@Component({selector:'app-checkout',standalone:true,imports:[CurrencyPipe,DatePipe],template:`
+@Component({selector:'app-checkout',standalone:true,imports:[CurrencyPipe,DatePipe,PaymentRecordingComponent],template:`
 <section class="checkout" aria-label="Checkout workspace" [attr.aria-busy]="busy()">
 <h3>Checkout</h3>
-<p class="book-note">All kitchen tickets must be served before billing. Payment is not collected here.</p>
+<p class="book-note">All kitchen tickets must be served before billing. @if(posMode()){Payment recording is available after invoice issuance.}@else{Payment is not collected here.}</p>
 @if(posMode()){
  @if(lookupState()==='loading'){<p role="status">Checking for an existing bill…</p>}
  @if(lookupError()){<p role="status">{{lookupError()}}</p>}
@@ -54,7 +55,8 @@ function validTotals(t:Totals):boolean {
 <h4>Financial summary</h4><p class="book-note">Discounts are read-only until authorized discount policies are available.</p>
 <dl><dt>Subtotal</dt><dd>{{data.totals.subtotalMinor/100 | currency:'INR'}}</dd><dt>Discount</dt><dd>{{data.totals.discountMinor/100 | currency:'INR'}}</dd><dt>Service charge</dt><dd>{{data.totals.serviceMinor/100 | currency:'INR'}}</dd><dt>Taxable amount</dt><dd>{{data.totals.taxableMinor/100 | currency:'INR'}}</dd><dt>GST</dt><dd>{{data.totals.taxMinor/100 | currency:'INR'}}</dd><dt>Round-off</dt><dd>{{data.totals.roundingMinor/100 | currency:'INR'}}</dd><dt>Total payable</dt><dd><strong>{{data.totals.totalMinor/100 | currency:'INR'}}</strong></dd></dl>
 }
-@if(bill()){
+@if(bill();as issued){
+@if(posMode()){@for(billKey of [issued.id];track billKey){<app-payment-recording [scope]="scope()" [billId]="billKey" [totalMinor]="issued.totals.totalMinor" [disabled]="busy()||disabled()" (statusChanged)="updatePaymentStatus($event)" />}}
 <section aria-label="Bill audit history"><h4>Bill activity</h4>
 @if(auditError()){<p role="alert" class="desk-alert is-error">{{auditError()}}</p>}
 @if(audit();as page){@for(e of page.events;track e.version){<p><strong>{{e.eventType}}</strong> · Version {{e.version}}<br>{{e.occurredAt | date:'dd/MM/yyyy HH:mm:ss':'+0530'}} IST<br>Actor: {{e.actorId}}</p>}@empty{<p class="book-note">No events on this page.</p>}
@@ -152,5 +154,6 @@ export class CheckoutComponent {
    this.audit.set(p);
   }catch(e){if(this.key()===key&&this.bill()===b)this.auditError.set(this.message(e));}finally{this.auditBusy.set(false);}
  }
+ updatePaymentStatus(status:string){const b=this.bill();if(b&&b.status!==status&&['issued','partially_paid','paid'].includes(status))this.bill.set({...b,status});}
  async retrieve(){if(this.busy()||this.disabled())return;this.bill.set(null);this.audit.set(null);this.auditError.set('');if(this.posMode()&&!this.attempt()){await this.discover();return;}await this.issue();}
 }
