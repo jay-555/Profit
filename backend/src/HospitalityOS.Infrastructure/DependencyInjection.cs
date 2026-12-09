@@ -25,6 +25,7 @@ public static class DependencyInjection
         services.AddSingleton<IDbConnectionFactory, NpgsqlDbConnectionFactory>();
         services.AddScoped<ICurrentUserService, CurrentUserService>();
         services.AddScoped<TenantMembershipRepository>();
+        services.AddScoped<HospitalityOS.Application.Employees.IEmployeeInvitationRepository>(sp => sp.GetRequiredService<TenantMembershipRepository>());
         services.AddScoped<ITenantMembershipRepository>(sp => sp.GetRequiredService<TenantMembershipRepository>());
         services.AddScoped<ITenantRoleRepository>(sp => sp.GetRequiredService<TenantMembershipRepository>());
         services.AddScoped<IStaffOutletAssignments, StaffOutletAssignments>();

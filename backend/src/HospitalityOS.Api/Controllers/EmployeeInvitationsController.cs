@@ -1,0 +1,45 @@
+using HospitalityOS.Api.Authorization;
+using HospitalityOS.Application.Abstractions.Authentication;
+using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Application.Employees;
+using HospitalityOS.Domain.Constants;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Npgsql;
+
+namespace HospitalityOS.Api.Controllers;
+
+[ApiController]
+[Authorize(Policy=PolicyNames.RequireTenant)]
+[RequirePermission(Permissions.MembersManage)]
+[Route("api/tenants/current/members/invitations")]
+public sealed class EmployeeInvitationsController(ITenantContext tenant,ICurrentUserService user,EmployeeInvitationService service,IConfiguration config):ControllerBase
+{
+    [HttpPost]
+    public async Task<IActionResult> Create(CreateEmployeeInvitation input,CancellationToken ct)
+    {
+        if(!user.IsAuthenticated || user.UserId is not Guid actor)return Unauthorized();
+        if(tenant.TenantId is not Guid id)return BadRequest();
+        if(!config.GetValue<bool>("EmployeeInvitations:IntentEnabled"))
+            return Problem(statusCode:503,detail:"Employee invitation preparation is not enabled.");
+        try{return StatusCode(201,await service.CreateAsync(id,actor,input,ct));}
+        catch(EmployeeInvitationException e){return Problem(statusCode:e.Status,detail:e.Message);}
+        catch(PostgresException e) when(e.SqlState=="42P01" || e.SqlState=="3F000")
+        {return Problem(statusCode:503,detail:"Employee invitation schema is not installed.");}
+        catch(PostgresException e) when(e.SqlState=="23505")
+        {return Problem(statusCode:409,detail:"An invitation already exists. Refresh before retrying.");}
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> List([FromQuery]int offset=0,[FromQuery]int limit=50,CancellationToken ct=default)
+    {
+        if(!user.IsAuthenticated || user.UserId is not Guid actor)return Unauthorized();
+        if(tenant.TenantId is not Guid id)return BadRequest();
+        if(!config.GetValue<bool>("EmployeeInvitations:IntentEnabled"))
+            return Problem(statusCode:503,detail:"Employee invitation preparation is not enabled.");
+        try{return Ok(await service.ListAsync(id,actor,offset,limit,ct));}
+        catch(EmployeeInvitationException e){return Problem(statusCode:e.Status,detail:e.Message);}
+        catch(PostgresException e) when(e.SqlState=="42P01" || e.SqlState=="3F000")
+        {return Problem(statusCode:503,detail:"Employee invitation schema is not installed.");}
+    }
+}
