@@ -281,12 +281,53 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(4L,(long)(await Sql("SELECT next_number FROM public.restaurant_bill_sequences WHERE outlet_id=@o",("o",outlet)))!);
             Assert.Equal(3L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bills WHERE outlet_id=@o",("o",outlet)))!);
             Assert.Equal(3L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_events WHERE outlet_id=@o",("o",outlet)))!);
+            var payment=new RecordPaymentRequest(billId,Guid.NewGuid(),0,PaymentMethod.Cash,detail.Totals.TotalMinor,detail.Totals.TotalMinor+500);
+            var emptyLedger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,billId,ct)).Data);
+            Assert.Empty(emptyLedger.Payments);
+            Assert.Equal(detail.Totals.TotalMinor,emptyLedger.RemainingMinor);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.RecordAsync(scope with {OutletId=other},payment,ct)).Outcome);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.RecordAsync(foreignScope,payment,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Forbidden,(await billing.RecordAsync(scope with {ActorId=foreignActor},payment,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Conflict,(await billing.RecordAsync(scope,payment with {ExpectedVersion=1},ct)).Outcome);
+            Assert.Equal(BillingOutcome.Invalid,(await billing.RecordAsync(scope,payment with {AmountMinor=1},ct)).Outcome);
+            Assert.Equal(BillingOutcome.Invalid,(await billing.RecordAsync(scope,payment with {CashTenderedMinor=1},ct)).Outcome);
+            // Inject failure after bill update and audit insert. All writes must roll back.
+            await Sql("CREATE FUNCTION public.payment_fixture_fail() RETURNS trigger LANGUAGE plpgsql AS $payment$ BEGIN IF NEW.outlet_id::text = TG_ARGV[0] THEN RAISE EXCEPTION 'forced payment failure'; END IF; RETURN NEW; END; $payment$");
+            try{
+                await Sql("CREATE TRIGGER payment_fixture_fail BEFORE INSERT ON public.restaurant_bill_payments FOR EACH ROW EXECUTE FUNCTION public.payment_fixture_fail('"+outlet.ToString("D")+"')");
+                Assert.Equal(BillingOutcome.Unavailable,(await billing.RecordAsync(scope,payment,ct)).Outcome);
+                Assert.Empty(Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,billId,ct)).Data).Payments);
+                Assert.Equal("issued",Assert.IsType<IssuedBill>((await billing.DetailAsync(scope,billId,ct)).Data).Status);
+                Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_events WHERE bill_id=@b",("b",billId)))!);
+            }finally{
+                await Sql("DROP TRIGGER IF EXISTS payment_fixture_fail ON public.restaurant_bill_payments");
+                await Sql("DROP FUNCTION IF EXISTS public.payment_fixture_fail()");
+            }
+            var paid=await Task.WhenAll(billing.RecordAsync(scope,payment,ct),billing.RecordAsync(scope,payment,ct));
+            Assert.Single(paid.Where(x=>x.Outcome==BillingOutcome.Created));
+            Assert.Single(paid.Where(x=>x.Outcome==BillingOutcome.Success));
+            Assert.Equal(paid[0].Data,paid[1].Data);
+            Assert.Equal(500L,paid[0].Data!.ChangeMinor);
+            Assert.Equal(0L,paid[0].Data!.RemainingMinor);
+            Assert.Equal(1L,paid[0].Data!.ResultingBillVersion);
+            Assert.Equal(BillingOutcome.Conflict,(await billing.RecordAsync(scope,payment with {OperationId=Guid.NewGuid()},ct)).Outcome);
+            Assert.Equal(BillingOutcome.Conflict,(await billing.RecordAsync(scope,payment with {CashTenderedMinor=payment.CashTenderedMinor+1},ct)).Outcome);
+            var ledger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,billId,ct)).Data);
+            Assert.Equal("paid",ledger.Status);
+            Assert.Equal(ledger.TotalMinor,ledger.PaidMinor);
+            Assert.Equal(0L,ledger.RemainingMinor);
+            Assert.Single(ledger.Payments);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.LedgerAsync(foreignScope,billId,ct)).Outcome);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.LedgerAsync(scope with {OutletId=other},billId,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Forbidden,(await billing.LedgerAsync(scope with {ActorId=foreignActor},billId,ct)).Outcome);
+            Assert.Equal(2L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_events WHERE bill_id=@b",("b",billId)))!);
             var unchanged=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,order,ct)).Data);
             Assert.Equal("confirmed",unchanged.Order.Status);
             Assert.Equal(3L,unchanged.Order.Version);
         }finally{
             await using var cleanup=db.CreateCommand();
             cleanup.CommandText="""
+                DELETE FROM public.restaurant_bill_payments WHERE outlet_id=@o;
                 DELETE FROM public.restaurant_bill_events WHERE outlet_id=@o;
                 DELETE FROM public.restaurant_bill_tax_components WHERE outlet_id=@o;
                 DELETE FROM public.restaurant_bill_lines WHERE outlet_id=@o;
