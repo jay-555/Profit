@@ -88,6 +88,19 @@ public sealed class EmployeeHttpSecurityTests
         await Request(client,HttpMethod.Get,Root,403,owner);
         await Request(client,HttpMethod.Get,Root,403,outsider,tenant);
         await Request(client,HttpMethod.Post,Root,403,staff,tenant,Body(role));
+        // Verify a short-lived permission grant and revocation with the same signed identity.
+        await Sql("""
+            INSERT INTO public.tenant_permission_overrides(member_id,permission_key,allowed,expires_at)
+            SELECT id,'members:manage',true,clock_timestamp()+interval '5 minutes'
+            FROM public.tenant_members WHERE tenant_id=@tenant AND user_id=@staff
+            """,("tenant",tenant),("staff",staff));
+        await Request(client,HttpMethod.Get,Root,200,staff,tenant);
+        await Sql("""
+            UPDATE public.tenant_permission_overrides SET expires_at=clock_timestamp()-interval '1 minute'
+            WHERE member_id IN (SELECT id FROM public.tenant_members WHERE tenant_id=@tenant AND user_id=@staff)
+            AND permission_key='members:manage'
+            """,("tenant",tenant),("staff",staff));
+        await Request(client,HttpMethod.Get,Root,403,staff,tenant);
         await Request(client,HttpMethod.Post,Root,403,owner,tenant,Body(ownerRole));
         using(var disabledFactory=new Factory(connection,false))
         using(var disabled=disabledFactory.CreateClient(new WebApplicationFactoryClientOptions{BaseAddress=new Uri("https://localhost")}))
@@ -105,7 +118,12 @@ public sealed class EmployeeHttpSecurityTests
         await Request(client,HttpMethod.Get,accept,404,outsider);
         await Request(client,HttpMethod.Get,accept,200,recipient);
         await Request(client,HttpMethod.Post,accept+"/accept",409,recipient,body:new {version=version+1});
-        await Request(client,HttpMethod.Post,accept+"/accept",200,recipient,body:new {version});
+        var accepted=await Request(client,HttpMethod.Post,accept+"/accept",200,recipient,body:new {version});
+        var member=accepted.GetProperty("memberId").GetGuid();
+        var history="/api/tenants/current/members/"+member+"/employee-details/history";
+        await Request(client,HttpMethod.Get,history,200,owner,tenant);
+        await Request(client,HttpMethod.Get,history,404,outsider,other);
+        await Request(client,HttpMethod.Get,history,403,recipient,tenant);
         await Sql("UPDATE public.tenant_members SET is_active=false WHERE tenant_id=@tenant AND user_id=@recipient",("tenant",tenant),("recipient",recipient));
         await Request(client,HttpMethod.Post,accept+"/accept",409,recipient,body:new {version});
         await Sql("UPDATE public.tenant_members SET is_active=false WHERE tenant_id=@tenant AND user_id=@owner",("tenant",tenant),("owner",owner));

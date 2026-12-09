@@ -16,3 +16,6 @@ Deterministic hash-tagged employee candidate package with prerequisite/Auth colu
 
 ## EMP-6F — offline provider verification
 Adds isolated HTTP provider contract tests, stricter Auth base URL validation, existing-account recovery guidance and identity-bound acceptance review. Live SMTP, provider callbacks and actual password recovery remain staging gates. See emp-6f-provider-verification.md. CI pending; no live emails or flag activation.
+
+## EMP-6G — staging validation foundation
+Merged current dev POS changes preserving combined browser and database gates. Explicit false employee flag defaults, expired override and owner-only audit HTTP regression assertions, and staging evidence checklist. No hosted deployment or real provider calls; fresh CI pending. See emp-6g-staging-validation.md.
