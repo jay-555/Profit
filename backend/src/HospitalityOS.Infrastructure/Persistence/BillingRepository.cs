@@ -9,7 +9,7 @@ using Npgsql;
 
 namespace HospitalityOS.Infrastructure.Persistence;
 
-public sealed partial class BillingRepository(IConfiguration configuration) : IBillingRepository
+public sealed partial class BillingRepository(IConfiguration configuration) : IBillingRepository, IBillPaymentRepository
 {
     public async Task<BillingResult<BillPreview>> PreviewAsync(BillingScope scope, BillPreviewRequest request, CancellationToken ct)
     {
