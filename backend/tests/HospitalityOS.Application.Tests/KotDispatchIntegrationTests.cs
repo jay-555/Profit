@@ -31,6 +31,8 @@ public sealed class KotDispatchIntegrationTests
         Assert.Equal("YES",await Sql("SELECT current_setting('hospitalityos.disposable',true)"));
         var foreignTenant=Guid.NewGuid();var foreignActor=Guid.NewGuid();var foreignOutlet=Guid.NewGuid();var other=Guid.NewGuid();var outlet=Guid.NewGuid();var category=Guid.NewGuid();var stationA=Guid.NewGuid();var stationB=Guid.NewGuid();
         var menuA=Guid.NewGuid();var menuB=Guid.NewGuid();var order=Guid.NewGuid();var dispatch=Guid.NewGuid();
+        var customerPhone="+919"+Random.Shared.NextInt64(100000000,999999999).ToString();
+        var foreignPhone="+918"+Random.Shared.NextInt64(100000000,999999999).ToString();
         try{
             await Sql("INSERT INTO auth.users(id,email) VALUES(@a,@email)",("a",foreignActor),("email",foreignActor+"@example.invalid"));
             await Sql("INSERT INTO public.tenants(id,name,slug) VALUES(@t,'Billing isolation',@slug)",("t",foreignTenant),("slug",foreignTenant.ToString()));
@@ -42,6 +44,26 @@ public sealed class KotDispatchIntegrationTests
             var table=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'KOT',4) RETURNING id",("o",outlet),("a",area)))!;
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Open,0,2,ct)).StatusCode);
             var session=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table).SessionId!.Value;
+            // Customer identity is tenant-wide; session attachment is outlet-scoped.
+            var customerId=(Guid)(await Sql("INSERT INTO public.restaurant_customers(tenant_id,phone,display_name) VALUES(@t,@p,'Local fixture customer') RETURNING id",("t",tenant),("p",customerPhone)))!;
+            var foreignCustomerId=(Guid)(await Sql("INSERT INTO public.restaurant_customers(tenant_id,phone,display_name) VALUES(@t,@p,'Foreign fixture customer') RETURNING id",("t",foreignTenant),("p",customerPhone)))!;
+            await Sql("INSERT INTO public.restaurant_customers(tenant_id,phone,display_name) VALUES(@t,@p,'Foreign only')",("t",foreignTenant),("p",foreignPhone));
+            Assert.Equal(new DiningCustomerMatch("Local fixture customer"),await dining.FindCustomerAsync(tenant,outlet,actor,customerPhone,ct));
+            Assert.Equal(new DiningCustomerMatch("Local fixture customer"),await dining.FindCustomerAsync(tenant,other,actor,customerPhone,ct));
+            Assert.Equal(new DiningCustomerMatch("Foreign fixture customer"),await dining.FindCustomerAsync(foreignTenant,foreignOutlet,foreignActor,customerPhone,ct));
+            Assert.Null(await dining.FindCustomerAsync(tenant,outlet,actor,foreignPhone,ct));
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>dining.FindCustomerAsync(tenant,outlet,foreignActor,customerPhone,ct));
+            var input=new DiningCustomerInput(customerPhone,"Do not overwrite");
+            Assert.Equal(404,(await dining.AttachCustomerAsync(tenant,other,actor,session,input,ct)).StatusCode);
+            Assert.Equal(404,(await dining.AttachCustomerAsync(foreignTenant,foreignOutlet,foreignActor,session,input,ct)).StatusCode);
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>dining.AttachCustomerAsync(tenant,outlet,foreignActor,session,input,ct));
+            var fkFailure=await Assert.ThrowsAsync<PostgresException>(()=>Sql("INSERT INTO public.dining_session_customers(session_id,outlet_id,tenant_id,customer_id,linked_by) VALUES(@s,@o,@t,@c,@a)",("s",session),("o",outlet),("t",tenant),("c",foreignCustomerId),("a",actor)));
+            Assert.Equal(PostgresErrorCodes.ForeignKeyViolation,fkFailure.SqlState);
+            var outletFailure=await Assert.ThrowsAsync<PostgresException>(()=>Sql("INSERT INTO public.dining_session_customers(session_id,outlet_id,tenant_id,customer_id,linked_by) VALUES(@s,@o,@t,@c,@a)",("s",session),("o",other),("t",tenant),("c",customerId),("a",actor)));
+            Assert.Equal(PostgresErrorCodes.ForeignKeyViolation,outletFailure.SqlState);
+            Assert.Equal(204,(await dining.AttachCustomerAsync(tenant,outlet,actor,session,input,ct)).StatusCode);
+            Assert.Equal(customerId,await Sql("SELECT customer_id FROM public.dining_session_customers WHERE session_id=@s",("s",session)));
+            Assert.Equal(new DiningCustomerMatch("Local fixture customer"),await dining.FindCustomerAsync(tenant,outlet,actor,customerPhone,ct));
             await Sql("INSERT INTO public.menu_categories(id,tenant_id,name,slug) VALUES(@c,@t,'KOT test',@slug)",("c",category),("t",tenant),("slug",category.ToString()));
             foreach(var (station,menu,name) in new[]{(stationA,menuA,"Hot"),(stationB,menuB,"Cold")}){
                 await Sql("INSERT INTO public.kitchen_stations(id,tenant_id,outlet_id,name) VALUES(@s,@t,@o,@n)",("s",station),("t",tenant),("o",outlet),("n",name));
@@ -416,6 +438,8 @@ public sealed class KotDispatchIntegrationTests
                 DELETE FROM public.restaurant_order_item_modifiers WHERE outlet_id=@o;
                 DELETE FROM public.restaurant_order_items WHERE outlet_id=@o;
                 DELETE FROM public.restaurant_orders WHERE outlet_id=@o;
+                DELETE FROM public.dining_session_customers WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_customers WHERE (tenant_id=@t AND phone=@phone) OR tenant_id=@ft;
                 DELETE FROM public.dining_session_table_assignments WHERE outlet_id=@o;
                 DELETE FROM public.dining_sessions WHERE outlet_id=@o;
                 DELETE FROM public.live_dining_tables WHERE outlet_id=@o;
@@ -428,6 +452,7 @@ public sealed class KotDispatchIntegrationTests
                 DELETE FROM public.tenants WHERE id=@ft;
                 DELETE FROM auth.users WHERE id=@fa;
                 """;
+            cleanup.Parameters.AddWithValue("phone",customerPhone);
             cleanup.Parameters.AddWithValue("fo",foreignOutlet);cleanup.Parameters.AddWithValue("ft",foreignTenant);cleanup.Parameters.AddWithValue("fa",foreignActor);
             cleanup.Parameters.AddWithValue("other",other);cleanup.Parameters.AddWithValue("o",outlet);cleanup.Parameters.AddWithValue("t",tenant);
             cleanup.Parameters.AddWithValue("m1",menuA);cleanup.Parameters.AddWithValue("m2",menuB);cleanup.Parameters.AddWithValue("c",category);
