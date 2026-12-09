@@ -1,7 +1,7 @@
-import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { HttpClient, HttpContext } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
@@ -9,7 +9,7 @@ import { extractApiErrorMessage, SKIP_UNAUTHORIZED_REDIRECT } from '../../core/h
 import { environment } from '../../../environments/environment';
 interface Review {id:string;restaurant:string;role:string;state:string;version:number;expiresAt:string;passwordSetupRequired:boolean;}
 @Component({
- selector:'app-employee-acceptance',standalone:true,imports:[FormsModule],
+ selector:'app-employee-acceptance',standalone:true,imports:[FormsModule,RouterLink],
  template:`
  <div class="auth-shell"><div class="card">
  <h1>Employee invitation</h1>
@@ -22,6 +22,7 @@ interface Review {id:string;restaurant:string;role:string;state:string;version:n
    <div class="form-field"><label for="employee-password">Password</label><input id="employee-password" name="password" type="password" required [(ngModel)]="password" autocomplete="current-password"/></div>
    <button class="btn btn-primary" [disabled]="busy()||!signIn.valid">Sign in to review invitation</button>
    </form>
+   <p>Never set a password or forgot it? <a routerLink="/forgot-password">Recover your account</a>, then reopen this invitation link.</p>
  } @else if(ready() && auth.isAuthenticated() && valid){
    <p>Signed in as {{auth.user()?.email}}</p>
    <button type="button" [disabled]="busy()" (click)="switchAccount()">Use another account</button>
@@ -45,20 +46,21 @@ export class EmployeeAcceptanceComponent {
  readonly id=this.route.snapshot.queryParamMap.get('invitationId')??'';
  readonly valid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(this.id);
  private readonly url=environment.apiBaseUrl+'/staff/invitations/'+this.id;
- readonly ready=signal(false);readonly busy=signal(false);readonly error=signal('');readonly review=signal<Review|null>(null);
+ readonly ready=signal(false);readonly busy=signal(false);readonly error=signal('');private readonly reviewed=signal<{userId:string;value:Review}|null>(null);
+ readonly review=computed(()=>{const entry=this.reviewed();return entry&&entry.userId===this.auth.user()?.id?entry.value:null;});
  email='';password='';newPassword='';confirm='';private destroyed=false;
  constructor(){inject(DestroyRef).onDestroy(()=>{this.destroyed=true;this.password=this.newPassword=this.confirm='';});void this.initialize();}
  private async initialize(){try{await this.auth.initialize();if(this.destroyed)return;this.ready.set(true);
    if(!this.valid){this.error.set('Invalid invitation link. Ask your restaurant for a new invitation.');return;}
    // Supabase consumes callback credentials during initialization; keep only the invitation UUID.
-   if(window.location.hash)window.history.replaceState(null,'',window.location.pathname+'?invitationId='+encodeURIComponent(this.id));
+   window.history.replaceState(null,'',window.location.pathname+'?invitationId='+encodeURIComponent(this.id));
    if(this.auth.isAuthenticated())await this.load();
  }catch(e){if(!this.destroyed)this.error.set(extractApiErrorMessage(e));}}
  private same(user:string|undefined){return !this.destroyed&&!!user&&this.auth.user()?.id===user;}
  async load(){if(!this.valid||this.busy()||!this.auth.isAuthenticated())return;const user=this.auth.user()?.id;
-   this.busy.set(true);this.review.set(null);this.error.set('');
+   this.busy.set(true);this.reviewed.set(null);this.error.set('');
    try{const value=await firstValueFrom(this.http.get<Review>(this.url,{context:new HttpContext().set(SKIP_UNAUTHORIZED_REDIRECT,true)}));
-     if(this.same(user))this.review.set(value);
+     if(user&&this.same(user))this.reviewed.set({userId:user,value});
    }catch(e){if(this.same(user))this.error.set(extractApiErrorMessage(e));}
    finally{if(!this.destroyed)this.busy.set(false);}
  }
@@ -68,7 +70,7 @@ export class EmployeeAcceptanceComponent {
    finally{this.password='';if(!this.destroyed)this.busy.set(false);}
    if(!this.destroyed&&this.auth.isAuthenticated())await this.load();
  }
- async switchAccount(){if(this.busy())return;this.review.set(null);this.error.set('');this.newPassword=this.confirm='';await this.auth.logout('/staff/accept-invitation?invitationId='+encodeURIComponent(this.id));}
+ async switchAccount(){if(this.busy())return;this.reviewed.set(null);this.error.set('');this.newPassword=this.confirm='';await this.auth.logout('/staff/accept-invitation?invitationId='+encodeURIComponent(this.id));}
  async setPassword(){const i=this.review(),user=this.auth.user()?.id;if(this.busy()||!i?.passwordSetupRequired||!user||this.newPassword.length<8||this.newPassword!==this.confirm)return;
    this.busy.set(true);this.error.set('');
    try{const result=await this.auth.updatePassword(this.newPassword);if(!result.success)throw Error(result.error||'Password setup failed.');}
@@ -78,7 +80,7 @@ export class EmployeeAcceptanceComponent {
  }
  async accept(){const i=this.review(),user=this.auth.user()?.id;if(this.busy()||!i||!user||(i.passwordSetupRequired&&i.state!=='accepted'))return;
    this.busy.set(true);this.error.set('');
-   try{const result=await firstValueFrom(this.http.post<{tenantId:string;memberId:string}>(this.url+'/accept',{version:i.version}));
+   try{const result=await firstValueFrom(this.http.post<{tenantId:string;memberId:string}>(this.url+'/accept',{version:i.version},{context:new HttpContext().set(SKIP_UNAUTHORIZED_REDIRECT,true)}));
      if(!this.same(user))return;const tenants=await this.tenant.loadUserTenants();
      if(!this.same(user))return;const selected=tenants.find(t=>t.tenantId===result.tenantId);
      if(!selected)throw Error('Membership is not available. Refresh or contact your administrator.');

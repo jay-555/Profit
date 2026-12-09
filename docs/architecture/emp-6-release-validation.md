@@ -13,3 +13,6 @@ Adds owner-scoped member event history (latest 100, no sensitive payload), inclu
 
 ## EMP-6E — migration rehearsal reconciliation
 Deterministic hash-tagged employee candidate package with prerequisite/Auth column and partial-schema checks; populated staff/outlet upgrade fingerprints, atomic rollback, replay refusal and security recheck. Existing CI runs the enhanced rehearsal. See emp-6e-migration-runbook.md for hosted release sequence. No final versioned migration yet: prerequisite provenance and CLI generation remain mandatory. CI pending.
+
+## EMP-6F — offline provider verification
+Adds isolated HTTP provider contract tests, stricter Auth base URL validation, existing-account recovery guidance and identity-bound acceptance review. Live SMTP, provider callbacks and actual password recovery remain staging gates. See emp-6f-provider-verification.md. CI pending; no live emails or flag activation.
