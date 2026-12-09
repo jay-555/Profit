@@ -44,17 +44,19 @@ export class OrderWorkspaceComponent {
   readonly isPos=this.route.snapshot.data['pos']===true;
   readonly cartExpanded=signal(false);
   readonly cartCount=computed(()=>this.details()?.items.reduce((sum,line)=>sum+line.quantity,0)??0);
-  private readonly host=inject(ElementRef<HTMLElement>);
+  private readonly host:ElementRef<HTMLElement>=inject(ElementRef);
   private cartFrame:number|undefined;
   private scrollToControl(selector:string){
     if(!this.isPos)return;
     if(this.cartFrame!==undefined)cancelAnimationFrame(this.cartFrame);
     this.cartFrame=requestAnimationFrame(()=>{
       this.cartFrame=undefined;
-      const toggle=this.host.nativeElement.querySelector<HTMLElement>('.pos-cart-toggle');
+      const root:HTMLElement=this.host.nativeElement;
+      const toggle=root.querySelector<HTMLElement>('.pos-cart-toggle');
       if(!toggle||!toggle.getClientRects().length)return;
-      const target=this.host.nativeElement.querySelector<HTMLElement>(selector);
-      target?.focus({preventScroll:true});target?.scrollIntoView({block:'start',behavior:'instant'});
+      const target=root.querySelector<HTMLElement>(selector);
+      if(!target?.getClientRects().length)return;
+      target.focus({preventScroll:true});target.scrollIntoView({block:'start',behavior:'auto'});
     });
   }
   toggleCart(){
