@@ -442,6 +442,20 @@ public sealed class KotDispatchIntegrationTests
             var cleaning=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table);
             Assert.Equal("cleaning",cleaning.Status);
             Assert.Null(cleaning.SessionId);
+            var history=Assert.IsType<HistoricalBillPage>((await billing.HistoryAsync(scope,null,null,null,"paid",0,2,ct)).Data);
+            Assert.Equal(2,history.Bills.Count);Assert.True(history.HasMore);
+            Assert.All(history.Bills,b=>{Assert.True(b.SessionClosed);Assert.Equal("completed",b.OrderStatus);});
+            var nextHistory=Assert.IsType<HistoricalBillPage>((await billing.HistoryAsync(scope,null,null,null,"paid",2,2,ct)).Data);
+            Assert.Equal(2,nextHistory.Bills.Count);Assert.False(nextHistory.HasMore);
+            Assert.Empty(history.Bills.Select(b=>b.Id).Intersect(nextHistory.Bills.Select(b=>b.Id)));
+            var exact=Assert.IsType<HistoricalBillPage>((await billing.HistoryAsync(scope,detail.BillNumber,null,null,null,0,50,ct)).Data);
+            Assert.Equal(billId,Assert.Single(exact.Bills).Id);
+            Assert.Empty(Assert.IsType<HistoricalBillPage>((await billing.HistoryAsync(scope with {OutletId=other},null,null,null,null,0,50,ct)).Data).Bills);
+            Assert.Empty(Assert.IsType<HistoricalBillPage>((await billing.HistoryAsync(foreignScope,null,null,null,null,0,50,ct)).Data).Bills);
+            Assert.Equal(BillingOutcome.Forbidden,(await billing.HistoryAsync(scope with {ActorId=foreignActor},null,null,null,null,0,50,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Invalid,(await billing.HistoryAsync(scope,null,null,null,"invalid",0,50,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Invalid,(await billing.HistoryAsync(scope,null,null,null,null,0,101,ct)).Outcome);
+            Assert.Empty(Assert.IsType<HistoricalBillPage>((await billing.HistoryAsync(scope,null,DateTimeOffset.UtcNow.AddDays(1),null,null,0,50,ct)).Data).Bills);
             Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(scope,order,3,ct)).Outcome);
             Assert.Equal(BillingOutcome.Success,(await billing.ReceiptAsync(scope,billId,ct)).Outcome);
         }finally{
