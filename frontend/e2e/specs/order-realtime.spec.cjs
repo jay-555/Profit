@@ -164,7 +164,12 @@ test('remote order updates preserve unsaved notes and reject stale saves',async(
  await b.getByRole('button',{name:'Discard unsaved edits and refresh'}).click();
  await expect(lineB).toContainText('₹250.00');
  await expect(notes).toHaveValue('');
+ await expect(notes).toBeEnabled();
+ await expect(b.getByRole('button',{name:'Save notes'})).toBeDisabled();
  await notes.fill('Reviewed note');
+ await expect(second.getByText(/Unsaved edits: save or discard/)).toBeVisible();
+ await expect(notes).toHaveValue('Reviewed note');
+ await expect(b.getByRole('button',{name:'Save notes'})).toBeEnabled();
  await b.getByRole('button',{name:'Save notes'}).click();
  await expect(second.getByText(/Unsaved edits: save or discard/)).toHaveCount(0);
  expect(f.mutations.map(m=>m.action)).toEqual(['create','add','update','update']);

@@ -15,6 +15,7 @@ public static class KotLifecycle
 public interface IKotRepository
 {
     Task<KotResult> ListAsync(Guid tenant,Guid outlet,Guid actor,Guid? station,string? status,int offset,int limit,CancellationToken ct);
+    Task<KotResult> OrderTicketsAsync(Guid tenant,Guid outlet,Guid actor,Guid order,CancellationToken ct);
     Task<KotResult> DetailAsync(Guid tenant,Guid outlet,Guid actor,Guid ticket,CancellationToken ct);
     Task<KotResult> EventsAsync(Guid tenant,Guid outlet,Guid actor,Guid ticket,int offset,int limit,CancellationToken ct);
     Task<KotResult> TransitionAsync(Guid tenant,Guid outlet,Guid actor,Guid ticket,long version,string action,CancellationToken ct);

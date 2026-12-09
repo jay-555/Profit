@@ -13,3 +13,5 @@ export const DESK_ACCESS = {
   setup: 'tenant:manage',
   team: 'members:read'
 } as const satisfies Record<string, Permission>;
+
+export const POS_ACCESS = [DESK_ACCESS.orders, DESK_ACCESS.menu, DESK_ACCESS.liveTables] as const;

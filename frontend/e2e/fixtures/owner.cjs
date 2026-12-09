@@ -7,10 +7,10 @@ const token = 'browser-fixture-only';
 // Simulate the API's effective permission contract, rather than relying on client fallback.
 const ownerPermissions = ['tenant:read','tenant:manage','members:read','members:manage','roles:read','roles:manage','tables:read','tables:manage','orders:read','orders:create','orders:update','orders:cancel','kot:read','kot:create','kot:update_status','billing:read','properties:read','properties:manage','bookings:read','bookings:manage','guests:read','guests:manage','reports:read','menu:read','menu:manage','menu:toggle_availability','inventory:read','inventory:manage'];
 const viewerPermissions = ['tenant:read','properties:read','bookings:read','guests:read','reports:read','menu:read','inventory:read'];
-async function installOwner(context, { role = 'owner', multiple = false, scopedHandler } = {}) {
+async function installOwner(context, { role = 'owner', multiple = false, scopedHandler, permissions: explicitPermissions, noOutlets = false } = {}) {
   const requests = [];
-  if (!['owner','viewer'].includes(role)) throw new Error('Unsupported browser fixture role: '+role);
-  const permissions = role === 'owner' ? ownerPermissions : viewerPermissions;
+  if (!['owner','viewer','cashier_demo'].includes(role)) throw new Error('Unsupported browser fixture role: '+role);
+  const permissions = explicitPermissions ?? (role === 'owner' ? ownerPermissions : viewerPermissions);
   const tenants = [{tenantId,name:'Fixture Restaurant',slug:'fixture',role,permissions}];
   if (multiple) tenants.push({tenantId:'10000000-0000-0000-0000-000000000002',name:'Second Restaurant',slug:'second',role,permissions});
   await context.addInitScript(({actor,token})=>{
@@ -38,7 +38,7 @@ async function installOwner(context, { role = 'owner', multiple = false, scopedH
     if(url.pathname==='/api/admin/restaurants/access') return respond({isPlatformAdmin:false});
     if(headers['x-tenant-id']!==tenantId) return respond({detail:'Invalid fixture tenant'},403);
     if(url.pathname==='/api/tenants/current/setup') return respond({tradingName:'Fixture Restaurant',outletName:'Main hall',currency:'INR',timezone:'Asia/Kolkata',city:'Jaipur',closures:[],isComplete:true});
-    if(url.pathname==='/api/tenants/current/outlet-context/available') return respond(outlets);
+    if(url.pathname==='/api/tenants/current/outlet-context/available') return respond(noOutlets ? [] : outlets);
     if(url.pathname==='/api/tenants/current/outlet-context') {
       const selected=outlets.find(o=>o.id===headers['x-outlet-id']);
       return selected?respond(selected):respond({detail:'Invalid fixture outlet'},403);

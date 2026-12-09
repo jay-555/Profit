@@ -8,6 +8,8 @@ public sealed partial class KotRepository
 {
     public Task<KotResult> ListAsync(Guid tenant,Guid outlet,Guid actor,Guid? station,string? status,int offset,int limit,CancellationToken ct)
         => Execute(tenant,outlet,actor,Guid.Empty,"list",0,station,status,offset,limit,ct);
+    public Task<KotResult> OrderTicketsAsync(Guid tenant,Guid outlet,Guid actor,Guid order,CancellationToken ct)
+        => Execute(tenant,outlet,actor,order,"order-tickets",0,null,null,0,50,ct);
     public Task<KotResult> DetailAsync(Guid tenant,Guid outlet,Guid actor,Guid ticket,CancellationToken ct)
         => Execute(tenant,outlet,actor,ticket,"detail",0,null,null,0,50,ct);
     public Task<KotResult> EventsAsync(Guid tenant,Guid outlet,Guid actor,Guid ticket,int offset,int limit,CancellationToken ct)
@@ -23,6 +25,7 @@ public sealed partial class KotRepository
             await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection") ?? throw new InvalidOperationException("Missing database connection"));
             await c.OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
             await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,write ? Permissions.KotUpdateStatus : Permissions.KotRead,ct);
+            if(action=="order-tickets") await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.OrdersRead,ct);
             if(write) await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);
             NpgsqlCommand Sql(string sql){
                 var cmd=new NpgsqlCommand(sql,c,tx);
@@ -36,6 +39,14 @@ public sealed partial class KotRepository
             const string scope="tenant_id=@tenant AND outlet_id=@outlet";
             const string columns="id,station_id,station_name,status,version";
             static KotTicket Ticket(NpgsqlDataReader rd)=>new(rd.GetGuid(0),rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetInt64(4));
+            if(action=="order-tickets"){
+                await using(var exists=Sql("SELECT 1 FROM public.restaurant_orders WHERE "+scope+" AND id=@ticket"))
+                    if(await exists.ExecuteScalarAsync(ct) is null) return new(404);
+                var rows=new List<KotTicket>();
+                await using(var cmd=Sql("SELECT "+columns+" FROM public.restaurant_kot_tickets WHERE "+scope+" AND order_id=@ticket ORDER BY station_id,id"))
+                await using(var rd=await cmd.ExecuteReaderAsync(ct)) while(await rd.ReadAsync(ct)) rows.Add(Ticket(rd));
+                await tx.CommitAsync(ct);return new(200,rows.ToArray());
+            }
             if(action=="list"){
                 var rows=new List<KotTicket>();
                 await using(var cmd=Sql("SELECT "+columns+" FROM public.restaurant_kot_tickets WHERE "+scope+" AND (@station IS NULL OR station_id=@station) AND (@status IS NULL OR status=@status) ORDER BY created_at,id OFFSET @offset LIMIT @limit"))

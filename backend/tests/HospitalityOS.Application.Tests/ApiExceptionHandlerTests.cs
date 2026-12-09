@@ -162,6 +162,8 @@ public class ApiExceptionHandlerTests
             Task.FromResult(new BillingResult<BillPreview>(outcome, ErrorCode: code));
         public Task<BillingResult<IssuedBill>> IssueAsync(BillingScope scope, BillIssueRequest request, CancellationToken ct) =>
             Task.FromResult(new BillingResult<IssuedBill>(outcome, ErrorCode: code));
+        public Task<BillingResult<IssuedBill>> ByOrderAsync(BillingScope scope, Guid orderId, CancellationToken ct) =>
+            Task.FromResult(new BillingResult<IssuedBill>(outcome, ErrorCode: code));
         public Task<BillingResult<IssuedBill>> DetailAsync(BillingScope scope, Guid billId, CancellationToken ct) =>
             Task.FromResult(new BillingResult<IssuedBill>(outcome, ErrorCode: code));
         public Task<BillingResult<BillAuditPage>> EventsAsync(BillingScope scope, Guid billId, int offset, int limit, CancellationToken ct) =>
