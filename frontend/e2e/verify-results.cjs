@@ -1,6 +1,7 @@
 const fs=require('node:fs');
 const assert=require('node:assert/strict');
 const baseline={
+ 'employee-onboarding.spec.cjs':['employee registration creates pending intent and cancels with audit history','ambiguous employee creation retries identical operation on mobile','disabled employee registration preserves existing account flow','recipient reviews and explicitly accepts without tenant header','wrong recipient cannot accept invitation'],
  'checkout.spec.cjs':['checkout previews GST and issues only after explicit confirmation','lost bill response recovers identical issuance after reload'],
  'kitchen.spec.cjs':['confirmed dispatch and kitchen lifecycle with conflict recovery','lost kitchen dispatch response retries identical request after reload','kitchen terminals synchronize and recover missed events after reconnect'],
  'auth-smoke.spec.cjs':['anonymous protected routes redirect to login','login form requires valid email and password'],

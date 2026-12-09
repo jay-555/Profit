@@ -4,3 +4,6 @@ PR #166 merged into dev at ffe0117fcce306eb8f526650dc342a3441de65ec. This follow
 
 ## EMP-6B — HTTP security
 Adds real ASP.NET Core test host with signed fixture JWTs and actual disposable repositories. Checks anonymous/expired tokens, missing/foreign scope, staff denial, owner role escalation, disabled creation and send, stale version, foreign history, recipient-only acceptance without membership, and deactivation using the same identity. Delivery is simulated by a database fixture only. Mandatory TRX count eight. Expired overrides, provider callback and browser coverage remain pending. No hosted changes.
+
+## EMP-6C — browser release gate
+Five mandatory Playwright scenarios cover pending invitation creation with dynamic role UUID and outlet, cancellation/audit, ambiguous creation retry with identical operation at 390px, disabled flag preserving legacy add, explicit recipient acceptance without tenant header, and wrong recipient rejection. Browser fixtures intercept API traffic; no real Supabase or SMTP calls. The existing browser result verifier requires all five scenarios exactly once without retry or skip. New-account password setup and real provider callback are not exercised here; browser results pending. All production gates remain off.
