@@ -1,3 +1,4 @@
+import { BillReceiptComponent } from './bill-receipt.component';
 import { PaymentRecordingComponent } from './payment-recording.component';
 import { Component, computed, effect, inject, input, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { CurrencyPipe, DatePipe } from '@angular/common';
@@ -27,7 +28,7 @@ function validTotals(t:Totals):boolean {
  return !!t && [t.subtotalMinor,t.discountMinor,t.serviceMinor,t.taxableMinor,t.taxMinor,t.totalMinor].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100000000000)
  && Number.isSafeInteger(t.roundingMinor)&&t.roundingMinor>=-49&&t.roundingMinor<=50&&t.discountMinor<=t.subtotalMinor&&t.totalMinor===t.taxableMinor+t.taxMinor+t.roundingMinor;
 }
-@Component({selector:'app-checkout',standalone:true,imports:[CurrencyPipe,DatePipe,PaymentRecordingComponent],template:`
+@Component({selector:'app-checkout',standalone:true,imports:[CurrencyPipe,DatePipe,PaymentRecordingComponent,BillReceiptComponent],template:`
 <section class="checkout" aria-label="Checkout workspace" [attr.aria-busy]="busy()">
 <h3>Checkout</h3>
 <p class="book-note">All kitchen tickets must be served before billing. @if(posMode()){Payment recording is available after invoice issuance.}@else{Payment is not collected here.}</p>
@@ -57,6 +58,7 @@ function validTotals(t:Totals):boolean {
 }
 @if(bill();as issued){
 @if(posMode()){@for(billKey of [issued.id];track billKey){<app-payment-recording [scope]="scope()" [billId]="billKey" [totalMinor]="issued.totals.totalMinor" [disabled]="busy()||disabled()" (statusChanged)="updatePaymentStatus($event)" />}}
+@if(posMode()){@for(receiptKey of [issued.id];track receiptKey){<app-bill-receipt [scope]="scope()" [billId]="receiptKey" [totalMinor]="issued.totals.totalMinor" [billStatus]="issued.status" [disabled]="busy()||disabled()" />}}
 <section aria-label="Bill audit history"><h4>Bill activity</h4>
 @if(auditError()){<p role="alert" class="desk-alert is-error">{{auditError()}}</p>}
 @if(audit();as page){@for(e of page.events;track e.version){<p><strong>{{e.eventType}}</strong> · Version {{e.version}}<br>{{e.occurredAt | date:'dd/MM/yyyy HH:mm:ss':'+0530'}} IST<br>Actor: {{e.actorId}}</p>}@empty{<p class="book-note">No events on this page.</p>}
