@@ -17,3 +17,5 @@
 @container (max-width:340px){.pos-workspace .menu-grid{grid-template-columns:minmax(0,1fr)}}
 /* The viewport rule remains a fallback on browsers without container queries. */
 @media(max-width:767px){.pos-workspace .order-layout{grid-template-columns:minmax(0,1fr)}.pos-workspace .order-panel{display:none}.pos-workspace .order-panel.pos-cart-expanded{display:block}}
+
+.mobile-order-actions{display:none}.pos-workspace #pos-menu-search,.pos-workspace #pos-customization-title,.pos-workspace #session-orders-panel h2{scroll-margin-top:80px}.pos-workspace .pos-cart-toggle{overflow-wrap:anywhere;white-space:normal}.pos-workspace .mobile-order-actions{gap:8px;align-items:center;flex-wrap:wrap}.pos-workspace .order-panel h2:focus-visible,.pos-workspace #pos-customization-title:focus-visible{outline:2px solid var(--accent-primary);outline-offset:2px}@container(max-width:650px){.pos-workspace .mobile-order-actions{display:flex}}@media(max-width:767px){.pos-workspace .mobile-order-actions{display:flex}}

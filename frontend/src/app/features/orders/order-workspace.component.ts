@@ -7,7 +7,7 @@ import { DestroyRef, HostListener, ChangeDetectionStrategy } from '@angular/core
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Component, ElementRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { forkJoin, catchError, of } from 'rxjs';
@@ -43,6 +43,27 @@ export class OrderWorkspaceComponent {
   private readonly route=inject(ActivatedRoute);
   readonly isPos=this.route.snapshot.data['pos']===true;
   readonly cartExpanded=signal(false);
+  readonly cartCount=computed(()=>this.details()?.items.reduce((sum,line)=>sum+line.quantity,0)??0);
+  private readonly host=inject(ElementRef<HTMLElement>);
+  private cartFrame:number|undefined;
+  private scrollToControl(selector:string){
+    if(!this.isPos)return;
+    if(this.cartFrame!==undefined)cancelAnimationFrame(this.cartFrame);
+    this.cartFrame=requestAnimationFrame(()=>{
+      this.cartFrame=undefined;
+      const toggle=this.host.nativeElement.querySelector<HTMLElement>('.pos-cart-toggle');
+      if(!toggle||!toggle.getClientRects().length)return;
+      const target=this.host.nativeElement.querySelector<HTMLElement>(selector);
+      target?.focus({preventScroll:true});target?.scrollIntoView({block:'start',behavior:'instant'});
+    });
+  }
+  toggleCart(){
+    const next=!this.cartExpanded();this.cartExpanded.set(next);
+    this.scrollToControl(next?'#session-orders-panel h2':'.pos-cart-toggle');
+  }
+  browseCartMenu(){this.cartExpanded.set(false);this.scrollToControl('#pos-menu-search');}
+  closeCustomization(){const editing=!!this.customization()?.lineId;this.customization.set(null);if(editing&&this.isPos){this.cartExpanded.set(true);this.scrollToControl('#session-orders-panel h2');}else this.scrollToControl('#pos-menu-search');}
+
   private readonly params=toSignal(this.route.paramMap,{initialValue:this.route.snapshot.paramMap});
   private readonly query=toSignal(this.route.queryParamMap,{initialValue:this.route.snapshot.queryParamMap});
   private readonly api=inject(OrdersService);
@@ -179,18 +200,19 @@ export class OrderWorkspaceComponent {
     this.options.set(line.modifiers.flatMap(m=>m.modifierOptionId&&item.groups.some(g=>g.options.some(o=>o.id===m.modifierOptionId&&o.isAvailable))?[m.modifierOptionId]:[]));
     this.customQuantity.set(line.quantity);this.customNotes.set(line.notes??'');
     this.customization.set({item,context,orderId:d.order.id,version:d.order.version,lineId:line.id,originalTotal:line.lineTotal});
+    this.scrollToControl('#pos-customization-title');
   }
   async submitCustomization(){
     const c=this.customization();if(!c||!this.customValid())return;
     const id=c.lineId??crypto.randomUUID();
     if(c.lineId)await this.store.customize(id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()]);
     else await this.store.add(id,c.item.id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()]);
-    if(this.customization()===c&&!this.store.recoveryRequired()&&(this.details()?.order.version??-1)>c.version&&this.details()?.items.some(i=>i.id===id))this.customization.set(null);
+    if(this.customization()===c&&!this.store.recoveryRequired()&&(this.details()?.order.version??-1)>c.version&&this.details()?.items.some(i=>i.id===id))this.closeCustomization();
   }
   addDish(id:string){
     const item=this.current()?.menu.items.find(i=>i.id===id);
     if(this.unsaved()||!this.canEdit()||!item?.available||this.review())return;
-    if(item.requiresSelection){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});return;}
+    if(item.requiresSelection){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});this.scrollToControl('#pos-customization-title');return;}
     void this.store.add(crypto.randomUUID(),id,1);
   }
   changeQuantity(line:OrderLine,delta:number){
@@ -212,7 +234,7 @@ export class OrderWorkspaceComponent {
   }
   constructor(){
     const unblock=inject(OutletSelectionService).registerBlocker(()=>this.unsaved());
-    inject(DestroyRef).onDestroy(unblock);
+    inject(DestroyRef).onDestroy(()=>{unblock();if(this.cartFrame!==undefined)cancelAnimationFrame(this.cartFrame);});
     effect(cleanup=>{
       const ctx=this.context();
       this.remoteDirty.set(false);this.noteDrafts.set({});

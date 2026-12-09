@@ -171,6 +171,13 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  await expect(payment).toContainText('₹131.26');
  await expect(payment.getByRole('radio',{name:'Debit card'})).toHaveCount(0);
  await payment.getByRole('radio',{name:'Cash',exact:true}).check();
+ await page.setViewportSize({width:360,height:800});
+ await page.getByRole('button',{name:/Show order panel/}).click();
+ await payment.getByRole('button',{name:'Use exact amount'}).click();
+ await expect(payment.getByLabel('Cash received (₹)')).toHaveValue('131.26');
+ await expect(payment).toContainText('₹0.00');
+ expect(f.paymentAttempts).toHaveLength(0);
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
  await payment.getByLabel('Cash received (₹)').fill('100');
  await expect(payment.getByRole('button',{name:'Review payment'})).toBeDisabled();
  await payment.getByLabel('Cash received (₹)').fill('150');
@@ -278,6 +285,13 @@ test('POS workspace fits narrow phones and tablets without horizontal overflow',
  await expect(panel.getByRole('heading',{name:'Current order · draft'})).toBeVisible();
  await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
  await expect(panel.locator('.order-summary').filter({hasText:'Before taxes and discounts.'})).toContainText('₹125.00');
+ await expect(page.getByRole('button',{name:/Hide order panel/})).toContainText('1 items');
+ await panel.getByRole('button',{name:'Back to menu'}).click();
+ await expect(panel).toBeHidden();
+ await expect(page.getByLabel('Search dishes')).toBeFocused();
+ await page.getByRole('button',{name:/Show order panel/}).click();
+ await expect(panel).toBeVisible();
+ await expect(panel.getByRole('heading',{name:'Session orders'})).toBeFocused();
  for(const width of [320,360,768,1024,1440]){
   await page.setViewportSize({width,height:800});
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();

@@ -29,7 +29,7 @@ function validTotals(t:Totals):boolean {
  && Number.isSafeInteger(t.roundingMinor)&&t.roundingMinor>=-49&&t.roundingMinor<=50&&t.discountMinor<=t.subtotalMinor&&t.totalMinor===t.taxableMinor+t.taxMinor+t.roundingMinor;
 }
 @Component({selector:'app-checkout',standalone:true,imports:[CurrencyPipe,DatePipe,PaymentRecordingComponent,BillReceiptComponent],template:`
-<section class="checkout" aria-label="Checkout workspace" [attr.aria-busy]="busy()">
+<section class="checkout" [class.pos-checkout]="posMode()" aria-label="Checkout workspace" [attr.aria-busy]="busy()">
 <h3>Checkout</h3>
 <p class="book-note">All kitchen tickets must be served before billing. @if(posMode()){Payment recording is available after invoice issuance.}@else{Payment is not collected here.}</p>
 @if(posMode()){
@@ -47,6 +47,7 @@ function validTotals(t:Totals):boolean {
 @else{<div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || !mayPreview() || preview()?.orderVersion!==version()" (click)="review.set(true)">Review bill issuance</button><button type="button" [disabled]="busy() || disabled()" (click)="loadPreview()">Refresh bill preview</button></div>}
 }@else{<div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || !mayPreview()" (click)="loadPreview()">Preview bill</button></div>}
 @if(bill() ?? preview();as data){
+<div class="payable-highlight"><span>Total payable</span><strong>{{data.totals.totalMinor/100 | currency:'INR'}}</strong><small>{{bill()?'Issued invoice':'Preview · not yet issued'}}</small></div>
 <section aria-label="Item-wise billing"><h4>Bill items</h4>
 @for(l of data.lines;track l.orderItemId){<article class="bill-item"><strong>{{l.itemName}} @if(l.variantName){ · {{l.variantName}}}</strong><p>{{l.quantity}} × {{l.unitMinor/100 | currency:'INR'}} · {{priceMode(l.policy.priceMode)}}</p>
 @for(m of l.modifiers;track $index){<p>{{m.groupName}}: {{m.optionName}} · {{m.unitMinor/100 | currency:'INR'}} per unit</p>}
@@ -80,7 +81,7 @@ function validTotals(t:Totals):boolean {
 </section>}
 @if(busy()){<p role="status" class="book-note">Contacting billing service…</p>}
 </section>`,changeDetection: ChangeDetectionStrategy.Eager,
-styles:[`.checkout{background:var(--bg-elevated);border:1px solid var(--border-hairline);border-radius:var(--radius-lg);padding:14px;margin-top:12px;overflow-wrap:anywhere}.checkout h3,.checkout h4{margin:8px 0 4px}.bill-item{border-top:1px solid var(--border-hairline);padding:10px 0}.bill-item p{margin:4px 0}.checkout dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0}.checkout dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}.checkout button{min-height:44px;max-width:100%}`]})
+styles:[`.checkout{background:var(--bg-elevated);border:1px solid var(--border-hairline);border-radius:var(--radius-lg);padding:14px;margin-top:12px;overflow-wrap:anywhere}.checkout h3,.checkout h4{margin:8px 0 4px}.bill-item{border-top:1px solid var(--border-hairline);padding:10px 0}.bill-item p{margin:4px 0}.checkout dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0}.checkout dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}.checkout button{min-height:44px;max-width:100%}.checkout{min-width:0;container-type:inline-size}.checkout dl{grid-template-columns:minmax(0,1fr) minmax(0,auto)}.checkout dd{overflow-wrap:anywhere}.payable-highlight{display:grid;gap:4px;padding:12px;border:1px solid var(--border-hairline);border-radius:var(--radius-md);background:var(--accent-tint);color:var(--accent-ink)}.payable-highlight strong{font-size:1.5rem;font-variant-numeric:tabular-nums}.checkout .book-actions{display:flex;flex-wrap:wrap;gap:8px}.checkout button:focus-visible{outline:2px solid var(--accent-primary);outline-offset:2px}@container(max-width:360px){.checkout .book-actions>*{flex:1 1 100%}.checkout button{white-space:normal}.checkout section[aria-label="Order settlement"] button{display:block;width:100%;margin-top:8px}}`]})
 export class CheckoutComponent {
  readonly scope=input.required<OrderScope & {userId:string}>();
  readonly orderId=input.required<string>();
