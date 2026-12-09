@@ -1,4 +1,5 @@
 import { PermissionService } from '../../core/auth/permission.service';
+import { extractApiErrorInfo, extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { DiningCustomerComponent } from './dining-customer.component';
 import { Component, DestroyRef, ElementRef, viewChild, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -100,7 +101,13 @@ export class LiveTablesComponent {
    this.busy.set(true);this.feedback.set(null);this.confirming.set(false);
    let message='Table updated successfully.',error=false;
    try{await request();}
-   catch(e:unknown){error=true;message=e instanceof HttpErrorResponse && e.status===409?'Table changed. Review the refreshed status before retrying.':'Operation could not be confirmed. Review the refreshed floor before retrying.';}
+   catch(e:unknown){
+     error=true;
+     const info = extractApiErrorInfo(e);
+     message = e instanceof HttpErrorResponse
+       ? info.message
+       : 'Operation could not be confirmed. Review the refreshed floor before retrying.';
+   }
    finally{
      if(!this.destroyed){
        this.busy.set(false);
@@ -165,7 +172,7 @@ export class LiveTablesComponent {
      this.result.set({key,rows:previous?.rows ?? [],error:'',loading:true});
      const sub=this.api.get(s.tenant,s.outlet).subscribe({
        next:rows=>{if(this.scope()===s){this.result.set({key,rows,error:'',loading:false});if(!rows.some(t=>t.tableId===this.selectedId()))this.selectedId.set(null);if(this.area()&&!rows.some(t=>t.areaId===this.area()))this.area.set('');}},
-       error:(e:unknown)=>{if(this.scope()===s)this.result.set({key,rows:[],error:e instanceof HttpErrorResponse && e.status===503?'Live table database is not available yet. Contact your administrator.':'Unable to load the restaurant floor. Please retry.',loading:false});}
+       error:(e:unknown)=>{if(this.scope()===s)this.result.set({key,rows:[],error:extractApiErrorMessage(e),loading:false});}
      });
      onCleanup(()=>sub.unsubscribe());
    });

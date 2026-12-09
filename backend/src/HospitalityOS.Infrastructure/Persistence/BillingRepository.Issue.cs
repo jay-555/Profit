@@ -22,7 +22,10 @@ public sealed partial class BillingRepository
         var hash=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {scope,request}))).ToLowerInvariant();
         try
         {
-            await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection"));
+            var connectionString = configuration.GetConnectionString("DefaultConnection");
+            if (string.IsNullOrWhiteSpace(connectionString))
+                return Fail(BillingOutcome.Unavailable, "billing_storage_unavailable");
+            await using var c = new NpgsqlConnection(connectionString);
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(IsolationLevel.ReadCommitted,ct);
             await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.TenantManage,ct);

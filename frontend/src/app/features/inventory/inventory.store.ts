@@ -1,4 +1,3 @@
-import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
@@ -112,7 +111,7 @@ export class InventoryStore {
       }
     } catch (error) {
       if (seq !== this.loadAllSeq) return;
-      this.errorMessage.set(this.formatError(error));
+      this.errorMessage.set(extractApiErrorMessage(error));
     } finally {
       if (seq === this.loadAllSeq) {
         this.loading.set(false);
@@ -138,7 +137,7 @@ export class InventoryStore {
       if (seq !== this.outletScopeSeq || this.selectedOutletId() !== outletId) {
         return;
       }
-      this.errorMessage.set(this.formatError(error));
+      this.errorMessage.set(extractApiErrorMessage(error));
     }
   }
 
@@ -254,7 +253,7 @@ export class InventoryStore {
     try {
       return await action();
     } catch (error) {
-      this.errorMessage.set(this.formatError(error));
+      this.errorMessage.set(extractApiErrorMessage(error));
       return null;
     } finally {
       this.saving.set(false);
@@ -276,15 +275,5 @@ export class InventoryStore {
 
   private createIdempotencyKey(): string {
     return globalThis.crypto?.randomUUID?.() ?? `inv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  }
-
-  private formatError(error: unknown): string {
-    if (error instanceof HttpErrorResponse && error.status === 503) {
-      const detail = error.error?.detail;
-      if (typeof detail === 'string' && detail.length > 0) {
-        return detail;
-      }
-    }
-    return extractApiErrorMessage(error);
   }
 }

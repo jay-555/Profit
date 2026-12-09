@@ -4,6 +4,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
+import { extractApiErrorInfo } from '../../core/http/error.interceptor';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { AuthService } from '../../core/auth/auth.service';
@@ -28,7 +29,14 @@ export class OutletPricingComponent {
     inject(DestroyRef).onDestroy(()=>{this.dead=true;this.seq++;unblock();});
     effect(()=>{const s=this.scope();untracked(()=>{this.seq++;this.catalog.set(null);this.dishId.set('');this.selected.set(null);this.config.set(null);this.error.set('');this.message.set('');this.loading.set(false);if(s)void this.load();});});
   }
-  private fail(e:unknown){this.error.set(e instanceof HttpErrorResponse&&e.status===503?'Outlet pricing is disabled or its database schema is unavailable.': 'Request failed. Reload before making another change.');}
+  private fail(e: unknown): void {
+    const info = extractApiErrorInfo(e);
+    this.error.set(
+      e instanceof HttpErrorResponse
+        ? info.message
+        : 'Request failed. Reload before making another change.'
+    );
+  }
   async load(){const s=this.scope();if(!s||this.busy())return;const n=++this.seq;this.loading.set(true);this.catalog.set(null);this.selected.set(null);this.config.set(null);this.error.set('');this.message.set('');
     try{const rows=await firstValueFrom(this.http.get<MenuItem[]>(environment.apiBaseUrl+'/tenants/current/menu/items',{headers:{'X-Tenant-Id':s.tenantId,'X-Outlet-Id':s.outletId}}));if(this.live(s,n))this.catalog.set({scope:s,items:rows.filter(i=>i.tenantId===s.tenantId&&!i.archivedAt)});}
     catch(e){if(this.live(s,n))this.fail(e);}finally{if(this.live(s,n))this.loading.set(false);}

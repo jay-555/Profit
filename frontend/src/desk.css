@@ -1,3 +1,7 @@
+html {
+  scrollbar-gutter: stable;
+}
+
 :root {
   --font-display: "Newsreader", Georgia, "Times New Roman", serif;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -590,6 +594,9 @@
 }
 
 .desk-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
   min-height: 64px;
   flex-shrink: 0;
   display: flex;
@@ -598,6 +605,8 @@
   gap: 12px;
   padding: 0 20px;
   background: var(--bg-surface);
+  background: rgba(252, 251, 248, 0.94);
+  backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border-hairline);
 }
 
@@ -627,6 +636,12 @@
   color: var(--ink-primary);
   font: inherit;
   cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.desk-control:hover {
+  background: var(--bg-muted);
+  border-color: var(--border-strong);
 }
 
 .desk-control svg {
@@ -651,6 +666,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-lg);
+  box-shadow: 0 12px 28px -10px rgba(25, 23, 20, 0.24);
   z-index: 50;
   padding: 6px;
 }
@@ -760,10 +776,29 @@
   color: var(--ink-secondary);
   font: inherit;
   font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   text-decoration: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.book-actions button:hover:not(:disabled),
+.book-filters button:hover:not(:disabled),
+.book-row-actions button:hover:not(:disabled),
+.book-actions a:hover {
+  background: var(--bg-muted);
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.book-actions button:disabled,
+.book-filters button:disabled,
+.book-row-actions button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .book-actions .book-primary,
@@ -773,6 +808,14 @@
   background: var(--accent-primary);
   color: #fff;
   font-weight: 650;
+}
+
+.book-actions .book-primary:hover:not(:disabled),
+.book-actions a.book-primary:hover,
+.book-row-actions .book-primary:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+  color: #fff;
 }
 
 .stat-grid {
@@ -879,6 +922,7 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-muted);
+  background: var(--bg-canvas);
 }
 
 .book-empty {

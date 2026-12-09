@@ -23,8 +23,12 @@ public sealed class TenantRolesController(ITenantContext tenant, ICurrentUserSer
 
     [HttpGet]
     [RequirePermission(Permissions.RolesRead)]
-    public async Task<IActionResult> List(CancellationToken ct) =>
-        Ok(new { roles = await roles.ListAsync(tenant.TenantId!.Value, ct), permissions = Permissions.All });
+    public async Task<IActionResult> List(CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid tenantId)
+            return Problem(statusCode: 400, title: "Tenant context missing", detail: "An active tenant context is required.");
+        return Ok(new { roles = await roles.ListAsync(tenantId, ct), permissions = Permissions.All });
+    }
 
     [HttpPost]
     [RequirePermission(Permissions.RolesManage)]
@@ -39,14 +43,16 @@ public sealed class TenantRolesController(ITenantContext tenant, ICurrentUserSer
     [HttpDelete("{id:guid}")]
     [RequirePermission(Permissions.RolesManage)]
     public Task<IActionResult> Delete(Guid id, CancellationToken ct) =>
-        Mutate(actor => roles.DeleteAsync(tenant.TenantId!.Value, actor, id, ct));
+        Mutate((tenantId, actor) => roles.DeleteAsync(tenantId, actor, id, ct));
 
     [HttpGet("staff/{memberId:guid}")]
     [RequirePermission(Permissions.RolesManage)]
     [RequirePermission(Permissions.MembersManage)]
     public async Task<IActionResult> GetMemberAccess(Guid memberId, CancellationToken ct)
     {
-        try { return Ok(await roles.GetMemberAccessAsync(tenant.TenantId!.Value, memberId, ct)); }
+        if (tenant.TenantId is not Guid tenantId)
+            return Problem(statusCode: 400, title: "Tenant context missing", detail: "An active tenant context is required.");
+        try { return Ok(await roles.GetMemberAccessAsync(tenantId, memberId, ct)); }
         catch (RoleMutationException ex) { return Problem(statusCode: ex.Status, detail: ex.Message); }
     }
 
@@ -57,7 +63,7 @@ public sealed class TenantRolesController(ITenantContext tenant, ICurrentUserSer
     {
         if (!Permissions.All.Contains(permission))
             return Task.FromResult<IActionResult>(Problem(statusCode: 400, detail: "Unknown permission."));
-        return Mutate(actor => roles.SetOverrideAsync(tenant.TenantId!.Value, actor, memberId,
+        return Mutate((tenantId, actor) => roles.SetOverrideAsync(tenantId, actor, memberId,
             permission, request.Allowed, request.ExpiresAt, request.Reason?.Trim(), ct));
     }
 
@@ -65,17 +71,19 @@ public sealed class TenantRolesController(ITenantContext tenant, ICurrentUserSer
     {
         if (string.IsNullOrWhiteSpace(label) || grants.Any(grant => !Permissions.All.Contains(grant)))
             return Task.FromResult<IActionResult>(Problem(statusCode: 400, detail: "Enter a label and use known permissions."));
-        return Mutate(actor => roles.SaveAsync(tenant.TenantId!.Value, actor, id, key, label.Trim(),
+        return Mutate((tenantId, actor) => roles.SaveAsync(tenantId, actor, id, key, label.Trim(),
             grants.Distinct().Order().ToArray(), revision, ct));
     }
 
-    private async Task<IActionResult> Mutate(Func<Guid, Task> action)
+    private async Task<IActionResult> Mutate(Func<Guid, Guid, Task> action)
     {
+        if (tenant.TenantId is not Guid tenantId)
+            return Problem(statusCode: 400, title: "Tenant context missing", detail: "An active tenant context is required.");
         if (user.UserId is not Guid actor)
             return Unauthorized();
         try
         {
-            await action(actor);
+            await action(tenantId, actor);
             return NoContent();
         }
         catch (RoleMutationException ex) { return Problem(statusCode: ex.Status, detail: ex.Message); }

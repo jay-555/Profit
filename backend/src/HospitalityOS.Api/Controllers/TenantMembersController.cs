@@ -42,8 +42,10 @@ public class TenantMembersController : ControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<TenantMemberDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ListMembers(CancellationToken cancellationToken)
     {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return Problem(statusCode: 400, title: "Tenant context missing", detail: "An active tenant context is required.");
         var members = await _membershipService.GetTenantMembersAsync(
-            _tenantContext.TenantId!.Value,
+            tenantId,
             cancellationToken);
 
         return Ok(members);
@@ -53,8 +55,10 @@ public class TenantMembersController : ControllerBase
     [RequirePermission(Permissions.MembersManage)]
     public async Task<IActionResult> ListAssignableRoles(CancellationToken ct)
     {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return Problem(statusCode: 400, title: "Tenant context missing", detail: "An active tenant context is required.");
         var grants = _tenantContext.EffectivePermissions ?? Array.Empty<string>();
-        var roles = await _roles.ListAsync(_tenantContext.TenantId!.Value, ct);
+        var roles = await _roles.ListAsync(tenantId, ct);
         return Ok(roles.Where(role => (role.Key != AppRoles.Owner || _tenantContext.MembershipRole == AppRoles.Owner)
             && role.PermissionKeys.All(grants.Contains)).Select(role => new { id = role.Key, role.Label }));
     }
@@ -71,11 +75,13 @@ public class TenantMembersController : ControllerBase
         CancellationToken cancellationToken)
     {
         if (!_actor.IsAuthenticated || _actor.UserId is not Guid actorId) return Unauthorized();
+        if (_tenantContext.TenantId is not Guid tenantId || string.IsNullOrWhiteSpace(_tenantContext.MembershipRole))
+            return Problem(statusCode: 400, title: "Tenant context missing", detail: "An active tenant context is required.");
         var result = await _membershipService.AddMemberByEmailAsync(
-            _tenantContext.TenantId!.Value,
+            tenantId,
             request.Email,
             request.Role,
-            _tenantContext.MembershipRole!,
+            _tenantContext.MembershipRole,
             actorId,
             cancellationToken);
 
@@ -99,12 +105,14 @@ public class TenantMembersController : ControllerBase
         CancellationToken cancellationToken)
     {
         if (!_actor.IsAuthenticated || _actor.UserId is not Guid actorId) return Unauthorized();
+        if (_tenantContext.TenantId is not Guid tenantId || string.IsNullOrWhiteSpace(_tenantContext.MembershipRole))
+            return Problem(statusCode: 400, title: "Tenant context missing", detail: "An active tenant context is required.");
         var result = await _membershipService.UpdateMemberAsync(
-            _tenantContext.TenantId!.Value,
+            tenantId,
             memberId,
             request.Role,
             request.IsActive,
-            _tenantContext.MembershipRole!,
+            _tenantContext.MembershipRole,
             actorId,
             cancellationToken);
 
@@ -127,10 +135,12 @@ public class TenantMembersController : ControllerBase
         CancellationToken cancellationToken)
     {
         if (!_actor.IsAuthenticated || _actor.UserId is not Guid actorId) return Unauthorized();
+        if (_tenantContext.TenantId is not Guid tenantId || string.IsNullOrWhiteSpace(_tenantContext.MembershipRole))
+            return Problem(statusCode: 400, title: "Tenant context missing", detail: "An active tenant context is required.");
         var result = await _membershipService.RemoveMemberAsync(
-            _tenantContext.TenantId!.Value,
+            tenantId,
             memberId,
-            _tenantContext.MembershipRole!,
+            _tenantContext.MembershipRole,
             actorId,
             cancellationToken);
 
