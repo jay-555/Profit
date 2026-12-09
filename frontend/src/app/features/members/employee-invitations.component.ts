@@ -49,6 +49,18 @@ import { CreateEmployeeInvitation, EmployeeInvitation, EmployeeInvitationsServic
          <article class="employee-invite"><div><strong>{{i.fullName || i.email}}</strong><p>{{i.email}}</p><p>{{i.role}} · {{i.state}} · Delivery: {{i.deliveryState}}</p><p class="book-note">Expires {{i.expiresAt | date:'medium'}}</p></div>
          @if(i.state==='pending' && i.deliveryState==='pending' && options()?.deliveryEnabled){<button type="button" [disabled]="busy() || loading()" (click)="send(i)">Send invitation</button>}
          @if(i.deliveryState==='uncertain' || i.deliveryState==='sending' || i.deliveryState==='failed'){<p class="book-note">Delivery needs reconciliation. Do not send another invitation.</p>}
+         <div class="book-actions">
+           @if(i.state==='pending'||i.state==='provisioning'||i.state==='invited'){
+             <button type="button" [disabled]="busy()||loading()" (click)="change(i,'cancel')">Cancel invitation</button>
+             @if(expired(i)){<button type="button" [disabled]="busy()||loading()" (click)="change(i,'expire')">Mark expired</button>}
+             @if(i.state==='provisioning' && i.deliveryState==='sending'){<button type="button" [disabled]="busy()||loading()" (click)="change(i,'reconcile')">Reconcile stalled delivery</button>}
+             @if(i.state==='provisioning' && i.deliveryState==='failed' && !expired(i)){<button type="button" [disabled]="busy()||loading()" (click)="change(i,'retry')">Prepare retry</button>}
+           }
+           <button type="button" [disabled]="busy()||loading()" (click)="history(i)">Invitation history</button>
+         </div>
+         @if(historyId()===i.id){<div class="book-note" aria-label="Invitation history">
+           @for(event of events();track event.id){<p>{{event.action}} · {{event.createdAt | date:'medium'}}</p>}@empty{<p>No history available.</p>}
+         </div>}
          </article>
        }@empty{<p>No matching invitations on this page.</p>}
      </div>
@@ -75,6 +87,8 @@ export class EmployeeInvitationsComponent {
  readonly owner=computed(()=>this.permissions.hasRole(['owner']));
  private readonly scope=computed(()=>{const t=this.tenant.activeTenantId(),u=this.auth.user()?.id;return t&&u&&this.permissions.hasPermission('members:manage')?t+':'+u+':'+this.owner():null;});
  private generation=0;
+ readonly historyId=signal<string|null>(null);readonly events=signal<{id:number;action:string;createdAt:string}[]>([]);
+ expired(i:EmployeeInvitation){return Date.parse(i.expiresAt)<=Date.now();}
  readonly options=signal<InvitationOptions|null>(null);readonly invitations=signal<EmployeeInvitation[]>([]);
  readonly outlets=signal<{id:string;name:string}[]>([]);readonly selected=signal<string[]>([]);
  readonly opened=signal(false);readonly loading=signal(false);readonly busy=signal(false);readonly error=signal('');readonly notice=signal('');
@@ -82,7 +96,7 @@ export class EmployeeInvitationsComponent {
  readonly statuses=['pending','provisioning','invited','accepted','expired','cancelled'];
  readonly visible=computed(()=>this.invitations().filter(i=>(this.filter()==='all'||i.state===this.filter())&&[i.email,i.fullName||'',i.role].join(' ').toLowerCase().includes(this.search().trim().toLowerCase())));
  name='';email='';mobile='';role='';
- constructor(){effect(()=>{const scope=this.scope();untracked(()=>{this.generation++;this.options.set(null);this.invitations.set([]);this.outlets.set([]);this.busy.set(false);this.loading.set(false);this.error.set('');this.notice.set('');this.offset.set(0);this.resetForm();if(scope)void this.refresh();});});inject(DestroyRef).onDestroy(()=>this.generation++);}
+ constructor(){effect(()=>{const scope=this.scope();untracked(()=>{this.generation++;this.options.set(null);this.invitations.set([]);this.outlets.set([]);this.busy.set(false);this.loading.set(false);this.error.set('');this.notice.set('');this.offset.set(0);this.historyId.set(null);this.events.set([]);this.resetForm();if(scope)void this.refresh();});});inject(DestroyRef).onDestroy(()=>this.generation++);}
  private current(g:number,s:string|null){return g===this.generation&&s!==null&&s===this.scope();}
  private resetForm(){this.opened.set(false);this.attempt.set(null);this.selected.set([]);this.name=this.email=this.mobile=this.role='';}
  close(){if(!this.busy()&&!this.attempt())this.resetForm();}
@@ -112,6 +126,20 @@ export class EmployeeInvitationsComponent {
    this.invitations.update(rows=>rows.map(x=>x.id===i.id?{...x,deliveryState:'sending'}:x));
    try{const result=await this.api.send(i.id,i.version);if(this.current(g,s)){this.invitations.update(rows=>rows.map(x=>x.id===result.id?result:x));this.notice.set('Delivery status updated. Membership remains pending until acceptance.');}}
    catch(e){if(this.current(g,s))this.error.set(extractApiErrorInfo(e).message+' Refresh to reconcile delivery status.');}
+   finally{if(this.current(g,s))this.busy.set(false);}
+ }
+ async change(i:EmployeeInvitation,action:'cancel'|'expire'|'reconcile'|'retry'){
+   const s=this.scope(),g=this.generation;if(!s||this.busy()||this.loading()||!this.options()?.intentEnabled)return;
+   if(!window.confirm(action==='cancel'?'Cancel this invitation? The employee will not be able to accept it.':action==='retry'?'Prepare a retry of a definite failed delivery? No email is sent yet.':'Update invitation status?'))return;
+   this.busy.set(true);this.error.set('');this.notice.set('');this.historyId.set(null);this.events.set([]);
+   try{const result=await this.api.change(i.id,i.version,action);if(this.current(g,s)){this.invitations.update(rows=>rows.map(x=>x.id===result.id?result:x));this.notice.set('Invitation status updated.');}}
+   catch(e){if(this.current(g,s))this.error.set(extractApiErrorInfo(e).message+' Refresh before retrying.');}
+   finally{if(this.current(g,s))this.busy.set(false);}
+ }
+ async history(i:EmployeeInvitation){const s=this.scope(),g=this.generation;if(!s||this.busy()||this.loading())return;
+   this.busy.set(true);this.error.set('');this.historyId.set(null);this.events.set([]);
+   try{const rows=await this.api.history(i.id);if(this.current(g,s)){this.events.set(rows);this.historyId.set(i.id);}}
+   catch(e){if(this.current(g,s))this.error.set(extractApiErrorInfo(e).message);}
    finally{if(this.current(g,s))this.busy.set(false);}
  }
  page(delta:number){if(this.busy()||this.loading())return;this.offset.update(x=>Math.max(0,x+delta*50));void this.refresh();}

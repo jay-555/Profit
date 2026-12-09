@@ -25,4 +25,7 @@ export class EmployeeInvitationsService {
   list(offset=0){return firstValueFrom(this.http.get<EmployeeInvitation[]>(this.base,{context:this.context(),params:{offset,limit:50}}));}
   create(body:CreateEmployeeInvitation){return firstValueFrom(this.http.post<EmployeeInvitation>(this.base,body));}
   send(id:string,version:number){return firstValueFrom(this.http.post<EmployeeInvitation>(this.base+'/'+id+'/send',{version}));}
+
+  change(id:string,version:number,action:'cancel'|'expire'|'reconcile'|'retry'){return firstValueFrom(this.http.post<EmployeeInvitation>(this.base+'/'+id+'/'+action,{version}));}
+  history(id:string){return firstValueFrom(this.http.get<{id:number;action:string;createdAt:string}[]>(this.base+'/'+id+'/history',{context:this.context()}));}
 }
