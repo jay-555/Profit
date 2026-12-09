@@ -14,6 +14,8 @@ public sealed class KotController(IKotRepository repository,ITenantContext tenan
         => Run(async(t,o,u)=>{var r=await repository.DispatchAsync(t,o,u,request.OrderId,request.DispatchId,request.Version??-1,ct);if(r.StatusCode==201) await notifier.KitchenAfterCommitAsync(t,o);return new KotResult(r.StatusCode,r.Tickets,r.Error);});
     [HttpGet("tickets")] [RequirePermission(Permissions.KotRead)] public Task<IActionResult> List(CancellationToken ct,[FromQuery]Guid? stationId=null,[FromQuery]string? status=null,[FromQuery]int offset=0,[FromQuery]int limit=50)
         => Run((t,o,u)=>repository.ListAsync(t,o,u,stationId,status,offset,limit,ct));
+    [HttpGet("orders/{orderId:guid}/tickets")] [RequirePermission(Permissions.KotRead)] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> OrderTickets(Guid orderId,CancellationToken ct)
+        => Run((t,o,u)=>repository.OrderTicketsAsync(t,o,u,orderId,ct));
     [HttpGet("tickets/{id:guid}")] [RequirePermission(Permissions.KotRead)] public Task<IActionResult> Detail(Guid id,CancellationToken ct)
         => Run((t,o,u)=>repository.DetailAsync(t,o,u,id,ct));
     [HttpGet("tickets/{id:guid}/events")] [RequirePermission(Permissions.KotRead)] public Task<IActionResult> Events(Guid id,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)

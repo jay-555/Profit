@@ -49,6 +49,7 @@ public sealed class KotDispatchIntegrationTests
             }
             Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,session,order,ct)).StatusCode);
             Task<KotDispatchResult> Send(Guid id,long version)=>kot.DispatchAsync(tenant,outlet,actor,order,id,version,ct);
+            Assert.Empty(Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,order,ct)).Data));
             Assert.Equal(409,(await Send(dispatch,0)).StatusCode);
             Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,order,Guid.NewGuid(),menuA,0,2,"Less spicy",OrderItemAction.Add,ct)).StatusCode);
             Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,order,Guid.NewGuid(),menuB,1,1,"No ice",OrderItemAction.Add,ct)).StatusCode);
@@ -69,6 +70,11 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(2L,await Count("restaurant_kot_events"));
             Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_kot_lines WHERE order_id=@id AND item_name='Hot' AND quantity=2 AND notes='Less spicy'",("id",order)))!);
             Assert.Equal(2L,(long)(await Sql("SELECT count(*) FROM public.restaurant_kot_events WHERE order_id=@id AND version=0 AND event_type='queued' AND actor_id=@a",("id",order),("a",actor)))!);
+            Assert.Equal(2,Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,order,ct)).Data).Length);
+            Assert.Equal(404,(await kot.OrderTicketsAsync(tenant,other,actor,order,ct)).StatusCode);
+            Assert.Equal(404,(await kot.OrderTicketsAsync(foreignTenant,foreignOutlet,foreignActor,order,ct)).StatusCode);
+            Assert.Equal(404,(await kot.OrderTicketsAsync(tenant,outlet,actor,Guid.NewGuid(),ct)).StatusCode);
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>kot.OrderTicketsAsync(tenant,outlet,Guid.NewGuid(),order,ct));
             // Exercise the lifecycle against the same committed dispatch.
             var page=Assert.IsType<KotPage>((await kot.ListAsync(tenant,outlet,actor,null,"queued",0,1,ct)).Data);
             Assert.True(page.HasMore);
@@ -122,6 +128,7 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(409,(await Move("serve",3)).StatusCode);
             Assert.Equal(409,(await Move("start",3)).StatusCode);
             Assert.Equal(hot with {Status="served",Version=3},(await Detail()).Ticket);
+            Assert.Equal("served",Assert.Single(Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,order,ct)).Data).Where(t=>t.Id==hot.Id)).Status);
             Assert.Equal(before.Lines.Select(x=>(x.Id,x.ItemName,x.Quantity,x.Notes)),(await Detail()).Lines.Select(x=>(x.Id,x.ItemName,x.Quantity,x.Notes)));
             var audit=await kot.EventsAsync(tenant,outlet,actor,hot.Id,0,2,ct);
             Assert.Equal(200,audit.StatusCode);
