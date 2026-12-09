@@ -134,7 +134,7 @@ test('POS dispatches once and displays current kitchen progress across terminals
 });
 
 test('POS gates checkout until served and retrieves issued bill on another terminal',async({context,page,browser})=>{
- test.setTimeout(60000);
+ test.setTimeout(90000);
  const f=await installOrders(context,{losePayment:true});
  await page.setViewportSize({width:1440,height:900});
  await page.goto('/pos');
@@ -226,5 +226,39 @@ test('POS gates checkout until served and retrieves issued bill on another termi
   await expect(other.getByRole('region',{name:'Receipt printing'})).toContainText('Status: paid');
   expect(f.settlementAttempts).toHaveLength(1);
   expect(f.paymentAttempts).toHaveLength(2);
+  f.closeSessionFixture();
+  await other.goto('/billing/history');
+  await expect(other.getByRole('link',{name:'TEST/000000001',exact:true})).toBeVisible();
+  await expect(other.getByRole('region',{name:'Invoice results'})).toContainText('Session closed');
+  await other.getByLabel('Invoice number').fill('NOT-FOUND');
+  await other.getByRole('button',{name:'Search invoices'}).click();
+  await expect(other.getByText('No invoices found for these filters.')).toBeVisible();
+  await other.getByLabel('Invoice number').fill('TEST/000000001');
+  await other.getByLabel('From date (IST)').fill('2026-12-06');
+  await other.getByLabel('To date (IST)').fill('2026-12-06');
+  await other.getByLabel('Payment status').selectOption('paid');
+  await other.getByRole('button',{name:'Search invoices'}).click();
+  await other.getByRole('link',{name:'TEST/000000001',exact:true}).click();
+  await expect(other.getByRole('heading',{name:'Invoice details'})).toBeVisible();
+  const history=other.getByRole('region',{name:'Historical payment history'});
+  await expect(history).toContainText('₹131.26');
+  await expect(history).toContainText('₹18.74');
+  await other.getByRole('button',{name:'Load receipt preview'}).click();
+  await expect(other.getByRole('region',{name:'Receipt printing'})).toContainText('Status: paid');
+  await expect(other.getByRole('button',{name:'Confirm payment recording'})).toHaveCount(0);
+  await expect(other.getByRole('button',{name:'Confirm bill issuance'})).toHaveCount(0);
+  expect(f.billAttempts).toHaveLength(1);
+  expect(f.paymentAttempts).toHaveLength(2);
+  expect(f.settlementAttempts).toHaveLength(1);
+  await other.goto('/billing/history/91000000-0000-0000-0000-000000000001?outlet='+f.outlets[1].id);
+  await expect(other.getByText('Invoice access is unavailable. Select the original authorized outlet and reopen the invoice.')).toBeVisible();
+  await expect(other.getByRole('region',{name:'Historical payment history'})).toHaveCount(0);
  }finally{await second.close();}
+});
+
+test('viewer cannot open invoice history or historical detail',async({context,page})=>{
+ const f=await installOwner(context,{role:'viewer'});
+ await page.goto('/billing/history');await expect(page).toHaveURL(/\/unauthorized$/);
+ await page.goto('/billing/history/91000000-0000-0000-0000-000000000001?outlet='+f.outlets[0].id);await expect(page).toHaveURL(/\/unauthorized$/);
+ expect(f.requests.filter(r=>r.path.startsWith('/api/tenants/current/billing/'))).toEqual([]);
 });

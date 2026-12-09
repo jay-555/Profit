@@ -42,11 +42,18 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     const p=route.request().postDataJSON();billPreviews.push(p);
     return valid(p)?send({...snapshot(),previewFingerprint:fingerprint}):send({detail:'Not eligible'},409);
    }
+   if(method==='GET'&&path===root+'/bills'){
+    const offset=Number(url.searchParams.get('offset')??0),limit=Number(url.searchParams.get('limit')??50);
+    const number=url.searchParams.get('number'),status=url.searchParams.get('status'),from=url.searchParams.get('from'),to=url.searchParams.get('to');
+    const match=bill&&(!number||number===bill.billNumber)&&(!status||status===bill.status)&&(!from||Date.parse(bill.issuedAt)>=Date.parse(from))&&(!to||Date.parse(bill.issuedAt)<Date.parse(to));
+    const rows=match?[{id:bill.id,orderId:bill.orderId,billNumber:bill.billNumber,currency:bill.currency,status:bill.status,totalMinor:bill.totals.totalMinor,issuedAt:bill.issuedAt,orderStatus:order.status,sessionClosed:!table.sessionId}]:[];
+    return send({bills:rows.slice(offset,offset+limit),offset,limit,hasMore:rows.length>offset+limit});
+   }
    if(method==='POST'&&path===root+'/bills'){
     const b=route.request().postDataJSON();billAttempts.push(b);
     if(bill)return JSON.stringify(b)===JSON.stringify(issuedRequest)?send(bill):send({detail:'Already issued'},409);
     if(!valid(b.preview)||!b.operationId||b.previewFingerprint!==fingerprint)return send({detail:'Invalid issuance'},409);
-    issuedRequest=b;bill={...snapshot(),id:billId,billNumber:'TEST/000000001',status:'issued',version:0};
+    issuedRequest=b;bill={...snapshot(),id:billId,billNumber:'TEST/000000001',status:'issued',version:0,issuedAt:'2026-12-06T10:00:00Z'};
     if(loseBill){loseBill=false;await route.abort();return true;}
     return send(bill,201);
    }
@@ -157,6 +164,6 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  };
  const fixture=await installOwner(context,{scopedHandler});
  const attach=async(other)=>{const peer=await installOwner(other,{scopedHandler});return peer;};
- return {...fixture,attach,session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
+ return {...fixture,attach,closeSessionFixture:()=>{if(order?.status!=='completed')throw Error('Unresolved fixture order');Object.assign(table,{sessionId:null,status:'cleaning',guestCount:null});},session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
 }
 module.exports={installOrders};
