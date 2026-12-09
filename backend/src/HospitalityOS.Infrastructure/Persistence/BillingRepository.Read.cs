@@ -10,6 +10,17 @@ namespace HospitalityOS.Infrastructure.Persistence;
 
 public sealed partial class BillingRepository
 {
+    public Task<BillingResult<IssuedBill>> ByOrderAsync(BillingScope scope,Guid orderId,CancellationToken ct)
+        => ReadBillAsync<IssuedBill>(scope,orderId,async (c,tx,sql)=>{
+            await using var cmd=sql("SELECT id,policy_snapshot->>'IssuedResult',status,version FROM public.restaurant_bills WHERE order_id=@bill AND tenant_id=@tenant AND outlet_id=@outlet");
+            await using var rd=await cmd.ExecuteReaderAsync(ct);
+            if(!await rd.ReadAsync(ct)) return new(BillingOutcome.NotFound,ErrorCode:"bill_not_found");
+            var id=rd.GetGuid(0);
+            var snapshot=rd.IsDBNull(1)?null:JsonSerializer.Deserialize<IssuedBill>(rd.GetString(1));
+            if(snapshot is null || snapshot.Id!=id || snapshot.OrderId!=orderId) return new(BillingOutcome.Unavailable,ErrorCode:"snapshot_unavailable");
+            return new(BillingOutcome.Success,snapshot with {Status=rd.GetString(2),Version=rd.GetInt64(3)});
+        },ct);
+
     public Task<BillingResult<IssuedBill>> DetailAsync(BillingScope scope,Guid billId,CancellationToken ct)
         => ReadBillAsync<IssuedBill>(scope,billId,async (c,tx,sql)=>{
             await using var cmd=sql("SELECT policy_snapshot->>'IssuedResult',status,version FROM public.restaurant_bills WHERE id=@bill AND tenant_id=@tenant AND outlet_id=@outlet");

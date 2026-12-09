@@ -170,6 +170,7 @@ public sealed class KotDispatchIntegrationTests
             var preview=Assert.IsType<BillPreview>((await billing.PreviewAsync(scope,request,ct)).Data);
             Assert.Equal(31500L,preview.Totals.TotalMinor);
             Assert.Equal(0L,await Count("restaurant_bills"));
+            Assert.Equal(BillingOutcome.NotFound,(await billing.ByOrderAsync(scope,order,ct)).Outcome);
             var issue=new BillIssueRequest(request,Guid.NewGuid(),preview.PreviewFingerprint);
             Assert.Equal(BillingOutcome.Conflict,(await billing.IssueAsync(scope,issue with {PreviewFingerprint=new string('0',64)},ct)).Outcome);
             Assert.Equal(BillingOutcome.NotFound,(await billing.IssueAsync(scope with {OutletId=other},issue,ct)).Outcome);
@@ -203,6 +204,10 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(BillingOutcome.Conflict,(await billing.IssueAsync(scope,issue with {OperationId=Guid.NewGuid()},ct)).Outcome);
             Assert.Equal(BillingOutcome.Conflict,(await billing.IssueAsync(scope,issue with {PreviewFingerprint=new string('0',64)},ct)).Outcome);
             var billId=issued[0].Data!.Id;
+            Assert.Equal(billId,Assert.IsType<IssuedBill>((await billing.ByOrderAsync(scope,order,ct)).Data).Id);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.ByOrderAsync(scope with {OutletId=other},order,ct)).Outcome);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.ByOrderAsync(new(foreignTenant,foreignOutlet,foreignActor),order,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Forbidden,(await billing.ByOrderAsync(scope with {ActorId=Guid.NewGuid()},order,ct)).Outcome);
             // Historical reads must not depend on current tax/receipt configuration.
             config[prefix+"Approved"]="false";
             var detail=Assert.IsType<IssuedBill>((await billing.DetailAsync(scope,billId,ct)).Data);
