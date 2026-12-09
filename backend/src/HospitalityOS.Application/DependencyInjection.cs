@@ -13,6 +13,8 @@ public static class DependencyInjection
     {
         services.AddScoped<ITenantContext, TenantContext>();
         services.AddScoped<IOutletContext, OutletContext>();
+        services.AddScoped<HospitalityOS.Application.Employees.EmployeeInvitationService>();
+        services.AddScoped<HospitalityOS.Application.Employees.EmployeeInvitationDeliveryService>();
         services.AddScoped<ITenantMembershipService, TenantMembershipService>();
         services.AddScoped<IPlatformAdminService, PlatformAdminService>();
         services.AddScoped<IRestaurantSetupService, RestaurantSetupService>();

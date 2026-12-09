@@ -32,6 +32,10 @@ export const routes: Routes = [
       import('./features/auth/reset-password.component').then((m) => m.ResetPasswordComponent)
   },
   {
+    path: 'staff/accept-invitation',
+    loadComponent: () => import('./features/auth/employee-acceptance.component').then(m=>m.EmployeeAcceptanceComponent)
+  },
+  {
     path: 'select-tenant',
     canActivate: [authGuard],
     loadComponent: () =>

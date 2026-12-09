@@ -134,6 +134,6 @@ describe('LoginComponent', () => {
     await fixture.componentInstance.onSubmit();
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.textContent).toContain('We couldn’t complete sign-in just now. Please try again.');
+    expect(fixture.nativeElement.textContent).toContain('Unable to reach the server');
   });
 });

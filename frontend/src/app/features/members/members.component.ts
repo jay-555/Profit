@@ -1,3 +1,5 @@
+import { EmployeeDetailsComponent } from './employee-details.component';
+import { EmployeeInvitationsComponent } from './employee-invitations.component';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit, computed, inject, signal, DestroyRef, effect, ChangeDetectionStrategy } from '@angular/core';
 import { TenantService } from '../../core/tenant/tenant.service';
@@ -12,7 +14,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 @Component({
   selector: 'app-members',
   standalone: true,
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, EmployeeInvitationsComponent, EmployeeDetailsComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [".book-row-actions .member-remove { color: var(--status-danger-ink); border-color: var(--status-danger-border); } .book-table select { width: auto; min-height: 36px; }"],
   template: `
@@ -32,8 +34,9 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
       }
 
       @if (permissionService.hasPermission('members:manage')) {
+        <app-employee-invitations/>
         <section class="book-card">
-          <h2>Add Member</h2>
+          <h2>Add existing registered account</h2>
           <form class="book-filters" (ngSubmit)="addMember()" style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: flex-end;">
             <div style="flex: 2 1 13rem; min-width: 0;">
               <label for="memberEmail">User Email</label>
@@ -110,6 +113,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
                       }
                       @if (permissionService.hasRole(['owner']) && member.role !== 'owner') {
                         <button type="button" [disabled]="saving() || !!editing()" (click)="openAssignments(member)">Manage outlets</button>
+                        @if (!saving() && !editing()) { <app-employee-details [memberId]="member.memberId"/> }
                       }
                       @if (permissionService.hasRole(['owner']) && member.role !== 'owner') {
                         <button type="button" [disabled]="saving() || !!editing()" (click)="changeActivation(member)">{{member.isActive ? 'Deactivate' : 'Reactivate'}}</button>

@@ -8,7 +8,7 @@ describe('Order workspace rules',()=>{
   });
   it('requires refresh after conflict or ambiguous network failure',()=>{
     expect(orderError(new HttpErrorResponse({status:409}))).toContain('Refresh');
-    expect(orderError(new HttpErrorResponse({status:0}))).toContain('Refresh');
+    expect(orderError(new HttpErrorResponse({status:0}))).toContain('refresh before retrying');
   });
 });
 

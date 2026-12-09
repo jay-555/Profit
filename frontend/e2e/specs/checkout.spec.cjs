@@ -13,7 +13,7 @@ async function setup(context,page,options={}){
  await expect(panel.getByRole('heading',{name:'Current order · confirmed'})).toBeVisible();
  const checkout=page.getByRole('region',{name:'Checkout workspace'});
  await checkout.getByRole('button',{name:'Preview bill',exact:true}).click();
- await expect(checkout.getByRole('alert')).toContainText('Checkout conflict');
+ await expect(checkout.getByRole('alert')).toContainText('Not eligible');
  const orderUrl=page.url();
  const dispatch=page.getByRole('region',{name:'Kitchen dispatch'});
  await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
@@ -54,7 +54,7 @@ test('lost bill response recovers identical issuance after reload',async({contex
  const {f,panel,checkout}=await setup(context,page,{loseBill:true});
  await checkout.getByRole('button',{name:'Review bill issuance'}).click();
  await checkout.getByRole('button',{name:'Confirm bill issuance'}).click();
- await expect(checkout.getByRole('alert')).toContainText('Billing response could not be verified');
+ await expect(checkout.getByRole('alert')).toContainText('Use Recover issued bill');
  expect(f.billAttempts).toHaveLength(1);
  await page.reload();
  await panel.locator('button.order-choice').first().click();

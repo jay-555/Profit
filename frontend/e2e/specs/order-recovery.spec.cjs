@@ -15,7 +15,7 @@ test('stale mutation requires refresh before retry',async({context,page})=>{
  const increase=panel.getByRole('button',{name:'Increase Paneer'});
  const line=panel.locator('.order-line').filter({has:page.getByRole('button',{name:'Increase Paneer'})});
  await increase.click();
- await expect(panel.getByRole('alert')).toContainText('Order or menu changed.');
+ await expect(panel.getByRole('alert')).toContainText('Stale version');
  await expect(increase).toBeDisabled();
  await expect(line).toContainText('₹125.00');
  await panel.getByRole('button',{name:'Refresh order before editing'}).click();
@@ -27,7 +27,7 @@ test('stale mutation requires refresh before retry',async({context,page})=>{
 });
 test('lost create response retries same ID after reload',async({context,page})=>{
  const {f,panel}=await workspace(context,page,{loseCreate:true});
- await expect(panel.getByRole('alert')).toContainText('Request could not be verified.');
+ await expect(panel.getByRole('alert')).toContainText('refresh before retrying');
  await expect(panel.getByRole('button',{name:'Retry same draft creation'})).toBeEnabled();
  await page.reload();
  await panel.getByRole('button',{name:'Retry same draft creation'}).click();

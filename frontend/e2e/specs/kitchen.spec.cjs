@@ -36,7 +36,7 @@ test('confirmed dispatch and kitchen lifecycle with conflict recovery',async({co
  await expect(queued).toContainText('Instructions: Less spicy');
  await page.getByLabel('Kitchen station').selectOption({label:'Hot kitchen'});
  await queued.getByRole('button',{name:'Start preparation'}).click();
- await expect(page.getByRole('alert').filter({hasText:'Ticket changed'})).toBeVisible();
+ await expect(page.getByRole('alert').filter({hasText:'Stale ticket'})).toBeVisible();
  await page.getByRole('button',{name:'Refresh kitchen'}).click();
  await queued.getByRole('button',{name:'Start preparation'}).click();
  await page.getByRole('region',{name:'preparing',exact:true}).getByRole('button',{name:'Mark ready'}).click();
@@ -49,7 +49,7 @@ test('lost kitchen dispatch response retries identical request after reload',asy
  const {f,panel,dispatch}=await confirmed(context,page,{loseDispatch:true});
  await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
  await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
- await expect(dispatch.getByRole('alert')).toContainText('Dispatch outcome could not be verified');
+ await expect(dispatch.getByRole('alert')).toContainText('Retry the same dispatch');
  await page.reload();
  await panel.locator('button.order-choice').first().click();
  await dispatch.getByRole('button',{name:'Review and retry same dispatch'}).click();
