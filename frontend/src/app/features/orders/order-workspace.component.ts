@@ -36,6 +36,8 @@ export class OrderWorkspaceComponent {
   }
   readonly workspaceLoading=signal(false);
   private readonly route=inject(ActivatedRoute);
+  readonly isPos=this.route.snapshot.data['pos']===true;
+  readonly cartExpanded=signal(false);
   private readonly params=toSignal(this.route.paramMap,{initialValue:this.route.snapshot.paramMap});
   private readonly query=toSignal(this.route.queryParamMap,{initialValue:this.route.snapshot.queryParamMap});
   private readonly api=inject(OrdersService);
@@ -44,7 +46,7 @@ export class OrderWorkspaceComponent {
   readonly session=computed(()=>this.params().get('sessionId')??'');
   readonly context=computed(()=>{
     const scope=this.store.scope(),session=this.session();
-    return scope&&session&&this.query().get('outlet')===scope.outletId?{scope,session}:null;
+    return this.permissions.hasAllPermissions(['orders:read','menu:read','tables:read'])&&scope&&session&&this.query().get('outlet')===scope.outletId?{scope,session}:null;
   });
   private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[]}|null>(null);
   private readonly failure=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;message:string}|null>(null);
@@ -234,7 +236,7 @@ export class OrderWorkspaceComponent {
     });
     effect(()=>{
       const ctx=this.context();
-      untracked(()=>{this.pageOffset.set(0);this.known.set(null);this.summaryResult.set(null);this.category.set('');this.search.set('');
+      untracked(()=>{this.cartExpanded.set(false);this.pageOffset.set(0);this.known.set(null);this.summaryResult.set(null);this.category.set('');this.search.set('');
         this.customization.set(null);this.review.set(null);this.feedback.set('');this.attempt.set(null);this.storageError.set('');
         if(ctx)try{const id=readRecovery(sessionStorage,this.key(ctx));if(id)this.attempt.set({context:ctx,id});}
         catch{this.storageError.set('Draft recovery storage is unavailable.');}

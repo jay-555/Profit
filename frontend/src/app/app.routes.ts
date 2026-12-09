@@ -118,6 +118,13 @@ export const routes: Routes = [
         loadComponent: () => import('./features/kitchen/kitchen.component').then(m => m.KitchenComponent)
       },
       {
+        path: 'pos/session/:sessionId',
+        data: { pos: true },
+        canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
+        canActivate: [permissionGuard(...POS_ACCESS), setupRequiredGuard],
+        loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
+      },
+      {
         path: 'orders/session/:sessionId',
         canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
         canActivate: [permissionGuard(DESK_ACCESS.orders, 'menu:read', DESK_ACCESS.liveTables), setupRequiredGuard],
