@@ -1,6 +1,6 @@
 import { Component, ChangeDetectionStrategy, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { CurrencyPipe, DatePipe } from '@angular/common';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { OrderScope } from '../../core/models/order.models';
@@ -34,7 +34,7 @@ export function validLedger(l:Ledger,id:string,total:number):boolean{return !!l&
 <dl><dt>Bill status</dt><dd>{{l.status}}</dd><dt>Paid</dt><dd>{{l.paidMinor/100|currency:'INR'}}</dd><dt>Outstanding balance</dt><dd><strong>{{l.remainingMinor/100|currency:'INR'}}</strong></dd></dl>
 @for(p of l.payments;track p.id){<article class="payment-history"><strong>{{methodLabel(p.method)}} · {{p.amountMinor/100|currency:'INR'}}</strong><p>{{p.recordedAt|date:'dd/MM/yyyy HH:mm':'+0530'}} IST</p>@if(p.cashTenderedMinor!==null){<p>Cash received {{p.cashTenderedMinor/100|currency:'INR'}} · Change {{p.changeMinor/100|currency:'INR'}}</p>}</article>}
 }
-@if(attempt()){<p role="status">A payment may already have been recorded. Do not collect again. Recover the same operation.</p><button type="button" [disabled]="busy()||loading()||disabled()||blocked()||!canCollect()" (click)="submit()">Recover payment</button>}
+@if(attempt()){<p role="status">A payment may already have been recorded. Do not collect again. Recover the same operation.</p><button type="button" [disabled]="busy()||loading()||disabled()||blocked()||accessDenied()||!canCollect()" (click)="submit()">Recover payment</button>}
 @else if(eligible()){
  <fieldset><legend>Payment method</legend>@for(m of enabled();track m){<label class="payment-choice"><input type="radio" name="paymentMethod" [checked]="method()===m" [disabled]="review()||busy()||disabled()" (change)="choose(m)"/>{{labels[m]}}</label>}</fieldset>
  @if(method()==='cash'){<label>Cash received (₹)<input class="desk-input" inputmode="decimal" [value]="tender()" [disabled]="review()||busy()||disabled()" (input)="tender.set($any($event.target).value)"/></label>@if(change()!==null){<p>Change to return: <strong>{{change()!/100|currency:'INR'}}</strong></p>}}
@@ -47,6 +47,7 @@ export function validLedger(l:Ledger,id:string,total:number):boolean{return !!l&
 export class PaymentRecordingComponent {
  readonly scope=input.required<OrderScope&{userId:string}>();
  readonly billId=input.required<string>();readonly totalMinor=input.required<number>();readonly disabled=input(false);readonly canCollect=input(false);
+ readonly accessDenied=signal(false);
  readonly statusChanged=output<string>();
  readonly ledger=signal<Ledger|null>(null);readonly preferences=signal<PaymentPreferences|null>(null);
  readonly method=signal<Method|null>(null);readonly tender=signal('');readonly review=signal(false);
@@ -57,7 +58,7 @@ export class PaymentRecordingComponent {
  private readonly base=environment.apiBaseUrl+'/tenants/current';
  private generation=0;
  readonly enabled=computed(()=>{const p=this.preferences();return p?methods.filter((_,i)=>[p.cash,p.upi,p.debitCard,p.creditCard][i]):[];});
- readonly eligible=computed(()=>{const l=this.ledger();return this.canCollect()&&!this.blocked()&&!this.loading()&&!!l&&l.status==='issued'&&l.paidMinor===0&&l.remainingMinor>0&&this.enabled().length>0;});
+ readonly eligible=computed(()=>{const l=this.ledger();return this.canCollect()&&!this.accessDenied()&&!this.blocked()&&!this.loading()&&!!l&&l.status==='issued'&&l.paidMinor===0&&l.remainingMinor>0&&this.enabled().length>0;});
  readonly change=computed(()=>{const t=parseTender(this.tender()),l=this.ledger();return this.method()==='cash'&&t!==null&&l&&t>=l.remainingMinor?t-l.remainingMinor:null;});
  readonly valid=computed(()=>this.eligible()&&this.method()!==null&&this.enabled().includes(this.method()!)&&(this.method()!=='cash'||this.change()!==null));
  methodLabel(i:number){return labels[methods[i]];}
@@ -65,7 +66,7 @@ export class PaymentRecordingComponent {
  private headers(){const s=this.scope();return {'X-Tenant-Id':s.tenantId,'X-Outlet-Id':s.outletId};}
  private url(){return this.base+'/billing/bills/'+this.billId()+'/payments';}
  private read(key:string):Attempt|null{const raw=localStorage.getItem(key);if(!raw)return null;const a=JSON.parse(raw) as Attempt;if(!validAttempt(a))throw Error('Invalid recovery');return a;}
- constructor(){effect(cleanup=>{const key=this.key();this.totalMinor();untracked(()=>{this.generation++;this.ledger.set(null);this.preferences.set(null);this.method.set(null);this.tender.set('');this.review.set(false);this.busy.set(false);this.loading.set(false);this.blocked.set(false);this.error.set('');this.attempt.set(null);try{this.attempt.set(this.read(key));}catch{this.blocked.set(true);this.error.set('Payment recovery storage invalid or unavailable. Recording blocked.');}void this.refresh();});cleanup(()=>{this.generation++;});});}
+ constructor(){effect(cleanup=>{const key=this.key();this.totalMinor();this.canCollect();untracked(()=>{this.generation++;this.ledger.set(null);this.preferences.set(null);this.method.set(null);this.tender.set('');this.review.set(false);this.busy.set(false);this.loading.set(false);this.blocked.set(false);this.accessDenied.set(false);this.error.set('');this.attempt.set(null);try{this.attempt.set(this.read(key));}catch{this.blocked.set(true);this.error.set('Payment recovery storage invalid or unavailable. Recording blocked.');}void this.refresh();});cleanup(()=>{this.generation++;});});}
  async refresh(){
   if(this.busy()||this.loading())return;
   const seq=++this.generation,key=this.key(),id=this.billId(),total=this.totalMinor(),headers=this.headers(),actor=this.scope().userId;
@@ -82,13 +83,13 @@ export class PaymentRecordingComponent {
     const p=await firstValueFrom(this.http.get<PaymentPreferences>(this.base+'/payment-preferences/collection',{headers}).pipe(timeout(15000)));
     if(seq!==this.generation||key!==this.key())return;
     if(!p||![p.cash,p.upi,p.debitCard,p.creditCard].every(v=>typeof v==='boolean'))throw Error('Invalid preferences');
-    this.preferences.set(p);if(!this.method()||!this.enabled().includes(this.method()!))this.method.set(null);
+    this.preferences.set(p);this.accessDenied.set(false);if(!this.method()||!this.enabled().includes(this.method()!))this.method.set(null);
    }
-  }catch{if(seq===this.generation&&key===this.key())this.error.set('Payment ledger or methods unavailable. Refresh before recording; do not collect again for an uncertain payment.');}
+  }catch(e){if(seq===this.generation&&key===this.key()){if(e instanceof HttpErrorResponse&&(e.status===401||e.status===403)){this.accessDenied.set(true);this.ledger.set(null);this.preferences.set(null);this.method.set(null);this.tender.set('');this.review.set(false);}this.error.set('Payment ledger or methods unavailable. Refresh before recording; do not collect again for an uncertain payment.');}}
   finally{if(seq===this.generation)this.loading.set(false);}
  }
  async submit(){
-  if(!this.canCollect()||this.busy()||this.loading()||this.disabled()||this.blocked())return;
+  if(!this.canCollect()||this.accessDenied()||this.busy()||this.loading()||this.disabled()||this.blocked())return;
   const key=this.key(),seq=this.generation,id=this.billId(),actor=this.scope().userId,headers=this.headers(),url=this.url();let a:Attempt|null;
   try{
    a=this.read(key);
@@ -101,7 +102,7 @@ export class PaymentRecordingComponent {
    const p=await firstValueFrom(this.http.post<Payment>(url,a,{headers}).pipe(timeout(15000)));
    if(!matches(p,a,id,actor))throw Error('Unverified payment');
    // Keep recovery until the authoritative ledger confirms it.
-  }catch{if(seq===this.generation&&key===this.key())this.error.set('Payment outcome uncertain. Recover the same payment; do not collect again.');}
+  }catch(e){if(seq===this.generation&&key===this.key()){if(e instanceof HttpErrorResponse&&(e.status===401||e.status===403)){this.accessDenied.set(true);this.ledger.set(null);this.preferences.set(null);this.method.set(null);this.tender.set('');this.review.set(false);}this.error.set('Payment outcome uncertain. Recover the same payment; do not collect again.');}}
   finally{if(seq===this.generation&&key===this.key()){this.busy.set(false);await this.refresh();}}
  }
 }
