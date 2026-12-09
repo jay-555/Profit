@@ -3,6 +3,7 @@ import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
+import { extractApiErrorInfo } from '../../core/http/error.interceptor';
 import { OrderScope } from '../../core/models/order.models';
 
 export interface Totals { subtotalMinor:number; discountMinor:number; serviceMinor:number; taxableMinor:number; taxMinor:number; roundingMinor:number; totalMinor:number; }
@@ -28,15 +29,15 @@ function validTotals(t:Totals):boolean {
 @Component({selector:'app-checkout',standalone:true,imports:[CurrencyPipe,DatePipe],template:`
 <section class="checkout" aria-label="Checkout workspace" [attr.aria-busy]="busy()">
 <h3>Checkout</h3>
-<p>All kitchen tickets must be served before billing. Payment is not collected here.</p>
-@if(error()){<p role="alert">{{error()}}</p>}
-@if(bill();as b){<h4>{{b.billNumber}}</h4><p role="status">Bill {{b.status}}</p><button type="button" [disabled]="busy() || disabled()" (click)="retrieve()">Refresh issued bill</button>}
-@else if(attempt()){<p role="status">A bill issuance may already exist. Recover the same request; do not create another.</p><button type="button" [disabled]="busy() || disabled() || blocked()" (click)="issue()">Recover issued bill</button>}
+<p class="book-note">All kitchen tickets must be served before billing. Payment is not collected here.</p>
+@if(error()){<p role="alert" class="desk-alert is-error">{{error()}}</p>}
+@if(bill();as b){<h4>{{b.billNumber}}</h4><p role="status" class="desk-alert is-info">Bill {{b.status}}</p><div class="book-actions"><button type="button" [disabled]="busy() || disabled()" (click)="retrieve()">Refresh issued bill</button></div>}
+@else if(attempt()){<p role="status" class="desk-alert is-info">A bill issuance may already exist. Recover the same request; do not create another.</p><div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked()" (click)="issue()">Recover issued bill</button></div>}
 @else if(preview()){
 
-@if(review()){<p>Issue this bill? The invoice number and financial snapshot will be recorded.</p><button type="button" [disabled]="busy() || disabled() || blocked() || preview()?.orderVersion!==version()" (click)="issue()">Confirm bill issuance</button><button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button>}
-@else{<button type="button" [disabled]="busy() || disabled() || blocked() || preview()?.orderVersion!==version()" (click)="review.set(true)">Review bill issuance</button><button type="button" [disabled]="busy() || disabled()" (click)="loadPreview()">Refresh bill preview</button>}
-}@else{<button type="button" [disabled]="busy() || disabled() || blocked()" (click)="loadPreview()">Preview bill</button>}
+@if(review()){<p class="desk-alert is-info">Issue this bill? The invoice number and financial snapshot will be recorded.</p><div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || preview()?.orderVersion!==version()" (click)="issue()">Confirm bill issuance</button><button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button></div>}
+@else{<div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || preview()?.orderVersion!==version()" (click)="review.set(true)">Review bill issuance</button><button type="button" [disabled]="busy() || disabled()" (click)="loadPreview()">Refresh bill preview</button></div>}
+}@else{<div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked()" (click)="loadPreview()">Preview bill</button></div>}
 @if(bill() ?? preview();as data){
 <section aria-label="Item-wise billing"><h4>Bill items</h4>
 @for(l of data.lines;track l.orderItemId){<article class="bill-item"><strong>{{l.itemName}} @if(l.variantName){ · {{l.variantName}}}</strong><p>{{l.quantity}} × {{l.unitMinor/100 | currency:'INR'}} · {{priceMode(l.policy.priceMode)}}</p>
@@ -44,22 +45,21 @@ function validTotals(t:Totals):boolean {
 <dl><dt>Entered subtotal</dt><dd>{{l.grossMinor/100 | currency:'INR'}}</dd><dt>Item discount</dt><dd>{{l.itemDiscountMinor/100 | currency:'INR'}}</dd><dt>Bill discount allocation</dt><dd>{{l.billDiscountMinor/100 | currency:'INR'}}</dd><dt>Taxable amount</dt><dd>{{l.taxableMinor/100 | currency:'INR'}}</dd>
 @for(c of l.taxComponents;track $index){<dt>{{c.code}} ({{c.rateBps/100}}%)</dt><dd>{{c.amountMinor/100 | currency:'INR'}}</dd>}<dt>Line total</dt><dd>{{l.totalMinor/100 | currency:'INR'}}</dd></dl></article>}
 </section>
-<h4>Financial summary</h4><p>Discounts are read-only until authorized discount policies are available.</p>
+<h4>Financial summary</h4><p class="book-note">Discounts are read-only until authorized discount policies are available.</p>
 <dl><dt>Subtotal</dt><dd>{{data.totals.subtotalMinor/100 | currency:'INR'}}</dd><dt>Discount</dt><dd>{{data.totals.discountMinor/100 | currency:'INR'}}</dd><dt>Service charge</dt><dd>{{data.totals.serviceMinor/100 | currency:'INR'}}</dd><dt>Taxable amount</dt><dd>{{data.totals.taxableMinor/100 | currency:'INR'}}</dd><dt>GST</dt><dd>{{data.totals.taxMinor/100 | currency:'INR'}}</dd><dt>Round-off</dt><dd>{{data.totals.roundingMinor/100 | currency:'INR'}}</dd><dt>Total payable</dt><dd><strong>{{data.totals.totalMinor/100 | currency:'INR'}}</strong></dd></dl>
 }
 @if(bill()){
 <section aria-label="Bill audit history"><h4>Bill activity</h4>
-@if(auditError()){<p role="alert">{{auditError()}}</p>}
-@if(audit();as page){@for(e of page.events;track e.version){<p><strong>{{e.eventType}}</strong> · Version {{e.version}}<br>{{e.occurredAt | date:'dd/MM/yyyy HH:mm:ss':'+0530'}} IST<br>Actor: {{e.actorId}}</p>}@empty{<p>No events on this page.</p>}
-<button type="button" [disabled]="auditBusy() || disabled() || page.offset===0" (click)="loadAudit(page.offset-50)">Previous bill events</button>
-<button type="button" [disabled]="auditBusy() || disabled() || !page.hasMore" (click)="loadAudit(page.offset+50)">Next bill events</button>
+@if(auditError()){<p role="alert" class="desk-alert is-error">{{auditError()}}</p>}
+@if(audit();as page){@for(e of page.events;track e.version){<p><strong>{{e.eventType}}</strong> · Version {{e.version}}<br>{{e.occurredAt | date:'dd/MM/yyyy HH:mm:ss':'+0530'}} IST<br>Actor: {{e.actorId}}</p>}@empty{<p class="book-note">No events on this page.</p>}
+<div class="book-actions"><button type="button" [disabled]="auditBusy() || disabled() || page.offset===0" (click)="loadAudit(page.offset-50)">Previous bill events</button><button type="button" [disabled]="auditBusy() || disabled() || !page.hasMore" (click)="loadAudit(page.offset+50)">Next bill events</button></div>
 }
-<button type="button" [disabled]="auditBusy() || disabled()" (click)="loadAudit(0)">Load bill history</button>
-@if(auditBusy()){<p role="status">Loading bill history…</p>}
+<div class="book-actions"><button type="button" [disabled]="auditBusy() || disabled()" (click)="loadAudit(0)">Load bill history</button></div>
+@if(auditBusy()){<p role="status" class="book-note">Loading bill history…</p>}
 </section>}
-@if(busy()){<p role="status">Contacting billing service…</p>}
+@if(busy()){<p role="status" class="book-note">Contacting billing service…</p>}
 </section>`,changeDetection: ChangeDetectionStrategy.Eager,
-styles:[`.checkout{border:1px solid var(--border,#d1d5db);border-radius:12px;padding:12px;margin-top:12px;overflow-wrap:anywhere}.bill-item{border-top:1px solid var(--border,#d1d5db);padding:10px 0}.bill-item p{margin:4px 0}.checkout dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0}.checkout dd{margin:0;text-align:right}.checkout button{margin:4px 4px 4px 0;min-height:44px;max-width:100%}`]})
+styles:[`.checkout{background:var(--bg-elevated);border:1px solid var(--border-hairline);border-radius:var(--radius-lg);padding:14px;margin-top:12px;overflow-wrap:anywhere}.checkout h3,.checkout h4{margin:8px 0 4px}.bill-item{border-top:1px solid var(--border-hairline);padding:10px 0}.bill-item p{margin:4px 0}.checkout dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0}.checkout dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}.checkout button{min-height:44px;max-width:100%}`]})
 export class CheckoutComponent {
  readonly scope=input.required<OrderScope & {userId:string}>();
  readonly orderId=input.required<string>();
@@ -81,7 +81,21 @@ export class CheckoutComponent {
   return a;
  }
  constructor(){effect(()=>{const key=this.key();untracked(()=>{this.preview.set(null);this.bill.set(null);this.audit.set(null);this.auditError.set('');this.review.set(false);this.error.set('');this.blocked.set(false);this.attempt.set(null);try{this.attempt.set(this.read(key));}catch{this.blocked.set(true);this.error.set('Billing recovery storage unavailable or invalid. Issuance blocked.');}});});}
- private message(e:unknown){const status=e instanceof HttpErrorResponse?e.status:0;return status===409?'Checkout conflict. Review order and kitchen status. If issuance was attempted, recover the same request.':status===503?'Billing is unavailable or not enabled.':status===401||status===403?'Billing access denied.':'Billing response could not be verified.';}
+ private message(e: unknown): string {
+  const info = extractApiErrorInfo(e);
+  if (info.status === 0) {
+    return this.attempt()
+      ? 'Unable to reach the billing service. Use Recover issued bill to avoid creating a duplicate.'
+      : 'Unable to reach the billing service. Check your connection and retry.';
+  }
+  if (info.status === 409 && this.attempt()) {
+    return `${info.message} Use Recover issued bill to check the existing request.`;
+  }
+  if (e instanceof HttpErrorResponse) {
+    return info.message;
+  }
+  return 'Billing response could not be verified.';
+ }
  async loadPreview(){
   if(this.busy()||this.disabled()||this.blocked()||this.attempt())return;
   const key=this.key(),request=this.request();this.busy.set(true);this.error.set('');this.preview.set(null);this.review.set(false);

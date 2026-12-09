@@ -2,20 +2,24 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 import { Observable, firstValueFrom, switchMap } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
+import { extractApiErrorInfo } from '../../core/http/error.interceptor';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { OrderDetails, OrderScope } from '../../core/models/order.models';
 
-export function orderError(error:unknown):string {
-  const status=error instanceof HttpErrorResponse?error.status:0;
-  switch(status){
-    case 409:return 'Order or menu changed. Refresh and review before trying again.';
-    case 403:case 401:return 'Your access to orders has changed.';
-    case 404:return 'Order not found in this outlet.';
-    case 503:return 'Orders are currently unavailable.';
-    default:return 'Request could not be verified. Refresh before retrying.';
+export function orderError(error: unknown): string {
+  const info = extractApiErrorInfo(error);
+  if (info.status === 0) {
+    return 'Unable to reach the server. Check your connection and refresh before retrying.';
   }
+  if (info.status >= 500 && info.status !== 503) {
+    return 'Something went wrong while updating the order. Refresh before retrying.';
+  }
+  if (error instanceof HttpErrorResponse && info.message) {
+    return info.message;
+  }
+  return 'Request could not be verified. Refresh before retrying.';
 }
 export function validOrderItem(quantity:number,notes:string|null):boolean {
   return Number.isInteger(quantity)&&quantity>=1&&quantity<=99&&(notes?.length??0)<=500;

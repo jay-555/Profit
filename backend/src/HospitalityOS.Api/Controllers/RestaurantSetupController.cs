@@ -38,7 +38,9 @@ public sealed class RestaurantSetupController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Get(CancellationToken cancellationToken)
     {
-        var setup = await _setupService.GetAsync(_tenantContext.TenantId!.Value, cancellationToken);
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return Problem(statusCode: 400, title: "Tenant context missing", detail: "An active tenant context is required.");
+        var setup = await _setupService.GetAsync(tenantId, cancellationToken);
         return setup is null ? NotFound() : Ok(setup);
     }
 
@@ -52,8 +54,10 @@ public sealed class RestaurantSetupController : ControllerBase
         [FromBody] SaveRestaurantSetupRequest request,
         CancellationToken cancellationToken)
     {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return Problem(statusCode: 400, title: "Tenant context missing", detail: "An active tenant context is required.");
         var result = await _setupService.SaveAsync(
-            _tenantContext.TenantId!.Value,
+            tenantId,
             new RestaurantSetupInput(
                 request.TradingName,
                 request.LegalName,

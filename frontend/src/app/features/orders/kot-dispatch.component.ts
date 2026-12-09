@@ -2,6 +2,7 @@ import { Component, computed, effect, inject, input, signal, untracked, ChangeDe
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
+import { extractApiErrorInfo } from '../../core/http/error.interceptor';
 import { OrderScope } from '../../core/models/order.models';
 export interface KitchenTicket { id:string; stationId:string; stationName:string; status:string; version:number; }
 interface Attempt { id:string; version:number; tickets?:KitchenTicket[]; }
@@ -13,18 +14,22 @@ export function validTickets(value:unknown):value is KitchenTicket[]{
 template:`
 <section class="order-line" aria-label="Kitchen dispatch">
 <h3>Kitchen dispatch</h3>
-@if(error()){<p role="alert">{{error()}}</p>}
+@if(error()){<p role="alert" class="desk-alert is-error">{{error()}}</p>}
 @if(attempt()?.tickets;as tickets){
-  <p role="status">Kitchen dispatch recorded · {{tickets.length}} ticket(s).</p>
-  @for(t of tickets;track t.id){<p>{{t.stationName}} · {{t.id.slice(0,8)}} · {{t.status}} (last dispatch response)</p>}
+  <p role="status" class="desk-alert is-info">Kitchen dispatch recorded · {{tickets.length}} ticket(s).</p>
+  @for(t of tickets;track t.id){<p class="book-note">{{t.stationName}} · {{t.id.slice(0,8)}} · {{t.status}} (last dispatch response)</p>}
 }@else if(review()){
-  <p>Send all confirmed items to their assigned kitchen stations? This action cannot be undone here.</p>
-  <button type="button" [disabled]="busy() || disabled()" (click)="send()">Confirm send to kitchen</button>
-  <button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button>
+  <p class="desk-alert is-info">Send all confirmed items to their assigned kitchen stations? This action cannot be undone here.</p>
+  <div class="book-actions">
+    <button type="button" class="book-primary" [disabled]="busy() || disabled()" (click)="send()">Confirm send to kitchen</button>
+    <button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button>
+  </div>
 }@else{
-  <button type="button" [disabled]="busy() || disabled() || storageFailed()" (click)="review.set(true)">{{attempt()?'Review and retry same dispatch':'Send to kitchen'}}</button>
+  <div class="book-actions">
+    <button type="button" class="book-primary" [disabled]="busy() || disabled() || storageFailed()" (click)="review.set(true)">{{attempt()?'Review and retry same dispatch':'Send to kitchen'}}</button>
+  </div>
 }
-@if(busy()){<p role="status">Sending to kitchen…</p>}
+@if(busy()){<p role="status" class="book-note">Sending to kitchen…</p>}
 </section>`})
 export class KotDispatchComponent {
   readonly scope=input.required<OrderScope & {userId:string}>();
@@ -63,8 +68,16 @@ export class KotDispatchComponent {
       localStorage.setItem(key,JSON.stringify(completed));
       if(this.key()===key)this.attempt.set(completed);
     }catch(e){if(this.key()===key){
-      const status=e instanceof HttpErrorResponse?e.status:0;
-      this.error.set(status===409?'Dispatch conflict. Refresh and review the order or check the kitchen queue. Do not create another dispatch ID.':status===503?'Kitchen operations unavailable. Retry the same dispatch when enabled.':status===401||status===403?'Kitchen access denied.':'Dispatch outcome could not be verified. Retry the same dispatch.');
+      const info = extractApiErrorInfo(e);
+      if (info.status === 409) {
+        this.error.set(`${info.message} Do not create another dispatch ID.`);
+      } else if (info.status === 0 || info.status === 503) {
+        this.error.set(`${info.message} Retry the same dispatch when available.`);
+      } else if (e instanceof HttpErrorResponse) {
+        this.error.set(info.message);
+      } else {
+        this.error.set('Dispatch outcome could not be verified. Retry the same dispatch.');
+      }
     }}finally{this.busy.set(false);}
   }
 }

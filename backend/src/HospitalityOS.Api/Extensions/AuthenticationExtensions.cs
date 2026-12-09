@@ -14,6 +14,7 @@ public static class AuthenticationExtensions
         services.AddScoped<IAuthorizationHandler, TenantMemberHandler>();
         services.AddScoped<IAuthorizationHandler, PermissionHandler>();
         services.AddScoped<IAuthorizationHandler, PlatformAdminHandler>();
+        services.AddSingleton<IAuthorizationMiddlewareResultHandler, ApiAuthorizationResultHandler>();
 
         services.AddAuthorization(options =>
         {

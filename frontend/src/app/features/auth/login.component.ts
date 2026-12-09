@@ -1,6 +1,6 @@
-import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink, RouterLinkActive } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
@@ -83,18 +83,25 @@ import { TenantService } from '../../core/tenant/tenant.service';
     </main>
   `
 })
-export class LoginComponent {
+export class LoginComponent implements OnInit {
   private readonly authService = inject(AuthService);
   private readonly adminService = inject(AdminRestaurantsService);
   private readonly tenantService = inject(TenantService);
   private readonly setupService = inject(RestaurantSetupService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
 
   email = '';
   password = '';
 
   readonly submitting = signal(false);
   readonly errorMessage = signal<string | null>(null);
+
+  ngOnInit(): void {
+    if (this.route.snapshot.queryParamMap.get('reason') === 'expired') {
+      this.errorMessage.set('Your session has expired. Please sign in again.');
+    }
+  }
 
   async onSubmit(): Promise<void> {
     this.errorMessage.set(null);

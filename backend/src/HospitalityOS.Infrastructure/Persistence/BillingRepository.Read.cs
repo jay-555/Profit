@@ -44,7 +44,10 @@ public sealed partial class BillingRepository
         if(billId==Guid.Empty) return new(BillingOutcome.Invalid,ErrorCode:"invalid_bill_id");
         try
         {
-            await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection"));
+            var connectionString = configuration.GetConnectionString("DefaultConnection");
+            if (string.IsNullOrWhiteSpace(connectionString))
+                return new(BillingOutcome.Unavailable, ErrorCode: "billing_storage_unavailable");
+            await using var c = new NpgsqlConnection(connectionString);
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
             await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.BillingRead,ct);
