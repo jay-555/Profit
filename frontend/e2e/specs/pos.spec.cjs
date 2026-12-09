@@ -20,43 +20,38 @@ async function installDining(context,options={}){
  }});
  return {...fixture,mutations};
 }
-test('owner can customize and hold a sample order without business writes',async({context,page})=>{
- const f=await installDining(context);
+const {installOrders}=require('../fixtures/orders.cjs');
+test('POS creates and reopens server-backed draft with effective prices',async({context,page})=>{
+ const f=await installOrders(context);
  await page.setViewportSize({width:1440,height:900});
  await page.goto('/');
  await page.getByRole('link',{name:'POS',exact:true}).click();
- await expect(page.getByRole('heading',{name:'Point of Sale'})).toBeVisible();
- await page.getByLabel('Dining table').selectOption(ids[0]);
- await page.getByRole('button',{name:'Main course',exact:true}).click();
- await page.getByLabel('Search menu').fill('paneer');
- await page.getByRole('button',{name:'Add Paneer Butter Masala'}).click();
- await page.getByLabel('Size').selectOption('1');
- await page.getByLabel(/Extra paneer/).check();
- await page.getByRole('button',{name:'Add customized item'}).click();
- await expect(page.getByTestId('pos-subtotal')).toContainText('380.00');
- await page.getByRole('button',{name:'Increase Paneer Butter Masala'}).click();
- await expect(page.getByTestId('pos-subtotal')).toContainText('760.00');
- await page.getByRole('button',{name:'Hold sample'}).click();
- await expect(page.getByRole('button',{name:'Increase Paneer Butter Masala'})).toBeDisabled();
- await page.getByRole('button',{name:'Resume sample'}).click();
- await page.getByRole('button',{name:'Simulate KOT'}).click();
- await expect(page.getByText(/No KOT was sent/)).toBeVisible();
- await expect(page.getByRole('button',{name:/Checkout \/ Payment/})).toBeDisabled();
- expect(f.requests.filter(r=>r.method!=='GET')).toEqual([]);
+ await expect(page.getByLabel('Dining table').locator('option').filter({hasText:/T1.*occupied/})).toHaveCount(1);
+ await page.getByLabel('Dining table').locator('option').filter({hasText:/T1.*occupied/}).evaluate(e=>e.value).then(value=>page.getByLabel('Dining table').selectOption(value));
+ await page.getByRole('link',{name:'Open POS order workspace'}).click();
+ await expect(page).toHaveURL(/\/pos\/session\//);
+ const panel=page.getByRole('complementary',{name:'Session orders'});
+ await panel.getByRole('button',{name:'New draft order'}).click();
+ await expect(panel.getByRole('heading',{name:'Current order · draft'})).toBeVisible();
+ await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
+ await expect(panel.locator('.order-summary').filter({hasText:'Before taxes and discounts.'})).toContainText('₹125.00');
+ await panel.getByRole('button',{name:'Increase Paneer'}).click();
+ await expect(panel.locator('.order-summary').filter({hasText:'Before taxes and discounts.'})).toContainText('₹250.00');
+ await page.getByRole('link',{name:'Back to POS tables'}).click();
+ await page.getByLabel('Dining table').locator('option').filter({hasText:/T1.*occupied/}).evaluate(e=>e.value).then(value=>page.getByLabel('Dining table').selectOption(value));
+ await page.getByRole('link',{name:'Open POS order workspace'}).click();
+ await panel.locator('button.order-choice').click();
+ await expect(panel.locator('.order-summary').filter({hasText:'Before taxes and discounts.'})).toContainText('₹250.00');
+ expect(f.mutations.map(m=>m.action)).toEqual(['create','add','update']);
+ expect(f.mutations.every(m=>m.outlet===f.outlets[0].id)).toBeTruthy();
 });
-test('permitted custom role can use POS on mobile',async({context,page})=>{
+test('permitted custom role can select POS session on mobile',async({context,page})=>{
  const f=await installDining(context,{role:'cashier_demo',permissions:['tenant:read','tables:read','orders:read','menu:read']});
  await page.setViewportSize({width:360,height:800});
  await page.goto('/pos');
- await expect(page.getByRole('heading',{name:'Point of Sale'})).toBeVisible();
  await page.getByLabel('Dining table').selectOption(ids[1]);
- await page.getByRole('button',{name:'Add Dal Makhani'}).click();
- await page.getByRole('button',{name:/View cart/}).click();
- await expect(page.getByRole('complementary',{name:'Sample order'})).toBeVisible();
- await expect(page.getByTestId('pos-subtotal')).toContainText('190.00');
+ await expect(page.getByRole('link',{name:'Open POS order workspace'})).toHaveAttribute('href',/\/pos\/session\//);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
- await page.getByRole('button',{name:'Close cart'}).click();
- await expect(page.getByRole('complementary',{name:'Sample order'})).toBeHidden();
  expect(f.requests.filter(r=>r.method!=='GET')).toEqual([]);
 });
 test('viewer is denied direct POS access',async({context,page})=>{
@@ -82,7 +77,7 @@ test('POS opens a real scoped session and attaches customer without creating ord
  await page.getByRole('button',{name:'Find customer'}).click();
  await page.getByRole('button',{name:'Use customer details'}).click();
  await page.getByRole('button',{name:'Open dining session'}).click();
- await expect(page.getByRole('link',{name:'Open existing order workspace'})).toHaveAttribute('href',new RegExp('/orders/session/'+session));
+ await expect(page.getByRole('link',{name:'Open POS order workspace'})).toHaveAttribute('href',new RegExp('/pos/session/'+session));
  await page.getByLabel('Phone number').fill('8888888888');
  await page.getByRole('button',{name:'Find customer'}).click();
  await page.getByRole('button',{name:'Attach customer'}).click();
