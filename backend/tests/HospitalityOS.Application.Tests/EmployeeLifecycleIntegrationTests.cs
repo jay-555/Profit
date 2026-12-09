@@ -75,6 +75,10 @@ public sealed class EmployeeLifecycleIntegrationTests
         await Assert.ThrowsAsync<EmployeeInvitationException>(()=>repo.UpdateDetailsAsync(tenant,owner,member,new("Stale",null,details.UpdatedAt),ct));
         await Assert.ThrowsAsync<EmployeeInvitationException>(()=>repo.GetDetailsAsync(other,outsider,member,ct));
         Assert.Contains(await repo.InvitationHistoryAsync(tenant,owner,invite.Id,ct),x=>x.Action=="employee.invitation_accepted");
+        var history=await repo.MemberHistoryAsync(tenant,owner,member,ct);
+        Assert.Contains(history,x=>x.Action=="employee.details_updated");
+        Assert.Contains(history,x=>x.Action=="employee.invitation_accepted");
+        await Assert.ThrowsAsync<EmployeeInvitationException>(()=>repo.MemberHistoryAsync(other,outsider,member,ct));
         await Sql("UPDATE public.tenant_members SET is_active=false WHERE id=@id",("id",member));
         Assert.Null(await repo.GetMembershipAsync(employee,tenant,ct));
         await Assert.ThrowsAsync<EmployeeInvitationException>(()=>repo.AcceptAsync(invite.Id,employee,sent.Version,ct));
