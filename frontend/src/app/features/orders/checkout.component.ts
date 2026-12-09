@@ -169,7 +169,7 @@ export class CheckoutComponent {
  }
  async loadAudit(offset:number){
   const b=this.bill();if(!b||this.disabled()||this.auditBusy()||!Number.isSafeInteger(offset)||offset<0)return;
-  const key=this.key();this.auditBusy.set(true);this.auditError.set('');
+  const seq=this.generation,key=this.key();this.auditBusy.set(true);this.auditError.set('');
   try{const p=await firstValueFrom(this.http.get<AuditPage>(this.base+'/bills/'+b.id+'/events',{headers:this.headers(),params:{offset,limit:50}}));
    if(seq!==this.generation||this.key()!==key||this.bill()!==b)return;
    if(!p||p.offset!==offset||p.limit!==50||typeof p.hasMore!=='boolean'||!Array.isArray(p.events)||p.events.length>50||!p.events.every((e,i)=>!!e&&Number.isSafeInteger(e.version)&&e.version>=0&&(i===0||e.version>p.events[i-1].version)&&typeof e.eventType==='string'&&uuid.test(e.actorId)&&typeof e.occurredAt==='string'&&Number.isFinite(Date.parse(e.occurredAt))))throw Error('Invalid audit');
