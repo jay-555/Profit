@@ -1,0 +1,23 @@
+<section class="history-page">
+ <header><p class="book-note">OPERATIONS · BILLING</p><h1 class="book-title">Invoice details</h1><a routerLink="/billing/history">Back to invoice history</a></header>
+ @if(!scope()){<p role="alert">Invoice access is unavailable. Select the original authorized outlet and reopen the invoice.</p>}
+ @else{
+ <section class="book-card"><div class="results-header"><h2>{{outlets.selected()?.name}}</h2><button type="button" [disabled]="current()?.loading" (click)="load()">Refresh invoice</button></div>
+ @if(current()?.loading){<p role="status">Loading invoice…</p>}
+ @if(current()?.error){<p role="alert">{{current()?.error}}</p>}
+ @if(current()?.bill;as b){
+ <h3>{{b.billNumber}}</h3><p>{{b.issuedAt|date:'dd MMM yyyy, h:mm a':'+0530'}} IST · {{b.status}}</p>
+ <h3>Invoice items</h3>
+ @for(l of b.lines;track l.orderItemId){<article class="invoice-row"><div><strong>{{l.itemName}}</strong><small>{{l.quantity}} × {{l.unitMinor/100|currency:'INR'}}</small></div><div>@for(t of l.taxComponents;track $index){<small>{{t.code}} {{t.rateBps/100}}% · {{t.amountMinor/100|currency:'INR'}}</small>}</div><strong>{{l.totalMinor/100|currency:'INR'}}</strong></article>}
+ <dl><dt>Subtotal</dt><dd>{{b.totals.subtotalMinor/100|currency:'INR'}}</dd><dt>Discount</dt><dd>{{b.totals.discountMinor/100|currency:'INR'}}</dd><dt>Service charge</dt><dd>{{b.totals.serviceMinor/100|currency:'INR'}}</dd><dt>Taxable</dt><dd>{{b.totals.taxableMinor/100|currency:'INR'}}</dd><dt>GST</dt><dd>{{b.totals.taxMinor/100|currency:'INR'}}</dd><dt>Round-off</dt><dd>{{b.totals.roundingMinor/100|currency:'INR'}}</dd><dt>Total</dt><dd><strong>{{b.totals.totalMinor/100|currency:'INR'}}</strong></dd></dl>
+ <section aria-label="Historical payment history"><h3>Payment history</h3>
+ @if(current()?.ledgerError){<p role="alert">{{current()?.ledgerError}}</p>}
+ @if(current()?.ledger;as l){<p>Paid: {{l.paidMinor/100|currency:'INR'}} · Balance: {{l.remainingMinor/100|currency:'INR'}}</p>
+ @for(p of l.payments;track p.id){<article class="invoice-row"><strong>{{methods[p.method]}}</strong><span>{{p.amountMinor/100|currency:'INR'}}</span><small>{{p.recordedAt|date:'dd MMM yyyy, h:mm a':'+0530'}} IST</small>@if(p.cashTenderedMinor!==null){<small>Cash received {{p.cashTenderedMinor/100|currency:'INR'}} · Change {{p.changeMinor/100|currency:'INR'}}</small>}</article>}@empty{<p>No recorded payments.</p>}}
+ </section>
+ @if(scope();as ctx){<app-bill-receipt [scope]="ctx" [billId]="b.id" [totalMinor]="b.totals.totalMinor" [billStatus]="b.status" />}
+ <p class="book-note">Historical view only. Reprinting does not reopen a session, create a bill or record a payment.</p>
+ }
+ </section>
+ }
+</section>

@@ -16,7 +16,7 @@
  @if(current()?.loading){<p role="status">Loading invoices…</p>}
  @else if(current()?.error){<p role="alert">{{current()?.error}}</p>}
  @else if(page();as p){
- @for(b of p.bills;track b.id){<article class="invoice-row"><div><strong>{{b.billNumber}}</strong><small>{{b.issuedAt | date:'dd MMM yyyy, h:mm a':'+0530'}} IST</small></div><div><strong>{{b.totalMinor/100 | currency:'INR'}}</strong><small>{{b.status==='partially_paid'?'Partially paid':b.status==='paid'?'Paid':'Issued'}}</small></div><div><small>Order: {{b.orderStatus}}</small><small>{{b.sessionClosed?'Session closed':'Session active'}}</small></div></article>}
+ @for(b of p.bills;track b.id){<article class="invoice-row"><div><a [routerLink]="['/billing/history',b.id]" [queryParams]="{outlet:outlets.selected()?.id}">{{b.billNumber}}</a><small>{{b.issuedAt | date:'dd MMM yyyy, h:mm a':'+0530'}} IST</small></div><div><strong>{{b.totalMinor/100 | currency:'INR'}}</strong><small>{{b.status==='partially_paid'?'Partially paid':b.status==='paid'?'Paid':'Issued'}}</small></div><div><small>Order: {{b.orderStatus}}</small><small>{{b.sessionClosed?'Session closed':'Session active'}}</small></div></article>}
  @empty{<p role="status">No invoices found for these filters.</p>}
  <div class="book-actions"><button type="button" [disabled]="p.offset===0" (click)="move(-1)">Previous page</button><span>Page {{p.offset/limit+1}}</span><button type="button" [disabled]="!p.hasMore" (click)="move(1)">Next page</button></div>
  }

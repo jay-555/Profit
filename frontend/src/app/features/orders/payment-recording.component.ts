@@ -12,8 +12,8 @@ const labels:Record<Method,string>={cash:'Cash',upi:'UPI',debit_card:'Debit card
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const minor=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=100000000000;
 interface Attempt {operationId:string;expectedVersion:number;method:Method;amountMinor:number;cashTenderedMinor:number|null;}
-interface Payment {id:string;billId:string;operationId:string;method:number;amountMinor:number;cashTenderedMinor:number|null;changeMinor:number;remainingMinor:number;resultingBillVersion:number;recordedBy:string;recordedAt:string;}
-interface Ledger {billId:string;currency:string;status:string;version:number;totalMinor:number;paidMinor:number;remainingMinor:number;payments:Payment[];}
+export interface Payment {id:string;billId:string;operationId:string;method:number;amountMinor:number;cashTenderedMinor:number|null;changeMinor:number;remainingMinor:number;resultingBillVersion:number;recordedBy:string;recordedAt:string;}
+export interface Ledger {billId:string;currency:string;status:string;version:number;totalMinor:number;paidMinor:number;remainingMinor:number;payments:Payment[];}
 export function parseTender(value:string):number|null {
  if(!/^\d{1,10}(\.\d{1,2})?$/.test(value))return null;
  const [whole,part='']=value.split('.');
