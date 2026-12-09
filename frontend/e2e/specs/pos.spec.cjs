@@ -95,3 +95,40 @@ test('POS read-only role cannot open dining or attach customers',async({context,
  await expect(page.getByLabel('Phone number')).toHaveCount(0);
  expect(f.mutations).toEqual([]);
 });
+
+test('POS dispatches once and displays current kitchen progress across terminals',async({context,page,browser})=>{
+ const f=await installOrders(context);
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto('/pos');
+ await page.getByLabel('Dining table').selectOption(ids[0]);
+ await page.getByRole('link',{name:'Open POS order workspace'}).click();
+ const panel=page.getByRole('complementary',{name:'Session orders'});
+ await panel.getByRole('button',{name:'New draft order'}).click();
+ await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
+ await panel.getByRole('button',{name:'Review and confirm'}).click();
+ await panel.getByRole('button',{name:'Confirm order',exact:true}).click();
+ const status=page.getByRole('region',{name:'Order kitchen status'});
+ const dispatch=page.getByRole('region',{name:'Kitchen dispatch'});
+ await expect(status).toContainText('No kitchen tickets recorded');
+ await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+ await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
+ await expect(status).toContainText('Hot kitchen · Queued');
+ const url=page.url();
+ const second=await browser.newContext({baseURL:'http://127.0.0.1:4200',serviceWorkers:'block'});
+ try{
+  await f.attach(second);
+  const kitchen=await second.newPage();
+  await kitchen.goto('/kitchen');
+  await kitchen.getByRole('button',{name:'Start preparation'}).click();
+  await kitchen.getByRole('region',{name:'preparing',exact:true}).getByRole('button',{name:'Mark ready'}).click();
+  await status.getByRole('button',{name:'Refresh kitchen status'}).click();
+  await expect(status).toContainText('Hot kitchen · Ready');
+  await kitchen.getByRole('region',{name:'ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
+  await kitchen.goto(url);
+  await kitchen.getByRole('complementary',{name:'Session orders'}).locator('button.order-choice').click();
+  await expect(kitchen.getByRole('region',{name:'Order kitchen status'})).toContainText('1 of 1 tickets served');
+  await expect(kitchen.getByRole('region',{name:'Kitchen dispatch'})).toContainText('Kitchen dispatch already recorded');
+  await expect(kitchen.getByRole('button',{name:'Send to kitchen',exact:true})).toHaveCount(0);
+  expect(f.dispatchAttempts).toHaveLength(1);
+ }finally{await second.close();}
+});

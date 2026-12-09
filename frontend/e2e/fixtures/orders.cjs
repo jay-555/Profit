@@ -56,6 +56,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
   if(path.startsWith(base+'/kot/')){
    if(headers['x-outlet-id']!=='30000000-0000-0000-0000-000000000001')return send({detail:'Wrong outlet'},403);
    const root=base+'/kot/tickets';
+   if(method==='GET'&&order&&path===base+'/kot/orders/'+order.id+'/tickets')return send(ticket?[ticket]:[]);
    if(method==='POST'&&path===base+'/kot/dispatch'){
     const body=route.request().postDataJSON();dispatchAttempts.push(body);
     if(!order||order.status!=='confirmed'||body.orderId!==order.id||body.version!==order.version||!body.dispatchId)return send({detail:'Invalid dispatch'},409);

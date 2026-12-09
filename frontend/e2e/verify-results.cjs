@@ -1,7 +1,7 @@
 const fs=require('node:fs');
 const assert=require('node:assert/strict');
 const baseline={
- 'pos.spec.cjs':['POS creates and reopens server-backed draft with effective prices','permitted custom role can select POS session on mobile','viewer is denied direct POS access','POS handles missing outlet','POS opens a real scoped session and attaches customer without creating orders','POS read-only role cannot open dining or attach customers'],
+ 'pos.spec.cjs':['POS creates and reopens server-backed draft with effective prices','permitted custom role can select POS session on mobile','viewer is denied direct POS access','POS handles missing outlet','POS opens a real scoped session and attaches customer without creating orders','POS read-only role cannot open dining or attach customers','POS dispatches once and displays current kitchen progress across terminals'],
  'checkout.spec.cjs':['checkout previews GST and issues only after explicit confirmation','lost bill response recovers identical issuance after reload'],
  'kitchen.spec.cjs':['confirmed dispatch and kitchen lifecycle with conflict recovery','lost kitchen dispatch response retries identical request after reload','kitchen terminals synchronize and recover missed events after reconnect'],
  'auth-smoke.spec.cjs':['anonymous protected routes redirect to login','login form requires valid email and password'],
