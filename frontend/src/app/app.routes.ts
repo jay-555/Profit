@@ -1,4 +1,4 @@
-import { DESK_ACCESS } from './core/auth/desk-access';
+import { DESK_ACCESS, POS_ACCESS } from './core/auth/desk-access';
 import { Routes } from '@angular/router';
 import { platformAdminGuard } from './core/admin/platform-admin.guard';
 import { authGuard } from './core/auth/auth.guard';
@@ -101,6 +101,11 @@ export const routes: Routes = [
         canActivate: [permissionGuard(DESK_ACCESS.dashboard), setupRequiredGuard],
         loadComponent: () =>
           import('./features/dashboard/dashboard.component').then((m) => m.DashboardComponent)
+      },
+      {
+        path: 'pos',
+        canActivate: [permissionGuard(...POS_ACCESS), setupRequiredGuard],
+        loadComponent: () => import('./features/pos/pos.component').then(m => m.PosComponent)
       },
       {
         path: 'live-tables',

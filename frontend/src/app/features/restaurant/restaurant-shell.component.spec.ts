@@ -76,7 +76,7 @@ describe('RestaurantShellComponent', () => {
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
     );
-    expect(labels).toEqual(['Dashboard', 'Live Tables', 'Kitchen', 'Menu', 'Pantry', 'Setup', 'Roles & Permissions', 'Team']);
+    expect(labels).toEqual(['Dashboard', 'POS', 'Live Tables', 'Kitchen', 'Menu', 'Pantry', 'Setup', 'Roles & Permissions', 'Team']);
     expect(fixture.nativeElement.querySelectorAll('a[href="/setup"]').length).toBe(1);
     const header = fixture.nativeElement.querySelector('.desk-header');
     expect(header.textContent).toContain('Amber House');
@@ -124,6 +124,7 @@ describe('RestaurantShellComponent', () => {
     );
     expect(labels).toEqual(['Dashboard', 'Menu', 'Pantry']);
     expect(fixture.nativeElement.querySelector('a[href="/setup"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('a[href="/pos"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('a[href="/settings/roles"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('.desk-header')?.textContent).toContain('Staff');
   });
