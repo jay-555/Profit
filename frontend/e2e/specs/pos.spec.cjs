@@ -167,6 +167,23 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  expect(f.billAttempts).toHaveLength(0);
  await checkout.getByRole('button',{name:'Confirm bill issuance'}).click();
  await expect(checkout).toContainText('TEST/000000001');
+ const payment=page.getByRole('region',{name:'Payment recording'});
+ await expect(payment).toContainText('₹131.26');
+ await expect(payment.getByRole('radio',{name:'Debit card'})).toHaveCount(0);
+ await payment.getByRole('radio',{name:'Cash',exact:true}).check();
+ await payment.getByLabel('Cash received (₹)').fill('100');
+ await expect(payment.getByRole('button',{name:'Review payment'})).toBeDisabled();
+ await payment.getByLabel('Cash received (₹)').fill('150');
+ await expect(payment).toContainText('₹18.74');
+ await payment.getByRole('button',{name:'Review payment'}).click();
+ expect(f.paymentAttempts).toHaveLength(0);
+ await payment.getByRole('button',{name:'Back',exact:true}).click();
+ await payment.getByRole('button',{name:'Review payment'}).click();
+ await payment.getByRole('button',{name:'Confirm payment recording'}).click();
+ await expect(payment).toContainText('paid');
+ await expect(payment).toContainText('₹0.00');
+ expect(f.paymentAttempts).toHaveLength(1);
+ expect(f.paymentAttempts[0]).toMatchObject({expectedVersion:0,method:'cash',amountMinor:13126,cashTenderedMinor:15000});
  const second=await browser.newContext({baseURL:'http://127.0.0.1:4200',serviceWorkers:'block'});
  try{
   await f.attach(second);
@@ -179,5 +196,9 @@ test('POS gates checkout until served and retrieves issued bill on another termi
   await existing.getByRole('button',{name:'Refresh issued bill'}).click();
   await expect(existing).toContainText('TEST/000000001');
   expect(f.billAttempts).toHaveLength(1);
+  const otherPayment=other.getByRole('region',{name:'Payment recording'});
+  await expect(otherPayment).toContainText('paid');
+  await expect(otherPayment.getByRole('button',{name:'Review payment'})).toHaveCount(0);
+  expect(f.paymentAttempts).toHaveLength(1);
  }finally{await second.close();}
 });
