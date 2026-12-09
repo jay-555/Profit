@@ -30,53 +30,94 @@ public sealed class CheckoutBillingController(IBillingRepository repository, ITe
     }
 
     private bool ReadsEnabled()=>new[]{"Orders:Enabled","Kot:Enabled","Billing:Enabled"}.All(key=>string.Equals(configuration[key],"true",StringComparison.OrdinalIgnoreCase));
-    private IActionResult ReadResult<T>(BillingResult<T> result) where T:class => result.Outcome switch
+    private IActionResult ReadResult<T>(BillingResult<T> result) where T : class => result.Outcome switch
     {
-        BillingOutcome.Success=>Ok(result.Data),
-        BillingOutcome.Forbidden=>Forbid(),
-        BillingOutcome.Invalid=>Problem(statusCode:400,detail:result.ErrorCode),
-        BillingOutcome.NotFound=>Problem(statusCode:404,detail:result.ErrorCode),
-        _=>Problem(statusCode:503,detail:result.ErrorCode)
+        BillingOutcome.Success => Ok(result.Data),
+        BillingOutcome.Forbidden => Problem(statusCode: 403, title: "Access denied", detail: "You do not have permission to access billing for this outlet."),
+        BillingOutcome.Invalid => BillingProblem(400, result.ErrorCode),
+        BillingOutcome.NotFound => BillingProblem(404, result.ErrorCode),
+        _ => BillingProblem(503, result.ErrorCode)
     };
 
     [HttpPost("bills")]
-    public async Task<IActionResult> Issue(CheckoutIssueInput input,CancellationToken ct)
+    public async Task<IActionResult> Issue(CheckoutIssueInput input, CancellationToken ct)
     {
-        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
-        if(new[]{"Orders:Enabled","Kot:Enabled","Billing:Enabled","Billing:IssuanceEnabled"}.Any(key=>!string.Equals(configuration[key],"true",StringComparison.OrdinalIgnoreCase)))
-            return Problem(statusCode:503,detail:"Bill issuance is disabled.");
-        if(input.Preview is null || input.Preview.ExpectedOrderVersion is null || input.Preview.ItemDiscounts is null || input.PreviewFingerprint is null) return BadRequest();
-        var p=input.Preview;
-        var result=await repository.IssueAsync(new(t,o,u),new(new(p.OrderId,p.ExpectedOrderVersion.Value,p.ItemDiscounts,p.BillDiscount),input.OperationId,input.PreviewFingerprint),ct);
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if (new[] { "Orders:Enabled", "Kot:Enabled", "Billing:Enabled", "Billing:IssuanceEnabled" }.Any(key => !string.Equals(configuration[key], "true", StringComparison.OrdinalIgnoreCase)))
+            return Problem(statusCode: 503, title: "Billing unavailable", detail: "Bill issuance is disabled.");
+        if (input.Preview is null || input.Preview.ExpectedOrderVersion is null || input.Preview.ItemDiscounts is null || input.PreviewFingerprint is null)
+            return Problem(statusCode: 400, title: "Invalid billing request", detail: "Provide complete order preview details, order version, and preview fingerprint.");
+        var p = input.Preview;
+        var result = await repository.IssueAsync(new(t, o, u), new(new(p.OrderId, p.ExpectedOrderVersion.Value, p.ItemDiscounts, p.BillDiscount), input.OperationId, input.PreviewFingerprint), ct);
         return result.Outcome switch
         {
-            BillingOutcome.Created=>StatusCode(201,result.Data),
-            BillingOutcome.Success=>Ok(result.Data),
-            BillingOutcome.Forbidden=>Forbid(),
-            BillingOutcome.Invalid=>Problem(statusCode:400,detail:result.ErrorCode),
-            BillingOutcome.NotFound=>Problem(statusCode:404,detail:result.ErrorCode),
-            BillingOutcome.Conflict=>Problem(statusCode:409,detail:result.ErrorCode),
-            _=>Problem(statusCode:503,detail:result.ErrorCode)
+            BillingOutcome.Created => StatusCode(201, result.Data),
+            BillingOutcome.Success => Ok(result.Data),
+            BillingOutcome.Forbidden => Problem(statusCode: 403, title: "Access denied", detail: "You do not have permission to issue bills for this outlet."),
+            BillingOutcome.Invalid => BillingProblem(400, result.ErrorCode),
+            BillingOutcome.NotFound => BillingProblem(404, result.ErrorCode),
+            BillingOutcome.Conflict => BillingProblem(409, result.ErrorCode),
+            _ => BillingProblem(503, result.ErrorCode)
         };
     }
 
     [HttpPost("preview")]
-    public async Task<IActionResult> Preview(CheckoutPreviewInput input,CancellationToken ct)
+    public async Task<IActionResult> Preview(CheckoutPreviewInput input, CancellationToken ct)
     {
-        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
-        if(new[]{"Orders:Enabled","Kot:Enabled","Billing:Enabled"}.Any(key=>!string.Equals(configuration[key],"true",StringComparison.OrdinalIgnoreCase)))
-            return Problem(statusCode:503,detail:"Checkout is disabled.");
-        if(input.ExpectedOrderVersion is null || input.ItemDiscounts is null) return BadRequest();
-        var result=await repository.PreviewAsync(new(t,o,u),new(input.OrderId,input.ExpectedOrderVersion.Value,input.ItemDiscounts,input.BillDiscount),ct);
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if (new[] { "Orders:Enabled", "Kot:Enabled", "Billing:Enabled" }.Any(key => !string.Equals(configuration[key], "true", StringComparison.OrdinalIgnoreCase)))
+            return Problem(statusCode: 503, title: "Billing unavailable", detail: "Checkout is disabled.");
+        if (input.ExpectedOrderVersion is null || input.ItemDiscounts is null)
+            return Problem(statusCode: 400, title: "Invalid preview request", detail: "Order version and discount items are required.");
+        var result = await repository.PreviewAsync(new(t, o, u), new(input.OrderId, input.ExpectedOrderVersion.Value, input.ItemDiscounts, input.BillDiscount), ct);
         return result.Outcome switch
         {
-            BillingOutcome.Success=>Ok(result.Data),
-            BillingOutcome.Forbidden=>Forbid(),
-            BillingOutcome.Invalid=>Problem(statusCode:400,detail:result.ErrorCode),
-            BillingOutcome.NotFound=>Problem(statusCode:404,detail:result.ErrorCode),
-            BillingOutcome.Conflict=>Problem(statusCode:409,detail:result.ErrorCode),
-            _=>Problem(statusCode:503,detail:result.ErrorCode)
+            BillingOutcome.Success => Ok(result.Data),
+            BillingOutcome.Forbidden => Problem(statusCode: 403, title: "Access denied", detail: "You do not have permission to preview bills for this outlet."),
+            BillingOutcome.Invalid => BillingProblem(400, result.ErrorCode),
+            BillingOutcome.NotFound => BillingProblem(404, result.ErrorCode),
+            BillingOutcome.Conflict => BillingProblem(409, result.ErrorCode),
+            _ => BillingProblem(503, result.ErrorCode)
         };
+    }
+
+    private ObjectResult BillingProblem(int statusCode, string? errorCode)
+    {
+        var (title, detail) = errorCode switch
+        {
+            "order_not_found" => ("Order not found", "The order could not be found in the selected outlet."),
+            "bill_not_found" => ("Bill not found", "The requested bill could not be found in the selected outlet."),
+            "order_not_eligible" => ("Order not ready for billing", "The order changed, is not confirmed, or its dining session is closed. Refresh and retry."),
+            "bill_or_kitchen_not_eligible" => ("Kitchen or billing state conflict", "All order items must be dispatched and served in the kitchen before billing, and no bill may already exist."),
+            "tax_policy_unavailable" => ("Billing tax policy missing", "GST and pricing policies are not configured for this outlet or item tax category."),
+            "discount_policy_unavailable" => ("Discounts unavailable", "Manual discounts are not enabled for this outlet."),
+            "invalid_financial_policy_or_data" => ("Invalid financial policy", "Outlet tax configuration or item prices contain invalid values."),
+            "financial_bound_exceeded" => ("Amount limit exceeded", "Calculated order totals exceed supported billing bounds."),
+            "invalid_lines" => ("Invalid bill items", "One or more bill items do not match the current order."),
+            "invalid_request" or "invalid_issue_request" => ("Invalid billing request", "Provide valid order, version, and operation identifiers."),
+            "invalid_bill_id" => ("Invalid bill ID", "Provide a valid bill identifier."),
+            "invalid_pagination" => ("Invalid page parameters", "Provide a non-negative offset and a limit between 1 and 100."),
+            "operation_conflict" => ("Duplicate operation conflict", "This billing operation ID was already used with different details."),
+            "preview_mismatch" or "fingerprint_mismatch" or "stale_preview" => ("Order changed since preview", "Order items or totals changed after preview. Refresh the bill preview before issuing."),
+            "concurrent_change" => ("Concurrent update conflict", "Another checkout or order update occurred at the same time. Refresh and retry."),
+            "replay_unavailable" or "snapshot_unavailable" or "issuance_unavailable" => ("Billing record unavailable", "The issued bill snapshot could not be loaded right now. Refresh and try again."),
+            "billing_storage_unavailable" => ("Billing database unavailable", "Billing records could not be loaded or saved right now. Please try again."),
+            _ => ("Billing error", string.IsNullOrWhiteSpace(errorCode) ? "Billing request failed." : errorCode)
+        };
+
+        var problem = new ProblemDetails
+        {
+            Status = statusCode,
+            Title = title,
+            Detail = detail,
+            Instance = HttpContext?.Request.Path
+        };
+        if (!string.IsNullOrWhiteSpace(errorCode))
+        {
+            problem.Extensions["errorCode"] = errorCode;
+        }
+
+        return StatusCode(statusCode, problem);
     }
 }
 public sealed record CheckoutPreviewInput(Guid OrderId,long? ExpectedOrderVersion,IReadOnlyList<RequestedItemDiscount>? ItemDiscounts,RequestedDiscount? BillDiscount);

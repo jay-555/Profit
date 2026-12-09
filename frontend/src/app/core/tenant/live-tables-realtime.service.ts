@@ -13,6 +13,7 @@ export class LiveTablesRealtimeService {
  private readonly buildHub=inject(LIVE_TABLES_HUB_BUILDER);
  private stopCurrent?:()=>void;
  readonly state=signal<'offline'|'connecting'|'subscribed'|'reconnecting'>('offline');
+ readonly lastError=signal<string|null>(null);
 
  connect(tenant:string,outlet:string,user:string,changed:()=>void,ordersChanged?:()=>void,kitchenChanged?:()=>void):()=>void {
    this.stopCurrent?.();
@@ -47,15 +48,15 @@ export class LiveTablesRealtimeService {
    const subscribe=async()=>{
      subscribed=false;clearOrders();clearKitchen();
      await connection.invoke('Subscribe',tenant,outlet);
-     if(valid()){subscribed=true;failures=0;this.state.set('subscribed');changed();queueOrders();queueKitchen();}
+     if(valid()){subscribed=true;failures=0;this.lastError.set(null);this.state.set('subscribed');changed();queueOrders();queueKitchen();}
    };
    connection.on('FloorChanged',()=>{if(valid()&&subscribed)changed();});
    connection.on('OrdersChanged',queueOrders);
    connection.on('KitchenChanged',queueKitchen);
-   connection.onreconnecting(()=>{subscribed=false;clearOrders();clearKitchen();if(valid())this.state.set('reconnecting');});
+   connection.onreconnecting(()=>{subscribed=false;clearOrders();clearKitchen();if(valid()){this.lastError.set('Live sync interrupted. Reconnecting...');this.state.set('reconnecting');}});
    connection.onreconnected(async()=>{
      if(!valid())return;
-     try{await subscribe();}catch{if(valid())this.state.set('offline');await connection.stop().catch(()=>{});schedule();}
+     try{await subscribe();}catch(err){if(valid()){this.lastError.set(err instanceof Error?err.message:'Live sync subscription failed.');this.state.set('offline');}await connection.stop().catch(()=>{});schedule();}
    });
    const schedule=()=>{
      if(!valid()||retry!==undefined)return;
@@ -67,10 +68,10 @@ export class LiveTablesRealtimeService {
      starting=true;
      this.state.set('connecting');
      try{await connection.start();if(valid())await subscribe();else await connection.stop();}
-     catch{if(valid())this.state.set('offline');await connection.stop().catch(()=>{});schedule();}
+     catch(err){if(valid()){this.lastError.set(err instanceof Error?err.message:'Unable to connect to live updates.');this.state.set('offline');}await connection.stop().catch(()=>{});schedule();}
      finally{starting=false;}
    };
-   connection.onclose(()=>{subscribed=false;clearOrders();clearKitchen();if(valid()){this.state.set('offline');schedule();}});
+   connection.onclose((err)=>{subscribed=false;clearOrders();clearKitchen();if(valid()){if(err)this.lastError.set(err.message);this.state.set('offline');schedule();}});
    void start();
    const stop=()=>{
      if(!active)return;

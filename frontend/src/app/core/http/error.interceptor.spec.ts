@@ -1,14 +1,61 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { extractApiErrorMessage } from './error.interceptor';
+import { extractApiErrorInfo, extractApiErrorMessage } from './error.interceptor';
+import { orderError } from '../../features/orders/order-workspace.store';
 
 describe('API error messages', () => {
-  it('uses friendly copy even when a server response includes an internal detail', () => {
-    const error = new HttpErrorResponse({ status: 500, error: { detail: 'Internal dependency failure' } });
+  it('uses friendly copy even when a server 500 response includes an internal detail', () => {
+    const error = new HttpErrorResponse({
+      status: 500,
+      error: { detail: 'Internal dependency failure', traceId: 'trace-123' }
+    });
     expect(extractApiErrorMessage(error)).toBe('Something went wrong on our end. Please try again.');
+    expect(extractApiErrorInfo(error).traceId).toBe('trace-123');
   });
 
-  it('preserves actionable validation details', () => {
-    const error = new HttpErrorResponse({ status: 400, error: { detail: 'Outlet name is required.' } });
-    expect(extractApiErrorMessage(error)).toBe('Outlet name is required.');
+  it('preserves safe 503 operational details', () => {
+    const error = new HttpErrorResponse({
+      status: 503,
+      error: { detail: 'Orders are not enabled.', errorCode: 'orders_disabled' }
+    });
+    const info = extractApiErrorInfo(error);
+    expect(info.message).toBe('Orders are not enabled.');
+    expect(info.code).toBe('orders_disabled');
+  });
+
+  it('preserves actionable validation details and ValidationProblemDetails field errors', () => {
+    const simple = new HttpErrorResponse({ status: 400, error: { detail: 'Outlet name is required.' } });
+    expect(extractApiErrorMessage(simple)).toBe('Outlet name is required.');
+
+    const validation = new HttpErrorResponse({
+      status: 400,
+      error: {
+        title: 'One or more validation errors occurred.',
+        errors: {
+          Email: ['The Email field is not a valid e-mail address.'],
+          Role: ['Role is required.']
+        }
+      }
+    });
+    const info = extractApiErrorInfo(validation);
+    expect(info.message).toContain('not a valid e-mail address');
+    expect(info.fieldErrors['Email']).toEqual(['The Email field is not a valid e-mail address.']);
+  });
+
+  it('returns clear offline message for status 0 instead of sign-in copy and hides raw Angular URLs', () => {
+    const offline = new HttpErrorResponse({ status: 0, url: 'http://localhost:4200/api/orders' });
+    expect(extractApiErrorMessage(offline)).not.toContain('sign-in');
+    expect(extractApiErrorMessage(offline)).toContain('Unable to reach the server');
+
+    const notFound = new HttpErrorResponse({ status: 404, url: 'http://localhost:4200/api/orders/1' });
+    expect(extractApiErrorMessage(notFound)).not.toContain('http://localhost:4200');
+    expect(extractApiErrorMessage(notFound)).toContain('not found');
+  });
+
+  it('surfaces backend order conflict reasons clearly via orderError', () => {
+    const conflict = new HttpErrorResponse({
+      status: 409,
+      error: { detail: 'Confirmed order cancellation is unavailable until kitchen and checkout safeguards are implemented.' }
+    });
+    expect(orderError(conflict)).toContain('Confirmed order cancellation is unavailable');
   });
 });

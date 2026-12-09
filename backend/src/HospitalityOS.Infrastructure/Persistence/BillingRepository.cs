@@ -16,7 +16,10 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
         BillingResult<BillPreview> Fail(BillingOutcome outcome,string code)=>new(outcome,ErrorCode:code);
         try
         {
-            await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection"));
+            var connectionString = configuration.GetConnectionString("DefaultConnection");
+            if (string.IsNullOrWhiteSpace(connectionString))
+                return Fail(BillingOutcome.Unavailable, "billing_storage_unavailable");
+            await using var c = new NpgsqlConnection(connectionString);
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
             await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.BillingRead,ct);
