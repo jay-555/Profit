@@ -9,7 +9,7 @@ using Npgsql;
 
 namespace HospitalityOS.Infrastructure.Persistence;
 
-public sealed partial class BillingRepository(IConfiguration configuration) : IBillingRepository
+public sealed partial class BillingRepository(IConfiguration configuration) : IBillingRepository, IBillPaymentRepository, IBillReceiptRepository, IOrderSettlementRepository
 {
     public async Task<BillingResult<BillPreview>> PreviewAsync(BillingScope scope, BillPreviewRequest request, CancellationToken ct)
     {
@@ -97,6 +97,8 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
             var totals=new BillTotals(result.EnteredSubtotalMinor,result.DiscountMinor,result.Calculation.ServiceMinor,result.Calculation.TaxableMinor,result.Calculation.TaxMinor,result.RoundingMinor,result.PayableMinor);
             var receipt=ReadReceiptPolicy(policySection);
             if(receipt is null) return Fail(BillingOutcome.Unavailable,"receipt_policy_unavailable");
+            try{receipt=await CaptureReceiptLayoutAsync(c,tx,scope.TenantId,receipt,ct);}
+            catch(InvalidOperationException){return Fail(BillingOutcome.Unavailable,"receipt_policy_unavailable");}
             var fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {scope,request.OrderId,request.ExpectedOrderVersion,CheckoutCalculator.CalculationVersion,totals,lines,receipt}))).ToLowerInvariant();
             receiptCapture(receipt);
             return new(BillingOutcome.Success,new(request.OrderId,request.ExpectedOrderVersion,"INR",CheckoutCalculator.CalculationVersion,fingerprint,totals,lines));

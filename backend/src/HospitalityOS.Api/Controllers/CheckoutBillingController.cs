@@ -13,6 +13,14 @@ namespace HospitalityOS.Api.Controllers;
 [Route("api/tenants/current/billing")]
 public sealed class CheckoutBillingController(IBillingRepository repository, ITenantContext tenant, IOutletContext outlet, ICurrentUserService user, IConfiguration configuration):ControllerBase
 {
+    [HttpGet("orders/{orderId:guid}/bill")]
+    public async Task<IActionResult> ByOrder(Guid orderId,CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if(!ReadsEnabled()) return Problem(statusCode:503,detail:"Billing is disabled.");
+        return ReadResult(await repository.ByOrderAsync(new(t,o,u),orderId,ct));
+    }
+
     [HttpGet("bills/{billId:guid}")]
     public async Task<IActionResult> Detail(Guid billId,CancellationToken ct)
     {

@@ -29,12 +29,13 @@ public sealed class OrderHttpAuthenticationTests
     private const string Secret = "fixture-only-signing-key-never-use-in-production-123456789";
     private const string Route = "/api/tenants/current/orders";
 
-    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false) : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.ConfigureTestServices(services =>
             {
+                if (payments is not null) { services.RemoveAll<IBillPaymentRepository>(); services.AddSingleton(payments); }
                 if (billing is not null) { services.RemoveAll<IBillingRepository>(); services.AddSingleton(billing); }
                 if (kot is not null) { services.RemoveAll<IKotRepository>(); services.AddSingleton(kot); }
                 if (orders is not null)
@@ -81,6 +82,7 @@ public sealed class OrderHttpAuthenticationTests
             builder.UseSetting("Kot:Enabled", kotEnabled ? "true" : "false");
             builder.UseSetting("Billing:Enabled", billingEnabled ? "true" : "false");
             builder.UseSetting("Billing:IssuanceEnabled", issuanceEnabled ? "true" : "false");
+            builder.UseSetting("Billing:PaymentsEnabled", paymentsEnabled ? "true" : "false");
             builder.UseSetting("Realtime:KotEnabled", realtime && kotEnabled ? "true" : "false");
             builder.UseSetting("Realtime:OrdersEnabled", realtime ? "true" : "false");
             builder.UseSetting("Realtime:LiveTablesEnabled", realtime ? "true" : "false");
@@ -96,6 +98,7 @@ public sealed class OrderHttpAuthenticationTests
                     ["Kot:Enabled"] = kotEnabled ? "true" : "false",
                     ["Billing:Enabled"] = billingEnabled ? "true" : "false",
                     ["Billing:IssuanceEnabled"] = issuanceEnabled ? "true" : "false",
+                    ["Billing:PaymentsEnabled"] = paymentsEnabled ? "true" : "false",
                     ["Realtime:KotEnabled"] = realtime && kotEnabled ? "true" : "false",
                     ["Realtime:OrdersEnabled"] = realtime ? "true" : "false",
                     ["Realtime:LiveTablesEnabled"] = realtime ? "true" : "false"
@@ -227,6 +230,56 @@ public sealed class OrderHttpAuthenticationTests
             using var response=await client.PostAsJsonAsync(root+path,new {orderId=Table,dispatchId=Destination,version=0});
             Assert.Equal((HttpStatusCode)expected,response.StatusCode);
         }
+    }
+
+    [Theory]
+    [InlineData("anonymous",true,true,true,true,401)]
+    [InlineData("viewer",true,true,true,true,403)]
+    [InlineData("staff",true,true,true,true,403)]
+    [InlineData("owner",false,true,true,true,503)]
+    [InlineData("owner",true,false,true,true,503)]
+    [InlineData("owner",true,true,false,true,503)]
+    [InlineData("owner",true,true,true,false,503)]
+    public async Task PaymentsRejectBeforeRepository(string role,bool ordersEnabled,bool kotEnabled,bool billingEnabled,bool paymentsEnabled,int expected)
+    {
+        var repo=Stub<IBillPaymentRepository>((m,a)=>throw new InvalidOperationException("Unexpected payment repository call"));
+        using var factory=new Factory(role=="anonymous"?"owner":role,ordersEnabled:ordersEnabled,kotEnabled:kotEnabled,billingEnabled:billingEnabled,payments:repo,paymentsEnabled:paymentsEnabled);
+        using var client=ScopedClient(factory);
+        if(role=="anonymous")client.DefaultRequestHeaders.Authorization=null;
+        var path=$"/api/tenants/current/billing/bills/{Table}/payments";
+        using var get=await client.GetAsync(path);
+        Assert.Equal((HttpStatusCode)expected,get.StatusCode);
+        using var post=await client.PostAsJsonAsync(path,new {operationId=Destination,expectedVersion=0L,method="cash",amountMinor=100L,cashTenderedMinor=150L});
+        Assert.Equal((HttpStatusCode)expected,post.StatusCode);
+    }
+
+    [Fact]
+    public async Task PaymentsPassScopedRequestAndRejectInvalidTender()
+    {
+        var calls=0;
+        var result=new RecordedPayment(Guid.NewGuid(),Table,Destination,PaymentMethod.Cash,100,150,50,0,1,Actor,DateTimeOffset.UtcNow);
+        var repo=Stub<IBillPaymentRepository>((m,a)=>{
+            Assert.Equal(new BillingScope(Tenant,Outlet,Actor),Assert.IsType<BillingScope>(a![0]));
+            calls++;
+            if(m.Name=="RecordAsync"){
+                Assert.Equal(new RecordPaymentRequest(Table,Destination,0,PaymentMethod.Cash,100,150),Assert.IsType<RecordPaymentRequest>(a[1]));
+                return Task.FromResult(new BillingResult<RecordedPayment>(BillingOutcome.Created,result));
+            }
+            Assert.Equal("LedgerAsync",m.Name);
+            Assert.Equal(Table,Assert.IsType<Guid>(a[1]));
+            return Task.FromResult(new BillingResult<BillPaymentLedger>(BillingOutcome.Success,new(Table,"INR","paid",1,100,100,0,new[]{result})));
+        });
+        using var factory=new Factory(ordersEnabled:true,kotEnabled:true,billingEnabled:true,issuanceEnabled:false,payments:repo,paymentsEnabled:true);
+        using var client=ScopedClient(factory);
+        var path=$"/api/tenants/current/billing/bills/{Table}/payments";
+        using var invalid=await client.PostAsJsonAsync(path,new {operationId=Destination,expectedVersion=0L,method="cash",amountMinor=100L,cashTenderedMinor=99L});
+        Assert.Equal(HttpStatusCode.BadRequest,invalid.StatusCode);
+        Assert.Equal(0,calls);
+        using var created=await client.PostAsJsonAsync(path,new {operationId=Destination,expectedVersion=0L,method="cash",amountMinor=100L,cashTenderedMinor=150L});
+        Assert.Equal(HttpStatusCode.Created,created.StatusCode);
+        using var get=await client.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK,get.StatusCode);
+        Assert.Equal(2,calls);
     }
 
     private const string BillingRoute="/api/tenants/current/billing";

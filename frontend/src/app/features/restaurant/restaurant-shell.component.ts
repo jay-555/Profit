@@ -1,6 +1,6 @@
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { effect, ChangeDetectionStrategy } from '@angular/core';
-import { DESK_ACCESS } from '../../core/auth/desk-access';
+import { DESK_ACCESS, POS_ACCESS } from '../../core/auth/desk-access';
 import { Component, ElementRef, HostListener, OnInit, OnDestroy, computed, inject, signal } from '@angular/core';
 import { OutletContextSelectorComponent } from '../setup/outlet-context-selector.component';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
@@ -63,6 +63,11 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></svg>
             <span class="platform-link-label">Dashboard</span>
           </a>
+          }
+          @if (permissionService.hasAllPermissions(posAccess)) {
+            <a class="platform-link" routerLink="/pos" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="POS" data-tooltip="POS" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8M12 16v5M7 7h10M7 11h4"/></svg><span class="platform-link-label">POS</span>
+            </a>
           }
           @if (permissionService.hasPermission(access.liveTables)) {
             <a class="platform-link" routerLink="/live-tables" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Live Tables" data-tooltip="Live Tables" (click)="closeNav()">
@@ -200,6 +205,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly tenantService = inject(TenantService);
   readonly permissionService = inject(PermissionService);
   readonly access = DESK_ACCESS;
+  readonly posAccess = POS_ACCESS;
   private readonly outlets = inject(OutletSelectionService);
 
   constructor() {

@@ -1,7 +1,7 @@
 const {installOwner}=require('./owner.cjs');
 const base='/api/tenants/current';
 const session='50000000-0000-0000-0000-000000000002';
-async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false,loseBill=false}={}){
+async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false,loseBill=false,losePayment=false}={}){
  const tenantId='10000000-0000-0000-0000-000000000001';
  const category={id:'60000000-0000-0000-0000-000000000001',tenantId,name:'Mains',isActive:true,archivedAt:null,sortOrder:0};
  const dish={id:'70000000-0000-0000-0000-000000000001',tenantId,categoryId:category.id,name:'Paneer',description:null,dietaryType:'veg',basePrice:125,isAvailable:true,archivedAt:null,outletOverrides:[],variants:[],modifierGroups:[]};
@@ -19,7 +19,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  };
  const table={tableId:'40000000-0000-0000-0000-000000000001',areaId:'main',areaName:'Main',label:'T1',seats:4,status:'occupied',version:1,sessionId:session,guestCount:2};
  let order=null,items=[],ticket=null,dispatch=null;
- const dispatchAttempts=[],kitchenActions=[],billAttempts=[],billPreviews=[]; let bill=null,issuedRequest=null;
+ const dispatchAttempts=[],kitchenActions=[],billAttempts=[],billPreviews=[],paymentAttempts=[],settlementAttempts=[]; let bill=null,issuedRequest=null,payment=null,paymentRequest=null,hidePaymentOnce=false;
  const ticketId='81000000-0000-0000-0000-000000000001',stationId='82000000-0000-0000-0000-000000000001';
  const mutations=[],events=[],createAttempts=[];
  const audit=(eventType,reason=null)=>events.push({version:order.version,eventType,reason,actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'});
@@ -28,6 +28,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  const scopedHandler=async({route,url,headers,respond})=>{
   const path=url.pathname,method=route.request().method();
   const send=async(data,status=200)=>{await respond(data,status);return true;};
+  if(method==='GET'&&path===base+'/payment-preferences')return send({cash:true,upi:true,debitCard:false,creditCard:true});
   if(path.startsWith(base+'/billing/')){
    if(headers['x-outlet-id']!=='30000000-0000-0000-0000-000000000001'||headers['x-tenant-id']!==tenantId)return send({detail:'Wrong scope'},403);
    const root=base+'/billing',fingerprint='a'.repeat(64),billId='91000000-0000-0000-0000-000000000001';
@@ -49,6 +50,32 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     if(loseBill){loseBill=false;await route.abort();return true;}
     return send(bill,201);
    }
+   if(method==='POST'&&order&&path===root+'/orders/'+order.id+'/complete'){
+    const b=route.request().postDataJSON();settlementAttempts.push(b);
+    if(!bill||bill.status!=='paid'||ticket?.status!=='served')return send({detail:'Not settled'},409);
+    if(order.status==='completed'&&order.version===b.expectedVersion+1)return send({orderId:order.id,billId,orderVersion:order.version,status:'completed'});
+    if(order.status!=='confirmed'||order.version!==b.expectedVersion)return send({detail:'Stale order'},409);
+    order={...order,status:'completed',version:order.version+1};audit('completed');
+    return send({orderId:order.id,billId,orderVersion:order.version,status:'completed'});
+   }
+   if(method==='GET'&&order&&path===root+'/orders/'+order.id+'/bill')return bill?send(bill):send({detail:'Bill not found'},404);
+   if(bill&&path===root+'/bills/'+billId+'/payments'){
+    if(method==='GET'){
+     if(hidePaymentOnce){hidePaymentOnce=false;return send({detail:'Ledger temporarily unavailable'},503);}
+     return send({billId,currency:'INR',status:bill.status,version:bill.version,totalMinor:bill.totals.totalMinor,paidMinor:payment?payment.amountMinor:0,remainingMinor:payment?0:bill.totals.totalMinor,payments:payment?[payment]:[]});
+    }
+    if(method==='POST'){
+     const b=route.request().postDataJSON();paymentAttempts.push(b);
+     if(payment)return JSON.stringify(b)===JSON.stringify(paymentRequest)?send(payment):send({detail:'Payment conflict'},409);
+     const methods=['cash','upi','debit_card','credit_card'];
+     if(!b.operationId||b.expectedVersion!==bill.version||b.amountMinor!==bill.totals.totalMinor||!methods.includes(b.method)||b.method==='debit_card'||(b.method==='cash'?b.cashTenderedMinor<b.amountMinor:b.cashTenderedMinor!==null))return send({detail:'Invalid payment'},400);
+     paymentRequest=b;payment={id:'92000000-0000-0000-0000-000000000001',billId,operationId:b.operationId,method:methods.indexOf(b.method),amountMinor:b.amountMinor,cashTenderedMinor:b.cashTenderedMinor,changeMinor:b.method==='cash'?b.cashTenderedMinor-b.amountMinor:0,remainingMinor:0,resultingBillVersion:1,recordedBy:'20000000-0000-0000-0000-000000000001',recordedAt:'2026-12-06T10:00:00Z'};
+     bill={...bill,status:'paid',version:1};
+     if(losePayment){losePayment=false;hidePaymentOnce=true;await route.abort();return true;}
+     return send(payment,201);
+    }
+   }
+   if(method==='GET'&&bill&&path===root+'/bills/'+billId+'/receipt')return send({bill:{...bill,issuedAt:'2026-12-06T10:00:00Z'},sellerLegalName:'Fixture Restaurant',sellerAddress:'Fixture address',gstin:'FIXTUREGSTIN',paperWidth:58,footer:'Thank you',showPayment:true,paidMinor:payment?payment.amountMinor:0,remainingMinor:payment?0:bill.totals.totalMinor,payments:payment?[payment]:[]});
    if(method==='GET'&&bill&&path===root+'/bills/'+billId)return send(bill);
    if(method==='GET'&&bill&&path===root+'/bills/'+billId+'/events')return send({events:[{version:0,eventType:'issued',actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'}],offset:0,limit:50,hasMore:false});
    return send({detail:'Unknown billing operation'},404);
@@ -56,6 +83,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
   if(path.startsWith(base+'/kot/')){
    if(headers['x-outlet-id']!=='30000000-0000-0000-0000-000000000001')return send({detail:'Wrong outlet'},403);
    const root=base+'/kot/tickets';
+   if(method==='GET'&&order&&path===base+'/kot/orders/'+order.id+'/tickets')return send(ticket?[ticket]:[]);
    if(method==='POST'&&path===base+'/kot/dispatch'){
     const body=route.request().postDataJSON();dispatchAttempts.push(body);
     if(!order||order.status!=='confirmed'||body.orderId!==order.id||body.version!==order.version||!body.dispatchId)return send({detail:'Invalid dispatch'},409);
@@ -89,7 +117,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
    if(order&&path===base+'/orders/'+order.id)return send(details());
    if(order&&path===base+'/orders/'+order.id+'/events')return send({events,offset:0,limit:50,hasMore:false});
   }
-  if(method==='POST'&&path===base+'/orders/session-summaries')return send([{sessionId:session,currency:'INR',draftCount:order?.status==='draft'?1:0,confirmedCount:order?.status==='confirmed'?1:0,cancelledCount:order?.status==='cancelled'?1:0,completedCount:0,draftSubtotal:order?.status==='draft'?subtotal():0,confirmedSubtotal:order?.status==='confirmed'?subtotal():0}]);
+  if(method==='POST'&&path===base+'/orders/session-summaries')return send([{sessionId:session,currency:'INR',draftCount:order?.status==='draft'?1:0,confirmedCount:order?.status==='confirmed'?1:0,cancelledCount:order?.status==='cancelled'?1:0,completedCount:order?.status==='completed'?1:0,draftSubtotal:order?.status==='draft'?subtotal():0,confirmedSubtotal:order?.status==='confirmed'?subtotal():0}]);
   if(method==='POST'&&path===base+'/orders'){
    const body=route.request().postDataJSON();
    createAttempts.push(body.orderId);
@@ -129,6 +157,6 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  };
  const fixture=await installOwner(context,{scopedHandler});
  const attach=async(other)=>{const peer=await installOwner(other,{scopedHandler});return peer;};
- return {...fixture,attach,session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews};
+ return {...fixture,attach,session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
 }
 module.exports={installOrders};

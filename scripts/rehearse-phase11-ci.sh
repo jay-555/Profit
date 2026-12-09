@@ -21,3 +21,13 @@ grep -q 'already exists' "$tmp/replay.log"
 p -f supabase/tests/billing_security_release_gate.sql
 p -f supabase/tests/billing_constraint_gate.sql
 echo 'Billing candidate and security gate passed'
+payment_absent() {
+ [[ "$(p -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='restaurant_bill_payments' AND column_name='resulting_bill_version'")" == 0 ]]
+}
+payment_absent
+if p --single-transaction -f supabase/pending/payment_recording_foundation.sql -c 'SELECT 1/0' > "$tmp/payment-rollback.log" 2>&1; then exit 1; fi
+grep -q 'division by zero' "$tmp/payment-rollback.log"
+payment_absent
+p --single-transaction -f supabase/pending/payment_recording_foundation.sql -f supabase/tests/billing_security_release_gate.sql
+p -f supabase/tests/payment_recording_constraint_gate.sql
+echo 'Payment recording candidate and constraint gate passed'

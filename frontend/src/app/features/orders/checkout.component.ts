@@ -1,7 +1,9 @@
-import { Component, computed, effect, inject, input, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
+import { BillReceiptComponent } from './bill-receipt.component';
+import { PaymentRecordingComponent } from './payment-recording.component';
+import { Component, computed, effect, inject, input, output, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { extractApiErrorInfo } from '../../core/http/error.interceptor';
 import { OrderScope } from '../../core/models/order.models';
@@ -26,18 +28,24 @@ function validTotals(t:Totals):boolean {
  return !!t && [t.subtotalMinor,t.discountMinor,t.serviceMinor,t.taxableMinor,t.taxMinor,t.totalMinor].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100000000000)
  && Number.isSafeInteger(t.roundingMinor)&&t.roundingMinor>=-49&&t.roundingMinor<=50&&t.discountMinor<=t.subtotalMinor&&t.totalMinor===t.taxableMinor+t.taxMinor+t.roundingMinor;
 }
-@Component({selector:'app-checkout',standalone:true,imports:[CurrencyPipe,DatePipe],template:`
+@Component({selector:'app-checkout',standalone:true,imports:[CurrencyPipe,DatePipe,PaymentRecordingComponent,BillReceiptComponent],template:`
 <section class="checkout" aria-label="Checkout workspace" [attr.aria-busy]="busy()">
 <h3>Checkout</h3>
-<p class="book-note">All kitchen tickets must be served before billing. Payment is not collected here.</p>
+<p class="book-note">All kitchen tickets must be served before billing. @if(posMode()){Payment recording is available after invoice issuance.}@else{Payment is not collected here.}</p>
+@if(posMode()){
+ @if(lookupState()==='loading'){<p role="status">Checking for an existing bill…</p>}
+ @if(lookupError()){<p role="status">{{lookupError()}}</p>}
+ @if(!bill()&&!attempt()&&!kitchenReady()){<p role="status">Checkout waits until all kitchen tickets are verified as served.</p>}
+ @if(!bill()&&!attempt()&&lookupState()==='error'){<button type="button" [disabled]="busy()||disabled()" (click)="discover()">Retry bill lookup</button>}
+}
 @if(error()){<p role="alert" class="desk-alert is-error">{{error()}}</p>}
 @if(bill();as b){<h4>{{b.billNumber}}</h4><p role="status" class="desk-alert is-info">Bill {{b.status}}</p><div class="book-actions"><button type="button" [disabled]="busy() || disabled()" (click)="retrieve()">Refresh issued bill</button></div>}
 @else if(attempt()){<p role="status" class="desk-alert is-info">A bill issuance may already exist. Recover the same request; do not create another.</p><div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked()" (click)="issue()">Recover issued bill</button></div>}
 @else if(preview()){
 
-@if(review()){<p class="desk-alert is-info">Issue this bill? The invoice number and financial snapshot will be recorded.</p><div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || preview()?.orderVersion!==version()" (click)="issue()">Confirm bill issuance</button><button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button></div>}
-@else{<div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || preview()?.orderVersion!==version()" (click)="review.set(true)">Review bill issuance</button><button type="button" [disabled]="busy() || disabled()" (click)="loadPreview()">Refresh bill preview</button></div>}
-}@else{<div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked()" (click)="loadPreview()">Preview bill</button></div>}
+@if(review()){<p class="desk-alert is-info">Issue this bill? The invoice number and financial snapshot will be recorded.</p><div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || !mayPreview() || preview()?.orderVersion!==version()" (click)="issue()">Confirm bill issuance</button><button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button></div>}
+@else{<div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || !mayPreview() || preview()?.orderVersion!==version()" (click)="review.set(true)">Review bill issuance</button><button type="button" [disabled]="busy() || disabled()" (click)="loadPreview()">Refresh bill preview</button></div>}
+}@else{<div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || !mayPreview()" (click)="loadPreview()">Preview bill</button></div>}
 @if(bill() ?? preview();as data){
 <section aria-label="Item-wise billing"><h4>Bill items</h4>
 @for(l of data.lines;track l.orderItemId){<article class="bill-item"><strong>{{l.itemName}} @if(l.variantName){ · {{l.variantName}}}</strong><p>{{l.quantity}} × {{l.unitMinor/100 | currency:'INR'}} · {{priceMode(l.policy.priceMode)}}</p>
@@ -48,7 +56,20 @@ function validTotals(t:Totals):boolean {
 <h4>Financial summary</h4><p class="book-note">Discounts are read-only until authorized discount policies are available.</p>
 <dl><dt>Subtotal</dt><dd>{{data.totals.subtotalMinor/100 | currency:'INR'}}</dd><dt>Discount</dt><dd>{{data.totals.discountMinor/100 | currency:'INR'}}</dd><dt>Service charge</dt><dd>{{data.totals.serviceMinor/100 | currency:'INR'}}</dd><dt>Taxable amount</dt><dd>{{data.totals.taxableMinor/100 | currency:'INR'}}</dd><dt>GST</dt><dd>{{data.totals.taxMinor/100 | currency:'INR'}}</dd><dt>Round-off</dt><dd>{{data.totals.roundingMinor/100 | currency:'INR'}}</dd><dt>Total payable</dt><dd><strong>{{data.totals.totalMinor/100 | currency:'INR'}}</strong></dd></dl>
 }
-@if(bill()){
+@if(bill();as issued){
+@if(posMode()&&!completed()){@for(billKey of [issued.id];track billKey){<app-payment-recording [scope]="scope()" [billId]="billKey" [totalMinor]="issued.totals.totalMinor" [disabled]="busy()||disabled()" (statusChanged)="updatePaymentStatus($event)" />}}
+@if(posMode()){@for(receiptKey of [issued.id];track receiptKey){<app-bill-receipt [scope]="scope()" [billId]="receiptKey" [totalMinor]="issued.totals.totalMinor" [billStatus]="issued.status" [disabled]="busy()||disabled()" />}}
+@if(posMode()&&completed()){<p role="status">Order completed. Close the dining session separately when all orders are resolved.</p>}
+@if(posMode()&&!completed()&&canComplete()&&issued.status==='paid'){
+<section aria-label="Order settlement">
+<h4>Complete order</h4>
+@if(settlementError()){<p role="status">{{settlementError()}}</p>}
+@if(settlementReview()){
+<p>Confirm completion of this paid order? The dining session will stay open.</p>
+<button type="button" class="book-primary" [disabled]="disabled()||busy()||settlementBusy()" (click)="completeOrder()">Confirm order completion</button>
+<button type="button" [disabled]="settlementBusy()" (click)="settlementReview.set(false)">Back</button>
+}@else{<button type="button" [disabled]="disabled()||busy()||settlementBusy()" (click)="settlementReview.set(true)">Review order completion</button>}
+</section>}
 <section aria-label="Bill audit history"><h4>Bill activity</h4>
 @if(auditError()){<p role="alert" class="desk-alert is-error">{{auditError()}}</p>}
 @if(audit();as page){@for(e of page.events;track e.version){<p><strong>{{e.eventType}}</strong> · Version {{e.version}}<br>{{e.occurredAt | date:'dd/MM/yyyy HH:mm:ss':'+0530'}} IST<br>Actor: {{e.actorId}}</p>}@empty{<p class="book-note">No events on this page.</p>}
@@ -65,6 +86,17 @@ export class CheckoutComponent {
  readonly orderId=input.required<string>();
  readonly version=input.required<number>();
  readonly disabled=input(false);
+ readonly posMode=input(false);
+ readonly completed=input(false);
+ readonly canComplete=input(false);
+ readonly orderCompleted=output<void>();
+ readonly settlementReview=signal(false);
+ readonly settlementBusy=signal(false);
+ readonly settlementError=signal('');
+ readonly kitchenReady=input(false);
+ readonly lookupState=signal<'idle'|'loading'|'absent'|'found'|'error'>('idle');
+ readonly lookupError=signal('');
+ readonly mayPreview=computed(()=>!this.posMode()||(this.lookupState()==='absent'&&this.kitchenReady()));
  readonly busy=signal(false);readonly blocked=signal(false);readonly error=signal('');
  readonly audit=signal<AuditPage|null>(null);readonly auditBusy=signal(false);readonly auditError=signal('');
  readonly review=signal(false);readonly preview=signal<Preview|null>(null);readonly bill=signal<Bill|null>(null);readonly attempt=signal<Attempt|null>(null);
@@ -80,7 +112,7 @@ export class CheckoutComponent {
   if(!uuid.test(a.operationId)||!hash.test(a.previewFingerprint)||a.preview?.orderId!==this.orderId()||!Number.isSafeInteger(a.preview.expectedOrderVersion)||a.preview.expectedOrderVersion<0||!Array.isArray(a.preview.itemDiscounts)||a.preview.itemDiscounts.length||a.preview.billDiscount!==null||(a.billId!==undefined&&!uuid.test(a.billId)))throw Error('Invalid recovery');
   return a;
  }
- constructor(){effect(()=>{const key=this.key();untracked(()=>{this.preview.set(null);this.bill.set(null);this.audit.set(null);this.auditError.set('');this.review.set(false);this.error.set('');this.blocked.set(false);this.attempt.set(null);try{this.attempt.set(this.read(key));}catch{this.blocked.set(true);this.error.set('Billing recovery storage unavailable or invalid. Issuance blocked.');}});});}
+ constructor(){effect(()=>{const key=this.key();untracked(()=>{this.settlementReview.set(false);this.settlementError.set('');this.preview.set(null);this.bill.set(null);this.audit.set(null);this.auditError.set('');this.review.set(false);this.error.set('');this.blocked.set(false);this.attempt.set(null);this.lookupState.set('idle');this.lookupError.set('');try{this.attempt.set(this.read(key));}catch{this.blocked.set(true);this.error.set('Billing recovery storage unavailable or invalid. Issuance blocked.');}if(this.posMode()&&!this.attempt()&&!this.blocked())void this.discover();});});}
  private message(e: unknown): string {
   const info = extractApiErrorInfo(e);
   if (info.status === 0) {
@@ -96,8 +128,22 @@ export class CheckoutComponent {
   }
   return 'Billing response could not be verified.';
  }
+ async discover(){
+  if(!this.posMode()||this.attempt()||this.blocked()||this.busy()||this.lookupState()==='loading')return;
+  const key=this.key(),id=this.orderId();this.lookupState.set('loading');this.lookupError.set('');
+  try{
+   const b=await firstValueFrom(this.http.get<Bill>(this.base+'/orders/'+encodeURIComponent(id)+'/bill',{headers:this.headers()}));
+   if(this.key()!==key)return;
+   if(!this.validDiscovered(b,id))throw Error('Invalid issued bill');
+   this.bill.set(b);this.preview.set(null);this.review.set(false);this.lookupState.set('found');
+  }catch(e){if(this.key()===key){
+   if(e instanceof HttpErrorResponse&&e.status===404){this.lookupState.set('absent');}
+   else{this.lookupState.set('error');this.lookupError.set('Existing bill could not be verified. Retry lookup before issuing.');}
+  }}
+ }
+ private validDiscovered(b:Bill,id:string){return !!b&&uuid.test(b.id)&&b.orderId===id&&Number.isSafeInteger(b.orderVersion)&&b.orderVersion>=0&&b.currency==='INR'&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&['issued','partially_paid','paid'].includes(b.status)&&validTotals(b.totals)&&validLines(b.lines,b.totals);}
  async loadPreview(){
-  if(this.busy()||this.disabled()||this.blocked()||this.attempt())return;
+  if(this.busy()||this.disabled()||this.blocked()||this.attempt()||!this.mayPreview())return;
   const key=this.key(),request=this.request();this.busy.set(true);this.error.set('');this.preview.set(null);this.review.set(false);
   try{const p=await firstValueFrom(this.http.post<Preview>(this.base+'/preview',request,{headers:this.headers()}));
    if(this.key()!==key||this.version()!==request.expectedOrderVersion)return;
@@ -109,7 +155,7 @@ export class CheckoutComponent {
  async issue(){
   if(this.busy()||this.disabled()||this.blocked()||this.bill())return;
   const key=this.key();let a:Attempt|null;
-  try{a=this.read(key);if(!a){const p=this.preview();if(!this.review()||!p||p.orderVersion!==this.version())return;a={operationId:crypto.randomUUID(),preview:this.request(),previewFingerprint:p.previewFingerprint};localStorage.setItem(key,JSON.stringify(a));}}
+  try{a=this.read(key);if(!a){const p=this.preview();if(!this.review()||!p||!this.mayPreview()||p.orderVersion!==this.version())return;a={operationId:crypto.randomUUID(),preview:this.request(),previewFingerprint:p.previewFingerprint};localStorage.setItem(key,JSON.stringify(a));}}
   catch{this.blocked.set(true);this.error.set('Cannot persist billing recovery. No request sent.');return;}
   this.attempt.set(a);this.busy.set(true);this.error.set('');this.review.set(false);
   try{const b=await firstValueFrom(a.billId?this.http.get<Bill>(this.base+'/bills/'+a.billId,{headers:this.headers()}):this.http.post<Bill>(this.base+'/bills',{operationId:a.operationId,preview:a.preview,previewFingerprint:a.previewFingerprint},{headers:this.headers()}));
@@ -127,5 +173,18 @@ export class CheckoutComponent {
    this.audit.set(p);
   }catch(e){if(this.key()===key&&this.bill()===b)this.auditError.set(this.message(e));}finally{this.auditBusy.set(false);}
  }
- async retrieve(){if(this.busy()||this.disabled())return;this.bill.set(null);this.audit.set(null);this.auditError.set('');await this.issue();}
+ updatePaymentStatus(status:string){const b=this.bill();if(b&&b.status!==status&&['issued','partially_paid','paid'].includes(status))this.bill.set({...b,status});}
+ async completeOrder(){
+  const b=this.bill();if(!b||b.status!=='paid'||!this.canComplete()||this.completed()||!this.settlementReview()||this.disabled()||this.busy()||this.settlementBusy())return;
+  const key=this.key(),id=this.orderId(),version=this.version();
+  this.settlementBusy.set(true);this.settlementError.set('');
+  try{
+   const result=await firstValueFrom(this.http.post<{orderId:string;billId:string;orderVersion:number;status:string}>(this.base+'/orders/'+encodeURIComponent(id)+'/complete',{expectedVersion:version},{headers:this.headers()}).pipe(timeout(15000)));
+   if(this.key()!==key)return;
+   if(!result||result.orderId!==id||result.billId!==b.id||result.orderVersion!==version+1||result.status!=='completed')throw Error('Unverified completion');
+   this.settlementReview.set(false);this.orderCompleted.emit();
+  }catch{if(this.key()===key)this.settlementError.set('Completion could not be verified. Refresh the order or retry the same version. Do not collect payment again.');}
+  finally{this.settlementBusy.set(false);}
+ }
+ async retrieve(){if(this.busy()||this.disabled())return;this.bill.set(null);this.audit.set(null);this.auditError.set('');if(this.posMode()&&!this.attempt()){await this.discover();return;}await this.issue();}
 }

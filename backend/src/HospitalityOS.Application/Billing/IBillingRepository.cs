@@ -30,6 +30,7 @@ public interface IBillingRepository
 {
     Task<BillingResult<BillPreview>> PreviewAsync(BillingScope scope, BillPreviewRequest request, CancellationToken ct);
     Task<BillingResult<IssuedBill>> IssueAsync(BillingScope scope, BillIssueRequest request, CancellationToken ct);
+    Task<BillingResult<IssuedBill>> ByOrderAsync(BillingScope scope, Guid orderId, CancellationToken ct);
     Task<BillingResult<IssuedBill>> DetailAsync(BillingScope scope, Guid billId, CancellationToken ct);
     Task<BillingResult<BillAuditPage>> EventsAsync(BillingScope scope, Guid billId, int offset, int limit, CancellationToken ct);
 }
