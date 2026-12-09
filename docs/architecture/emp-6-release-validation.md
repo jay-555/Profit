@@ -10,3 +10,6 @@ Five mandatory Playwright scenarios cover pending invitation creation with dynam
 
 ## EMP-6D — lifecycle and audit foundation
 Adds owner-scoped member event history (latest 100, no sensitive payload), including accepted invitation, membership/permission changes, details changes and transactional audit of subsequent outlet replacement. Closed invitation replacement prefills name/email and currently assignable role, requires explicit selection of current outlets and optional mobile, creates fresh UUID through existing create API; old link remains closed. No automatic resend. Repository fixture adds history assertions. Reload recovery of unsaved request, comprehensive audit UI/browser tests and employee summaries remain outstanding; CI pending. No hosted changes.
+
+## EMP-6E — migration rehearsal reconciliation
+Deterministic hash-tagged employee candidate package with prerequisite/Auth column and partial-schema checks; populated staff/outlet upgrade fingerprints, atomic rollback, replay refusal and security recheck. Existing CI runs the enhanced rehearsal. See emp-6e-migration-runbook.md for hosted release sequence. No final versioned migration yet: prerequisite provenance and CLI generation remain mandatory. CI pending.
