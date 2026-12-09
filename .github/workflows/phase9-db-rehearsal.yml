@@ -35,6 +35,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - name: Rehearse schema and rollback
         run: bash scripts/rehearse-phase9-ci.sh
+      - name: Rehearse employee invitation schema and security gate
+        run: bash scripts/rehearse-emp1-ci.sh
       - name: Rehearse KOT schema and security gate
         run: bash scripts/rehearse-phase10-ci.sh
       - name: Rehearse billing schema and security gate
