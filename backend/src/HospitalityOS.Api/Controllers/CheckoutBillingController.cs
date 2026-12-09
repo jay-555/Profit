@@ -9,7 +9,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace HospitalityOS.Api.Controllers;
 
-[ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet, RequirePermission(Permissions.TenantManage)]
+[ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet(AllowAssigned = true), RequirePermission(Permissions.BillingRead)]
 [Route("api/tenants/current/billing")]
 public sealed class CheckoutBillingController(IBillingRepository repository, ITenantContext tenant, IOutletContext outlet, ICurrentUserService user, IConfiguration configuration):ControllerBase
 {
@@ -47,7 +47,7 @@ public sealed class CheckoutBillingController(IBillingRepository repository, ITe
         _ => BillingProblem(503, result.ErrorCode)
     };
 
-    [HttpPost("bills")]
+    [HttpPost("bills"), RequirePermission(Permissions.BillingCheckout)]
     public async Task<IActionResult> Issue(CheckoutIssueInput input, CancellationToken ct)
     {
         if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
@@ -69,7 +69,7 @@ public sealed class CheckoutBillingController(IBillingRepository repository, ITe
         };
     }
 
-    [HttpPost("preview")]
+    [HttpPost("preview"), RequirePermission(Permissions.BillingCheckout)]
     public async Task<IActionResult> Preview(CheckoutPreviewInput input, CancellationToken ct)
     {
         if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();

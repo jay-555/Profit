@@ -28,7 +28,8 @@ public sealed partial class BillingRepository
             await using var c = new NpgsqlConnection(connectionString);
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(IsolationLevel.ReadCommitted,ct);
-            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.TenantManage,ct);
+            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.BillingRead,ct);
+            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.BillingCheckout,ct);
             await LiveDiningRepository.LockOutlet(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,ct);
             NpgsqlCommand Sql(string sql,params (string Name,object Value)[] args)
             {

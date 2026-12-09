@@ -9,7 +9,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace HospitalityOS.Api.Controllers;
 
-[ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet, RequirePermission(Permissions.TenantManage), RequirePermission(Permissions.BillingRead)]
+[ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet(AllowAssigned = true), RequirePermission(Permissions.BillingRead)]
 [Route("api/tenants/current/billing/bills/{billId:guid}/payments")]
 public sealed class BillPaymentsController(IBillPaymentRepository repository,ITenantContext tenant,IOutletContext outlet,ICurrentUserService user,IConfiguration configuration):ControllerBase
 {
@@ -25,7 +25,7 @@ public sealed class BillPaymentsController(IBillPaymentRepository repository,ITe
         return Result(await repository.LedgerAsync(scope,billId,ct));
     }
 
-    [HttpPost]
+    [HttpPost, RequirePermission(Permissions.PaymentsCollect)]
     public async Task<IActionResult> Record(Guid billId,PaymentInput input,CancellationToken ct)
     {
         if(Scope() is not {} scope)return Forbid();

@@ -32,7 +32,7 @@ public sealed partial class BillingRepository
             if(string.IsNullOrWhiteSpace(cs))return Fail(BillingOutcome.Unavailable,"billing_storage_unavailable");
             await using var c=new NpgsqlConnection(cs);await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(IsolationLevel.ReadCommitted,ct);
-            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.TenantManage,ct);
+            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.PaymentsCollect,ct);
             await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.BillingRead,ct);
             await LiveDiningRepository.LockOutlet(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,ct);
             NpgsqlCommand Sql(string sql,params (string,object)[] args){

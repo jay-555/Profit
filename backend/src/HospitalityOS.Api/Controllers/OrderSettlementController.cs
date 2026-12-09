@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 
 namespace HospitalityOS.Api.Controllers;
-[ApiController,Authorize(Policy=PolicyNames.RequireTenant),RequireOutlet,RequirePermission(Permissions.TenantManage),RequirePermission(Permissions.BillingRead),RequirePermission(Permissions.OrdersUpdate)]
+[ApiController,Authorize(Policy=PolicyNames.RequireTenant),RequireOutlet(AllowAssigned = true),RequirePermission(Permissions.BillingCheckout),RequirePermission(Permissions.PaymentsCollect),RequirePermission(Permissions.BillingRead),RequirePermission(Permissions.OrdersUpdate)]
 [Route("api/tenants/current/billing/orders/{orderId:guid}/complete")]
 public sealed class OrderSettlementController(IOrderSettlementRepository repository,ITenantContext tenant,IOutletContext outlet,ICurrentUserService user,IConfiguration configuration,LiveTableNotifier notifier,ILogger<OrderSettlementController> logger):ControllerBase
 {
