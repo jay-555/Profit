@@ -19,7 +19,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  };
  const table={tableId:'40000000-0000-0000-0000-000000000001',areaId:'main',areaName:'Main',label:'T1',seats:4,status:'occupied',version:1,sessionId:session,guestCount:2};
  let order=null,items=[],ticket=null,dispatch=null;
- const dispatchAttempts=[],kitchenActions=[],billAttempts=[],billPreviews=[],paymentAttempts=[]; let bill=null,issuedRequest=null,payment=null,paymentRequest=null,hidePaymentOnce=false;
+ const dispatchAttempts=[],kitchenActions=[],billAttempts=[],billPreviews=[],paymentAttempts=[],settlementAttempts=[]; let bill=null,issuedRequest=null,payment=null,paymentRequest=null,hidePaymentOnce=false;
  const ticketId='81000000-0000-0000-0000-000000000001',stationId='82000000-0000-0000-0000-000000000001';
  const mutations=[],events=[],createAttempts=[];
  const audit=(eventType,reason=null)=>events.push({version:order.version,eventType,reason,actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'});
@@ -49,6 +49,14 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     issuedRequest=b;bill={...snapshot(),id:billId,billNumber:'TEST/000000001',status:'issued',version:0};
     if(loseBill){loseBill=false;await route.abort();return true;}
     return send(bill,201);
+   }
+   if(method==='POST'&&order&&path===root+'/orders/'+order.id+'/complete'){
+    const b=route.request().postDataJSON();settlementAttempts.push(b);
+    if(!bill||bill.status!=='paid'||ticket?.status!=='served')return send({detail:'Not settled'},409);
+    if(order.status==='completed'&&order.version===b.expectedVersion+1)return send({orderId:order.id,billId,orderVersion:order.version,status:'completed'});
+    if(order.status!=='confirmed'||order.version!==b.expectedVersion)return send({detail:'Stale order'},409);
+    order={...order,status:'completed',version:order.version+1};audit('completed');
+    return send({orderId:order.id,billId,orderVersion:order.version,status:'completed'});
    }
    if(method==='GET'&&order&&path===root+'/orders/'+order.id+'/bill')return bill?send(bill):send({detail:'Bill not found'},404);
    if(bill&&path===root+'/bills/'+billId+'/payments'){
@@ -109,7 +117,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
    if(order&&path===base+'/orders/'+order.id)return send(details());
    if(order&&path===base+'/orders/'+order.id+'/events')return send({events,offset:0,limit:50,hasMore:false});
   }
-  if(method==='POST'&&path===base+'/orders/session-summaries')return send([{sessionId:session,currency:'INR',draftCount:order?.status==='draft'?1:0,confirmedCount:order?.status==='confirmed'?1:0,cancelledCount:order?.status==='cancelled'?1:0,completedCount:0,draftSubtotal:order?.status==='draft'?subtotal():0,confirmedSubtotal:order?.status==='confirmed'?subtotal():0}]);
+  if(method==='POST'&&path===base+'/orders/session-summaries')return send([{sessionId:session,currency:'INR',draftCount:order?.status==='draft'?1:0,confirmedCount:order?.status==='confirmed'?1:0,cancelledCount:order?.status==='cancelled'?1:0,completedCount:order?.status==='completed'?1:0,draftSubtotal:order?.status==='draft'?subtotal():0,confirmedSubtotal:order?.status==='confirmed'?subtotal():0}]);
   if(method==='POST'&&path===base+'/orders'){
    const body=route.request().postDataJSON();
    createAttempts.push(body.orderId);
@@ -149,6 +157,6 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  };
  const fixture=await installOwner(context,{scopedHandler});
  const attach=async(other)=>{const peer=await installOwner(other,{scopedHandler});return peer;};
- return {...fixture,attach,session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts};
+ return {...fixture,attach,session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
 }
 module.exports={installOrders};

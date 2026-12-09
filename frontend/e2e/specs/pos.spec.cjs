@@ -135,7 +135,7 @@ test('POS dispatches once and displays current kitchen progress across terminals
 
 test('POS gates checkout until served and retrieves issued bill on another terminal',async({context,page,browser})=>{
  test.setTimeout(60000);
- const f=await installOrders(context);
+ const f=await installOrders(context,{losePayment:true});
  await page.setViewportSize({width:1440,height:900});
  await page.goto('/pos');
  await page.getByLabel('Dining table').selectOption(ids[0]);
@@ -180,9 +180,12 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  await payment.getByRole('button',{name:'Back',exact:true}).click();
  await payment.getByRole('button',{name:'Review payment'}).click();
  await payment.getByRole('button',{name:'Confirm payment recording'}).click();
+ await expect(payment.getByRole('button',{name:'Recover payment'})).toBeEnabled();
+ await payment.getByRole('button',{name:'Recover payment'}).click();
  await expect(payment).toContainText('paid');
  await expect(payment).toContainText('₹0.00');
- expect(f.paymentAttempts).toHaveLength(1);
+ expect(f.paymentAttempts).toHaveLength(2);
+ expect(f.paymentAttempts[1]).toEqual(f.paymentAttempts[0]);
  expect(f.paymentAttempts[0]).toMatchObject({expectedVersion:0,method:'cash',amountMinor:13126,cashTenderedMinor:15000});
  const second=await browser.newContext({baseURL:'http://127.0.0.1:4200',serviceWorkers:'block'});
  try{
@@ -199,7 +202,7 @@ test('POS gates checkout until served and retrieves issued bill on another termi
   const otherPayment=other.getByRole('region',{name:'Payment recording'});
   await expect(otherPayment).toContainText('paid');
   await expect(otherPayment.getByRole('button',{name:'Review payment'})).toHaveCount(0);
-  expect(f.paymentAttempts).toHaveLength(1);
+  expect(f.paymentAttempts).toHaveLength(2);
   const receipt=other.getByRole('region',{name:'Receipt printing'});
   await receipt.getByRole('button',{name:'Load receipt preview'}).click();
   await expect(receipt).toContainText('Fixture Restaurant');
@@ -212,6 +215,16 @@ test('POS gates checkout until served and retrieves issued bill on another termi
   await receipt.getByRole('button',{name:'Load receipt preview'}).click();
   await expect(receipt.getByLabel('Paper width')).toHaveValue('58');
   expect(f.billAttempts).toHaveLength(1);
-  expect(f.paymentAttempts).toHaveLength(1);
+  expect(f.paymentAttempts).toHaveLength(2);
+  const settlement=other.getByRole('region',{name:'Order settlement'});
+  await settlement.getByRole('button',{name:'Review order completion'}).click();
+  expect(f.settlementAttempts).toHaveLength(0);
+  await settlement.getByRole('button',{name:'Confirm order completion'}).click();
+  await expect(other.getByRole('heading',{name:'Current order · completed'})).toBeVisible();
+  await expect(other.getByRole('region',{name:'Order settlement'})).toHaveCount(0);
+  await other.getByRole('region',{name:'Receipt printing'}).getByRole('button',{name:'Load receipt preview'}).click();
+  await expect(other.getByRole('region',{name:'Receipt printing'})).toContainText('Status: paid');
+  expect(f.settlementAttempts).toHaveLength(1);
+  expect(f.paymentAttempts).toHaveLength(2);
  }finally{await second.close();}
 });

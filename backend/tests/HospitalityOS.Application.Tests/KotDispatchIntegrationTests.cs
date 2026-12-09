@@ -352,7 +352,12 @@ public sealed class KotDispatchIntegrationTests
             foreach(var issuedOther in parallel){
                 var b=issuedOther.Data!;
                 var tender=new RecordPaymentRequest(b.Id,Guid.NewGuid(),0,PaymentMethod.Upi,b.Totals.TotalMinor,null);
-                Assert.Equal(BillingOutcome.Created,(await billing.RecordAsync(scope,tender,ct)).Outcome);
+                var race=await Task.WhenAll(billing.RecordAsync(scope,tender,ct),billing.RecordAsync(scope,tender with {OperationId=Guid.NewGuid()},ct));
+                Assert.Single(race.Where(x=>x.Outcome==BillingOutcome.Created));
+                Assert.Single(race.Where(x=>x.Outcome==BillingOutcome.Conflict));
+                var verified=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,b.Id,ct)).Data);
+                Assert.Single(verified.Payments);
+                Assert.Equal(b.Totals.TotalMinor,verified.PaidMinor);
                 Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(scope,b.OrderId,b.OrderVersion,ct)).Outcome);
             }
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Close,occupied.Version,null,ct)).StatusCode);
