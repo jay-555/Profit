@@ -28,8 +28,8 @@ function extractFieldErrors(errorsObj: unknown): { flat: string[]; map: Record<s
   const flat: string[] = [];
 
   for (const [field, rawMessages] of Object.entries(errorsObj as Record<string, unknown>)) {
-    if (!Array.isArray(rawMessages)) continue;
-    const msgs = rawMessages.filter((m): m is string => typeof m === 'string' && m.trim().length > 0);
+    const values = Array.isArray(rawMessages) ? rawMessages : [rawMessages];
+    const msgs = values.filter((m): m is string => typeof m === 'string' && m.trim().length > 0);
     if (msgs.length > 0) {
       map[field] = msgs;
       flat.push(...msgs);
