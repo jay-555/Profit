@@ -13,7 +13,7 @@ namespace HospitalityOS.Api.Controllers;
 [Authorize(Policy=PolicyNames.RequireTenant)]
 [RequirePermission(Permissions.MembersManage)]
 [Route("api/tenants/current/members/invitations")]
-public sealed class EmployeeInvitationsController(ITenantContext tenant,ICurrentUserService user,EmployeeInvitationService service,IConfiguration config):ControllerBase
+public sealed class EmployeeInvitationsController(ITenantContext tenant,ICurrentUserService user,EmployeeInvitationService service,EmployeeInvitationDeliveryService delivery,IConfiguration config):ControllerBase
 {
     [HttpPost]
     public async Task<IActionResult> Create(CreateEmployeeInvitation input,CancellationToken ct)
@@ -39,6 +39,24 @@ public sealed class EmployeeInvitationsController(ITenantContext tenant,ICurrent
             return Problem(statusCode:503,detail:"Employee invitation preparation is not enabled.");
         try{return Ok(await service.ListAsync(id,actor,offset,limit,ct));}
         catch(EmployeeInvitationException e){return Problem(statusCode:e.Status,detail:e.Message);}
+        catch(PostgresException e) when(e.SqlState=="42P01" || e.SqlState=="3F000")
+        {return Problem(statusCode:503,detail:"Employee invitation schema is not installed.");}
+    }
+
+    public sealed record SendRequest(long Version);
+    [HttpPost("{id:guid}/send")]
+    public async Task<IActionResult> Send(Guid id,SendRequest request,CancellationToken ct)
+    {
+        if(!user.IsAuthenticated || user.UserId is not Guid actor)return Unauthorized();
+        if(tenant.TenantId is not Guid tenantId)return BadRequest();
+        // Independent gate; do not enable until verified acceptance and SMTP setup are released.
+        if(!config.GetValue<bool>("EmployeeInvitations:IntentEnabled") ||
+           !config.GetValue<bool>("EmployeeInvitations:DeliveryEnabled"))
+            return Problem(statusCode:503,detail:"Employee invitation delivery is not enabled.");
+        try{return Ok(await delivery.SendAsync(tenantId,actor,id,request.Version,ct));}
+        catch(EmployeeInvitationException e){return Problem(statusCode:e.Status,detail:e.Message);}
+        catch(RoleMutationException e){return Problem(statusCode:e.Status,detail:e.Message);}
+        catch(MembershipMutationConflictException){return Problem(statusCode:409,detail:"Tenant changed. Reconcile invitation status.");}
         catch(PostgresException e) when(e.SqlState=="42P01" || e.SqlState=="3F000")
         {return Problem(statusCode:503,detail:"Employee invitation schema is not installed.");}
     }
