@@ -200,5 +200,18 @@ test('POS gates checkout until served and retrieves issued bill on another termi
   await expect(otherPayment).toContainText('paid');
   await expect(otherPayment.getByRole('button',{name:'Review payment'})).toHaveCount(0);
   expect(f.paymentAttempts).toHaveLength(1);
+  const receipt=other.getByRole('region',{name:'Receipt printing'});
+  await receipt.getByRole('button',{name:'Load receipt preview'}).click();
+  await expect(receipt).toContainText('Fixture Restaurant');
+  await expect(receipt).toContainText('TEST/000000001');
+  await expect(receipt).toContainText('₹18.74');
+  await expect(receipt).toContainText('Status: paid');
+  await expect(receipt.getByLabel('Paper width')).toHaveValue('58');
+  await receipt.getByLabel('Paper width').selectOption('80');
+  await expect(receipt.getByLabel('Paper width')).toHaveValue('80');
+  await receipt.getByRole('button',{name:'Load receipt preview'}).click();
+  await expect(receipt.getByLabel('Paper width')).toHaveValue('58');
+  expect(f.billAttempts).toHaveLength(1);
+  expect(f.paymentAttempts).toHaveLength(1);
  }finally{await second.close();}
 });

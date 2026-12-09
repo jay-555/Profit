@@ -321,6 +321,16 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(BillingOutcome.NotFound,(await billing.LedgerAsync(scope with {OutletId=other},billId,ct)).Outcome);
             Assert.Equal(BillingOutcome.Forbidden,(await billing.LedgerAsync(scope with {ActorId=foreignActor},billId,ct)).Outcome);
             Assert.Equal(2L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_events WHERE bill_id=@b",("b",billId)))!);
+            var receipt=Assert.IsType<BillReceipt>((await billing.ReceiptAsync(scope,billId,ct)).Data);
+            Assert.Equal("paid",receipt.Bill.Status);
+            Assert.Equal(detail.BillNumber,receipt.Bill.BillNumber);
+            Assert.Equal(detail.Totals,receipt.Bill.Totals);
+            Assert.Equal(0L,receipt.RemainingMinor);
+            Assert.Equal(receipt.Bill.Totals.TotalMinor,receipt.PaidMinor);
+            Assert.Contains(receipt.PaperWidth,new[]{58,80});
+            Assert.Equal(BillingOutcome.NotFound,(await billing.ReceiptAsync(foreignScope,billId,ct)).Outcome);
+            Assert.Equal(BillingOutcome.NotFound,(await billing.ReceiptAsync(scope with {OutletId=other},billId,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Forbidden,(await billing.ReceiptAsync(scope with {ActorId=foreignActor},billId,ct)).Outcome);
             var unchanged=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,order,ct)).Data);
             Assert.Equal("confirmed",unchanged.Order.Status);
             Assert.Equal(3L,unchanged.Order.Version);

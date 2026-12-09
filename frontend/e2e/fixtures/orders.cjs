@@ -67,6 +67,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
      return send(payment,201);
     }
    }
+   if(method==='GET'&&bill&&path===root+'/bills/'+billId+'/receipt')return send({bill:{...bill,issuedAt:'2026-12-06T10:00:00Z'},sellerLegalName:'Fixture Restaurant',sellerAddress:'Fixture address',gstin:'FIXTUREGSTIN',paperWidth:58,footer:'Thank you',showPayment:true,paidMinor:payment?payment.amountMinor:0,remainingMinor:payment?0:bill.totals.totalMinor,payments:payment?[payment]:[]});
    if(method==='GET'&&bill&&path===root+'/bills/'+billId)return send(bill);
    if(method==='GET'&&bill&&path===root+'/bills/'+billId+'/events')return send({events:[{version:0,eventType:'issued',actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'}],offset:0,limit:50,hasMore:false});
    return send({detail:'Unknown billing operation'},404);
