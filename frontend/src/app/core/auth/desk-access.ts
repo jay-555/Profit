@@ -10,6 +10,7 @@ export const DESK_ACCESS = {
   liveTables: 'tables:read',
   kitchen: 'kot:read',
   orders: 'orders:read',
+  billingHistory: 'billing:read',
   setup: 'tenant:manage',
   team: 'members:read'
 } as const satisfies Record<string, Permission>;

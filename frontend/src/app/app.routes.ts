@@ -112,6 +112,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/pos/pos.component').then(m => m.PosComponent)
       },
       {
+        path: 'billing/history',
+        canActivate: [permissionGuard(DESK_ACCESS.billingHistory)],
+        loadComponent: () => import('./features/billing/invoice-history.component').then(m => m.InvoiceHistoryComponent)
+      },
+      {
         path: 'live-tables',
         canActivate: [permissionGuard(DESK_ACCESS.liveTables), setupRequiredGuard],
         loadComponent: () => import('./features/live-tables/live-tables.component').then(m => m.LiveTablesComponent)

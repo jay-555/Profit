@@ -1,0 +1,66 @@
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
+import { CurrencyPipe, DatePipe } from '@angular/common';
+import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
+import { firstValueFrom, timeout } from 'rxjs';
+import { PermissionService } from '../../core/auth/permission.service';
+import { AuthService } from '../../core/auth/auth.service';
+import { TenantService } from '../../core/tenant/tenant.service';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
+import { environment } from '../../../environments/environment';
+
+export interface HistoricalBill {id:string;orderId:string;billNumber:string;currency:string;status:string;totalMinor:number;issuedAt:string;orderStatus:string;sessionClosed:boolean}
+export interface HistoricalPage {bills:HistoricalBill[];offset:number;limit:number;hasMore:boolean}
+export interface HistoryFilter {number:string;from:string;to:string;status:string}
+const empty=():HistoryFilter=>({number:'',from:'',to:'',status:''});
+const statuses=['issued','partially_paid','paid'];
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function day(value:string):number|null{
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
+ const ms=Date.parse(value+'T00:00:00Z');
+ return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===value?ms:null;
+}
+export function historyParams(f:HistoryFilter,offset:number,limit:number):HttpParams|null{
+ const from=f.from?day(f.from):null,to=f.to?day(f.to):null;
+ if(f.number.trim().length>100||(f.status&&!statuses.includes(f.status))||(f.from&&from===null)||(f.to&&to===null)||(from!==null&&to!==null&&from>to)||!Number.isInteger(offset)||offset<0||offset>100000||!Number.isInteger(limit)||limit<1||limit>100)return null;
+ let p=new HttpParams().set('offset',offset).set('limit',limit);
+ if(f.number.trim())p=p.set('number',f.number.trim());
+ if(f.status)p=p.set('status',f.status);
+ // Calendar dates represent IST; inclusive end date becomes exclusive next midnight.
+ if(from!==null)p=p.set('from',new Date(from-19800000).toISOString());
+ if(to!==null)p=p.set('to',new Date(to+86400000-19800000).toISOString());
+ return p;
+}
+export function validHistoryPage(p:HistoricalPage,offset:number,limit:number):boolean{
+ return !!p&&p.offset===offset&&p.limit===limit&&typeof p.hasMore==='boolean'&&Array.isArray(p.bills)&&p.bills.length<=limit&&(!p.hasMore||p.bills.length===limit)&&new Set(p.bills.map(b=>b?.id)).size===p.bills.length&&p.bills.every(b=>!!b&&uuid.test(b.id)&&uuid.test(b.orderId)&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&b.currency==='INR'&&statuses.includes(b.status)&&Number.isSafeInteger(b.totalMinor)&&b.totalMinor>=0&&b.totalMinor<=100000000000&&Number.isFinite(Date.parse(b.issuedAt))&&['confirmed','completed'].includes(b.orderStatus)&&typeof b.sessionClosed==='boolean');
+}
+@Component({standalone:true,imports:[CurrencyPipe,DatePipe],templateUrl:'./invoice-history.component.html',styleUrl:'./invoice-history.component.css',changeDetection:ChangeDetectionStrategy.Eager})
+export class InvoiceHistoryComponent{
+ private readonly http=inject(HttpClient);private readonly tenant=inject(TenantService);private readonly auth=inject(AuthService);private readonly permissions=inject(PermissionService);
+ readonly outlets=inject(OutletSelectionService);
+ readonly allowed=computed(()=>this.permissions.hasPermission('billing:read'));
+ readonly scope=computed(()=>{const t=this.tenant.activeTenantId(),o=this.outlets.selected(),u=this.auth.user()?.id;return this.allowed()&&t&&u&&o?.isActive&&o.tenantId===t?JSON.stringify([t,o.id,u]):null;});
+ readonly draft=signal<HistoryFilter>(empty());private readonly applied=signal<HistoryFilter>(empty());
+ readonly limit=25;
+ private readonly state=signal<{scope:string;page:HistoricalPage|null;loading:boolean;error:string}|null>(null);
+ readonly current=computed(()=>{const s=this.state();return s?.scope===this.scope()?s:null;});
+ readonly page=computed(()=>this.current()?.page??null);
+ readonly filterError=signal('');
+ private generation=0;private destroyed=false;
+ constructor(){effect(()=>{this.scope();untracked(()=>{this.generation++;this.state.set(null);this.draft.set(empty());this.applied.set(empty());this.filterError.set('');void this.load(0);});});inject(DestroyRef).onDestroy(()=>{this.destroyed=true;this.generation++;});}
+ edit(field:keyof HistoryFilter,value:string){this.draft.update(f=>({...f,[field]:value}));}
+ search(){const f=this.draft();if(!historyParams(f,0,this.limit)){this.filterError.set('Enter a valid invoice number, status and date range.');return;}this.filterError.set('');this.applied.set({...f});void this.load(0);}
+ reset(){this.draft.set(empty());this.search();}
+ refresh(){void this.load(this.page()?.offset??0);}
+ move(delta:number){const p=this.page();if(!p||this.current()?.loading||(delta>0&&!p.hasMore))return;void this.load(Math.max(0,p.offset+delta*this.limit));}
+ private async load(offset:number){
+ const scope=this.scope(),t=this.tenant.activeTenantId(),o=this.outlets.selected();const seq=++this.generation;
+ if(!scope||!t||!o||this.destroyed)return;
+ const params=historyParams(this.applied(),offset,this.limit);if(!params)return;
+ this.state.set({scope,page:null,loading:true,error:''});
+ try{const p=await firstValueFrom(this.http.get<HistoricalPage>(environment.apiBaseUrl+'/tenants/current/billing/bills',{params,headers:{'X-Tenant-Id':t,'X-Outlet-Id':o.id}}).pipe(timeout(15000)));
+ if(this.destroyed||seq!==this.generation||this.scope()!==scope)return;
+ if(!validHistoryPage(p,offset,this.limit))throw Error('Invalid invoice page');
+ this.state.set({scope,page:p,loading:false,error:''});
+ }catch(e){if(!this.destroyed&&seq===this.generation&&this.scope()===scope)this.state.set({scope,page:null,loading:false,error:e instanceof HttpErrorResponse&&[401,403].includes(e.status)?'Invoice access denied.':'Invoice history is unavailable. Refresh to retry.'});}
+ }
+}

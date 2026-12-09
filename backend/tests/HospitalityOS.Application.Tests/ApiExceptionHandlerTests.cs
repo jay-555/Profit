@@ -158,6 +158,8 @@ public class ApiExceptionHandlerTests
 
     private sealed class StubBillingRepo(BillingOutcome outcome, string code) : IBillingRepository
     {
+        public Task<BillingResult<HistoricalBillPage>> HistoryAsync(BillingScope scope,string? number,DateTimeOffset? from,DateTimeOffset? to,string? status,int offset,int limit,CancellationToken ct) =>
+            Task.FromResult(new BillingResult<HistoricalBillPage>(outcome, ErrorCode: code));
         public Task<BillingResult<BillPreview>> PreviewAsync(BillingScope scope, BillPreviewRequest request, CancellationToken ct) =>
             Task.FromResult(new BillingResult<BillPreview>(outcome, ErrorCode: code));
         public Task<BillingResult<IssuedBill>> IssueAsync(BillingScope scope, BillIssueRequest request, CancellationToken ct) =>

@@ -69,6 +69,11 @@ function readSidebarChoice(): 'full' | 'rail' | null {
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8M12 16v5M7 7h10M7 11h4"/></svg><span class="platform-link-label">POS</span>
             </a>
           }
+          @if (permissionService.hasPermission(access.billingHistory)) {
+            <a class="platform-link" routerLink="/billing/history" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Invoices" data-tooltip="Invoices" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM8 8h8M8 12h8M8 16h4"/></svg><span class="platform-link-label">Invoices</span>
+            </a>
+          }
           @if (permissionService.hasPermission(access.liveTables)) {
             <a class="platform-link" routerLink="/live-tables" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Live Tables" data-tooltip="Live Tables" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M19 9h3M2 15h3M19 15h3"/></svg><span class="platform-link-label">Live Tables</span>
