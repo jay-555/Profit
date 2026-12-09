@@ -49,6 +49,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     if(loseBill){loseBill=false;await route.abort();return true;}
     return send(bill,201);
    }
+   if(method==='GET'&&order&&path===root+'/orders/'+order.id+'/bill')return bill?send(bill):send({detail:'Bill not found'},404);
    if(method==='GET'&&bill&&path===root+'/bills/'+billId)return send(bill);
    if(method==='GET'&&bill&&path===root+'/bills/'+billId+'/events')return send({events:[{version:0,eventType:'issued',actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'}],offset:0,limit:50,hasMore:false});
    return send({detail:'Unknown billing operation'},404);

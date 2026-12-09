@@ -132,3 +132,52 @@ test('POS dispatches once and displays current kitchen progress across terminals
   expect(f.dispatchAttempts).toHaveLength(1);
  }finally{await second.close();}
 });
+
+test('POS gates checkout until served and retrieves issued bill on another terminal',async({context,page,browser})=>{
+ test.setTimeout(60000);
+ const f=await installOrders(context);
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto('/pos');
+ await page.getByLabel('Dining table').selectOption(ids[0]);
+ await page.getByRole('link',{name:'Open POS order workspace'}).click();
+ const panel=page.getByRole('complementary',{name:'Session orders'});
+ await panel.getByRole('button',{name:'New draft order'}).click();
+ await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
+ await panel.getByRole('button',{name:'Review and confirm'}).click();
+ await panel.getByRole('button',{name:'Confirm order',exact:true}).click();
+ const checkout=page.getByRole('region',{name:'Checkout workspace'});
+ await expect(checkout.getByRole('button',{name:'Preview bill',exact:true})).toBeDisabled();
+ expect(f.billPreviews).toHaveLength(0);
+ const dispatch=page.getByRole('region',{name:'Kitchen dispatch'});
+ await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+ await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
+ await expect(dispatch).toContainText('Kitchen dispatch recorded');
+ const url=page.url();
+ await page.goto('/kitchen');
+ await page.getByRole('region',{name:'queued',exact:true}).getByRole('button',{name:'Start preparation'}).click();
+ await page.getByRole('region',{name:'preparing',exact:true}).getByRole('button',{name:'Mark ready'}).click();
+ await page.getByRole('region',{name:'ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
+ await page.goto(url);
+ await panel.locator('button.order-choice').first().click();
+ await checkout.getByRole('button',{name:'Preview bill',exact:true}).click();
+ await expect(checkout).toContainText('CGST (2.5%)');
+ await expect(checkout).toContainText('SGST (2.5%)');
+ await expect(checkout).toContainText('₹131.26');
+ await checkout.getByRole('button',{name:'Review bill issuance'}).click();
+ expect(f.billAttempts).toHaveLength(0);
+ await checkout.getByRole('button',{name:'Confirm bill issuance'}).click();
+ await expect(checkout).toContainText('TEST/000000001');
+ const second=await browser.newContext({baseURL:'http://127.0.0.1:4200',serviceWorkers:'block'});
+ try{
+  await f.attach(second);
+  const other=await second.newPage();
+  await other.goto(url);
+  await other.getByRole('complementary',{name:'Session orders'}).locator('button.order-choice').first().click();
+  const existing=other.getByRole('region',{name:'Checkout workspace'});
+  await expect(existing).toContainText('TEST/000000001');
+  await expect(existing.getByRole('button',{name:'Preview bill',exact:true})).toHaveCount(0);
+  await existing.getByRole('button',{name:'Refresh issued bill'}).click();
+  await expect(existing).toContainText('TEST/000000001');
+  expect(f.billAttempts).toHaveLength(1);
+ }finally{await second.close();}
+});
