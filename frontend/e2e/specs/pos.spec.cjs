@@ -1,0 +1,52 @@
+const {test,expect}=require('@playwright/test');
+const {installOwner}=require('../fixtures/owner.cjs');
+test('owner can customize and hold a sample order without business writes',async({context,page})=>{
+ const f=await installOwner(context);
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto('/');
+ await page.getByRole('link',{name:'POS',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Point of Sale'})).toBeVisible();
+ await page.getByLabel('Sample table').selectOption('T1');
+ await page.getByRole('button',{name:'Main course',exact:true}).click();
+ await page.getByLabel('Search menu').fill('paneer');
+ await page.getByRole('button',{name:'Add Paneer Butter Masala'}).click();
+ await page.getByLabel('Size').selectOption('1');
+ await page.getByLabel(/Extra paneer/).check();
+ await page.getByRole('button',{name:'Add customized item'}).click();
+ await expect(page.getByTestId('pos-subtotal')).toContainText('380.00');
+ await page.getByRole('button',{name:'Increase Paneer Butter Masala'}).click();
+ await expect(page.getByTestId('pos-subtotal')).toContainText('760.00');
+ await page.getByRole('button',{name:'Hold sample'}).click();
+ await expect(page.getByRole('button',{name:'Increase Paneer Butter Masala'})).toBeDisabled();
+ await page.getByRole('button',{name:'Resume sample'}).click();
+ await page.getByRole('button',{name:'Simulate KOT'}).click();
+ await expect(page.getByText(/No KOT was sent/)).toBeVisible();
+ await expect(page.getByRole('button',{name:/Checkout \/ Payment/})).toBeDisabled();
+ expect(f.requests.filter(r=>r.method!=='GET')).toEqual([]);
+});
+test('permitted custom role can use POS on mobile',async({context,page})=>{
+ const f=await installOwner(context,{role:'cashier_demo',permissions:['tenant:read','tables:read','orders:read','menu:read']});
+ await page.setViewportSize({width:360,height:800});
+ await page.goto('/pos');
+ await expect(page.getByRole('heading',{name:'Point of Sale'})).toBeVisible();
+ await page.getByLabel('Sample table').selectOption('T2');
+ await page.getByRole('button',{name:'Add Dal Makhani'}).click();
+ await page.getByRole('button',{name:/View cart/}).click();
+ await expect(page.getByRole('complementary',{name:'Sample order'})).toBeVisible();
+ await expect(page.getByTestId('pos-subtotal')).toContainText('190.00');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+ await page.getByRole('button',{name:'Close cart'}).click();
+ await expect(page.getByRole('complementary',{name:'Sample order'})).toBeHidden();
+ expect(f.requests.filter(r=>r.method!=='GET')).toEqual([]);
+});
+test('viewer is denied direct POS access',async({context,page})=>{
+ await installOwner(context,{role:'viewer'});
+ await page.goto('/pos');
+ await expect(page).toHaveURL(/\/unauthorized$/);
+});
+test('POS handles missing outlet',async({context,page})=>{
+ await installOwner(context,{noOutlets:true});
+ await page.goto('/pos');
+ await expect(page.getByRole('heading',{name:'Select an outlet'})).toBeVisible();
+ await expect(page.getByLabel('Sample table')).toHaveCount(0);
+});
