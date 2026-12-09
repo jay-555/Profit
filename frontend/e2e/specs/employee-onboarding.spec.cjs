@@ -63,7 +63,7 @@ test('employee registration creates pending intent and cancels with audit histor
  await expect(section.locator('article')).toContainText('cancelled');
  expect(data.actions).toEqual([{version:0}]);
  await section.getByRole('button',{name:'Invitation history'}).click();
- await expect(section.getByLabel('Invitation history',{exact:true})).toContainText('employee.invitation_cancel');
+ await expect(section.locator('[aria-label="Invitation history"]')).toContainText('employee.invitation_cancel');
 });
 test('ambiguous employee creation retries identical operation on mobile',async({context,page})=>{
  await page.setViewportSize({width:390,height:844});
@@ -95,7 +95,7 @@ test('recipient reviews and explicitly accepts without tenant header',async({con
  await page.getByRole('button',{name:'Accept invitation',exact:true}).click();
  await expect.poll(()=>data.accepts.length).toBe(1);
  expect(data.accepts).toEqual([{version:2}]);
- await expect(page).toHaveURL(/\/$/);
+ await expect(page.getByRole('heading',{name:'Operations Overview'})).toBeVisible();
 });
 test('wrong recipient cannot accept invitation',async({context,page})=>{
  const data=await setup(context,{wrongRecipient:true});
