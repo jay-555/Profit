@@ -262,3 +262,25 @@ test('viewer cannot open invoice history or historical detail',async({context,pa
  await page.goto('/billing/history/91000000-0000-0000-0000-000000000001?outlet='+f.outlets[0].id);await expect(page).toHaveURL(/\/unauthorized$/);
  expect(f.requests.filter(r=>r.path.startsWith('/api/tenants/current/billing/'))).toEqual([]);
 });
+
+test('POS workspace fits narrow phones and tablets without horizontal overflow',async({context,page})=>{
+ const f=await installOrders(context);
+ await page.setViewportSize({width:360,height:800});
+ await page.goto('/pos');
+ await page.getByLabel('Dining table').selectOption(ids[0]);
+ await page.getByRole('link',{name:'Open POS order workspace'}).click();
+ const toggle=page.getByRole('button',{name:/Show order panel/});
+ await expect(toggle).toBeVisible();
+ await toggle.click();
+ const panel=page.getByRole('complementary',{name:'Session orders'});
+ await expect(panel).toBeVisible();
+ await panel.getByRole('button',{name:'New draft order'}).click();
+ await expect(panel.getByRole('heading',{name:'Current order · draft'})).toBeVisible();
+ await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
+ await expect(panel.locator('.order-summary').filter({hasText:'Before taxes and discounts.'})).toContainText('₹125.00');
+ for(const width of [320,360,768,1024,1440]){
+  await page.setViewportSize({width,height:800});
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+ }
+ expect(f.mutations.map(m=>m.action)).toEqual(['create','add']);
+});
