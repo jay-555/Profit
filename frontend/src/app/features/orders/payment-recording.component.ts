@@ -34,7 +34,7 @@ export function validLedger(l:Ledger,id:string,total:number):boolean{return !!l&
 <dl><dt>Bill status</dt><dd>{{l.status}}</dd><dt>Paid</dt><dd>{{l.paidMinor/100|currency:'INR'}}</dd><dt>Outstanding balance</dt><dd><strong>{{l.remainingMinor/100|currency:'INR'}}</strong></dd></dl>
 @for(p of l.payments;track p.id){<article class="payment-history"><strong>{{methodLabel(p.method)}} · {{p.amountMinor/100|currency:'INR'}}</strong><p>{{p.recordedAt|date:'dd/MM/yyyy HH:mm':'+0530'}} IST</p>@if(p.cashTenderedMinor!==null){<p>Cash received {{p.cashTenderedMinor/100|currency:'INR'}} · Change {{p.changeMinor/100|currency:'INR'}}</p>}</article>}
 }
-@if(attempt()){<p role="status">A payment may already have been recorded. Do not collect again. Recover the same operation.</p><button type="button" [disabled]="busy()||loading()||disabled()||blocked()" (click)="submit()">Recover payment</button>}
+@if(attempt()){<p role="status">A payment may already have been recorded. Do not collect again. Recover the same operation.</p><button type="button" [disabled]="busy()||loading()||disabled()||blocked()||!canCollect()" (click)="submit()">Recover payment</button>}
 @else if(eligible()){
  <fieldset><legend>Payment method</legend>@for(m of enabled();track m){<label class="payment-choice"><input type="radio" name="paymentMethod" [checked]="method()===m" [disabled]="review()||busy()||disabled()" (change)="choose(m)"/>{{labels[m]}}</label>}</fieldset>
  @if(method()==='cash'){<label>Cash received (₹)<input class="desk-input" inputmode="decimal" [value]="tender()" [disabled]="review()||busy()||disabled()" (input)="tender.set($any($event.target).value)"/></label>@if(change()!==null){<p>Change to return: <strong>{{change()!/100|currency:'INR'}}</strong></p>}}
@@ -46,7 +46,7 @@ export function validLedger(l:Ledger,id:string,total:number):boolean{return !!l&
 </section>`,styles:[`.payment{border-top:1px solid var(--border-hairline);margin-top:12px;padding-top:12px;display:grid;gap:8px}.payment fieldset{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;border:1px solid var(--border-hairline);padding:8px}.payment-choice{display:flex;align-items:center;gap:6px;min-height:44px}.payment label{min-width:0}.payment input{max-width:100%}.payment button{min-height:44px}.payment-history{border-top:1px solid var(--border-hairline);padding:8px 0;overflow-wrap:anywhere}`]})
 export class PaymentRecordingComponent {
  readonly scope=input.required<OrderScope&{userId:string}>();
- readonly billId=input.required<string>();readonly totalMinor=input.required<number>();readonly disabled=input(false);
+ readonly billId=input.required<string>();readonly totalMinor=input.required<number>();readonly disabled=input(false);readonly canCollect=input(false);
  readonly statusChanged=output<string>();
  readonly ledger=signal<Ledger|null>(null);readonly preferences=signal<PaymentPreferences|null>(null);
  readonly method=signal<Method|null>(null);readonly tender=signal('');readonly review=signal(false);
@@ -57,7 +57,7 @@ export class PaymentRecordingComponent {
  private readonly base=environment.apiBaseUrl+'/tenants/current';
  private generation=0;
  readonly enabled=computed(()=>{const p=this.preferences();return p?methods.filter((_,i)=>[p.cash,p.upi,p.debitCard,p.creditCard][i]):[];});
- readonly eligible=computed(()=>{const l=this.ledger();return !this.blocked()&&!this.loading()&&!!l&&l.status==='issued'&&l.paidMinor===0&&l.remainingMinor>0&&this.enabled().length>0;});
+ readonly eligible=computed(()=>{const l=this.ledger();return this.canCollect()&&!this.blocked()&&!this.loading()&&!!l&&l.status==='issued'&&l.paidMinor===0&&l.remainingMinor>0&&this.enabled().length>0;});
  readonly change=computed(()=>{const t=parseTender(this.tender()),l=this.ledger();return this.method()==='cash'&&t!==null&&l&&t>=l.remainingMinor?t-l.remainingMinor:null;});
  readonly valid=computed(()=>this.eligible()&&this.method()!==null&&this.enabled().includes(this.method()!)&&(this.method()!=='cash'||this.change()!==null));
  methodLabel(i:number){return labels[methods[i]];}
@@ -78,8 +78,8 @@ export class PaymentRecordingComponent {
    this.ledger.set(l);this.statusChanged.emit(l.status);
    const a=this.attempt();
    if(a&&l.payments.some(p=>matches(p,a,id,actor))){localStorage.removeItem(key);this.attempt.set(null);}
-   if(l.status==='issued'&&!this.blocked()){
-    const p=await firstValueFrom(this.http.get<PaymentPreferences>(this.base+'/payment-preferences',{headers}).pipe(timeout(15000)));
+   if(l.status==='issued'&&!this.blocked()&&this.canCollect()){
+    const p=await firstValueFrom(this.http.get<PaymentPreferences>(this.base+'/payment-preferences/collection',{headers}).pipe(timeout(15000)));
     if(seq!==this.generation||key!==this.key())return;
     if(!p||![p.cash,p.upi,p.debitCard,p.creditCard].every(v=>typeof v==='boolean'))throw Error('Invalid preferences');
     this.preferences.set(p);if(!this.method()||!this.enabled().includes(this.method()!))this.method.set(null);
@@ -88,7 +88,7 @@ export class PaymentRecordingComponent {
   finally{if(seq===this.generation)this.loading.set(false);}
  }
  async submit(){
-  if(this.busy()||this.loading()||this.disabled()||this.blocked())return;
+  if(!this.canCollect()||this.busy()||this.loading()||this.disabled()||this.blocked())return;
   const key=this.key(),seq=this.generation,id=this.billId(),actor=this.scope().userId,headers=this.headers(),url=this.url();let a:Attempt|null;
   try{
    a=this.read(key);

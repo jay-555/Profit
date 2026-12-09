@@ -40,7 +40,7 @@ function validTotals(t:Totals):boolean {
 }
 @if(error()){<p role="alert" class="desk-alert is-error">{{error()}}</p>}
 @if(bill();as b){<h4>{{b.billNumber}}</h4><p role="status" class="desk-alert is-info">Bill {{b.status}}</p><div class="book-actions"><button type="button" [disabled]="busy() || disabled()" (click)="retrieve()">Refresh issued bill</button></div>}
-@else if(attempt()){<p role="status" class="desk-alert is-info">A bill issuance may already exist. Recover the same request; do not create another.</p><div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked()" (click)="issue()">Recover issued bill</button></div>}
+@else if(attempt()){<p role="status" class="desk-alert is-info">A bill issuance may already exist. Recover the same request; do not create another.</p><div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || (!canCheckout() && !attempt()?.billId)" (click)="issue()">Recover issued bill</button></div>}
 @else if(preview()){
 
 @if(review()){<p class="desk-alert is-info">Issue this bill? The invoice number and financial snapshot will be recorded.</p><div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || !mayPreview() || preview()?.orderVersion!==version()" (click)="issue()">Confirm bill issuance</button><button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button></div>}
@@ -57,7 +57,7 @@ function validTotals(t:Totals):boolean {
 <dl><dt>Subtotal</dt><dd>{{data.totals.subtotalMinor/100 | currency:'INR'}}</dd><dt>Discount</dt><dd>{{data.totals.discountMinor/100 | currency:'INR'}}</dd><dt>Service charge</dt><dd>{{data.totals.serviceMinor/100 | currency:'INR'}}</dd><dt>Taxable amount</dt><dd>{{data.totals.taxableMinor/100 | currency:'INR'}}</dd><dt>GST</dt><dd>{{data.totals.taxMinor/100 | currency:'INR'}}</dd><dt>Round-off</dt><dd>{{data.totals.roundingMinor/100 | currency:'INR'}}</dd><dt>Total payable</dt><dd><strong>{{data.totals.totalMinor/100 | currency:'INR'}}</strong></dd></dl>
 }
 @if(bill();as issued){
-@if(posMode()&&!completed()){@for(billKey of [issued.id];track billKey){<app-payment-recording [scope]="scope()" [billId]="billKey" [totalMinor]="issued.totals.totalMinor" [disabled]="busy()||disabled()" (statusChanged)="updatePaymentStatus($event)" />}}
+@if(posMode()&&!completed()){@for(billKey of [issued.id];track billKey){<app-payment-recording [scope]="scope()" [billId]="billKey" [totalMinor]="issued.totals.totalMinor" [canCollect]="canCollect()" [disabled]="busy()||disabled()" (statusChanged)="updatePaymentStatus($event)" />}}
 @if(posMode()){@for(receiptKey of [issued.id];track receiptKey){<app-bill-receipt [scope]="scope()" [billId]="receiptKey" [totalMinor]="issued.totals.totalMinor" [billStatus]="issued.status" [disabled]="busy()||disabled()" />}}
 @if(posMode()&&completed()){<p role="status">Order completed. Close the dining session separately when all orders are resolved.</p>}
 @if(posMode()&&!completed()&&canComplete()&&issued.status==='paid'){
@@ -89,6 +89,8 @@ export class CheckoutComponent {
  readonly posMode=input(false);
  readonly completed=input(false);
  readonly canComplete=input(false);
+ readonly canCheckout=input(false);
+ readonly canCollect=input(false);
  readonly orderCompleted=output<void>();
  readonly settlementReview=signal(false);
  readonly settlementBusy=signal(false);
@@ -96,7 +98,7 @@ export class CheckoutComponent {
  readonly kitchenReady=input(false);
  readonly lookupState=signal<'idle'|'loading'|'absent'|'found'|'error'>('idle');
  readonly lookupError=signal('');
- readonly mayPreview=computed(()=>!this.posMode()||(this.lookupState()==='absent'&&this.kitchenReady()));
+ readonly mayPreview=computed(()=>this.canCheckout()&&(!this.posMode()||(this.lookupState()==='absent'&&this.kitchenReady())));
  readonly busy=signal(false);readonly blocked=signal(false);readonly error=signal('');
  readonly audit=signal<AuditPage|null>(null);readonly auditBusy=signal(false);readonly auditError=signal('');
  readonly review=signal(false);readonly preview=signal<Preview|null>(null);readonly bill=signal<Bill|null>(null);readonly attempt=signal<Attempt|null>(null);
@@ -155,7 +157,7 @@ export class CheckoutComponent {
  async issue(){
   if(this.busy()||this.disabled()||this.blocked()||this.bill())return;
   const key=this.key();let a:Attempt|null;
-  try{a=this.read(key);if(!a){const p=this.preview();if(!this.review()||!p||!this.mayPreview()||p.orderVersion!==this.version())return;a={operationId:crypto.randomUUID(),preview:this.request(),previewFingerprint:p.previewFingerprint};localStorage.setItem(key,JSON.stringify(a));}}
+  try{a=this.read(key);if(!this.canCheckout()&&!a?.billId)return;if(!a){const p=this.preview();if(!this.review()||!p||!this.mayPreview()||p.orderVersion!==this.version())return;a={operationId:crypto.randomUUID(),preview:this.request(),previewFingerprint:p.previewFingerprint};localStorage.setItem(key,JSON.stringify(a));}}
   catch{this.blocked.set(true);this.error.set('Cannot persist billing recovery. No request sent.');return;}
   this.attempt.set(a);this.busy.set(true);this.error.set('');this.review.set(false);
   try{const b=await firstValueFrom(a.billId?this.http.get<Bill>(this.base+'/bills/'+a.billId,{headers:this.headers()}):this.http.post<Bill>(this.base+'/bills',{operationId:a.operationId,preview:a.preview,previewFingerprint:a.previewFingerprint},{headers:this.headers()}));

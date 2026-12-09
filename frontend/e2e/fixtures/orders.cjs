@@ -28,7 +28,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  const scopedHandler=async({route,url,headers,respond})=>{
   const path=url.pathname,method=route.request().method();
   const send=async(data,status=200)=>{await respond(data,status);return true;};
-  if(method==='GET'&&path===base+'/payment-preferences')return send({cash:true,upi:true,debitCard:false,creditCard:true});
+  if(method==='GET'&&path===base+'/payment-preferences/collection')return send({cash:true,upi:true,debitCard:false,creditCard:true});
   if(path.startsWith(base+'/billing/')){
    if(headers['x-outlet-id']!=='30000000-0000-0000-0000-000000000001'||headers['x-tenant-id']!==tenantId)return send({detail:'Wrong scope'},403);
    const root=base+'/billing',fingerprint='a'.repeat(64),billId='91000000-0000-0000-0000-000000000001';

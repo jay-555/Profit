@@ -27,7 +27,7 @@ for file in supabase/migrations/*.sql; do
   if [[ "$file" == *20261207063200_tenant_role_permissions.sql ]]; then
     p -f supabase/tests/permissions_upgrade_seed.sql
   fi
-  p -f "$file"
+  p -1 -f "$file"
 done
 p -f supabase/tests/permissions_upgrade_gate.sql
 # Explicitly model the inventory read grant in the disposable Supabase substitute.
