@@ -3,7 +3,8 @@ import { extractApiErrorInfo, extractApiErrorMessage } from '../../core/http/err
 import { DiningCustomerComponent } from './dining-customer.component';
 import { Component, DestroyRef, ElementRef, viewChild, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { WaiterFloorComponent } from '../waiter/waiter-floor.component';
 import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
@@ -17,11 +18,12 @@ import { SessionOrderSummary } from '../../core/models/order.models';
 import { uniqueSessions, aggregateSummaries } from './session-summary';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
- selector:'app-live-tables', standalone:true, imports:[RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent],
+ selector:'app-live-tables', standalone:true, imports:[RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent],
  providers:[LiveTablesRealtimeService],
  templateUrl:'./live-tables.component.html', changeDetection: ChangeDetectionStrategy.Eager, styleUrl:'./live-tables.component.css'
 })
 export class LiveTablesComponent {
+ readonly waiterPresentation=inject(ActivatedRoute,{optional:true})?.snapshot?.data?.['waiter']===true;
  private readonly tenant=inject(TenantService);
  private readonly auth=inject(AuthService);
  readonly outlets=inject(OutletSelectionService);
@@ -34,12 +36,13 @@ export class LiveTablesComponent {
  readonly permissions = inject(PermissionService);
  readonly scope=computed(()=>{
    const t=this.tenant.activeTenant(), o=this.outlets.selected(), u=this.auth.user()?.id;
+   const accessRevision=this.tenant.accessRevision?.()??0,selectionRevision=this.outlets.selectionRevision?.()??0;
    return t && this.permissions.hasPermission('tables:read') && o?.isActive && o.tenantId===t.tenantId && u
-     ? {tenant:t.tenantId,outlet:o.id,user:u,name:o.name} : null;
+     ? {tenant:t.tenantId,outlet:o.id,user:u,name:o.name,accessRevision,selectionRevision} : null;
  });
  private readonly result=signal<{key:string;rows:LiveTable[];error:string;loading:boolean}|null>(null);
  private readonly refreshCount=signal(0);
- private key(s: NonNullable<ReturnType<typeof this.scope>>) { return JSON.stringify([s.tenant,s.outlet,s.user]); }
+ private key(s: NonNullable<ReturnType<typeof this.scope>>) { return JSON.stringify([s.tenant,s.outlet,s.user,s.accessRevision,s.selectionRevision]); }
  readonly current=computed(()=>{const s=this.scope(), r=this.result();return s && r?.key===this.key(s)?r:null;});
  readonly rows=computed(()=>this.current()?.rows ?? []);
  private readonly ordersApi=inject(OrdersService);
@@ -130,9 +133,9 @@ export class LiveTablesComponent {
      if(!scope||!floor||floor.loading||floor.error){this.summaryResult.set(null);return;}
      const ids=uniqueSessions(floor.rows);
      if(!ids.length){this.summaryResult.set({scope,floor,rows:[],state:'ready'});return;}
+     if(!this.permissions.hasPermission('orders:read')) {this.summaryResult.set(null);return;}
      this.summaryResult.set({scope,floor,rows:[],state:'loading'});
      const requests=[];
-     if(!this.permissions.hasPermission('orders:read')) return;
      for(let i=0;i<ids.length;i+=100)requests.push(this.ordersApi.sessionSummaries({tenantId:scope.tenant,outletId:scope.outlet},ids.slice(i,i+100)));
      const live=()=>!this.destroyed&&this.scope()===scope&&this.current()===floor&&this.summaryRevision()===revision;
      const sub=forkJoin(requests).subscribe({

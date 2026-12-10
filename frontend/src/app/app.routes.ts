@@ -129,6 +129,7 @@ export const routes: Routes = [
       },
       {
         path: 'waiter',
+        data: { waiter: true },
         canActivate: [waiterWorkspaceGuard],
         runGuardsAndResolvers: 'always',
         loadComponent: () => import('./features/live-tables/live-tables.component').then(m => m.LiveTablesComponent)
