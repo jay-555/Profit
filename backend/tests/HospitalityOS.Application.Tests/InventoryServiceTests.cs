@@ -288,6 +288,7 @@ public class InventoryServiceTests
         public string? TenantName => "Desk";
         public string? TenantSlug => "desk";
         public string? MembershipRole => role;
+        public IReadOnlyCollection<string> EffectivePermissions => HospitalityOS.Domain.Authorization.RolePermissions.GetPermissionsForRole(role);
         public bool HasTenant => true;
         public void SetTenant(Guid id, string n, string s, string r) { }
     }
