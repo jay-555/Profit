@@ -1,3 +1,4 @@
+import { AppRole, ROLE_PERMISSIONS } from '../../core/models/rbac.models';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { Component, ChangeDetectionStrategy } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -22,7 +23,7 @@ describe('RestaurantShellComponent', () => {
     spyOnProperty(window, 'innerWidth', 'get').and.returnValue(width);
   }
 
-  function render(role: 'owner' | 'staff', width: number): ComponentFixture<RestaurantShellComponent> {
+  function render(role: AppRole, width: number): ComponentFixture<RestaurantShellComponent> {
     setWidth(width);
     TestBed.configureTestingModule({
       imports: [RestaurantShellComponent],
@@ -44,7 +45,7 @@ describe('RestaurantShellComponent', () => {
         {
           provide: TenantService,
           useValue: {
-            activeTenant: () => ({ tenantId: '1', name: 'Amber House', slug: 'amber', role })
+            activeTenant: () => ({ tenantId: '1', name: 'Amber House', slug: 'amber', role, permissions: [...ROLE_PERMISSIONS[role]] })
           }
         },
         {

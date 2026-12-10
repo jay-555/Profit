@@ -1,5 +1,6 @@
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { effect, ChangeDetectionStrategy } from '@angular/core';
+import { AppRole, ROLE_LABELS } from '../../core/models/rbac.models';
 import { DESK_ACCESS, POS_ACCESS } from '../../core/auth/desk-access';
 import { Component, ElementRef, HostListener, OnInit, OnDestroy, computed, inject, signal } from '@angular/core';
 import { OutletContextSelectorComponent } from '../setup/outlet-context-selector.component';
@@ -265,6 +266,11 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
         await this.router.navigateByUrl(after ? '/unauthorized' : '/select-tenant', {replaceUrl:true});
         return;
       }
+      if ((before.permissions ?? []).some(permission => !(after.permissions ?? []).includes(permission))) {
+        this.accessReady.set(false);
+        await this.router.navigateByUrl('/unauthorized', {replaceUrl:true});
+        return;
+      }
       const revoked = await this.outlets.revalidate();
       if (revoked && !this.destroyed && this.authService.user()?.id === user && this.tenantService.activeTenantId() === before.tenantId) {
         this.accessReady.set(false);
@@ -361,7 +367,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
 
   roleLabel(): string {
     const role = this.tenantService.activeTenant()?.role ?? '';
-    return role ? role.charAt(0).toUpperCase() + role.slice(1) : 'Signed in';
+    return role ? (Object.prototype.hasOwnProperty.call(ROLE_LABELS, role) ? ROLE_LABELS[role as AppRole] : role.replaceAll('_', ' ')) : 'Signed in';
   }
 
   showTip(event: Event): void {

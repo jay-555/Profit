@@ -58,4 +58,15 @@ describe('API error messages', () => {
     });
     expect(orderError(conflict)).toContain('Confirmed order cancellation is unavailable');
   });
+  it('shows the field message from a validation response', () => {
+    const error = new HttpErrorResponse({
+      status: 400,
+      error: { title: 'One or more validation errors occurred.', errors: { Key: ['The Key field is required.'] } }
+    });
+    expect(extractApiErrorMessage(error)).toBe('The Key field is required.');
+  });
+  it('accepts a single string validation field message', () => {
+    const error = new HttpErrorResponse({status:400,error:{errors:{Key:'Invalid role key.'}}});
+    expect(extractApiErrorInfo(error).fieldErrors['Key']).toEqual(['Invalid role key.']);
+  });
 });

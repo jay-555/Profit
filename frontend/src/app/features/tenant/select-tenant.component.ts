@@ -4,8 +4,7 @@ import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.serv
 import { AuthService } from '../../core/auth/auth.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { TenantSummary } from '../../core/models/tenant.models';
-import { deskPathAfterSetup } from '../../core/models/restaurant-setup.models';
-import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
+import { deskLandingPath } from '../../core/auth/desk-access';
 import { TenantService } from '../../core/tenant/tenant.service';
 
 @Component({
@@ -60,7 +59,6 @@ export class SelectTenantComponent implements OnInit {
   readonly authService = inject(AuthService);
   readonly adminService = inject(AdminRestaurantsService);
   private readonly tenantService = inject(TenantService);
-  private readonly setupService = inject(RestaurantSetupService);
   private readonly router = inject(Router);
 
   readonly tenants = this.tenantService.tenants;
@@ -90,8 +88,7 @@ export class SelectTenantComponent implements OnInit {
     this.tenantService.setActiveTenant(tenant);
     this.errorMessage.set(null);
     try {
-      const setup = await this.setupService.get();
-      await this.router.navigateByUrl(deskPathAfterSetup(tenant.role, setup));
+      await this.router.navigateByUrl(deskLandingPath(tenant.role, tenant.permissions));
     } catch (error) {
       this.errorMessage.set(extractApiErrorMessage(error));
     }

@@ -1,14 +1,16 @@
-export type AppRole = 'owner' | 'admin' | 'staff' | 'viewer';
+export type AppRole = 'owner' | 'admin' | 'staff' | 'viewer' | 'manager' | 'cashier' | 'waiter' | 'kitchen_staff' | 'accountant';
 
-// Preview-only roles; excluded from AppRole and membership mutation requests.
-export type ReservedRestaurantRole = 'manager' | 'cashier' | 'waiter' | 'kitchen_staff' | 'accountant';
-export const RESERVED_RESTAURANT_ROLES: readonly { id: ReservedRestaurantRole; label: string }[] = [
-  {id: 'manager', label: 'Manager'},
-  {id: 'cashier', label: 'Cashier'},
-  {id: 'waiter', label: 'Waiter'},
-  {id: 'kitchen_staff', label: 'Kitchen Staff'},
-  {id: 'accountant', label: 'Accountant'}
-];
+export const ROLE_LABELS: Record<AppRole, string> = {
+  owner: 'Owner',
+  admin: 'Admin',
+  staff: 'Staff',
+  viewer: 'Viewer',
+  manager: 'Manager',
+  cashier: 'Cashier',
+  waiter: 'Waiter',
+  kitchen_staff: 'Kitchen Staff',
+  accountant: 'Accountant'
+};
 
 export type Permission =
   | 'tenant:read'
@@ -111,6 +113,51 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'reports:read',
     'menu:read',
     'inventory:read'
+  ],
+  manager: [
+    'tenant:read',
+    'menu:read',
+    'tables:read',
+    'tables:manage',
+    'orders:read',
+    'orders:create',
+    'orders:update',
+    'orders:cancel',
+    'kot:read',
+    'kot:create',
+    'kot:update_status',
+    'billing:read',
+    'inventory:read',
+    'inventory:manage'
+  ],
+  cashier: [
+    'tenant:read',
+    'menu:read',
+    'tables:read',
+    'orders:read',
+    'billing:read',
+    'billing:checkout',
+    'payments:collect'
+  ],
+  waiter: [
+    'tenant:read',
+    'menu:read',
+    'tables:read',
+    'orders:read',
+    'orders:create',
+    'orders:update',
+    'kot:read',
+    'kot:create'
+  ],
+  kitchen_staff: [
+    'tenant:read',
+    'menu:read',
+    'kot:read',
+    'kot:update_status'
+  ],
+  accountant: [
+    'tenant:read',
+    'billing:read'
   ]
 };
 

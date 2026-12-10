@@ -29,7 +29,7 @@ public sealed class OrderHttpAuthenticationTests
     private const string Secret = "fixture-only-signing-key-never-use-in-production-123456789";
     private const string Route = "/api/tenants/current/orders";
 
-    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false) : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -54,7 +54,15 @@ public sealed class OrderHttpAuthenticationTests
                 {
                     if (method.Name != "GetMembershipAsync") throw new InvalidOperationException(method.Name);
                     var allowed = (Guid)args![0]! == Actor && (Guid)args[1]! == Tenant && membershipRole != "inactive" && (accessAllowed?.Invoke() ?? true);
-                    return Task.FromResult<UserTenantDto?>(allowed ? new(Tenant, "Fixture", "fixture", membershipRole) : null);
+                    return Task.FromResult<UserTenantDto?>(allowed ? new(Tenant, "Fixture", "fixture", membershipRole, effectiveGrants?.Invoke() ?? HospitalityOS.Domain.Authorization.RolePermissions.GetPermissionsForRole(membershipRole)) : null);
+                }));
+                services.RemoveAll<IStaffOutletAssignments>();
+                services.AddSingleton(Stub<IStaffOutletAssignments>((method, args) =>
+                {
+                    Assert.Equal("AccessibleIdsAsync", method.Name);
+                    Assert.Equal(Tenant, (Guid)args![0]!);
+                    Assert.Equal(Actor, (Guid)args[1]!);
+                    return Task.FromResult(assignedOutlets?.Invoke() ?? Array.Empty<Guid>());
                 }));
                 services.RemoveAll<IMenuService>();
                 services.AddSingleton(Stub<IMenuService>((method, args) =>
@@ -230,6 +238,68 @@ public sealed class OrderHttpAuthenticationTests
             using var response=await client.PostAsJsonAsync(root+path,new {orderId=Table,dispatchId=Destination,version=0});
             Assert.Equal((HttpStatusCode)expected,response.StatusCode);
         }
+    }
+
+    // Disabled feature responses distinguish an authorized request reaching the
+    // controller from a forbidden request. No business repository may be called.
+    [Theory]
+    [InlineData("cashier", 503, 403, 403, 503, 503)]
+    [InlineData("waiter", 503, 503, 403, 403, 403)]
+    [InlineData("kitchen_staff", 403, 503, 503, 403, 403)]
+    [InlineData("accountant", 403, 403, 403, 503, 403)]
+    [InlineData("manager", 503, 503, 503, 503, 403)]
+    public async Task AssignedRestaurantRoleHttpPermissions(string role, int orders, int kitchen, int kitchenUpdate, int billing, int collect)
+    {
+        using var factory = new Factory(role, assignedOutlets: () => new[] { Outlet });
+        using var client = ScopedClient(factory);
+        using var order = await client.GetAsync(Route);
+        Assert.Equal((HttpStatusCode)orders, order.StatusCode);
+        using var tickets = await client.GetAsync("/api/tenants/current/kot/tickets");
+        Assert.Equal((HttpStatusCode)kitchen, tickets.StatusCode);
+        using var start = await client.PostAsJsonAsync($"/api/tenants/current/kot/tickets/{Table}/start", new { version = 0 });
+        Assert.Equal((HttpStatusCode)kitchenUpdate, start.StatusCode);
+        using var ledger = await client.GetAsync($"/api/tenants/current/billing/bills/{Table}/payments");
+        Assert.Equal((HttpStatusCode)billing, ledger.StatusCode);
+        using var payment = await client.PostAsJsonAsync($"/api/tenants/current/billing/bills/{Table}/payments",
+            new { operationId = Destination, expectedVersion = 0L, method = "cash", amountMinor = 100L, cashTenderedMinor = 150L });
+        Assert.Equal((HttpStatusCode)collect, payment.StatusCode);
+        using var preview = await BillingRequest(client, "preview");
+        Assert.Equal((HttpStatusCode)collect, preview.StatusCode);
+        using var team = await client.GetAsync("/api/tenants/current/members/assignable-roles");
+        Assert.Equal(HttpStatusCode.Forbidden, team.StatusCode);
+    }
+
+    [Fact]
+    public async Task CashierAccessRevocationAndOutletIsolation()
+    {
+        Guid[] outlets = [Outlet];
+        IReadOnlyCollection<string> grants = HospitalityOS.Domain.Authorization.RolePermissions.GetPermissionsForRole("cashier");
+        using var factory = new Factory("cashier", assignedOutlets: () => outlets, effectiveGrants: () => grants);
+        using var client = ScopedClient(factory);
+        async Task Check(string action, HttpStatusCode expected)
+        {
+            using var response = await BillingRequest(client, action);
+            Assert.Equal(expected, response.StatusCode);
+        }
+        await Check("preview", HttpStatusCode.ServiceUnavailable);
+        grants = new[] { "billing:read" };
+        await Check("preview", HttpStatusCode.Forbidden);
+        await Check("detail", HttpStatusCode.ServiceUnavailable);
+        grants = HospitalityOS.Domain.Authorization.RolePermissions.GetPermissionsForRole("cashier");
+        client.DefaultRequestHeaders.Remove("X-Outlet-Id");
+        client.DefaultRequestHeaders.Add("X-Outlet-Id", SecondOutlet.ToString());
+        await Check("detail", HttpStatusCode.Forbidden);
+        client.DefaultRequestHeaders.Remove("X-Outlet-Id");
+        client.DefaultRequestHeaders.Add("X-Outlet-Id", ForeignOutlet.ToString());
+        await Check("detail", HttpStatusCode.Forbidden);
+        client.DefaultRequestHeaders.Remove("X-Outlet-Id");
+        client.DefaultRequestHeaders.Add("X-Outlet-Id", Outlet.ToString());
+        outlets = [];
+        await Check("detail", HttpStatusCode.Forbidden);
+        outlets = [Outlet];
+        client.DefaultRequestHeaders.Remove("X-Tenant-Id");
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", ForeignTenant.ToString());
+        await Check("detail", HttpStatusCode.Forbidden);
     }
 
     [Theory]

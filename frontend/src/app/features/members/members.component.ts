@@ -1,6 +1,5 @@
 import { EmployeeDetailsComponent } from './employee-details.component';
 import { EmployeeInvitationsComponent } from './employee-invitations.component';
-import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit, computed, inject, signal, DestroyRef, effect, ChangeDetectionStrategy } from '@angular/core';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
@@ -268,18 +267,9 @@ export class MembersComponent implements OnInit {
       this.newMemberRole = roles.find(role => role.id === 'staff')?.id ?? '';
     } catch (error) {
       if (request !== this.rolesRequest) return;
-      if (!(error instanceof HttpErrorResponse) || (error.status !== 404 && error.status !== 405)) {
-        this.errorMessage.set(extractApiErrorMessage(error));
-        return;
-      }
-
-      // A frontend reload can precede the API update in local development.
-      const roles: {id: string; label: string}[] = [
-        {id: 'admin', label: 'Admin'}, {id: 'staff', label: 'Staff'}, {id: 'viewer', label: 'Viewer'}
-      ];
-      if (this.permissionService.hasRole(['owner'])) roles.push({id: 'owner', label: 'Owner'});
-      this.assignableRoles.set(roles);
-      this.newMemberRole = 'staff';
+      this.assignableRoles.set([]);
+      this.newMemberRole = '';
+      this.errorMessage.set(extractApiErrorMessage(error));
     }
   }
 

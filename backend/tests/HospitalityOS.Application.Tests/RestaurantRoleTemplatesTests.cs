@@ -6,18 +6,31 @@ namespace HospitalityOS.Application.Tests;
 
 public class RestaurantRoleTemplatesTests
 {
+    private static readonly string[] RestaurantRoles =
+    [
+        AppRoles.Manager, AppRoles.Cashier, AppRoles.Waiter, AppRoles.KitchenStaff, AppRoles.Accountant
+    ];
+
     [Fact]
-    public void Templates_Are_Not_Assignable_Or_Authorized()
+    public void Restaurant_Roles_Authorize_Only_The_Enforced_Template_Subset()
     {
-        foreach (var role in AppRoles.Reserved)
+        Assert.Empty(AppRoles.Reserved);
+        foreach (var role in RestaurantRoles)
         {
-            Assert.False(AppRoles.IsValid(role));
-            Assert.Empty(RolePermissions.GetPermissionsForRole(role));
+            Assert.True(AppRoles.IsValid(role));
+            var live = RolePermissions.GetPermissionsForRole(role);
             var proposed = RestaurantRoleTemplates.GetProposedPermissions(role);
-            Assert.NotEmpty(proposed);
-            foreach (var permission in proposed)
+            Assert.NotEmpty(live);
+            Assert.All(live, permission =>
             {
-                Assert.True(Permissions.All.Contains(permission) || Permissions.Reserved.Contains(permission));
+                Assert.Contains(permission, proposed);
+                Assert.Contains(permission, Permissions.All);
+                Assert.True(RolePermissions.HasPermission(role, permission));
+            });
+            foreach (var permission in proposed.Where(permission => !live.Contains(permission)))
+            {
+                Assert.True(Permissions.Reserved.Contains(permission) ||
+                    (role == AppRoles.Manager && (permission == Permissions.BillingCheckout || permission == Permissions.PaymentsCollect)));
                 Assert.False(RolePermissions.HasPermission(role, permission));
             }
         }
@@ -26,13 +39,18 @@ public class RestaurantRoleTemplatesTests
     [Fact]
     public void Templates_Exclude_Protected_Grants()
     {
-        foreach (var role in AppRoles.Reserved)
+        foreach (var role in RestaurantRoles)
         {
             var grants = RestaurantRoleTemplates.GetProposedPermissions(role);
             Assert.DoesNotContain(Permissions.TenantManage, grants);
             Assert.DoesNotContain(Permissions.MembersManage, grants);
             Assert.DoesNotContain(Permissions.RolesManage, grants);
             Assert.DoesNotContain(Permissions.PaymentsRefund, grants);
+            Assert.False(RolePermissions.HasPermission(role, Permissions.TenantManage));
+            Assert.Equal(role == AppRoles.Cashier, RolePermissions.HasPermission(role, Permissions.BillingCheckout));
+            Assert.Equal(role == AppRoles.Cashier, RolePermissions.HasPermission(role, Permissions.PaymentsCollect));
+            Assert.False(RolePermissions.HasPermission(role, Permissions.DiscountsApply));
+            Assert.False(RolePermissions.HasPermission(role, Permissions.ReportsOutletRead));
         }
     }
 

@@ -14,7 +14,7 @@ namespace HospitalityOS.Api.Controllers;
 public sealed class TenantRolesController(ITenantContext tenant, ICurrentUserService user, ITenantRoleRepository roles) : ControllerBase
 {
     public sealed record CreateRoleRequest(
-        [Required, RegularExpression("^[a-z][a-z0-9_]{0,39}$")] string Key,
+        [Required] string Key,
         [Required, StringLength(80)] string Label,
         [Required] string[] PermissionKeys);
 
@@ -71,7 +71,12 @@ public sealed class TenantRolesController(ITenantContext tenant, ICurrentUserSer
     {
         if (string.IsNullOrWhiteSpace(label) || grants.Any(grant => !Permissions.All.Contains(grant)))
             return Task.FromResult<IActionResult>(Problem(statusCode: 400, detail: "Enter a label and use known permissions."));
-        return Mutate((tenantId, actor) => roles.SaveAsync(tenantId, actor, id, key, label.Trim(),
+        if (grants.Length == 0)
+            return Task.FromResult<IActionResult>(Problem(statusCode: 400, detail: "Choose at least one permission."));
+        var normalized = key;
+        if (id is null && !RoleKey.TryNormalize(key, out normalized))
+            return Task.FromResult<IActionResult>(Problem(statusCode: 400, detail: "Role key must start with a letter and use only lowercase letters, numbers, and underscores."));
+        return Mutate((tenantId, actor) => roles.SaveAsync(tenantId, actor, id, normalized, label.Trim(),
             grants.Distinct().Order().ToArray(), revision, ct));
     }
 

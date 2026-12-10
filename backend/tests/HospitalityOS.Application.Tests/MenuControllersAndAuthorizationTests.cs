@@ -120,6 +120,7 @@ public class MenuControllersAndAuthorizationTests
         public string? TenantSlug { get; private set; } = "test-kitchen";
         public string? MembershipRole { get; private set; } = role;
         public bool HasTenant { get; private set; } = hasTenant;
+        public IReadOnlyCollection<string> EffectivePermissions => HospitalityOS.Domain.Authorization.RolePermissions.GetPermissionsForRole(MembershipRole);
 
         public void SetTenant(Guid tenantId, string tenantName, string tenantSlug, string membershipRole)
         {

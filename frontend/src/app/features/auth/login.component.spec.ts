@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
 import { AuthService } from '../../core/auth/auth.service';
+import { ROLE_PERMISSIONS } from '../../core/models/rbac.models';
 import { restaurantSetup } from '../../core/models/restaurant-setup.models';
 import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
 import { TenantService } from '../../core/tenant/tenant.service';
@@ -73,9 +74,9 @@ describe('LoginComponent', () => {
     spyOn(router, 'navigateByUrl').and.resolveTo(true);
     auth.login.and.resolveTo({ success: true });
     admin.checkAccess.and.resolveTo(false);
-    tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner' }]);
+    tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] }]);
     tenants.activeTenantId.and.returnValue('1');
-    tenants.activeTenant.and.returnValue({ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner' });
+    tenants.activeTenant.and.returnValue({ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] });
     fixture.componentInstance.email = 'owner@restaurant.com';
     fixture.componentInstance.password = 'secret1';
 
@@ -89,8 +90,8 @@ describe('LoginComponent', () => {
     spyOn(router, 'navigateByUrl').and.resolveTo(true);
     auth.login.and.resolveTo({ success: true });
     admin.checkAccess.and.resolveTo(false);
-    tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner' }]);
-    tenants.activeTenant.and.returnValue({ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner' });
+    tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] }]);
+    tenants.activeTenant.and.returnValue({ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] });
     setup.get.and.resolveTo(restaurantSetup({
       tradingName: 'Amber',
       city: '',
@@ -112,7 +113,7 @@ describe('LoginComponent', () => {
     auth.login.and.resolveTo({ success: true });
     admin.checkAccess.and.resolveTo(false);
     tenants.loadUserTenants.and.resolveTo([
-      { tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner' },
+      { tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] },
       { tenantId: '2', name: 'Bazaar', slug: 'bazaar', role: 'admin' }
     ]);
     tenants.activeTenantId.and.returnValue(null);

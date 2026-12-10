@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { Permission } from '../../core/models/rbac.models';
-import { TenantRole, TenantRolesService, permissionLabel } from '../../core/tenant/tenant-roles.service';
+import { TenantRole, TenantRolesService, permissionLabel, roleKey } from '../../core/tenant/tenant-roles.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 
 interface RoleEditor {
@@ -129,7 +129,17 @@ export class TenantRolesComponent {
 
   async save(editor: RoleEditor): Promise<void> {
     if (this.busy() || !this.editable()) return;
-    await this.mutate(() => this.api.save(editor.role, editor.key, editor.label, editor.grants), 'Role saved.', editor.key);
+    const key = editor.role ? editor.key : roleKey(editor.key);
+    if (!key) {
+      this.error.set('Role key must start with a letter and use only lowercase letters, numbers, and underscores.');
+      return;
+    }
+    if (editor.grants.length === 0) {
+      this.error.set('Choose at least one permission.');
+      return;
+    }
+    this.editor.update(current => current && ({ ...current, key }));
+    await this.mutate(() => this.api.save(editor.role, key, editor.label.trim(), editor.grants), 'Role saved.', key);
   }
 
   async remove(role: TenantRole): Promise<void> {

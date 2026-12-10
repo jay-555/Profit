@@ -47,6 +47,56 @@ public static class RolePermissions
                 Permissions.MenuRead,
                 Permissions.InventoryRead,
                 Permissions.ReportsRead
+            },
+            [AppRoles.Manager] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                Permissions.TenantRead,
+                Permissions.MenuRead,
+                Permissions.TablesRead,
+                Permissions.TablesManage,
+                Permissions.OrdersRead,
+                Permissions.OrdersCreate,
+                Permissions.OrdersUpdate,
+                Permissions.OrdersCancel,
+                Permissions.KotRead,
+                Permissions.KotCreate,
+                Permissions.KotUpdateStatus,
+                Permissions.BillingRead,
+                Permissions.InventoryRead,
+                Permissions.InventoryManage
+            },
+            [AppRoles.Cashier] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                Permissions.TenantRead,
+                Permissions.MenuRead,
+                Permissions.TablesRead,
+                Permissions.OrdersRead,
+                Permissions.BillingRead,
+                Permissions.BillingCheckout,
+                Permissions.PaymentsCollect
+            },
+            [AppRoles.Waiter] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                Permissions.TenantRead,
+                Permissions.MenuRead,
+                Permissions.TablesRead,
+                Permissions.OrdersRead,
+                Permissions.OrdersCreate,
+                Permissions.OrdersUpdate,
+                Permissions.KotRead,
+                Permissions.KotCreate
+            },
+            [AppRoles.KitchenStaff] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                Permissions.TenantRead,
+                Permissions.MenuRead,
+                Permissions.KotRead,
+                Permissions.KotUpdateStatus
+            },
+            [AppRoles.Accountant] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                Permissions.TenantRead,
+                Permissions.BillingRead
             }
         };
 

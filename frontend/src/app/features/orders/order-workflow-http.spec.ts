@@ -1,3 +1,4 @@
+import { ROLE_PERMISSIONS } from '../../core/models/rbac.models';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient, withXhr } from '@angular/common/http';
@@ -23,7 +24,7 @@ describe('Orders workflow HTTP integration', () => {
     TestBed.configureTestingModule({ providers: [
       provideHttpClient(withXhr()), provideHttpClientTesting(), OrderWorkspaceStore,
       { provide: AuthService, useValue: { user: signal({ id: 'user' }) } },
-      { provide: TenantService, useValue: { activeTenant: signal({ tenantId: 'tenant', role: 'owner' }) } },
+      { provide: TenantService, useValue: { activeTenant: signal({ tenantId: 'tenant', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] }) } },
       { provide: OutletSelectionService, useValue: {
         selected: signal({ id: 'outlet', tenantId: 'tenant', isActive: true }),
         registerBlocker: () => () => {} } },

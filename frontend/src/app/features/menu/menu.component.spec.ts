@@ -122,7 +122,8 @@ describe('MenuComponent & MenuStore & RBAC', () => {
       tenantId: 'tenant-1',
       name: 'Bistro 99',
       slug: 'bistro-99',
-      role
+      role,
+      permissions: [...ROLE_PERMISSIONS[role]]
     });
 
     TestBed.configureTestingModule({
