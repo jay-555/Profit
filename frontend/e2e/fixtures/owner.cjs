@@ -7,7 +7,7 @@ const token = 'browser-fixture-only';
 // Simulate the API's effective permission contract, rather than relying on client fallback.
 const ownerPermissions = ['tenant:read','tenant:manage','members:read','members:manage','roles:read','roles:manage','tables:read','tables:manage','orders:read','orders:create','orders:update','orders:cancel','kot:read','kot:create','kot:update_status','billing:read','properties:read','properties:manage','bookings:read','bookings:manage','guests:read','guests:manage','reports:read','menu:read','menu:manage','menu:toggle_availability','inventory:read','inventory:manage'];
 const viewerPermissions = ['tenant:read','properties:read','bookings:read','guests:read','reports:read','menu:read','inventory:read'];
-async function installOwner(context, { role = 'owner', multiple = false, scopedHandler, permissions: explicitPermissions, noOutlets = false } = {}) {
+async function installOwner(context, { role = 'owner', multiple = false, scopedHandler, tenantHandler, recipientHandler, permissions: explicitPermissions, noOutlets = false } = {}) {
   const requests = [];
   if (!['owner','viewer','cashier_demo'].includes(role)) throw new Error('Unsupported browser fixture role: '+role);
   const permissions = explicitPermissions ?? (role === 'owner' ? ownerPermissions : viewerPermissions);
@@ -29,6 +29,14 @@ async function installOwner(context, { role = 'owner', multiple = false, scopedH
     requests.push({path:url.pathname,method:route.request().method(),headers});
     const respond=(json,status=200)=>route.fulfill({status,json});
     if(headers.authorization!=='Bearer '+token) return respond({detail:'Missing fixture token'},401);
+    if(recipientHandler && url.pathname.startsWith('/api/staff/invitations/')) {
+      const handled=await recipientHandler({route,url,headers,respond});
+      if(handled) return;
+    }
+    if(tenantHandler && headers['x-tenant-id']===tenantId) {
+      const handled=await tenantHandler({route,url,headers,respond});
+      if(handled) return;
+    }
     if(scopedHandler && headers['x-tenant-id']===tenantId && outlets.some(o=>o.id===headers['x-outlet-id'])) {
       const handled=await scopedHandler({route,url,headers,respond});
       if(handled) return;

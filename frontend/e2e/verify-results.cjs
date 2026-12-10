@@ -1,6 +1,7 @@
 const fs=require('node:fs');
 const assert=require('node:assert/strict');
 const baseline={
+ 'employee-onboarding.spec.cjs':['employee registration creates pending intent and cancels with audit history','ambiguous employee creation retries identical operation on mobile','disabled employee registration preserves existing account flow','recipient reviews and explicitly accepts without tenant header','wrong recipient cannot accept invitation'],
  'pos.spec.cjs':['POS creates and reopens server-backed draft with effective prices','permitted custom role can select POS session on mobile','viewer is denied direct POS access','POS handles missing outlet','POS opens a real scoped session and attaches customer without creating orders','POS read-only role cannot open dining or attach customers','POS dispatches once and displays current kitchen progress across terminals','POS gates checkout until served and retrieves issued bill on another terminal'],
  'checkout.spec.cjs':['checkout previews GST and issues only after explicit confirmation','lost bill response recovers identical issuance after reload'],
  'kitchen.spec.cjs':['confirmed dispatch and kitchen lifecycle with conflict recovery','lost kitchen dispatch response retries identical request after reload','kitchen terminals synchronize and recover missed events after reconnect'],

@@ -30,13 +30,13 @@ public sealed class SupabaseEmployeeInvitationProvider(HttpClient http,IOptions<
             if(string.IsNullOrWhiteSpace(host)||string.IsNullOrWhiteSpace(username)||string.IsNullOrWhiteSpace(password)||
                 !MailAddress.TryCreate(from,out var sender))return new(InvitationDeliveryOutcome.Rejected);
             using var smtp=new SmtpClient(host,587){EnableSsl=true,UseDefaultCredentials=false,Credentials=new System.Net.NetworkCredential(username,password)};
-            using var message=new MailMessage(sender,address){Subject="BhookDesk employee invitation",Body="You have been invited to join a restaurant on BhookDesk. Sign in with your existing account and review the invitation: "+callback.AbsoluteUri+"?invitationId="+claim.Id.ToString("D")};
+            using var message=new MailMessage(sender,address){Subject="BhookDesk employee invitation",Body="You have been invited to join a restaurant on BhookDesk. Sign in with your existing account and review the invitation. If you never set a password, use account recovery from the invitation page, then reopen this link: "+callback.AbsoluteUri+"?invitationId="+claim.Id.ToString("D")};
             try{await smtp.SendMailAsync(message,ct);return new(InvitationDeliveryOutcome.Sent,existing);}
             catch{return new(InvitationDeliveryOutcome.Uncertain);}
         }
         if(string.IsNullOrWhiteSpace(settings.ServiceRoleKey)||
             !Uri.TryCreate(settings.Url,UriKind.Absolute,out var auth)||auth.Scheme!=Uri.UriSchemeHttps||
-            auth.UserInfo.Length!=0||auth.Query.Length!=0||auth.Fragment.Length!=0)
+            auth.UserInfo.Length!=0||auth.Query.Length!=0||auth.Fragment.Length!=0||auth.AbsolutePath!="/")
             return new(InvitationDeliveryOutcome.Rejected);
         var redirect=callback.AbsoluteUri+"?invitationId="+claim.Id.ToString("D");
         using var request=new HttpRequestMessage(HttpMethod.Post,settings.Url.TrimEnd('/')+"/auth/v1/invite?redirect_to="+Uri.EscapeDataString(redirect))

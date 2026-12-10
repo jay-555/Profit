@@ -40,4 +40,31 @@ public sealed partial class TenantMembershipRepository:IEmployeeDetailsRepositor
     }
     public Task<EmployeeDetails> GetDetailsAsync(Guid tenant,Guid actor,Guid member,CancellationToken ct)=>DetailsAsync(tenant,actor,member,null,ct);
     public Task<EmployeeDetails> UpdateDetailsAsync(Guid tenant,Guid actor,Guid member,UpdateEmployeeDetails input,CancellationToken ct)=>DetailsAsync(tenant,actor,member,input,ct);
+
+    public async Task<IReadOnlyList<EmployeeAuditEvent>> MemberHistoryAsync(Guid tenant,Guid actor,Guid member,CancellationToken ct)
+    {
+        await using var db=new NpgsqlConnection(_connectionString);await db.OpenAsync(ct);
+        await using var tx=await db.BeginTransactionAsync(ct);
+        var current=await LockInvitationActor(db,tx,tenant,actor,ct);
+        if(current.Role!=AppRoles.Owner)throw new EmployeeInvitationException(403,"Only an owner can view employee history.");
+        await using(var check=new NpgsqlCommand("SELECT id FROM public.tenant_members WHERE tenant_id=@tenant AND id=@member AND role<>'owner'",db,tx))
+        {
+            check.Parameters.AddWithValue("tenant",tenant);check.Parameters.AddWithValue("member",member);
+            if(await check.ExecuteScalarAsync(ct) is null)throw new EmployeeInvitationException(404,"Employee unavailable.");
+        }
+        var rows=new List<EmployeeAuditEvent>();
+        await using(var cmd=new NpgsqlCommand("""
+            SELECT id,action,created_at FROM public.tenant_role_audit
+            WHERE tenant_id=@tenant AND
+              ((target=@member AND action IN ('member.added','member.updated','member.permission_updated','employee.details_updated','employee.outlets_updated'))
+               OR (action='employee.invitation_accepted' AND details->>'memberId'=@member))
+            ORDER BY id DESC LIMIT 100
+            """,db,tx))
+        {
+            cmd.Parameters.AddWithValue("tenant",tenant);cmd.Parameters.AddWithValue("member",member.ToString());
+            await using var reader=await cmd.ExecuteReaderAsync(ct);
+            while(await reader.ReadAsync(ct))rows.Add(new(reader.GetInt64(0),reader.GetString(1),reader.GetDateTime(2)));
+        }
+        await tx.CommitAsync(ct);return rows;
+    }
 }

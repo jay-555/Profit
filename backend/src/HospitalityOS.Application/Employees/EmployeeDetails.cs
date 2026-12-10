@@ -15,6 +15,7 @@ public sealed record UpdateEmployeeDetails(string? FullName,string? MobileNumber
 }
 public interface IEmployeeDetailsRepository
 {
+    Task<IReadOnlyList<EmployeeAuditEvent>> MemberHistoryAsync(Guid tenant,Guid actor,Guid member,CancellationToken ct);
     Task<EmployeeDetails> GetDetailsAsync(Guid tenant,Guid actor,Guid member,CancellationToken ct);
     Task<EmployeeDetails> UpdateDetailsAsync(Guid tenant,Guid actor,Guid member,UpdateEmployeeDetails input,CancellationToken ct);
 }
