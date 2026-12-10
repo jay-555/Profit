@@ -182,7 +182,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,"Version conflict.");
             await tx.CommitAsync(ct); return receipt is null ? new(204) : new(200,Receipt:receipt);
         } catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable) { throw new LiveDiningUnavailableException(); }
-          catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation) { return new(409,"Concurrent session conflict."); }
+          catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure) { return new(409,"Concurrent session conflict."); }
     }
     public Task<LiveTableResult> TransferAsync(Guid tenant,Guid outlet,Guid actor,Guid source,Guid destination,long sourceVersion,long destinationVersion,CancellationToken ct)
         => GroupChange(tenant,outlet,actor,source,destination,sourceVersion,destinationVersion,"transfer",ct);

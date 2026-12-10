@@ -60,3 +60,4 @@ INSERT INTO auth.users(id,email) VALUES ('20000000-0000-0000-0000-000000000001',
 INSERT INTO public.tenants(id,name,slug) VALUES ('10000000-0000-0000-0000-000000000001','Fixture','fixture');
 INSERT INTO public.tenant_members(tenant_id,user_id,role) VALUES ('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','owner');
 SQL
+p -f supabase/tests/waiter_opening_receipt_constraints_gate.sql
