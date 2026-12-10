@@ -157,6 +157,82 @@ public sealed class WaiterOpeningActivationRehearsalTests
             await Sql($"DROP TRIGGER {constraint} ON public.waiter_opening_operations");
             await Sql($"DROP FUNCTION public.{constraint}()");
         }
+        // WTR-2.7.2g: exercise independent outlet locks and the shared tenant/phone
+        // unique index. Use a barrier at the database so both writers really contend.
+        await Sql("INSERT INTO public.staff_outlet_assignments(tenant_id,member_id,outlet_id) VALUES(@t,@m,@o)",("t",tenant),("m",secondMember),("o",other));
+        var raceA=await Table(outlet);var raceB=await Table(other);
+        const string sharedPhone="+917654321011";
+        await using(var blocker=new NpgsqlConnection(connection))
+        {
+            await blocker.OpenAsync(ct);
+            await using var gate=await blocker.BeginTransactionAsync(ct);
+            // Both writers need RowExclusiveLock on the shared customer table.
+            // SHARE mode blocks those writes without serializing their outlet locks.
+            await using(var hold=new NpgsqlCommand("LOCK TABLE public.restaurant_customers IN SHARE MODE",blocker,gate))
+                await hold.ExecuteNonQueryAsync(ct);
+            var first=Open(raceA,Guid.NewGuid(),actor,input:new("7654321011","First candidate"));
+            var secondOpen=repo.OpenScopedSessionAsync(tenant,other,second,raceB,0,2,new("+91 76543 21011","Second candidate"),ct,Guid.NewGuid());
+            try
+            {
+                using var wait=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,wait.Token);
+                while(true)
+                {
+                    var waiting=(long)(await Sql("""
+                        SELECT count(*) FROM pg_locks WHERE relation='public.restaurant_customers'::regclass
+                        AND mode='RowExclusiveLock' AND NOT granted
+                        """))!;
+                    if(waiting>=2)break;
+                    Assert.False(first.IsCompleted,"First writer completed before reaching contention barrier");
+                    Assert.False(secondOpen.IsCompleted,"Second writer completed before reaching contention barrier");
+                    await Task.Delay(50,linked.Token);
+                }
+            }
+            finally {await gate.RollbackAsync(CancellationToken.None);}
+            var raced=await Task.WhenAll(first,secondOpen);
+            Assert.All(raced,r=>{Assert.Equal(200,r.StatusCode);Assert.NotNull(r.Receipt);});
+            Assert.NotEqual(raced[0].Receipt!.SessionId,raced[1].Receipt!.SessionId);
+        }
+        async Task<long> PhoneCount(Guid t,string phone)=>(long)(await Sql("SELECT count(*) FROM public.restaurant_customers WHERE tenant_id=@t AND phone=@p",("t",t),("p",phone)))!;
+        async Task<Guid> CustomerId(Guid t,string phone)=>(Guid)(await Sql("SELECT id FROM public.restaurant_customers WHERE tenant_id=@t AND phone=@p",("t",t),("p",phone)))!;
+        Assert.Equal(1L,await PhoneCount(tenant,sharedPhone));
+        var sharedId=await CustomerId(tenant,sharedPhone);
+        Assert.Equal(2L,await Sql("SELECT count(*) FROM public.dining_session_customers WHERE tenant_id=@t AND customer_id=@c",("t",tenant),("c",sharedId)));
+        Assert.Equal(2L,await Sql("SELECT count(DISTINCT outlet_id) FROM public.dining_session_customers WHERE tenant_id=@t AND customer_id=@c",("t",tenant),("c",sharedId)));
+        var winner=await repo.FindCustomerAsync(tenant,outlet,owner,sharedPhone,ct);
+        Assert.NotNull(winner);Assert.Contains(winner!.Name,new[]{"First candidate","Second candidate"});
+        var nextVisit=await Table(other);
+        Assert.Equal(204,(await repo.ChangeAsync(tenant,other,owner,nextVisit,LiveTableAction.Open,0,2,ct,new(sharedPhone,"Must not overwrite"))).StatusCode);
+        Assert.Equal(winner,await repo.FindCustomerAsync(tenant,other,owner,sharedPhone,ct));
+        Assert.Equal(sharedId,await CustomerId(tenant,sharedPhone));
+        // Mixed POS/waiter writes for a new number at independent outlets.
+        var mixA=await Table(outlet);var mixB=await Table(other);
+        var mixCustomer=new DiningCustomerInput("7654321012","Mixed fixture");
+        var mixedCustomers=await Task.WhenAll(
+            Open(mixA,Guid.NewGuid(),actor,input:mixCustomer),
+            repo.ChangeAsync(tenant,other,owner,mixB,LiveTableAction.Open,0,2,ct,mixCustomer));
+        Assert.Equal(200,mixedCustomers[0].StatusCode);Assert.Equal(204,mixedCustomers[1].StatusCode);
+        Assert.Equal(1L,await PhoneCount(tenant,"+917654321012"));
+        Assert.Equal(2L,await Sql("SELECT count(*) FROM public.dining_session_customers WHERE tenant_id=@t AND customer_id=@c",("t",tenant),("c",await CustomerId(tenant,"+917654321012"))));
+        // A real second tenant may independently register the same phone.
+        var isolated=Guid.NewGuid();var isolatedOwner=Guid.NewGuid();
+        await Sql("INSERT INTO public.tenants(id,name,slug) VALUES(@t,'WTR isolated',@slug)",("t",isolated),("slug","wtr-"+isolated.ToString("N")));
+        await Sql("INSERT INTO auth.users(id,email) VALUES(@u,@email)",("u",isolatedOwner),("email",isolatedOwner+"@example.invalid"));
+        await Sql("INSERT INTO public.tenant_members(tenant_id,user_id,role) VALUES(@t,@u,'owner')",("t",isolated),("u",isolatedOwner));
+        var isolatedOutlet=(Guid)(await Sql("INSERT INTO public.outlets(tenant_id,name) VALUES(@t,'Isolated outlet') RETURNING id",("t",isolated)))!;
+        var isolatedTable=await Table(isolatedOutlet);
+        Assert.Null(await repo.FindCustomerAsync(isolated,isolatedOutlet,isolatedOwner,sharedPhone,ct));
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.FindCustomerAsync(isolated,isolatedOutlet,owner,sharedPhone,ct));
+        Assert.Equal(204,(await repo.ChangeAsync(isolated,isolatedOutlet,isolatedOwner,isolatedTable,LiveTableAction.Open,0,2,ct,new(sharedPhone,"Other tenant"))).StatusCode);
+        Assert.Equal(1L,await PhoneCount(isolated,sharedPhone));Assert.Equal(1L,await PhoneCount(tenant,sharedPhone));
+        Assert.NotEqual(sharedId,await CustomerId(isolated,sharedPhone));
+        Assert.Equal("Other tenant",(await repo.FindCustomerAsync(isolated,isolatedOutlet,isolatedOwner,sharedPhone,ct))?.Name);
+        Assert.Equal(winner,await repo.FindCustomerAsync(tenant,outlet,owner,sharedPhone,ct));
+        var isolatedSession=(await repo.ReadAsync(isolated,isolatedOutlet,isolatedOwner,ct)).Single(x=>x.TableId==isolatedTable).SessionId!.Value;
+        Assert.False((await repo.ReadSessionCustomerAsync(tenant,outlet,owner,isolatedSession,ct)).SessionExists);
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.ReadSessionCustomerAsync(isolated,isolatedOutlet,owner,isolatedSession,ct));
+        // A caller may not substitute another tenant's outlet even with a valid local membership.
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.FindCustomerAsync(tenant,isolatedOutlet,owner,sharedPhone,ct));
         Assert.Equal(204,(await repo.ChangeAsync(tenant,outlet,manager,a,LiveTableAction.Close,1,null,ct)).StatusCode);
         var historical=await Open(a,operation,actor);Assert.True(historical.Replayed);Assert.Equal(same[0].Receipt,historical.Receipt);
         await Sql("UPDATE public.tenant_members SET is_active=false WHERE id=@m",("m",member));
