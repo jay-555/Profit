@@ -23,6 +23,23 @@ export class PosComponent {
  private readonly api=inject(LiveTablesService);
  readonly diningScope=computed<DiningCustomerScope|null>(()=>{const o=this.outlets.selected();const t=this.tenant.activeTenantId();return this.scope()&&o&&t?{tenantId:t,outletId:o.id}:null;});
  readonly canOpen=computed(()=>this.permissions.hasPermission('tables:manage'));
+ readonly canReadCustomer=computed(()=>this.permissions.hasAllPermissions(['tables:read','guests:read']));
+ readonly sessionCustomerState=signal<{key:string;state:'loading'|'ready'|'error';customer:DiningCustomer|null}|null>(null);
+ private customerReadGeneration=0;
+ readonly sessionCustomerKey=computed(()=>{const s=this.scope(),id=this.session();return s&&id&&this.canReadCustomer()?JSON.stringify([s,id]):'';});
+ readonly sessionCustomer=computed(()=>{const r=this.sessionCustomerState();return r?.key===this.sessionCustomerKey()?r:null;});
+ async refreshSessionCustomer(){
+   const key=this.sessionCustomerKey(),ctx=this.diningScope(),id=this.session(),seq=++this.customerReadGeneration;
+   this.sessionCustomerState.set(null);
+   if(!key||!ctx||!id||this.destroyed)return;
+   this.sessionCustomerState.set({key,state:'loading',customer:null});
+   try{
+     const result=await firstValueFrom(this.api.readSessionCustomer(ctx,id));
+     if(this.destroyed||seq!==this.customerReadGeneration||key!==this.sessionCustomerKey())return;
+     if(!result||!('customer' in result)||(result.customer!==null&&(!result.customer||typeof result.customer.phone!=='string'||!(result.customer.name===null||typeof result.customer.name==='string'))))throw Error('Invalid customer response');
+     this.sessionCustomerState.set({key,state:'ready',customer:result.customer});
+   }catch{if(!this.destroyed&&seq===this.customerReadGeneration&&key===this.sessionCustomerKey())this.sessionCustomerState.set({key,state:'error',customer:null});}
+ }
  readonly canCustomer=computed(()=>this.permissions.hasAllPermissions(['guests:read','guests:manage']));
  private readonly floorState=signal<{scope:string;rows:LiveTable[];loading:boolean;error:string}|null>(null);
  readonly floor=computed(()=>{const f=this.floorState();return f?.scope===this.scope()?f:null;});
@@ -39,8 +56,9 @@ export class PosComponent {
  readonly table=signal('');
  constructor(){
    effect(()=>{this.scope();untracked(()=>{this.reset();this.floorState.set(null);this.diningNotice.set('');void this.refreshFloor();});});
+   effect(()=>{this.sessionCustomerKey();untracked(()=>void this.refreshSessionCustomer());});
    const release=this.outlets.registerBlocker(()=>this.opening());
-   inject(DestroyRef).onDestroy(()=>{this.destroyed=true;this.generation++;release();});
+   inject(DestroyRef).onDestroy(()=>{this.destroyed=true;this.generation++;this.customerReadGeneration++;release();});
  }
  reset(){if(this.opening())return;this.customer.set(null);this.customerBlocked.set(false);this.guests.set(1);this.table.set('');}
  selectTable(value:string){if(!this.scope()||this.opening()||this.floor()?.loading||this.floor()?.error)return;if(value&&!this.rows().some(t=>t.tableId===value&&t.status!=='cleaning'))return;this.table.set(value);this.guests.set(1);this.customer.set(null);this.customerBlocked.set(false);this.diningNotice.set('');}

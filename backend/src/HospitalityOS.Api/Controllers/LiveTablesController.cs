@@ -117,6 +117,21 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Customer lookup is unavailable."); }
     }
 
+    [HttpGet("sessions/{sessionId:guid}/customer")]
+    [RequirePermission(Permissions.TablesRead)] [RequirePermission(Permissions.GuestsRead)]
+    public async Task<IActionResult> ReadSessionCustomer(Guid sessionId,CancellationToken ct)
+    {
+        Response.Headers.CacheControl="no-store";
+        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u)return Forbid();
+        try
+        {
+            var result=await repository.ReadSessionCustomerAsync(t,o,u,sessionId,ct);
+            return result.SessionExists?Ok(new{customer=result.Customer}):NotFound();
+        }
+        catch(LiveDiningAccessException){return Forbid();}
+        catch(LiveDiningUnavailableException){return Problem(statusCode:503,detail:"Customer records are unavailable.");}
+    }
+
     [HttpPut("sessions/{sessionId:guid}/customer")] [RequirePermission(Permissions.GuestsManage)]
     public async Task<IActionResult> AttachCustomer(Guid sessionId, DiningCustomerInput request, CancellationToken ct)
     {

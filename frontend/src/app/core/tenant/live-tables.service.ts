@@ -40,6 +40,10 @@ export class LiveTablesService {
    return this.http.post<{customer: {name: string | null} | null}>(environment.apiBaseUrl + '/tenants/current/live-tables/customers/lookup-scoped',
      {phone}, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
  }
+ readSessionCustomer(scope:DiningCustomerScope,sessionId:string) {
+   return this.http.get<{customer:DiningCustomer|null}>(environment.apiBaseUrl+'/tenants/current/live-tables/sessions/'+encodeURIComponent(sessionId)+'/customer',
+      {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
  attachCustomer(scope: DiningCustomerScope, sessionId: string, customer: DiningCustomer) {
    return this.http.put<void>(environment.apiBaseUrl + '/tenants/current/live-tables/sessions/' + encodeURIComponent(sessionId) + '/customer',
      customer, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});

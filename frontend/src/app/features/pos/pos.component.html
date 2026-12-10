@@ -17,7 +17,14 @@
  <button class="book-primary" type="button" [disabled]="opening()||!!floor()?.loading||!!floor()?.error||(canCustomer()&&customerBlocked())||guests()<1||guests()>t.seats||guests()%1!==0" (click)="openSession()">Open dining session</button>
  }@else if(t.status==='occupied'&&session()){
  <p>{{t.guestCount}} session guests</p>
- @if(canCustomer()){ @if(diningScope();as ctx){<app-dining-customer [scope]="ctx" [sessionId]="session()!" [disabled]="opening()||!!floor()?.loading||!!floor()?.error" />}}
+ @if(canReadCustomer()){
+   @if(sessionCustomer();as state){
+     @if(state.state==='loading'){<p role="status">Loading session customer…</p>}
+     @else if(state.state==='error'){<p role="alert">Session customer could not be verified.</p><button type="button" (click)="refreshSessionCustomer()">Retry customer details</button>}
+     @else if(state.customer;as linked){<section aria-label="Linked customer"><strong>Customer already linked</strong><p>{{linked.name||'Name not provided'}}</p><small>{{linked.phone}}</small><p>Additional orders reuse this customer.</p></section>}
+     @else if(canCustomer()){ @if(diningScope();as ctx){<app-dining-customer [scope]="ctx" [sessionId]="session()!" [autoLookup]="true" [contextKey]="sessionCustomerKey()" [disabled]="opening()||!!floor()?.loading||!!floor()?.error" (attached)="refreshSessionCustomer()" />}}
+   }
+ }
  @if(diningScope();as ctx){<a [routerLink]="['/pos/session',session()]" [queryParams]="{outlet:ctx.outletId}">Open POS order workspace</a>}
  }@else{<p>Opening this table requires table management permission.</p>}
  </section>}

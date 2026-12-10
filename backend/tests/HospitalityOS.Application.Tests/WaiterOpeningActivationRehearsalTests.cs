@@ -96,6 +96,30 @@ public sealed class WaiterOpeningActivationRehearsalTests
         Assert.Equal(200,(await Open(repeatTable,Guid.NewGuid(),actor,input:new("+91 76543 21098",null))).StatusCode);
         Assert.Equal(1L,await Sql("SELECT count(*) FROM public.restaurant_customers WHERE tenant_id=@t AND phone='+917654321098'",("t",tenant)));
         Assert.Equal(2L,await Sql("SELECT count(*) FROM public.dining_session_customers sc JOIN public.restaurant_customers rc ON rc.id=sc.customer_id AND rc.tenant_id=sc.tenant_id WHERE rc.tenant_id=@t AND rc.phone='+917654321098'",("t",tenant)));
+        // Legacy POS authorization stays separate from the reserved waiter grants.
+        var owner=(Guid)(await Sql("SELECT user_id FROM public.tenant_members WHERE tenant_id=@t AND role='owner' LIMIT 1",("t",tenant)) ?? Guid.Empty);
+        // The fixture tenant has no owner member; create one using an independent user.
+        if(owner==Guid.Empty){
+            owner=Guid.NewGuid();
+            await Sql("INSERT INTO auth.users(id,email) VALUES(@u,@email)",("u",owner),("email",owner+"@example.invalid"));
+            await Member(owner,"owner");
+        }
+        var posTable=await Table(outlet);
+        Assert.Equal(204,(await repo.ChangeAsync(tenant,outlet,owner,posTable,LiveTableAction.Open,0,2,ct)).StatusCode);
+        var posSession=(await repo.ReadAsync(tenant,outlet,owner,ct)).Single(x=>x.TableId==posTable).SessionId!.Value;
+        var emptyCustomer=await repo.ReadSessionCustomerAsync(tenant,outlet,owner,posSession,ct);
+        Assert.True(emptyCustomer.SessionExists);Assert.Null(emptyCustomer.Customer);
+        var attach=new DiningCustomerInput("8765432101",null);
+        var attachments=await Task.WhenAll(repo.AttachCustomerAsync(tenant,outlet,owner,posSession,attach,ct),repo.AttachCustomerAsync(tenant,outlet,owner,posSession,attach,ct));
+        Assert.All(attachments,r=>Assert.Equal(204,r.StatusCode));
+        var linkedCustomer=await repo.ReadSessionCustomerAsync(tenant,outlet,owner,posSession,ct);
+        Assert.Equal("+918765432101",linkedCustomer.Customer?.Phone);
+        Assert.Null(linkedCustomer.Customer?.Name);
+        Assert.Equal(409,(await repo.AttachCustomerAsync(tenant,outlet,owner,posSession,new("8765432102","Conflict"),ct)).StatusCode);
+        Assert.Equal(0L,await Sql("SELECT count(*) FROM public.restaurant_customers WHERE tenant_id=@t AND phone='+918765432102'",("t",tenant)));
+        Assert.Equal(1L,await Count("dining_session_customers",posTable));
+        Assert.False((await repo.ReadSessionCustomerAsync(tenant,other,owner,posSession,ct)).SessionExists);
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.ReadSessionCustomerAsync(tenant,outlet,actor,posSession,ct));
         var operation=Guid.NewGuid();
         var same=await Task.WhenAll(Open(a,operation,actor),Open(a,operation,actor));
         Assert.All(same,r=>Assert.Equal(200,r.StatusCode));

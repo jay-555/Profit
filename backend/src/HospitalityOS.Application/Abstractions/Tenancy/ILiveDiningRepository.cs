@@ -4,6 +4,7 @@ public sealed record LiveTableResult(int StatusCode, string? Error = null, Scope
 public sealed record ScopedOpeningReceipt(Guid OperationId, Guid TableId, Guid SessionId, long Version);
 public sealed record DiningCustomerInput(string? Phone, string? Name);
 public sealed record DiningCustomerMatch(string? Name);
+public sealed record SessionCustomerResult(bool SessionExists, DiningCustomerInput? Customer);
 public enum LiveTableAction { Open, Close, Ready }
 public interface ILiveDiningRepository
 {
@@ -18,6 +19,8 @@ public interface ILiveDiningRepository
     Task<DiningCustomerMatch?> FindScopedCustomerAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct)
         => Task.FromException<DiningCustomerMatch?>(new LiveDiningAccessException());
     Task<DiningCustomerMatch?> FindCustomerAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct);
+    Task<SessionCustomerResult> ReadSessionCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)
+        => Task.FromException<SessionCustomerResult>(new LiveDiningAccessException());
     Task<LiveTableResult> AttachCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, DiningCustomerInput customer, CancellationToken ct);
 }
 public sealed class LiveDiningUnavailableException : Exception { }

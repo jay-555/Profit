@@ -53,6 +53,7 @@ export class DiningCustomerComponent {
   readonly disabled=input(false);
   readonly customerChange=output<DiningCustomer|null>();
   readonly onboardingBlocked=output<boolean>();
+  readonly attached=output<void>();
   readonly phone=signal('');
   readonly name=signal('');
   readonly match=signal<'existing'|'new'|null>(null);
@@ -150,7 +151,7 @@ export class DiningCustomerComponent {
     const live=()=>!this.destroyed&&generation===this.generation&&key===this.key();
     this.busy.set(true);this.attaching.set(true);this.error.set('');
     this.attachmentSubscription=this.api.attachCustomer(this.scope(),sessionId,customer).pipe(take(1)).subscribe({
-      next:()=>{if(live())this.selected.set(true);},
+      next:()=>{if(live()){this.selected.set(true);this.attached.emit();}},
       error:e=>{if(live()){this.busy.set(false);this.attaching.set(false);this.error.set(this.message(e));}},
       complete:()=>{if(live()){this.busy.set(false);this.attaching.set(false);}}
     });

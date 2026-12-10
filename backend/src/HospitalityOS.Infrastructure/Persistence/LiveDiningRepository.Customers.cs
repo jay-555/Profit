@@ -43,6 +43,28 @@ public sealed partial class LiveDiningRepository
         }
     }
 
+    public async Task<SessionCustomerResult> ReadSessionCustomerAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct)
+    {
+        try
+        {
+            await using var connection=Connection();await connection.OpenAsync(ct);
+            await using var transaction=await connection.BeginTransactionAsync(ct);
+            await Authorize(connection,transaction,tenant,outlet,actor,Permissions.TablesRead,ct);
+            await Authorize(connection,transaction,tenant,outlet,actor,Permissions.GuestsRead,ct);
+            await using var command=Command(connection,transaction,"""
+                SELECT rc.phone,rc.display_name FROM public.dining_sessions s
+                LEFT JOIN public.dining_session_customers sc ON sc.session_id=s.id AND sc.tenant_id=s.tenant_id AND sc.outlet_id=s.outlet_id
+                LEFT JOIN public.restaurant_customers rc ON rc.id=sc.customer_id AND rc.tenant_id=s.tenant_id
+                WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet AND s.closed_at IS NULL
+                """,tenant,outlet,actor);
+            command.Parameters.AddWithValue("session",session);
+            await using var reader=await command.ExecuteReaderAsync(ct);
+            if(!await reader.ReadAsync(ct))return new(false,null);
+            return new(true,reader.IsDBNull(0)?null:new(reader.GetString(0),reader.IsDBNull(1)?null:reader.GetString(1)));
+        }
+        catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){throw new LiveDiningUnavailableException();}
+    }
+
     public async Task<LiveTableResult> AttachCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, DiningCustomerInput customer, CancellationToken ct)
     {
         if (DiningCustomerRules.Normalize(customer) is not { } normalized)
@@ -63,6 +85,21 @@ public sealed partial class LiveDiningRepository
             active.Parameters.AddWithValue("session", session);
             if (await active.ExecuteScalarAsync(ct) is null) return new(404, "Active session not found.");
 
+            // Check the existing association under the same outlet/session locks.
+            // Identical retries are a no-op; conflicting phones cannot create an orphan.
+            await using(var existing=Command(connection,transaction,"""
+                SELECT rc.phone FROM public.dining_session_customers sc
+                JOIN public.restaurant_customers rc ON rc.id=sc.customer_id AND rc.tenant_id=sc.tenant_id
+                WHERE sc.session_id=@session AND sc.tenant_id=@tenant AND sc.outlet_id=@outlet
+                """,tenant,outlet,actor))
+            {
+                existing.Parameters.AddWithValue("session",session);
+                if(await existing.ExecuteScalarAsync(ct) is string phone)
+                {
+                    if(phone!=normalized.Phone)return new(409,"This session already has a customer.");
+                    await transaction.CommitAsync(ct);return new(204);
+                }
+            }
             var linked = await LinkCustomerAsync(connection, transaction, tenant, outlet, actor, session, normalized, ct);
             if (!linked) return new(409, "This session already has a customer.");
             await transaction.CommitAsync(ct);
