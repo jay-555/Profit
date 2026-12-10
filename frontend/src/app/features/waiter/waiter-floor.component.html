@@ -1,5 +1,5 @@
 <section class="waiter-floor" aria-label="Waiter floor">
-  <p class="book-note">Select an available table to prepare customer onboarding. Session opening is not enabled yet.</p>
+  <p class="book-note">Select an available table or review an occupied session. New session opening is not enabled yet.</p>
   <div class="waiter-counts" aria-label="Table counts">
     <div class="book-card"><span>Total</span><strong>{{ counts().total }}</strong></div>
     <div class="book-card"><span>Available</span><strong>{{ counts().available }}</strong></div>
@@ -35,8 +35,9 @@
                   <small>Draft subtotal: {{ summary.draftSubtotal | currency:'INR':'symbol':'1.2-2' }}</small>
                 }
               } @else { <small>Order subtotal unavailable</small> }
+              @if (canReadSession()) { <button type="button" class="waiter-select" [disabled]="!canSelectOccupied(table)" [attr.aria-label]="'Review session for table '+table.label" (click)="selectOccupied(table.tableId)">Review session</button> }
             } @else if (table.status === 'available' && !table.sessionId) {
-              <button type="button" class="waiter-select" [disabled]="opening() || !isSelectable(table)" [attr.aria-pressed]="selected()?.tableId === table.tableId" [attr.aria-label]="'Select table '+table.label" (click)="selectTable(table.tableId)">Select table</button>
+              <button type="button" class="waiter-select" [disabled]="opening() || retrieving() || !isSelectable(table)" [attr.aria-pressed]="selected()?.tableId === table.tableId" [attr.aria-label]="'Select table '+table.label" (click)="selectTable(table.tableId)">Select table</button>
             } @else if (table.status === 'cleaning' && !table.sessionId) {
               <small>Not ready for seating</small>
             } @else { <small>Refresh to verify table status</small> }

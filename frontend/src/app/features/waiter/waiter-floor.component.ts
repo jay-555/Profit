@@ -18,6 +18,19 @@ export class WaiterFloorComponent {
   readonly summaries = input<readonly SessionOrderSummary[]>([]);
   readonly loading = input(false);
   readonly opening = input(false);
+  readonly retrieving = input(false);
+  readonly canReadSession = input(false);
+  readonly sessionRequested = output<{scopeKey:string;tableId:string;sessionId:string;version:number}>();
+  canSelectOccupied(table:LiveTable):boolean {
+    return this.canReadSession() && !!this.scopeKey() && !this.loading() && !this.opening() && !this.retrieving() &&
+      table.status==='occupied' && !!table.tableId && !!table.sessionId && Number.isSafeInteger(table.version) && table.version>=0;
+  }
+  selectOccupied(id:string):void {
+    const table=this.tables().find(t=>t.tableId===id);
+    if(!table || !this.canSelectOccupied(table) || !table.sessionId)return;
+    this.clearSelection();
+    this.sessionRequested.emit({scopeKey:this.scopeKey(),tableId:table.tableId,sessionId:table.sessionId,version:table.version});
+  }
   readonly openRequested = output<{scopeKey:string;tableId:string;version:number;guests:number;customer:DiningCustomer}>();
   readonly phone = signal('');
   readonly name = signal('');
@@ -57,7 +70,7 @@ export class WaiterFloorComponent {
       Number.isSafeInteger(table.seats) && table.seats > 0;
   }
   selectTable(id: string): void {
-    if (this.opening()) return;
+    if (this.opening() || this.retrieving()) return;
     const table = this.tables().find(t => t.tableId === id);
     if (!table || !this.isSelectable(table)) { this.clearSelection(); return; }
     this.clearCustomer(); this.guests.set(1); this.onboarding.set(false);

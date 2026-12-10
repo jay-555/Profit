@@ -83,4 +83,15 @@ describe('Waiter floor presentation', () => {
     fixture.componentRef.setInput('scopeKey','tenant/outlet/revision-3');fixture.detectChanges();
     expect(c.selected()).toBeNull();expect(c.phone()).toBe('');expect(c.name()).toBe('');
   });
+  it('emits only the scoped occupied table selection and never a mutation',()=>{
+    const fixture=render(),c=fixture.componentInstance;
+    const read=jasmine.createSpy('read'),write=jasmine.createSpy('write');
+    c.sessionRequested.subscribe(read);c.openRequested.subscribe(write);
+    c.selectOccupied('b');expect(read).not.toHaveBeenCalled();
+    fixture.componentRef.setInput('canReadSession',true);fixture.detectChanges();
+    c.selectOccupied('a');c.selectOccupied('c');expect(read).not.toHaveBeenCalled();
+    c.selectOccupied('b');
+    expect(read).toHaveBeenCalledOnceWith({scopeKey:'tenant/outlet/revision-1',tableId:'b',sessionId:'session',version:1});
+    expect(write).not.toHaveBeenCalled();
+  });
 });
