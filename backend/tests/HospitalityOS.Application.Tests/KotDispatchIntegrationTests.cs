@@ -168,6 +168,61 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(409,(await dining.ChangeAsync(tenant,outlet,actor,transferTarget,LiveTableAction.Close,newTable.Version,null,ct)).StatusCode);
             // Continue the existing kitchen, billing, payment and close regression on the moved table.
             table=transferTarget;
+            // WTR-2.7.4b: merge an available table into the transferred visit.
+            // Independent occupied sessions are never consolidated by this operation.
+            var mergeTarget=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'KOT merge',4) RETURNING id",("o",outlet),("a",area)))!;
+            var independentTable=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Independent visit',4) RETURNING id",("o",outlet),("a",area)))!;
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,independentTable,LiveTableAction.Open,0,1,ct)).StatusCode);
+            var independent=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==independentTable);
+            Assert.NotNull(independent.SessionId);Assert.NotEqual(session,independent.SessionId);
+            var beforeMergeFloor=await dining.ReadAsync(tenant,outlet,actor,ct);
+            var mergeSource=beforeMergeFloor.Single(x=>x.TableId==table);
+            var mergeDestination=beforeMergeFloor.Single(x=>x.TableId==mergeTarget);
+            var beforeMergeSnapshot=await TransferSnapshot();
+            var beforeMergeSummary=await TransferSummary();
+            Assert.Equal(400,(await dining.MergeAsync(tenant,outlet,actor,table,table,mergeSource.Version,mergeSource.Version,ct)).StatusCode);
+            Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,mergeTarget,mergeSource.Version+1,mergeDestination.Version,ct)).StatusCode);
+            Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,mergeTarget,mergeSource.Version,mergeDestination.Version+1,ct)).StatusCode);
+            Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,independentTable,mergeSource.Version,independent.Version,ct)).StatusCode);
+            Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,originalTable,mergeSource.Version,oldTable.Version,ct)).StatusCode);
+            Assert.Equal(404,(await dining.MergeAsync(tenant,outlet,actor,table,foreignTarget,mergeSource.Version,0,ct)).StatusCode);
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>dining.MergeAsync(tenant,outlet,foreignActor,table,mergeTarget,mergeSource.Version,mergeDestination.Version,ct));
+            var rejectedMergeFloor=await dining.ReadAsync(tenant,outlet,actor,ct);
+            Assert.Equal(beforeMergeFloor.OrderBy(x=>x.TableId).ToArray(),rejectedMergeFloor.OrderBy(x=>x.TableId).ToArray());
+            Assert.Equal(beforeMergeSnapshot,await TransferSnapshot());
+            Assert.Equal(beforeMergeSummary,await TransferSummary());
+            Assert.Equal(204,(await dining.MergeAsync(tenant,outlet,actor,table,mergeTarget,mergeSource.Version,mergeDestination.Version,ct)).StatusCode);
+            var mergedFloor=await dining.ReadAsync(tenant,outlet,actor,ct);
+            var mergedMembers=mergedFloor.Where(x=>x.SessionId==session).OrderBy(x=>x.TableId).ToArray();
+            Assert.Equal(new[]{table,mergeTarget}.OrderBy(x=>x).ToArray(),mergedMembers.Select(x=>x.TableId).ToArray());
+            Assert.All(mergedMembers,x=>{Assert.Equal("occupied",x.Status);Assert.Equal(original.GuestCount,x.GuestCount);});
+            Assert.Equal(8,mergedMembers.Sum(x=>x.Seats));
+            var mergedSource=mergedMembers.Single(x=>x.TableId==table);
+            var mergedDestination=mergedMembers.Single(x=>x.TableId==mergeTarget);
+            Assert.Equal(mergeSource.Version+1,mergedSource.Version);
+            Assert.Equal(mergeDestination.Version+1,mergedDestination.Version);
+            Assert.Equal(2L,await Sql("SELECT count(*) FROM public.dining_session_table_assignments WHERE session_id=@s AND released_at IS NULL",("s",session)));
+            Assert.Equal(independent,mergedFloor.Single(x=>x.TableId==independentTable));
+            Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,session,ct));
+            Assert.Equal(beforeMergeSnapshot,await TransferSnapshot());
+            var mergedOrders=Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,session,0,50,ct)).Data);
+            Assert.Equal(originalOrder.Order,Assert.Single(mergedOrders.Orders));
+            Assert.Equal(originalTickets,Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,order,ct)).Data).OrderBy(x=>x.Id).ToArray());
+            Assert.Equal(beforeMergeSummary,await TransferSummary());
+            // Even duplicate session IDs from linked tables must aggregate exactly once.
+            var duplicateSummary=await orders.SessionSummariesAsync(tenant,outlet,actor,mergedMembers.Select(x=>x.SessionId!.Value).ToArray(),ct);
+            Assert.Equal(200,duplicateSummary.StatusCode);
+            Assert.Equal(beforeMergeSummary,Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(duplicateSummary.Data)));
+            Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,mergeTarget,mergedSource.Version,mergedDestination.Version,ct)).StatusCode);
+            Assert.Equal(409,(await dining.ChangeAsync(tenant,outlet,actor,mergeTarget,LiveTableAction.Close,mergedDestination.Version,null,ct)).StatusCode);
+            Assert.Equal(200,(await Send(dispatch,3)).StatusCode);
+            Assert.Equal(409,(await Send(Guid.NewGuid(),3)).StatusCode);
+            Assert.Equal(beforeMergeSnapshot,await TransferSnapshot());
+            // Restore single-table seating for existing checkout/close coverage.
+            Assert.Equal(204,(await dining.ReleaseAsync(tenant,outlet,actor,mergeTarget,mergedDestination.Version,ct)).StatusCode);
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,independentTable,LiveTableAction.Close,independent.Version,null,ct)).StatusCode);
+            Assert.Equal(beforeMergeSnapshot,await TransferSnapshot());
+            Assert.Equal(beforeMergeSummary,await TransferSummary());
             // Exercise the lifecycle against the same committed dispatch.
             var page=Assert.IsType<KotPage>((await kot.ListAsync(tenant,outlet,actor,null,"queued",0,1,ct)).Data);
             Assert.True(page.HasMore);
