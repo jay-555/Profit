@@ -82,7 +82,7 @@ test('POS opens a real scoped session and attaches customer without creating ord
  await page.getByRole('button',{name:'Attach customer'}).click();
  await expect(page.getByText('Customer attached to this session.')).toBeVisible();
  expect(f.mutations.map(m=>m.action)).toEqual(['lookup','open','lookup','attach']);
- expect(f.mutations[1].body).toEqual({version:1,guestCount:2,customer:{phone:'9999999999',name:'Demo guest'}});
+ expect(f.mutations[1].body).toEqual({version:1,guestCount:2,customer:{phone:'+919999999999',name:'Demo guest'}});
  expect(f.requests.filter(r=>r.method!=='GET').every(r=>r.path.startsWith(base))).toBeTruthy();
 });
 test('POS read-only role cannot open dining or attach customers',async({context,page})=>{

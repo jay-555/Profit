@@ -65,6 +65,8 @@ export class LiveTablesComponent {
  readonly counts=computed(()=>({total:this.rows().length,available:this.rows().filter(t=>t.status==='available').length,occupied:this.rows().filter(t=>t.status==='occupied').length,cleaning:this.rows().filter(t=>t.status==='cleaning').length}));
  readonly busy=signal(false);
  private readonly scopedOpening=inject(WaiterSessionOpening);
+ // Reserved customer-read permission is not active; keep lookup dark until activation review.
+ readonly waiterCustomerLookupReady=false;
  readonly waiterOpening=this.scopedOpening.busy;
  readonly waiterRecovery=computed(()=>{
    const r=this.scopedOpening.recovery();
@@ -129,7 +131,7 @@ export class LiveTablesComponent {
  }
  async openWaiterSession(request:{scopeKey:string;tableId:string;version:number;guests:number;customer:DiningCustomer}) {
    const scope=this.scope(),floor=this.current();
-   if(!SCOPED_OPEN_READY || !this.waiterPresentation || this.destroyed || this.busy() || this.waiterOpening() || this.waiterRetrieving() || this.waiterRecovery() ||
+   if(!SCOPED_OPEN_READY || !this.waiterCustomerLookupReady || !this.waiterPresentation || this.destroyed || this.busy() || this.waiterOpening() || this.waiterRetrieving() || this.waiterRecovery() ||
       !scope || !floor || floor.loading || floor.error || request.scopeKey!==this.key(scope) ||
       !this.permissions.hasPermission('tables:read')) return;
    const table=floor.rows.find(t=>t.tableId===request.tableId && t.version===request.version);

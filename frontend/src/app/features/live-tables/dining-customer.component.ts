@@ -8,10 +8,10 @@ import { DiningCustomer, DiningCustomerScope, LiveTablesService } from '../../co
   selector:'app-dining-customer', standalone:true,
   template:`
     <fieldset class="customer-details desk-form">
-      <legend>Customer details (optional)</legend>
+      <legend>{{requiredCustomer()?'Customer details (mobile required)':'Customer details (optional)'}}</legend>
       <label>Phone number
         <input class="desk-input" type="tel" inputmode="tel" autocomplete="off" maxlength="40"
-          placeholder="10-digit mobile or international number" [value]="phone()" [disabled]="attaching() || (!autoLookup() && busy()) || disabled()"
+          [required]="requiredCustomer()" placeholder="10-digit mobile or international number" [value]="phone()" [disabled]="attaching() || (!autoLookup() && busy()) || disabled()"
           [attr.aria-invalid]="phone().trim() && !validPhone() ? 'true' : null"
           (input)="changePhone($any($event.target).value)" />
       </label>
@@ -48,6 +48,7 @@ export class DiningCustomerComponent {
   readonly autoLookup=input(false);
   // Future waiter integration selects the narrow endpoint explicitly; default legacy.
   readonly scopedLookup=input(false);
+  readonly requiredCustomer=input(false);
   readonly contextKey=input('');
   readonly disabled=input(false);
   readonly customerChange=output<DiningCustomer|null>();
@@ -69,7 +70,7 @@ export class DiningCustomerComponent {
   private attachmentSubscription?:Subscription;
   private key():string {
     const s=this.scope();
-    return JSON.stringify([s.tenantId,s.outletId,this.contextKey(),this.sessionId()??null,this.autoLookup(),this.scopedLookup()]);
+    return JSON.stringify([s.tenantId,s.outletId,this.contextKey(),this.sessionId()??null,this.autoLookup(),this.scopedLookup(),this.requiredCustomer()]);
   }
   constructor(){
     effect(()=>{
@@ -89,7 +90,7 @@ export class DiningCustomerComponent {
     this.attaching.set(false);this.phone.set('');this.name.set('');this.match.set(null);this.selected.set(false);this.error.set('');
   }
   private publishBlocked():void {
-    this.onboardingBlocked.emit(this.autoLookup() && !this.sessionId() && !!this.phone().trim() && !this.selected());
+    this.onboardingBlocked.emit(this.autoLookup() && !this.sessionId() && (this.requiredCustomer() || !!this.phone().trim()) && !this.selected());
   }
   changePhone(value:string):void {
     if(this.disabled()||this.attaching()||this.destroyed)return;
