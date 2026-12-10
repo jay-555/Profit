@@ -27,7 +27,7 @@ async function status(response,expected){
 }
 test('real waiter onboarding, occupied review, paging and POS authorization',async({browser})=>{
  expect(process.env.GITHUB_ACTIONS).toBe('true');
- const w=await contextFor(browser,waiter),p=await contextFor(browser,owner);
+ const w=await contextFor(browser,waiter),p=await contextFor(browser,owner),w2=await contextFor(browser,'72000000-0000-0000-0000-000000000003');
  try{
   const page=await w.context.newPage();
   await page.setViewportSize({width:390,height:844});
@@ -92,6 +92,36 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const notes=cart.getByLabel('Cooking instructions (save before leaving)');
   await notes.fill('Waiter browser note');await cart.getByRole('button',{name:'Save notes'}).click();
   await expect(cart.getByRole('button',{name:'Review and confirm'})).toBeEnabled();
+  // Two independent waiter identities submit the same expected version.
+  const draftPage=await status(await w.context.request.get(orders+'/session/'+session,{headers:w.headers}),200);
+  const draft=draftPage.orders.find(o=>o.status==='draft');
+  const stored=await status(await w.context.request.get(orders+'/'+draft.id,{headers:w.headers}),200);
+  const itemPath=orders+'/'+draft.id+'/items/'+stored.items[0].id;
+  const race=await Promise.all([w,w2].map(actor=>actor.context.request.put(itemPath,{headers:actor.headers,data:{version:stored.order.version,quantity:2,notes:'Waiter browser note'}})));
+  expect(race.map(x=>x.status()).sort()).toEqual([200,409]);
+  await page.getByRole('button',{name:'Refresh workspace'}).click();
+  await page.getByLabel('Search dishes').fill('Browser Coffee');
+  const coffee=page.getByRole('button',{name:'Add Browser Coffee',exact:true});
+  await expect(coffee).toBeEnabled();await coffee.click();
+  const custom=page.getByRole('region',{name:'Customize menu item'});
+  await custom.getByLabel(/Large/).check();
+  await expect(custom.getByRole('button',{name:'Add customized item'})).toBeDisabled();
+  await custom.getByLabel(/Extra milk/).check();
+  await expect(custom).toContainText('₹180.00');
+  // Change actual outlet price after selection; backend must reject stale expectation.
+  execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',"UPDATE public.outlet_variant_overrides SET price_override=190 WHERE variant_id='79100000-0000-0000-0000-000000000001'"]);
+  const stale=page.waitForResponse(x=>x.url().endsWith('/items')&&x.request().method()==='POST');
+  await custom.getByRole('button',{name:'Add customized item'}).click();
+  expect((await stale).status()).toBe(409);
+  await custom.getByRole('button',{name:'Close customization'}).click();
+  await cart.getByRole('button',{name:'Refresh order before editing'}).click();
+  await page.getByRole('button',{name:'Refresh workspace'}).click();
+  await expect(coffee).toBeEnabled();await coffee.click();
+  await custom.getByLabel(/Large/).check();await custom.getByLabel(/Extra milk/).check();
+  await expect(custom).toContainText('₹190.00');
+  await custom.getByRole('button',{name:'Add customized item'}).click();
+  await expect(cart.getByText('Browser Coffee · Large',{exact:true})).toBeVisible();
+  await expect(cart.getByRole('button',{name:'Review and confirm'})).toBeEnabled();
   await cart.getByRole('button',{name:'Review and confirm'}).click();
   const confirm=cart.getByRole('button',{name:'Confirm order',exact:true});
   await expect(confirm).toBeDisabled();
@@ -120,14 +150,38 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(cart.getByText('Kitchen dispatch already recorded for this order.')).toBeVisible();
   expect(waiterDispatch).toHaveLength(1);
   const waiterOrder=await status(await p.context.request.get(orders+'/'+confirmedId,{headers:p.headers}),200);
-  expect(waiterOrder.order.status).toBe('confirmed');expect(waiterOrder.subtotal).toBe(200);
-  expect(waiterOrder.items[0].quantity).toBe(2);expect(waiterOrder.items[0].notes).toBe('Waiter browser note');
+  expect(waiterOrder.order.status).toBe('confirmed');expect(waiterOrder.subtotal).toBe(390);
+  const teaLine=waiterOrder.items.find(i=>i.itemName==='Browser Tea');expect(teaLine.quantity).toBe(2);expect(teaLine.notes).toBe('Waiter browser note');
+  const coffeeLine=waiterOrder.items.find(i=>i.itemName==='Browser Coffee');expect(coffeeLine.unitPrice).toBe(190);expect(coffeeLine.modifiers[0].unitPrice).toBe(0);
   expect((await w.context.request.post('/api/tenants/current/kot/dispatch',{headers:{...w.headers,'X-Outlet-Id':other},data:{orderId:confirmedId,dispatchId:randomUUID(),version:waiterOrder.order.version}})).status()).toBe(403);
   expect((await w.context.request.post('/api/tenants/current/kot/dispatch',{headers:w.headers,data:{orderId:confirmedId,dispatchId:randomUUID(),version:waiterOrder.order.version}})).status()).toBe(409);
   expect((await w.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/start',{headers:w.headers,data:{version:0}})).status()).toBe(403);
   await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/start',{headers:p.headers,data:{version:0}}),200);
   await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/ready',{headers:p.headers,data:{version:1}}),200);
   await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/serve',{headers:p.headers,data:{version:2}}),200);
+  // Financial regression through real POS browser and actual bill/payment endpoints.
+  const billing='/api/tenants/current/billing';
+  expect((await w.context.request.post(billing+'/preview',{headers:w.headers,data:{orderId:confirmedId,expectedOrderVersion:waiterOrder.order.version,itemDiscounts:[],billDiscount:null}})).status()).toBe(403);
+  await pos.goto('/pos/session/'+session+'?outlet='+outlet);
+  await pos.getByRole('button',{name:/Show order panel/}).click().catch(()=>{});
+  await pos.locator('button.order-choice').filter({hasText:confirmedId.slice(0,8)}).click();
+  const checkout=pos.getByRole('region',{name:'Checkout workspace'});
+  await checkout.getByRole('button',{name:'Preview bill',exact:true}).click();
+  await checkout.getByRole('button',{name:'Review bill issuance'}).click();
+  await checkout.getByRole('button',{name:'Confirm bill issuance'}).click();
+  const bill=await status(await p.context.request.get(billing+'/orders/'+confirmedId+'/bill',{headers:p.headers}),200);
+  expect(bill.totals.totalMinor).toBe(40950);
+  expect((await w.context.request.get(billing+'/bills/'+bill.id,{headers:w.headers})).status()).toBe(403);
+  const payment=checkout.getByRole('region',{name:'Payment recording'});
+  await payment.getByLabel('Cash',{exact:true}).check();
+  await payment.getByRole('button',{name:'Use exact amount'}).click();
+  await payment.getByRole('button',{name:'Review payment'}).click();
+  await payment.getByRole('button',{name:'Confirm payment recording'}).click();
+  await expect(checkout).toContainText('Bill paid');
+  const ledger=await status(await p.context.request.get(billing+'/bills/'+bill.id+'/payments',{headers:p.headers}),200);
+  expect(ledger.paidMinor).toBe(40950);expect(ledger.remainingMinor).toBe(0);expect(ledger.payments).toHaveLength(1);
+  expect((await w.context.request.post(billing+'/bills/'+bill.id+'/payments',{headers:w.headers,data:{operationId:randomUUID(),expectedVersion:ledger.version,method:'cash',amountMinor:40950,cashTenderedMinor:40950}})).status()).toBe(403);
+  // Leave order confirmed for WTR-2 occupied-session preview regression.
   await page.goto('/waiter');
   // Use the real POS-authorized API to populate enough rounds for two pages.
   const populated=randomUUID(),menu='79000000-0000-0000-0000-000000000001';
@@ -169,5 +223,5 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await page.getByRole('button',{name:'Refresh floor'}).click();
   await expect(panel).toHaveCount(0);
   expect((await p.context.request.get(live+'/'+table,{headers:p.headers})).status()).toBe(200);
- }finally{await w.context.close();await p.context.close();}
+ }finally{await w.context.close();await p.context.close();await w2.context.close();}
 });
