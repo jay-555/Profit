@@ -19,7 +19,7 @@ public sealed class KotDispatchIntegrationTests
         var dining=new LiveDiningRepository(config);
         var orders=new OrderRepository(config);
         var kot=new KotRepository(config);
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(180));
         var ct=timeout.Token;
         await using var db=new NpgsqlConnection(connection);
         await db.OpenAsync(ct);
@@ -455,6 +455,111 @@ public sealed class KotDispatchIntegrationTests
             await Task.WhenAll(authRaceForbidden,authRaceAllowed);
             Assert.Equal(204,(await authRaceAllowed).StatusCode);
             await RaceClose(authRaceSource.SessionId!.Value);
+            Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());
+            Assert.Equal(beforeReleaseSummary,await TransferSummary());
+            // WTR-2.7.4g: prove actual contention using pg_blocking_pids,
+            // rather than assuming Task.WhenAll implies simultaneous DB execution.
+            async Task WaitForBlocked(int blocker,int expected){
+                using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                limit.CancelAfter(TimeSpan.FromSeconds(15));
+                while(true){
+                    var waiting=(long)(await Sql("SELECT count(*) FROM pg_stat_activity WHERE @pid=ANY(pg_blocking_pids(pid))",("pid",blocker)))!;
+                    if(waiting>=expected)return;
+                    await Task.Delay(25,limit.Token);
+                }
+            }
+            var barrierSource=await RaceOpen(await RaceTable("Barrier source"));
+            var barrierA=await RaceTable("Barrier A");var barrierB=await RaceTable("Barrier B");
+            await using(var gate=new NpgsqlConnection(connection)){
+                await gate.OpenAsync(ct);
+                await using var tx=await gate.BeginTransactionAsync(ct);
+                await using(var hold=new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended(@outlet::text,0))",gate,tx)){
+                    hold.Parameters.AddWithValue("outlet",outlet);
+                    await hold.ExecuteNonQueryAsync(ct);
+                }
+                var firstBlocked=dining.TransferAsync(tenant,outlet,actor,barrierSource.TableId,barrierA,barrierSource.Version,0,ct);
+                var secondBlocked=dining.TransferAsync(tenant,outlet,actor,barrierSource.TableId,barrierB,barrierSource.Version,0,ct);
+                try{
+                    // PostgreSQL may report the first queued waiter as the soft
+                    // blocker of the second. Count both direct and indirect waiters.
+                    using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    limit.CancelAfter(TimeSpan.FromSeconds(15));
+                    while(true){
+                        var queued=(long)(await Sql("""
+                            WITH RECURSIVE waiting(pid) AS (
+                              SELECT pid FROM pg_stat_activity WHERE @pid=ANY(pg_blocking_pids(pid))
+                              UNION
+                              SELECT a.pid FROM pg_stat_activity a JOIN waiting w ON w.pid=ANY(pg_blocking_pids(a.pid))
+                            ) SELECT count(*) FROM waiting
+                            """,("pid",gate.ProcessID)))!;
+                        if(queued>=2)break;
+                        await Task.Delay(25,limit.Token);
+                    }
+                    Assert.False(firstBlocked.IsCompleted);Assert.False(secondBlocked.IsCompleted);
+                }finally{await tx.RollbackAsync(CancellationToken.None);}
+                var barrierResults=await Task.WhenAll(firstBlocked,secondBlocked);
+                Assert.Equal(new[]{204,409},barrierResults.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            }
+            await AssertRaceAssignments(barrierSource.SessionId!.Value,1);
+            await RaceClose(barrierSource.SessionId.Value);
+
+            // Revocation commits while the mutation is queued at the tenant
+            // authorization guard. The request must evaluate fresh membership
+            // after acquiring the shared tenant lock, not reuse stale grants.
+            var lifecycleRevokedActor=Guid.NewGuid();
+            await Sql("INSERT INTO auth.users(id,email) VALUES(@a,@email)",("a",lifecycleRevokedActor),("email",lifecycleRevokedActor+"@example.invalid"));
+            try{
+                await Sql("INSERT INTO public.tenant_members(tenant_id,user_id,role) VALUES(@t,@a,'owner')",("t",tenant),("a",lifecycleRevokedActor));
+                var revocationSource=await RaceOpen(await RaceTable("Revocation source"));
+                var revocationDestination=await RaceTable("Revocation destination");
+                Assert.Contains(await dining.ReadAsync(tenant,outlet,lifecycleRevokedActor,ct),x=>x.TableId==revocationSource.TableId);
+                await using(var gate=new NpgsqlConnection(connection)){
+                    await gate.OpenAsync(ct);
+                    await using var tx=await gate.BeginTransactionAsync(ct);
+                    await using(var hold=new NpgsqlCommand("SELECT id FROM public.tenants WHERE id=@tenant FOR UPDATE",gate,tx)){
+                        hold.Parameters.AddWithValue("tenant",tenant);await hold.ExecuteScalarAsync(ct);
+                    }
+                    var queuedMutation=dining.TransferAsync(tenant,outlet,lifecycleRevokedActor,revocationSource.TableId,revocationDestination,revocationSource.Version,0,ct);
+                    try{
+                        await WaitForBlocked(gate.ProcessID,1);
+                        Assert.False(queuedMutation.IsCompleted);
+                        await using var revoke=new NpgsqlCommand("UPDATE public.tenant_members SET is_active=false WHERE tenant_id=@tenant AND user_id=@actor",gate,tx);
+                        revoke.Parameters.AddWithValue("tenant",tenant);revoke.Parameters.AddWithValue("actor",lifecycleRevokedActor);
+                        Assert.Equal(1,await revoke.ExecuteNonQueryAsync(ct));
+                        await tx.CommitAsync(ct);
+                    }catch{try{await tx.RollbackAsync(CancellationToken.None);}catch(InvalidOperationException){}throw;}
+                    await Assert.ThrowsAsync<LiveDiningAccessException>(()=>queuedMutation);
+                }
+                Assert.Equal(revocationSource,await JourneyTable(revocationSource.TableId));
+                Assert.Equal("available",(await JourneyTable(revocationDestination)).Status);
+                await AssertRaceAssignments(revocationSource.SessionId!.Value,1);
+                await RaceClose(revocationSource.SessionId.Value);
+            }finally{
+                await Sql("DELETE FROM public.tenant_members WHERE tenant_id=@t AND user_id=@a",("t",tenant),("a",lifecycleRevokedActor));
+                await Sql("DELETE FROM auth.users WHERE id=@a",("a",lifecycleRevokedActor));
+            }
+
+            // Force an assignment INSERT failure after the original assignment
+            // was released. The unique-violation handler must roll everything back.
+            var rollbackSource=await RaceOpen(await RaceTable("Rollback source"));
+            var rollbackDestination=await RaceTable("Rollback destination");
+            var rollbackVisit=rollbackSource.SessionId!.Value;
+            var rollbackBefore=await dining.ReadAsync(tenant,outlet,actor,ct);
+            await Sql("CREATE FUNCTION public.wtr_lifecycle_fixture_fail() RETURNS trigger LANGUAGE plpgsql AS $wtr$ BEGIN IF NEW.table_id::text=TG_ARGV[0] THEN RAISE EXCEPTION 'fixture assignment failure' USING ERRCODE='23505'; END IF; RETURN NEW; END; $wtr$");
+            try{
+                await Sql("CREATE TRIGGER wtr_lifecycle_fixture_fail BEFORE INSERT ON public.dining_session_table_assignments FOR EACH ROW EXECUTE FUNCTION public.wtr_lifecycle_fixture_fail('"+rollbackDestination.ToString("D")+"')");
+                Assert.Equal(409,(await dining.TransferAsync(tenant,outlet,actor,rollbackSource.TableId,rollbackDestination,rollbackSource.Version,0,ct)).StatusCode);
+                Assert.Equal(rollbackBefore.OrderBy(x=>x.TableId).ToArray(),(await dining.ReadAsync(tenant,outlet,actor,ct)).OrderBy(x=>x.TableId).ToArray());
+                Assert.Equal(0L,await Sql("SELECT count(*) FROM public.dining_session_table_assignments WHERE session_id=@s AND released_at IS NOT NULL",("s",rollbackVisit)));
+                await AssertRaceAssignments(rollbackVisit,1);
+            }finally{
+                await Sql("DROP TRIGGER IF EXISTS wtr_lifecycle_fixture_fail ON public.dining_session_table_assignments");
+                await Sql("DROP FUNCTION IF EXISTS public.wtr_lifecycle_fixture_fail()");
+            }
+            Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,rollbackSource.TableId,rollbackDestination,rollbackSource.Version,0,ct)).StatusCode);
+            await AssertRaceAssignments(rollbackVisit,1);
+            Assert.Equal(rollbackDestination,(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.SessionId==rollbackVisit).TableId);
+            await RaceClose(rollbackVisit);
             Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());
             Assert.Equal(beforeReleaseSummary,await TransferSummary());
             // Exercise the lifecycle against the same committed dispatch.
