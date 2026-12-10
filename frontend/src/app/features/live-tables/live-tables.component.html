@@ -14,7 +14,7 @@
    <app-page-state kind="empty" heading="No tables configured" detail="Add dining areas and tables for this outlet." />
    @if(permissions.hasPermission('tenant:manage')) { <a routerLink="/setup/tables">Configure tables</a> }
  } @else if (waiterPresentation) {
-   <app-waiter-floor [tables]="rows()" [summaries]="permissions.hasPermission('orders:read') && summaries()?.state==='ready' ? (summaries()?.rows ?? []) : []" [loading]="!!current()?.loading" />
+   <app-waiter-floor [scopeKey]="waiterScopeKey()" [tables]="rows()" [summaries]="permissions.hasPermission('orders:read') && summaries()?.state==='ready' ? (summaries()?.rows ?? []) : []" [loading]="!!current()?.loading" />
  } @else {
    <div class="live-summary">
      <div class="book-card">Total <strong>{{ counts().total }}</strong></div>

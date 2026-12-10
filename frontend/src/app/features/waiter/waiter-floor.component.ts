@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, input, signal } from '@angular/core';
 import { CurrencyPipe } from '@angular/common';
 import { LiveTable, LiveTableStatus } from '../../core/tenant/live-tables.service';
 import { SessionOrderSummary } from '../../core/models/order.models';
@@ -15,6 +15,39 @@ export class WaiterFloorComponent {
   readonly tables = input.required<readonly LiveTable[]>();
   readonly summaries = input<readonly SessionOrderSummary[]>([]);
   readonly loading = input(false);
+  // Parent supplies the verified tenant/outlet/access revision identity.
+  readonly scopeKey = input.required<string>();
+  private readonly selection = signal<{scope:string;id:string;version:number;seats:number}|null>(null);
+  readonly selected = computed(() => {
+    const choice = this.selection();
+    if (!choice || choice.scope !== this.scopeKey() || this.loading()) return null;
+    const table = this.tables().find(t => t.tableId === choice.id);
+    return table && this.isSelectable(table) && table.version === choice.version && table.seats === choice.seats ? table : null;
+  });
+  readonly guests = signal(1);
+  readonly canContinue = computed(() => {
+    const table = this.selected(), count = this.guests();
+    return !!table && Number.isSafeInteger(count) && count >= 1 && count <= Math.min(99,table.seats);
+  });
+  readonly onboarding = signal(false);
+  constructor() {
+    effect(() => {
+      if (!this.selected()) this.clearSelection();
+    });
+  }
+  isSelectable(table: LiveTable): boolean {
+    return !!this.scopeKey() && !this.loading() && !!table.tableId && table.status === 'available' &&
+      table.sessionId === null && Number.isSafeInteger(table.version) && table.version >= 0 &&
+      Number.isSafeInteger(table.seats) && table.seats > 0;
+  }
+  selectTable(id: string): void {
+    const table = this.tables().find(t => t.tableId === id);
+    if (!table || !this.isSelectable(table)) { this.clearSelection(); return; }
+    this.guests.set(1); this.onboarding.set(false);
+    this.selection.set({scope:this.scopeKey(),id:table.tableId,version:table.version,seats:table.seats});
+  }
+  continueToCustomer(): void { if (this.canContinue()) this.onboarding.set(true); }
+  clearSelection(): void { this.selection.set(null); this.guests.set(1); this.onboarding.set(false); }
   readonly area = signal('');
   readonly status = signal<LiveTableStatus | 'all'>('all');
   readonly areas = computed(() => Array.from(new Map(this.tables().map(t => [t.areaId,t.areaName])).entries()).map(([id,name]) => ({id,name})));

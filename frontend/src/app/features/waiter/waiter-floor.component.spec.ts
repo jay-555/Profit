@@ -12,14 +12,16 @@ describe('Waiter floor presentation', () => {
     TestBed.configureTestingModule({imports:[WaiterFloorComponent]});
     const fixture=TestBed.createComponent(WaiterFloorComponent);
     fixture.componentRef.setInput('tables',rows);
+    fixture.componentRef.setInput('scopeKey','tenant/outlet/revision-1');
     fixture.detectChanges();
     return fixture;
   }
-  it('renders grouped tables and all status counts without operational actions',()=>{
+  it('renders grouped tables and all status counts without mutation actions',()=>{
     const fixture=render();
     expect(fixture.componentInstance.counts()).toEqual({total:3,available:1,occupied:1,cleaning:1});
     expect(fixture.nativeElement.querySelectorAll('article.waiter-table').length).toBe(3);
-    expect(fixture.nativeElement.querySelectorAll('article button, article a, article input').length).toBe(0);
+    expect(fixture.nativeElement.querySelectorAll('article button').length).toBe(1);
+    expect(fixture.nativeElement.querySelectorAll('article a, article input').length).toBe(0);
     expect(fixture.nativeElement.textContent).toContain('Order subtotal unavailable');
   });
   it('filters by area and status and restores the full list',()=>{
@@ -31,5 +33,38 @@ describe('Waiter floor presentation', () => {
     expect(fixture.nativeElement.textContent).toContain('No matching tables');
     component.clearFilters();fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('article.waiter-table').length).toBe(3);
+  });
+  it('selects available tables only and validates capacity before onboarding',()=>{
+    const fixture=render(),c=fixture.componentInstance;
+    c.selectTable('b');expect(c.selected()).toBeNull();
+    c.selectTable('c');expect(c.selected()).toBeNull();
+    c.selectTable('unknown');expect(c.selected()).toBeNull();
+    c.selectTable('a');expect(c.selected()?.tableId).toBe('a');
+    for(const value of [0,5,1.5,NaN]){
+      c.guests.set(value);c.continueToCustomer();expect(c.onboarding()).toBeFalse();
+    }
+    c.guests.set(4);c.continueToCustomer();fixture.detectChanges();
+    expect(c.onboarding()).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('No session has been created');
+    c.clearSelection();expect(c.selected()).toBeNull();
+  });
+  it('invalidates selection after version, capacity, availability or scope changes',()=>{
+    const fixture=render(),c=fixture.componentInstance;
+    for(const change of [{version:1},{seats:3},{status:'occupied' as const,sessionId:'new'}]){
+      fixture.componentRef.setInput('tables',rows);fixture.detectChanges();
+      c.selectTable('a');expect(c.selected()).not.toBeNull();
+      fixture.componentRef.setInput('tables',[{...rows[0],...change},...rows.slice(1)]);fixture.detectChanges();
+      expect(c.selected()).toBeNull();expect(c.onboarding()).toBeFalse();
+    }
+    fixture.componentRef.setInput('tables',rows);fixture.detectChanges();c.selectTable('a');
+    fixture.componentRef.setInput('scopeKey','tenant/outlet/revision-2');fixture.detectChanges();
+    expect(c.selected()).toBeNull();
+  });
+  it('prevents selection while floor is loading or context is missing',()=>{
+    const fixture=render(),c=fixture.componentInstance;
+    fixture.componentRef.setInput('loading',true);fixture.detectChanges();c.selectTable('a');
+    expect(c.selected()).toBeNull();
+    fixture.componentRef.setInput('loading',false);fixture.componentRef.setInput('scopeKey','');fixture.detectChanges();
+    c.selectTable('a');expect(c.selected()).toBeNull();
   });
 });

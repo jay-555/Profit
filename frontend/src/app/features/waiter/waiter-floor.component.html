@@ -1,5 +1,5 @@
 <section class="waiter-floor" aria-label="Waiter floor">
-  <p class="book-note">Table overview · Session-opening and order actions are not enabled yet.</p>
+  <p class="book-note">Select an available table to prepare customer onboarding. Session opening is not enabled yet.</p>
   <div class="waiter-counts" aria-label="Table counts">
     <div class="book-card"><span>Total</span><strong>{{ counts().total }}</strong></div>
     <div class="book-card"><span>Available</span><strong>{{ counts().available }}</strong></div>
@@ -36,7 +36,7 @@
                 }
               } @else { <small>Order subtotal unavailable</small> }
             } @else if (table.status === 'available' && !table.sessionId) {
-              <small>Available for seating</small>
+              <button type="button" class="waiter-select" [disabled]="!isSelectable(table)" [attr.aria-pressed]="selected()?.tableId === table.tableId" [attr.aria-label]="'Select table '+table.label" (click)="selectTable(table.tableId)">Select table</button>
             } @else if (table.status === 'cleaning' && !table.sessionId) {
               <small>Not ready for seating</small>
             } @else { <small>Refresh to verify table status</small> }
@@ -47,5 +47,19 @@
   } @empty {
     <p role="status">No matching tables.</p>
     <button type="button" (click)="clearFilters()">Clear filters</button>
+  }
+  @if (selected(); as table) {
+    <section class="book-card waiter-selection" aria-labelledby="waiter-selection-title">
+      <h2 id="waiter-selection-title">{{ onboarding() ? 'Customer onboarding' : 'Selected table' }} · {{ table.label }}</h2>
+      <p>{{ table.areaName }} · {{ table.seats }} seats</p>
+      @if (!onboarding()) {
+        <label>Number of guests <input class="desk-input" type="number" min="1" [max]="table.seats < 99 ? table.seats : 99" step="1" [value]="guests()" (input)="guests.set($any($event.target).valueAsNumber)" /></label>
+        <button type="button" class="book-primary" [disabled]="!canContinue()" (click)="continueToCustomer()">Continue to customer details</button>
+      } @else {
+        <p role="status">Customer details and secure session creation will be enabled in a later phase. No session has been created.</p>
+        <button type="button" (click)="onboarding.set(false)">Back to guest count</button>
+      }
+      <button type="button" (click)="clearSelection()">Cancel selection</button>
+    </section>
   }
 </section>

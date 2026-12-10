@@ -43,6 +43,7 @@ export class LiveTablesComponent {
  private readonly result=signal<{key:string;rows:LiveTable[];error:string;loading:boolean}|null>(null);
  private readonly refreshCount=signal(0);
  private key(s: NonNullable<ReturnType<typeof this.scope>>) { return JSON.stringify([s.tenant,s.outlet,s.user,s.accessRevision,s.selectionRevision]); }
+ readonly waiterScopeKey=computed(()=>{const s=this.scope();return s?this.key(s):'';});
  readonly current=computed(()=>{const s=this.scope(), r=this.result();return s && r?.key===this.key(s)?r:null;});
  readonly rows=computed(()=>this.current()?.rows ?? []);
  private readonly ordersApi=inject(OrdersService);
