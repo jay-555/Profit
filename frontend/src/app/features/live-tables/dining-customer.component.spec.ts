@@ -43,6 +43,18 @@ describe('Mobile-first customer detection',()=>{
     api.findCustomer.and.returnValue(of({customer:null}));c.lookup();expect(c.selected()).toBeTrue();
     expect(blocked.calls.mostRecent().args[0]).toBeFalse();
   }));
+  it('never treats malformed or denied lookup as a new customer',fakeAsync(()=>{
+    const {api,c,selection,blocked}=render();
+    api.findCustomer.and.returnValue(of({} as {customer:null}));
+    c.changePhone('9876543210');tick(350);expect(c.match()).toBeNull();expect(c.selected()).toBeFalse();
+    expect(selection.calls.mostRecent().args[0]).toBeNull();expect(blocked.calls.mostRecent().args[0]).toBeTrue();
+    api.findCustomer.and.returnValue(throwError(()=>new HttpErrorResponse({status:403})));
+    c.lookup();expect(c.error()).toContain('not authorized');expect(c.match()).toBeNull();
+  }));
+  it('cancels pending lookup on destruction',fakeAsync(()=>{
+    const {api,c,fixture}=render();c.changePhone('9876543210');fixture.destroy();tick(350);
+    expect(api.findCustomer).not.toHaveBeenCalled();
+  }));
   it('uses scoped lookup only when explicitly selected',fakeAsync(()=>{
     const {api,c,fixture}=render();fixture.componentRef.setInput('scopedLookup',true);fixture.detectChanges();
     api.findScopedCustomer.and.returnValue(of({customer:null}));c.changePhone('9876543210');tick(350);

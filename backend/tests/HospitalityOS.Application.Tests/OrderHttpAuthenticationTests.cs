@@ -518,6 +518,47 @@ public sealed class OrderHttpAuthenticationTests
         Assert.Equal(HttpStatusCode.Unauthorized,anonymous.StatusCode);
     }
 
+    [global::WaiterOpeningRehearsalFact]
+    public async Task ScopedCustomerLookupHttpRehearsal()
+    {
+        Assert.Contains(HospitalityOS.Domain.Constants.Permissions.DiningCustomerRead,HospitalityOS.Domain.Constants.Permissions.All);
+        IReadOnlyCollection<string> grants=new[]{"tables:read","dining:customer_read"};
+        var calls=0;
+        var repository=Stub<ILiveDiningRepository>((method,args)=>{
+            Assert.Equal("FindScopedCustomerAsync",method.Name);
+            Assert.Equal(Tenant,(Guid)args![0]!);Assert.Equal(Outlet,(Guid)args[1]!);Assert.Equal(Actor,(Guid)args[2]!);
+            calls++;
+            return Task.FromResult<DiningCustomerMatch?>((string)args[3]! switch {
+                "+919876543210"=>new("Saved"),
+                "+919876543211"=>new(null),
+                _=>null
+            });
+        });
+        using var factory=new Factory("waiter",live:repository,assignedOutlets:()=>new[]{Outlet},effectiveGrants:()=>grants);
+        using var client=ScopedClient(factory);
+        var route=$"{LiveRoute}/customers/lookup-scoped";
+        async Task<JsonElement> Lookup(string phone){
+            using var response=await client.PostAsJsonAsync(route,new{phone});
+            Assert.Equal(HttpStatusCode.OK,response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return json.RootElement.GetProperty("customer").Clone();
+        }
+        var named=await Lookup("98765 43210");
+        Assert.Equal("Saved",named.GetProperty("name").GetString());
+        Assert.Single(named.EnumerateObject());
+        Assert.Equal(JsonValueKind.Null,(await Lookup("9876543211")).GetProperty("name").ValueKind);
+        Assert.Equal(JsonValueKind.Null,(await Lookup("9876543212")).ValueKind);
+        using(var invalid=await client.PostAsJsonAsync(route,new{phone="bad"}))Assert.Equal(HttpStatusCode.BadRequest,invalid.StatusCode);
+        grants=new[]{"tables:read"};
+        using(var denied=await client.PostAsJsonAsync(route,new{phone="9876543210"}))Assert.Equal(HttpStatusCode.Forbidden,denied.StatusCode);
+        grants=new[]{"tables:read","dining:customer_read"};
+        using(var legacy=await client.PostAsJsonAsync($"{LiveRoute}/customers/lookup",new{phone="9876543210"}))Assert.Equal(HttpStatusCode.Forbidden,legacy.StatusCode);
+        for(var i=0;i<16;i++)await Lookup("9876543210");
+        using(var limited=await client.PostAsJsonAsync(route,new{phone="9876543210"}))Assert.Equal(HttpStatusCode.TooManyRequests,limited.StatusCode);
+        Assert.Equal(19,calls);
+    }
+
     private static readonly Guid Table = Guid.Parse("40000000-0000-0000-0000-000000000001");
     private static readonly Guid Destination = Guid.Parse("40000000-0000-0000-0000-000000000002");
 

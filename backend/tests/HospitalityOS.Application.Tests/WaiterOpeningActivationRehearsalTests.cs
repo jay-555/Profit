@@ -21,6 +21,7 @@ public sealed class WaiterOpeningActivationRehearsalTests
     {
         Assert.Contains(Permissions.DiningOpenSession,Permissions.All);
         Assert.Contains(Permissions.DiningCustomerAttach,Permissions.All);
+        Assert.Contains(Permissions.DiningCustomerRead,Permissions.All);
         var connection="Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable";
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var ct=timeout.Token;
@@ -37,7 +38,7 @@ public sealed class WaiterOpeningActivationRehearsalTests
         await Sql("INSERT INTO public.tenants(id,name,slug) VALUES(@t,'WTR rehearsal',@slug)",("t",tenant),("slug","wtr-"+tenant.ToString("N")));
         foreach(var u in new[]{actor,second,manager})
             await Sql("INSERT INTO auth.users(id,email) VALUES(@u,@email)",("u",u),("email",u+"@example.invalid"));
-        await Sql("UPDATE public.tenant_roles SET permission_keys=permission_keys || ARRAY['dining:open_session','dining:customer_attach'] WHERE tenant_id=@t AND role_key='waiter'",("t",tenant));
+        await Sql("UPDATE public.tenant_roles SET permission_keys=permission_keys || ARRAY['dining:open_session','dining:customer_attach','dining:customer_read'] WHERE tenant_id=@t AND role_key='waiter'",("t",tenant));
         async Task<Guid> Member(Guid user,string role)=>(Guid)(await Sql("INSERT INTO public.tenant_members(tenant_id,user_id,role) VALUES(@t,@u,@r) RETURNING id",("t",tenant),("u",user),("r",role)))!;
         var member=await Member(actor,"waiter");var secondMember=await Member(second,"waiter");var managerMember=await Member(manager,"manager");
         async Task<Guid> Outlet()=>(Guid)(await Sql("INSERT INTO public.outlets(tenant_id,name) VALUES(@t,@n) RETURNING id",("t",tenant),("n",Guid.NewGuid().ToString())))!;
@@ -228,6 +229,22 @@ public sealed class WaiterOpeningActivationRehearsalTests
         Assert.NotEqual(sharedId,await CustomerId(isolated,sharedPhone));
         Assert.Equal("Other tenant",(await repo.FindCustomerAsync(isolated,isolatedOutlet,isolatedOwner,sharedPhone,ct))?.Name);
         Assert.Equal(winner,await repo.FindCustomerAsync(tenant,outlet,owner,sharedPhone,ct));
+        Assert.Equal(winner,await repo.FindScopedCustomerAsync(tenant,outlet,actor,sharedPhone,ct));
+        Assert.Equal(winner,await repo.FindScopedCustomerAsync(tenant,other,second,sharedPhone,ct));
+        var unnamed=await repo.FindScopedCustomerAsync(tenant,outlet,actor,"+917654321098",ct);
+        Assert.NotNull(unnamed);Assert.Null(unnamed!.Name);
+        Assert.Null(await repo.FindScopedCustomerAsync(tenant,outlet,actor,"+917654321099",ct));
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.FindScopedCustomerAsync(tenant,outlet,actor,"7654321011",ct));
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.FindScopedCustomerAsync(tenant,other,actor,sharedPhone,ct));
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.FindScopedCustomerAsync(isolated,isolatedOutlet,actor,sharedPhone,ct));
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.FindScopedCustomerAsync(tenant,outlet,manager,sharedPhone,ct));
+        // Permission revoked independently of membership and outlet assignment.
+        await Sql("INSERT INTO public.tenant_permission_overrides(member_id,permission_key,allowed) VALUES(@m,'dining:customer_read',false)",("m",member));
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.FindScopedCustomerAsync(tenant,outlet,actor,sharedPhone,ct));
+        await Sql("DELETE FROM public.tenant_permission_overrides WHERE member_id=@m AND permission_key='dining:customer_read'",("m",member));
+        Assert.Equal(winner,await repo.FindScopedCustomerAsync(tenant,outlet,actor,sharedPhone,ct));
+        await Sql("DELETE FROM public.staff_outlet_assignments WHERE member_id=@m AND outlet_id=@o",("m",secondMember),("o",other));
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.FindScopedCustomerAsync(tenant,other,second,sharedPhone,ct));
         var isolatedSession=(await repo.ReadAsync(isolated,isolatedOutlet,isolatedOwner,ct)).Single(x=>x.TableId==isolatedTable).SessionId!.Value;
         Assert.False((await repo.ReadSessionCustomerAsync(tenant,outlet,owner,isolatedSession,ct)).SessionExists);
         await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.ReadSessionCustomerAsync(isolated,isolatedOutlet,owner,isolatedSession,ct));
