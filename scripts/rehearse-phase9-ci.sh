@@ -54,8 +54,10 @@ p -f "$tmp/package.sql"
 p -f supabase/tests/staff_catalog_security_gate.sql
 p -f supabase/tests/order_security_release_gate.sql
 p -f supabase/tests/dining_customer_security_gate.sql
+p -f supabase/tests/waiter_opening_operations_gate.sql
 p <<'SQL'
 INSERT INTO auth.users(id,email) VALUES ('20000000-0000-0000-0000-000000000001','fixture@example.invalid');
 INSERT INTO public.tenants(id,name,slug) VALUES ('10000000-0000-0000-0000-000000000001','Fixture','fixture');
 INSERT INTO public.tenant_members(tenant_id,user_id,role) VALUES ('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','owner');
 SQL
+p -f supabase/tests/waiter_opening_receipt_constraints_gate.sql

@@ -1,0 +1,118 @@
+const {test,expect}=require('@playwright/test');
+const {createHmac,randomUUID}=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const tenant='71000000-0000-0000-0000-000000000001',outlet='74000000-0000-0000-0000-000000000001',other='74000000-0000-0000-0000-000000000002';
+const waiter='72000000-0000-0000-0000-000000000001',owner='72000000-0000-0000-0000-000000000002',table='76000000-0000-0000-0000-000000000001';
+const live='/api/tenants/current/live-tables',orders='/api/tenants/current/orders',origin='http://127.0.0.1:4200';
+function token(id){
+ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
+ const now=Math.floor(Date.now()/1000);
+ const body=encode({alg:'HS256',typ:'JWT'})+'.'+encode({sub:id,role:'authenticated',aud:'authenticated',iss:process.env.Supabase__Url+'/auth/v1',iat:now,exp:now+3600});
+ return body+'.'+createHmac('sha256',process.env.Supabase__JwtSecret).update(body).digest('base64url');
+}
+async function contextFor(browser,id){
+ const context=await browser.newContext({baseURL:origin,serviceWorkers:'block'});
+ const jwt=token(id);
+ await context.addInitScript(({id,jwt,tenant,outlet})=>{
+  localStorage.setItem('sb-your_project_ref-auth-token',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',token_type:'bearer',expires_in:3600,expires_at:Math.floor(Date.now()/1000)+3600,user:{id,aud:'authenticated',role:'authenticated',email:'fixture@example.invalid',app_metadata:{},user_metadata:{},created_at:new Date().toISOString()}}));
+  localStorage.setItem('hospitality_os_active_tenant_id',tenant);
+  sessionStorage.setItem('hos_outlet_'+id+'_'+tenant,outlet);
+ },{id,jwt,tenant,outlet});
+ await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+ return {context,headers:{Authorization:'Bearer '+jwt,'X-Tenant-Id':tenant,'X-Outlet-Id':outlet}};
+}
+async function status(response,expected){
+ expect(response.status(),await response.text()).toBe(expected);
+ return expected===204?null:response.json();
+}
+test('real waiter onboarding, occupied review, paging and POS authorization',async({browser})=>{
+ expect(process.env.GITHUB_ACTIONS).toBe('true');
+ const w=await contextFor(browser,waiter),p=await contextFor(browser,owner);
+ try{
+  const page=await w.context.newPage();
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/waiter');
+  const select=page.getByRole('button',{name:'Select table WTR-01'});
+  await select.click();
+  await page.getByLabel('Number of guests').fill('5');
+  await expect(page.getByRole('button',{name:'Continue to customer details'})).toBeDisabled();
+  await page.getByLabel('Number of guests').fill('2');
+  await page.getByRole('button',{name:'Continue to customer details'}).click();
+  await expect(page.getByRole('button',{name:'Start dining session'})).toBeDisabled();
+  await page.getByLabel('Phone number').fill('9876543210');
+  await expect(page.getByText('New customer',{exact:true})).toBeVisible();
+  await page.getByLabel('Name (optional)').fill('Browser Guest');
+  // Commit the real request, then deliberately lose only its response.
+  let lostPayload,lostReceipt;
+  await page.route('**/open-scoped',async route=>{
+    const response=await route.fetch();
+    expect(response.status()).toBe(200);
+    lostPayload=route.request().postDataJSON();lostReceipt=await response.json();
+    await route.abort('failed');
+  },{times:1});
+  await page.getByRole('button',{name:'Start dining session'}).click();
+  await expect(page.getByRole('button',{name:'Recover opening'})).toBeVisible();
+  const opened=page.waitForResponse(x=>x.url().endsWith('/open-scoped')&&x.request().method()==='POST');
+  await page.getByRole('button',{name:'Recover opening'}).click();
+  const response=await opened;expect(response.status()).toBe(200);
+  const receipt=await response.json(),payload=response.request().postDataJSON(),session=receipt.sessionId;
+  expect(payload).toEqual(lostPayload);expect(receipt).toEqual(lostReceipt);
+  await expect(page.getByRole('button',{name:'Recover opening'})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+  const replay=await status(await w.context.request.post(live+'/'+table+'/open-scoped',{headers:w.headers,data:payload}),200);
+  expect(replay.sessionId).toBe(session);
+  const review=page.getByRole('button',{name:'Review session for table WTR-01'});
+  await expect(review).toBeVisible();
+  await review.click();
+  const panel=page.getByRole('region',{name:'Verified dining session'});
+  await expect(panel).toContainText('Browser Guest');
+  await expect(panel).toContainText('+919876543210');
+  await expect(panel).toContainText('No orders on this session yet.');
+  await page.getByRole('button',{name:'Close session details'}).click();
+  const pos=await p.context.newPage();
+  await pos.goto('/live-tables');
+  await expect(pos.locator('button.live-table').filter({hasText:'WTR-01'})).toHaveAttribute('data-status','occupied');
+  const legacy=await status(await p.context.request.get(live+'/sessions/'+session+'/customer',{headers:p.headers}),200);
+  expect(legacy.customer.phone).toBe('+919876543210');
+  // Use the real POS-authorized API to populate enough rounds for two pages.
+  const populated=randomUUID(),menu='79000000-0000-0000-0000-000000000001';
+  const kot='/api/tenants/current/kot';
+  for(let i=0;i<50;i++)await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:randomUUID(),sessionId:session}}),201);
+  await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:populated,sessionId:session}}),201);
+  await status(await p.context.request.post(orders+'/'+populated+'/items',{headers:p.headers,data:{itemId:randomUUID(),menuItemId:menu,version:0,quantity:2,notes:'Less sugar'}}),200);
+  await status(await p.context.request.post(orders+'/'+populated+'/confirm',{headers:p.headers,data:{version:1}}),200);
+  const dispatch=await status(await p.context.request.post(kot+'/dispatch',{headers:p.headers,data:{orderId:populated,dispatchId:randomUUID(),version:2}}),201);
+  expect(dispatch).toHaveLength(1);
+  const ticket=dispatch[0].id;
+  await page.getByRole('button',{name:'Refresh floor'}).click();
+  await review.click();
+  await expect(panel).toContainText('Orders 1–50',{timeout:60000});
+  await panel.getByRole('button',{name:'Next orders'}).click();
+  await expect(panel).toContainText('Orders 51–51',{timeout:60000});
+  await expect(panel.getByRole('button',{name:'Next orders'})).toBeDisabled();
+  await panel.getByRole('button',{name:'Previous orders'}).click();
+  await expect(panel).toContainText('Orders 1–50',{timeout:60000});
+  // Find the populated round on whichever page the server's sort places it.
+  const tea=panel.getByText('2 × Browser Tea',{exact:true});
+  if(!await tea.isVisible())await panel.getByRole('button',{name:'Next orders'}).click();
+  await expect(tea).toBeVisible({timeout:60000});
+  await expect(panel).toContainText('Less sugar');
+  await expect(panel).toContainText('Browser kitchen · queued');
+  expect((await w.context.request.post(kot+'/tickets/'+ticket+'/start',{headers:w.headers,data:{version:0}})).status()).toBe(403);
+  await status(await p.context.request.post(kot+'/tickets/'+ticket+'/start',{headers:p.headers,data:{version:0}}),200);
+  await page.getByRole('button',{name:'Refresh floor'}).click();
+  await review.click();
+  await expect(panel).toBeVisible({timeout:60000});
+  if(!await panel.getByText('2 × Browser Tea',{exact:true}).isVisible())await panel.getByRole('button',{name:'Next orders'}).click();
+  await expect(panel).toContainText('Browser kitchen · preparing',{timeout:60000});
+  expect((await w.context.request.post(live+'/'+table+'/close',{headers:w.headers,data:{version:1}})).status()).toBe(403);
+  expect((await w.context.request.get(live+'/sessions/'+session+'/customer',{headers:w.headers})).status()).toBe(403);
+  expect((await w.context.request.get(live,{headers:{...w.headers,'X-Outlet-Id':other}})).status()).toBe(403);
+  // Revoke actual assigned outlet, then prove server denial and stale UI removal.
+  execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',"DELETE FROM public.staff_outlet_assignments WHERE member_id='73000000-0000-0000-0000-000000000001' AND outlet_id='74000000-0000-0000-0000-000000000001'"]);
+  expect((await w.context.request.get(live+'/sessions/'+session+'/customer-scoped',{headers:w.headers})).status()).toBe(403);
+  await page.getByRole('button',{name:'Refresh floor'}).click();
+  await expect(panel).toHaveCount(0);
+  expect((await p.context.request.get(live+'/'+table,{headers:p.headers})).status()).toBe(200);
+ }finally{await w.context.close();await p.context.close();}
+});

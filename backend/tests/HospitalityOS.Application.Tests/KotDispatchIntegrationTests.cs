@@ -19,7 +19,7 @@ public sealed class KotDispatchIntegrationTests
         var dining=new LiveDiningRepository(config);
         var orders=new OrderRepository(config);
         var kot=new KotRepository(config);
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(180));
         var ct=timeout.Token;
         await using var db=new NpgsqlConnection(connection);
         await db.OpenAsync(ct);
@@ -98,6 +98,470 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(404,(await kot.OrderTicketsAsync(foreignTenant,foreignOutlet,foreignActor,order,ct)).StatusCode);
             Assert.Equal(404,(await kot.OrderTicketsAsync(tenant,outlet,actor,Guid.NewGuid(),ct)).StatusCode);
             await Assert.ThrowsAsync<LiveDiningAccessException>(()=>kot.OrderTicketsAsync(tenant,outlet,Guid.NewGuid(),order,ct));
+            // WTR-2.7.4a: transfer a real confirmed order with committed kitchen tickets.
+            // Capture repository-visible data as well as immutable IDs and audit cardinality.
+            var transferTarget=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'KOT transfer',4) RETURNING id",("o",outlet),("a",area)))!;
+            var narrowTarget=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'KOT small',1) RETURNING id",("o",outlet),("a",area)))!;
+            var foreignArea=(Guid)(await Sql("INSERT INTO public.dining_areas(outlet_id,name) VALUES(@o,'Other outlet transfer') RETURNING id",("o",other)))!;
+            var foreignTarget=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Foreign target',4) RETURNING id",("o",other),("a",foreignArea)))!;
+            var originalTable=table;
+            var original=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==originalTable);
+            var originalCustomer=await dining.ReadSessionCustomerAsync(tenant,outlet,actor,session,ct);
+            Assert.True(originalCustomer.SessionExists);Assert.Equal(customerPhone,originalCustomer.Customer?.Phone);
+            var originalOrder=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,order,ct)).Data);
+            var originalTickets=Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,order,ct)).Data).OrderBy(x=>x.Id).ToArray();
+            async Task<SessionOrderSummary> TransferSummary(){
+                var result=await orders.SessionSummariesAsync(tenant,outlet,actor,new[]{session},ct);
+                Assert.Equal(200,result.StatusCode);
+                return Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(result.Data));
+            }
+            var originalSummary=await TransferSummary();
+            Assert.Equal(1L,originalSummary.ConfirmedCount);Assert.Equal(300m,originalSummary.ConfirmedSubtotal);
+            Assert.Equal(0m,originalSummary.DraftSubtotal);
+            async Task<string> TransferSnapshot(){
+                // jsonb arrays ordered by stable primary keys compare complete stored rows.
+                var result=await Sql("""
+                    SELECT jsonb_build_object(
+                      'customer', (SELECT to_jsonb(c) FROM public.restaurant_customers c WHERE c.id=@customer),
+                      'link', (SELECT to_jsonb(c) FROM public.dining_session_customers c WHERE c.session_id=@session),
+                      'orders', (SELECT jsonb_agg(to_jsonb(o) ORDER BY o.id) FROM public.restaurant_orders o WHERE o.session_id=@session),
+                      'items', (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM public.restaurant_order_items i WHERE i.order_id=@order),
+                      'orderEvents', (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.version) FROM public.restaurant_order_events e WHERE e.order_id=@order),
+                      'tickets', (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.id) FROM public.restaurant_kot_tickets k WHERE k.order_id=@order),
+                      'lines', (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.id) FROM public.restaurant_kot_lines k WHERE k.order_id=@order),
+                      'kitchenEvents', (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.ticket_id,e.version) FROM public.restaurant_kot_events e WHERE e.order_id=@order)
+                    )::text
+                    """,("customer",customerId),("session",session),("order",order));
+                return Assert.IsType<string>(result);
+            }
+            var originalSnapshot=await TransferSnapshot();
+            Assert.Equal(409,(await dining.TransferAsync(tenant,outlet,actor,originalTable,transferTarget,original.Version+1,0,ct)).StatusCode);
+            Assert.Equal(409,(await dining.TransferAsync(tenant,outlet,actor,originalTable,transferTarget,original.Version,1,ct)).StatusCode);
+            Assert.Equal(400,(await dining.TransferAsync(tenant,outlet,actor,originalTable,narrowTarget,original.Version,0,ct)).StatusCode);
+            Assert.Equal(404,(await dining.TransferAsync(tenant,outlet,actor,originalTable,foreignTarget,original.Version,0,ct)).StatusCode);
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>dining.TransferAsync(tenant,outlet,foreignActor,originalTable,transferTarget,original.Version,0,ct));
+            Assert.Equal(original,(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==originalTable));
+            Assert.Equal(originalSnapshot,await TransferSnapshot());
+            Assert.Equal(originalSummary,await TransferSummary());
+            Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,originalTable,transferTarget,original.Version,0,ct)).StatusCode);
+            var transferredFloor=await dining.ReadAsync(tenant,outlet,actor,ct);
+            var oldTable=transferredFloor.Single(x=>x.TableId==originalTable);
+            Assert.Equal("cleaning",oldTable.Status);Assert.Null(oldTable.SessionId);Assert.Equal(original.Version+1,oldTable.Version);
+            var newTable=transferredFloor.Single(x=>x.TableId==transferTarget);
+            Assert.Equal("occupied",newTable.Status);Assert.Equal(session,newTable.SessionId);Assert.Equal(original.GuestCount,newTable.GuestCount);Assert.Equal(1L,newTable.Version);
+            Assert.Single(transferredFloor.Where(x=>x.SessionId==session));
+            Assert.Equal(1L,await Sql("SELECT count(*) FROM public.dining_session_table_assignments WHERE session_id=@s AND released_at IS NULL",("s",session)));
+            Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,session,ct));
+            var afterTransferOrder=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,order,ct)).Data);
+            Assert.Equal(originalOrder.Order,afterTransferOrder.Order);
+            Assert.Equal(originalOrder.Subtotal,afterTransferOrder.Subtotal);
+            var transferOrders=Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,session,0,50,ct)).Data);
+            Assert.Equal(originalOrder.Order,Assert.Single(transferOrders.Orders));
+            Assert.Equal(originalTickets,Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,order,ct)).Data).OrderBy(x=>x.Id).ToArray());
+            Assert.Equal(originalSummary,await TransferSummary());
+            Assert.Equal(originalSnapshot,await TransferSnapshot());
+            // Transfer must not trigger another dispatch or permit a fresh dispatch ID.
+            Assert.Equal(200,(await Send(dispatch,3)).StatusCode);
+            Assert.Equal(409,(await Send(Guid.NewGuid(),3)).StatusCode);
+            Assert.Equal(originalSnapshot,await TransferSnapshot());
+            Assert.Equal(409,(await dining.TransferAsync(tenant,outlet,actor,originalTable,transferTarget,original.Version,0,ct)).StatusCode);
+            Assert.Equal(409,(await dining.ChangeAsync(tenant,outlet,actor,transferTarget,LiveTableAction.Close,newTable.Version,null,ct)).StatusCode);
+            // Continue the existing kitchen, billing, payment and close regression on the moved table.
+            table=transferTarget;
+            // WTR-2.7.4b: merge an available table into the transferred visit.
+            // Independent occupied sessions are never consolidated by this operation.
+            var mergeTarget=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'KOT merge',4) RETURNING id",("o",outlet),("a",area)))!;
+            var independentTable=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Independent visit',4) RETURNING id",("o",outlet),("a",area)))!;
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,independentTable,LiveTableAction.Open,0,1,ct)).StatusCode);
+            var independent=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==independentTable);
+            Assert.NotNull(independent.SessionId);Assert.NotEqual(session,independent.SessionId);
+            var beforeMergeFloor=await dining.ReadAsync(tenant,outlet,actor,ct);
+            var mergeSource=beforeMergeFloor.Single(x=>x.TableId==table);
+            var mergeDestination=beforeMergeFloor.Single(x=>x.TableId==mergeTarget);
+            var beforeMergeSnapshot=await TransferSnapshot();
+            var beforeMergeSummary=await TransferSummary();
+            Assert.Equal(400,(await dining.MergeAsync(tenant,outlet,actor,table,table,mergeSource.Version,mergeSource.Version,ct)).StatusCode);
+            Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,mergeTarget,mergeSource.Version+1,mergeDestination.Version,ct)).StatusCode);
+            Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,mergeTarget,mergeSource.Version,mergeDestination.Version+1,ct)).StatusCode);
+            Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,independentTable,mergeSource.Version,independent.Version,ct)).StatusCode);
+            Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,originalTable,mergeSource.Version,oldTable.Version,ct)).StatusCode);
+            Assert.Equal(404,(await dining.MergeAsync(tenant,outlet,actor,table,foreignTarget,mergeSource.Version,0,ct)).StatusCode);
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>dining.MergeAsync(tenant,outlet,foreignActor,table,mergeTarget,mergeSource.Version,mergeDestination.Version,ct));
+            var rejectedMergeFloor=await dining.ReadAsync(tenant,outlet,actor,ct);
+            Assert.Equal(beforeMergeFloor.OrderBy(x=>x.TableId).ToArray(),rejectedMergeFloor.OrderBy(x=>x.TableId).ToArray());
+            Assert.Equal(beforeMergeSnapshot,await TransferSnapshot());
+            Assert.Equal(beforeMergeSummary,await TransferSummary());
+            Assert.Equal(204,(await dining.MergeAsync(tenant,outlet,actor,table,mergeTarget,mergeSource.Version,mergeDestination.Version,ct)).StatusCode);
+            var mergedFloor=await dining.ReadAsync(tenant,outlet,actor,ct);
+            var mergedMembers=mergedFloor.Where(x=>x.SessionId==session).OrderBy(x=>x.TableId).ToArray();
+            Assert.Equal(new[]{table,mergeTarget}.OrderBy(x=>x).ToArray(),mergedMembers.Select(x=>x.TableId).ToArray());
+            Assert.All(mergedMembers,x=>{Assert.Equal("occupied",x.Status);Assert.Equal(original.GuestCount,x.GuestCount);});
+            Assert.Equal(8,mergedMembers.Sum(x=>x.Seats));
+            var mergedSource=mergedMembers.Single(x=>x.TableId==table);
+            var mergedDestination=mergedMembers.Single(x=>x.TableId==mergeTarget);
+            Assert.Equal(mergeSource.Version+1,mergedSource.Version);
+            Assert.Equal(mergeDestination.Version+1,mergedDestination.Version);
+            Assert.Equal(2L,await Sql("SELECT count(*) FROM public.dining_session_table_assignments WHERE session_id=@s AND released_at IS NULL",("s",session)));
+            Assert.Equal(independent,mergedFloor.Single(x=>x.TableId==independentTable));
+            Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,session,ct));
+            Assert.Equal(beforeMergeSnapshot,await TransferSnapshot());
+            var mergedOrders=Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,session,0,50,ct)).Data);
+            Assert.Equal(originalOrder.Order,Assert.Single(mergedOrders.Orders));
+            Assert.Equal(originalTickets,Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,order,ct)).Data).OrderBy(x=>x.Id).ToArray());
+            Assert.Equal(beforeMergeSummary,await TransferSummary());
+            // Even duplicate session IDs from linked tables must aggregate exactly once.
+            var duplicateSummary=await orders.SessionSummariesAsync(tenant,outlet,actor,mergedMembers.Select(x=>x.SessionId!.Value).ToArray(),ct);
+            Assert.Equal(200,duplicateSummary.StatusCode);
+            Assert.Equal(beforeMergeSummary,Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(duplicateSummary.Data)));
+            Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,mergeTarget,mergedSource.Version,mergedDestination.Version,ct)).StatusCode);
+            Assert.Equal(409,(await dining.ChangeAsync(tenant,outlet,actor,mergeTarget,LiveTableAction.Close,mergedDestination.Version,null,ct)).StatusCode);
+            Assert.Equal(200,(await Send(dispatch,3)).StatusCode);
+            Assert.Equal(409,(await Send(Guid.NewGuid(),3)).StatusCode);
+            Assert.Equal(beforeMergeSnapshot,await TransferSnapshot());
+            // WTR-2.7.4c: release a linked table without changing the visit.
+            var beforeReleaseFloor=await dining.ReadAsync(tenant,outlet,actor,ct);
+            var beforeReleaseSnapshot=await TransferSnapshot();
+            var beforeReleaseSummary=await TransferSummary();
+            Assert.Equal(400,(await dining.ReleaseAsync(tenant,outlet,actor,Guid.Empty,0,ct)).StatusCode);
+            Assert.Equal(400,(await dining.ReleaseAsync(tenant,outlet,actor,mergeTarget,-1,ct)).StatusCode);
+            Assert.Equal(409,(await dining.ReleaseAsync(tenant,outlet,actor,mergeTarget,mergedDestination.Version-1,ct)).StatusCode);
+            Assert.Equal(409,(await dining.ReleaseAsync(tenant,outlet,actor,independentTable,independent.Version,ct)).StatusCode);
+            Assert.Equal(409,(await dining.ReleaseAsync(tenant,outlet,actor,foreignTarget,0,ct)).StatusCode);
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>dining.ReleaseAsync(tenant,outlet,foreignActor,mergeTarget,mergedDestination.Version,ct));
+            Assert.Equal(beforeReleaseFloor.OrderBy(x=>x.TableId).ToArray(),(await dining.ReadAsync(tenant,outlet,actor,ct)).OrderBy(x=>x.TableId).ToArray());
+            Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());
+            Assert.Equal(beforeReleaseSummary,await TransferSummary());
+
+            // Capacity boundary: a 2-guest visit on a 4-seat + 1-seat group cannot
+            // release the 4-seat member, but can release the 1-seat member.
+            // Use an independent real session, not a direct guest-count mutation.
+            var capacitySource=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Release capacity',4) RETURNING id",("o",outlet),("a",area)))!;
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,capacitySource,LiveTableAction.Open,0,2,ct)).StatusCode);
+            var capacityFloor=await dining.ReadAsync(tenant,outlet,actor,ct);
+            var capacityStart=capacityFloor.Single(x=>x.TableId==capacitySource);
+            var narrowStart=capacityFloor.Single(x=>x.TableId==narrowTarget);
+            Assert.Equal(204,(await dining.MergeAsync(tenant,outlet,actor,capacitySource,narrowTarget,capacityStart.Version,narrowStart.Version,ct)).StatusCode);
+            var capacityGroup=(await dining.ReadAsync(tenant,outlet,actor,ct)).Where(x=>x.SessionId==capacityStart.SessionId).OrderBy(x=>x.TableId).ToArray();
+            Assert.Equal(2,capacityGroup.Length);
+            var capacityLarge=capacityGroup.Single(x=>x.TableId==capacitySource);
+            var capacitySmall=capacityGroup.Single(x=>x.TableId==narrowTarget);
+            Assert.Equal(400,(await dining.ReleaseAsync(tenant,outlet,actor,capacitySource,capacityLarge.Version,ct)).StatusCode);
+            Assert.Equal(capacityGroup,(await dining.ReadAsync(tenant,outlet,actor,ct)).Where(x=>x.SessionId==capacityStart.SessionId).OrderBy(x=>x.TableId).ToArray());
+            Assert.Equal(204,(await dining.ReleaseAsync(tenant,outlet,actor,narrowTarget,capacitySmall.Version,ct)).StatusCode);
+            var capacityRemaining=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==capacitySource);
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,capacitySource,LiveTableAction.Close,capacityRemaining.Version,null,ct)).StatusCode);
+
+            Assert.Equal(204,(await dining.ReleaseAsync(tenant,outlet,actor,mergeTarget,mergedDestination.Version,ct)).StatusCode);
+            var releasedFloor=await dining.ReadAsync(tenant,outlet,actor,ct);
+            var releasedMember=releasedFloor.Single(x=>x.TableId==mergeTarget);
+            var remainingMember=Assert.Single(releasedFloor.Where(x=>x.SessionId==session));
+            Assert.Equal(table,remainingMember.TableId);
+            Assert.Equal("occupied",remainingMember.Status);
+            Assert.Equal(original.GuestCount,remainingMember.GuestCount);
+            Assert.Equal(mergedSource.Version+1,remainingMember.Version);
+            Assert.Equal("cleaning",releasedMember.Status);
+            Assert.Null(releasedMember.SessionId);Assert.Null(releasedMember.GuestCount);
+            Assert.Equal(mergedDestination.Version+1,releasedMember.Version);
+            Assert.Equal(1L,await Sql("SELECT count(*) FROM public.dining_session_table_assignments WHERE session_id=@s AND released_at IS NULL",("s",session)));
+            Assert.Equal(1L,await Sql("SELECT count(*) FROM public.dining_session_table_assignments WHERE session_id=@s AND table_id=@table AND released_at IS NOT NULL",("s",session),("table",mergeTarget)));
+            Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,session,ct));
+            Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());
+            Assert.Equal(beforeReleaseSummary,await TransferSummary());
+            Assert.Equal(originalOrder.Order,Assert.Single(Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,session,0,50,ct)).Data).Orders));
+            Assert.Equal(originalTickets,Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,order,ct)).Data).OrderBy(x=>x.Id).ToArray());
+            Assert.Equal(409,(await dining.ReleaseAsync(tenant,outlet,actor,mergeTarget,releasedMember.Version,ct)).StatusCode);
+            Assert.Equal(409,(await dining.ReleaseAsync(tenant,outlet,actor,table,mergedSource.Version,ct)).StatusCode);
+            Assert.Equal(409,(await dining.ReleaseAsync(tenant,outlet,actor,table,remainingMember.Version,ct)).StatusCode);
+            Assert.Equal(409,(await dining.ChangeAsync(tenant,outlet,actor,mergeTarget,LiveTableAction.Open,releasedMember.Version,1,ct)).StatusCode);
+
+            // A released table becomes reusable only after cleaning. Its next
+            // visit must be isolated from the previous visit's customer/orders/KOT.
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,mergeTarget,LiveTableAction.Ready,releasedMember.Version,null,ct)).StatusCode);
+            var readyMember=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==mergeTarget);
+            Assert.Equal("available",readyMember.Status);Assert.Null(readyMember.SessionId);
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,mergeTarget,LiveTableAction.Open,readyMember.Version,1,ct)).StatusCode);
+            var reusedMember=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==mergeTarget);
+            Assert.NotNull(reusedMember.SessionId);Assert.NotEqual(session,reusedMember.SessionId);
+            var reuseSession=reusedMember.SessionId!.Value;
+            var reuseCustomer=await dining.ReadSessionCustomerAsync(tenant,outlet,actor,reuseSession,ct);
+            Assert.True(reuseCustomer.SessionExists);Assert.Null(reuseCustomer.Customer);
+            var reuseOrders=await orders.ListAsync(tenant,outlet,actor,reuseSession,0,50,ct);
+            Assert.Equal(200,reuseOrders.StatusCode);Assert.Empty(Assert.IsType<OrderPage>(reuseOrders.Data).Orders);
+            var reuseSummaryResult=await orders.SessionSummariesAsync(tenant,outlet,actor,new[]{reuseSession},ct);
+            Assert.Equal(200,reuseSummaryResult.StatusCode);
+            Assert.Equal(new SessionOrderSummary(reuseSession,"INR",0,0,0,0,0m,0m),Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(reuseSummaryResult.Data)));
+            Assert.Equal(409,(await dining.ReleaseAsync(tenant,outlet,actor,mergeTarget,releasedMember.Version,ct)).StatusCode);
+            Assert.Equal(reusedMember,(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==mergeTarget));
+            Assert.Equal(200,(await Send(dispatch,3)).StatusCode);
+            Assert.Equal(409,(await Send(Guid.NewGuid(),3)).StatusCode);
+            Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());
+            Assert.Equal(beforeReleaseSummary,await TransferSummary());
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,mergeTarget,LiveTableAction.Close,reusedMember.Version,null,ct)).StatusCode);
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,independentTable,LiveTableAction.Close,independent.Version,null,ct)).StatusCode);
+            Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());
+            Assert.Equal(beforeReleaseSummary,await TransferSummary());
+            // WTR-2.7.4d: independent visit with ordering rounds on each side of
+            // physical table changes. Cancel its drafts before closure so the
+            // existing confirmed-order billing acceptance remains independent.
+            var journeyA=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Journey A',4) RETURNING id",("o",outlet),("a",area)))!;
+            var journeyB=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Journey B',4) RETURNING id",("o",outlet),("a",area)))!;
+            var journeyC=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Journey C',4) RETURNING id",("o",outlet),("a",area)))!;
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyA,LiveTableAction.Open,0,2,ct,new(customerPhone,"Do not replace saved name"))).StatusCode);
+            async Task<LiveTableDto> JourneyTable(Guid id)=>(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==id);
+            var journeySession=(await JourneyTable(journeyA)).SessionId!.Value;
+            Assert.NotEqual(session,journeySession);
+            Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,journeySession,ct));
+            Assert.Equal(customerId,await Sql("SELECT customer_id FROM public.dining_session_customers WHERE session_id=@s",("s",journeySession)));
+            var journeyRounds=new List<(Guid Id,OrderHeader Header,Guid Item,int Quantity,string Notes)>();
+            async Task AddJourneyRound(Guid selected,int quantity){
+                var selectedRow=await JourneyTable(selected);
+                Assert.Equal(journeySession,selectedRow.SessionId);
+                var id=Guid.NewGuid();var item=Guid.NewGuid();var note="Round "+(journeyRounds.Count+1);
+                Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,journeySession,id,ct)).StatusCode);
+                Assert.Equal(200,(await orders.CreateAsync(tenant,outlet,actor,journeySession,id,ct)).StatusCode);
+                Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,id,item,menuB,0,quantity,note,OrderItemAction.Add,ct)).StatusCode);
+                var saved=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,id,ct)).Data);
+                journeyRounds.Add((id,saved.Order,item,quantity,note));
+            }
+            async Task VerifyJourney(){
+                var listed=Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,journeySession,0,50,ct)).Data);
+                Assert.Equal(journeyRounds.Select(x=>x.Id).OrderBy(x=>x).ToArray(),listed.Orders.Select(x=>x.Id).OrderBy(x=>x).ToArray());
+                foreach(var round in journeyRounds){
+                    var saved=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,round.Id,ct)).Data);
+                    Assert.Equal(round.Header,saved.Order);var line=Assert.Single(saved.Items);
+                    Assert.Equal(round.Item,line.Id);Assert.Equal(round.Quantity,line.Quantity);Assert.Equal(round.Notes,line.Notes);
+                    Assert.Equal(100m*round.Quantity,saved.Subtotal);
+                    Assert.Empty(Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,round.Id,ct)).Data));
+                }
+                var summaryResult=await orders.SessionSummariesAsync(tenant,outlet,actor,new[]{journeySession},ct);
+                Assert.Equal(200,summaryResult.StatusCode);
+                Assert.Equal(new SessionOrderSummary(journeySession,"INR",journeyRounds.Count,0,0,0,100m*journeyRounds.Sum(x=>x.Quantity),0m),Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(summaryResult.Data)));
+                Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,journeySession,ct));
+                Assert.Equal(1L,await Sql("SELECT count(*) FROM public.restaurant_customers WHERE tenant_id=@t AND phone=@p",("t",tenant),("p",customerPhone)));
+                Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());Assert.Equal(beforeReleaseSummary,await TransferSummary());
+            }
+            await AddJourneyRound(journeyA,1);await VerifyJourney();
+            Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,journeyA,journeyB,(await JourneyTable(journeyA)).Version,0,ct)).StatusCode);
+            await AddJourneyRound(journeyB,2);await VerifyJourney();
+            Assert.Equal(204,(await dining.MergeAsync(tenant,outlet,actor,journeyB,journeyC,(await JourneyTable(journeyB)).Version,0,ct)).StatusCode);
+            await AddJourneyRound(journeyC,3);await VerifyJourney();
+            Assert.Equal(204,(await dining.ReleaseAsync(tenant,outlet,actor,journeyB,(await JourneyTable(journeyB)).Version,ct)).StatusCode);
+            await AddJourneyRound(journeyC,4);await VerifyJourney();
+            var releasedJourney=await JourneyTable(journeyB);
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyB,LiveTableAction.Ready,releasedJourney.Version,null,ct)).StatusCode);
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyB,LiveTableAction.Open,(await JourneyTable(journeyB)).Version,1,ct)).StatusCode);
+            var nextJourney=await JourneyTable(journeyB);var nextJourneySession=nextJourney.SessionId!.Value;
+            Assert.NotEqual(journeySession,nextJourneySession);
+            Assert.Null((await dining.ReadSessionCustomerAsync(tenant,outlet,actor,nextJourneySession,ct)).Customer);
+            Assert.Empty(Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,nextJourneySession,0,50,ct)).Data).Orders);
+            Assert.Equal(409,(await orders.CreateAsync(tenant,outlet,actor,nextJourneySession,journeyRounds[0].Id,ct)).StatusCode);
+            await VerifyJourney();
+            // Resolve the draft rounds through the real cancellation API; preserve their history.
+            foreach(var round in journeyRounds)
+                Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,round.Id,round.Header.Version,"Fixture visit ended",ct)).StatusCode);
+            var cancelledSummary=await orders.SessionSummariesAsync(tenant,outlet,actor,new[]{journeySession},ct);
+            Assert.Equal(new SessionOrderSummary(journeySession,"INR",0,0,journeyRounds.Count,0,0m,0m),Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(cancelledSummary.Data)));
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyC,LiveTableAction.Close,(await JourneyTable(journeyC)).Version,null,ct)).StatusCode);
+            Assert.Equal(409,(await orders.CreateAsync(tenant,outlet,actor,journeySession,Guid.NewGuid(),ct)).StatusCode);
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyB,LiveTableAction.Close,nextJourney.Version,null,ct)).StatusCode);
+            Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());
+            // WTR-2.7.4f: race independent connections on the same outlet.
+            // No direct writes to business state: every mutation uses the repository.
+            async Task<Guid> RaceTable(string label)=>(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,@n,4) RETURNING id",("o",outlet),("a",area),("n",label)))!;
+            async Task<LiveTableDto> RaceOpen(Guid id){
+                Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,id,LiveTableAction.Open,0,2,ct)).StatusCode);
+                return await JourneyTable(id);
+            }
+            async Task AssertRaceAssignments(Guid visit,int expected){
+                var members=(await dining.ReadAsync(tenant,outlet,actor,ct)).Where(x=>x.SessionId==visit).ToArray();
+                Assert.Equal(expected,members.Length);Assert.All(members,x=>Assert.Equal("occupied",x.Status));
+                Assert.Equal((long)expected,await Sql("SELECT count(*) FROM public.dining_session_table_assignments WHERE session_id=@s AND released_at IS NULL",("s",visit)));
+                Assert.Equal(0L,await Sql("SELECT count(*) FROM (SELECT table_id FROM public.dining_session_table_assignments WHERE outlet_id=@o AND released_at IS NULL GROUP BY table_id HAVING count(*)>1) x",("o",outlet)));
+            }
+            async Task RaceClose(Guid visit){
+                var member=(await dining.ReadAsync(tenant,outlet,actor,ct)).First(x=>x.SessionId==visit);
+                Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,member.TableId,LiveTableAction.Close,member.Version,null,ct)).StatusCode);
+                await AssertRaceAssignments(visit,0);
+            }
+            var raceSource=await RaceOpen(await RaceTable("Race source"));
+            var raceDestA=await RaceTable("Race destination A");var raceDestB=await RaceTable("Race destination B");
+            var raceVisit=raceSource.SessionId!.Value;
+            var competingTransfers=await Task.WhenAll(
+                dining.TransferAsync(tenant,outlet,actor,raceSource.TableId,raceDestA,raceSource.Version,0,ct),
+                dining.TransferAsync(tenant,outlet,actor,raceSource.TableId,raceDestB,raceSource.Version,0,ct));
+            Assert.Equal(new[]{204,409},competingTransfers.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            await AssertRaceAssignments(raceVisit,1);
+            var raceWinner=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.SessionId==raceVisit);
+            var raceOther=await RaceOpen(await RaceTable("Competing session"));
+            var sharedDestination=await RaceTable("Shared destination");
+            var competingClaims=await Task.WhenAll(
+                dining.TransferAsync(tenant,outlet,actor,raceWinner.TableId,sharedDestination,raceWinner.Version,0,ct),
+                dining.TransferAsync(tenant,outlet,actor,raceOther.TableId,sharedDestination,raceOther.Version,0,ct));
+            Assert.Equal(new[]{204,409},competingClaims.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            await AssertRaceAssignments(raceVisit,1);await AssertRaceAssignments(raceOther.SessionId!.Value,1);
+            var activeRace=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.SessionId==raceVisit);
+            var mergeRaceTarget=await RaceTable("Race merge");var moveRaceTarget=await RaceTable("Race move");
+            var mixedRace=await Task.WhenAll(
+                dining.MergeAsync(tenant,outlet,actor,activeRace.TableId,mergeRaceTarget,activeRace.Version,0,ct),
+                dining.TransferAsync(tenant,outlet,actor,activeRace.TableId,moveRaceTarget,activeRace.Version,0,ct));
+            Assert.Equal(new[]{204,409},mixedRace.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            await AssertRaceAssignments(raceVisit,mixedRace[0].StatusCode==204?2:1);
+            var raceMembers=(await dining.ReadAsync(tenant,outlet,actor,ct)).Where(x=>x.SessionId==raceVisit).ToArray();
+            if(raceMembers.Length==1){
+                var added=await RaceTable("Race release partner");
+                Assert.Equal(204,(await dining.MergeAsync(tenant,outlet,actor,raceMembers[0].TableId,added,raceMembers[0].Version,0,ct)).StatusCode);
+                raceMembers=(await dining.ReadAsync(tenant,outlet,actor,ct)).Where(x=>x.SessionId==raceVisit).ToArray();
+            }
+            var releaseRaceTarget=await RaceTable("Race release transfer");
+            var releaseRace=await Task.WhenAll(
+                dining.ReleaseAsync(tenant,outlet,actor,raceMembers[0].TableId,raceMembers[0].Version,ct),
+                dining.TransferAsync(tenant,outlet,actor,raceMembers[1].TableId,releaseRaceTarget,raceMembers[1].Version,0,ct));
+            Assert.Equal(new[]{204,409},releaseRace.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            await AssertRaceAssignments(raceVisit,releaseRace[0].StatusCode==204?1:2);
+            await RaceClose(raceVisit);await RaceClose(raceOther.SessionId.Value);
+
+            // Order creation and transfer serialize without changing the session ID.
+            var orderRaceSource=await RaceOpen(await RaceTable("Order race source"));
+            var orderRaceDestination=await RaceTable("Order race destination");
+            var orderRaceVisit=orderRaceSource.SessionId!.Value;var raceOrderId=Guid.NewGuid();
+            var raceCreate=orders.CreateAsync(tenant,outlet,actor,orderRaceVisit,raceOrderId,ct);
+            var raceTransfer=dining.TransferAsync(tenant,outlet,actor,orderRaceSource.TableId,orderRaceDestination,orderRaceSource.Version,0,ct);
+            await Task.WhenAll(raceCreate,raceTransfer);
+            Assert.Equal(201,(await raceCreate).StatusCode);Assert.Equal(204,(await raceTransfer).StatusCode);
+            Assert.Equal(orderRaceVisit,Assert.Single(Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,orderRaceVisit,0,50,ct)).Data).Orders).SessionId);
+            Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,raceOrderId,0,"Race fixture resolved",ct)).StatusCode);
+            await RaceClose(orderRaceVisit);
+
+            // Close and create are mutually exclusive: no orphaned active order.
+            var closeRaceSource=await RaceOpen(await RaceTable("Close race"));
+            var closeRaceVisit=closeRaceSource.SessionId!.Value;var closeRaceOrder=Guid.NewGuid();
+            var createAgainstClose=orders.CreateAsync(tenant,outlet,actor,closeRaceVisit,closeRaceOrder,ct);
+            var closeAgainstCreate=dining.ChangeAsync(tenant,outlet,actor,closeRaceSource.TableId,LiveTableAction.Close,closeRaceSource.Version,null,ct);
+            await Task.WhenAll(createAgainstClose,closeAgainstCreate);
+            if((await createAgainstClose).StatusCode==201){
+                Assert.Equal(409,(await closeAgainstCreate).StatusCode);
+                Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,closeRaceOrder,0,"Race fixture resolved",ct)).StatusCode);
+                await RaceClose(closeRaceVisit);
+            }else{
+                Assert.Equal(409,(await createAgainstClose).StatusCode);Assert.Equal(204,(await closeAgainstCreate).StatusCode);
+                Assert.Equal(0L,await Sql("SELECT count(*) FROM public.restaurant_orders WHERE id=@id",("id",closeRaceOrder)));
+            }
+            await AssertRaceAssignments(closeRaceVisit,0);
+            // Concurrent forbidden mutation must not win even when authorized work runs.
+            var authRaceSource=await RaceOpen(await RaceTable("Authorization race"));
+            var authRaceDestination=await RaceTable("Authorization destination");
+            var authRaceForbidden=Assert.ThrowsAsync<LiveDiningAccessException>(()=>dining.TransferAsync(tenant,outlet,foreignActor,authRaceSource.TableId,authRaceDestination,authRaceSource.Version,0,ct));
+            var authRaceAllowed=dining.TransferAsync(tenant,outlet,actor,authRaceSource.TableId,authRaceDestination,authRaceSource.Version,0,ct);
+            await Task.WhenAll(authRaceForbidden,authRaceAllowed);
+            Assert.Equal(204,(await authRaceAllowed).StatusCode);
+            await RaceClose(authRaceSource.SessionId!.Value);
+            Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());
+            Assert.Equal(beforeReleaseSummary,await TransferSummary());
+            // WTR-2.7.4g: prove actual contention using pg_blocking_pids,
+            // rather than assuming Task.WhenAll implies simultaneous DB execution.
+            async Task WaitForBlocked(int blocker,int expected){
+                using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                limit.CancelAfter(TimeSpan.FromSeconds(15));
+                while(true){
+                    var waiting=(long)(await Sql("SELECT count(*) FROM pg_stat_activity WHERE @pid=ANY(pg_blocking_pids(pid))",("pid",blocker)))!;
+                    if(waiting>=expected)return;
+                    await Task.Delay(25,limit.Token);
+                }
+            }
+            var barrierSource=await RaceOpen(await RaceTable("Barrier source"));
+            var barrierA=await RaceTable("Barrier A");var barrierB=await RaceTable("Barrier B");
+            await using(var gate=new NpgsqlConnection(connection)){
+                await gate.OpenAsync(ct);
+                await using var tx=await gate.BeginTransactionAsync(ct);
+                await using(var hold=new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended(@outlet::text,0))",gate,tx)){
+                    hold.Parameters.AddWithValue("outlet",outlet);
+                    await hold.ExecuteNonQueryAsync(ct);
+                }
+                var firstBlocked=dining.TransferAsync(tenant,outlet,actor,barrierSource.TableId,barrierA,barrierSource.Version,0,ct);
+                var secondBlocked=dining.TransferAsync(tenant,outlet,actor,barrierSource.TableId,barrierB,barrierSource.Version,0,ct);
+                try{
+                    // PostgreSQL may report the first queued waiter as the soft
+                    // blocker of the second. Count both direct and indirect waiters.
+                    using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    limit.CancelAfter(TimeSpan.FromSeconds(15));
+                    while(true){
+                        var queued=(long)(await Sql("""
+                            WITH RECURSIVE waiting(pid) AS (
+                              SELECT pid FROM pg_stat_activity WHERE @pid=ANY(pg_blocking_pids(pid))
+                              UNION
+                              SELECT a.pid FROM pg_stat_activity a JOIN waiting w ON w.pid=ANY(pg_blocking_pids(a.pid))
+                            ) SELECT count(*) FROM waiting
+                            """,("pid",gate.ProcessID)))!;
+                        if(queued>=2)break;
+                        await Task.Delay(25,limit.Token);
+                    }
+                    Assert.False(firstBlocked.IsCompleted);Assert.False(secondBlocked.IsCompleted);
+                }finally{await tx.RollbackAsync(CancellationToken.None);}
+                var barrierResults=await Task.WhenAll(firstBlocked,secondBlocked);
+                Assert.Equal(new[]{204,409},barrierResults.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            }
+            await AssertRaceAssignments(barrierSource.SessionId!.Value,1);
+            await RaceClose(barrierSource.SessionId.Value);
+
+            // Revocation commits while the mutation is queued at the tenant
+            // authorization guard. The request must evaluate fresh membership
+            // after acquiring the shared tenant lock, not reuse stale grants.
+            var lifecycleRevokedActor=Guid.NewGuid();
+            await Sql("INSERT INTO auth.users(id,email) VALUES(@a,@email)",("a",lifecycleRevokedActor),("email",lifecycleRevokedActor+"@example.invalid"));
+            try{
+                await Sql("INSERT INTO public.tenant_members(tenant_id,user_id,role) VALUES(@t,@a,'owner')",("t",tenant),("a",lifecycleRevokedActor));
+                var revocationSource=await RaceOpen(await RaceTable("Revocation source"));
+                var revocationDestination=await RaceTable("Revocation destination");
+                Assert.Contains(await dining.ReadAsync(tenant,outlet,lifecycleRevokedActor,ct),x=>x.TableId==revocationSource.TableId);
+                await using(var gate=new NpgsqlConnection(connection)){
+                    await gate.OpenAsync(ct);
+                    await using var tx=await gate.BeginTransactionAsync(ct);
+                    await using(var hold=new NpgsqlCommand("SELECT id FROM public.tenants WHERE id=@tenant FOR UPDATE",gate,tx)){
+                        hold.Parameters.AddWithValue("tenant",tenant);await hold.ExecuteScalarAsync(ct);
+                    }
+                    var queuedMutation=dining.TransferAsync(tenant,outlet,lifecycleRevokedActor,revocationSource.TableId,revocationDestination,revocationSource.Version,0,ct);
+                    try{
+                        await WaitForBlocked(gate.ProcessID,1);
+                        Assert.False(queuedMutation.IsCompleted);
+                        await using var revoke=new NpgsqlCommand("UPDATE public.tenant_members SET is_active=false WHERE tenant_id=@tenant AND user_id=@actor",gate,tx);
+                        revoke.Parameters.AddWithValue("tenant",tenant);revoke.Parameters.AddWithValue("actor",lifecycleRevokedActor);
+                        Assert.Equal(1,await revoke.ExecuteNonQueryAsync(ct));
+                        await tx.CommitAsync(ct);
+                    }catch{try{await tx.RollbackAsync(CancellationToken.None);}catch(InvalidOperationException){}throw;}
+                    await Assert.ThrowsAsync<LiveDiningAccessException>(()=>queuedMutation);
+                }
+                Assert.Equal(revocationSource,await JourneyTable(revocationSource.TableId));
+                Assert.Equal("available",(await JourneyTable(revocationDestination)).Status);
+                await AssertRaceAssignments(revocationSource.SessionId!.Value,1);
+                await RaceClose(revocationSource.SessionId.Value);
+            }finally{
+                await Sql("DELETE FROM public.tenant_members WHERE tenant_id=@t AND user_id=@a",("t",tenant),("a",lifecycleRevokedActor));
+                await Sql("DELETE FROM auth.users WHERE id=@a",("a",lifecycleRevokedActor));
+            }
+
+            // Force an assignment INSERT failure after the original assignment
+            // was released. The unique-violation handler must roll everything back.
+            var rollbackSource=await RaceOpen(await RaceTable("Rollback source"));
+            var rollbackDestination=await RaceTable("Rollback destination");
+            var rollbackVisit=rollbackSource.SessionId!.Value;
+            var rollbackBefore=await dining.ReadAsync(tenant,outlet,actor,ct);
+            await Sql("CREATE FUNCTION public.wtr_lifecycle_fixture_fail() RETURNS trigger LANGUAGE plpgsql AS $wtr$ BEGIN IF NEW.table_id::text=TG_ARGV[0] THEN RAISE EXCEPTION 'fixture assignment failure' USING ERRCODE='23505'; END IF; RETURN NEW; END; $wtr$");
+            try{
+                await Sql("CREATE TRIGGER wtr_lifecycle_fixture_fail BEFORE INSERT ON public.dining_session_table_assignments FOR EACH ROW EXECUTE FUNCTION public.wtr_lifecycle_fixture_fail('"+rollbackDestination.ToString("D")+"')");
+                Assert.Equal(409,(await dining.TransferAsync(tenant,outlet,actor,rollbackSource.TableId,rollbackDestination,rollbackSource.Version,0,ct)).StatusCode);
+                Assert.Equal(rollbackBefore.OrderBy(x=>x.TableId).ToArray(),(await dining.ReadAsync(tenant,outlet,actor,ct)).OrderBy(x=>x.TableId).ToArray());
+                Assert.Equal(0L,await Sql("SELECT count(*) FROM public.dining_session_table_assignments WHERE session_id=@s AND released_at IS NOT NULL",("s",rollbackVisit)));
+                await AssertRaceAssignments(rollbackVisit,1);
+            }finally{
+                await Sql("DROP TRIGGER IF EXISTS wtr_lifecycle_fixture_fail ON public.dining_session_table_assignments");
+                await Sql("DROP FUNCTION IF EXISTS public.wtr_lifecycle_fixture_fail()");
+            }
+            Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,rollbackSource.TableId,rollbackDestination,rollbackSource.Version,0,ct)).StatusCode);
+            await AssertRaceAssignments(rollbackVisit,1);
+            Assert.Equal(rollbackDestination,(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.SessionId==rollbackVisit).TableId);
+            await RaceClose(rollbackVisit);
+            Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());
+            Assert.Equal(beforeReleaseSummary,await TransferSummary());
             // Exercise the lifecycle against the same committed dispatch.
             var page=Assert.IsType<KotPage>((await kot.ListAsync(tenant,outlet,actor,null,"queued",0,1,ct)).Data);
             Assert.True(page.HasMore);
@@ -260,17 +724,94 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(BillingOutcome.Forbidden,(await billing.DetailAsync(scope with {ActorId=foreignActor},billId,ct)).Outcome);
             Assert.Equal(BillingOutcome.Forbidden,(await billing.IssueAsync(scope with {ActorId=foreignActor},issue,ct)).Outcome);
             config[prefix+"Approved"]="true";
+            // WTR-2.7.4e: verify incremental dispatch with mixed ticket states
+            // and physical table changes, using the existing billable rounds.
+            var incrementalTickets=new List<KotTicket>();
+            var incrementalOrders=new List<Guid>();
+            var incrementalDispatches=new List<Guid>();
+            var incrementalTarget=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Incremental merge',4) RETURNING id",("o",outlet),("a",area)))!;
+            var incrementalMove=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Incremental transfer',4) RETURNING id",("o",outlet),("a",area)))!;
+            async Task<string> KitchenRoundSnapshot(Guid id)=>Assert.IsType<string>(await Sql("""
+                SELECT jsonb_build_object(
+                  'tickets',(SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM public.restaurant_kot_tickets t WHERE t.order_id=@id),
+                  'lines',(SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM public.restaurant_kot_lines l WHERE l.order_id=@id),
+                  'events',(SELECT jsonb_agg(to_jsonb(e) ORDER BY e.ticket_id,e.version) FROM public.restaurant_kot_events e WHERE e.order_id=@id)
+                )::text
+                """,("id",id)));
+            var originalServedSnapshot=await KitchenRoundSnapshot(order);
+            async Task VerifyIncremental(decimal expected,long count){
+                var aggregate=await TransferSummary();
+                Assert.Equal(expected,aggregate.ConfirmedSubtotal);Assert.Equal(count,aggregate.ConfirmedCount);
+                Assert.Equal(0m,aggregate.DraftSubtotal);
+                Assert.Equal(originalServedSnapshot,await KitchenRoundSnapshot(order));
+                Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,session,ct));
+                var list=Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,session,0,50,ct)).Data);
+                Assert.Equal(count,(long)list.Orders.Count);
+                var stored=0m;
+                foreach(var h in list.Orders){
+                    var d=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,h.Id,ct)).Data);
+                    Assert.Equal(h,d.Order);stored+=d.Subtotal;
+                }
+                Assert.Equal(expected,stored);
+                Assert.Equal(2L+incrementalTickets.Count,await Sql("""
+                    SELECT count(*) FROM public.restaurant_kot_tickets k
+                    JOIN public.restaurant_orders o ON o.id=k.order_id
+                    WHERE o.session_id=@s AND o.tenant_id=@t AND o.outlet_id=@o
+                    """,("s",session),("t",tenant),("o",outlet)));
+            }
             async Task<BillIssueRequest> PrepareAnother()
             {
                 var id=Guid.NewGuid();
                 Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,session,id,ct)).StatusCode);
                 Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,id,Guid.NewGuid(),menuA,0,1,null,OrderItemAction.Add,ct)).StatusCode);
                 Assert.Equal(200,(await orders.ConfirmAsync(tenant,outlet,actor,id,1,ct)).StatusCode);
-                var sent=await kot.DispatchAsync(tenant,outlet,actor,id,Guid.NewGuid(),2,ct);
-                Assert.Equal(201,sent.StatusCode);
-                var ticket=Assert.Single(sent.Tickets!);
-                foreach(var (action,version) in new[]{("start",0L),("ready",1L),("serve",2L)})
-                    Assert.Equal(200,(await kot.TransitionAsync(tenant,outlet,actor,ticket.Id,version,action,ct)).StatusCode);
+                var olderSnapshots=new Dictionary<Guid,string>();
+                foreach(var previous in incrementalOrders)olderSnapshots.Add(previous,await KitchenRoundSnapshot(previous));
+                var operation=Guid.NewGuid();
+                // Race the second round's dispatch against merge on the same session.
+                var dispatchFirst=kot.DispatchAsync(tenant,outlet,actor,id,operation,2,ct);
+                var dispatchSecond=kot.DispatchAsync(tenant,outlet,actor,id,operation,2,ct);
+                if(incrementalOrders.Count==1){
+                    var mergeRaceSource=await JourneyTable(table);
+                    var mergeDuringDispatch=dining.MergeAsync(tenant,outlet,actor,table,incrementalTarget,mergeRaceSource.Version,0,ct);
+                    await Task.WhenAll(dispatchFirst,dispatchSecond,mergeDuringDispatch);
+                    Assert.Equal(204,(await mergeDuringDispatch).StatusCode);
+                }
+                var dispatchRace=await Task.WhenAll(dispatchFirst,dispatchSecond);
+                Assert.Equal(new[]{200,201},dispatchRace.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+                var ticket=Assert.Single(dispatchRace[0].Tickets!);
+                Assert.Equal(ticket,Assert.Single(dispatchRace[1].Tickets!));
+                Assert.DoesNotContain(ticket.Id,originalTickets.Select(x=>x.Id));
+                Assert.DoesNotContain(ticket.Id,incrementalTickets.Select(x=>x.Id));
+                Assert.Equal(409,(await kot.DispatchAsync(tenant,outlet,actor,id,Guid.NewGuid(),2,ct)).StatusCode);
+                Assert.Equal(1L,await Sql("SELECT count(*) FROM public.restaurant_kot_lines WHERE order_id=@id",("id",id)));
+                foreach(var previous in olderSnapshots)Assert.Equal(previous.Value,await KitchenRoundSnapshot(previous.Key));
+                incrementalOrders.Add(id);incrementalTickets.Add(ticket);incrementalDispatches.Add(operation);
+                await VerifyIncremental(300m+100m*incrementalOrders.Count,1+incrementalOrders.Count);
+                // Move/merge/release while the newest ticket is preparing or ready.
+                Assert.Equal(200,(await kot.TransitionAsync(tenant,outlet,actor,ticket.Id,0,"start",ct)).StatusCode);
+                var preparingSnapshot=await KitchenRoundSnapshot(id);
+                if(incrementalOrders.Count==1){
+                    var source=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table);
+                    Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,table,incrementalMove,source.Version,0,ct)).StatusCode);
+                    table=incrementalMove;
+                }else if(incrementalOrders.Count==2){
+                    // Merge already raced with dispatch above.
+                    var members=(await dining.ReadAsync(tenant,outlet,actor,ct)).Where(x=>x.SessionId==session).ToArray();
+                    Assert.Equal(2,members.Length);
+                    var duplicates=await orders.SessionSummariesAsync(tenant,outlet,actor,members.Select(x=>x.SessionId!.Value).ToArray(),ct);
+                    Assert.Equal(await TransferSummary(),Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(duplicates.Data)));
+                }else{
+                    var member=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==incrementalTarget);
+                    Assert.Equal(204,(await dining.ReleaseAsync(tenant,outlet,actor,incrementalTarget,member.Version,ct)).StatusCode);
+                }
+                Assert.Equal(preparingSnapshot,await KitchenRoundSnapshot(id));
+                foreach(var previous in olderSnapshots)Assert.Equal(previous.Value,await KitchenRoundSnapshot(previous.Key));
+                await VerifyIncremental(300m+100m*incrementalOrders.Count,1+incrementalOrders.Count);
+                Assert.Equal(200,(await kot.TransitionAsync(tenant,outlet,actor,ticket.Id,1,"ready",ct)).StatusCode);
+                Assert.Equal(200,(await kot.TransitionAsync(tenant,outlet,actor,ticket.Id,2,"serve",ct)).StatusCode);
+                Assert.Equal("served",Assert.Single(Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,id,ct)).Data)).Status);
+                foreach(var previous in olderSnapshots)Assert.Equal(previous.Value,await KitchenRoundSnapshot(previous.Key));
                 var req=new BillPreviewRequest(id,2,Array.Empty<RequestedItemDiscount>(),null);
                 var p=Assert.IsType<BillPreview>((await billing.PreviewAsync(scope,req,ct)).Data);
                 return new BillIssueRequest(req,Guid.NewGuid(),p.PreviewFingerprint);
@@ -278,6 +819,34 @@ public sealed class KotDispatchIntegrationTests
             var nextA=await PrepareAnother();
             var nextB=await PrepareAnother();
             var cashierIssue=await PrepareAnother();
+            await VerifyIncremental(600m,4);
+            // A draft and its cancellation affect only the draft subtotal;
+            // use the separate closed journey's cancelled records for history coverage.
+            var subtotalProbe=Guid.NewGuid();
+            Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,session,subtotalProbe,ct)).StatusCode);
+            Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,subtotalProbe,Guid.NewGuid(),menuB,0,2,null,OrderItemAction.Add,ct)).StatusCode);
+            var mixedSubtotal=await TransferSummary();
+            Assert.Equal(600m,mixedSubtotal.ConfirmedSubtotal);Assert.Equal(200m,mixedSubtotal.DraftSubtotal);
+            Assert.Equal(1L,mixedSubtotal.DraftCount);Assert.Equal(4L,mixedSubtotal.ConfirmedCount);
+            Assert.Equal(409,(await kot.DispatchAsync(tenant,outlet,actor,subtotalProbe,Guid.NewGuid(),1,ct)).StatusCode);
+            Assert.Empty(Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,subtotalProbe,ct)).Data));
+            Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,subtotalProbe,1,"Subtotal regression",ct)).StatusCode);
+            var cancelledProbe=await TransferSummary();
+            Assert.Equal(600m,cancelledProbe.ConfirmedSubtotal);Assert.Equal(0m,cancelledProbe.DraftSubtotal);
+            Assert.Equal(1L,cancelledProbe.CancelledCount);Assert.Equal(4L,cancelledProbe.ConfirmedCount);
+            Assert.Equal(originalServedSnapshot,await KitchenRoundSnapshot(order));
+
+            // Confirmed additional rounds on the original visit after transfer,
+            // merge and release are independently billable and retain original identity.
+            var multiRoundSummary=await TransferSummary();
+            Assert.Equal(4L,multiRoundSummary.ConfirmedCount);
+            Assert.Equal(600m,multiRoundSummary.ConfirmedSubtotal);
+            Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,session,ct));
+            var multiRoundOrders=Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,session,0,50,ct)).Data);
+            Assert.Equal(5,multiRoundOrders.Orders.Count);
+            Assert.Single(multiRoundOrders.Orders.Where(x=>x.Status=="cancelled"));
+            Assert.Contains(originalOrder.Order,multiRoundOrders.Orders);
+            Assert.Equal(originalTickets.Select(x=>x.Id).ToArray(),Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,order,ct)).Data).OrderBy(x=>x.Id).Select(x=>x.Id).ToArray());
             Assert.Equal(BillingOutcome.Conflict,(await billing.IssueAsync(scope,nextA with {OperationId=issue.OperationId},ct)).Outcome);
             // Revoke a dedicated owner after preview; even an exact replay must reauthorize.
             var revokedActor=Guid.NewGuid();

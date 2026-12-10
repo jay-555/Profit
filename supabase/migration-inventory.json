@@ -28,7 +28,8 @@
         "outlet_variant_overrides.sql",
         "outlet_modifier_overrides.sql",
         "order_foundation.sql",
-        "dining_customers.sql"
+        "dining_customers.sql",
+        "waiter_opening_operations.sql"
       ],
       "requires": [
         "versioned"

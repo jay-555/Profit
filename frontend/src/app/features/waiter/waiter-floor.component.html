@@ -30,7 +30,7 @@
               @if (summaryMap().get(table.sessionId); as summary) {
                 <span>{{ summary.draftCount }} draft · {{ summary.confirmedCount }} confirmed</span>
                 <strong>{{ summary.confirmedSubtotal | currency:'INR':'symbol':'1.2-2' }}</strong>
-                <small>Confirmed subtotal · excludes tax and payments</small>
+                <small>Confirmed subtotal · not final payable</small>
                 @if (summary.draftCount > 0) {
                   <small>Draft subtotal: {{ summary.draftSubtotal | currency:'INR':'symbol':'1.2-2' }}</small>
                 }
@@ -58,14 +58,13 @@
         <button type="button" class="book-primary" [disabled]="!canContinue()" (click)="continueToCustomer()">Continue to customer details</button>
       } @else {
         <p>{{ guests() }} guests</p>
-        <label>Customer mobile number (required)
-          <input class="desk-input" type="tel" inputmode="tel" autocomplete="off" maxlength="40" required placeholder="10-digit mobile or international number" [value]="phone()" [disabled]="opening()" (input)="phone.set($any($event.target).value)" [attr.aria-invalid]="phone().length > 0 && !normalizedCustomer() ? 'true' : null" />
-        </label>
-        <small>Indian numbers are normalized to +91. International numbers may include their country code.</small>
-        <label>Customer name (optional)
-          <input class="desk-input" type="text" autocomplete="off" maxlength="120" [value]="name()" [disabled]="opening()" (input)="name.set($any($event.target).value)" />
-        </label>
-        @if (phone() && !normalizedCustomer()) { <p role="alert">Enter a valid phone number and optional name.</p> }
+        <p>Customer mobile number is required. Name is optional.</p>
+        @if (customerScope(); as ctx) {
+          @if(lookupAllowed() && openingReady) {
+            <app-dining-customer [scope]="ctx" [contextKey]="customerContext()" [autoLookup]="true" [scopedLookup]="true" [requiredCustomer]="true"
+              [disabled]="opening() || retrieving()" (customerChange)="acceptCustomer($event,customerContext())" />
+          } @else { <p role="status">Customer lookup is not enabled yet.</p> }
+        }
         @if (!openingReady) { <p role="status">Session opening is disabled. No session has been created.</p> }
         <button type="button" class="book-primary" [disabled]="!canSubmit()" (click)="submitCustomer()">{{ opening() ? 'Opening session…' : 'Start dining session' }}</button>
         <button type="button" [disabled]="opening()" (click)="backToGuests()">Back to guest count</button>

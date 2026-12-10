@@ -7,6 +7,8 @@ export type GroupAction = 'merge' | 'transfer' | 'release';
 export interface DiningCustomer { phone: string; name: string | null; }
 export interface DiningCustomerScope { tenantId: string; outletId: string; }
 
+export interface ScopedOpeningReceipt { operationId:string; tableId:string; sessionId:string; version:number; }
+
 export interface LiveTable {
  tableId: string; areaId: string; areaName: string; label: string; seats: number;
  status: LiveTableStatus; version: number; sessionId: string | null; guestCount: number | null;
@@ -22,9 +24,9 @@ export class LiveTablesService {
    return this.http.get<LiveTable>(environment.apiBaseUrl + '/tenants/current/live-tables/' + encodeURIComponent(tableId),
      {headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});
  }
- openScoped(scope:DiningCustomerScope,tableId:string,version:number,guestCount:number,customer:DiningCustomer) {
-   return this.http.post<void>(environment.apiBaseUrl + '/tenants/current/live-tables/' + encodeURIComponent(tableId) + '/open-scoped',
-     {version,guestCount,customer},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ openScoped(scope:DiningCustomerScope,tableId:string,version:number,guestCount:number,customer:DiningCustomer,operationId:string) {
+   return this.http.post<ScopedOpeningReceipt>(environment.apiBaseUrl + '/tenants/current/live-tables/' + encodeURIComponent(tableId) + '/open-scoped',
+     {operationId,version,guestCount,customer},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
  }
  change(tenantId:string,outletId:string,tableId:string,action:LiveTableAction,version:number,guestCount?:number,customer?:DiningCustomer|null) {
    return this.http.post<void>(environment.apiBaseUrl + '/tenants/current/live-tables/' + encodeURIComponent(tableId) + '/' + action,
@@ -33,6 +35,18 @@ export class LiveTablesService {
  findCustomer(scope: DiningCustomerScope, phone: string) {
    return this.http.post<{customer: {name: string | null} | null}>(environment.apiBaseUrl + '/tenants/current/live-tables/customers/lookup',
      {phone}, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ findScopedCustomer(scope: DiningCustomerScope, phone: string) {
+   return this.http.post<{customer: {name: string | null} | null}>(environment.apiBaseUrl + '/tenants/current/live-tables/customers/lookup-scoped',
+     {phone}, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ readScopedSessionCustomer(scope:DiningCustomerScope,sessionId:string) {
+   return this.http.get<{sessionId:string;customer:DiningCustomer|null}>(environment.apiBaseUrl+'/tenants/current/live-tables/sessions/'+encodeURIComponent(sessionId)+'/customer-scoped',
+      {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ readSessionCustomer(scope:DiningCustomerScope,sessionId:string) {
+   return this.http.get<{customer:DiningCustomer|null}>(environment.apiBaseUrl+'/tenants/current/live-tables/sessions/'+encodeURIComponent(sessionId)+'/customer',
+      {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
  }
  attachCustomer(scope: DiningCustomerScope, sessionId: string, customer: DiningCustomer) {
    return this.http.put<void>(environment.apiBaseUrl + '/tenants/current/live-tables/sessions/' + encodeURIComponent(sessionId) + '/customer',

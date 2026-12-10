@@ -2,6 +2,14 @@
  <header class="book-bar"><div><p class="book-note">OPERATIONS · {{ scope()?.name || 'Select outlet' }}</p><h1 class="book-title">Live Tables</h1><p class="book-note">View the current restaurant floor. Automatic refresh is enabled.</p></div>
  <div class="book-actions">@if(scope()){<span role="status">{{ realtime.state()==='subscribed'?'Subscribed · periodic refresh active':realtime.state()==='connecting'?'Connecting…':realtime.state()==='reconnecting'?'Reconnecting…':'Periodic refresh · not connected' }}</span>}<button type="button" [disabled]="busy() || waiterOpening() || waiterRetrieving() || !scope() || !current() || current()?.loading" (click)="refresh()">Refresh floor</button></div></header>
  @if (notice(); as n) { <p class="desk-alert" [attr.role]="n.error ? 'alert' : 'status'">{{ n.message }}</p> }
+ @if(waiterRecovery(); as recovery){
+   <section class="book-card desk-form" aria-label="Unresolved dining session opening">
+     <h2>Opening confirmation needed · {{ recovery.label }}</h2>
+     <p role="status">{{ recovery.committed ? 'Opening receipt received. Verify the current table.' : 'The previous opening request may have committed. Recover the original operation before opening another table.' }}</p>
+     <small>Operation: {{ recovery.operationId }}</small>
+     <button type="button" class="book-primary" [disabled]="waiterOpening() || waiterRetrieving() || busy()" (click)="recoverWaiterOpening()">{{ waiterOpening() ? 'Verifying…' : 'Recover opening' }}</button>
+   </section>
+ }
  @if (busy()) { <p role="status">Updating table. Please wait…</p> }
  @let loadError = $safeNavigationMigration(current()?.error);
  @if (!scope()) {
@@ -14,17 +22,48 @@
    <app-page-state kind="empty" heading="No tables configured" detail="Add dining areas and tables for this outlet." />
    @if(permissions.hasPermission('tenant:manage')) { <a routerLink="/setup/tables">Configure tables</a> }
  } @else if (waiterPresentation) {
-   <app-waiter-floor [retrieving]="waiterRetrieving()" [canReadSession]="waiterCanReadSession()" (sessionRequested)="retrieveWaiterSession($event)" [opening]="waiterOpening()" (openRequested)="openWaiterSession($event)" [scopeKey]="waiterScopeKey()" [tables]="rows()" [summaries]="permissions.hasPermission('orders:read') && summaries()?.state==='ready' ? (summaries()?.rows ?? []) : []" [loading]="!!current()?.loading" />
-   @if(waiterRetrieving()){<p role="status">Verifying dining session…</p>}
+   <app-waiter-floor [customerScope]="customerScope()" [lookupAllowed]="waiterCustomerLookupReady" [retrieving]="waiterRetrieving()" [canReadSession]="waiterCanReadSession()" (sessionRequested)="retrieveWaiterSession($event)" [opening]="waiterOpening() || !!waiterRecovery()" (openRequested)="openWaiterSession($event)" [scopeKey]="waiterScopeKey()" [tables]="rows()" [summaries]="permissions.hasPermission('orders:read') && summaries()?.state==='ready' ? (summaries()?.rows ?? []) : []" [loading]="!!current()?.loading" />
+   @if(waiterUpdating()){<p role="status">Updating dining session…</p><button type="button" (click)="closeWaiterSession()">Close session review</button>}
    @if(waiterSession(); as session){
      <section class="book-card desk-form" aria-label="Verified dining session">
        <h2>Table {{ session.table.label }} · Existing session</h2>
        <p>{{ session.table.guestCount }} guests · {{ waiterLinkedTables().length }} linked table(s)</p>
        @if(waiterLinkedTables().length>1){<p>Tables: @for(t of waiterLinkedTables();track t.tableId){<span>{{ t.label }} · </span>}</p>}
+       @if(session.customer!==undefined && waiterCustomerLookupReady){
+         <section aria-label="Session customer"><h3>Customer</h3>
+           @if(session.customer;as linked){<p>{{linked.name||'Name not provided'}}</p><small>{{linked.phone}}</small>}
+           @else {<p>No customer linked to this session.</p>}
+         </section>
+       }
+       <app-waiter-session-summary [sessionId]="session.table.sessionId!" [summary]="waiterActiveSummary()" [state]="waiterSummaryState()" />
        <h3>Existing orders</h3>
-       @for(order of session.page.orders;track order.id){<p>Order {{ $any(order.id).slice(0,8) }} · {{ order.status }}</p>}
-       @empty {<p>No orders on this session yet.</p>}
-       @if(session.page.hasMore){<p>More orders are available in the order workspace.</p>}
+       @if(session.previews;as previews){
+         @for(preview of previews;track preview.details.order.id){
+           <article class="book-card">
+             <h4>Order {{preview.details.order.id.slice(0,8)}} · {{preview.details.order.status}}</h4>
+             @for(item of preview.details.items;track item.id){
+               <div><strong>{{item.quantity}} × {{item.itemName}}</strong>
+                 @if(item.variantName){<p>{{item.variantName}}</p>}
+                 @for(modifier of item.modifiers;track modifier.id){<small>{{modifier.groupName}}: {{modifier.optionName}}</small>}
+                 @if(item.notes){<p>Note: {{item.notes}}</p>}
+                 <p>{{item.lineTotal | currency:'INR':'symbol':'1.2-2'}}</p>
+               </div>
+             }@empty{<p>No items recorded.</p>}
+             <p>Order subtotal: {{preview.details.subtotal | currency:'INR':'symbol':'1.2-2'}}</p>
+             <h5>Kitchen tickets (order level)</h5>
+             @for(ticket of preview.tickets;track ticket.id){<p>{{ticket.stationName}} · {{ticket.status}}</p>}
+             @empty{<p>No kitchen tickets recorded.</p>}
+           </article>
+         }@empty{<p>No orders on this session yet.</p>}
+       }@else{
+         @for(order of session.page.orders;track order.id){<p>Order {{ $any(order.id).slice(0,8) }} · {{ order.status }}</p>}
+         @empty {<p>No orders on this session yet.</p>}
+       }
+       <p>Orders {{session.page.orders.length ? session.page.offset+1 : 0}}–{{session.page.offset+session.page.orders.length}} · subtotal covers all eligible orders.</p>
+       <div class="book-actions" aria-label="Session order pages">
+         <button type="button" [disabled]="session.page.offset===0 || waiterRetrieving()" (click)="changeWaiterOrderPage(-1)">Previous orders</button>
+         <button type="button" [disabled]="!session.page.hasMore || waiterRetrieving()" (click)="changeWaiterOrderPage(1)">Next orders</button>
+       </div>
        <button type="button" class="book-primary" [disabled]="!waiterWorkspaceReady" (click)="openExistingWaiterSession()">Open existing session</button>
        @if(!waiterWorkspaceReady){<small>Order workspace is not enabled yet.</small>}
        <button type="button" (click)="closeWaiterSession()">Close session details</button>

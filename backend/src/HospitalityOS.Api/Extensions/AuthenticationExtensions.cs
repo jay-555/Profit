@@ -34,6 +34,11 @@ public static class AuthenticationExtensions
                     new PermissionRequirement(Permissions.DiningOpenSession),
                     new PermissionRequirement(Permissions.DiningCustomerAttach)));
 
+            options.AddPolicy("WtrScopedCustomerLookup", policy =>
+                policy.RequireAuthenticatedUser().AddRequirements(
+                    new PermissionRequirement(Permissions.TablesRead),
+                    new PermissionRequirement(Permissions.DiningCustomerRead)));
+
             foreach (var permission in Permissions.All)
             {
                 options.AddPolicy(permission, policy =>
