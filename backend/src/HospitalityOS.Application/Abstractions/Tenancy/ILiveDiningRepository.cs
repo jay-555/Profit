@@ -1,6 +1,6 @@
 namespace HospitalityOS.Application.Abstractions.Tenancy;
 public sealed record LiveTableDto(Guid TableId, Guid AreaId, string AreaName, string Label, int Seats, string Status, long Version, Guid? SessionId, int? GuestCount);
-public sealed record LiveTableResult(int StatusCode, string? Error = null, ScopedOpeningReceipt? Receipt = null);
+public sealed record LiveTableResult(int StatusCode, string? Error = null, ScopedOpeningReceipt? Receipt = null, bool Replayed = false);
 public sealed record ScopedOpeningReceipt(Guid OperationId, Guid TableId, Guid SessionId, long Version);
 public sealed record DiningCustomerInput(string? Phone, string? Name);
 public sealed record DiningCustomerMatch(string? Name);

@@ -34,7 +34,12 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         try
         {
             var result = await repository.OpenScopedSessionAsync(t,o,u,id,version,request.GuestCount,customer,ct,operation);
-            if (result.StatusCode == 200 && result.Receipt is { } receipt) { await notifier.AfterCommitAsync(t,o); Response.Headers.CacheControl = "no-store"; return Ok(receipt); }
+            if (result.StatusCode == 200 && result.Receipt is { } receipt)
+            {
+                if (!result.Replayed) await notifier.AfterCommitAsync(t,o);
+                Response.Headers.CacheControl = "no-store";
+                return Ok(receipt);
+            }
             if (result.StatusCode is >= 200 and < 300) return Problem(statusCode:503,detail:"Opening receipt unavailable.");
             return Problem(statusCode:result.StatusCode,detail:result.Error);
         }

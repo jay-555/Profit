@@ -85,7 +85,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             customer = normalized;
         }
         if(action==LiveTableAction.Close) return await GroupChange(tenant,outlet,actor,table,null,version,null,"close",ct);
-        if(version<0 || (action==LiveTableAction.Open && (guests is null or <1 or >99))) return new(400,"Invalid version or guest count.");
+        if(version<0 || (scopedOpen && version==long.MaxValue) || (action==LiveTableAction.Open && (guests is null or <1 or >99))) return new(400,"Invalid version or guest count.");
         try {
             await using var c=Connection(); await c.OpenAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
             if (scopedOpen)
@@ -114,6 +114,27 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                     fingerprint = OpeningRequestFingerprint.Compute(key,tenant,outlet,actor,operationId!.Value,table,version,guests!.Value,customer!);
                 }
                 finally { CryptographicOperations.ZeroMemory(key); }
+                // Replay lookup must occur after current authorization and outlet lock,
+                // but before capacity, availability and version checks. Historical receipts
+                // remain valid even if the session has since closed or moved.
+                LiveTableResult? replayResult = null;
+                await using(var replay=Sql("""
+                    SELECT table_id,session_id,expected_version,request_fingerprint
+                    FROM public.waiter_opening_operations
+                    WHERE tenant_id=@tenant AND outlet_id=@outlet AND actor_id=@actor AND operation_id=@operation
+                    """))
+                {
+                    replay.Parameters.AddWithValue("operation",operationId!.Value);
+                    await using var reader=await replay.ExecuteReaderAsync(ct);
+                    if(await reader.ReadAsync(ct))
+                        replayResult=OpeningReceiptReplay.Resolve(operationId.Value,table,version,fingerprint!,
+                            reader.GetGuid(0),reader.GetGuid(1),reader.GetInt64(2),reader.GetFieldValue<byte[]>(3));
+                }
+                if (replayResult is not null)
+                {
+                    if (replayResult.StatusCode == 200) await tx.CommitAsync(ct);
+                    return replayResult;
+                }
             }
             ScopedOpeningReceipt? receipt = null;
             await using var lockTable=Sql("""
