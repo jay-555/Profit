@@ -44,6 +44,17 @@ export type Permission =
   | 'inventory:read'
   | 'inventory:manage';
 
+// Design-only WTR keys: intentionally excluded from Permission and runtime role grants.
+export const WTR_RESERVED_PERMISSIONS = [
+  'dining:open_session',
+  'dining:customer_read',
+  'dining:customer_attach',
+  'dining:payable_read',
+  'dining:bill_request',
+  'billing:settle'
+] as const;
+export type WtrReservedPermission = typeof WTR_RESERVED_PERMISSIONS[number];
+
 export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
   owner: [
     'tenant:read',

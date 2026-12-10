@@ -58,6 +58,32 @@ public sealed class RestaurantRoleAuthorizationTests
         Assert.False(await Authorize(tenant, Permissions.PaymentsRefund));
     }
 
+    [Theory]
+    [InlineData(Permissions.DiningOpenSession)]
+    [InlineData(Permissions.DiningCustomerRead)]
+    [InlineData(Permissions.DiningCustomerAttach)]
+    [InlineData(Permissions.DiningPayableRead)]
+    [InlineData(Permissions.DiningBillRequest)]
+    [InlineData(Permissions.BillingSettle)]
+    public async Task Wtr_reserved_keys_are_denied_even_if_stored_as_effective_grants(string permission)
+    {
+        Assert.Contains(permission, Permissions.Reserved);
+        Assert.DoesNotContain(permission, Permissions.All);
+        foreach (var role in AppRoles.All)
+        {
+            Assert.False(RolePermissions.HasPermission(role, permission));
+            Assert.DoesNotContain(permission, RolePermissions.GetPermissionsForRole(role));
+            var tenant = new TenantContext();
+            tenant.SetTenant(Guid.NewGuid(), "Restaurant", "restaurant", role);
+            tenant.SetEffectivePermissions(new[] { permission });
+            Assert.False(await Authorize(tenant, permission));
+        }
+        var custom = new TenantContext();
+        custom.SetTenant(Guid.NewGuid(), "Restaurant", "restaurant", "custom_role");
+        custom.SetEffectivePermissions(new[] { permission });
+        Assert.False(await Authorize(custom, permission));
+    }
+
     private static async Task<bool> Authorize(TenantContext tenant, string permission, bool authenticated = true)
     {
         var requirement = new PermissionRequirement(permission);
