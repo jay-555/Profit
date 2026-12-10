@@ -4,6 +4,7 @@ import { DiningCustomerComponent } from './dining-customer.component';
 import { Component, DestroyRef, ElementRef, viewChild, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { WaiterSessionOpening } from '../waiter/waiter-session-opening';
 import { WaiterFloorComponent } from '../waiter/waiter-floor.component';
 import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
@@ -19,7 +20,7 @@ import { uniqueSessions, aggregateSummaries } from './session-summary';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
  selector:'app-live-tables', standalone:true, imports:[RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent],
- providers:[LiveTablesRealtimeService],
+ providers:[LiveTablesRealtimeService,WaiterSessionOpening],
  templateUrl:'./live-tables.component.html', changeDetection: ChangeDetectionStrategy.Eager, styleUrl:'./live-tables.component.css'
 })
 export class LiveTablesComponent {
