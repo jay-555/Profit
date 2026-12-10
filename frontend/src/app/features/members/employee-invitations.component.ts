@@ -56,6 +56,9 @@ import { CreateEmployeeInvitation, EmployeeInvitation, EmployeeInvitationsServic
              @if(i.state==='provisioning' && i.deliveryState==='sending'){<button type="button" [disabled]="busy()||loading()" (click)="change(i,'reconcile')">Reconcile stalled delivery</button>}
              @if(i.state==='provisioning' && i.deliveryState==='failed' && !expired(i)){<button type="button" [disabled]="busy()||loading()" (click)="change(i,'retry')">Prepare retry</button>}
            }
+           @if(i.state==='expired'||i.state==='cancelled'){
+             <button type="button" [disabled]="busy()||loading()||opened()" (click)="replace(i)">Prepare replacement</button>
+           }
            <button type="button" [disabled]="busy()||loading()" (click)="history(i)">Invitation history</button>
          </div>
          @if(historyId()===i.id){<div class="book-note" aria-label="Invitation history">
@@ -119,6 +122,11 @@ export class EmployeeInvitationsComponent {
    try{const result=await this.api.create(body);if(!this.current(g,s))return;this.resetForm();this.offset.set(0);this.notice.set('Invitation recorded. No email has been sent.');this.invitations.update(rows=>[result,...rows.filter(x=>x.id!==result.id)].slice(0,50));}
    catch(e){if(this.current(g,s)){const info=extractApiErrorInfo(e);this.error.set(info.message);if(info.status>=400&&info.status<500)this.attempt.set(null);}}
    finally{if(this.current(g,s))this.busy.set(false);}
+ }
+ async replace(i:EmployeeInvitation){const s=this.scope(),g=this.generation;if(!s||this.opened()||this.busy()||!['expired','cancelled'].includes(i.state))return;
+   await this.open();if(!this.current(g,s)||!this.opened())return;
+   this.name=i.fullName??'';this.email=i.email;this.role=this.options()?.roles.find(r=>r.key===i.role)?.id??'';
+   this.notice.set('Review replacement details and select current outlets. A new invitation will be created; the old link stays closed.');
  }
  async send(i:EmployeeInvitation){const s=this.scope(),g=this.generation;if(!s||this.busy()||!this.options()?.deliveryEnabled||i.state!=='pending'||i.deliveryState!=='pending')return;
    this.busy.set(true);this.error.set('');this.notice.set('');
