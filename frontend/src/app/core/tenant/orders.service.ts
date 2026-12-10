@@ -40,8 +40,8 @@ export class OrdersService {
   remove(scope:OrderScope,id:string,itemId:string,version:number) {
     return this.http.delete<OrderDetails>(this.order(id)+'/items/'+encodeURIComponent(itemId),{...this.options(scope),params:{version}});
   }
-  confirm(scope:OrderScope,id:string,version:number) {
-    return this.http.post<OrderDetails>(this.order(id)+'/confirm',{version},this.options(scope));
+  confirm(scope:OrderScope,id:string,version:number,expectedSubtotal?:number) {
+    return this.http.post<OrderDetails>(this.order(id)+'/confirm',{version,...(expectedSubtotal===undefined?{}:{expectedSubtotal})},this.options(scope));
   }
   cancel(scope:OrderScope,id:string,version:number,reason:string) {
     return this.http.post<OrderHeader>(this.order(id)+'/cancel',{version,reason},this.options(scope));

@@ -65,29 +65,37 @@ export class OrderWorkspaceStore implements OnDestroy {
   }
   async refresh(){const s=this.current();if(s)await this.open(s.id,s.sessionId);}
   // Caller owns a stable UUID across retries, including after ambiguous network failure.
-  async create(orderId:string,sessionId:string,requireNoDraft=false):Promise<void>{
+  async create(orderId:string,sessionId:string,requireNoDraft=false):Promise<'rejected'|'unknown'|'verified'>{
     const scope=this.scope();
-    if(!this.tenant.activeTenant()?.permissions?.includes('orders:create')||!scope||!orderId||!sessionId||this.pending()||this.loading()||this.destroyed)return;
+    if(!this.tenant.activeTenant()?.permissions?.includes('orders:create')||!scope||!orderId||!sessionId||this.pending()||this.loading()||this.destroyed)return 'unknown';
     const seq=++this.sequence;this.pending.set(true);
     this.state.set({scope,id:orderId,sessionId,details:null,error:'',loading:false,recovery:false});
+    let acknowledged=false;
     try{
       const header=await firstValueFrom(this.api.create(scope,orderId,sessionId,requireNoDraft));
       if(header.id!==orderId||header.sessionId!==sessionId)throw new Error('Unexpected order');
-      if(!this.live(scope,seq))return;
+      acknowledged=true;
+      if(!this.live(scope,seq))return 'unknown';
       const details=await firstValueFrom(this.api.details(scope,orderId));
       if(details.order.id!==orderId||details.order.sessionId!==sessionId)throw new Error('Unexpected order');
-      if(this.live(scope,seq))this.state.set({scope,id:orderId,sessionId,details,error:'',loading:false,recovery:false});
-    }catch(e){if(this.live(scope,seq))this.state.set({scope,id:orderId,sessionId,details:null,error:orderError(e),loading:false,recovery:true});}
+      if(!this.live(scope,seq))return 'unknown';
+      this.state.set({scope,id:orderId,sessionId,details,error:'',loading:false,recovery:false});return 'verified';
+    }catch(e){
+      if(!this.live(scope,seq))return 'unknown';
+      const rejected=requireNoDraft&&!acknowledged&&e instanceof HttpErrorResponse&&e.status===409&&e.error?.detail==='A draft already exists. Refresh and review existing orders before starting another cart.';
+      this.state.set({scope,id:orderId,sessionId,details:null,error:orderError(e),loading:false,recovery:!rejected});
+      return rejected?'rejected':'unknown';
+    }
     finally{this.pending.set(false);}
   }
-  private async mutate(request:(scope:Scope,d:OrderDetails)=>Observable<OrderDetails>, permission: 'orders:update'|'orders:cancel'='orders:update'){
+  private async mutate(request:(scope:Scope,d:OrderDetails)=>Observable<OrderDetails>, permission: 'orders:update'|'orders:cancel'='orders:update',expectedStatus?:OrderDetails['order']['status']){
     if(!this.tenant.activeTenant()?.permissions?.includes(permission))return;
     const s=this.current(),d=s?.details;
     if(!s||!d||!this.editable()||!Number.isSafeInteger(d.order.version)||d.order.version<0||this.destroyed)return;
     const seq=++this.sequence;this.pending.set(true);this.state.set({...s,error:''});
     try{
       const details=await firstValueFrom(request(s.scope,d));
-      if(details.order.id!==d.order.id||details.order.sessionId!==d.order.sessionId||details.order.version<=d.order.version)throw new Error('Unexpected order version');
+      if(details.order.id!==d.order.id||details.order.sessionId!==d.order.sessionId||details.order.version<=d.order.version||(expectedStatus!==undefined&&(details.order.status!==expectedStatus||details.order.version!==d.order.version+1)))throw new Error('Unexpected order version');
       if(this.live(s.scope,seq))this.state.set({...s,details,error:'',recovery:false});
     }catch(e){if(this.live(s.scope,seq))this.state.set({...s,error:orderError(e),recovery:true});}
     finally{this.pending.set(false);}
@@ -108,9 +116,9 @@ export class OrderWorkspaceStore implements OnDestroy {
     if(!this.details()?.items.some(i=>i.id===itemId))return;
     return this.mutate((s,d)=>this.api.remove(s,d.order.id,itemId,d.order.version));
   }
-  confirm(){
+  confirm(expectedSubtotal?:number){
     if(!this.details()?.items.length)return;
-    return this.mutate((s,d)=>this.api.confirm(s,d.order.id,d.order.version));
+    return this.mutate((s,d)=>this.api.confirm(s,d.order.id,d.order.version,expectedSubtotal),'orders:update','confirmed');
   }
   cancel(reason:string){
     const text=reason.trim();

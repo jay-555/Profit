@@ -155,7 +155,11 @@ public sealed class OrderTransactionIntegrationTests
             await Sql("UPDATE public.menu_item_variants SET price=450,is_available=false WHERE id=@id",("id",variant));
             Assert.Equal(409,(await orders.ConfirmAsync(tenant,outlet,actor,variantOrder,1,ct)).StatusCode);
             await Sql("UPDATE public.menu_item_variants SET is_available=true WHERE id=@id",("id",variant));
-            Assert.Equal(200,(await orders.ConfirmAsync(tenant,outlet,actor,variantOrder,1,ct)).StatusCode);
+            Assert.Equal(409,(await orders.ConfirmAsync(tenant,outlet,actor,variantOrder,1,ct,899m)).StatusCode);
+            var beforeConfirm=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,variantOrder,ct)).Data);
+            Assert.Equal("draft",beforeConfirm.Order.Status);Assert.Equal(1L,beforeConfirm.Order.Version);
+            Assert.Equal(200,(await orders.ConfirmAsync(tenant,outlet,actor,variantOrder,1,ct,900m)).StatusCode);
+            Assert.Equal(409,(await orders.ConfirmAsync(tenant,outlet,actor,variantOrder,1,ct,900m)).StatusCode);
             // Customized draft: verify rollback, stable identity, scoped access and concurrent replacement.
             var group=Guid.NewGuid();var cheese=Guid.NewGuid();var paneer=Guid.NewGuid();
             await Sql("INSERT INTO public.modifier_groups(id,tenant_id,menu_item_id,name,min_selections,max_selections) VALUES(@id,@t,@m,'Extras',1,1)",("id",group),("t",tenant),("m",menu));
