@@ -1,6 +1,6 @@
 <section class="book-page">
  <header class="book-bar"><div><p class="book-note">OPERATIONS · {{ scope()?.name || 'Select outlet' }}</p><h1 class="book-title">Live Tables</h1><p class="book-note">View the current restaurant floor. Automatic refresh is enabled.</p></div>
- <div class="book-actions">@if(scope()){<span role="status">{{ realtime.state()==='subscribed'?'Subscribed · periodic refresh active':realtime.state()==='connecting'?'Connecting…':realtime.state()==='reconnecting'?'Reconnecting…':'Periodic refresh · not connected' }}</span>}<button type="button" [disabled]="busy() || !scope() || !current() || current()?.loading" (click)="refresh()">Refresh floor</button></div></header>
+ <div class="book-actions">@if(scope()){<span role="status">{{ realtime.state()==='subscribed'?'Subscribed · periodic refresh active':realtime.state()==='connecting'?'Connecting…':realtime.state()==='reconnecting'?'Reconnecting…':'Periodic refresh · not connected' }}</span>}<button type="button" [disabled]="busy() || waiterOpening() || !scope() || !current() || current()?.loading" (click)="refresh()">Refresh floor</button></div></header>
  @if (notice(); as n) { <p class="desk-alert" [attr.role]="n.error ? 'alert' : 'status'">{{ n.message }}</p> }
  @if (busy()) { <p role="status">Updating table. Please wait…</p> }
  @let loadError = $safeNavigationMigration(current()?.error);
@@ -14,7 +14,7 @@
    <app-page-state kind="empty" heading="No tables configured" detail="Add dining areas and tables for this outlet." />
    @if(permissions.hasPermission('tenant:manage')) { <a routerLink="/setup/tables">Configure tables</a> }
  } @else if (waiterPresentation) {
-   <app-waiter-floor [scopeKey]="waiterScopeKey()" [tables]="rows()" [summaries]="permissions.hasPermission('orders:read') && summaries()?.state==='ready' ? (summaries()?.rows ?? []) : []" [loading]="!!current()?.loading" />
+   <app-waiter-floor [opening]="waiterOpening()" (openRequested)="openWaiterSession($event)" [scopeKey]="waiterScopeKey()" [tables]="rows()" [summaries]="permissions.hasPermission('orders:read') && summaries()?.state==='ready' ? (summaries()?.rows ?? []) : []" [loading]="!!current()?.loading" />
  } @else {
    <div class="live-summary">
      <div class="book-card">Total <strong>{{ counts().total }}</strong></div>

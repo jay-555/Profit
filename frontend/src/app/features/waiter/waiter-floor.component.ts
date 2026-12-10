@@ -1,6 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, effect, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal } from '@angular/core';
 import { CurrencyPipe } from '@angular/common';
-import { LiveTable, LiveTableStatus } from '../../core/tenant/live-tables.service';
+import { normalizeWaiterCustomer } from './waiter-customer-rules';
+import { SCOPED_OPEN_READY } from './waiter-session-opening';
+import { DiningCustomer, LiveTable, LiveTableStatus } from '../../core/tenant/live-tables.service';
 import { SessionOrderSummary } from '../../core/models/order.models';
 
 @Component({
@@ -15,6 +17,20 @@ export class WaiterFloorComponent {
   readonly tables = input.required<readonly LiveTable[]>();
   readonly summaries = input<readonly SessionOrderSummary[]>([]);
   readonly loading = input(false);
+  readonly opening = input(false);
+  readonly openRequested = output<{scopeKey:string;tableId:string;version:number;guests:number;customer:DiningCustomer}>();
+  readonly phone = signal('');
+  readonly name = signal('');
+  readonly normalizedCustomer = computed(() => normalizeWaiterCustomer(this.phone(),this.name()));
+  readonly openingReady = SCOPED_OPEN_READY;
+  readonly canSubmit = computed(() => this.openingReady && !this.opening() && this.onboarding() && this.canContinue() && !!this.normalizedCustomer());
+  submitCustomer(): void {
+    const table=this.selected(),customer=this.normalizedCustomer();
+    if (!this.canSubmit() || !table || !customer) return;
+    this.openRequested.emit({scopeKey:this.scopeKey(),tableId:table.tableId,version:table.version,guests:this.guests(),customer});
+  }
+  clearCustomer(): void { this.phone.set(''); this.name.set(''); }
+  backToGuests(): void { if (!this.opening()) { this.clearCustomer(); this.onboarding.set(false); } }
   // Parent supplies the verified tenant/outlet/access revision identity.
   readonly scopeKey = input.required<string>();
   private readonly selection = signal<{scope:string;id:string;version:number;seats:number}|null>(null);
@@ -41,13 +57,14 @@ export class WaiterFloorComponent {
       Number.isSafeInteger(table.seats) && table.seats > 0;
   }
   selectTable(id: string): void {
+    if (this.opening()) return;
     const table = this.tables().find(t => t.tableId === id);
     if (!table || !this.isSelectable(table)) { this.clearSelection(); return; }
-    this.guests.set(1); this.onboarding.set(false);
+    this.clearCustomer(); this.guests.set(1); this.onboarding.set(false);
     this.selection.set({scope:this.scopeKey(),id:table.tableId,version:table.version,seats:table.seats});
   }
   continueToCustomer(): void { if (this.canContinue()) this.onboarding.set(true); }
-  clearSelection(): void { this.selection.set(null); this.guests.set(1); this.onboarding.set(false); }
+  clearSelection(): void { this.clearCustomer(); this.selection.set(null); this.guests.set(1); this.onboarding.set(false); }
   readonly area = signal('');
   readonly status = signal<LiveTableStatus | 'all'>('all');
   readonly areas = computed(() => Array.from(new Map(this.tables().map(t => [t.areaId,t.areaName])).entries()).map(([id,name]) => ({id,name})));

@@ -67,4 +67,20 @@ describe('Waiter floor presentation', () => {
     fixture.componentRef.setInput('loading',false);fixture.componentRef.setInput('scopeKey','');fixture.detectChanges();
     c.selectTable('a');expect(c.selected()).toBeNull();
   });
+  it('validates customer details but never emits a mutation while opening is disabled',()=>{
+    const fixture=render(),c=fixture.componentInstance;
+    const emitted=jasmine.createSpy('open');c.openRequested.subscribe(emitted);
+    c.selectTable('a');c.continueToCustomer();fixture.detectChanges();
+    c.phone.set('invalid');expect(c.normalizedCustomer()).toBeNull();
+    c.phone.set('98765 43210');c.name.set('  Rahul  ');
+    expect(c.normalizedCustomer()).toEqual({phone:'+919876543210',name:'Rahul'});
+    expect(c.canSubmit()).toBeFalse();c.submitCustomer();expect(emitted).not.toHaveBeenCalled();
+    c.backToGuests();expect(c.phone()).toBe('');expect(c.name()).toBe('');
+  });
+  it('clears customer input after a scope revision',()=>{
+    const fixture=render(),c=fixture.componentInstance;
+    c.selectTable('a');c.continueToCustomer();c.phone.set('9876543210');c.name.set('Customer');
+    fixture.componentRef.setInput('scopeKey','tenant/outlet/revision-3');fixture.detectChanges();
+    expect(c.selected()).toBeNull();expect(c.phone()).toBe('');expect(c.name()).toBe('');
+  });
 });

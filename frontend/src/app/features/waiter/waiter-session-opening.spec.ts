@@ -23,7 +23,7 @@ describe('Scoped waiter session opening',()=>{
   });
   it('preflights then posts once and verifies the occupied session',async()=>{
     expect(await service.open(request,()=>key,true)).toEqual({outcome:'confirmed',sessionId:'session'});
-    expect(api.openScoped).toHaveBeenCalledOnceWith(request.scope,'table',0,2,request.customer);
+    expect(api.openScoped).toHaveBeenCalledOnceWith(request.scope,'table',0,2,{phone:'+919876543210',name:null});
     expect(api.getOne).toHaveBeenCalledTimes(2);
   });
   it('rejects a changed table before mutation',async()=>{

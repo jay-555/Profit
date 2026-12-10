@@ -1,3 +1,4 @@
+import { normalizeWaiterCustomer } from './waiter-customer-rules';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
@@ -25,13 +26,14 @@ export class WaiterSessionOpening {
   async open(request: ScopedOpenRequest, currentKey: () => string, enabled = SCOPED_OPEN_READY): Promise<OpenResult> {
     if (!enabled) return {outcome:'disabled'};
     if (this.pending()) return {outcome:'busy'};
-    const {scope,scopeKey,table,guests,customer}=request;
+    const {scope,scopeKey,table,guests}=request;
+    const customer=normalizeWaiterCustomer(request.customer.phone,request.customer.name??'');
     const live=()=>!!scopeKey && currentKey()===scopeKey;
     if (!live()) return {outcome:'obsolete'};
     if (!scope.tenantId || !scope.outletId || !table.tableId || table.status!=='available' || table.sessionId!==null ||
         !Number.isSafeInteger(table.version) || table.version<0 || !Number.isSafeInteger(table.seats) ||
         !Number.isSafeInteger(guests) || guests<1 || guests>Math.min(99,table.seats) ||
-        !customer.phone.trim() || customer.phone.length>40 || (customer.name?.length??0)>120)
+        !customer)
       return {outcome:'invalid'};
     this.pending.set(true);
     try {

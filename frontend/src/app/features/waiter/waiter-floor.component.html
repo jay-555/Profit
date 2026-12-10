@@ -36,7 +36,7 @@
                 }
               } @else { <small>Order subtotal unavailable</small> }
             } @else if (table.status === 'available' && !table.sessionId) {
-              <button type="button" class="waiter-select" [disabled]="!isSelectable(table)" [attr.aria-pressed]="selected()?.tableId === table.tableId" [attr.aria-label]="'Select table '+table.label" (click)="selectTable(table.tableId)">Select table</button>
+              <button type="button" class="waiter-select" [disabled]="opening() || !isSelectable(table)" [attr.aria-pressed]="selected()?.tableId === table.tableId" [attr.aria-label]="'Select table '+table.label" (click)="selectTable(table.tableId)">Select table</button>
             } @else if (table.status === 'cleaning' && !table.sessionId) {
               <small>Not ready for seating</small>
             } @else { <small>Refresh to verify table status</small> }
@@ -56,10 +56,20 @@
         <label>Number of guests <input class="desk-input" type="number" min="1" [max]="table.seats < 99 ? table.seats : 99" step="1" [value]="guests()" (input)="guests.set($any($event.target).valueAsNumber)" /></label>
         <button type="button" class="book-primary" [disabled]="!canContinue()" (click)="continueToCustomer()">Continue to customer details</button>
       } @else {
-        <p role="status">Customer details and secure session creation will be enabled in a later phase. No session has been created.</p>
-        <button type="button" (click)="onboarding.set(false)">Back to guest count</button>
+        <p>{{ guests() }} guests</p>
+        <label>Customer mobile number (required)
+          <input class="desk-input" type="tel" inputmode="tel" autocomplete="off" maxlength="40" required placeholder="10-digit mobile or international number" [value]="phone()" [disabled]="opening()" (input)="phone.set($any($event.target).value)" [attr.aria-invalid]="phone().length > 0 && !normalizedCustomer() ? 'true' : null" />
+        </label>
+        <small>Indian numbers are normalized to +91. International numbers may include their country code.</small>
+        <label>Customer name (optional)
+          <input class="desk-input" type="text" autocomplete="off" maxlength="120" [value]="name()" [disabled]="opening()" (input)="name.set($any($event.target).value)" />
+        </label>
+        @if (phone() && !normalizedCustomer()) { <p role="alert">Enter a valid phone number and optional name.</p> }
+        @if (!openingReady) { <p role="status">Session opening is disabled. No session has been created.</p> }
+        <button type="button" class="book-primary" [disabled]="!canSubmit()" (click)="submitCustomer()">{{ opening() ? 'Opening session…' : 'Start dining session' }}</button>
+        <button type="button" [disabled]="opening()" (click)="backToGuests()">Back to guest count</button>
       }
-      <button type="button" (click)="clearSelection()">Cancel selection</button>
+      <button type="button" [disabled]="opening()" (click)="clearSelection()">Cancel selection</button>
     </section>
   }
 </section>
