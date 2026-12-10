@@ -6,7 +6,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { OpenResult, SCOPED_OPEN_READY, WaiterSessionOpening } from '../waiter/waiter-session-opening';
 import { WAITER_WORKSPACE_READY, WAITER_WORKSPACE_ACCESS } from '../../core/auth/waiter-workspace.guard';
-import { WaiterSessionRetrieval } from '../waiter/waiter-session-retrieval';
+import { sameOccupiedSnapshot, WaiterSessionRetrieval } from '../waiter/waiter-session-retrieval';
 import { OrderPage } from '../../core/models/order.models';
 import { WaiterFloorComponent } from '../waiter/waiter-floor.component';
 import { AuthService } from '../../core/auth/auth.service';
@@ -97,7 +97,7 @@ export class LiveTablesComponent {
    const r=this.retrieved(),floor=this.current();
    if(!r||!floor||floor.loading||floor.error||!this.waiterCanReadSession()||r.key!==this.waiterScopeKey())return null;
    const table=floor.rows.find(t=>t.tableId===r.table.tableId);
-   return table?.status==='occupied'&&table.sessionId===r.table.sessionId&&table.version===r.table.version?r:null;
+   return table&&sameOccupiedSnapshot(r.table,table)?r:null;
  });
  readonly waiterLinkedTables=computed(()=>{
    const r=this.waiterSession();
