@@ -136,7 +136,7 @@ export const routes: Routes = [
       },
       {
         path: 'waiter/session/:sessionId',
-        data: { pos: false },
+        data: { pos: false, waiter: true },
         canActivate: [waiterWorkspaceGuard],
         runGuardsAndResolvers: 'always',
         canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],

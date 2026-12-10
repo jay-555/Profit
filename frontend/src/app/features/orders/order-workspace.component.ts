@@ -42,6 +42,8 @@ export class OrderWorkspaceComponent {
   readonly workspaceLoading=signal(false);
   private readonly route=inject(ActivatedRoute);
   readonly isPos=this.route.snapshot.data['pos']===true;
+  readonly isWaiter=this.route.snapshot.data['waiter']===true;
+  readonly customerConfirmed=signal(false);
   readonly cartExpanded=signal(false);
   readonly cartCount=computed(()=>this.details()?.items.reduce((sum,line)=>sum+line.quantity,0)??0);
   private readonly host:ElementRef<HTMLElement>=inject(ElementRef);
@@ -105,7 +107,7 @@ export class OrderWorkspaceComponent {
   readonly preset=signal('');
   readonly acknowledged=signal(false);
   readonly finalReason=computed(()=>cancellationReason(this.preset(),this.reason()));
-  readonly validReview=computed(()=>{const r=this.review(),d=this.details();return !!r&&!!d&&r.context===this.context()&&r.id===d.order.id&&r.version===d.order.version&&(r.action==='confirm'?this.canEdit()&&d.items.length>0:this.canCancel()&&!!this.finalReason()&&this.acknowledged());});
+  readonly validReview=computed(()=>{const r=this.review(),d=this.details();return !!r&&!!d&&r.context===this.context()&&r.id===d.order.id&&r.version===d.order.version&&(r.action==='confirm'?this.canEdit()&&d.items.length>0&&(!this.isWaiter||(this.customerConfirmed()&&!this.remoteDirty())):this.canCancel()&&!!this.finalReason()&&this.acknowledged());});
   readonly feedback=signal('');
   private key(ctx:NonNullable<ReturnType<typeof this.context>>){return recoveryKey(ctx.scope,ctx.session);}
   private clearAttempt(ctx:NonNullable<ReturnType<typeof this.context>>,id:string){
@@ -121,8 +123,8 @@ export class OrderWorkspaceComponent {
 
   beginReview(action:'confirm'|'cancel'){
     const d=this.details(),context=this.context();
-    if(this.unsaved()||!context||(action==='cancel'?!this.canCancel():!this.canEdit())||!d||(action==='confirm'&&!d.items.length))return;
-    this.customization.set(null);this.reason.set('');this.preset.set('');this.acknowledged.set(false);this.feedback.set('');
+    if((this.isWaiter&&this.remoteDirty())||this.unsaved()||!context||(action==='cancel'?!this.canCancel():!this.canEdit())||!d||(action==='confirm'&&!d.items.length))return;
+    this.customization.set(null);this.reason.set('');this.preset.set('');this.acknowledged.set(false);this.customerConfirmed.set(false);this.feedback.set('');
     this.review.set({context,id:d.order.id,version:d.order.version,action});
   }
   async submitReview(){
@@ -135,11 +137,11 @@ export class OrderWorkspaceComponent {
     if(review.action==='confirm')await this.store.confirm();else await this.store.cancel(reason!);
     const expected=review.action==='confirm'?'confirmed':'cancelled';
     if(this.context()===ctx&&this.details()?.order.id===review.id&&this.details()?.order.status===expected&&!this.store.recoveryRequired())
-      this.feedback.set('Order '+expected+'.');
+      this.feedback.set(this.isWaiter&&expected==='confirmed'?'Order confirmed. Not yet sent to the kitchen.':'Order '+expected+'.');
   }
   readonly permissions = inject(PermissionService);
   readonly canEdit=computed(()=>this.permissions.hasPermission('orders:update')&&this.draftActionAvailable());
-  readonly canCancel = computed(() => this.permissions.hasPermission('orders:cancel') && this.draftActionAvailable());
+  readonly canCancel = computed(() => !this.isWaiter && this.permissions.hasPermission('orders:cancel') && this.draftActionAvailable());
   private draftActionAvailable(): boolean {
     return !!this.current() && !!this.details() && !this.workspaceLoading() && this.store.editable() && !this.pendingCreate();
   }
@@ -267,7 +269,7 @@ export class OrderWorkspaceComponent {
     effect(()=>{
       const ctx=this.context();
       untracked(()=>{this.cartExpanded.set(false);this.pageOffset.set(0);this.known.set(null);this.summaryResult.set(null);this.category.set('');this.search.set('');
-        this.customization.set(null);this.review.set(null);this.feedback.set('');this.attempt.set(null);this.storageError.set('');
+        this.customization.set(null);this.review.set(null);this.customerConfirmed.set(false);this.feedback.set('');this.attempt.set(null);this.storageError.set('');
         if(ctx)try{const id=readRecovery(sessionStorage,this.key(ctx));if(id)this.attempt.set({context:ctx,id});}
         catch{this.storageError.set('Draft recovery storage is unavailable.');}
       });

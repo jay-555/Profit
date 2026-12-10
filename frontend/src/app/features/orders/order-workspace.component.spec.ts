@@ -19,7 +19,9 @@ describe('OrderWorkspaceComponent checkout gate', () => {
   const permissions = signal<readonly Permission[]>(['billing:read', 'orders:read', 'menu:read', 'tables:read', 'tenant:read']);
   const tenant = signal({ tenantId: 'tenant-1', role: 'cashier', permissions: permissions() });
 
+  const routeData:{pos:boolean;waiter?:boolean}={pos:false};
   beforeEach(async () => {
+    routeData.waiter=false;
     const paramMap = convertToParamMap({ sessionId: 'session-1' });
     const queryParamMap = convertToParamMap({ outlet: 'outlet-1' });
     const order = { id: 'order-1', sessionId: 'session-1', status: 'confirmed' as const, currency: 'INR', version: 1 };
@@ -45,7 +47,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
         { provide: AuthService, useValue: { user: () => ({ id: 'user-1' }) } },
         { provide: TenantService, useValue: { activeTenant: tenant, activeTenantId: () => tenant().tenantId } },
         { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'outlet-1', tenantId: 'tenant-1', isActive: true }), registerBlocker: () => () => undefined } },
-        { provide: ActivatedRoute, useValue: { paramMap: of(paramMap), queryParamMap: of(queryParamMap), snapshot: { paramMap, queryParamMap, data: { pos: false } } } }
+        { provide: ActivatedRoute, useValue: { paramMap: of(paramMap), queryParamMap: of(queryParamMap), snapshot: { paramMap, queryParamMap, data: routeData } } }
       ]
     }).compileComponents();
   });
@@ -69,6 +71,20 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     expect(checkout).not.toBeNull();
     expect(checkout.componentInstance.canCheckout()).toBeFalse();
     expect(checkout.componentInstance.canCollect()).toBeFalse();
+    discardPeriodicTasks();
+  }));
+
+  it('does not expose checkout or dispatch in waiter presentation even with broader grants', fakeAsync(() => {
+    routeData.waiter=true;
+    permissions.set([...ROLE_PERMISSIONS.cashier,'kot:create','guests:read','guests:manage']);
+    const fixture=openConfirmedOrder();
+    expect(fixture.componentInstance.isWaiter).toBeTrue();
+    expect(fixture.debugElement.query(By.css('app-checkout'))).toBeNull();
+    expect(fixture.debugElement.query(By.css('app-kot-dispatch'))).toBeNull();
+    expect(fixture.debugElement.query(By.css('app-dining-customer'))).toBeNull();
+    expect(fixture.componentInstance.canCancel()).toBeFalse();
+    expect(fixture.nativeElement.textContent).toContain('Back to waiter tables');
+    fixture.destroy();
     discardPeriodicTasks();
   }));
 
