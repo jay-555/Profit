@@ -212,7 +212,7 @@ export class LiveTablesComponent {
    });
    const release=this.outlets.registerBlocker(()=>this.busy()||this.waiterOpening()||this.waiterRetrieving());
    this.destroyRef.onDestroy(()=>{this.destroyed=true;release();});
-   effect(()=>{this.scope();untracked(()=>{this.feedback.set(null);this.closeWaiterSession();this.clearFilters();});});
+   effect(()=>{this.scope();untracked(()=>{this.feedback.set(null);this.closeWaiterSession();this.scopedOpening.discardOutside(this.waiterScopeKey());this.clearFilters();});});
    effect(onCleanup=>{
      const s=this.scope();
      if(!s)return;
