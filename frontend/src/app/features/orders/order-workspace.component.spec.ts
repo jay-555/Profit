@@ -45,7 +45,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
         { provide: AuthService, useValue: { user: () => ({ id: 'user-1' }) } },
         { provide: TenantService, useValue: { activeTenant: tenant, activeTenantId: () => tenant().tenantId } },
         { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'outlet-1', tenantId: 'tenant-1', isActive: true }), registerBlocker: () => () => undefined } },
-        { provide: ActivatedRoute, useValue: { paramMap: of(paramMap), queryParamMap: of(queryParamMap), snapshot: { paramMap, queryParamMap } } }
+        { provide: ActivatedRoute, useValue: { paramMap: of(paramMap), queryParamMap: of(queryParamMap), snapshot: { paramMap, queryParamMap, data: { pos: false } } } }
       ]
     }).compileComponents();
   });
@@ -73,7 +73,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
   }));
 
   it('enables checkout for a caller with financial permissions', fakeAsync(() => {
-    permissions.set(ROLE_PERMISSIONS.owner);
+    permissions.set(ROLE_PERMISSIONS.cashier);
     const fixture = openConfirmedOrder();
     const checkout = fixture.debugElement.query(By.css('app-checkout'));
     expect(checkout).not.toBeNull();

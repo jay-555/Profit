@@ -1,5 +1,4 @@
 using HospitalityOS.Application.Abstractions.Tenancy;
-using HospitalityOS.Domain.Authorization;
 using HospitalityOS.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 
@@ -21,8 +20,7 @@ public sealed class PermissionHandler : AuthorizationHandler<PermissionRequireme
         if (context.User.Identities.Any(identity => identity.IsAuthenticated) &&
             _tenantContext.HasTenant &&
             Permissions.All.Contains(requirement.Permission) &&
-            (_tenantContext.EffectivePermissions?.Contains(requirement.Permission) ??
-                RolePermissions.HasPermission(_tenantContext.MembershipRole, requirement.Permission)))
+            _tenantContext.EffectivePermissions?.Contains(requirement.Permission) == true)
         {
             context.Succeed(requirement);
         }
