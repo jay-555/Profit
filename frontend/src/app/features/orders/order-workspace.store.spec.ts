@@ -59,6 +59,27 @@ describe('OrderWorkspaceStore regression',()=>{
     const pending=store.open('order');selected.set({id:'b',tenantId:'t',isActive:true});
     expect(store.details()).toBeNull();response.next(details());await pending;expect(store.details()).toBeNull();
   });
+  it('rejects an order response belonging to another session',async()=>{
+    await store.open('order','other-session');
+    expect(store.details()).toBeNull();
+    expect(store.recoveryRequired()).toBeTrue();
+  });
+  it('discards a delayed read when effective access changes',async()=>{
+    const response=new Subject<OrderDetails>();api.details.and.returnValue(response);
+    const pending=store.open('order','session');
+    tenant.update(t=>({...t,permissions:t.permissions.filter(p=>p!=='orders:read')}));
+    expect(store.scope()).toBeNull();
+    response.next(details());await pending;
+    expect(store.details()).toBeNull();
+  });
+  it('invalidates cached details on role or grant changes even in the same outlet',async()=>{
+    await store.open('order','session');
+    tenant.update(t=>({...t,role:'cashier',permissions:[...ROLE_PERMISSIONS.cashier]}));
+    expect(store.details()).toBeNull();
+    await store.open('order','session');
+    await store.add('line','menu',1);
+    expect(api.add).not.toHaveBeenCalled();
+  });
   it('ignores delayed mutation after logout',async()=>{
     await store.open('order');const response=new Subject<OrderDetails>();api.add.and.returnValue(response);
     const pending=store.add('line','menu',1);user.set(null);response.next(details(1));await pending;

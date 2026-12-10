@@ -1,5 +1,5 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { TenantService } from './tenant.service';
@@ -58,7 +58,13 @@ export class OutletSelectionService {
         return true;
       }
       return false;
-    } catch {
+    } catch (error) {
+      if (this.current(generation, tenant, user) && error instanceof HttpErrorResponse && [401,403].includes(error.status)) {
+        this.selected.set(null); this.choices.set([]); this.loaded.set(false);
+        this.write(this.key(tenant,user),'');
+        this.error.set('Your outlet access could not be authorized.');
+        return true;
+      }
       // Network failure is not evidence of revocation.
       return false;
     } finally {
