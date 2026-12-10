@@ -60,8 +60,12 @@ jobs:
         run: |
           dotnet test backend/tests/HospitalityOS.Application.Tests/HospitalityOS.Application.Tests.csproj --filter 'FullyQualifiedName~LiveDiningIntegrationTests|FullyQualifiedName~OrderTransactionIntegrationTests|FullyQualifiedName~DatabaseBackedAuthenticatedHttpLifecycle|FullyQualifiedName~DatabaseBackedConcurrentOrdersAndDiningNotifications|FullyQualifiedName~KotDispatchIntegrationTests|FullyQualifiedName~InventoryIntegrationTests|FullyQualifiedName~EmployeeLifecycleIntegrationTests|FullyQualifiedName~EmployeeHttpSecurityTests' --results-directory "$RUNNER_TEMP/phase9-results" --logger 'trx;LogFileName=phase9.trx'
           python3 scripts/verify-phase10-trx.py "$RUNNER_TEMP/phase9-results/phase9.trx"
+      - name: Rehearse scoped waiter opening in isolated activation build
+        run: bash scripts/rehearse-wtr-opening-ci.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: phase9-rehearsal-results
-          path: ${{ runner.temp }}/phase9-results
+          path: |
+            ${{ runner.temp }}/phase9-results
+            ${{ runner.temp }}/wtr-results

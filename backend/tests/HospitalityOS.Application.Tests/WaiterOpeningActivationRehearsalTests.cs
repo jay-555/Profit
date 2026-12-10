@@ -1,0 +1,109 @@
+using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Domain.Constants;
+using HospitalityOS.Infrastructure.Persistence;
+using Microsoft.Extensions.Configuration;
+using Npgsql;
+using Xunit;
+
+public sealed class WaiterOpeningRehearsalFactAttribute : FactAttribute
+{
+    public WaiterOpeningRehearsalFactAttribute()
+    {
+        if(Environment.GetEnvironmentVariable("HOS_WTR_REHEARSAL")!="YES")
+            Skip="Requires isolated activation rehearsal build and disposable PostgreSQL.";
+    }
+}
+
+public sealed class WaiterOpeningActivationRehearsalTests
+{
+    [WaiterOpeningRehearsalFact]
+    public async Task ScopedOpeningReplayConcurrencyRollbackAndIsolation()
+    {
+        Assert.Contains(Permissions.DiningOpenSession,Permissions.All);
+        Assert.Contains(Permissions.DiningCustomerAttach,Permissions.All);
+        var connection="Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable";
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        var ct=timeout.Token;
+        await using var db=new NpgsqlConnection(connection);
+        await db.OpenAsync(ct);
+        async Task<object?> Sql(string sql,params (string,object)[] args)
+        {
+            await using var cmd=new NpgsqlCommand(sql,db);
+            foreach(var (name,value) in args)cmd.Parameters.AddWithValue(name,value);
+            return await cmd.ExecuteScalarAsync(ct);
+        }
+        Assert.Equal("YES",await Sql("SELECT current_setting('hospitalityos.disposable',true)"));
+        var tenant=Guid.NewGuid();var actor=Guid.NewGuid();var second=Guid.NewGuid();var manager=Guid.NewGuid();
+        await Sql("INSERT INTO public.tenants(id,name,slug) VALUES(@t,'WTR rehearsal',@slug)",("t",tenant),("slug","wtr-"+tenant.ToString("N")));
+        foreach(var u in new[]{actor,second,manager})
+            await Sql("INSERT INTO auth.users(id,email) VALUES(@u,@email)",("u",u),("email",u+"@example.invalid"));
+        await Sql("UPDATE public.tenant_roles SET permission_keys=permission_keys || ARRAY['dining:open_session','dining:customer_attach'] WHERE tenant_id=@t AND role_key='waiter'",("t",tenant));
+        async Task<Guid> Member(Guid user,string role)=>(Guid)(await Sql("INSERT INTO public.tenant_members(tenant_id,user_id,role) VALUES(@t,@u,@r) RETURNING id",("t",tenant),("u",user),("r",role)))!;
+        var member=await Member(actor,"waiter");var secondMember=await Member(second,"waiter");var managerMember=await Member(manager,"manager");
+        async Task<Guid> Outlet()=>(Guid)(await Sql("INSERT INTO public.outlets(tenant_id,name) VALUES(@t,@n) RETURNING id",("t",tenant),("n",Guid.NewGuid().ToString())))!;
+        var outlet=await Outlet();var other=await Outlet();
+        foreach(var m in new[]{member,secondMember,managerMember})
+            await Sql("INSERT INTO public.staff_outlet_assignments(tenant_id,member_id,outlet_id) VALUES(@t,@m,@o)",("t",tenant),("m",m),("o",outlet));
+        async Task<Guid> Table(Guid o)
+        {
+            var area=(Guid)(await Sql("INSERT INTO public.dining_areas(outlet_id,name) VALUES(@o,@n) RETURNING id",("o",o),("n",Guid.NewGuid().ToString())))!;
+            return (Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,@n,4) RETURNING id",("o",o),("a",area),("n",Guid.NewGuid().ToString())))!;
+        }
+        var a=await Table(outlet);var b=await Table(outlet);var c=await Table(outlet);var d=await Table(outlet);var foreign=await Table(other);
+        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
+            ["ConnectionStrings:DefaultConnection"]=connection,
+            ["WaiterOpening:FingerprintKey"]=Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
+        }).Build();
+        var repo=new LiveDiningRepository(config);
+        var customer=new DiningCustomerInput("9876543210","Fixture");
+        Task<LiveTableResult> Open(Guid table,Guid op,Guid user,int guests=2,DiningCustomerInput? input=null,long version=0)
+            =>repo.OpenScopedSessionAsync(tenant,outlet,user,table,version,guests,input??customer,ct,op);
+        async Task<long> Count(string relation,Guid table)
+        {
+            var predicate=relation=="dining_session_customers"?"session_id IN (SELECT id FROM public.dining_sessions WHERE table_id=@b)":"table_id=@b";
+            return (long)(await Sql($"SELECT count(*) FROM public.{relation} WHERE tenant_id=@t AND outlet_id=@o AND {predicate}",("t",tenant),("o",outlet),("b",table)))!;
+        }
+        var operation=Guid.NewGuid();
+        var same=await Task.WhenAll(Open(a,operation,actor),Open(a,operation,actor));
+        Assert.All(same,r=>Assert.Equal(200,r.StatusCode));
+        Assert.NotNull(same[0].Receipt);Assert.Equal(same[0].Receipt,same[1].Receipt);
+        Assert.Single(same.Where(r=>r.Replayed));
+        Assert.Equal(1L,await Count("dining_sessions",a));Assert.Equal(1L,await Count("waiter_opening_operations",a));
+        Assert.Equal(1L,await Count("dining_session_customers",a));Assert.Equal(1L,await Count("dining_session_table_assignments",a));
+        Assert.Equal(409,(await Open(a,operation,actor,3)).StatusCode);
+        Assert.Equal(409,(await Open(a,operation,actor,input:new("9876543210","Changed"))).StatusCode);
+        Assert.Equal(409,(await Open(b,operation,actor)).StatusCode);
+        var crossActor=await Open(a,operation,second);Assert.Equal(409,crossActor.StatusCode);Assert.Null(crossActor.Receipt);
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.OpenScopedSessionAsync(tenant,other,actor,foreign,0,2,customer,ct,operation));
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.OpenScopedSessionAsync(Guid.NewGuid(),outlet,actor,a,0,2,customer,ct,operation));
+        var different=await Task.WhenAll(Open(b,Guid.NewGuid(),actor),Open(b,Guid.NewGuid(),second));
+        Assert.Equal(new[]{200,409},different.Select(r=>r.StatusCode).OrderBy(x=>x).ToArray());
+        Assert.Equal(1L,await Count("dining_sessions",b));Assert.Equal(1L,await Count("waiter_opening_operations",b));
+        var mixed=await Task.WhenAll(Open(c,Guid.NewGuid(),actor),repo.ChangeAsync(tenant,outlet,manager,c,LiveTableAction.Open,0,2,ct));
+        Assert.Single(mixed.Where(r=>r.StatusCode==409));Assert.Single(mixed.Where(r=>r.StatusCode is 200 or 204));
+        Assert.Equal(1L,await Count("dining_sessions",c));
+        // Force receipt insertion to fail with a real unique violation after session/customer/assignment writes.
+        var constraint="wtr_test_fail_"+d.ToString("N");
+        await Sql($"CREATE FUNCTION public.{constraint}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.table_id='{d}'::uuid THEN RAISE unique_violation USING MESSAGE='fixture failure'; END IF; RETURN NEW; END $$");
+        await Sql($"CREATE TRIGGER {constraint} BEFORE INSERT ON public.waiter_opening_operations FOR EACH ROW EXECUTE FUNCTION public.{constraint}()");
+        try
+        {
+            Assert.Equal(409,(await Open(d,Guid.NewGuid(),actor,input:new("8765432109","Rollback fixture"))).StatusCode);
+            Assert.Equal(0L,await Count("dining_sessions",d));Assert.Equal(0L,await Count("waiter_opening_operations",d));
+            Assert.Equal(0L,await Count("dining_session_table_assignments",d));Assert.Equal(0L,await Count("dining_session_customers",d));
+            Assert.Equal(0L,await Sql("SELECT count(*) FROM public.restaurant_customers WHERE tenant_id=@t AND phone='+918765432109'",("t",tenant)));
+            var row=(await repo.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==d);
+            Assert.Equal("available",row.Status);Assert.Equal(0L,row.Version);
+        }
+        finally
+        {
+            await Sql($"DROP TRIGGER {constraint} ON public.waiter_opening_operations");
+            await Sql($"DROP FUNCTION public.{constraint}()");
+        }
+        Assert.Equal(204,(await repo.ChangeAsync(tenant,outlet,manager,a,LiveTableAction.Close,1,null,ct)).StatusCode);
+        var historical=await Open(a,operation,actor);Assert.True(historical.Replayed);Assert.Equal(same[0].Receipt,historical.Receipt);
+        await Sql("UPDATE public.tenant_members SET is_active=false WHERE id=@m",("m",member));
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>Open(a,operation,actor));
+        // Fixtures remain only in the isolated CI database, destroyed with the job.
+    }
+}
