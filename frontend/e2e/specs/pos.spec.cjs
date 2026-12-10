@@ -134,7 +134,7 @@ test('POS dispatches once and displays current kitchen progress across terminals
 });
 
 test('POS gates checkout until served and retrieves issued bill on another terminal',async({context,page,browser})=>{
- test.setTimeout(60000);
+ test.setTimeout(90000);
  const f=await installOrders(context,{losePayment:true});
  await page.setViewportSize({width:1440,height:900});
  await page.goto('/pos');
@@ -171,13 +171,23 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  await expect(payment).toContainText('₹131.26');
  await expect(payment.getByRole('radio',{name:'Debit card'})).toHaveCount(0);
  await payment.getByRole('radio',{name:'Cash',exact:true}).check();
+ await page.setViewportSize({width:360,height:800});
+ await page.getByRole('button',{name:/Show order panel/}).click();
+ await payment.getByRole('button',{name:'Use exact amount'}).click();
+ await expect(payment.getByLabel('Cash received (₹)')).toHaveValue('131.26');
+ await expect(payment).toContainText('₹0.00');
+ expect(f.paymentAttempts).toHaveLength(0);
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
  await payment.getByLabel('Cash received (₹)').fill('100');
  await expect(payment.getByRole('button',{name:'Review payment'})).toBeDisabled();
  await payment.getByLabel('Cash received (₹)').fill('150');
  await expect(payment).toContainText('₹18.74');
- await payment.getByRole('button',{name:'Review payment'}).click();
+ await payment.getByRole('button',{name:'Review payment'}).focus();
+ await payment.getByRole('button',{name:'Review payment'}).press('Enter');
+ await expect(payment.getByRole('button',{name:'Confirm payment recording'})).toBeFocused();
  expect(f.paymentAttempts).toHaveLength(0);
  await payment.getByRole('button',{name:'Back',exact:true}).click();
+ await expect(payment.getByRole('button',{name:'Review payment'})).toBeFocused();
  await payment.getByRole('button',{name:'Review payment'}).click();
  await payment.getByRole('button',{name:'Confirm payment recording'}).click();
  await expect(payment.getByRole('button',{name:'Recover payment'})).toBeEnabled();
@@ -226,5 +236,74 @@ test('POS gates checkout until served and retrieves issued bill on another termi
   await expect(other.getByRole('region',{name:'Receipt printing'})).toContainText('Status: paid');
   expect(f.settlementAttempts).toHaveLength(1);
   expect(f.paymentAttempts).toHaveLength(2);
+  f.closeSessionFixture();
+  await other.goto('/billing/history');
+  await expect(other.getByRole('link',{name:'TEST/000000001',exact:true})).toBeVisible();
+  await expect(other.getByRole('region',{name:'Invoice results'})).toContainText('Session closed');
+  await other.getByLabel('Invoice number').fill('NOT-FOUND');
+  await other.getByRole('button',{name:'Search invoices'}).click();
+  await expect(other.getByText('No invoices found for these filters.')).toBeVisible();
+  await other.getByLabel('Invoice number').fill('TEST/000000001');
+  await other.getByLabel('From date (IST)').fill('2026-12-06');
+  await other.getByLabel('To date (IST)').fill('2026-12-06');
+  await other.getByLabel('Payment status').selectOption('paid');
+  await other.getByRole('button',{name:'Search invoices'}).click();
+  await other.getByRole('link',{name:'TEST/000000001',exact:true}).click();
+  await expect(other.getByRole('heading',{name:'Invoice details'})).toBeVisible();
+  const history=other.getByRole('region',{name:'Historical payment history'});
+  await expect(history).toContainText('₹131.26');
+  await expect(history).toContainText('₹18.74');
+  await other.getByRole('button',{name:'Load receipt preview'}).click();
+  await expect(other.getByRole('region',{name:'Receipt printing'})).toContainText('Status: paid');
+  await expect(other.getByRole('button',{name:'Confirm payment recording'})).toHaveCount(0);
+  await expect(other.getByRole('button',{name:'Confirm bill issuance'})).toHaveCount(0);
+  expect(f.billAttempts).toHaveLength(1);
+  expect(f.paymentAttempts).toHaveLength(2);
+  expect(f.settlementAttempts).toHaveLength(1);
+  await other.goto('/billing/history/91000000-0000-0000-0000-000000000001?outlet='+f.outlets[1].id);
+  await expect(other.getByText('Invoice access is unavailable. Select the original authorized outlet and reopen the invoice.')).toBeVisible();
+  await expect(other.getByRole('region',{name:'Historical payment history'})).toHaveCount(0);
  }finally{await second.close();}
+});
+
+test('viewer cannot open invoice history or historical detail',async({context,page})=>{
+ const f=await installOwner(context,{role:'viewer'});
+ await page.goto('/billing/history');await expect(page).toHaveURL(/\/unauthorized$/);
+ await page.goto('/billing/history/91000000-0000-0000-0000-000000000001?outlet='+f.outlets[0].id);await expect(page).toHaveURL(/\/unauthorized$/);
+ expect(f.requests.filter(r=>r.path.startsWith('/api/tenants/current/billing/'))).toEqual([]);
+});
+
+test('POS workspace fits narrow phones and tablets without horizontal overflow',async({context,page})=>{
+ const f=await installOrders(context);
+ await page.setViewportSize({width:360,height:800});
+ await page.goto('/pos');
+ await page.getByLabel('Dining table').selectOption(ids[0]);
+ await page.getByRole('link',{name:'Open POS order workspace'}).click();
+ const toggle=page.getByRole('button',{name:/Show order panel/});
+ await expect(toggle).toBeVisible();
+ await toggle.focus();
+ await toggle.press('Enter');
+ await expect(page.getByRole('button',{name:/Hide order panel/})).toHaveAttribute('aria-expanded','true');
+ const panel=page.getByRole('complementary',{name:'Session orders'});
+ await expect(panel).toBeVisible();
+ await panel.getByRole('button',{name:'New draft order'}).click();
+ await expect(panel.getByRole('heading',{name:'Current order · draft'})).toBeVisible();
+ await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
+ await expect(panel.locator('.order-summary').filter({hasText:'Before taxes and discounts.'})).toContainText('₹125.00');
+ await expect(page.getByRole('button',{name:/Hide order panel/})).toContainText('1 item');
+ await panel.getByRole('button',{name:'Back to menu'}).click();
+ await expect(panel).toBeHidden();
+ await expect(page.getByRole('button',{name:/Show order panel/})).toHaveAttribute('aria-expanded','false');
+ await expect(page.getByLabel('Search dishes')).toBeFocused();
+ await page.getByRole('button',{name:/Show order panel/}).click();
+ await expect(panel).toBeVisible();
+ await expect(panel.getByRole('heading',{name:'Session orders'})).toBeFocused();
+ const increase=panel.getByRole('button',{name:'Increase Paneer'});
+ const bounds=await increase.boundingBox();expect(bounds.width).toBeGreaterThanOrEqual(44);expect(bounds.height).toBeGreaterThanOrEqual(44);
+ await page.emulateMedia({reducedMotion:'reduce'});
+ for(const width of [320,360,768,1024,1440]){
+  await page.setViewportSize({width,height:800});
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+ }
+ expect(f.mutations.map(m=>m.action)).toEqual(['create','add']);
 });

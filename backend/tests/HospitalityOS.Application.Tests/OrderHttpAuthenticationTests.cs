@@ -288,6 +288,7 @@ public sealed class OrderHttpAuthenticationTests
     {
         "preview"=>client.PostAsJsonAsync(BillingRoute+"/preview",BillingPreviewBody()),
         "issue"=>client.PostAsJsonAsync(BillingRoute+"/bills",new {preview=BillingPreviewBody(),operationId=Destination,previewFingerprint=new string('a',64)}),
+        "history"=>client.GetAsync(BillingRoute+"/bills?number=TEST%2F1&status=paid&offset=2&limit=5"),
         "detail"=>client.GetAsync(BillingRoute+"/bills/"+Table),
         _=>client.GetAsync(BillingRoute+"/bills/"+Table+"/events?offset=2&limit=5")
     };
@@ -328,7 +329,7 @@ public sealed class OrderHttpAuthenticationTests
             if(scenario=="duplicate-outlet")client.DefaultRequestHeaders.Add("X-Outlet-Id",new[]{Outlet.ToString(),SecondOutlet.ToString()});
             else if(scenario!="missing-outlet")client.DefaultRequestHeaders.Add("X-Outlet-Id",scenario switch {"malformed-outlet"=>"invalid","inactive-outlet"=>InactiveOutlet.ToString(),_=>ForeignOutlet.ToString()});
         }
-        foreach(var action in new[]{"preview","issue","detail","events"}){
+        foreach(var action in new[]{"preview","issue","detail","events","history"}){
             using var response=await BillingRequest(client,action);
             Assert.Equal((HttpStatusCode)expected,response.StatusCode);
         }
@@ -348,6 +349,9 @@ public sealed class OrderHttpAuthenticationTests
     [InlineData("events",BillingOutcome.Success,200)]
     [InlineData("events",BillingOutcome.Invalid,400)]
     [InlineData("events",BillingOutcome.Unavailable,503)]
+    [InlineData("history",BillingOutcome.Success,200)]
+    [InlineData("history",BillingOutcome.Invalid,400)]
+    [InlineData("history",BillingOutcome.Forbidden,403)]
     public async Task BillingForwardsTrustedScopeAndMapsOutcomes(string action,BillingOutcome outcome,int expected)
     {
         var calls=0;
@@ -366,6 +370,9 @@ public sealed class OrderHttpAuthenticationTests
                     Assert.Equal("IssueAsync",method.Name);
                     var i=Assert.IsType<BillIssueRequest>(args[1]);Assert.Equal(Order,i.Preview.OrderId);Assert.Equal(3L,i.Preview.ExpectedOrderVersion);Assert.Equal(Destination,i.OperationId);Assert.Equal(new string('a',64),i.PreviewFingerprint);
                     return Task.FromResult(new BillingResult<IssuedBill>(outcome,bill,"fixture"));
+                case "history":
+                    Assert.Equal("HistoryAsync",method.Name);Assert.Equal("TEST/1",args[1]);Assert.Null(args[2]);Assert.Null(args[3]);Assert.Equal("paid",args[4]);Assert.Equal(2,Assert.IsType<int>(args[5]));Assert.Equal(5,Assert.IsType<int>(args[6]));
+                    return Task.FromResult(new BillingResult<HistoricalBillPage>(outcome,new(Array.Empty<HistoricalBill>(),2,5,false),"fixture"));
                 case "detail":
                     Assert.Equal("DetailAsync",method.Name);Assert.Equal(Table,Assert.IsType<Guid>(args[1]));
                     return Task.FromResult(new BillingResult<IssuedBill>(outcome,bill,"fixture"));

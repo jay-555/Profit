@@ -13,6 +13,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/validate-migration-versions.py
+      - run: python3 scripts/validate-migration-inventory.py
+      - run: python3 scripts/test-hosted-migration-history.py
+      - run: python3 scripts/test-pos-staging-readiness.py
+      - run: python3 scripts/check-release-defaults.py
+      - run: python3 scripts/test-release-defaults.py
   frontend:
     runs-on: ubuntu-latest
     defaults:

@@ -31,6 +31,9 @@ public sealed class KotDispatchIntegrationTests
         Assert.Equal("YES",await Sql("SELECT current_setting('hospitalityos.disposable',true)"));
         var foreignTenant=Guid.NewGuid();var foreignActor=Guid.NewGuid();var foreignOutlet=Guid.NewGuid();var other=Guid.NewGuid();var outlet=Guid.NewGuid();var category=Guid.NewGuid();var stationA=Guid.NewGuid();var stationB=Guid.NewGuid();
         var menuA=Guid.NewGuid();var menuB=Guid.NewGuid();var order=Guid.NewGuid();var dispatch=Guid.NewGuid();
+        var cashier=Guid.NewGuid();
+        var customerPhone="+919"+Random.Shared.NextInt64(100000000,999999999).ToString();
+        var foreignPhone="+918"+Random.Shared.NextInt64(100000000,999999999).ToString();
         try{
             await Sql("INSERT INTO auth.users(id,email) VALUES(@a,@email)",("a",foreignActor),("email",foreignActor+"@example.invalid"));
             await Sql("INSERT INTO public.tenants(id,name,slug) VALUES(@t,'Billing isolation',@slug)",("t",foreignTenant),("slug",foreignTenant.ToString()));
@@ -42,6 +45,26 @@ public sealed class KotDispatchIntegrationTests
             var table=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'KOT',4) RETURNING id",("o",outlet),("a",area)))!;
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Open,0,2,ct)).StatusCode);
             var session=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table).SessionId!.Value;
+            // Customer identity is tenant-wide; session attachment is outlet-scoped.
+            var customerId=(Guid)(await Sql("INSERT INTO public.restaurant_customers(tenant_id,phone,display_name) VALUES(@t,@p,'Local fixture customer') RETURNING id",("t",tenant),("p",customerPhone)))!;
+            var foreignCustomerId=(Guid)(await Sql("INSERT INTO public.restaurant_customers(tenant_id,phone,display_name) VALUES(@t,@p,'Foreign fixture customer') RETURNING id",("t",foreignTenant),("p",customerPhone)))!;
+            await Sql("INSERT INTO public.restaurant_customers(tenant_id,phone,display_name) VALUES(@t,@p,'Foreign only')",("t",foreignTenant),("p",foreignPhone));
+            Assert.Equal(new DiningCustomerMatch("Local fixture customer"),await dining.FindCustomerAsync(tenant,outlet,actor,customerPhone,ct));
+            Assert.Equal(new DiningCustomerMatch("Local fixture customer"),await dining.FindCustomerAsync(tenant,other,actor,customerPhone,ct));
+            Assert.Equal(new DiningCustomerMatch("Foreign fixture customer"),await dining.FindCustomerAsync(foreignTenant,foreignOutlet,foreignActor,customerPhone,ct));
+            Assert.Null(await dining.FindCustomerAsync(tenant,outlet,actor,foreignPhone,ct));
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>dining.FindCustomerAsync(tenant,outlet,foreignActor,customerPhone,ct));
+            var input=new DiningCustomerInput(customerPhone,"Do not overwrite");
+            Assert.Equal(404,(await dining.AttachCustomerAsync(tenant,other,actor,session,input,ct)).StatusCode);
+            Assert.Equal(404,(await dining.AttachCustomerAsync(foreignTenant,foreignOutlet,foreignActor,session,input,ct)).StatusCode);
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>dining.AttachCustomerAsync(tenant,outlet,foreignActor,session,input,ct));
+            var fkFailure=await Assert.ThrowsAsync<PostgresException>(()=>Sql("INSERT INTO public.dining_session_customers(session_id,outlet_id,tenant_id,customer_id,linked_by) VALUES(@s,@o,@t,@c,@a)",("s",session),("o",outlet),("t",tenant),("c",foreignCustomerId),("a",actor)));
+            Assert.Equal(PostgresErrorCodes.ForeignKeyViolation,fkFailure.SqlState);
+            var outletFailure=await Assert.ThrowsAsync<PostgresException>(()=>Sql("INSERT INTO public.dining_session_customers(session_id,outlet_id,tenant_id,customer_id,linked_by) VALUES(@s,@o,@t,@c,@a)",("s",session),("o",other),("t",tenant),("c",customerId),("a",actor)));
+            Assert.Equal(PostgresErrorCodes.ForeignKeyViolation,outletFailure.SqlState);
+            Assert.Equal(204,(await dining.AttachCustomerAsync(tenant,outlet,actor,session,input,ct)).StatusCode);
+            Assert.Equal(customerId,await Sql("SELECT customer_id FROM public.dining_session_customers WHERE session_id=@s",("s",session)));
+            Assert.Equal(new DiningCustomerMatch("Local fixture customer"),await dining.FindCustomerAsync(tenant,outlet,actor,customerPhone,ct));
             await Sql("INSERT INTO public.menu_categories(id,tenant_id,name,slug) VALUES(@c,@t,'KOT test',@slug)",("c",category),("t",tenant),("slug",category.ToString()));
             foreach(var (station,menu,name) in new[]{(stationA,menuA,"Hot"),(stationB,menuB,"Cold")}){
                 await Sql("INSERT INTO public.kitchen_stations(id,tenant_id,outlet_id,name) VALUES(@s,@t,@o,@n)",("s",station),("t",tenant),("o",outlet),("n",name));
@@ -254,6 +277,7 @@ public sealed class KotDispatchIntegrationTests
             }
             var nextA=await PrepareAnother();
             var nextB=await PrepareAnother();
+            var cashierIssue=await PrepareAnother();
             Assert.Equal(BillingOutcome.Conflict,(await billing.IssueAsync(scope,nextA with {OperationId=issue.OperationId},ct)).Outcome);
             // Revoke a dedicated owner after preview; even an exact replay must reauthorize.
             var revokedActor=Guid.NewGuid();
@@ -275,12 +299,66 @@ public sealed class KotDispatchIntegrationTests
                 await Sql("DELETE FROM public.tenant_members WHERE tenant_id=@t AND user_id=@a",("t",tenant),("a",revokedActor));
                 await Sql("DELETE FROM auth.users WHERE id=@a",("a",revokedActor));
             }
+            // Exercise real custom grants, deny precedence, expiry and assignment checks.
+            var member=Guid.NewGuid();var roleId=Guid.NewGuid();
+            var cashierScope=scope with {ActorId=cashier};
+            var roleKey="cashier_"+roleId.ToString("N");
+            await Sql("INSERT INTO auth.users(id,email) VALUES(@a,@email)",("a",cashier),("email",cashier+"@example.invalid"));
+            try{
+                await Sql("INSERT INTO public.tenant_roles(id,tenant_id,role_key,label,permission_keys) VALUES(@id,@t,@key,'Cashier fixture',ARRAY['billing:read','billing:checkout','payments:collect','orders:update'])",("id",roleId),("t",tenant),("key",roleKey));
+                await Sql("INSERT INTO public.tenant_members(id,tenant_id,user_id,role) VALUES(@m,@t,@a,@key)",("m",member),("t",tenant),("a",cashier),("key",roleKey));
+                await Sql("INSERT INTO public.staff_outlet_assignments(tenant_id,member_id,outlet_id) VALUES(@t,@m,@o)",("t",tenant),("m",member),("o",outlet));
+                Assert.Equal(BillingOutcome.Success,(await billing.PreviewAsync(cashierScope,nextA.Preview,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Success,(await billing.DetailAsync(cashierScope,billId,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Success,(await billing.ReceiptAsync(cashierScope,billId,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.DetailAsync(cashierScope with {OutletId=other},billId,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.DetailAsync(cashierScope with {TenantId=foreignTenant,OutletId=foreignOutlet},billId,ct)).Outcome);
+                Assert.Equal(false,await Sql("SELECT 'tenant:manage'=ANY(hospitality_private.effective_permissions(@m))",("m",member)));
+                await Sql("INSERT INTO public.tenant_permission_overrides(member_id,permission_key,allowed) VALUES(@m,'billing:checkout',false),(@m,'payments:collect',false)",("m",member));
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.PreviewAsync(cashierScope,nextA.Preview,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.IssueAsync(cashierScope,nextA,ct)).Outcome);
+                var deniedPayment=new RecordPaymentRequest(billId,Guid.NewGuid(),0,PaymentMethod.Cash,detail.Totals.TotalMinor,detail.Totals.TotalMinor);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.RecordAsync(cashierScope,deniedPayment,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.CompleteAsync(cashierScope,order,3,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Success,(await billing.LedgerAsync(cashierScope,billId,ct)).Outcome);
+                await Sql("DELETE FROM public.tenant_permission_overrides WHERE member_id=@m",("m",member));
+                await Sql("UPDATE public.tenant_roles SET permission_keys=ARRAY['billing:read'] WHERE id=@id",("id",roleId));
+                await Sql("INSERT INTO public.tenant_permission_overrides(member_id,permission_key,allowed,expires_at) VALUES(@m,'billing:checkout',true,statement_timestamp()-interval '1 minute'),(@m,'payments:collect',true,statement_timestamp()-interval '1 minute')",("m",member));
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.PreviewAsync(cashierScope,nextA.Preview,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.RecordAsync(cashierScope,deniedPayment,ct)).Outcome);
+                // Restore explicit grants, then exercise successful writes with no tenant:manage.
+                await Sql("DELETE FROM public.tenant_permission_overrides WHERE member_id=@m",("m",member));
+                await Sql("UPDATE public.tenant_roles SET permission_keys=ARRAY['billing:read','billing:checkout','payments:collect','orders:update'] WHERE id=@id",("id",roleId));
+                var cashierPreview=Assert.IsType<BillPreview>((await billing.PreviewAsync(cashierScope,cashierIssue.Preview,ct)).Data);
+                var ownIssue=cashierIssue with {PreviewFingerprint=cashierPreview.PreviewFingerprint};
+                var issuedByCashier=await billing.IssueAsync(cashierScope,ownIssue,ct);
+                Assert.Equal(BillingOutcome.Created,issuedByCashier.Outcome);
+                var cashierBill=Assert.IsType<IssuedBill>(issuedByCashier.Data);
+                Assert.Equal(cashier,cashierBill.IssuedBy);
+                var ownPayment=new RecordPaymentRequest(cashierBill.Id,Guid.NewGuid(),0,PaymentMethod.Cash,cashierBill.Totals.TotalMinor,cashierBill.Totals.TotalMinor);
+                var collected=await billing.RecordAsync(cashierScope,ownPayment,ct);
+                Assert.Equal(BillingOutcome.Created,collected.Outcome);
+                Assert.Equal(cashier,collected.Data!.RecordedBy);
+                Assert.Equal(BillingOutcome.Success,(await billing.RecordAsync(cashierScope,ownPayment,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(cashierScope,cashierBill.OrderId,cashierBill.OrderVersion,ct)).Outcome);
+                await Sql("INSERT INTO public.tenant_permission_overrides(member_id,permission_key,allowed) VALUES(@m,'payments:collect',false),(@m,'billing:checkout',false)",("m",member));
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.RecordAsync(cashierScope,ownPayment,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.IssueAsync(cashierScope,ownIssue,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.CompleteAsync(cashierScope,cashierBill.OrderId,cashierBill.OrderVersion,ct)).Outcome);
+                Assert.Single(Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(cashierScope,cashierBill.Id,ct)).Data).Payments);
+                await Sql("DELETE FROM public.staff_outlet_assignments WHERE member_id=@m",("m",member));
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.DetailAsync(cashierScope,billId,ct)).Outcome);
+            }finally{
+                await Sql("DELETE FROM public.tenant_members WHERE id=@m",("m",member));
+                await Sql("DELETE FROM public.tenant_roles WHERE id=@id",("id",roleId));
+                // Keep the actor until financial audit rows have been removed by outer cleanup.
+            }
             var parallel=await Task.WhenAll(billing.IssueAsync(scope,nextA,ct),billing.IssueAsync(scope,nextB,ct));
             Assert.All(parallel,r=>Assert.Equal(BillingOutcome.Created,r.Outcome));
-            Assert.Equal(new[]{"TEST/000000002","TEST/000000003"},parallel.Select(r=>r.Data!.BillNumber).OrderBy(n=>n).ToArray());
-            Assert.Equal(4L,(long)(await Sql("SELECT next_number FROM public.restaurant_bill_sequences WHERE outlet_id=@o",("o",outlet)))!);
-            Assert.Equal(3L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bills WHERE outlet_id=@o",("o",outlet)))!);
-            Assert.Equal(3L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_events WHERE outlet_id=@o",("o",outlet)))!);
+            Assert.Equal(new[]{"TEST/000000003","TEST/000000004"},parallel.Select(r=>r.Data!.BillNumber).OrderBy(n=>n).ToArray());
+            Assert.Equal(5L,(long)(await Sql("SELECT next_number FROM public.restaurant_bill_sequences WHERE outlet_id=@o",("o",outlet)))!);
+            Assert.Equal(4L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bills WHERE outlet_id=@o",("o",outlet)))!);
+            Assert.Equal(5L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_events WHERE outlet_id=@o",("o",outlet)))!);
             Assert.Equal(BillingOutcome.Conflict,(await billing.CompleteAsync(scope,order,3,ct)).Outcome);
             var payment=new RecordPaymentRequest(billId,Guid.NewGuid(),0,PaymentMethod.Cash,detail.Totals.TotalMinor,detail.Totals.TotalMinor+500);
             var emptyLedger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,billId,ct)).Data);
@@ -364,6 +442,20 @@ public sealed class KotDispatchIntegrationTests
             var cleaning=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table);
             Assert.Equal("cleaning",cleaning.Status);
             Assert.Null(cleaning.SessionId);
+            var invoiceHistory=Assert.IsType<HistoricalBillPage>((await billing.HistoryAsync(scope,null,null,null,"paid",0,2,ct)).Data);
+            Assert.Equal(2,invoiceHistory.Bills.Count);Assert.True(invoiceHistory.HasMore);
+            Assert.All(invoiceHistory.Bills,b=>{Assert.True(b.SessionClosed);Assert.Equal("completed",b.OrderStatus);});
+            var nextHistory=Assert.IsType<HistoricalBillPage>((await billing.HistoryAsync(scope,null,null,null,"paid",2,2,ct)).Data);
+            Assert.Equal(2,nextHistory.Bills.Count);Assert.False(nextHistory.HasMore);
+            Assert.Empty(invoiceHistory.Bills.Select(b=>b.Id).Intersect(nextHistory.Bills.Select(b=>b.Id)));
+            var exact=Assert.IsType<HistoricalBillPage>((await billing.HistoryAsync(scope,detail.BillNumber,null,null,null,0,50,ct)).Data);
+            Assert.Equal(billId,Assert.Single(exact.Bills).Id);
+            Assert.Empty(Assert.IsType<HistoricalBillPage>((await billing.HistoryAsync(scope with {OutletId=other},null,null,null,null,0,50,ct)).Data).Bills);
+            Assert.Empty(Assert.IsType<HistoricalBillPage>((await billing.HistoryAsync(foreignScope,null,null,null,null,0,50,ct)).Data).Bills);
+            Assert.Equal(BillingOutcome.Forbidden,(await billing.HistoryAsync(scope with {ActorId=foreignActor},null,null,null,null,0,50,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Invalid,(await billing.HistoryAsync(scope,null,null,null,"invalid",0,50,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Invalid,(await billing.HistoryAsync(scope,null,null,null,null,0,101,ct)).Outcome);
+            Assert.Empty(Assert.IsType<HistoricalBillPage>((await billing.HistoryAsync(scope,null,DateTimeOffset.UtcNow.AddDays(1),null,null,0,50,ct)).Data).Bills);
             Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(scope,order,3,ct)).Outcome);
             Assert.Equal(BillingOutcome.Success,(await billing.ReceiptAsync(scope,billId,ct)).Outcome);
         }finally{
@@ -382,6 +474,8 @@ public sealed class KotDispatchIntegrationTests
                 DELETE FROM public.restaurant_order_item_modifiers WHERE outlet_id=@o;
                 DELETE FROM public.restaurant_order_items WHERE outlet_id=@o;
                 DELETE FROM public.restaurant_orders WHERE outlet_id=@o;
+                DELETE FROM public.dining_session_customers WHERE outlet_id=@o;
+                DELETE FROM public.restaurant_customers WHERE (tenant_id=@t AND phone=@phone) OR tenant_id=@ft;
                 DELETE FROM public.dining_session_table_assignments WHERE outlet_id=@o;
                 DELETE FROM public.dining_sessions WHERE outlet_id=@o;
                 DELETE FROM public.live_dining_tables WHERE outlet_id=@o;
@@ -393,7 +487,10 @@ public sealed class KotDispatchIntegrationTests
                 DELETE FROM public.tenant_members WHERE tenant_id=@ft AND user_id=@fa;
                 DELETE FROM public.tenants WHERE id=@ft;
                 DELETE FROM auth.users WHERE id=@fa;
+                DELETE FROM auth.users WHERE id=@cashier;
                 """;
+            cleanup.Parameters.AddWithValue("cashier",cashier);
+            cleanup.Parameters.AddWithValue("phone",customerPhone);
             cleanup.Parameters.AddWithValue("fo",foreignOutlet);cleanup.Parameters.AddWithValue("ft",foreignTenant);cleanup.Parameters.AddWithValue("fa",foreignActor);
             cleanup.Parameters.AddWithValue("other",other);cleanup.Parameters.AddWithValue("o",outlet);cleanup.Parameters.AddWithValue("t",tenant);
             cleanup.Parameters.AddWithValue("m1",menuA);cleanup.Parameters.AddWithValue("m2",menuB);cleanup.Parameters.AddWithValue("c",category);

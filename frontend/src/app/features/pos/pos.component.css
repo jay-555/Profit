@@ -3,3 +3,5 @@
 @media(max-width:767px){.pos-layout{grid-template-columns:minmax(0,1fr)}.pos-context{align-items:stretch}.pos-context label{width:100%}.pos-search{grid-template-columns:minmax(0,1fr)}.pos-cart{display:none}.pos-cart.mobile-open{display:grid}.mobile-cart{display:block;position:sticky;bottom:8px;z-index:2;width:100%}.pos-page .close-cart{display:block}.pos-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.pos-header{align-items:flex-start}}
 
 .pos-session{display:grid;gap:10px;padding:12px;min-width:0}.pos-session label{display:grid;gap:4px;max-width:240px}.pos-session .book-primary{justify-self:start}.pos-session a{color:var(--accent-ink)}
+
+.pos-context select,.pos-session input{max-width:100%;width:100%;box-sizing:border-box}.pos-context>*{min-width:0}.pos-session a{display:inline-flex;align-items:center;min-height:44px;overflow-wrap:anywhere}.pos-session .book-primary{max-width:100%}@media(max-width:767px){.pos-context>button,.pos-session .book-primary{width:100%}.pos-session label{max-width:none}.pos-context select,.pos-session input{font-size:16px}.pos-header>div{min-width:0}}

@@ -9,10 +9,19 @@ using Microsoft.Extensions.Configuration;
 
 namespace HospitalityOS.Api.Controllers;
 
-[ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet, RequirePermission(Permissions.TenantManage)]
+[ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet(AllowAssigned = true), RequirePermission(Permissions.BillingRead)]
 [Route("api/tenants/current/billing")]
 public sealed class CheckoutBillingController(IBillingRepository repository, ITenantContext tenant, IOutletContext outlet, ICurrentUserService user, IConfiguration configuration):ControllerBase
 {
+    [HttpGet("bills")]
+    [ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
+    public async Task<IActionResult> History(CancellationToken ct,string? number=null,DateTimeOffset? from=null,DateTimeOffset? to=null,string? status=null,int offset=0,int limit=50)
+    {
+        if(tenant.TenantId is not Guid t||outlet.OutletId is not Guid o||user.UserId is not Guid u)return Forbid();
+        if(!ReadsEnabled())return Problem(statusCode:503,detail:"Billing is disabled.");
+        return ReadResult(await repository.HistoryAsync(new(t,o,u),number,from,to,status,offset,limit,ct));
+    }
+
     [HttpGet("orders/{orderId:guid}/bill")]
     public async Task<IActionResult> ByOrder(Guid orderId,CancellationToken ct)
     {
@@ -47,7 +56,7 @@ public sealed class CheckoutBillingController(IBillingRepository repository, ITe
         _ => BillingProblem(503, result.ErrorCode)
     };
 
-    [HttpPost("bills")]
+    [HttpPost("bills"), RequirePermission(Permissions.BillingCheckout)]
     public async Task<IActionResult> Issue(CheckoutIssueInput input, CancellationToken ct)
     {
         if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
@@ -69,7 +78,7 @@ public sealed class CheckoutBillingController(IBillingRepository repository, ITe
         };
     }
 
-    [HttpPost("preview")]
+    [HttpPost("preview"), RequirePermission(Permissions.BillingCheckout)]
     public async Task<IActionResult> Preview(CheckoutPreviewInput input, CancellationToken ct)
     {
         if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
@@ -104,6 +113,7 @@ public sealed class CheckoutBillingController(IBillingRepository repository, ITe
             "invalid_lines" => ("Invalid bill items", "One or more bill items do not match the current order."),
             "invalid_request" or "invalid_issue_request" => ("Invalid billing request", "Provide valid order, version, and operation identifiers."),
             "invalid_bill_id" => ("Invalid bill ID", "Provide a valid bill identifier."),
+            "invalid_history_filter" => ("Invalid invoice filters", "Provide a valid invoice number, date range, status and page size."),
             "invalid_pagination" => ("Invalid page parameters", "Provide a non-negative offset and a limit between 1 and 100."),
             "operation_conflict" => ("Duplicate operation conflict", "This billing operation ID was already used with different details."),
             "preview_mismatch" or "fingerprint_mismatch" or "stale_preview" => ("Order changed since preview", "Order items or totals changed after preview. Refresh the bill preview before issuing."),

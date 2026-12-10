@@ -9,7 +9,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace HospitalityOS.Api.Controllers;
 
-[ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet, RequirePermission(Permissions.TenantManage), RequirePermission(Permissions.BillingRead)]
+[ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet(AllowAssigned = true), RequirePermission(Permissions.BillingRead)]
 [Route("api/tenants/current/billing/bills/{billId:guid}/receipt")]
 public sealed class BillReceiptController(IBillReceiptRepository repository,ITenantContext tenant,IOutletContext outlet,ICurrentUserService user,IConfiguration configuration):ControllerBase
 {

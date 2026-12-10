@@ -27,12 +27,17 @@ for file in supabase/migrations/*.sql; do
   if [[ "$file" == *20261207063200_tenant_role_permissions.sql ]]; then
     p -f supabase/tests/permissions_upgrade_seed.sql
   fi
-  p -f "$file"
+  if [[ "$file" == *20261210000001_cashier_financial_permissions.sql ]]; then
+    bash scripts/rehearse-cashier-upgrade-ci.sh "$file"
+  else
+    p -1 -f "$file"
+  fi
 done
 p -f supabase/tests/permissions_upgrade_gate.sql
 # Explicitly model the inventory read grant in the disposable Supabase substitute.
 p -c 'GRANT SELECT ON public.inventory_items TO authenticated'
 p -f supabase/tests/tenant_role_permissions_gate.sql
+bash scripts/rehearse-populated-dining-ci.sh
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 python3 scripts/build-phase9-migration-package.py > "$tmp/package.sql"

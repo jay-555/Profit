@@ -10,6 +10,39 @@ namespace HospitalityOS.Infrastructure.Persistence;
 
 public sealed partial class BillingRepository
 {
+    public Task<BillingResult<HistoricalBillPage>> HistoryAsync(BillingScope scope,string? number,DateTimeOffset? from,DateTimeOffset? to,string? status,int offset,int limit,CancellationToken ct)
+    {
+        number=string.IsNullOrWhiteSpace(number)?null:number.Trim();
+        status=string.IsNullOrWhiteSpace(status)?null:status.Trim();
+        if(offset<0||offset>100000||limit is <1 or >100||number?.Length>100||
+           (status is not null&&status is not ("issued" or "partially_paid" or "paid"))||
+           (from.HasValue&&to.HasValue&&from.Value>=to.Value))
+            return Task.FromResult(new BillingResult<HistoricalBillPage>(BillingOutcome.Invalid,ErrorCode:"invalid_history_filter"));
+        return ReadBillAsync<HistoricalBillPage>(scope,scope.OutletId,async (c,tx,sql)=>{
+            await using var cmd=sql("""
+                SELECT b.id,b.order_id,b.bill_number,b.currency,b.status,b.total_minor,b.issued_at,o.status,s.closed_at IS NOT NULL
+                FROM public.restaurant_bills b
+                JOIN public.restaurant_orders o ON o.id=b.order_id AND o.tenant_id=b.tenant_id AND o.outlet_id=b.outlet_id
+                JOIN public.dining_sessions s ON s.id=o.session_id AND s.tenant_id=o.tenant_id AND s.outlet_id=o.outlet_id
+                WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet
+                  AND (@number IS NULL OR b.bill_number=@number)
+                  AND (@from IS NULL OR b.issued_at>=@from)
+                  AND (@to IS NULL OR b.issued_at<@to)
+                  AND (@status IS NULL OR b.status=@status)
+                ORDER BY b.issued_at DESC,b.id DESC LIMIT @limit OFFSET @offset
+                """);
+            cmd.Parameters.AddWithValue("number",NpgsqlTypes.NpgsqlDbType.Text,(object?)number??DBNull.Value);
+            cmd.Parameters.AddWithValue("from",NpgsqlTypes.NpgsqlDbType.TimestampTz,(object?)from?.ToUniversalTime()??DBNull.Value);
+            cmd.Parameters.AddWithValue("to",NpgsqlTypes.NpgsqlDbType.TimestampTz,(object?)to?.ToUniversalTime()??DBNull.Value);
+            cmd.Parameters.AddWithValue("status",NpgsqlTypes.NpgsqlDbType.Text,(object?)status??DBNull.Value);
+            cmd.Parameters.AddWithValue("limit",limit+1);cmd.Parameters.AddWithValue("offset",offset);
+            var rows=new List<HistoricalBill>();
+            await using var rd=await cmd.ExecuteReaderAsync(ct);
+            while(await rd.ReadAsync(ct)) rows.Add(new(rd.GetGuid(0),rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetString(4),rd.GetInt64(5),rd.GetFieldValue<DateTimeOffset>(6),rd.GetString(7),rd.GetBoolean(8)));
+            return new(BillingOutcome.Success,new(rows.Take(limit).ToArray(),offset,limit,rows.Count>limit));
+        },ct);
+    }
+
     public Task<BillingResult<IssuedBill>> ByOrderAsync(BillingScope scope,Guid orderId,CancellationToken ct)
         => ReadBillAsync<IssuedBill>(scope,orderId,async (c,tx,sql)=>{
             await using var cmd=sql("SELECT id,policy_snapshot->>'IssuedResult',status,version FROM public.restaurant_bills WHERE order_id=@bill AND tenant_id=@tenant AND outlet_id=@outlet");

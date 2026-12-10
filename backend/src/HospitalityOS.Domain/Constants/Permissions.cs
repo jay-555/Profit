@@ -52,8 +52,6 @@ public static class Permissions
     {
         MembersActivate,
         MembersAssignOutlets,
-        BillingCheckout,
-        PaymentsCollect,
         PaymentsRefund,
         DiscountsApply,
         ReportsOutletRead,
@@ -79,6 +77,8 @@ public static class Permissions
         KotCreate,
         KotUpdateStatus,
         BillingRead,
+        BillingCheckout,
+        PaymentsCollect,
         PropertiesRead,
         PropertiesManage,
         BookingsRead,

@@ -5,7 +5,7 @@ const actor = '20000000-0000-0000-0000-000000000001';
 const outlets = ['30000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002'].map((id,i)=>({id,tenantId,name:i?'Rooftop':'Main hall',isActive:true}));
 const token = 'browser-fixture-only';
 // Simulate the API's effective permission contract, rather than relying on client fallback.
-const ownerPermissions = ['tenant:read','tenant:manage','members:read','members:manage','roles:read','roles:manage','tables:read','tables:manage','orders:read','orders:create','orders:update','orders:cancel','kot:read','kot:create','kot:update_status','billing:read','properties:read','properties:manage','bookings:read','bookings:manage','guests:read','guests:manage','reports:read','menu:read','menu:manage','menu:toggle_availability','inventory:read','inventory:manage'];
+const ownerPermissions = ['tenant:read','tenant:manage','members:read','members:manage','roles:read','roles:manage','tables:read','tables:manage','orders:read','orders:create','orders:update','orders:cancel','kot:read','kot:create','kot:update_status','billing:read','billing:checkout','payments:collect','properties:read','properties:manage','bookings:read','bookings:manage','guests:read','guests:manage','reports:read','menu:read','menu:manage','menu:toggle_availability','inventory:read','inventory:manage'];
 const viewerPermissions = ['tenant:read','properties:read','bookings:read','guests:read','reports:read','menu:read','inventory:read'];
 async function installOwner(context, { role = 'owner', multiple = false, scopedHandler, tenantHandler, recipientHandler, permissions: explicitPermissions, noOutlets = false } = {}) {
   const requests = [];

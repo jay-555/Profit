@@ -17,7 +17,9 @@ DECLARE
     member uuid := '30000000-0000-0000-0000-000000000991';
     grants text[];
 BEGIN
+    IF NOT hospitality_private.effective_permissions('30000000-0000-0000-0000-000000000990') @> ARRAY['billing:checkout','payments:collect'] THEN RAISE EXCEPTION 'New owner lacks financial permissions'; END IF;
     grants := hospitality_private.effective_permissions(member);
+    IF grants && ARRAY['billing:checkout','payments:collect'] THEN RAISE EXCEPTION 'Unexpected financial permissions'; END IF;
     IF NOT grants @> ARRAY['tables:manage','tables:read','menu:manage','menu:read'] OR 'tenant:manage' = ANY(grants) THEN
         RAISE EXCEPTION 'Custom role grants or read implications are incorrect';
     END IF;
