@@ -15,6 +15,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
     }
     internal static async Task Authorize(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,string permission,CancellationToken ct)
     {
+        if (!Permissions.All.Contains(permission)) throw new LiveDiningAccessException();
         // Role/override/assignment mutations through the application lock the tenant
         // exclusively. Acquire the shared tenant lock BEFORE evaluating permissions,
         // so a READ COMMITTED request queued behind revocation sees the new grants.
@@ -61,8 +62,21 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
         await using var cmd=Command(c,tx,"SELECT pg_advisory_xact_lock(hashtextextended(@outlet::text, 0))",tenant,outlet,actor);
         await cmd.ExecuteNonQueryAsync(ct);
     }
-    public async Task<LiveTableResult> ChangeAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct,DiningCustomerInput? customer = null)
+    public Task<LiveTableResult> ChangeAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct,DiningCustomerInput? customer = null)
+        => ChangeCoreAsync(tenant,outlet,actor,table,action,version,guests,ct,customer,false);
+
+    public Task<LiveTableResult> OpenScopedSessionAsync(Guid tenant,Guid outlet,Guid actor,Guid table,long version,int? guests,DiningCustomerInput? customer,CancellationToken ct)
     {
+        // No role grant or active permission exists yet; fail closed even on direct repository calls.
+        if (!Permissions.All.Contains(Permissions.DiningOpenSession) || !Permissions.All.Contains(Permissions.DiningCustomerAttach))
+            throw new LiveDiningAccessException();
+        return ChangeCoreAsync(tenant,outlet,actor,table,LiveTableAction.Open,version,guests,ct,customer,true);
+    }
+
+    private async Task<LiveTableResult> ChangeCoreAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct,DiningCustomerInput? customer,bool scopedOpen)
+    {
+        if (scopedOpen && (action != LiveTableAction.Open || customer is null || table == Guid.Empty))
+            return new(400,"Scoped opening requires a table and customer phone.");
         if (customer is not null)
         {
             if (action != LiveTableAction.Open || DiningCustomerRules.Normalize(customer) is not { } normalized)
@@ -73,9 +87,18 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
         if(version<0 || (action==LiveTableAction.Open && (guests is null or <1 or >99))) return new(400,"Invalid version or guest count.");
         try {
             await using var c=Connection(); await c.OpenAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
-            await Authorize(c,tx,tenant,outlet,actor,Permissions.TablesManage,ct);
-            if (customer is not null)
-                await Authorize(c,tx,tenant,outlet,actor,Permissions.GuestsManage,ct);
+            if (scopedOpen)
+            {
+                await Authorize(c,tx,tenant,outlet,actor,Permissions.TablesRead,ct);
+                await Authorize(c,tx,tenant,outlet,actor,Permissions.DiningOpenSession,ct);
+                await Authorize(c,tx,tenant,outlet,actor,Permissions.DiningCustomerAttach,ct);
+            }
+            else
+            {
+                await Authorize(c,tx,tenant,outlet,actor,Permissions.TablesManage,ct);
+                if (customer is not null)
+                    await Authorize(c,tx,tenant,outlet,actor,Permissions.GuestsManage,ct);
+            }
             await LockOutlet(c,tx,tenant,outlet,actor,ct);
             NpgsqlCommand Sql(string sql)=>Command(c,tx,sql,tenant,outlet,actor,table);
             await using var lockTable=Sql("""
@@ -100,8 +123,8 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                 await using var insert=Sql("INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tenant,@outlet,@table,@guests,@actor) RETURNING id");
                 insert.Parameters.AddWithValue("guests",guests!.Value);
                 var session=(Guid)(await insert.ExecuteScalarAsync(ct))!;
-                if (customer is not null)
-                    await LinkCustomerAsync(c, tx, tenant, outlet, actor, session, customer, ct);
+                if (customer is not null && !await LinkCustomerAsync(c, tx, tenant, outlet, actor, session, customer, ct))
+                    return new(409,"Customer link conflict.");
                 await using var assign=Sql("INSERT INTO public.dining_session_table_assignments(session_id,table_id,tenant_id,outlet_id,assigned_by) VALUES(@session,@table,@tenant,@outlet,@actor)");
                 assign.Parameters.AddWithValue("session",session); await assign.ExecuteNonQueryAsync(ct);
             }

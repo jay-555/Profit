@@ -59,18 +59,18 @@ function readSidebarChoice(): 'full' | 'rail' | null {
         </div>
 
         <nav class="platform-nav" aria-label="Restaurant">
-          @if (permissionService.hasPermission(access.dashboard)) {
+          @if (!waiterNavigation() && permissionService.hasPermission(access.dashboard)) {
           <a class="platform-link" routerLink="/" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page" aria-label="Dashboard" data-tooltip="Dashboard" (click)="closeNav()">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></svg>
             <span class="platform-link-label">Dashboard</span>
           </a>
           }
-          @if (permissionService.hasAllPermissions(posAccess)) {
+          @if (!waiterNavigation() && permissionService.hasAllPermissions(posAccess)) {
             <a class="platform-link" routerLink="/pos" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="POS" data-tooltip="POS" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8M12 16v5M7 7h10M7 11h4"/></svg><span class="platform-link-label">POS</span>
             </a>
           }
-          @if (permissionService.hasPermission(access.billingHistory)) {
+          @if (!waiterNavigation() && permissionService.hasPermission(access.billingHistory)) {
             <a class="platform-link" routerLink="/billing/history" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Invoices" data-tooltip="Invoices" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM8 8h8M8 12h8M8 16h4"/></svg><span class="platform-link-label">Invoices</span>
             </a>
@@ -80,7 +80,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M19 9h3M2 15h3M19 15h3"/></svg><span class="platform-link-label">Live Tables</span>
             </a>
           }
-          @if (permissionService.hasPermission(access.kitchen)) {
+          @if (!waiterNavigation() && permissionService.hasPermission(access.kitchen)) {
             <a class="platform-link" routerLink="/kitchen" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Kitchen" data-tooltip="Kitchen" (click)="closeNav()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M18 3v18M18 3c-4 3-4 8 0 9"/></svg><span class="platform-link-label">Kitchen</span></a>
           }
           @if (permissionService.hasPermission(access.menu)) {
@@ -89,26 +89,26 @@ function readSidebarChoice(): 'full' | 'rail' | null {
               <span class="platform-link-label">Menu</span>
             </a>
           }
-          @if (permissionService.hasPermission(access.inventory)) {
+          @if (!waiterNavigation() && permissionService.hasPermission(access.inventory)) {
             <a class="platform-link" routerLink="/inventory" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Pantry" data-tooltip="Pantry" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v12H4z" /><path d="M9 7V5a3 3 0 0 1 6 0v2M8 12h8M8 15h5" /></svg>
               <span class="platform-link-label">Pantry</span>
             </a>
           }
-          @if (permissionService.hasPermission(access.setup)) {
+          @if (!waiterNavigation() && permissionService.hasPermission(access.setup)) {
             <a class="platform-link" routerLink="/setup" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Setup" data-tooltip="Setup" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /><circle cx="9" cy="8" r="2" /><circle cx="15" cy="16" r="2" /></svg>
               <span class="platform-link-label">Setup</span>
             </a>
           }
-          @if (permissionService.hasPermission('roles:read')) {
+          @if (!waiterNavigation() && permissionService.hasPermission('roles:read')) {
             <a class="platform-link" routerLink="/settings/roles" routerLinkActive="is-active"
               ariaCurrentWhenActive="page" data-tooltip="Roles &amp; Permissions" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/></svg>
               <span class="platform-link-label">Roles &amp; Permissions</span>
             </a>
           }
-          @if (permissionService.hasPermission(access.team)) {
+          @if (!waiterNavigation() && permissionService.hasPermission(access.team)) {
             <a class="platform-link" routerLink="/members" routerLinkActive="is-active" aria-label="Team" data-tooltip="Team" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0" /><circle cx="17" cy="9" r="2" /><path d="M16 14.5a4 4 0 0 1 4.5 3.5" /></svg>
               <span class="platform-link-label">Team</span>
@@ -212,6 +212,8 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly permissionService = inject(PermissionService);
   readonly access = DESK_ACCESS;
   readonly posAccess = POS_ACCESS;
+  // Role selects presentation only; each visible link still requires effective grants.
+  readonly waiterNavigation = computed(() => this.tenantService.activeTenant()?.role === 'waiter');
   private readonly outlets = inject(OutletSelectionService);
 
   constructor() {

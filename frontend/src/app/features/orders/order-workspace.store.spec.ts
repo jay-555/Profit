@@ -26,6 +26,7 @@ import { OrderWorkspaceStore } from './order-workspace.store';
 describe('OrderWorkspaceStore regression',()=>{
   let store:OrderWorkspaceStore;
   let api:jasmine.SpyObj<OrdersService>;
+  const accessRevision=signal(0),selectionRevision=signal(0);
   const selected=signal({id:'a',tenantId:'t',isActive:true});
   const user=signal<{id:string}|null>({id:'u'});
   const tenant=signal({tenantId:'t',role:'owner',permissions:[...ROLE_PERMISSIONS.owner]});
@@ -33,12 +34,13 @@ describe('OrderWorkspaceStore regression',()=>{
     order:{id:'order',sessionId:'session',version,status,currency:'INR'},items:[],subtotal:0
   });
   beforeEach(()=>{
+    accessRevision.set(0);selectionRevision.set(0);
     selected.set({id:'a',tenantId:'t',isActive:true});user.set({id:'u'});tenant.set({tenantId:'t',role:'owner',permissions:[...ROLE_PERMISSIONS.owner]});
     api=jasmine.createSpyObj<OrdersService>('OrdersService',['details','add','confirm','cancel']);
     TestBed.configureTestingModule({providers:[OrderWorkspaceStore,
       {provide:OrdersService,useValue:api},{provide:AuthService,useValue:{user}},
-      {provide:TenantService,useValue:{activeTenant:tenant}},
-      {provide:OutletSelectionService,useValue:{selected,registerBlocker:()=>()=>{}}}]});
+      {provide:TenantService,useValue:{activeTenant:tenant,accessRevision}},
+      {provide:OutletSelectionService,useValue:{selected,selectionRevision,registerBlocker:()=>()=>{}}}]});
     store=TestBed.inject(OrderWorkspaceStore);api.details.and.returnValue(of(details()));
   });
   it('serializes mutations and adopts server version',async()=>{
@@ -58,6 +60,45 @@ describe('OrderWorkspaceStore regression',()=>{
     const response=new Subject<OrderDetails>();api.details.and.returnValue(response);
     const pending=store.open('order');selected.set({id:'b',tenantId:'t',isActive:true});
     expect(store.details()).toBeNull();response.next(details());await pending;expect(store.details()).toBeNull();
+  });
+  it('rejects an order response belonging to another session',async()=>{
+    await store.open('order','other-session');
+    expect(store.details()).toBeNull();
+    expect(store.recoveryRequired()).toBeTrue();
+  });
+  it('discards a delayed read when effective access changes',async()=>{
+    const response=new Subject<OrderDetails>();api.details.and.returnValue(response);
+    const pending=store.open('order','session');
+    tenant.update(t=>({...t,permissions:t.permissions.filter(p=>p!=='orders:read')}));
+    expect(store.scope()).toBeNull();
+    response.next(details());await pending;
+    expect(store.details()).toBeNull();
+  });
+  it('invalidates cached details on role or grant changes even in the same outlet',async()=>{
+    await store.open('order','session');
+    tenant.update(t=>({...t,role:'cashier',permissions:[...ROLE_PERMISSIONS.cashier]}));
+    expect(store.details()).toBeNull();
+    await store.open('order','session');
+    await store.add('line','menu',1);
+    expect(api.add).not.toHaveBeenCalled();
+  });
+  it('discards delayed reads after a rapid outlet A-B-A transition even without intermediate render',async()=>{
+    const response=new Subject<OrderDetails>();api.details.and.returnValue(response);
+    const pending=store.open('order','session');
+    selected.set({id:'b',tenantId:'t',isActive:true});selectionRevision.update(n=>n+1);
+    selected.set({id:'a',tenantId:'t',isActive:true});selectionRevision.update(n=>n+1);
+    response.next(details());await pending;
+    expect(store.details()).toBeNull();
+  });
+  it('discards delayed mutation after revoke and regrant without intermediate render',async()=>{
+    await store.open('order','session');const response=new Subject<OrderDetails>();api.add.and.returnValue(response);
+    const pending=store.add('line','menu',1);
+    const before=tenant();
+    tenant.set({...before,permissions:before.permissions.filter(p=>p!=='orders:update')});accessRevision.update(n=>n+1);
+    tenant.set(before);accessRevision.update(n=>n+1);
+    response.next(details(1));await pending;
+    expect(store.details()).toBeNull();
+    expect(store.busy()).toBeFalse();
   });
   it('ignores delayed mutation after logout',async()=>{
     await store.open('order');const response=new Subject<OrderDetails>();api.add.and.returnValue(response);

@@ -18,6 +18,14 @@ export class LiveTablesService {
    return this.http.get<LiveTable[]>(environment.apiBaseUrl + '/tenants/current/live-tables',
      {headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});
  }
+ getOne(tenantId:string,outletId:string,tableId:string) {
+   return this.http.get<LiveTable>(environment.apiBaseUrl + '/tenants/current/live-tables/' + encodeURIComponent(tableId),
+     {headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});
+ }
+ openScoped(scope:DiningCustomerScope,tableId:string,version:number,guestCount:number,customer:DiningCustomer) {
+   return this.http.post<void>(environment.apiBaseUrl + '/tenants/current/live-tables/' + encodeURIComponent(tableId) + '/open-scoped',
+     {version,guestCount,customer},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
  change(tenantId:string,outletId:string,tableId:string,action:LiveTableAction,version:number,guestCount?:number,customer?:DiningCustomer|null) {
    return this.http.post<void>(environment.apiBaseUrl + '/tenants/current/live-tables/' + encodeURIComponent(tableId) + '/' + action,
      {version,...(action==='open'?{guestCount,...(customer ? {customer} : {})}: {})},{headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});

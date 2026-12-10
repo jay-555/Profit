@@ -1,6 +1,6 @@
-import { AppRole, ROLE_PERMISSIONS } from '../../core/models/rbac.models';
+import { AppRole, Permission, ROLE_PERMISSIONS } from '../../core/models/rbac.models';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
-import { Component, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ChangeDetectionStrategy, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
@@ -23,12 +23,17 @@ describe('RestaurantShellComponent', () => {
     spyOnProperty(window, 'innerWidth', 'get').and.returnValue(width);
   }
 
+  const membership = signal<{tenantId:string;name:string;slug:string;role:AppRole;permissions:Permission[]}>({
+    tenantId:'1',name:'Amber House',slug:'amber',role:'owner',permissions:[...ROLE_PERMISSIONS.owner]
+  });
+
   function render(role: AppRole, width: number): ComponentFixture<RestaurantShellComponent> {
+    membership.set({tenantId:'1',name:'Amber House',slug:'amber',role,permissions:[...ROLE_PERMISSIONS[role]]});
     setWidth(width);
     TestBed.configureTestingModule({
       imports: [RestaurantShellComponent],
       providers: [
-        provideRouter([{ path: 'setup', component: RouteStubComponent }, { path: 'setup/general', component: RouteStubComponent }]),
+        provideRouter([{ path: 'live-tables', component: RouteStubComponent }, { path: 'setup', component: RouteStubComponent }, { path: 'setup/general', component: RouteStubComponent }]),
         PermissionService,
         {
           provide: OutletSelectionService,
@@ -45,7 +50,7 @@ describe('RestaurantShellComponent', () => {
         {
           provide: TenantService,
           useValue: {
-            activeTenant: () => ({ tenantId: '1', name: 'Amber House', slug: 'amber', role, permissions: [...ROLE_PERMISSIONS[role]] })
+            activeTenant: membership
           }
         },
         {
@@ -128,6 +133,46 @@ describe('RestaurantShellComponent', () => {
     expect(fixture.nativeElement.querySelector('a[href="/pos"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('a[href="/settings/roles"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('.desk-header')?.textContent).toContain('Staff');
+  });
+
+  function navLabels(fixture: ComponentFixture<RestaurantShellComponent>): string[] {
+    return [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map((node: Element) => node.textContent?.trim() ?? '');
+  }
+
+  it('shows only Live Tables and Menu for a waiter on desktop', () => {
+    const fixture = render('waiter', 1440);
+    expect(navLabels(fixture)).toEqual(['Live Tables', 'Menu']);
+    expect(fixture.nativeElement.querySelector('a[href="/waiter"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.desk-header')?.textContent).toContain('Waiter');
+  });
+
+  it('uses the same waiter links in the mobile drawer and closes it on selection', async () => {
+    const fixture = render('waiter', 360);
+    fixture.nativeElement.querySelector('[aria-label="Open navigation"]').click();
+    fixture.detectChanges();
+    expect(navLabels(fixture)).toEqual(['Live Tables', 'Menu']);
+    fixture.nativeElement.querySelector('[aria-label="Live Tables"]').click();
+    await fixture.whenStable();
+    expect(fixture.componentInstance.navOpen()).toBeFalse();
+    expect(TestBed.inject(Router).url).toBe('/live-tables');
+  });
+
+  it('reacts to revoked grants and a changed role without deriving permissions from the label', () => {
+    const fixture = render('waiter', 1440);
+    membership.update(m => ({...m,permissions:['menu:read']}));
+    fixture.detectChanges();
+    expect(navLabels(fixture)).toEqual(['Menu']);
+    membership.update(m => ({...m,permissions:[]}));
+    fixture.detectChanges();
+    expect(navLabels(fixture)).toEqual([]);
+    membership.update(m => ({...m,role:'cashier',permissions:[...ROLE_PERMISSIONS.cashier]}));
+    fixture.detectChanges();
+    expect(navLabels(fixture)).toEqual(['Dashboard','POS','Invoices','Live Tables','Menu']);
+  });
+
+  it('preserves manager navigation', () => {
+    const fixture = render('manager', 1440);
+    expect(navLabels(fixture)).toEqual(['Dashboard','POS','Invoices','Live Tables','Kitchen','Menu','Pantry']);
   });
 
   it('starts as the icon rail below 1440px and the menu button expands it', () => {

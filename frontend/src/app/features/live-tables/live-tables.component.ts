@@ -3,7 +3,12 @@ import { extractApiErrorInfo, extractApiErrorMessage } from '../../core/http/err
 import { DiningCustomerComponent } from './dining-customer.component';
 import { Component, DestroyRef, ElementRef, viewChild, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { SCOPED_OPEN_READY, WaiterSessionOpening } from '../waiter/waiter-session-opening';
+import { WAITER_WORKSPACE_READY, WAITER_WORKSPACE_ACCESS } from '../../core/auth/waiter-workspace.guard';
+import { WaiterSessionRetrieval } from '../waiter/waiter-session-retrieval';
+import { OrderPage } from '../../core/models/order.models';
+import { WaiterFloorComponent } from '../waiter/waiter-floor.component';
 import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
@@ -17,11 +22,12 @@ import { SessionOrderSummary } from '../../core/models/order.models';
 import { uniqueSessions, aggregateSummaries } from './session-summary';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
- selector:'app-live-tables', standalone:true, imports:[RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent],
- providers:[LiveTablesRealtimeService],
+ selector:'app-live-tables', standalone:true, imports:[RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent],
+ providers:[LiveTablesRealtimeService,WaiterSessionOpening,WaiterSessionRetrieval],
  templateUrl:'./live-tables.component.html', changeDetection: ChangeDetectionStrategy.Eager, styleUrl:'./live-tables.component.css'
 })
 export class LiveTablesComponent {
+ readonly waiterPresentation=inject(ActivatedRoute,{optional:true})?.snapshot?.data?.['waiter']===true;
  private readonly tenant=inject(TenantService);
  private readonly auth=inject(AuthService);
  readonly outlets=inject(OutletSelectionService);
@@ -34,12 +40,14 @@ export class LiveTablesComponent {
  readonly permissions = inject(PermissionService);
  readonly scope=computed(()=>{
    const t=this.tenant.activeTenant(), o=this.outlets.selected(), u=this.auth.user()?.id;
+   const accessRevision=this.tenant.accessRevision?.()??0,selectionRevision=this.outlets.selectionRevision?.()??0;
    return t && this.permissions.hasPermission('tables:read') && o?.isActive && o.tenantId===t.tenantId && u
-     ? {tenant:t.tenantId,outlet:o.id,user:u,name:o.name} : null;
+     ? {tenant:t.tenantId,outlet:o.id,user:u,name:o.name,accessRevision,selectionRevision} : null;
  });
  private readonly result=signal<{key:string;rows:LiveTable[];error:string;loading:boolean}|null>(null);
  private readonly refreshCount=signal(0);
- private key(s: NonNullable<ReturnType<typeof this.scope>>) { return JSON.stringify([s.tenant,s.outlet,s.user]); }
+ private key(s: NonNullable<ReturnType<typeof this.scope>>) { return JSON.stringify([s.tenant,s.outlet,s.user,s.accessRevision,s.selectionRevision]); }
+ readonly waiterScopeKey=computed(()=>{const s=this.scope();return s?this.key(s):'';});
  readonly current=computed(()=>{const s=this.scope(), r=this.result();return s && r?.key===this.key(s)?r:null;});
  readonly rows=computed(()=>this.current()?.rows ?? []);
  private readonly ordersApi=inject(OrdersService);
@@ -56,6 +64,67 @@ export class LiveTablesComponent {
  readonly groups=computed(()=>this.areas().filter(a=>!this.area()||a.id===this.area()).map(a=>({...a,tables:this.rows().filter(t=>t.areaId===a.id&&(this.status()==='all'||t.status===this.status()))})).filter(a=>a.tables.length));
  readonly counts=computed(()=>({total:this.rows().length,available:this.rows().filter(t=>t.status==='available').length,occupied:this.rows().filter(t=>t.status==='occupied').length,cleaning:this.rows().filter(t=>t.status==='cleaning').length}));
  readonly busy=signal(false);
+ private readonly scopedOpening=inject(WaiterSessionOpening);
+ readonly waiterOpening=this.scopedOpening.busy;
+ private readonly sessionRetrieval=inject(WaiterSessionRetrieval);
+ private readonly router=inject(Router);
+ readonly waiterRetrieving=this.sessionRetrieval.busy;
+ readonly waiterCanReadSession=computed(()=>this.permissions.hasAllPermissions(['tables:read','menu:read','orders:read']));
+ private readonly retrieved=signal<{key:string;table:LiveTable;page:OrderPage}|null>(null);
+ readonly waiterSession=computed(()=>{
+   const r=this.retrieved(),floor=this.current();
+   if(!r||!floor||floor.loading||floor.error||!this.waiterCanReadSession()||r.key!==this.waiterScopeKey())return null;
+   const table=floor.rows.find(t=>t.tableId===r.table.tableId);
+   return table?.status==='occupied'&&table.sessionId===r.table.sessionId&&table.version===r.table.version?r:null;
+ });
+ readonly waiterLinkedTables=computed(()=>{
+   const r=this.waiterSession();
+   return r?this.rows().filter(t=>t.status==='occupied'&&t.sessionId===r.table.sessionId):[];
+ });
+ readonly waiterWorkspaceReady=WAITER_WORKSPACE_READY;
+ closeWaiterSession(){this.retrieved.set(null);}
+ async retrieveWaiterSession(request:{scopeKey:string;tableId:string;sessionId:string;version:number}){
+   const scope=this.scope(),floor=this.current();
+   if(!this.waiterPresentation||!scope||!floor||floor.loading||floor.error||this.destroyed||this.waiterOpening()||this.waiterRetrieving()||
+      !this.waiterCanReadSession()||request.scopeKey!==this.key(scope))return;
+   const row=floor.rows.find(t=>t.tableId===request.tableId&&t.sessionId===request.sessionId&&t.version===request.version&&t.status==='occupied');
+   if(!row)return;
+   this.retrieved.set(null);this.feedback.set(null);
+   const key=this.key(scope);
+   const result=await this.sessionRetrieval.retrieve({...request,scope:{tenantId:scope.tenant,outletId:scope.outlet}},
+      ()=>this.destroyed||!this.waiterCanReadSession()?'':this.waiterScopeKey());
+   if(this.destroyed||this.waiterScopeKey()!==key||!this.waiterCanReadSession()||result.outcome==='obsolete'||result.outcome==='busy')return;
+   if(result.outcome==='ready'){
+     this.retrieved.set({key,table:result.table,page:result.page});
+     if(!this.waiterSession()){this.retrieved.set(null);this.refreshCount.update(n=>n+1);}
+   }else{
+     this.feedback.set({key,error:true,message:result.outcome==='denied'?'Session access is not authorized.':'Session could not be verified. Refresh the floor and select again.'});
+     this.refreshCount.update(n=>n+1);
+   }
+ }
+ async openExistingWaiterSession(){
+   const r=this.waiterSession(),scope=this.scope();
+   if(!WAITER_WORKSPACE_READY||!r||!scope||!this.permissions.hasAllPermissions(WAITER_WORKSPACE_ACCESS))return;
+   await this.router.navigate(['/waiter/session',r.table.sessionId],{queryParams:{outlet:scope.outlet}});
+ }
+ async openWaiterSession(request:{scopeKey:string;tableId:string;version:number;guests:number;customer:DiningCustomer}) {
+   const scope=this.scope(),floor=this.current();
+   if(!SCOPED_OPEN_READY || !this.waiterPresentation || this.destroyed || this.busy() || this.waiterOpening() || this.waiterRetrieving() ||
+      !scope || !floor || floor.loading || floor.error || request.scopeKey!==this.key(scope) ||
+      !this.permissions.hasPermission('tables:read')) return;
+   const table=floor.rows.find(t=>t.tableId===request.tableId && t.version===request.version);
+   if(!table)return;
+   const key=this.key(scope);
+   const result=await this.scopedOpening.open({scope:{tenantId:scope.tenant,outletId:scope.outlet},scopeKey:key,table,guests:request.guests,customer:request.customer},
+      ()=>this.destroyed?'':this.waiterScopeKey());
+   if(this.destroyed || this.waiterScopeKey()!==key || result.outcome==='obsolete' || result.outcome==='busy' || result.outcome==='disabled')return;
+   const message=result.outcome==='confirmed'?'Dining session created. Refreshing the floor.':
+     result.outcome==='denied'?'Session opening is not authorized.':
+     result.outcome==='invalid'?'Customer or table details are invalid.':
+     'Session opening could not be verified. Review the refreshed floor before selecting again.';
+   this.feedback.set({key,message,error:result.outcome!=='confirmed'});
+   this.refreshCount.update(n=>n+1);
+ }
  readonly guests=signal(1);
  readonly customer = signal<DiningCustomer | null>(null);
  readonly customerScope = computed(() => {
@@ -130,9 +199,9 @@ export class LiveTablesComponent {
      if(!scope||!floor||floor.loading||floor.error){this.summaryResult.set(null);return;}
      const ids=uniqueSessions(floor.rows);
      if(!ids.length){this.summaryResult.set({scope,floor,rows:[],state:'ready'});return;}
+     if(!this.permissions.hasPermission('orders:read')) {this.summaryResult.set(null);return;}
      this.summaryResult.set({scope,floor,rows:[],state:'loading'});
      const requests=[];
-     if(!this.permissions.hasPermission('orders:read')) return;
      for(let i=0;i<ids.length;i+=100)requests.push(this.ordersApi.sessionSummaries({tenantId:scope.tenant,outletId:scope.outlet},ids.slice(i,i+100)));
      const live=()=>!this.destroyed&&this.scope()===scope&&this.current()===floor&&this.summaryRevision()===revision;
      const sub=forkJoin(requests).subscribe({
@@ -141,9 +210,9 @@ export class LiveTablesComponent {
      });
      onCleanup(()=>sub.unsubscribe());
    });
-   const release=this.outlets.registerBlocker(()=>this.busy());
+   const release=this.outlets.registerBlocker(()=>this.busy()||this.waiterOpening()||this.waiterRetrieving());
    this.destroyRef.onDestroy(()=>{this.destroyed=true;release();});
-   effect(()=>{this.scope();untracked(()=>{this.feedback.set(null);this.clearFilters();});});
+   effect(()=>{this.scope();untracked(()=>{this.feedback.set(null);this.closeWaiterSession();this.clearFilters();});});
    effect(onCleanup=>{
      const s=this.scope();
      if(!s)return;
@@ -159,7 +228,7 @@ export class LiveTablesComponent {
      untracked(()=>{this.pendingSummary.set(false);this.summaryRevision.update(n=>n+1);});
    });
    effect(()=>{
-     if(!this.pendingRefresh()||this.busy()||this.selectedId()||!this.scope()||this.current()?.loading||!this.current())return;
+     if(!this.pendingRefresh()||this.busy()||this.waiterOpening()||this.waiterRetrieving()||this.selectedId()||!this.scope()||this.current()?.loading||!this.current())return;
      untracked(()=>{
        this.pendingRefresh.set(false);
        this.refreshCount.update(n=>n+1);
@@ -177,6 +246,6 @@ export class LiveTablesComponent {
      onCleanup(()=>sub.unsubscribe());
    });
  }
- refresh(){if(this.busy())return;this.feedback.set(null);this.selectedId.set(null);this.refreshCount.update(n=>n+1);}
+ refresh(){if(this.busy()||this.waiterOpening()||this.waiterRetrieving())return;this.closeWaiterSession();this.feedback.set(null);this.selectedId.set(null);this.refreshCount.update(n=>n+1);}
  clearFilters(){this.customer.set(null);this.resetGroup();this.confirming.set(false);this.guests.set(1);this.area.set('');this.status.set('all');this.selectedId.set(null);}
 }

@@ -20,6 +20,14 @@ export class TenantService {
   readonly isLoaded = this._isLoaded.asReadonly();
 
   private generation = 0;
+  private readonly _accessRevision = signal(0);
+  readonly accessRevision = this._accessRevision.asReadonly();
+
+  private replaceActive(next: TenantSummary | null): void {
+    const key = (value: TenantSummary | null) => value ? JSON.stringify([value.tenantId, value.role, [...new Set(value.permissions ?? [])].sort()]) : null;
+    if (key(this._activeTenant()) !== key(next)) this._accessRevision.update(n => n + 1);
+    this._activeTenant.set(next);
+  }
 
   async loadUserTenants(preserveSelection = false): Promise<TenantSummary[]> {
     const generation = ++this.generation;
@@ -38,11 +46,11 @@ export class TenantService {
       : null;
 
     if (restored) {
-      this._activeTenant.set(restored);
+      this.replaceActive(restored);
     } else if (!preserveSelection && tenants.length === 1) {
       this.setActiveTenant(tenants[0]);
     } else {
-      this._activeTenant.set(null);
+      this.replaceActive(null);
       localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
     }
 
@@ -51,7 +59,7 @@ export class TenantService {
 
   setActiveTenant(tenant: TenantSummary | null): void {
     ++this.generation;
-    this._activeTenant.set(tenant);
+    this.replaceActive(tenant);
     if (tenant) {
       localStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, tenant.tenantId);
     } else {
@@ -68,7 +76,7 @@ export class TenantService {
   clear(): void {
     ++this.generation;
     this._tenants.set([]);
-    this._activeTenant.set(null);
+    this.replaceActive(null);
     this._isLoaded.set(false);
     localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
   }

@@ -4,6 +4,7 @@ import { platformAdminGuard } from './core/admin/platform-admin.guard';
 import { authGuard } from './core/auth/auth.guard';
 import { guestGuard } from './core/auth/guest.guard';
 import { permissionGuard } from './core/auth/permission.guard';
+import { waiterWorkspaceGuard } from './core/auth/waiter-workspace.guard';
 import { setupRequiredGuard } from './core/tenant/setup.guard';
 import { tenantGuard } from './core/tenant/tenant.guard';
 
@@ -125,6 +126,21 @@ export const routes: Routes = [
         path: 'live-tables',
         canActivate: [permissionGuard(DESK_ACCESS.liveTables), setupRequiredGuard],
         loadComponent: () => import('./features/live-tables/live-tables.component').then(m => m.LiveTablesComponent)
+      },
+      {
+        path: 'waiter',
+        data: { waiter: true },
+        canActivate: [waiterWorkspaceGuard],
+        runGuardsAndResolvers: 'always',
+        loadComponent: () => import('./features/live-tables/live-tables.component').then(m => m.LiveTablesComponent)
+      },
+      {
+        path: 'waiter/session/:sessionId',
+        data: { pos: false },
+        canActivate: [waiterWorkspaceGuard],
+        runGuardsAndResolvers: 'always',
+        canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
+        loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
       },
       {
         path: 'kitchen',

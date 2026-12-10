@@ -17,8 +17,16 @@ export const DESK_ACCESS = {
 
 export const POS_ACCESS = [DESK_ACCESS.orders, DESK_ACCESS.menu, DESK_ACCESS.liveTables] as const;
 
+// Waiter presentation is intentionally focused. This is not a route authorization rule.
+export function waiterNavigationPath(permissions: readonly Permission[]): string {
+  if (permissions.includes(DESK_ACCESS.liveTables)) return '/live-tables';
+  if (permissions.includes(DESK_ACCESS.menu)) return '/menu';
+  return '/unauthorized';
+}
+
 /** Role is a preference, never a permission grant. */
 export function deskLandingPath(role: string | undefined, permissions: readonly Permission[] = []): string {
+  if (role === 'waiter') return waiterNavigationPath(permissions);
   const routes: { path: string; grants: readonly Permission[] }[] = [
     { path: '/live-tables', grants: [DESK_ACCESS.liveTables] },
     { path: '/pos', grants: POS_ACCESS },
@@ -31,7 +39,7 @@ export function deskLandingPath(role: string | undefined, permissions: readonly 
     { path: '/settings/roles', grants: ['roles:read'] },
     { path: '/setup', grants: [DESK_ACCESS.setup] }
   ];
-  const preferred = role === 'waiter' || role === 'manager' ? '/live-tables' :
+  const preferred = role === 'manager' ? '/live-tables' :
     role === 'cashier' ? '/pos' : role === 'kitchen_staff' ? '/kitchen' :
     role === 'accountant' ? '/billing/history' : '/';
   const allowed = routes.filter(route => route.grants.every(grant => permissions.includes(grant)));

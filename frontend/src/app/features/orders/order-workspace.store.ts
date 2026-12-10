@@ -24,8 +24,8 @@ export function orderError(error: unknown): string {
 export function validOrderItem(quantity:number,notes:string|null):boolean {
   return Number.isInteger(quantity)&&quantity>=1&&quantity<=99&&(notes?.length??0)<=500;
 }
-type Scope=OrderScope & {userId:string};
-type State={scope:Scope; id:string; details:OrderDetails|null; error:string; loading:boolean; recovery:boolean};
+type Scope=OrderScope & {userId:string; accessKey:string; accessRevision:number; selectionRevision:number};
+type State={scope:Scope; id:string; sessionId?:string; details:OrderDetails|null; error:string; loading:boolean; recovery:boolean};
 @Injectable()
 export class OrderWorkspaceStore implements OnDestroy {
   private readonly api=inject(OrdersService);
@@ -39,9 +39,11 @@ export class OrderWorkspaceStore implements OnDestroy {
   private readonly unblock=this.outlets.registerBlocker(()=>this.pending());
   readonly scope=computed<Scope|null>(()=>{
     const t=this.tenant.activeTenant(),o=this.outlets.selected(),u=this.auth.user();
-    return t&&o?.isActive&&o.tenantId===t.tenantId&&u
-      ?{tenantId:t.tenantId,outletId:o.id,userId:u.id}:null;
-  },{equal:(a,b)=>a===b||!!a&&!!b&&a.tenantId===b.tenantId&&a.outletId===b.outletId&&a.userId===b.userId});
+    const grants=t?.permissions??[];
+    const accessRevision=this.tenant.accessRevision?.()??0,selectionRevision=this.outlets.selectionRevision?.()??0;
+    return t&&o?.isActive&&o.tenantId===t.tenantId&&u&&['orders:read','menu:read','tables:read'].every(p=>grants.includes(p as typeof grants[number]))
+      ?{tenantId:t.tenantId,outletId:o.id,userId:u.id,accessKey:JSON.stringify([t.role,[...new Set(grants)].sort()]),accessRevision,selectionRevision}:null;
+  },{equal:(a,b)=>a===b||!!a&&!!b&&a.tenantId===b.tenantId&&a.outletId===b.outletId&&a.userId===b.userId&&a.accessKey===b.accessKey&&a.accessRevision===b.accessRevision&&a.selectionRevision===b.selectionRevision});
   private readonly current=computed(()=>{const s=this.state();return s&&s.scope===this.scope()?s:null;});
   readonly details=computed(()=>this.current()?.details??null);
   readonly error=computed(()=>this.current()?.error??'');
@@ -50,35 +52,36 @@ export class OrderWorkspaceStore implements OnDestroy {
   readonly busy=this.pending.asReadonly();
   readonly editable=computed(()=>this.details()?.order.status==='draft'&&!this.busy()&&!this.loading()&&!this.recoveryRequired());
   private live(scope:Scope,seq:number){return !this.destroyed&&this.scope()===scope&&this.sequence===seq;}
-  async open(id:string):Promise<void>{
+  async open(id:string,sessionId?:string):Promise<void>{
     const scope=this.scope();
     if(!scope||!id||this.pending()||this.destroyed)return;
     const seq=++this.sequence;
-    this.state.set({scope,id,details:null,error:'',loading:true,recovery:false});
+    this.state.set({scope,id,sessionId,details:null,error:'',loading:true,recovery:false});
     try{
       const details=await firstValueFrom(this.api.details(scope,id));
-      if(details.order.id!==id)throw new Error('Unexpected order');
-      if(this.live(scope,seq))this.state.set({scope,id,details,error:'',loading:false,recovery:false});
-    }catch(e){if(this.live(scope,seq))this.state.set({scope,id,details:null,error:orderError(e),loading:false,recovery:true});}
+      if(details.order.id!==id||(sessionId!==undefined&&details.order.sessionId!==sessionId))throw new Error('Unexpected order');
+      if(this.live(scope,seq))this.state.set({scope,id,sessionId,details,error:'',loading:false,recovery:false});
+    }catch(e){if(this.live(scope,seq))this.state.set({scope,id,sessionId,details:null,error:orderError(e),loading:false,recovery:true});}
   }
-  async refresh(){const s=this.current();if(s)await this.open(s.id);}
+  async refresh(){const s=this.current();if(s)await this.open(s.id,s.sessionId);}
   // Caller owns a stable UUID across retries, including after ambiguous network failure.
   async create(orderId:string,sessionId:string):Promise<void>{
     const scope=this.scope();
-    if(!scope||!orderId||!sessionId||this.pending()||this.loading()||this.destroyed)return;
+    if(!this.tenant.activeTenant()?.permissions?.includes('orders:create')||!scope||!orderId||!sessionId||this.pending()||this.loading()||this.destroyed)return;
     const seq=++this.sequence;this.pending.set(true);
-    this.state.set({scope,id:orderId,details:null,error:'',loading:false,recovery:false});
+    this.state.set({scope,id:orderId,sessionId,details:null,error:'',loading:false,recovery:false});
     try{
       const header=await firstValueFrom(this.api.create(scope,orderId,sessionId));
       if(header.id!==orderId||header.sessionId!==sessionId)throw new Error('Unexpected order');
       if(!this.live(scope,seq))return;
       const details=await firstValueFrom(this.api.details(scope,orderId));
       if(details.order.id!==orderId||details.order.sessionId!==sessionId)throw new Error('Unexpected order');
-      if(this.live(scope,seq))this.state.set({scope,id:orderId,details,error:'',loading:false,recovery:false});
-    }catch(e){if(this.live(scope,seq))this.state.set({scope,id:orderId,details:null,error:orderError(e),loading:false,recovery:true});}
+      if(this.live(scope,seq))this.state.set({scope,id:orderId,sessionId,details,error:'',loading:false,recovery:false});
+    }catch(e){if(this.live(scope,seq))this.state.set({scope,id:orderId,sessionId,details:null,error:orderError(e),loading:false,recovery:true});}
     finally{this.pending.set(false);}
   }
-  private async mutate(request:(scope:Scope,d:OrderDetails)=>Observable<OrderDetails>){
+  private async mutate(request:(scope:Scope,d:OrderDetails)=>Observable<OrderDetails>, permission: 'orders:update'|'orders:cancel'='orders:update'){
+    if(!this.tenant.activeTenant()?.permissions?.includes(permission))return;
     const s=this.current(),d=s?.details;
     if(!s||!d||!this.editable()||!Number.isSafeInteger(d.order.version)||d.order.version<0||this.destroyed)return;
     const seq=++this.sequence;this.pending.set(true);this.state.set({...s,error:''});
@@ -113,7 +116,7 @@ export class OrderWorkspaceStore implements OnDestroy {
     const text=reason.trim();
     if(!text||text.length>500)return;
     return this.mutate((s,d)=>this.api.cancel(s,d.order.id,d.order.version,text).pipe(
-      switchMap(()=>this.api.details(s,d.order.id))));
+      switchMap(()=>this.scope()===s ? this.api.details(s,d.order.id) : new Observable<OrderDetails>(subscriber=>subscriber.error(new Error('Scope changed'))))), 'orders:cancel');
   }
   ngOnDestroy(){this.destroyed=true;++this.sequence;this.state.set(null);this.unblock();}
 }

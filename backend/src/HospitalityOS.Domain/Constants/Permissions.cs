@@ -48,6 +48,14 @@ public static class Permissions
     public const string ReportsOutletRead = "reports:outlet_read";
     public const string ReportsFinancialRead = "reports:financial_read";
 
+    // WTR-1.1: design identifiers only; never add to All before enforcement and migration gates.
+    public const string DiningOpenSession = "dining:open_session";
+    public const string DiningCustomerRead = "dining:customer_read";
+    public const string DiningCustomerAttach = "dining:customer_attach";
+    public const string DiningPayableRead = "dining:payable_read";
+    public const string DiningBillRequest = "dining:bill_request";
+    public const string BillingSettle = "billing:settle";
+
     public static IReadOnlyList<string> Reserved { get; } = Array.AsReadOnly(new string[]
     {
         MembersActivate,
@@ -55,7 +63,13 @@ public static class Permissions
         PaymentsRefund,
         DiscountsApply,
         ReportsOutletRead,
-        ReportsFinancialRead
+        ReportsFinancialRead,
+        DiningOpenSession,
+        DiningCustomerRead,
+        DiningCustomerAttach,
+        DiningPayableRead,
+        DiningBillRequest,
+        BillingSettle
     });
 
     // Active permissions only. Owner grants are derived from this list.
