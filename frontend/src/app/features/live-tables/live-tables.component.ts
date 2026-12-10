@@ -100,7 +100,7 @@ export class LiveTablesComponent {
  private readonly retrieved=signal<{revision:number;key:string;table:LiveTable;page:OrderPage;customer?:DiningCustomer|null;previews?:WaiterOrderPreview[]}|null>(null);
  readonly waiterSession=computed(()=>{
    const r=this.retrieved(),floor=this.current();
-   if(!r||r.revision!==this.waiterRevision()||!floor||floor.loading||floor.error||!this.waiterCanReadSession()||r.key!==this.waiterScopeKey())return null;
+   if(!r||(r.previews&&!this.permissions.hasPermission('kot:read'))||r.revision!==this.waiterRevision()||!floor||floor.loading||floor.error||!this.waiterCanReadSession()||r.key!==this.waiterScopeKey())return null;
    const table=floor.rows.find(t=>t.tableId===r.table.tableId);
    return table&&sameOccupiedSnapshot(r.table,table)?r:null;
  });
@@ -136,9 +136,10 @@ export class LiveTablesComponent {
    this.retrieved.set(null);this.feedback.set(null);
    this.waiterReviewSelection.set({...request});this.waiterRefreshPending.set(false);
    const revision=this.waiterRevision();
+   const includeDetails=WAITER_WORKSPACE_READY&&this.permissions.hasPermission('kot:read');
    const key=this.key(scope);
-   const result=await this.sessionRetrieval.retrieve({...request,includeCustomer:this.waiterCustomerLookupReady,includeDetails:WAITER_WORKSPACE_READY&&this.permissions.hasPermission('kot:read'),reverifyOrders:true,scope:{tenantId:scope.tenant,outletId:scope.outlet}},
-      ()=>this.destroyed||revision!==this.waiterRevision()||!this.waiterCanReadSession()?'':this.waiterScopeKey());
+   const result=await this.sessionRetrieval.retrieve({...request,includeCustomer:this.waiterCustomerLookupReady,includeDetails,reverifyOrders:true,scope:{tenantId:scope.tenant,outletId:scope.outlet}},
+      ()=>this.destroyed||revision!==this.waiterRevision()||!this.waiterCanReadSession()||(includeDetails&&!this.permissions.hasPermission('kot:read'))?'':this.waiterScopeKey());
    if(this.destroyed||revision!==this.waiterRevision()||this.waiterScopeKey()!==key||!this.waiterCanReadSession()||result.outcome==='obsolete'||result.outcome==='busy')return;
    if(result.outcome==='ready'){
      this.retrieved.set({revision,key,table:result.table,page:result.page,customer:result.customer,previews:result.previews});
@@ -272,7 +273,8 @@ export class LiveTablesComponent {
    effect(()=>{
      if(!this.waiterPresentation)return;
      const allowed=this.waiterCanReadSession();
-     if(!allowed)untracked(()=>this.closeWaiterSession());
+     const detailsAllowed=this.permissions.hasPermission('kot:read');
+     if(!allowed||!detailsAllowed)untracked(()=>this.closeWaiterSession());
    });
    effect(()=>{
      if(!this.waiterPresentation||!this.waiterRefreshPending()||this.waiterRetrieving()||this.waiterOpening()||this.busy()||this.pendingRefresh())return;

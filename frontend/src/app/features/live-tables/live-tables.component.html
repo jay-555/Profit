@@ -59,7 +59,7 @@
          @for(order of session.page.orders;track order.id){<p>Order {{ $any(order.id).slice(0,8) }} · {{ order.status }}</p>}
          @empty {<p>No orders on this session yet.</p>}
        }
-       @if(session.page.hasMore){<p>More orders are available in the order workspace.</p>}
+       @if(session.page.hasMore){<p>Only the first 50 orders are shown. The session subtotal includes all eligible orders.</p>}
        <button type="button" class="book-primary" [disabled]="!waiterWorkspaceReady" (click)="openExistingWaiterSession()">Open existing session</button>
        @if(!waiterWorkspaceReady){<small>Order workspace is not enabled yet.</small>}
        <button type="button" (click)="closeWaiterSession()">Close session details</button>

@@ -559,6 +559,46 @@ public sealed class OrderHttpAuthenticationTests
         Assert.Equal(19,calls);
     }
 
+    [global::WaiterOpeningRehearsalFact]
+    public async Task ScopedSessionCustomerHttpRehearsal()
+    {
+        Assert.Contains(HospitalityOS.Domain.Constants.Permissions.DiningCustomerRead,HospitalityOS.Domain.Constants.Permissions.All);
+        IReadOnlyCollection<string> grants=new[]{"tables:read","dining:customer_read"};
+        var assigned=new[]{Outlet};
+        var missing=Guid.NewGuid();var unlinked=Guid.NewGuid();var calls=0;
+        var repository=Stub<ILiveDiningRepository>((method,args)=>{
+            Assert.Equal("ReadScopedSessionCustomerAsync",method.Name);
+            Assert.Equal(Tenant,(Guid)args![0]!);Assert.Equal(Outlet,(Guid)args[1]!);Assert.Equal(Actor,(Guid)args[2]!);
+            calls++;var id=(Guid)args[3]!;
+            return Task.FromResult(id==missing?new SessionCustomerResult(false,null):
+                new SessionCustomerResult(true,id==unlinked?null:new DiningCustomerInput("+919876543210",null)));
+        });
+        using var factory=new Factory("waiter",live:repository,assignedOutlets:()=>assigned,effectiveGrants:()=>grants);
+        using var client=ScopedClient(factory);
+        async Task<HttpResponseMessage> Read(Guid id)=>await client.GetAsync($"{LiveRoute}/sessions/{id}/customer-scoped");
+        using(var linked=await Read(Table)){
+            Assert.Equal(HttpStatusCode.OK,linked.StatusCode);Assert.True(linked.Headers.CacheControl?.NoStore);
+            using var json=JsonDocument.Parse(await linked.Content.ReadAsStringAsync());
+            Assert.Equal(Table,json.RootElement.GetProperty("sessionId").GetGuid());
+            var customer=json.RootElement.GetProperty("customer");
+            Assert.Equal("+919876543210",customer.GetProperty("phone").GetString());
+            Assert.Equal(JsonValueKind.Null,customer.GetProperty("name").ValueKind);
+            Assert.Equal(2,customer.EnumerateObject().Count());
+        }
+        using(var absent=await Read(unlinked)){
+            Assert.Equal(HttpStatusCode.OK,absent.StatusCode);
+            using var json=JsonDocument.Parse(await absent.Content.ReadAsStringAsync());
+            Assert.Equal(JsonValueKind.Null,json.RootElement.GetProperty("customer").ValueKind);
+        }
+        using(var notFound=await Read(missing))Assert.Equal(HttpStatusCode.NotFound,notFound.StatusCode);
+        grants=new[]{"tables:read"};
+        using(var denied=await Read(Table))Assert.Equal(HttpStatusCode.Forbidden,denied.StatusCode);
+        grants=new[]{"tables:read","dining:customer_read"};
+        assigned=Array.Empty<Guid>();
+        using(var deniedOutlet=await Read(Table))Assert.Equal(HttpStatusCode.Forbidden,deniedOutlet.StatusCode);
+        Assert.Equal(3,calls);
+    }
+
     [Fact]
     public async Task ScopedSessionCustomerRemainsForbiddenWithDormantGrant()
     {
