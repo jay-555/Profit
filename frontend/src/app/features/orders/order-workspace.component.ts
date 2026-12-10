@@ -22,7 +22,7 @@ import { CustomDish, validCustomization, estimatedTotal } from './order-customiz
 import { browseMenu, browseWaiterMenu, EffectivePrices } from './order-menu';
 import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
-import { recoveryKey, readRecovery } from './order-recovery';
+import { recoveryKey, readRecovery, waiterDraftChoice } from './order-recovery';
 
 @Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
   templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrl:'./order-workspace.component.css'})
@@ -44,6 +44,8 @@ export class OrderWorkspaceComponent {
   readonly isPos=this.route.snapshot.data['pos']===true;
   readonly isWaiter=this.route.snapshot.data['waiter']===true;
   readonly customerConfirmed=signal(false);
+  readonly initializingCart=signal(false);
+  private destroyed=false;
   readonly cartExpanded=signal(false);
   readonly cartCount=computed(()=>this.details()?.items.reduce((sum,line)=>sum+line.quantity,0)??0);
   private readonly host:ElementRef<HTMLElement>=inject(ElementRef);
@@ -115,7 +117,7 @@ export class OrderWorkspaceComponent {
     catch{this.storageError.set('Could not clear recovery record. Reopen the same draft before creating another.');return;}
     this.attempt.set(null);
   }
-  readonly unsaved=computed(()=>this.notesEditing()||!!this.customization()||!!this.review());
+  readonly unsaved=computed(()=>this.initializingCart()||this.notesEditing()||!!this.customization()||!!this.review());
   canLeave(){return !this.store.busy()&&!this.unsaved();}
   @HostListener('window:beforeunload',['$event'])
   beforeUnload(event:BeforeUnloadEvent){if(!this.canLeave()){event.preventDefault();event.returnValue='';}}
@@ -158,8 +160,8 @@ export class OrderWorkspaceComponent {
     if(d)merged.set(d.id,d);
     return [...merged.values()];
   });
-  async createDraft(){
-    if(!this.permissions.hasPermission('orders:create') || this.unsaved())return;
+  async createDraft(fromCart=false){
+    if(!this.permissions.hasPermission('orders:create') || (!fromCart&&this.unsaved()))return;
     this.customization.set(null);this.review.set(null);
     const ctx=this.context();
     if(!ctx||!this.current()||this.store.busy()||this.store.loading()||this.store.recoveryRequired()&&!this.pendingCreate())return;
@@ -167,7 +169,7 @@ export class OrderWorkspaceComponent {
     try{a={context:ctx,id:readRecovery(sessionStorage,this.key(ctx))??this.pendingCreate()?.id??crypto.randomUUID()};sessionStorage.setItem(this.key(ctx),a.id);this.storageError.set('');}
     catch{this.storageError.set('Draft recovery storage is unavailable. Creation is blocked to avoid duplicate orders.');return;}
     this.attempt.set(a);
-    await this.store.create(a.id,ctx.session);
+    await this.store.create(a.id,ctx.session,this.isWaiter);
     if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,a.id);
   }
   async recover(){
@@ -213,11 +215,29 @@ export class OrderWorkspaceComponent {
     else await this.store.add(id,c.item.id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()],this.isWaiter?this.estimate():undefined);
     if(this.customization()===c&&!this.store.recoveryRequired()&&(this.details()?.order.version??-1)>c.version&&this.details()?.items.some(i=>i.id===id))this.closeCustomization();
   }
-  addDish(id:string){
-    const item=this.current()?.menu.items.find(i=>i.id===id);
-    if(this.unsaved()||!this.canEdit()||!item?.available||this.review())return;
+  readonly draftChoice=computed(()=>{const data=this.current(),ctx=this.context();return data&&ctx?waiterDraftChoice(data.page,ctx.session):{kind:'choose' as const};});
+  readonly canStartCart=computed(()=>this.isWaiter&&!this.details()&&!!this.current()&&!this.remoteDirty()&&!this.workspaceLoading()&&!this.store.busy()&&!this.store.loading()&&!this.store.recoveryRequired()&&!this.pendingCreate()&&!this.storageError()&&this.permissions.hasAllPermissions(['orders:create','orders:update'])&&this.draftChoice().kind!=='choose');
+  readonly canAddDish=computed(()=>!this.unsaved()&&(this.canEdit()||this.canStartCart()));
+  async addDish(id:string){
+    const ctx=this.context(),catalog=this.current(),item=catalog?.menu.items.find(i=>i.id===id);
+    if(!ctx||!item?.available||!this.canAddDish()||this.review())return;
+    if(!this.canEdit()){
+      if(!this.canStartCart())return;
+      this.initializingCart.set(true);
+      try{
+        const choice=this.draftChoice();
+        if(choice.kind==='resume'&&choice.id)await this.store.open(choice.id,ctx.session);
+        else if(choice.kind==='create')await this.createDraft(true);
+        // Never carry an implicit click across scope changes, refresh or ambiguous writes.
+        if(this.destroyed||this.context()!==ctx||this.current()!==catalog||!this.canEdit()){
+          if(!this.destroyed&&this.context()===ctx)this.feedback.set('Review the recovered cart and select the dish again.');
+          return;
+        }
+      }finally{this.initializingCart.set(false);}
+    }
+    if(this.destroyed||this.context()!==ctx||this.current()!==catalog||!this.canEdit())return;
     if(item.requiresSelection){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});this.scrollToControl('#pos-customization-title');return;}
-    void this.store.add(crypto.randomUUID(),id,1,null,null,[],this.isWaiter?item.price:undefined);
+    await this.store.add(crypto.randomUUID(),id,1,null,null,[],this.isWaiter?item.price:undefined);
   }
   changeQuantity(line:OrderLine,delta:number){
     if(this.notesEditing()||!this.canEdit()||this.review()||!this.details()?.items.includes(line))return;
@@ -238,7 +258,7 @@ export class OrderWorkspaceComponent {
   }
   constructor(){
     const unblock=inject(OutletSelectionService).registerBlocker(()=>this.unsaved());
-    inject(DestroyRef).onDestroy(()=>{unblock();if(this.cartFrame!==undefined)cancelAnimationFrame(this.cartFrame);});
+    inject(DestroyRef).onDestroy(()=>{this.destroyed=true;unblock();if(this.cartFrame!==undefined)cancelAnimationFrame(this.cartFrame);});
     effect(cleanup=>{
       const ctx=this.context();
       this.remoteDirty.set(false);this.noteDrafts.set({});
@@ -250,7 +270,7 @@ export class OrderWorkspaceComponent {
       cleanup(()=>{clearInterval(timer);stop();});
     });
     effect(()=>{
-      const ctx=this.context(),dirty=this.remoteDirty(),blocked=this.store.busy()||this.store.loading()||this.workspaceLoading()||!!this.review()||!!this.customization()||this.notesEditing()||!!this.pendingCreate()||this.store.recoveryRequired();
+      const ctx=this.context(),dirty=this.remoteDirty(),blocked=this.initializingCart()||this.store.busy()||this.store.loading()||this.workspaceLoading()||!!this.review()||!!this.customization()||this.notesEditing()||!!this.pendingCreate()||this.store.recoveryRequired();
       if(ctx&&dirty&&!blocked)untracked(()=>{
         this.remoteDirty.set(false);this.known.set(null);this.workspaceLoading.set(true);
         this.reload.update(n=>n+1);

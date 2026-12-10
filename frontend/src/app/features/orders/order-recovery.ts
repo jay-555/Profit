@@ -6,3 +6,10 @@ export function readRecovery(storage:Storage,key:string):string|null {
   const id=storage.getItem(key);
   return id&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)?id:null;
 }
+
+/** A complete first page is required before concluding that no draft exists. */
+export function waiterDraftChoice(page:{orders:readonly {id:string;sessionId:string;status:string}[];offset:number;hasMore:boolean},session:string):{kind:'create'|'resume'|'choose';id?:string}{
+  if(page.offset!==0||page.hasMore!==false||!Array.isArray(page.orders)||page.orders.some(o=>!o||o.sessionId!==session||!o.id)||new Set(page.orders.map(o=>o.id)).size!==page.orders.length)return {kind:'choose'};
+  const drafts=page.orders.filter(o=>o.status==='draft');
+  return drafts.length===0?{kind:'create'}:drafts.length===1?{kind:'resume',id:drafts[0].id}:{kind:'choose'};
+}

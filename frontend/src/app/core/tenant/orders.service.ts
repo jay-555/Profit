@@ -25,8 +25,8 @@ export class OrdersService {
     return this.http.get<unknown>(environment.apiBaseUrl+'/tenants/current/kot/orders/'+encodeURIComponent(id)+'/tickets',this.options(scope));
   }
   details(scope:OrderScope,id:string) { return this.http.get<OrderDetails>(this.order(id),this.options(scope)); }
-  create(scope:OrderScope,orderId:string,sessionId:string) {
-    return this.http.post<OrderHeader>(this.url,{orderId,sessionId},this.options(scope));
+  create(scope:OrderScope,orderId:string,sessionId:string,requireNoDraft=false) {
+    return this.http.post<OrderHeader>(this.url,{orderId,sessionId,...(requireNoDraft?{requireNoDraft:true}:{})},this.options(scope));
   }
   add(scope:OrderScope,id:string,body:AddOrderItem) {
     return this.http.post<OrderDetails>(this.order(id)+'/items',body,this.options(scope));

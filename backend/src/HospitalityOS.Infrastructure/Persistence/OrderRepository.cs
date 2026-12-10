@@ -5,13 +5,13 @@ using Npgsql;
 namespace HospitalityOS.Infrastructure.Persistence;
 public sealed partial class OrderRepository(IConfiguration configuration) : IOrderRepository
 {
-    public Task<OrderResult> CreateAsync(Guid tenant,Guid outlet,Guid actor,Guid session,Guid order,CancellationToken ct)
-        => Execute(tenant,outlet,actor,order,session,null,null,"create",ct);
+    public Task<OrderResult> CreateAsync(Guid tenant,Guid outlet,Guid actor,Guid session,Guid order,CancellationToken ct,bool requireNoDraft=false)
+        => Execute(tenant,outlet,actor,order,session,null,null,"create",ct,requireNoDraft);
     public Task<OrderResult> ReadAsync(Guid tenant,Guid outlet,Guid actor,Guid order,CancellationToken ct)
         => Execute(tenant,outlet,actor,order,null,null,null,"read",ct);
     public Task<OrderResult> CancelAsync(Guid tenant,Guid outlet,Guid actor,Guid order,long version,string reason,CancellationToken ct)
         => Execute(tenant,outlet,actor,order,null,version,reason,"cancel",ct);
-    private async Task<OrderResult> Execute(Guid tenant,Guid outlet,Guid actor,Guid order,Guid? session,long? version,string? reason,string action,CancellationToken ct)
+    private async Task<OrderResult> Execute(Guid tenant,Guid outlet,Guid actor,Guid order,Guid? session,long? version,string? reason,string action,CancellationToken ct,bool requireNoDraft=false)
     {
         if(order==Guid.Empty || (action=="create" && (session is null || session==Guid.Empty)) ||
             (action=="cancel" && (version is null or <0)))
@@ -55,6 +55,11 @@ public sealed partial class OrderRepository(IConfiguration configuration) : IOrd
                 if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"No active scoped dining session.");
             }
             if(action=="create"){
+                if(requireNoDraft){
+                    await using var existing=Sql("SELECT 1 FROM public.restaurant_orders WHERE tenant_id=@tenant AND outlet_id=@outlet AND session_id=@session AND status='draft' LIMIT 1");
+                    existing.Parameters.AddWithValue("session",sessionId);
+                    if(await existing.ExecuteScalarAsync(ct) is not null)return new(409,Error:"A draft already exists. Refresh and review existing orders before starting another cart.");
+                }
                 await using var insert=Sql("INSERT INTO public.restaurant_orders(id,tenant_id,outlet_id,session_id,created_by) VALUES(@order,@tenant,@outlet,@session,@actor)");
                 insert.Parameters.AddWithValue("session",sessionId);await insert.ExecuteNonQueryAsync(ct);
             } else {

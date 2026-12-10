@@ -240,8 +240,12 @@ public sealed class OrderTransactionIntegrationTests
             var cancellationTable=await Table();
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,cancellationTable,LiveTableAction.Open,0,2,ct)).StatusCode);
             var cancellationRow=await Row(cancellationTable);
-            var emptyDraft=Guid.NewGuid();
-            Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,cancellationRow.SessionId!.Value,emptyDraft,ct)).StatusCode);
+            var emptyDraft=Guid.NewGuid();var competingDraft=Guid.NewGuid();
+            var competing=await Task.WhenAll(orders.CreateAsync(tenant,outlet,actor,cancellationRow.SessionId!.Value,emptyDraft,ct,true),orders.CreateAsync(tenant,outlet,actor,cancellationRow.SessionId!.Value,competingDraft,ct,true));
+            Assert.Equal(new[]{201,409},competing.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            emptyDraft=competing.Single(x=>x.StatusCode==201).Order!.Id;
+            Assert.Equal(200,(await orders.CreateAsync(tenant,outlet,actor,cancellationRow.SessionId.Value,emptyDraft,ct,true)).StatusCode);
+            Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_orders WHERE session_id=@s AND status='draft'",("s",cancellationRow.SessionId.Value)))!);
             var blocked=await Close(cancellationTable,cancellationRow.Version);
             Assert.Equal(409,blocked.StatusCode);
             Assert.Contains("1 draft",blocked.Error!);

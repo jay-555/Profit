@@ -11,7 +11,7 @@ namespace HospitalityOS.Api.Controllers;
 public sealed class OrdersController(IOrderRepository repository, ITenantContext tenant,IOutletContext outlet,ICurrentUserService user,Microsoft.Extensions.Configuration.IConfiguration configuration,LiveTableNotifier notifier,ILogger<OrdersController> logger):ControllerBase
 {
     [HttpPost] [RequirePermission(Permissions.OrdersCreate)] public Task<IActionResult> Create(CreateOrderRequest request,CancellationToken ct)
-        => Run((t,o,u)=>repository.CreateAsync(t,o,u,request.SessionId,request.OrderId,ct),OrderNotificationMutation.Create);
+        => Run((t,o,u)=>repository.CreateAsync(t,o,u,request.SessionId,request.OrderId,ct,request.RequireNoDraft),OrderNotificationMutation.Create);
     [HttpGet("{id:guid}")] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> Get(Guid id,CancellationToken ct)
         => RunData((t,o,u)=>repository.DetailsAsync(t,o,u,id,ct));
     [HttpGet] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> List(CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
@@ -65,7 +65,7 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
         catch(Exception ex) { logger.LogWarning("Committed order notification failed ({FailureType}).",ex.GetType().Name); }
     }
 }
-public sealed record CreateOrderRequest(Guid OrderId,Guid SessionId);
+public sealed record CreateOrderRequest(Guid OrderId,Guid SessionId,bool RequireNoDraft=false);
 public sealed record CancelOrderRequest(long? Version,string? Reason);
 
 public sealed record AddOrderItemRequest(Guid ItemId,Guid MenuItemId,long? Version,int Quantity,string? Notes,Guid? VariantId=null,Guid[]? ModifierOptionIds=null,decimal? ExpectedLineTotal=null);

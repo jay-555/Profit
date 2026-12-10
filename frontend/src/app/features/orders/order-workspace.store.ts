@@ -65,13 +65,13 @@ export class OrderWorkspaceStore implements OnDestroy {
   }
   async refresh(){const s=this.current();if(s)await this.open(s.id,s.sessionId);}
   // Caller owns a stable UUID across retries, including after ambiguous network failure.
-  async create(orderId:string,sessionId:string):Promise<void>{
+  async create(orderId:string,sessionId:string,requireNoDraft=false):Promise<void>{
     const scope=this.scope();
     if(!this.tenant.activeTenant()?.permissions?.includes('orders:create')||!scope||!orderId||!sessionId||this.pending()||this.loading()||this.destroyed)return;
     const seq=++this.sequence;this.pending.set(true);
     this.state.set({scope,id:orderId,sessionId,details:null,error:'',loading:false,recovery:false});
     try{
-      const header=await firstValueFrom(this.api.create(scope,orderId,sessionId));
+      const header=await firstValueFrom(this.api.create(scope,orderId,sessionId,requireNoDraft));
       if(header.id!==orderId||header.sessionId!==sessionId)throw new Error('Unexpected order');
       if(!this.live(scope,seq))return;
       const details=await firstValueFrom(this.api.details(scope,orderId));
