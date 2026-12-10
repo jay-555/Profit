@@ -255,17 +255,17 @@ public sealed class WaiterOpeningActivationRehearsalTests
         await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.ReadScopedSessionCustomerAsync(tenant,outlet,manager,scopedSession,ct));
         Assert.False((await repo.ReadScopedSessionCustomerAsync(tenant,outlet,actor,opened.Receipt!.SessionId,ct)).SessionExists);
         // Manager changes the physical table assignment while a waiter reviews the visit.
-        var destination=await Table(outlet);var linked=await Table(outlet);
+        var destination=await Table(outlet);var linkedTable=await Table(outlet);
         Assert.Equal(204,(await repo.TransferAsync(tenant,outlet,manager,raceA,destination,1,0,ct)).StatusCode);
         var moved=(await repo.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==destination);
         Assert.Equal(scopedSession,moved.SessionId);Assert.Equal("occupied",moved.Status);
         Assert.Equal(scopedCustomer,await repo.ReadScopedSessionCustomerAsync(tenant,outlet,actor,scopedSession,ct));
-        Assert.Equal(204,(await repo.MergeAsync(tenant,outlet,manager,destination,linked,moved.Version,0,ct)).StatusCode);
+        Assert.Equal(204,(await repo.MergeAsync(tenant,outlet,manager,destination,linkedTable,moved.Version,0,ct)).StatusCode);
         var group=(await repo.ReadAsync(tenant,outlet,actor,ct)).Where(x=>x.SessionId==scopedSession).ToArray();
         Assert.Equal(2,group.Length);
         Assert.Equal(scopedCustomer,await repo.ReadScopedSessionCustomerAsync(tenant,outlet,actor,scopedSession,ct));
-        var linkedRow=group.Single(x=>x.TableId==linked);
-        Assert.Equal(204,(await repo.ReleaseAsync(tenant,outlet,manager,linked,linkedRow.Version,ct)).StatusCode);
+        var linkedRow=group.Single(x=>x.TableId==linkedTable);
+        Assert.Equal(204,(await repo.ReleaseAsync(tenant,outlet,manager,linkedTable,linkedRow.Version,ct)).StatusCode);
         Assert.Single((await repo.ReadAsync(tenant,outlet,actor,ct)).Where(x=>x.SessionId==scopedSession));
         var finalTable=(await repo.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==destination);
         Assert.Equal(204,(await repo.ChangeAsync(tenant,outlet,manager,destination,LiveTableAction.Close,finalTable.Version,null,ct)).StatusCode);

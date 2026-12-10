@@ -98,6 +98,76 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(404,(await kot.OrderTicketsAsync(foreignTenant,foreignOutlet,foreignActor,order,ct)).StatusCode);
             Assert.Equal(404,(await kot.OrderTicketsAsync(tenant,outlet,actor,Guid.NewGuid(),ct)).StatusCode);
             await Assert.ThrowsAsync<LiveDiningAccessException>(()=>kot.OrderTicketsAsync(tenant,outlet,Guid.NewGuid(),order,ct));
+            // WTR-2.7.4a: transfer a real confirmed order with committed kitchen tickets.
+            // Capture repository-visible data as well as immutable IDs and audit cardinality.
+            var transferTarget=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'KOT transfer',4) RETURNING id",("o",outlet),("a",area)))!;
+            var narrowTarget=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'KOT small',1) RETURNING id",("o",outlet),("a",area)))!;
+            var foreignArea=(Guid)(await Sql("INSERT INTO public.dining_areas(outlet_id,name) VALUES(@o,'Other outlet transfer') RETURNING id",("o",other)))!;
+            var foreignTarget=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Foreign target',4) RETURNING id",("o",other),("a",foreignArea)))!;
+            var originalTable=table;
+            var original=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==originalTable);
+            var originalCustomer=await dining.ReadSessionCustomerAsync(tenant,outlet,actor,session,ct);
+            Assert.True(originalCustomer.SessionExists);Assert.Equal(customerPhone,originalCustomer.Customer?.Phone);
+            var originalOrder=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,order,ct)).Data);
+            var originalTickets=Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,order,ct)).Data).OrderBy(x=>x.Id).ToArray();
+            async Task<SessionOrderSummary> TransferSummary(){
+                var result=await orders.SessionSummariesAsync(tenant,outlet,actor,new[]{session},ct);
+                Assert.Equal(200,result.StatusCode);
+                return Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(result.Data));
+            }
+            var originalSummary=await TransferSummary();
+            Assert.Equal(1L,originalSummary.ConfirmedCount);Assert.Equal(300m,originalSummary.ConfirmedSubtotal);
+            Assert.Equal(0m,originalSummary.DraftSubtotal);
+            async Task<string> TransferSnapshot(){
+                // jsonb arrays ordered by stable primary keys compare complete stored rows.
+                var result=await Sql("""
+                    SELECT jsonb_build_object(
+                      'customer', (SELECT to_jsonb(c) FROM public.restaurant_customers c WHERE c.id=@customer),
+                      'link', (SELECT to_jsonb(c) FROM public.dining_session_customers c WHERE c.session_id=@session),
+                      'orders', (SELECT jsonb_agg(to_jsonb(o) ORDER BY o.id) FROM public.restaurant_orders o WHERE o.session_id=@session),
+                      'items', (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM public.restaurant_order_items i WHERE i.order_id=@order),
+                      'orderEvents', (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.version) FROM public.restaurant_order_events e WHERE e.order_id=@order),
+                      'tickets', (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.id) FROM public.restaurant_kot_tickets k WHERE k.order_id=@order),
+                      'lines', (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.id) FROM public.restaurant_kot_lines k WHERE k.order_id=@order),
+                      'kitchenEvents', (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.ticket_id,e.version) FROM public.restaurant_kot_events e WHERE e.order_id=@order)
+                    )::text
+                    """,("customer",customerId),("session",session),("order",order));
+                return Assert.IsType<string>(result);
+            }
+            var originalSnapshot=await TransferSnapshot();
+            Assert.Equal(409,(await dining.TransferAsync(tenant,outlet,actor,originalTable,transferTarget,original.Version+1,0,ct)).StatusCode);
+            Assert.Equal(409,(await dining.TransferAsync(tenant,outlet,actor,originalTable,transferTarget,original.Version,1,ct)).StatusCode);
+            Assert.Equal(400,(await dining.TransferAsync(tenant,outlet,actor,originalTable,narrowTarget,original.Version,0,ct)).StatusCode);
+            Assert.Equal(404,(await dining.TransferAsync(tenant,outlet,actor,originalTable,foreignTarget,original.Version,0,ct)).StatusCode);
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>dining.TransferAsync(tenant,outlet,foreignActor,originalTable,transferTarget,original.Version,0,ct));
+            Assert.Equal(original,(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==originalTable));
+            Assert.Equal(originalSnapshot,await TransferSnapshot());
+            Assert.Equal(originalSummary,await TransferSummary());
+            Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,originalTable,transferTarget,original.Version,0,ct)).StatusCode);
+            var transferredFloor=await dining.ReadAsync(tenant,outlet,actor,ct);
+            var oldTable=transferredFloor.Single(x=>x.TableId==originalTable);
+            Assert.Equal("cleaning",oldTable.Status);Assert.Null(oldTable.SessionId);Assert.Equal(original.Version+1,oldTable.Version);
+            var newTable=transferredFloor.Single(x=>x.TableId==transferTarget);
+            Assert.Equal("occupied",newTable.Status);Assert.Equal(session,newTable.SessionId);Assert.Equal(original.GuestCount,newTable.GuestCount);Assert.Equal(1L,newTable.Version);
+            Assert.Single(transferredFloor.Where(x=>x.SessionId==session));
+            Assert.Equal(1L,await Sql("SELECT count(*) FROM public.dining_session_table_assignments WHERE session_id=@s AND released_at IS NULL",("s",session)));
+            Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,session,ct));
+            var afterTransferOrder=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,order,ct)).Data);
+            Assert.Equal(originalOrder.Order,afterTransferOrder.Order);
+            Assert.Equal(originalOrder.Subtotal,afterTransferOrder.Subtotal);
+            var transferOrders=Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,session,0,50,ct)).Data);
+            Assert.Equal(originalOrder.Order,Assert.Single(transferOrders.Orders));
+            Assert.Equal(originalTickets,Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,order,ct)).Data).OrderBy(x=>x.Id).ToArray());
+            Assert.Equal(originalSummary,await TransferSummary());
+            Assert.Equal(originalSnapshot,await TransferSnapshot());
+            // Transfer must not trigger another dispatch or permit a fresh dispatch ID.
+            Assert.Equal(200,(await Send(dispatch,3)).StatusCode);
+            Assert.Equal(409,(await Send(Guid.NewGuid(),3)).StatusCode);
+            Assert.Equal(originalSnapshot,await TransferSnapshot());
+            Assert.Equal(409,(await dining.TransferAsync(tenant,outlet,actor,originalTable,transferTarget,original.Version,0,ct)).StatusCode);
+            Assert.Equal(409,(await dining.ChangeAsync(tenant,outlet,actor,transferTarget,LiveTableAction.Close,newTable.Version,null,ct)).StatusCode);
+            // Continue the existing kitchen, billing, payment and close regression on the moved table.
+            table=transferTarget;
             // Exercise the lifecycle against the same committed dispatch.
             var page=Assert.IsType<KotPage>((await kot.ListAsync(tenant,outlet,actor,null,"queued",0,1,ct)).Data);
             Assert.True(page.HasMore);
