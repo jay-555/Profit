@@ -2,6 +2,14 @@
  <header class="book-bar"><div><p class="book-note">OPERATIONS · {{ scope()?.name || 'Select outlet' }}</p><h1 class="book-title">Live Tables</h1><p class="book-note">View the current restaurant floor. Automatic refresh is enabled.</p></div>
  <div class="book-actions">@if(scope()){<span role="status">{{ realtime.state()==='subscribed'?'Subscribed · periodic refresh active':realtime.state()==='connecting'?'Connecting…':realtime.state()==='reconnecting'?'Reconnecting…':'Periodic refresh · not connected' }}</span>}<button type="button" [disabled]="busy() || waiterOpening() || waiterRetrieving() || !scope() || !current() || current()?.loading" (click)="refresh()">Refresh floor</button></div></header>
  @if (notice(); as n) { <p class="desk-alert" [attr.role]="n.error ? 'alert' : 'status'">{{ n.message }}</p> }
+ @if(waiterRecovery(); as recovery){
+   <section class="book-card desk-form" aria-label="Unresolved dining session opening">
+     <h2>Opening confirmation needed · {{ recovery.label }}</h2>
+     <p role="status">{{ recovery.committed ? 'Opening receipt received. Verify the current table.' : 'The previous opening request may have committed. Recover the original operation before opening another table.' }}</p>
+     <small>Operation: {{ recovery.operationId }}</small>
+     <button type="button" class="book-primary" [disabled]="waiterOpening() || waiterRetrieving() || busy()" (click)="recoverWaiterOpening()">{{ waiterOpening() ? 'Verifying…' : 'Recover opening' }}</button>
+   </section>
+ }
  @if (busy()) { <p role="status">Updating table. Please wait…</p> }
  @let loadError = $safeNavigationMigration(current()?.error);
  @if (!scope()) {
@@ -14,7 +22,7 @@
    <app-page-state kind="empty" heading="No tables configured" detail="Add dining areas and tables for this outlet." />
    @if(permissions.hasPermission('tenant:manage')) { <a routerLink="/setup/tables">Configure tables</a> }
  } @else if (waiterPresentation) {
-   <app-waiter-floor [retrieving]="waiterRetrieving()" [canReadSession]="waiterCanReadSession()" (sessionRequested)="retrieveWaiterSession($event)" [opening]="waiterOpening()" (openRequested)="openWaiterSession($event)" [scopeKey]="waiterScopeKey()" [tables]="rows()" [summaries]="permissions.hasPermission('orders:read') && summaries()?.state==='ready' ? (summaries()?.rows ?? []) : []" [loading]="!!current()?.loading" />
+   <app-waiter-floor [retrieving]="waiterRetrieving()" [canReadSession]="waiterCanReadSession()" (sessionRequested)="retrieveWaiterSession($event)" [opening]="waiterOpening() || !!waiterRecovery()" (openRequested)="openWaiterSession($event)" [scopeKey]="waiterScopeKey()" [tables]="rows()" [summaries]="permissions.hasPermission('orders:read') && summaries()?.state==='ready' ? (summaries()?.rows ?? []) : []" [loading]="!!current()?.loading" />
    @if(waiterRetrieving()){<p role="status">Verifying dining session…</p>}
    @if(waiterSession(); as session){
      <section class="book-card desk-form" aria-label="Verified dining session">

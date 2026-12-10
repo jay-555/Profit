@@ -4,7 +4,7 @@ import { DiningCustomerComponent } from './dining-customer.component';
 import { Component, DestroyRef, ElementRef, viewChild, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { SCOPED_OPEN_READY, WaiterSessionOpening } from '../waiter/waiter-session-opening';
+import { OpenResult, SCOPED_OPEN_READY, WaiterSessionOpening } from '../waiter/waiter-session-opening';
 import { WAITER_WORKSPACE_READY, WAITER_WORKSPACE_ACCESS } from '../../core/auth/waiter-workspace.guard';
 import { WaiterSessionRetrieval } from '../waiter/waiter-session-retrieval';
 import { OrderPage } from '../../core/models/order.models';
@@ -66,6 +66,26 @@ export class LiveTablesComponent {
  readonly busy=signal(false);
  private readonly scopedOpening=inject(WaiterSessionOpening);
  readonly waiterOpening=this.scopedOpening.busy;
+ readonly waiterRecovery=computed(()=>{
+   const r=this.scopedOpening.recovery();
+   return SCOPED_OPEN_READY && this.waiterPresentation && r?.scopeKey===this.waiterScopeKey()?r:null;
+ });
+ async recoverWaiterOpening(){
+   const key=this.waiterScopeKey();
+   if(!SCOPED_OPEN_READY||!this.waiterRecovery()||this.destroyed||this.busy()||this.waiterOpening()||this.waiterRetrieving()||!key)return;
+   const result=await this.scopedOpening.recover(()=>this.destroyed?'':this.waiterScopeKey());
+   this.applyOpeningResult(result,key);
+ }
+ private applyOpeningResult(result:OpenResult,key:string){
+   if(this.destroyed || this.waiterScopeKey()!==key || result.outcome==='obsolete' || result.outcome==='busy' || result.outcome==='disabled')return;
+   const message=result.outcome==='confirmed'?'Dining session verified. Refreshing the floor.':
+     result.outcome==='denied'?'Session opening is not authorized. Review the floor; an earlier attempt may have committed.':
+     result.outcome==='invalid'?'Customer or table details are invalid.':
+     result.outcome==='recoverable'?'Opening outcome is unresolved. Use Recover opening before starting another session.':
+     'Session could not be verified. Review the refreshed floor before selecting again.';
+   this.feedback.set({key,message,error:result.outcome!=='confirmed'});
+   this.refreshCount.update(n=>n+1);
+ }
  private readonly sessionRetrieval=inject(WaiterSessionRetrieval);
  private readonly router=inject(Router);
  readonly waiterRetrieving=this.sessionRetrieval.busy;
@@ -109,7 +129,7 @@ export class LiveTablesComponent {
  }
  async openWaiterSession(request:{scopeKey:string;tableId:string;version:number;guests:number;customer:DiningCustomer}) {
    const scope=this.scope(),floor=this.current();
-   if(!SCOPED_OPEN_READY || !this.waiterPresentation || this.destroyed || this.busy() || this.waiterOpening() || this.waiterRetrieving() ||
+   if(!SCOPED_OPEN_READY || !this.waiterPresentation || this.destroyed || this.busy() || this.waiterOpening() || this.waiterRetrieving() || this.waiterRecovery() ||
       !scope || !floor || floor.loading || floor.error || request.scopeKey!==this.key(scope) ||
       !this.permissions.hasPermission('tables:read')) return;
    const table=floor.rows.find(t=>t.tableId===request.tableId && t.version===request.version);
@@ -117,13 +137,7 @@ export class LiveTablesComponent {
    const key=this.key(scope);
    const result=await this.scopedOpening.open({scope:{tenantId:scope.tenant,outletId:scope.outlet},scopeKey:key,table,guests:request.guests,customer:request.customer},
       ()=>this.destroyed?'':this.waiterScopeKey());
-   if(this.destroyed || this.waiterScopeKey()!==key || result.outcome==='obsolete' || result.outcome==='busy' || result.outcome==='disabled')return;
-   const message=result.outcome==='confirmed'?'Dining session created. Refreshing the floor.':
-     result.outcome==='denied'?'Session opening is not authorized.':
-     result.outcome==='invalid'?'Customer or table details are invalid.':
-     'Session opening could not be verified. Review the refreshed floor before selecting again.';
-   this.feedback.set({key,message,error:result.outcome!=='confirmed'});
-   this.refreshCount.update(n=>n+1);
+   this.applyOpeningResult(result,key);
  }
  readonly guests=signal(1);
  readonly customer = signal<DiningCustomer | null>(null);
