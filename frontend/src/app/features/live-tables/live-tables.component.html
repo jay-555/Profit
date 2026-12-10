@@ -36,8 +36,28 @@
          </section>
        }
        <h3>Existing orders</h3>
-       @for(order of session.page.orders;track order.id){<p>Order {{ $any(order.id).slice(0,8) }} · {{ order.status }}</p>}
-       @empty {<p>No orders on this session yet.</p>}
+       @if(session.previews;as previews){
+         @for(preview of previews;track preview.details.order.id){
+           <article class="book-card">
+             <h4>Order {{preview.details.order.id.slice(0,8)}} · {{preview.details.order.status}}</h4>
+             @for(item of preview.details.items;track item.id){
+               <div><strong>{{item.quantity}} × {{item.itemName}}</strong>
+                 @if(item.variantName){<p>{{item.variantName}}</p>}
+                 @for(modifier of item.modifiers;track modifier.id){<small>{{modifier.groupName}}: {{modifier.optionName}}</small>}
+                 @if(item.notes){<p>Note: {{item.notes}}</p>}
+                 <p>{{item.lineTotal | currency:'INR':'symbol':'1.2-2'}}</p>
+               </div>
+             }@empty{<p>No items recorded.</p>}
+             <p>Order subtotal: {{preview.details.subtotal | currency:'INR':'symbol':'1.2-2'}}</p>
+             <h5>Kitchen tickets (order level)</h5>
+             @for(ticket of preview.tickets;track ticket.id){<p>{{ticket.stationName}} · {{ticket.status}}</p>}
+             @empty{<p>No kitchen tickets recorded.</p>}
+           </article>
+         }@empty{<p>No orders on this session yet.</p>}
+       }@else{
+         @for(order of session.page.orders;track order.id){<p>Order {{ $any(order.id).slice(0,8) }} · {{ order.status }}</p>}
+         @empty {<p>No orders on this session yet.</p>}
+       }
        @if(session.page.hasMore){<p>More orders are available in the order workspace.</p>}
        <button type="button" class="book-primary" [disabled]="!waiterWorkspaceReady" (click)="openExistingWaiterSession()">Open existing session</button>
        @if(!waiterWorkspaceReady){<small>Order workspace is not enabled yet.</small>}

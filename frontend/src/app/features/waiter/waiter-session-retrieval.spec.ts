@@ -14,7 +14,7 @@ describe('Waiter occupied session retrieval',()=>{
   beforeEach(()=>{
     key='scope';
     floor=jasmine.createSpyObj('LiveTablesService',['getOne','readScopedSessionCustomer']);
-    orders=jasmine.createSpyObj('OrdersService',['list']);
+    orders=jasmine.createSpyObj('OrdersService',['list','details','kitchenTickets']);
     floor.getOne.and.returnValue(of(table));orders.list.and.returnValue(of(page));
     TestBed.configureTestingModule({providers:[WaiterSessionRetrieval,{provide:LiveTablesService,useValue:floor},{provide:OrdersService,useValue:orders}]});
     service=TestBed.inject(WaiterSessionRetrieval);
@@ -87,6 +87,25 @@ describe('Waiter occupied session retrieval',()=>{
   it('does not expose partial results after customer authorization denial',async()=>{
     floor.readScopedSessionCustomer.and.returnValue(throwError(()=>new HttpErrorResponse({status:403})));
     expect(await service.retrieve({...request,includeCustomer:true},()=>key)).toEqual({outcome:'denied'});
+  });
+  it('loads read-only item snapshots and kitchen tickets only when requested',async()=>{
+    const item={id:'70000000-0000-0000-0000-000000000001',menuItemId:'70000000-0000-0000-0000-000000000002',variantId:null,itemName:'Paneer',variantName:null,taxCategory:'GST',unitPrice:125,quantity:2,notes:'Less spicy',modifiers:[],lineTotal:250};
+    const details={order:page.orders[0],items:[item],subtotal:250};
+    orders.details.and.returnValue(of(details));orders.kitchenTickets.and.returnValue(of([]));
+    await service.retrieve(request,()=>key);expect(orders.details).not.toHaveBeenCalled();
+    expect(await service.retrieve({...request,includeDetails:true},()=>key)).toEqual({outcome:'ready',table,page,previews:[{details,tickets:[]}]});
+    expect(orders.details).toHaveBeenCalledOnceWith(request.scope,page.orders[0].id);
+    expect(orders.kitchenTickets).toHaveBeenCalledOnceWith(request.scope,page.orders[0].id);
+  });
+  it('rejects mismatched details version before requesting tickets',async()=>{
+    orders.details.and.returnValue(of({order:{...page.orders[0],version:2},items:[],subtotal:0}));
+    expect(await service.retrieve({...request,includeDetails:true},()=>key)).toEqual({outcome:'review'});
+    expect(orders.kitchenTickets).not.toHaveBeenCalled();
+  });
+  it('rejects malformed tickets and does not expose partial details',async()=>{
+    orders.details.and.returnValue(of({order:page.orders[0],items:[],subtotal:0}));
+    orders.kitchenTickets.and.returnValue(of([{id:'bad'}]));
+    expect(await service.retrieve({...request,includeDetails:true},()=>key)).toEqual({outcome:'review'});
   });
   it('rejects obsolete responses and serializes reads',async()=>{
     const response=new Subject<LiveTable>();floor.getOne.and.returnValue(response);

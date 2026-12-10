@@ -5,6 +5,7 @@ import { normalizeDiningCustomer } from '../../core/tenant/dining-customer-rules
 import { DiningCustomer, DiningCustomerScope, LiveTable, LiveTablesService } from '../../core/tenant/live-tables.service';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { isOpeningUuid } from './waiter-opening-identity';
+import { WaiterOrderPreview, validWaiterOrderDetails, validWaiterTickets } from './waiter-order-preview';
 import { OrderPage } from '../../core/models/order.models';
 
 export interface OccupiedSessionRequest {
@@ -14,9 +15,10 @@ export interface OccupiedSessionRequest {
   sessionId: string;
   version: number;
   includeCustomer?:boolean;
+  includeDetails?:boolean;
 }
 export type SessionRetrievalResult =
-  | {outcome:'ready';table:LiveTable;page:OrderPage;customer?:DiningCustomer|null}
+  | {outcome:'ready';table:LiveTable;page:OrderPage;customer?:DiningCustomer|null;previews?:WaiterOrderPreview[]}
   | {outcome:'busy'|'obsolete'|'invalid'|'review'|'denied'|'unavailable'};
 
 // Reject malformed runtime data before it reaches the waiter workspace.
@@ -81,10 +83,24 @@ export class WaiterSessionRetrieval {
           customer=normalized;
         }
       }
+      let previews:WaiterOrderPreview[]|undefined;
+      if(request.includeDetails===true){
+        previews=[];
+        // Bounded first page, sequential reads avoid unbounded request fan-out.
+        for(const header of page.orders){
+          const details=await firstValueFrom(this.orders.details(scope,header.id));
+          if(!live())return {outcome:'obsolete'};
+          if(!validWaiterOrderDetails(details,header))return {outcome:'review'};
+          const tickets=await firstValueFrom(this.orders.kitchenTickets(scope,header.id));
+          if(!live())return {outcome:'obsolete'};
+          if(!validWaiterTickets(tickets))return {outcome:'review'};
+          previews.push({details,tickets});
+        }
+      }
       // Verify the table has not changed while the session orders were loading.
       const latest=await firstValueFrom(this.floor.getOne(scope.tenantId,scope.outletId,tableId));
       if(!live())return {outcome:'obsolete'};
-      return matches(latest)&&sameOccupiedSnapshot(table,latest)?{outcome:'ready',table:latest,page,...(customer!==undefined?{customer}:{})}:{outcome:'review'};
+      return matches(latest)&&sameOccupiedSnapshot(table,latest)?{outcome:'ready',table:latest,page,...(customer!==undefined?{customer}:{}),...(previews!==undefined?{previews}:{})}:{outcome:'review'};
     } catch(e) {
       if(!live())return {outcome:'obsolete'};
       if(e instanceof HttpErrorResponse && [401,403].includes(e.status))return {outcome:'denied'};

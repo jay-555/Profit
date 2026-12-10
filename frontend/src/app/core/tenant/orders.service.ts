@@ -21,6 +21,9 @@ export class OrdersService {
   events(scope:OrderScope,id:string,offset=0,limit=50) {
     return this.http.get<OrderAuditPage>(this.order(id)+'/events',{...this.options(scope),params:{offset,limit}});
   }
+  kitchenTickets(scope:OrderScope,id:string) {
+    return this.http.get<unknown>(environment.apiBaseUrl+'/tenants/current/kot/orders/'+encodeURIComponent(id)+'/tickets',this.options(scope));
+  }
   details(scope:OrderScope,id:string) { return this.http.get<OrderDetails>(this.order(id),this.options(scope)); }
   create(scope:OrderScope,orderId:string,sessionId:string) {
     return this.http.post<OrderHeader>(this.url,{orderId,sessionId},this.options(scope));

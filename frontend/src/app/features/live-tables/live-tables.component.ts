@@ -6,6 +6,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { OpenResult, SCOPED_OPEN_READY, WaiterSessionOpening } from '../waiter/waiter-session-opening';
 import { WAITER_WORKSPACE_READY, WAITER_WORKSPACE_ACCESS } from '../../core/auth/waiter-workspace.guard';
+import { WaiterOrderPreview } from '../waiter/waiter-order-preview';
 import { sameOccupiedSnapshot, WaiterSessionRetrieval } from '../waiter/waiter-session-retrieval';
 import { OrderPage } from '../../core/models/order.models';
 import { WaiterFloorComponent } from '../waiter/waiter-floor.component';
@@ -92,7 +93,7 @@ export class LiveTablesComponent {
  private readonly router=inject(Router);
  readonly waiterRetrieving=this.sessionRetrieval.busy;
  readonly waiterCanReadSession=computed(()=>this.permissions.hasAllPermissions(['tables:read','menu:read','orders:read']));
- private readonly retrieved=signal<{key:string;table:LiveTable;page:OrderPage;customer?:DiningCustomer|null}|null>(null);
+ private readonly retrieved=signal<{key:string;table:LiveTable;page:OrderPage;customer?:DiningCustomer|null;previews?:WaiterOrderPreview[]}|null>(null);
  readonly waiterSession=computed(()=>{
    const r=this.retrieved(),floor=this.current();
    if(!r||!floor||floor.loading||floor.error||!this.waiterCanReadSession()||r.key!==this.waiterScopeKey())return null;
@@ -113,11 +114,11 @@ export class LiveTablesComponent {
    if(!row)return;
    this.retrieved.set(null);this.feedback.set(null);
    const key=this.key(scope);
-   const result=await this.sessionRetrieval.retrieve({...request,includeCustomer:this.waiterCustomerLookupReady,scope:{tenantId:scope.tenant,outletId:scope.outlet}},
+   const result=await this.sessionRetrieval.retrieve({...request,includeCustomer:this.waiterCustomerLookupReady,includeDetails:WAITER_WORKSPACE_READY&&this.permissions.hasPermission('kot:read'),scope:{tenantId:scope.tenant,outletId:scope.outlet}},
       ()=>this.destroyed||!this.waiterCanReadSession()?'':this.waiterScopeKey());
    if(this.destroyed||this.waiterScopeKey()!==key||!this.waiterCanReadSession()||result.outcome==='obsolete'||result.outcome==='busy')return;
    if(result.outcome==='ready'){
-     this.retrieved.set({key,table:result.table,page:result.page,customer:result.customer});
+     this.retrieved.set({key,table:result.table,page:result.page,customer:result.customer,previews:result.previews});
      if(!this.waiterSession()){this.retrieved.set(null);this.refreshCount.update(n=>n+1);}
    }else{
      this.feedback.set({key,error:true,message:result.outcome==='denied'?'Session access is not authorized.':'Session could not be verified. Refresh the floor and select again.'});
