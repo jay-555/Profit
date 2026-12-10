@@ -300,6 +300,71 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,independentTable,LiveTableAction.Close,independent.Version,null,ct)).StatusCode);
             Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());
             Assert.Equal(beforeReleaseSummary,await TransferSummary());
+            // WTR-2.7.4d: independent visit with ordering rounds on each side of
+            // physical table changes. Cancel its drafts before closure so the
+            // existing confirmed-order billing acceptance remains independent.
+            var journeyA=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Journey A',4) RETURNING id",("o",outlet),("a",area)))!;
+            var journeyB=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Journey B',4) RETURNING id",("o",outlet),("a",area)))!;
+            var journeyC=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Journey C',4) RETURNING id",("o",outlet),("a",area)))!;
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyA,LiveTableAction.Open,0,2,ct,new(customerPhone,"Do not replace saved name"))).StatusCode);
+            async Task<LiveTableDto> JourneyTable(Guid id)=>(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==id);
+            var journeySession=(await JourneyTable(journeyA)).SessionId!.Value;
+            Assert.NotEqual(session,journeySession);
+            Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,journeySession,ct));
+            Assert.Equal(customerId,await Sql("SELECT customer_id FROM public.dining_session_customers WHERE session_id=@s",("s",journeySession)));
+            var journeyRounds=new List<(Guid Id,OrderHeader Header,Guid Item,int Quantity,string Notes)>();
+            async Task AddJourneyRound(Guid selected,int quantity){
+                var selectedRow=await JourneyTable(selected);
+                Assert.Equal(journeySession,selectedRow.SessionId);
+                var id=Guid.NewGuid();var item=Guid.NewGuid();var note="Round "+(journeyRounds.Count+1);
+                Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,journeySession,id,ct)).StatusCode);
+                Assert.Equal(200,(await orders.CreateAsync(tenant,outlet,actor,journeySession,id,ct)).StatusCode);
+                Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,id,item,menuB,0,quantity,note,OrderItemAction.Add,ct)).StatusCode);
+                var saved=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,id,ct)).Data);
+                journeyRounds.Add((id,saved.Order,item,quantity,note));
+            }
+            async Task VerifyJourney(){
+                var listed=Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,journeySession,0,50,ct)).Data);
+                Assert.Equal(journeyRounds.Select(x=>x.Id).OrderBy(x=>x).ToArray(),listed.Orders.Select(x=>x.Id).OrderBy(x=>x).ToArray());
+                foreach(var round in journeyRounds){
+                    var saved=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,round.Id,ct)).Data);
+                    Assert.Equal(round.Header,saved.Order);var line=Assert.Single(saved.Items);
+                    Assert.Equal(round.Item,line.Id);Assert.Equal(round.Quantity,line.Quantity);Assert.Equal(round.Notes,line.Notes);
+                    Assert.Equal(100m*round.Quantity,saved.Subtotal);
+                    Assert.Empty(Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,round.Id,ct)).Data));
+                }
+                var summaryResult=await orders.SessionSummariesAsync(tenant,outlet,actor,new[]{journeySession},ct);
+                Assert.Equal(200,summaryResult.StatusCode);
+                Assert.Equal(new SessionOrderSummary(journeySession,"INR",journeyRounds.Count,0,0,0,100m*journeyRounds.Sum(x=>x.Quantity),0m),Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(summaryResult.Data)));
+                Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,journeySession,ct));
+                Assert.Equal(1L,await Sql("SELECT count(*) FROM public.restaurant_customers WHERE tenant_id=@t AND phone=@p",("t",tenant),("p",customerPhone)));
+                Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());Assert.Equal(beforeReleaseSummary,await TransferSummary());
+            }
+            await AddJourneyRound(journeyA,1);await VerifyJourney();
+            Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,journeyA,journeyB,(await JourneyTable(journeyA)).Version,0,ct)).StatusCode);
+            await AddJourneyRound(journeyB,2);await VerifyJourney();
+            Assert.Equal(204,(await dining.MergeAsync(tenant,outlet,actor,journeyB,journeyC,(await JourneyTable(journeyB)).Version,0,ct)).StatusCode);
+            await AddJourneyRound(journeyC,3);await VerifyJourney();
+            Assert.Equal(204,(await dining.ReleaseAsync(tenant,outlet,actor,journeyB,(await JourneyTable(journeyB)).Version,ct)).StatusCode);
+            await AddJourneyRound(journeyC,4);await VerifyJourney();
+            var releasedJourney=await JourneyTable(journeyB);
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyB,LiveTableAction.Ready,releasedJourney.Version,null,ct)).StatusCode);
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyB,LiveTableAction.Open,(await JourneyTable(journeyB)).Version,1,ct)).StatusCode);
+            var nextJourney=await JourneyTable(journeyB);var nextJourneySession=nextJourney.SessionId!.Value;
+            Assert.NotEqual(journeySession,nextJourneySession);
+            Assert.Null((await dining.ReadSessionCustomerAsync(tenant,outlet,actor,nextJourneySession,ct)).Customer);
+            Assert.Empty(Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,nextJourneySession,0,50,ct)).Data).Orders);
+            Assert.Equal(409,(await orders.CreateAsync(tenant,outlet,actor,nextJourneySession,journeyRounds[0].Id,ct)).StatusCode);
+            await VerifyJourney();
+            // Resolve the draft rounds through the real cancellation API; preserve their history.
+            foreach(var round in journeyRounds)
+                Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,round.Id,round.Header.Version,"Fixture visit ended",ct)).StatusCode);
+            var cancelledSummary=await orders.SessionSummariesAsync(tenant,outlet,actor,new[]{journeySession},ct);
+            Assert.Equal(new SessionOrderSummary(journeySession,"INR",0,0,journeyRounds.Count,0,0m,0m),Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(cancelledSummary.Data)));
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyC,LiveTableAction.Close,(await JourneyTable(journeyC)).Version,null,ct)).StatusCode);
+            Assert.Equal(409,(await orders.CreateAsync(tenant,outlet,actor,journeySession,Guid.NewGuid(),ct)).StatusCode);
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyB,LiveTableAction.Close,nextJourney.Version,null,ct)).StatusCode);
+            Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());
             // Exercise the lifecycle against the same committed dispatch.
             var page=Assert.IsType<KotPage>((await kot.ListAsync(tenant,outlet,actor,null,"queued",0,1,ct)).Data);
             Assert.True(page.HasMore);
@@ -480,6 +545,16 @@ public sealed class KotDispatchIntegrationTests
             var nextA=await PrepareAnother();
             var nextB=await PrepareAnother();
             var cashierIssue=await PrepareAnother();
+            // Confirmed additional rounds on the original visit after transfer,
+            // merge and release are independently billable and retain original identity.
+            var multiRoundSummary=await TransferSummary();
+            Assert.Equal(4L,multiRoundSummary.ConfirmedCount);
+            Assert.Equal(600m,multiRoundSummary.ConfirmedSubtotal);
+            Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,session,ct));
+            var multiRoundOrders=Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,session,0,50,ct)).Data);
+            Assert.Equal(4,multiRoundOrders.Orders.Count);
+            Assert.Contains(originalOrder.Order,multiRoundOrders.Orders);
+            Assert.Equal(originalTickets.Select(x=>x.Id).ToArray(),Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,order,ct)).Data).OrderBy(x=>x.Id).Select(x=>x.Id).ToArray());
             Assert.Equal(BillingOutcome.Conflict,(await billing.IssueAsync(scope,nextA with {OperationId=issue.OperationId},ct)).Outcome);
             // Revoke a dedicated owner after preview; even an exact replay must reauthorize.
             var revokedActor=Guid.NewGuid();
