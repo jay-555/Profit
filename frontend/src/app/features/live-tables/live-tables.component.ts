@@ -95,7 +95,7 @@ export class LiveTablesComponent {
  readonly waiterRetrieving=this.sessionRetrieval.busy;
  readonly waiterCanReadSession=computed(()=>this.permissions.hasAllPermissions(['tables:read','menu:read','orders:read']));
  private readonly waiterRevision=signal(0);
- private readonly waiterReviewSelection=signal<{scopeKey:string;tableId:string;sessionId:string;version:number}|null>(null);
+ private readonly waiterReviewSelection=signal<{scopeKey:string;tableId:string;sessionId:string;version:number;offset?:number}|null>(null);
  private readonly waiterRefreshPending=signal(false);
  private readonly retrieved=signal<{revision:number;key:string;table:LiveTable;page:OrderPage;customer?:DiningCustomer|null;previews?:WaiterOrderPreview[]}|null>(null);
  readonly waiterSession=computed(()=>{
@@ -120,14 +120,17 @@ export class LiveTablesComponent {
  private invalidateWaiterReview(){
    if(!this.waiterPresentation)return;
    this.waiterRevision.update(n=>n+1);this.retrieved.set(null);
-   if(this.waiterReviewSelection())this.waiterRefreshPending.set(true);
+   if(this.waiterReviewSelection()){
+     this.waiterReviewSelection.update(r=>r?{...r,offset:0}:null);
+     this.waiterRefreshPending.set(true);
+   }
  }
  private queueWaiterRefresh(){
    if(!this.waiterPresentation)return;
    this.invalidateWaiterReview();
    this.summaryResult.set(null);this.summaryRevision.update(n=>n+1);
  }
- async retrieveWaiterSession(request:{scopeKey:string;tableId:string;sessionId:string;version:number}){
+ async retrieveWaiterSession(request:{scopeKey:string;tableId:string;sessionId:string;version:number;offset?:number}){
    const scope=this.scope(),floor=this.current();
    if(!this.waiterPresentation||!scope||!floor||floor.loading||floor.error||this.destroyed||this.waiterOpening()||this.waiterRetrieving()||
       !this.waiterCanReadSession()||request.scopeKey!==this.key(scope))return;
@@ -149,6 +152,13 @@ export class LiveTablesComponent {
      this.feedback.set({key,error:true,message:result.outcome==='denied'?'Session access is not authorized.':'Session could not be verified. Refresh the floor and select again.'});
      this.refreshCount.update(n=>n+1);
    }
+ }
+ async changeWaiterOrderPage(direction:-1|1){
+   const r=this.waiterSession(),selection=this.waiterReviewSelection();
+   if(!r||!selection||this.waiterRetrieving()||this.waiterRefreshPending())return;
+   const offset=r.page.offset+direction*50;
+   if(offset<0||!Number.isSafeInteger(offset)||(direction===1&&!r.page.hasMore))return;
+   await this.retrieveWaiterSession({...selection,offset});
  }
  async openExistingWaiterSession(){
    const r=this.waiterSession(),scope=this.scope();
@@ -261,7 +271,7 @@ export class LiveTablesComponent {
      const stop=this.realtime.connect(s.tenant,s.outlet,s.user,()=>{
        if(!this.destroyed&&this.scope()===s){this.queueWaiterRefresh();this.pendingRefresh.set(true);}
      },()=>{if(!this.destroyed&&this.scope()===s){if(this.waiterPresentation)this.queueWaiterRefresh();else this.pendingSummary.set(true);}},
-     ()=>{if(!this.destroyed&&this.scope()===s)this.invalidateWaiterReview();});
+     ()=>{if(!this.destroyed&&this.scope()===s)this.queueWaiterRefresh();});
      const timer=setInterval(()=>{if(this.scope()===s){this.queueWaiterRefresh();this.pendingRefresh.set(true);}},30000);
      onCleanup(()=>{stop();clearInterval(timer);this.pendingRefresh.set(false);this.pendingSummary.set(false);});
    });

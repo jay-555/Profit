@@ -17,6 +17,7 @@ export interface OccupiedSessionRequest {
   includeCustomer?:boolean;
   includeDetails?:boolean;
   reverifyOrders?:boolean;
+  offset?:number;
 }
 export type SessionRetrievalResult =
   | {outcome:'ready';table:LiveTable;page:OrderPage;customer?:DiningCustomer|null;previews?:WaiterOrderPreview[]}
@@ -34,10 +35,10 @@ export function matchesOccupiedTable(row:unknown,tableId:string,sessionId:string
 export function sameOccupiedSnapshot(a:LiveTable,b:LiveTable):boolean {
   return matchesOccupiedTable(b,a.tableId,a.sessionId!,a.version)&&a.areaId===b.areaId&&a.seats===b.seats&&a.guestCount===b.guestCount;
 }
-function validPage(page:unknown,sessionId:string):page is OrderPage {
+function validPage(page:unknown,sessionId:string,offset:number):page is OrderPage {
   if(!page||typeof page!=='object')return false;
   const p=page as Partial<OrderPage>;
-  if(!Array.isArray(p.orders)||p.offset!==0||p.limit!==50||typeof p.hasMore!=='boolean'||p.orders.length>50||(p.hasMore&&p.orders.length!==50))return false;
+  if(!Array.isArray(p.orders)||p.offset!==offset||p.limit!==50||typeof p.hasMore!=='boolean'||p.orders.length>50||(p.hasMore&&p.orders.length!==50))return false;
   return p.orders.every(o=>!!o&&isOpeningUuid(o.id)&&o.sessionId===sessionId&&
     ['draft','confirmed','cancelled','completed'].includes(o.status)&&o.currency==='INR'&&Number.isSafeInteger(o.version)&&o.version>=0)&&
     new Set(p.orders.map(o=>o.id.toLowerCase())).size===p.orders.length;
@@ -55,10 +56,11 @@ export class WaiterSessionRetrieval {
   async retrieve(request:OccupiedSessionRequest,currentKey:()=>string):Promise<SessionRetrievalResult> {
     if(this.pending())return {outcome:'busy'};
     const {scopeKey,tableId,sessionId,version}=request;
+    const offset=request.offset??0;
     const scope={...request.scope};
     const live=()=>!this.destroyed&&!!scopeKey&&currentKey()===scopeKey;
     if(!live())return {outcome:'obsolete'};
-    if(!isOpeningUuid(scope.tenantId)||!isOpeningUuid(scope.outletId)||!isOpeningUuid(tableId)||!isOpeningUuid(sessionId)||!Number.isSafeInteger(version)||version<0)
+    if(!Number.isSafeInteger(offset)||offset<0||offset%50!==0||!isOpeningUuid(scope.tenantId)||!isOpeningUuid(scope.outletId)||!isOpeningUuid(tableId)||!isOpeningUuid(sessionId)||!Number.isSafeInteger(version)||version<0)
       return {outcome:'invalid'};
     const matches=(row:unknown)=>matchesOccupiedTable(row,tableId,sessionId,version);
     this.pending.set(true);
@@ -66,9 +68,9 @@ export class WaiterSessionRetrieval {
       const table=await firstValueFrom(this.floor.getOne(scope.tenantId,scope.outletId,tableId));
       if(!live())return {outcome:'obsolete'};
       if(!matches(table))return {outcome:'review'};
-      const page=await firstValueFrom(this.orders.list(scope,sessionId,0,50));
+      const page=await firstValueFrom(this.orders.list(scope,sessionId,offset,50));
       if(!live())return {outcome:'obsolete'};
-      if(!validPage(page,sessionId))
+      if(!validPage(page,sessionId,offset))
         return {outcome:'review'};
       let customer:DiningCustomer|null|undefined;
       if(request.includeCustomer===true){
@@ -98,12 +100,12 @@ export class WaiterSessionRetrieval {
           previews.push({details,tickets});
         }
       }
-      // Re-read the first page to detect additions, removals and order revisions
+      // Re-read the selected page to detect additions, removals and order revisions
       // independently of the dining table version. Not a database atomic snapshot.
       if(request.reverifyOrders===true){
-        const again=await firstValueFrom(this.orders.list(scope,sessionId,0,50));
+        const again=await firstValueFrom(this.orders.list(scope,sessionId,offset,50));
         if(!live())return {outcome:'obsolete'};
-        if(!validPage(again,sessionId)||again.hasMore!==page.hasMore||again.orders.length!==page.orders.length||
+        if(!validPage(again,sessionId,offset)||again.hasMore!==page.hasMore||again.orders.length!==page.orders.length||
           again.orders.some((o,i)=>{const p=page.orders[i];return o.id!==p.id||o.version!==p.version||o.status!==p.status||o.currency!==p.currency;}))
           return {outcome:'review'};
       }

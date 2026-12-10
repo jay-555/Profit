@@ -142,6 +142,22 @@ describe('Waiter occupied session retrieval',()=>{
     floor.getOne.and.returnValues(of(table),throwError(()=>new HttpErrorResponse({status:503})));
     expect(await service.retrieve({...request,reverifyOrders:true},()=>key)).toEqual({outcome:'unavailable'});
   });
+  it('loads and revalidates a bounded later page without trusting offset metadata',async()=>{
+    const later={...page,offset:50};
+    orders.list.and.returnValue(of(later));
+    expect(await service.retrieve({...request,offset:50,reverifyOrders:true},()=>key)).toEqual({outcome:'ready',table,page:later});
+    expect(orders.list.calls.allArgs()).toEqual([[request.scope,request.sessionId,50,50],[request.scope,request.sessionId,50,50]]);
+    orders.list.and.returnValue(of(page));
+    expect(await service.retrieve({...request,offset:50},()=>key)).toEqual({outcome:'review'});
+  });
+  it('rejects invalid paging offsets before any network read',async()=>{
+    for(const offset of [-1,1,1.5,Infinity,Number.MAX_SAFE_INTEGER])expect(await service.retrieve({...request,offset},()=>key)).toEqual({outcome:'invalid'});
+    expect(floor.getOne).not.toHaveBeenCalled();
+  });
+  it('rejects a changed later page during revalidation',async()=>{
+    orders.list.and.returnValues(of({...page,offset:50}),of({...page,offset:50,orders:[]}));
+    expect(await service.retrieve({...request,offset:50,reverifyOrders:true},()=>key)).toEqual({outcome:'review'});
+  });
   it('rejects obsolete responses and serializes reads',async()=>{
     const response=new Subject<LiveTable>();floor.getOne.and.returnValue(response);
     const pending=service.retrieve(request,()=>key);

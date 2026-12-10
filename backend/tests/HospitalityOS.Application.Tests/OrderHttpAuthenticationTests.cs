@@ -29,7 +29,7 @@ public sealed class OrderHttpAuthenticationTests
     private const string Secret = "fixture-only-signing-key-never-use-in-production-123456789";
     private const string Route = "/api/tenants/current/orders";
 
-    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null) : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null, string? fingerprintKey = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -85,6 +85,7 @@ public sealed class OrderHttpAuthenticationTests
             builder.UseSetting("Supabase:Audience", "authenticated");
             builder.UseSetting("Supabase:JwtSecret", Secret);
             builder.UseSetting("Database:AutoMigrate", "false");
+            if(fingerprintKey is not null)builder.UseSetting("WaiterOpening:FingerprintKey",fingerprintKey);
             builder.UseSetting("ConnectionStrings:DefaultConnection", database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1");
             builder.UseSetting("Orders:Enabled", (ordersEnabled ?? (orders is not null || database is not null || realtime)) ? "true" : "false");
             builder.UseSetting("Kot:Enabled", kotEnabled ? "true" : "false");
@@ -101,6 +102,7 @@ public sealed class OrderHttpAuthenticationTests
                     ["Supabase:Audience"] = "authenticated",
                     ["Supabase:JwtSecret"] = Secret,
                     ["Database:AutoMigrate"] = "false",
+                    ["WaiterOpening:FingerprintKey"] = fingerprintKey,
                     ["ConnectionStrings:DefaultConnection"] = database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1",
                     ["Orders:Enabled"] = (ordersEnabled ?? (orders is not null || database is not null || realtime)) ? "true" : "false",
                     ["Kot:Enabled"] = kotEnabled ? "true" : "false",
@@ -597,6 +599,70 @@ public sealed class OrderHttpAuthenticationTests
         assigned=Array.Empty<Guid>();
         using(var deniedOutlet=await Read(Table))Assert.Equal(HttpStatusCode.Forbidden,deniedOutlet.StatusCode);
         Assert.Equal(3,calls);
+    }
+
+    [global::WaiterOpeningRehearsalFact]
+    public async Task AssignedWaiterPosDatabaseHttpRehearsal()
+    {
+        Assert.Equal("true",Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
+        const string connection="Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable";
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(90));var ct=timeout.Token;
+        await using var db=new NpgsqlConnection(connection);await db.OpenAsync(ct);
+        async Task<object?> Sql(string sql,params (string,object)[] args){
+            await using var cmd=new NpgsqlCommand(sql,db);
+            foreach(var (name,value) in args)cmd.Parameters.AddWithValue(name,value);
+            return await cmd.ExecuteScalarAsync(ct);
+        }
+        Assert.Equal("YES",await Sql("SELECT current_setting('hospitalityos.disposable',true)"));
+        var tenant=Guid.NewGuid();var waiter=Guid.NewGuid();var owner=Guid.NewGuid();var outlet=Guid.NewGuid();var other=Guid.NewGuid();
+        await Sql("INSERT INTO public.tenants(id,name,slug) VALUES(@t,'WTR HTTP',@s)",("t",tenant),("s",tenant.ToString("N")));
+        foreach(var u in new[]{waiter,owner})await Sql("INSERT INTO auth.users(id,email) VALUES(@u,@e)",("u",u),("e",u+"@example.invalid"));
+        await Sql("UPDATE public.tenant_roles SET permission_keys=permission_keys || ARRAY['dining:open_session','dining:customer_attach','dining:customer_read'] WHERE tenant_id=@t AND role_key='waiter'",("t",tenant));
+        var member=(Guid)(await Sql("INSERT INTO public.tenant_members(tenant_id,user_id,role) VALUES(@t,@u,'waiter') RETURNING id",("t",tenant),("u",waiter)))!;
+        await Sql("INSERT INTO public.tenant_members(tenant_id,user_id,role) VALUES(@t,@u,'owner')",("t",tenant),("u",owner));
+        foreach(var o in new[]{outlet,other})await Sql("INSERT INTO public.outlets(id,tenant_id,name) VALUES(@o,@t,@n)",("o",o),("t",tenant),("n",o.ToString()));
+        await Sql("INSERT INTO public.staff_outlet_assignments(tenant_id,member_id,outlet_id) VALUES(@t,@m,@o)",("t",tenant),("m",member),("o",outlet));
+        var area=(Guid)(await Sql("INSERT INTO public.dining_areas(outlet_id,name) VALUES(@o,'HTTP area') RETURNING id",("o",outlet)))!;
+        var table=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'HTTP table',4) RETURNING id",("o",outlet),("a",area)))!;
+        using var factory=new Factory(database:connection,fingerprintKey:Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)));
+        HttpClient Client(Guid user,Guid o){
+            var c=factory.CreateClient(new WebApplicationFactoryClientOptions{BaseAddress=new Uri("https://localhost"),AllowAutoRedirect=false});
+            c.DefaultRequestHeaders.Authorization=new("Bearer",Token("valid",user));
+            c.DefaultRequestHeaders.Add("X-Tenant-Id",tenant.ToString());c.DefaultRequestHeaders.Add("X-Outlet-Id",o.ToString());return c;
+        }
+        using var w=Client(waiter,outlet);using var pos=Client(owner,outlet);using var foreign=Client(waiter,other);
+        async Task<JsonElement> Read(HttpResponseMessage response,int expected){
+            using(response){
+                var body=await response.Content.ReadAsStringAsync(ct);
+                Assert.True((int)response.StatusCode==expected,$"Expected {expected}, got {(int)response.StatusCode}: {body}");
+                if(expected==204)return default;
+                using var json=JsonDocument.Parse(body);return json.RootElement.Clone();
+            }
+        }
+        var operation=Guid.NewGuid();
+        var payload=new{operationId=operation,version=0,guestCount=2,customer=new{phone="9876543210",name="HTTP fixture"}};
+        await Read(await w.PostAsJsonAsync($"{LiveRoute}/{table}/open",new{version=0,guestCount=2},ct),403);
+        var receipt=await Read(await w.PostAsJsonAsync($"{LiveRoute}/{table}/open-scoped",payload,ct),200);
+        var session=receipt.GetProperty("sessionId").GetGuid();
+        Assert.Equal(receipt.GetProperty("sessionId").GetGuid(),(await Read(await w.PostAsJsonAsync($"{LiveRoute}/{table}/open-scoped",payload,ct),200)).GetProperty("sessionId").GetGuid());
+        Assert.Equal(session,(await Read(await pos.GetAsync($"{LiveRoute}/{table}",ct),200)).GetProperty("sessionId").GetGuid());
+        var scoped=await Read(await w.GetAsync($"{LiveRoute}/sessions/{session}/customer-scoped",ct),200);
+        var legacy=await Read(await pos.GetAsync($"{LiveRoute}/sessions/{session}/customer",ct),200);
+        Assert.Equal(scoped.GetProperty("customer").GetProperty("phone").GetString(),legacy.GetProperty("customer").GetProperty("phone").GetString());
+        await Read(await w.GetAsync($"{LiveRoute}/sessions/{session}/customer",ct),403);
+        await Read(await foreign.GetAsync($"{LiveRoute}/sessions/{session}/customer-scoped",ct),403);
+        var id=Guid.NewGuid();
+        await Read(await w.PostAsJsonAsync(Route,new{orderId=id,sessionId=session},ct),201);
+        var page=await Read(await pos.GetAsync($"{Route}/session/{session}?offset=0&limit=50",ct),200);
+        Assert.Equal(id,page.GetProperty("orders")[0].GetProperty("id").GetGuid());
+        await Read(await pos.PostAsJsonAsync($"{Route}/{id}/cancel",new{version=0,reason="HTTP rehearsal resolved"},ct),200);
+        await Read(await w.PostAsJsonAsync($"{LiveRoute}/{table}/close",new{version=1},ct),403);
+        await Sql("DELETE FROM public.staff_outlet_assignments WHERE member_id=@m AND outlet_id=@o",("m",member),("o",outlet));
+        await Read(await w.GetAsync($"{LiveRoute}/sessions/{session}/customer-scoped",ct),403);
+        await Read(await pos.PostAsJsonAsync($"{LiveRoute}/{table}/close",new{version=1},ct),204);
+        Assert.Equal(1L,await Sql("SELECT count(*) FROM public.waiter_opening_operations WHERE session_id=@s",("s",session)));
+        Assert.Equal(1L,await Sql("SELECT count(*) FROM public.dining_session_customers WHERE session_id=@s",("s",session)));
+        // Unique fixture tenant is retained only in the disposable CI database.
     }
 
     [Fact]
@@ -1588,14 +1654,14 @@ public sealed class OrderHttpAuthenticationTests
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => Handler(targetMethod!, args);
     }
 
-    private static string Token(string scenario)
+    private static string Token(string scenario,Guid? actorId=null)
     {
         var now = DateTime.UtcNow;
         var key = scenario == "wrong-signature" ? Secret + "-different" : Secret;
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
             issuer: scenario == "wrong-issuer" ? "https://other.invalid/auth/v1" : Issuer,
             audience: scenario == "wrong-audience" ? "other" : "authenticated",
-            claims: new[] { new Claim("sub", "20000000-0000-0000-0000-000000000001"), new Claim("role", "authenticated") },
+            claims: new[] { new Claim("sub", (actorId??Guid.Parse("20000000-0000-0000-0000-000000000001")).ToString()), new Claim("role", "authenticated") },
             notBefore: now.AddHours(-2),
             expires: scenario == "expired" ? now.AddMinutes(-10) : now.AddMinutes(10),
             signingCredentials: new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)), SecurityAlgorithms.HmacSha256)));
