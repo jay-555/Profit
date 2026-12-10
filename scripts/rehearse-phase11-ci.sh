@@ -25,6 +25,15 @@ payment_absent() {
  [[ "$(p -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='restaurant_bill_payments' AND column_name='resulting_bill_version'")" == 0 ]]
 }
 payment_absent
+# Seed legacy financial history within the same transaction as the rejected upgrade.
+# The transaction must roll back both the fixture and all attempted DDL.
+if p --single-transaction -f supabase/tests/legacy_payment_upgrade_seed.sql -f supabase/pending/payment_recording_foundation.sql > "$tmp/legacy-payment.log" 2>&1; then
+ echo 'Unsafe legacy payment upgrade accepted'; exit 1
+fi
+grep -q 'Existing payment history requires explicit reconciliation' "$tmp/legacy-payment.log"
+payment_absent
+[[ "$(p -Atc "SELECT count(*) FROM public.restaurant_bill_payments")" == 0 ]]
+[[ "$(p -Atc "SELECT count(*) FROM public.restaurant_bills WHERE bill_number='LEGACY-UPGRADE-FIXTURE'")" == 0 ]]
 if p --single-transaction -f supabase/pending/payment_recording_foundation.sql -c 'SELECT 1/0' > "$tmp/payment-rollback.log" 2>&1; then exit 1; fi
 grep -q 'division by zero' "$tmp/payment-rollback.log"
 payment_absent
