@@ -23,7 +23,7 @@
    @if(permissions.hasPermission('tenant:manage')) { <a routerLink="/setup/tables">Configure tables</a> }
  } @else if (waiterPresentation) {
    <app-waiter-floor [customerScope]="customerScope()" [lookupAllowed]="waiterCustomerLookupReady" [retrieving]="waiterRetrieving()" [canReadSession]="waiterCanReadSession()" (sessionRequested)="retrieveWaiterSession($event)" [opening]="waiterOpening() || !!waiterRecovery()" (openRequested)="openWaiterSession($event)" [scopeKey]="waiterScopeKey()" [tables]="rows()" [summaries]="permissions.hasPermission('orders:read') && summaries()?.state==='ready' ? (summaries()?.rows ?? []) : []" [loading]="!!current()?.loading" />
-   @if(waiterRetrieving()){<p role="status">Verifying dining session…</p>}
+   @if(waiterUpdating()){<p role="status">Updating dining session…</p><button type="button" (click)="closeWaiterSession()">Close session review</button>}
    @if(waiterSession(); as session){
      <section class="book-card desk-form" aria-label="Verified dining session">
        <h2>Table {{ session.table.label }} · Existing session</h2>

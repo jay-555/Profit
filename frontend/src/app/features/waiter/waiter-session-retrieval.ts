@@ -16,6 +16,7 @@ export interface OccupiedSessionRequest {
   version: number;
   includeCustomer?:boolean;
   includeDetails?:boolean;
+  reverifyOrders?:boolean;
 }
 export type SessionRetrievalResult =
   | {outcome:'ready';table:LiveTable;page:OrderPage;customer?:DiningCustomer|null;previews?:WaiterOrderPreview[]}
@@ -96,6 +97,15 @@ export class WaiterSessionRetrieval {
           if(!validWaiterTickets(tickets))return {outcome:'review'};
           previews.push({details,tickets});
         }
+      }
+      // Re-read the first page to detect additions, removals and order revisions
+      // independently of the dining table version. Not a database atomic snapshot.
+      if(request.reverifyOrders===true){
+        const again=await firstValueFrom(this.orders.list(scope,sessionId,0,50));
+        if(!live())return {outcome:'obsolete'};
+        if(!validPage(again,sessionId)||again.hasMore!==page.hasMore||again.orders.length!==page.orders.length||
+          again.orders.some((o,i)=>{const p=page.orders[i];return o.id!==p.id||o.version!==p.version||o.status!==p.status||o.currency!==p.currency;}))
+          return {outcome:'review'};
       }
       // Verify the table has not changed while the session orders were loading.
       const latest=await firstValueFrom(this.floor.getOne(scope.tenantId,scope.outletId,tableId));

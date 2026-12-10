@@ -94,10 +94,13 @@ export class LiveTablesComponent {
  private readonly router=inject(Router);
  readonly waiterRetrieving=this.sessionRetrieval.busy;
  readonly waiterCanReadSession=computed(()=>this.permissions.hasAllPermissions(['tables:read','menu:read','orders:read']));
- private readonly retrieved=signal<{key:string;table:LiveTable;page:OrderPage;customer?:DiningCustomer|null;previews?:WaiterOrderPreview[]}|null>(null);
+ private readonly waiterRevision=signal(0);
+ private readonly waiterReviewSelection=signal<{scopeKey:string;tableId:string;sessionId:string;version:number}|null>(null);
+ private readonly waiterRefreshPending=signal(false);
+ private readonly retrieved=signal<{revision:number;key:string;table:LiveTable;page:OrderPage;customer?:DiningCustomer|null;previews?:WaiterOrderPreview[]}|null>(null);
  readonly waiterSession=computed(()=>{
    const r=this.retrieved(),floor=this.current();
-   if(!r||!floor||floor.loading||floor.error||!this.waiterCanReadSession()||r.key!==this.waiterScopeKey())return null;
+   if(!r||r.revision!==this.waiterRevision()||!floor||floor.loading||floor.error||!this.waiterCanReadSession()||r.key!==this.waiterScopeKey())return null;
    const table=floor.rows.find(t=>t.tableId===r.table.tableId);
    return table&&sameOccupiedSnapshot(r.table,table)?r:null;
  });
@@ -112,7 +115,18 @@ export class LiveTablesComponent {
    return r?this.rows().filter(t=>t.status==='occupied'&&t.sessionId===r.table.sessionId):[];
  });
  readonly waiterWorkspaceReady=WAITER_WORKSPACE_READY;
- closeWaiterSession(){this.retrieved.set(null);}
+ readonly waiterUpdating=computed(()=>this.waiterReviewSelection()!==null&&(this.waiterRefreshPending()||this.waiterRetrieving()));
+ closeWaiterSession(){this.waiterRevision.update(n=>n+1);this.waiterReviewSelection.set(null);this.waiterRefreshPending.set(false);this.retrieved.set(null);}
+ private invalidateWaiterReview(){
+   if(!this.waiterPresentation)return;
+   this.waiterRevision.update(n=>n+1);this.retrieved.set(null);
+   if(this.waiterReviewSelection())this.waiterRefreshPending.set(true);
+ }
+ private queueWaiterRefresh(){
+   if(!this.waiterPresentation)return;
+   this.invalidateWaiterReview();
+   this.summaryResult.set(null);this.summaryRevision.update(n=>n+1);
+ }
  async retrieveWaiterSession(request:{scopeKey:string;tableId:string;sessionId:string;version:number}){
    const scope=this.scope(),floor=this.current();
    if(!this.waiterPresentation||!scope||!floor||floor.loading||floor.error||this.destroyed||this.waiterOpening()||this.waiterRetrieving()||
@@ -120,14 +134,17 @@ export class LiveTablesComponent {
    const row=floor.rows.find(t=>t.tableId===request.tableId&&t.sessionId===request.sessionId&&t.version===request.version&&t.status==='occupied');
    if(!row)return;
    this.retrieved.set(null);this.feedback.set(null);
+   this.waiterReviewSelection.set({...request});this.waiterRefreshPending.set(false);
+   const revision=this.waiterRevision();
    const key=this.key(scope);
-   const result=await this.sessionRetrieval.retrieve({...request,includeCustomer:this.waiterCustomerLookupReady,includeDetails:WAITER_WORKSPACE_READY&&this.permissions.hasPermission('kot:read'),scope:{tenantId:scope.tenant,outletId:scope.outlet}},
-      ()=>this.destroyed||!this.waiterCanReadSession()?'':this.waiterScopeKey());
-   if(this.destroyed||this.waiterScopeKey()!==key||!this.waiterCanReadSession()||result.outcome==='obsolete'||result.outcome==='busy')return;
+   const result=await this.sessionRetrieval.retrieve({...request,includeCustomer:this.waiterCustomerLookupReady,includeDetails:WAITER_WORKSPACE_READY&&this.permissions.hasPermission('kot:read'),reverifyOrders:true,scope:{tenantId:scope.tenant,outletId:scope.outlet}},
+      ()=>this.destroyed||revision!==this.waiterRevision()||!this.waiterCanReadSession()?'':this.waiterScopeKey());
+   if(this.destroyed||revision!==this.waiterRevision()||this.waiterScopeKey()!==key||!this.waiterCanReadSession()||result.outcome==='obsolete'||result.outcome==='busy')return;
    if(result.outcome==='ready'){
-     this.retrieved.set({key,table:result.table,page:result.page,customer:result.customer,previews:result.previews});
-     if(!this.waiterSession()){this.retrieved.set(null);this.refreshCount.update(n=>n+1);}
+     this.retrieved.set({revision,key,table:result.table,page:result.page,customer:result.customer,previews:result.previews});
+     if(!this.waiterSession()){this.closeWaiterSession();this.refreshCount.update(n=>n+1);}
    }else{
+     this.closeWaiterSession();
      this.feedback.set({key,error:true,message:result.outcome==='denied'?'Session access is not authorized.':'Session could not be verified. Refresh the floor and select again.'});
      this.refreshCount.update(n=>n+1);
    }
@@ -241,10 +258,28 @@ export class LiveTablesComponent {
      const s=this.scope();
      if(!s)return;
      const stop=this.realtime.connect(s.tenant,s.outlet,s.user,()=>{
-       if(!this.destroyed&&this.scope()===s)this.pendingRefresh.set(true);
-     },()=>{if(!this.destroyed&&this.scope()===s)this.pendingSummary.set(true);});
-     const timer=setInterval(()=>{if(this.scope()===s)this.pendingRefresh.set(true);},30000);
+       if(!this.destroyed&&this.scope()===s){this.queueWaiterRefresh();this.pendingRefresh.set(true);}
+     },()=>{if(!this.destroyed&&this.scope()===s){if(this.waiterPresentation)this.queueWaiterRefresh();else this.pendingSummary.set(true);}},
+     ()=>{if(!this.destroyed&&this.scope()===s)this.invalidateWaiterReview();});
+     const timer=setInterval(()=>{if(this.scope()===s){this.queueWaiterRefresh();this.pendingRefresh.set(true);}},30000);
      onCleanup(()=>{stop();clearInterval(timer);this.pendingRefresh.set(false);this.pendingSummary.set(false);});
+   });
+   effect(()=>{
+     if(!this.waiterPresentation)return;
+     const allowed=this.waiterCanReadSession();
+     if(!allowed)untracked(()=>this.closeWaiterSession());
+   });
+   effect(()=>{
+     if(!this.waiterPresentation||!this.waiterRefreshPending()||this.waiterRetrieving()||this.waiterOpening()||this.busy()||this.pendingRefresh())return;
+     const request=this.waiterReviewSelection(),floor=this.current();
+     if(!request||!floor||floor.loading||floor.error)return;
+     untracked(()=>{
+       if(!this.waiterCanReadSession()||request.scopeKey!==this.waiterScopeKey()||
+         !floor.rows.some(t=>t.tableId===request.tableId&&t.sessionId===request.sessionId&&t.version===request.version&&t.status==='occupied')){
+         this.closeWaiterSession();return;
+       }
+       void this.retrieveWaiterSession(request);
+     });
    });
    effect(()=>{
      const floor=this.current(),summary=this.summaries();

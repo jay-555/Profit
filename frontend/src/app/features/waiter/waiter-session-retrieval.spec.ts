@@ -107,6 +107,23 @@ describe('Waiter occupied session retrieval',()=>{
     orders.kitchenTickets.and.returnValue(of([{id:'bad'}]));
     expect(await service.retrieve({...request,includeDetails:true},()=>key)).toEqual({outcome:'review'});
   });
+  it('rechecks order headers even when table version is unchanged',async()=>{
+    orders.list.and.returnValues(of(page),of({...page,orders:[{...page.orders[0],version:2}]}));
+    expect(await service.retrieve({...request,reverifyOrders:true},()=>key)).toEqual({outcome:'review'});
+    expect(orders.list).toHaveBeenCalledTimes(2);
+  });
+  it('rejects newly added ordering round during verification',async()=>{
+    orders.list.and.returnValues(of(page),of({...page,orders:[...page.orders,{...page.orders[0],id:'60000000-0000-0000-0000-000000000002'}]}));
+    expect(await service.retrieve({...request,reverifyOrders:true},()=>key)).toEqual({outcome:'review'});
+  });
+  it('accepts stable reread and suppresses responses after revision change',async()=>{
+    expect(await service.retrieve({...request,reverifyOrders:true},()=>key)).toEqual({outcome:'ready',table,page});
+    const again=new Subject<OrderPage>();orders.list.and.returnValues(of(page),again);
+    const pending=service.retrieve({...request,reverifyOrders:true},()=>key);
+    await Promise.resolve();await Promise.resolve();await Promise.resolve();
+    key='revision-2';again.next(page);again.complete();
+    expect(await pending).toEqual({outcome:'obsolete'});
+  });
   it('rejects obsolete responses and serializes reads',async()=>{
     const response=new Subject<LiveTable>();floor.getOne.and.returnValue(response);
     const pending=service.retrieve(request,()=>key);
