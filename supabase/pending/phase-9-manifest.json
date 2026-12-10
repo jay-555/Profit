@@ -41,11 +41,17 @@
       "sequence": 8,
       "file": "dining_customers.sql",
       "hostedDisposition": "pending"
+    },
+    {
+      "sequence": 9,
+      "file": "waiter_opening_operations.sql",
+      "hostedDisposition": "pending"
     }
   ],
   "gates": [
     "staff_catalog_security_gate.sql",
     "order_security_release_gate.sql",
-    "dining_customer_security_gate.sql"
+    "dining_customer_security_gate.sql",
+    "waiter_opening_operations_gate.sql"
   ]
 }
