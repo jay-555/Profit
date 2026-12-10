@@ -10,6 +10,7 @@ using Microsoft.OpenApi.Models;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
+builder.Services.AddSingleton<HospitalityOS.Api.Authorization.CustomerLookupThrottle>();
 builder.Services.AddSignalR(options => {
     options.EnableDetailedErrors = false;
     options.MaximumReceiveMessageSize = 4096;

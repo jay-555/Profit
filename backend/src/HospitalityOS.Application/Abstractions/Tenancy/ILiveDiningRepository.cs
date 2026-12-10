@@ -15,6 +15,8 @@ public interface ILiveDiningRepository
     // Default denies so existing adapters cannot accidentally authorize the new operation.
     Task<LiveTableResult> OpenScopedSessionAsync(Guid tenant, Guid outlet, Guid actor, Guid table, long version, int? guests, DiningCustomerInput? customer, CancellationToken ct, Guid? operationId = null)
         => Task.FromException<LiveTableResult>(new LiveDiningAccessException());
+    Task<DiningCustomerMatch?> FindScopedCustomerAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct)
+        => Task.FromException<DiningCustomerMatch?>(new LiveDiningAccessException());
     Task<DiningCustomerMatch?> FindCustomerAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct);
     Task<LiveTableResult> AttachCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, DiningCustomerInput customer, CancellationToken ct);
 }

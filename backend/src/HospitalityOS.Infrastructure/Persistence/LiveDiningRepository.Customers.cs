@@ -6,21 +6,36 @@ namespace HospitalityOS.Infrastructure.Persistence;
 
 public sealed partial class LiveDiningRepository
 {
-    public async Task<DiningCustomerMatch?> FindCustomerAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct)
+    public Task<DiningCustomerMatch?> FindCustomerAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct)
+        => FindCustomerCoreAsync(tenant,outlet,actor,phone,false,ct);
+
+    public Task<DiningCustomerMatch?> FindScopedCustomerAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct)
+    {
+        if (!Permissions.All.Contains(Permissions.DiningCustomerRead)) throw new LiveDiningAccessException();
+        return FindCustomerCoreAsync(tenant,outlet,actor,phone,true,ct);
+    }
+
+    private async Task<DiningCustomerMatch?> FindCustomerCoreAsync(Guid tenant, Guid outlet, Guid actor, string phone, bool scoped, CancellationToken ct)
     {
         try
         {
             await using var connection = Connection();
             await connection.OpenAsync(ct);
             await using var transaction = await connection.BeginTransactionAsync(ct);
-            await Authorize(connection, transaction, tenant, outlet, actor, Permissions.GuestsRead, ct);
+            if (scoped)
+            {
+                await Authorize(connection,transaction,tenant,outlet,actor,Permissions.TablesRead,ct);
+                await Authorize(connection,transaction,tenant,outlet,actor,Permissions.DiningCustomerRead,ct);
+                if (DiningCustomerRules.NormalizePhone(phone) != phone) throw new LiveDiningAccessException();
+            }
+            else await Authorize(connection, transaction, tenant, outlet, actor, Permissions.GuestsRead, ct);
 
             await using var command = Command(connection, transaction,
                 "SELECT display_name FROM public.restaurant_customers WHERE tenant_id = @tenant AND phone = @phone",
                 tenant, outlet, actor);
             command.Parameters.AddWithValue("phone", phone);
-            var value = await command.ExecuteScalarAsync(ct);
-            return value is null ? null : new(value as string);
+            await using var reader=await command.ExecuteReaderAsync(ct);
+            return await reader.ReadAsync(ct) ? new(reader.IsDBNull(0)?null:reader.GetString(0)) : null;
         }
         catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.UndefinedTable)
         {

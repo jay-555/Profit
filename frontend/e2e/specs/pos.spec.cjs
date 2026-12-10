@@ -74,8 +74,7 @@ test('POS opens a real scoped session and attaches customer without creating ord
  await expect(page.getByRole('button',{name:'Open dining session'})).toBeDisabled();
  await page.getByLabel('Number of guests').fill('2');
  await page.getByLabel('Phone number').fill('9999999999');
- await page.getByRole('button',{name:'Find customer'}).click();
- await page.getByRole('button',{name:'Use customer details'}).click();
+ await expect(page.getByText('Customer details will be saved when the table opens.')).toBeVisible();
  await page.getByRole('button',{name:'Open dining session'}).click();
  await expect(page.getByRole('link',{name:'Open POS order workspace'})).toHaveAttribute('href',new RegExp('/pos/session/'+session));
  await page.getByLabel('Phone number').fill('8888888888');

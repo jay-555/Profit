@@ -500,6 +500,24 @@ public sealed class OrderHttpAuthenticationTests
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
     }
 
+    [Theory]
+    [InlineData("owner")]
+    [InlineData("manager")]
+    [InlineData("waiter")]
+    [InlineData("cashier")]
+    public async Task ScopedCustomerLookupRemainsForbiddenEvenWithDormantGrants(string role)
+    {
+        var repository=Stub<ILiveDiningRepository>((method,args)=>throw new InvalidOperationException("Reserved lookup reached repository"));
+        using var factory=new Factory(role,live:repository,assignedOutlets:()=>new[]{Outlet},
+            effectiveGrants:()=>new[]{"tables:read","guests:read","dining:customer_read"});
+        using var client=ScopedClient(factory);
+        using var denied=await client.PostAsJsonAsync($"{LiveRoute}/customers/lookup-scoped",new{phone="9876543210"});
+        Assert.Equal(HttpStatusCode.Forbidden,denied.StatusCode);
+        client.DefaultRequestHeaders.Authorization=null;
+        using var anonymous=await client.PostAsJsonAsync($"{LiveRoute}/customers/lookup-scoped",new{phone="9876543210"});
+        Assert.Equal(HttpStatusCode.Unauthorized,anonymous.StatusCode);
+    }
+
     private static readonly Guid Table = Guid.Parse("40000000-0000-0000-0000-000000000001");
     private static readonly Guid Destination = Guid.Parse("40000000-0000-0000-0000-000000000002");
 
