@@ -19,7 +19,7 @@ public sealed class KotDispatchIntegrationTests
         var dining=new LiveDiningRepository(config);
         var orders=new OrderRepository(config);
         var kot=new KotRepository(config);
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var ct=timeout.Token;
         await using var db=new NpgsqlConnection(connection);
         await db.OpenAsync(ct);
@@ -365,6 +365,98 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(409,(await orders.CreateAsync(tenant,outlet,actor,journeySession,Guid.NewGuid(),ct)).StatusCode);
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyB,LiveTableAction.Close,nextJourney.Version,null,ct)).StatusCode);
             Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());
+            // WTR-2.7.4f: race independent connections on the same outlet.
+            // No direct writes to business state: every mutation uses the repository.
+            async Task<Guid> RaceTable(string label)=>(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,@n,4) RETURNING id",("o",outlet),("a",area),("n",label)))!;
+            async Task<LiveTableDto> RaceOpen(Guid id){
+                Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,id,LiveTableAction.Open,0,2,ct)).StatusCode);
+                return await JourneyTable(id);
+            }
+            async Task AssertRaceAssignments(Guid visit,int expected){
+                var members=(await dining.ReadAsync(tenant,outlet,actor,ct)).Where(x=>x.SessionId==visit).ToArray();
+                Assert.Equal(expected,members.Length);Assert.All(members,x=>Assert.Equal("occupied",x.Status));
+                Assert.Equal((long)expected,await Sql("SELECT count(*) FROM public.dining_session_table_assignments WHERE session_id=@s AND released_at IS NULL",("s",visit)));
+                Assert.Equal(0L,await Sql("SELECT count(*) FROM (SELECT table_id FROM public.dining_session_table_assignments WHERE outlet_id=@o AND released_at IS NULL GROUP BY table_id HAVING count(*)>1) x",("o",outlet)));
+            }
+            async Task RaceClose(Guid visit){
+                var member=(await dining.ReadAsync(tenant,outlet,actor,ct)).First(x=>x.SessionId==visit);
+                Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,member.TableId,LiveTableAction.Close,member.Version,null,ct)).StatusCode);
+                await AssertRaceAssignments(visit,0);
+            }
+            var raceSource=await RaceOpen(await RaceTable("Race source"));
+            var raceDestA=await RaceTable("Race destination A");var raceDestB=await RaceTable("Race destination B");
+            var raceVisit=raceSource.SessionId!.Value;
+            var competingTransfers=await Task.WhenAll(
+                dining.TransferAsync(tenant,outlet,actor,raceSource.TableId,raceDestA,raceSource.Version,0,ct),
+                dining.TransferAsync(tenant,outlet,actor,raceSource.TableId,raceDestB,raceSource.Version,0,ct));
+            Assert.Equal(new[]{204,409},competingTransfers.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            await AssertRaceAssignments(raceVisit,1);
+            var raceWinner=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.SessionId==raceVisit);
+            var raceOther=await RaceOpen(await RaceTable("Competing session"));
+            var sharedDestination=await RaceTable("Shared destination");
+            var competingClaims=await Task.WhenAll(
+                dining.TransferAsync(tenant,outlet,actor,raceWinner.TableId,sharedDestination,raceWinner.Version,0,ct),
+                dining.TransferAsync(tenant,outlet,actor,raceOther.TableId,sharedDestination,raceOther.Version,0,ct));
+            Assert.Equal(new[]{204,409},competingClaims.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            await AssertRaceAssignments(raceVisit,1);await AssertRaceAssignments(raceOther.SessionId!.Value,1);
+            var activeRace=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.SessionId==raceVisit);
+            var mergeRaceTarget=await RaceTable("Race merge");var moveRaceTarget=await RaceTable("Race move");
+            var mixedRace=await Task.WhenAll(
+                dining.MergeAsync(tenant,outlet,actor,activeRace.TableId,mergeRaceTarget,activeRace.Version,0,ct),
+                dining.TransferAsync(tenant,outlet,actor,activeRace.TableId,moveRaceTarget,activeRace.Version,0,ct));
+            Assert.Equal(new[]{204,409},mixedRace.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            await AssertRaceAssignments(raceVisit,mixedRace[0].StatusCode==204?2:1);
+            var raceMembers=(await dining.ReadAsync(tenant,outlet,actor,ct)).Where(x=>x.SessionId==raceVisit).ToArray();
+            if(raceMembers.Length==1){
+                var added=await RaceTable("Race release partner");
+                Assert.Equal(204,(await dining.MergeAsync(tenant,outlet,actor,raceMembers[0].TableId,added,raceMembers[0].Version,0,ct)).StatusCode);
+                raceMembers=(await dining.ReadAsync(tenant,outlet,actor,ct)).Where(x=>x.SessionId==raceVisit).ToArray();
+            }
+            var releaseRaceTarget=await RaceTable("Race release transfer");
+            var releaseRace=await Task.WhenAll(
+                dining.ReleaseAsync(tenant,outlet,actor,raceMembers[0].TableId,raceMembers[0].Version,ct),
+                dining.TransferAsync(tenant,outlet,actor,raceMembers[1].TableId,releaseRaceTarget,raceMembers[1].Version,0,ct));
+            Assert.Equal(new[]{204,409},releaseRace.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            await AssertRaceAssignments(raceVisit,releaseRace[0].StatusCode==204?1:2);
+            await RaceClose(raceVisit);await RaceClose(raceOther.SessionId.Value);
+
+            // Order creation and transfer serialize without changing the session ID.
+            var orderRaceSource=await RaceOpen(await RaceTable("Order race source"));
+            var orderRaceDestination=await RaceTable("Order race destination");
+            var orderRaceVisit=orderRaceSource.SessionId!.Value;var raceOrderId=Guid.NewGuid();
+            var raceCreate=orders.CreateAsync(tenant,outlet,actor,orderRaceVisit,raceOrderId,ct);
+            var raceTransfer=dining.TransferAsync(tenant,outlet,actor,orderRaceSource.TableId,orderRaceDestination,orderRaceSource.Version,0,ct);
+            await Task.WhenAll(raceCreate,raceTransfer);
+            Assert.Equal(201,(await raceCreate).StatusCode);Assert.Equal(204,(await raceTransfer).StatusCode);
+            Assert.Equal(orderRaceVisit,Assert.Single(Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,orderRaceVisit,0,50,ct)).Data).Orders).SessionId);
+            Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,raceOrderId,0,"Race fixture resolved",ct)).StatusCode);
+            await RaceClose(orderRaceVisit);
+
+            // Close and create are mutually exclusive: no orphaned active order.
+            var closeRaceSource=await RaceOpen(await RaceTable("Close race"));
+            var closeRaceVisit=closeRaceSource.SessionId!.Value;var closeRaceOrder=Guid.NewGuid();
+            var createAgainstClose=orders.CreateAsync(tenant,outlet,actor,closeRaceVisit,closeRaceOrder,ct);
+            var closeAgainstCreate=dining.ChangeAsync(tenant,outlet,actor,closeRaceSource.TableId,LiveTableAction.Close,closeRaceSource.Version,null,ct);
+            await Task.WhenAll(createAgainstClose,closeAgainstCreate);
+            if((await createAgainstClose).StatusCode==201){
+                Assert.Equal(409,(await closeAgainstCreate).StatusCode);
+                Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,closeRaceOrder,0,"Race fixture resolved",ct)).StatusCode);
+                await RaceClose(closeRaceVisit);
+            }else{
+                Assert.Equal(409,(await createAgainstClose).StatusCode);Assert.Equal(204,(await closeAgainstCreate).StatusCode);
+                Assert.Equal(0L,await Sql("SELECT count(*) FROM public.restaurant_orders WHERE id=@id",("id",closeRaceOrder)));
+            }
+            await AssertRaceAssignments(closeRaceVisit,0);
+            // Concurrent forbidden mutation must not win even when authorized work runs.
+            var authRaceSource=await RaceOpen(await RaceTable("Authorization race"));
+            var authRaceDestination=await RaceTable("Authorization destination");
+            var authRaceForbidden=Assert.ThrowsAsync<LiveDiningAccessException>(()=>dining.TransferAsync(tenant,outlet,foreignActor,authRaceSource.TableId,authRaceDestination,authRaceSource.Version,0,ct));
+            var authRaceAllowed=dining.TransferAsync(tenant,outlet,actor,authRaceSource.TableId,authRaceDestination,authRaceSource.Version,0,ct);
+            await Task.WhenAll(authRaceForbidden,authRaceAllowed);
+            Assert.Equal(204,(await authRaceAllowed).StatusCode);
+            await RaceClose(authRaceSource.SessionId!.Value);
+            Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());
+            Assert.Equal(beforeReleaseSummary,await TransferSummary());
             // Exercise the lifecycle against the same committed dispatch.
             var page=Assert.IsType<KotPage>((await kot.ListAsync(tenant,outlet,actor,null,"queued",0,1,ct)).Data);
             Assert.True(page.HasMore);
@@ -571,7 +663,16 @@ public sealed class KotDispatchIntegrationTests
                 var olderSnapshots=new Dictionary<Guid,string>();
                 foreach(var previous in incrementalOrders)olderSnapshots.Add(previous,await KitchenRoundSnapshot(previous));
                 var operation=Guid.NewGuid();
-                var dispatchRace=await Task.WhenAll(kot.DispatchAsync(tenant,outlet,actor,id,operation,2,ct),kot.DispatchAsync(tenant,outlet,actor,id,operation,2,ct));
+                // Race the second round's dispatch against merge on the same session.
+                var dispatchFirst=kot.DispatchAsync(tenant,outlet,actor,id,operation,2,ct);
+                var dispatchSecond=kot.DispatchAsync(tenant,outlet,actor,id,operation,2,ct);
+                if(incrementalOrders.Count==1){
+                    var mergeRaceSource=await JourneyTable(table);
+                    var mergeDuringDispatch=dining.MergeAsync(tenant,outlet,actor,table,incrementalTarget,mergeRaceSource.Version,0,ct);
+                    await Task.WhenAll(dispatchFirst,dispatchSecond,mergeDuringDispatch);
+                    Assert.Equal(204,(await mergeDuringDispatch).StatusCode);
+                }
+                var dispatchRace=await Task.WhenAll(dispatchFirst,dispatchSecond);
                 Assert.Equal(new[]{200,201},dispatchRace.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
                 var ticket=Assert.Single(dispatchRace[0].Tickets!);
                 Assert.Equal(ticket,Assert.Single(dispatchRace[1].Tickets!));
@@ -590,8 +691,7 @@ public sealed class KotDispatchIntegrationTests
                     Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,table,incrementalMove,source.Version,0,ct)).StatusCode);
                     table=incrementalMove;
                 }else if(incrementalOrders.Count==2){
-                    var source=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table);
-                    Assert.Equal(204,(await dining.MergeAsync(tenant,outlet,actor,table,incrementalTarget,source.Version,0,ct)).StatusCode);
+                    // Merge already raced with dispatch above.
                     var members=(await dining.ReadAsync(tenant,outlet,actor,ct)).Where(x=>x.SessionId==session).ToArray();
                     Assert.Equal(2,members.Length);
                     var duplicates=await orders.SessionSummariesAsync(tenant,outlet,actor,members.Select(x=>x.SessionId!.Value).ToArray(),ct);
