@@ -62,6 +62,11 @@ jobs:
           python3 scripts/verify-phase10-trx.py "$RUNNER_TEMP/phase9-results/phase9.trx"
       - name: Rehearse scoped waiter opening in isolated activation build
         run: bash scripts/rehearse-wtr-opening-ci.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run isolated waiter browser acceptance against disposable database
+        run: bash scripts/rehearse-wtr-browser-ci.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -69,3 +74,4 @@ jobs:
           path: |
             ${{ runner.temp }}/phase9-results
             ${{ runner.temp }}/wtr-results
+            ${{ runner.temp }}/wtr-browser-results
