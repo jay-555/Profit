@@ -22,7 +22,7 @@ import { CustomDish, validCustomization, estimatedTotal } from './order-customiz
 import { browseMenu, browseWaiterMenu, EffectivePrices } from './order-menu';
 import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
-import { recoveryKey, readRecovery, waiterDraftChoice } from './order-recovery';
+import { recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
 
 @Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
   templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrl:'./order-workspace.component.css'})
@@ -45,6 +45,7 @@ export class OrderWorkspaceComponent {
   readonly isPos=this.route.snapshot.data['pos']===true;
   readonly isWaiter=this.route.snapshot.data['waiter']===true;
   readonly customerConfirmed=signal(false);
+  readonly confirmationStorageFailed=signal(false);
   private readonly confirmationAttempt=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;id:string;version:number}|null>(null);
   readonly confirmationPending=computed(()=>this.confirmationAttempt()?.context===this.context()?this.confirmationAttempt():null);
   readonly initializingCart=signal(false);
@@ -138,14 +139,18 @@ export class OrderWorkspaceComponent {
     const reason=this.finalReason();
     if(review.action==='cancel'&&!reason)return;
     if(review.action==='confirm'&&!d.items.length)return;
+    if(review.action==='confirm'&&this.isWaiter){
+      try{sessionStorage.setItem(confirmationKey(ctx.scope,ctx.session),JSON.stringify({id:review.id,version:review.version}));}
+      catch{this.confirmationStorageFailed.set(true);this.feedback.set('Confirmation recovery storage unavailable. No confirmation sent.');return;}
+      this.confirmationAttempt.set({context:ctx,id:review.id,version:review.version});
+    }
     this.review.set(null);this.customerConfirmed.set(false);
     if(review.action==='confirm'){
-      if(this.isWaiter)this.confirmationAttempt.set({context:ctx,id:review.id,version:review.version});
       await this.store.confirm(this.isWaiter?d.subtotal:undefined);
     }else await this.store.cancel(reason!);
     const expected=review.action==='confirm'?'confirmed':'cancelled';
     if(this.context()===ctx&&this.details()?.order.id===review.id&&this.details()?.order.status===expected&&!this.store.recoveryRequired()){
-      this.confirmationAttempt.set(null);
+      if(this.isWaiter&&!this.clearConfirmation(ctx))return;
       this.feedback.set(this.isWaiter&&expected==='confirmed'?'Order confirmed. Kitchen dispatch is a separate action.':'Order '+expected+'.');
     }
   }
@@ -153,7 +158,7 @@ export class OrderWorkspaceComponent {
   readonly canEdit=computed(()=>this.permissions.hasPermission('orders:update')&&this.draftActionAvailable());
   readonly canCancel = computed(() => !this.isWaiter && this.permissions.hasPermission('orders:cancel') && this.draftActionAvailable());
   private draftActionAvailable(): boolean {
-    return !this.confirmationPending() && (!this.isWaiter||!this.remoteDirty()) && !!this.current() && !!this.details() && !this.workspaceLoading() && this.store.editable() && !this.pendingCreate();
+    return !this.confirmationStorageFailed() && !this.confirmationPending() && (!this.isWaiter||!this.remoteDirty()) && !!this.current() && !!this.details() && !this.workspaceLoading() && this.store.editable() && !this.pendingCreate();
   }
   private readonly pageOffset=signal(0);
   readonly offset=this.pageOffset.asReadonly();
@@ -169,7 +174,7 @@ export class OrderWorkspaceComponent {
     return [...merged.values()];
   });
   async createDraft(fromCart=false){
-    if(!this.permissions.hasPermission('orders:create') || (!fromCart&&this.unsaved()))return;
+    if(this.confirmationPending()||this.confirmationStorageFailed()||!this.permissions.hasPermission('orders:create') || (!fromCart&&this.unsaved()))return;
     this.customization.set(null);this.review.set(null);
     const ctx=this.context();
     if(!ctx||!this.current()||this.store.busy()||this.store.loading()||this.store.recoveryRequired()&&!this.pendingCreate())return;
@@ -184,6 +189,10 @@ export class OrderWorkspaceComponent {
     }
     if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,a.id);
   }
+  private clearConfirmation(ctx:NonNullable<ReturnType<typeof this.context>>){
+    try{sessionStorage.removeItem(confirmationKey(ctx.scope,ctx.session));this.confirmationAttempt.set(null);return true;}
+    catch{this.confirmationStorageFailed.set(true);this.feedback.set('Cannot clear confirmation recovery. Reload and verify before continuing.');return false;}
+  }
   async recover(){
     if(this.unsaved())return;
     this.customization.set(null);
@@ -192,11 +201,12 @@ export class OrderWorkspaceComponent {
     const pending=this.pendingCreate();
     this.review.set(null);this.feedback.set('');
     const confirmation=this.confirmationPending();
-    if(pending)await this.store.open(pending.id,this.session());else await this.store.refresh();
+    if(confirmation)await this.store.open(confirmation.id,ctx.session);
+    else if(pending)await this.store.open(pending.id,this.session());else await this.store.refresh();
     if(this.context()===ctx&&confirmation&&!this.store.recoveryRequired()){
       const d=this.details()?.order;
       if(d?.id===confirmation.id&&d.version>=confirmation.version){
-        this.confirmationAttempt.set(null);this.customerConfirmed.set(false);
+        if(!this.clearConfirmation(ctx))return;this.customerConfirmed.set(false);
         this.feedback.set(d.status==='confirmed'?'Order is confirmed. Verify kitchen status separately.':d.status==='draft'?'Order is still a draft. Review it with the customer before confirming again.':'Order status changed. Review the current order.');
       }
     }
@@ -236,7 +246,7 @@ export class OrderWorkspaceComponent {
     if(this.customization()===c&&!this.store.recoveryRequired()&&(this.details()?.order.version??-1)>c.version&&this.details()?.items.some(i=>i.id===id))this.closeCustomization();
   }
   readonly draftChoice=computed(()=>{const data=this.current(),ctx=this.context();return data&&ctx?waiterDraftChoice(data.page,ctx.session):{kind:'choose' as const};});
-  readonly canStartCart=computed(()=>this.isWaiter&&!this.details()&&!!this.current()&&!this.remoteDirty()&&!this.workspaceLoading()&&!this.store.busy()&&!this.store.loading()&&!this.store.recoveryRequired()&&!this.pendingCreate()&&!this.storageError()&&this.permissions.hasAllPermissions(['orders:create','orders:update'])&&this.draftChoice().kind!=='choose');
+  readonly canStartCart=computed(()=>this.isWaiter&&!this.confirmationPending()&&!this.confirmationStorageFailed()&&!this.details()&&!!this.current()&&!this.remoteDirty()&&!this.workspaceLoading()&&!this.store.busy()&&!this.store.loading()&&!this.store.recoveryRequired()&&!this.pendingCreate()&&!this.storageError()&&this.permissions.hasAllPermissions(['orders:create','orders:update'])&&this.draftChoice().kind!=='choose');
   readonly canAddDish=computed(()=>!this.unsaved()&&(this.canEdit()||this.canStartCart()));
   async addDish(id:string){
     const ctx=this.context(),catalog=this.current(),item=catalog?.menu.items.find(i=>i.id===id);
@@ -309,7 +319,9 @@ export class OrderWorkspaceComponent {
     effect(()=>{
       const ctx=this.context();
       untracked(()=>{this.cartExpanded.set(false);this.pageOffset.set(0);this.known.set(null);this.summaryResult.set(null);this.category.set('');this.search.set('');
-        this.customization.set(null);this.review.set(null);this.customerConfirmed.set(false);this.confirmationAttempt.set(null);this.feedback.set('');this.attempt.set(null);this.storageError.set('');
+        this.customization.set(null);this.review.set(null);this.customerConfirmed.set(false);this.confirmationAttempt.set(null);this.confirmationStorageFailed.set(false);this.feedback.set('');this.attempt.set(null);this.storageError.set('');
+        if(ctx&&this.isWaiter)try{const a=readConfirmation(sessionStorage,confirmationKey(ctx.scope,ctx.session));if(a)this.confirmationAttempt.set({context:ctx,...a});}
+        catch{this.confirmationStorageFailed.set(true);this.feedback.set('Confirmation recovery invalid. Ordering blocked until verified.');}
         if(ctx)try{const id=readRecovery(sessionStorage,this.key(ctx));if(id)this.attempt.set({context:ctx,id});}
         catch{this.storageError.set('Draft recovery storage is unavailable.');}
       });

@@ -1,4 +1,4 @@
-import { recoveryKey, readRecovery, waiterDraftChoice } from './order-recovery';
+import { recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
 describe('Draft recovery',()=>{
   it('isolates keys by user, tenant, outlet and session',()=>{
     const s={userId:'u',tenantId:'t',outletId:'o'};
@@ -27,4 +27,16 @@ describe('Waiter draft selection',()=>{
     expect(waiterDraftChoice(page,'foreign').kind).toBe('choose');
     expect(waiterDraftChoice({...page,orders:[row,row]},'s').kind).toBe('choose');
   });
+});
+
+describe('Confirmation recovery persistence',()=>{
+ const scope={userId:'u',tenantId:'t',outletId:'o'},id='10000000-0000-0000-0000-000000000001';
+ it('restores only the scoped order/version and rejects malformed data',()=>{
+  const key=confirmationKey(scope,'s');
+  try{sessionStorage.setItem(key,JSON.stringify({id,version:2}));
+   expect(readConfirmation(sessionStorage,key)).toEqual({id,version:2});
+   expect(readConfirmation(sessionStorage,confirmationKey(scope,'other'))).toBeNull();
+   sessionStorage.setItem(key,JSON.stringify({id,version:-1}));expect(()=>readConfirmation(sessionStorage,key)).toThrow();
+  }finally{sessionStorage.removeItem(key);}
+ });
 });

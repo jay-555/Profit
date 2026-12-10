@@ -13,3 +13,11 @@ export function waiterDraftChoice(page:{orders:readonly {id:string;sessionId:str
   const drafts=page.orders.filter(o=>o.status==='draft');
   return drafts.length===0?{kind:'create'}:drafts.length===1?{kind:'resume',id:drafts[0].id}:{kind:'choose'};
 }
+
+export function confirmationKey(scope:RecoveryScope,session:string):string{return recoveryKey(scope,session)+':confirm';}
+export function readConfirmation(storage:Storage,key:string):{id:string;version:number}|null{
+ const raw=storage.getItem(key);if(raw===null)return null;
+ const a=JSON.parse(raw);
+ if(!a||typeof a.id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(a.id)||!Number.isSafeInteger(a.version)||a.version<0)throw new Error('Invalid confirmation recovery');
+ return {id:a.id,version:a.version};
+}

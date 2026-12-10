@@ -74,10 +74,65 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(pos.locator('button.live-table').filter({hasText:'WTR-01'})).toHaveAttribute('data-status','occupied');
   const legacy=await status(await p.context.request.get(live+'/sessions/'+session+'/customer',{headers:p.headers}),200);
   expect(legacy.customer.phone).toBe('+919876543210');
+  // Actual waiter ordering UI, before the large-session pagination fixture.
+  await page.goto('/waiter/session/'+session+'?outlet='+outlet);
+  await expect(page.getByRole('heading',{name:'Waiter order',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Browser menu',exact:true}).click();
+  await page.getByLabel('Search dishes').fill('not a dish');
+  await expect(page.getByText('No matching dishes.')).toBeVisible();
+  await page.getByLabel('Search dishes').fill('Browser Tea');
+  const add=page.getByRole('button',{name:'Add Browser Tea',exact:true});
+  await expect(add).toBeEnabled();await add.click();
+  const cart=page.getByRole('complementary',{name:'Session orders'});
+  // A notification during creation may require a deliberate second selection.
+  const increase=cart.getByRole('button',{name:'Increase Browser Tea'});
+  await expect(cart.getByText('Current order · draft')).toBeVisible();
+  if(!await increase.isVisible()){await expect(add).toBeEnabled();await add.click();}
+  await expect(increase).toBeEnabled();await increase.click();
+  const notes=cart.getByLabel('Cooking instructions (save before leaving)');
+  await notes.fill('Waiter browser note');await cart.getByRole('button',{name:'Save notes'}).click();
+  await expect(cart.getByRole('button',{name:'Review and confirm'})).toBeEnabled();
+  await cart.getByRole('button',{name:'Review and confirm'}).click();
+  const confirm=cart.getByRole('button',{name:'Confirm order',exact:true});
+  await expect(confirm).toBeDisabled();
+  await cart.getByLabel('I have reviewed these items and quantities with the customer.').check();
+  let confirmedId;
+  await page.route('**/orders/*/confirm',async route=>{
+    const response=await route.fetch();expect(response.status()).toBe(200);
+    confirmedId=(await response.json()).order.id;await route.abort('failed');
+  },{times:1});
+  await confirm.click();
+  await expect(cart.getByRole('button',{name:'Verify confirmation status'})).toBeVisible();
+  await page.reload();
+  await expect(cart.getByRole('button',{name:'Verify confirmation status'})).toBeEnabled();
+  await cart.getByRole('button',{name:'Verify confirmation status'}).click();
+  await expect(cart.getByText('Current order · confirmed')).toBeVisible();
+  await expect(cart.getByRole('button',{name:'Send to kitchen',exact:true})).toBeEnabled();
+  await cart.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+  let waiterDispatch;
+  await page.route('**/kot/dispatch',async route=>{
+    const response=await route.fetch();expect(response.status()).toBe(201);
+    waiterDispatch=await response.json();await route.abort('failed');
+  },{times:1});
+  await cart.getByRole('button',{name:'Confirm send to kitchen'}).click();
+  await expect(cart.getByRole('alert')).toContainText(/Retry|retry|verified/);
+  await cart.getByRole('button',{name:'Refresh kitchen status'}).click();
+  await expect(cart.getByText('Kitchen dispatch already recorded for this order.')).toBeVisible();
+  expect(waiterDispatch).toHaveLength(1);
+  const waiterOrder=await status(await p.context.request.get(orders+'/'+confirmedId,{headers:p.headers}),200);
+  expect(waiterOrder.order.status).toBe('confirmed');expect(waiterOrder.subtotal).toBe(200);
+  expect(waiterOrder.items[0].quantity).toBe(2);expect(waiterOrder.items[0].notes).toBe('Waiter browser note');
+  expect((await w.context.request.post('/api/tenants/current/kot/dispatch',{headers:{...w.headers,'X-Outlet-Id':other},data:{orderId:confirmedId,dispatchId:randomUUID(),version:waiterOrder.order.version}})).status()).toBe(403);
+  expect((await w.context.request.post('/api/tenants/current/kot/dispatch',{headers:w.headers,data:{orderId:confirmedId,dispatchId:randomUUID(),version:waiterOrder.order.version}})).status()).toBe(409);
+  expect((await w.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/start',{headers:w.headers,data:{version:0}})).status()).toBe(403);
+  await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/start',{headers:p.headers,data:{version:0}}),200);
+  await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/ready',{headers:p.headers,data:{version:1}}),200);
+  await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/serve',{headers:p.headers,data:{version:2}}),200);
+  await page.goto('/waiter');
   // Use the real POS-authorized API to populate enough rounds for two pages.
   const populated=randomUUID(),menu='79000000-0000-0000-0000-000000000001';
   const kot='/api/tenants/current/kot';
-  for(let i=0;i<50;i++)await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:randomUUID(),sessionId:session}}),201);
+  for(let i=0;i<49;i++)await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:randomUUID(),sessionId:session}}),201);
   await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:populated,sessionId:session}}),201);
   await status(await p.context.request.post(orders+'/'+populated+'/items',{headers:p.headers,data:{itemId:randomUUID(),menuItemId:menu,version:0,quantity:2,notes:'Less sugar'}}),200);
   await status(await p.context.request.post(orders+'/'+populated+'/confirm',{headers:p.headers,data:{version:1}}),200);
