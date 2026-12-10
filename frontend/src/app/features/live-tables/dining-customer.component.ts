@@ -1,5 +1,6 @@
 import { Component, DestroyRef, effect, inject, input, output, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
+import { normalizeDiningCustomer } from '../../core/tenant/dining-customer-rules';
 import { DiningCustomer, DiningCustomerScope, LiveTablesService } from '../../core/tenant/live-tables.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 
@@ -11,11 +12,12 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
       <legend>Customer details (optional)</legend>
       <label>Phone number
         <input class="desk-input" type="tel" autocomplete="off" maxlength="40"
-          [value]="phone()" [disabled]="busy() || disabled()" (input)="changePhone($any($event.target).value)" />
+          [value]="phone()" [disabled]="(!autoLookup() && busy()) || disabled()" (input)="changePhone($any($event.target).value)" />
       </label>
-      <div class="book-actions">
-        <button type="button" [disabled]="busy() || disabled() || !phone().trim()" (click)="lookup()">Find customer</button>
-      </div>
+      @if (!autoLookup() || error()) { <div class="book-actions">
+        <button type="button" [disabled]="busy() || disabled() || !phone().trim()" (click)="lookup()">{{ autoLookup() ? 'Retry lookup' : 'Find customer' }}</button>
+      </div> }
+      @if (busy()) { <p role="status">Finding customer…</p> }
       @if (match() === 'existing') {
         <p class="book-note">Found {{ name() || 'a customer record for this number' }}.</p>
       } @else if (match() === 'new') {
@@ -44,6 +46,10 @@ export class DiningCustomerComponent {
   private readonly api = inject(LiveTablesService);
   readonly scope = input.required<DiningCustomerScope>();
   readonly sessionId = input<string>();
+  readonly autoLookup = input(false);
+  readonly contextKey = input('');
+  private timer:ReturnType<typeof setTimeout>|undefined;
+  private cancelTimer(){if(this.timer!==undefined){clearTimeout(this.timer);this.timer=undefined;}}
   readonly disabled = input(false);
   readonly customerChange = output<DiningCustomer | null>();
   readonly phone = signal('');
@@ -58,12 +64,14 @@ export class DiningCustomerComponent {
     effect(() => {
       this.scope();
       this.sessionId();
+      this.contextKey();
       this.reset();
     });
-    inject(DestroyRef).onDestroy(() => { this.generation++; });
+    inject(DestroyRef).onDestroy(() => { this.generation++; this.cancelTimer(); });
   }
 
   private reset(): void {
+    this.cancelTimer();
     this.generation++;
     this.phone.set('');
     this.name.set('');
@@ -77,16 +85,28 @@ export class DiningCustomerComponent {
     this.reset();
     this.phone.set(value);
     this.customerChange.emit(null);
+    if(this.autoLookup() && normalizeDiningCustomer(value,'')){
+      const generation=this.generation;
+      this.timer=setTimeout(()=>{if(generation===this.generation)void this.lookup();},350);
+    }
   }
 
   changeName(value: string): void {
     this.name.set(value);
     this.selected.set(false);
     this.customerChange.emit(null);
+    if(this.autoLookup() && !this.sessionId() && this.match()==='new')this.emitSelection();
+  }
+
+  private emitSelection():void {
+    const customer=normalizeDiningCustomer(this.phone(),this.name());
+    if(!customer || !this.match())return;
+    this.customerChange.emit(customer);this.selected.set(true);
   }
 
   async lookup(): Promise<void> {
-    if (this.busy() || this.disabled() || !this.phone().trim()) return;
+    if (this.busy() || this.disabled() || !normalizeDiningCustomer(this.phone(),'')) return;
+    this.cancelTimer();
     const generation = ++this.generation;
     this.selected.set(false);
     this.customerChange.emit(null);
@@ -95,10 +115,11 @@ export class DiningCustomerComponent {
     this.error.set('');
     this.busy.set(true);
     try {
-      const match = await firstValueFrom(this.api.findCustomer(this.scope(), this.phone()));
+      const match = await firstValueFrom(this.api.findCustomer(this.scope(), normalizeDiningCustomer(this.phone(),'')!.phone));
       if (generation !== this.generation) return;
       this.name.set(match.customer?.name ?? '');
       this.match.set(match.customer ? 'existing' : 'new');
+      if(this.autoLookup() && !this.sessionId())this.emitSelection();
     } catch (error) {
       if (generation !== this.generation) return;
       this.error.set(extractApiErrorMessage(error));
@@ -109,7 +130,8 @@ export class DiningCustomerComponent {
 
   async useCustomer(): Promise<void> {
     if (this.busy() || this.disabled() || !this.match() || this.selected()) return;
-    const customer = { phone: this.phone(), name: this.name().trim() || null };
+    const customer = normalizeDiningCustomer(this.phone(),this.name());
+    if(!customer)return;
     const sessionId = this.sessionId();
     if (!sessionId) {
       this.customerChange.emit(customer);

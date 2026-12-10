@@ -63,6 +63,39 @@ public sealed class WaiterOpeningActivationRehearsalTests
             var predicate=relation=="dining_session_customers"?"session_id IN (SELECT id FROM public.dining_sessions WHERE table_id=@b)":"table_id=@b";
             return (long)(await Sql($"SELECT count(*) FROM public.{relation} WHERE tenant_id=@t AND outlet_id=@o AND {predicate}",("t",tenant),("o",outlet),("b",table)))!;
         }
+        // Available table lifecycle: rejected operations must not materialize any state.
+        var lifecycle=await Table(outlet);
+        async Task<LiveTableDto> LifecycleRow()=>(await repo.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==lifecycle);
+        var available=await LifecycleRow();
+        Assert.Equal("available",available.Status);Assert.Equal(0L,available.Version);Assert.Null(available.SessionId);
+        Assert.Equal(400,(await Open(lifecycle,Guid.NewGuid(),actor,5)).StatusCode);
+        Assert.Equal(400,(await Open(lifecycle,Guid.NewGuid(),actor,0)).StatusCode);
+        Assert.Equal(400,(await Open(lifecycle,Guid.NewGuid(),actor,-1)).StatusCode);
+        Assert.Equal(400,(await Open(lifecycle,Guid.NewGuid(),actor,input:new("invalid",null))).StatusCode);
+        Assert.Equal(400,(await Open(lifecycle,Guid.Empty,actor)).StatusCode);
+        Assert.Equal(409,(await Open(lifecycle,Guid.NewGuid(),actor,version:1)).StatusCode);
+        Assert.Equal(404,(await Open(foreign,Guid.NewGuid(),actor)).StatusCode);
+        Assert.Equal(available,await LifecycleRow());
+        Assert.Equal(0L,await Count("dining_sessions",lifecycle));Assert.Equal(0L,await Count("waiter_opening_operations",lifecycle));
+        var lifeOp=Guid.NewGuid();
+        var opened=await Open(lifecycle,lifeOp,actor,4,input:new("7654321098",null));
+        Assert.Equal(200,opened.StatusCode);Assert.NotNull(opened.Receipt);
+        var occupied=await LifecycleRow();
+        Assert.Equal("occupied",occupied.Status);Assert.Equal(1L,occupied.Version);Assert.Equal(opened.Receipt!.SessionId,occupied.SessionId);
+        Assert.Equal(4,occupied.GuestCount);
+        Assert.Equal(409,(await Open(lifecycle,Guid.NewGuid(),actor,version:1)).StatusCode);
+        Assert.Equal(204,(await repo.ChangeAsync(tenant,outlet,manager,lifecycle,LiveTableAction.Close,1,null,ct)).StatusCode);
+        Assert.Equal("cleaning",(await LifecycleRow()).Status);
+        Assert.Equal(409,(await Open(lifecycle,Guid.NewGuid(),actor,version:2)).StatusCode);
+        Assert.Equal(1L,await Count("dining_sessions",lifecycle));Assert.Equal(1L,await Count("waiter_opening_operations",lifecycle));
+        Assert.Equal(1L,await Count("dining_session_customers",lifecycle));
+        // Mobile-first: name is optional, normalized number is unique within tenant.
+        var mobileOnly=await Sql("SELECT count(*) FROM public.restaurant_customers WHERE tenant_id=@t AND phone='+917654321098' AND display_name IS NULL",("t",tenant));
+        Assert.Equal(1L,mobileOnly);
+        var repeatTable=await Table(outlet);
+        Assert.Equal(200,(await Open(repeatTable,Guid.NewGuid(),actor,input:new("+91 76543 21098",null))).StatusCode);
+        Assert.Equal(1L,await Sql("SELECT count(*) FROM public.restaurant_customers WHERE tenant_id=@t AND phone='+917654321098'",("t",tenant)));
+        Assert.Equal(2L,await Sql("SELECT count(*) FROM public.dining_session_customers sc JOIN public.restaurant_customers rc ON rc.id=sc.customer_id AND rc.tenant_id=sc.tenant_id WHERE rc.tenant_id=@t AND rc.phone='+917654321098'",("t",tenant)));
         var operation=Guid.NewGuid();
         var same=await Task.WhenAll(Open(a,operation,actor),Open(a,operation,actor));
         Assert.All(same,r=>Assert.Equal(200,r.StatusCode));

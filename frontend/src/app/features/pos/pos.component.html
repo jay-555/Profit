@@ -13,7 +13,7 @@
  @if(t.status==='available'&&canOpen()){
  <p>Opening a dining session is a real operation.</p>
  <label>Number of guests<input class="desk-input" type="number" min="1" [max]="t.seats" [value]="guests()" [disabled]="opening()" (input)="guests.set($any($event.target).valueAsNumber)"></label>
- @if(canCustomer()){ @if(diningScope();as ctx){<app-dining-customer [scope]="ctx" [disabled]="opening()||!!floor()?.loading||!!floor()?.error" (customerChange)="customer.set($event)" />}}
+ @if(canCustomer()){ @if(diningScope();as ctx){<app-dining-customer [scope]="ctx" [autoLookup]="true" [contextKey]="(scope() ?? '') + ':' + t.tableId + ':' + t.version" [disabled]="opening()||!!floor()?.loading||!!floor()?.error" (customerChange)="customer.set($event)" />}}
  <button class="book-primary" type="button" [disabled]="opening()||!!floor()?.loading||!!floor()?.error||guests()<1||guests()>t.seats||guests()%1!==0" (click)="openSession()">Open dining session</button>
  }@else if(t.status==='occupied'&&session()){
  <p>{{t.guestCount}} session guests</p>
