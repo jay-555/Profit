@@ -54,7 +54,7 @@ public sealed class OrderHttpAuthenticationTests
                 {
                     if (method.Name != "GetMembershipAsync") throw new InvalidOperationException(method.Name);
                     var allowed = (Guid)args![0]! == Actor && (Guid)args[1]! == Tenant && membershipRole != "inactive" && (accessAllowed?.Invoke() ?? true);
-                    return Task.FromResult<UserTenantDto?>(allowed ? new(Tenant, "Fixture", "fixture", membershipRole) : null);
+                    return Task.FromResult<UserTenantDto?>(allowed ? new(Tenant, "Fixture", "fixture", membershipRole, HospitalityOS.Domain.Authorization.RolePermissions.GetPermissionsForRole(membershipRole)) : null);
                 }));
                 services.RemoveAll<IMenuService>();
                 services.AddSingleton(Stub<IMenuService>((method, args) =>

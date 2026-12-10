@@ -16,3 +16,25 @@ export const DESK_ACCESS = {
 } as const satisfies Record<string, Permission>;
 
 export const POS_ACCESS = [DESK_ACCESS.orders, DESK_ACCESS.menu, DESK_ACCESS.liveTables] as const;
+
+/** Role is a preference, never a permission grant. */
+export function deskLandingPath(role: string | undefined, permissions: readonly Permission[] = []): string {
+  const routes: { path: string; grants: readonly Permission[] }[] = [
+    { path: '/live-tables', grants: [DESK_ACCESS.liveTables] },
+    { path: '/pos', grants: POS_ACCESS },
+    { path: '/kitchen', grants: [DESK_ACCESS.kitchen] },
+    { path: '/billing/history', grants: [DESK_ACCESS.billingHistory] },
+    { path: '/', grants: [DESK_ACCESS.dashboard] },
+    { path: '/menu', grants: [DESK_ACCESS.menu] },
+    { path: '/inventory', grants: [DESK_ACCESS.inventory] },
+    { path: '/members', grants: [DESK_ACCESS.team] },
+    { path: '/settings/roles', grants: ['roles:read'] },
+    { path: '/setup', grants: [DESK_ACCESS.setup] }
+  ];
+  const preferred = role === 'waiter' || role === 'manager' ? '/live-tables' :
+    role === 'cashier' ? '/pos' : role === 'kitchen_staff' ? '/kitchen' :
+    role === 'accountant' ? '/billing/history' : '/';
+  const allowed = routes.filter(route => route.grants.every(grant => permissions.includes(grant)));
+  return allowed.find(route => route.path === preferred)?.path ??
+    allowed.find(route => route.path === '/')?.path ?? allowed[0]?.path ?? '/unauthorized';
+}

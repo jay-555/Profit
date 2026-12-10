@@ -13,14 +13,15 @@ public static class RoleKey
         var chars = new List<char>();
         foreach (var character in value.Trim().ToLowerInvariant())
         {
-            if (character is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_')
+            if (character is (>= 'a' and <= 'z') or (>= '0' and <= '9'))
             {
                 chars.Add(character);
             }
-            else if ((char.IsWhiteSpace(character) || character is '-' or '/') && chars.Count > 0 && chars[^1] != '_')
+            else if (char.IsWhiteSpace(character) || character is '-' or '/' or '_')
             {
-                chars.Add('_');
+                if (chars.Count > 0 && chars[^1] != '_') chars.Add('_');
             }
+            else return false;
         }
 
         while (chars.Count > 0 && chars[^1] == '_')

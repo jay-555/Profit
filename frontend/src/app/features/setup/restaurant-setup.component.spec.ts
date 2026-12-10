@@ -1,3 +1,4 @@
+import { ROLE_PERMISSIONS } from '../../core/models/rbac.models';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { restaurantSetup } from '../../core/models/restaurant-setup.models';
@@ -27,7 +28,7 @@ describe('RestaurantSetupComponent', () => {
         { provide: RestaurantSetupService, useValue: setup },
         {
           provide: TenantService,
-          useValue: { activeTenant: () => ({ tenantId: '1', name: 'Amber House', slug: 'amber', role: 'owner' }) }
+          useValue: { activeTenant: () => ({ tenantId: '1', name: 'Amber House', slug: 'amber', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] }) }
         }
       ]
     }).compileComponents();

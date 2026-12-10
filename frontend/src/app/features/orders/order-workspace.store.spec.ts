@@ -1,3 +1,4 @@
+import { ROLE_PERMISSIONS } from '../../core/models/rbac.models';
 import { HttpErrorResponse } from '@angular/common/http';
 import { orderError, validOrderItem } from './order-workspace.store';
 describe('Order workspace rules',()=>{
@@ -27,12 +28,12 @@ describe('OrderWorkspaceStore regression',()=>{
   let api:jasmine.SpyObj<OrdersService>;
   const selected=signal({id:'a',tenantId:'t',isActive:true});
   const user=signal<{id:string}|null>({id:'u'});
-  const tenant=signal({tenantId:'t',role:'owner'});
+  const tenant=signal({tenantId:'t',role:'owner',permissions:[...ROLE_PERMISSIONS.owner]});
   const details=(version=0,status:OrderDetails['order']['status']='draft'):OrderDetails=>({
     order:{id:'order',sessionId:'session',version,status,currency:'INR'},items:[],subtotal:0
   });
   beforeEach(()=>{
-    selected.set({id:'a',tenantId:'t',isActive:true});user.set({id:'u'});tenant.set({tenantId:'t',role:'owner'});
+    selected.set({id:'a',tenantId:'t',isActive:true});user.set({id:'u'});tenant.set({tenantId:'t',role:'owner',permissions:[...ROLE_PERMISSIONS.owner]});
     api=jasmine.createSpyObj<OrdersService>('OrdersService',['details','add','confirm','cancel']);
     TestBed.configureTestingModule({providers:[OrderWorkspaceStore,
       {provide:OrdersService,useValue:api},{provide:AuthService,useValue:{user}},

@@ -4,8 +4,7 @@ import { ActivatedRoute, Router, RouterLink, RouterLinkActive } from '@angular/r
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
-import { deskPathAfterSetup } from '../../core/models/restaurant-setup.models';
-import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
+import { deskLandingPath } from '../../core/auth/desk-access';
 import { TenantService } from '../../core/tenant/tenant.service';
 
 @Component({
@@ -87,7 +86,6 @@ export class LoginComponent implements OnInit {
   private readonly authService = inject(AuthService);
   private readonly adminService = inject(AdminRestaurantsService);
   private readonly tenantService = inject(TenantService);
-  private readonly setupService = inject(RestaurantSetupService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
@@ -127,9 +125,8 @@ export class LoginComponent implements OnInit {
       const tenants = await this.tenantService.loadUserTenants();
       const active = this.tenantService.activeTenant();
       if (tenants.length === 1 || active) {
-        const setup = await this.setupService.get();
-        const role = active?.role ?? tenants[0]?.role;
-        await this.router.navigateByUrl(deskPathAfterSetup(role, setup));
+        const membership = active ?? tenants[0];
+        await this.router.navigateByUrl(deskLandingPath(membership?.role, membership?.permissions));
       } else {
         await this.router.navigateByUrl('/select-tenant');
       }
