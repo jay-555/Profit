@@ -13,6 +13,9 @@ describe('Restaurant landing paths', () => {
   it('never derives grants from role names', () => {
     expect(deskLandingPath('cashier', [])).toBe('/unauthorized');
     expect(deskLandingPath('cashier', ['billing:read'])).toBe('/billing/history');
-    expect(deskLandingPath('waiter', ['tenant:read'])).toBe('/');
+    expect(deskLandingPath('waiter', ['tenant:read'])).toBe('/unauthorized');
+    expect(deskLandingPath('waiter', ['menu:read'])).toBe('/menu');
+    expect(deskLandingPath('waiter', ['tables:read'])).toBe('/live-tables');
+    expect(deskLandingPath('waiter', ['billing:read'])).toBe('/unauthorized');
   });
 });
