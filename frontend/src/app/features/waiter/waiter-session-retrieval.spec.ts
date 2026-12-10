@@ -124,6 +124,24 @@ describe('Waiter occupied session retrieval',()=>{
     key='revision-2';again.next(page);again.complete();
     expect(await pending).toEqual({outcome:'obsolete'});
   });
+  it('rejects lifecycle changes across the retrieval window',async()=>{
+    for(const changed of [{...table,status:'cleaning' as const,sessionId:null,guestCount:null,version:4},{...table,version:4},{...table,sessionId:'50000000-0000-0000-0000-000000000009'}]){
+      floor.getOne.and.returnValues(of(table),of(changed));
+      expect(await service.retrieve({...request,reverifyOrders:true},()=>key)).toEqual({outcome:'review'});
+    }
+  });
+  it('does not publish an in-flight customer result after access revision changes',async()=>{
+    const response=new Subject<{sessionId:string;customer:{phone:string;name:string|null}|null}>();
+    floor.readScopedSessionCustomer.and.returnValue(response);
+    const pending=service.retrieve({...request,includeCustomer:true},()=>key);
+    await Promise.resolve();await Promise.resolve();
+    key='revoked';response.next({sessionId:request.sessionId,customer:{phone:'+919876543210',name:'Private'}});
+    response.complete();expect(await pending).toEqual({outcome:'obsolete'});
+  });
+  it('does not publish a snapshot after a failed final table check',async()=>{
+    floor.getOne.and.returnValues(of(table),throwError(()=>new HttpErrorResponse({status:503})));
+    expect(await service.retrieve({...request,reverifyOrders:true},()=>key)).toEqual({outcome:'unavailable'});
+  });
   it('rejects obsolete responses and serializes reads',async()=>{
     const response=new Subject<LiveTable>();floor.getOne.and.returnValue(response);
     const pending=service.retrieve(request,()=>key);

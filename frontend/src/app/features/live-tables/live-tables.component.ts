@@ -266,13 +266,19 @@ export class LiveTablesComponent {
    });
    effect(()=>{
      if(!this.waiterPresentation)return;
+     const state=this.realtime.state();
+     if(state!=='subscribed')untracked(()=>this.queueWaiterRefresh());
+   });
+   effect(()=>{
+     if(!this.waiterPresentation)return;
      const allowed=this.waiterCanReadSession();
      if(!allowed)untracked(()=>this.closeWaiterSession());
    });
    effect(()=>{
      if(!this.waiterPresentation||!this.waiterRefreshPending()||this.waiterRetrieving()||this.waiterOpening()||this.busy()||this.pendingRefresh())return;
      const request=this.waiterReviewSelection(),floor=this.current();
-     if(!request||!floor||floor.loading||floor.error)return;
+     if(!request||!floor||floor.loading)return;
+     if(floor.error){untracked(()=>this.closeWaiterSession());return;}
      untracked(()=>{
        if(!this.waiterCanReadSession()||request.scopeKey!==this.waiterScopeKey()||
          !floor.rows.some(t=>t.tableId===request.tableId&&t.sessionId===request.sessionId&&t.version===request.version&&t.status==='occupied')){
