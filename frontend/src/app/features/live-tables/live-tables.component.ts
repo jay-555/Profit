@@ -92,7 +92,7 @@ export class LiveTablesComponent {
  private readonly router=inject(Router);
  readonly waiterRetrieving=this.sessionRetrieval.busy;
  readonly waiterCanReadSession=computed(()=>this.permissions.hasAllPermissions(['tables:read','menu:read','orders:read']));
- private readonly retrieved=signal<{key:string;table:LiveTable;page:OrderPage}|null>(null);
+ private readonly retrieved=signal<{key:string;table:LiveTable;page:OrderPage;customer?:DiningCustomer|null}|null>(null);
  readonly waiterSession=computed(()=>{
    const r=this.retrieved(),floor=this.current();
    if(!r||!floor||floor.loading||floor.error||!this.waiterCanReadSession()||r.key!==this.waiterScopeKey())return null;
@@ -113,11 +113,11 @@ export class LiveTablesComponent {
    if(!row)return;
    this.retrieved.set(null);this.feedback.set(null);
    const key=this.key(scope);
-   const result=await this.sessionRetrieval.retrieve({...request,scope:{tenantId:scope.tenant,outletId:scope.outlet}},
+   const result=await this.sessionRetrieval.retrieve({...request,includeCustomer:this.waiterCustomerLookupReady,scope:{tenantId:scope.tenant,outletId:scope.outlet}},
       ()=>this.destroyed||!this.waiterCanReadSession()?'':this.waiterScopeKey());
    if(this.destroyed||this.waiterScopeKey()!==key||!this.waiterCanReadSession()||result.outcome==='obsolete'||result.outcome==='busy')return;
    if(result.outcome==='ready'){
-     this.retrieved.set({key,table:result.table,page:result.page});
+     this.retrieved.set({key,table:result.table,page:result.page,customer:result.customer});
      if(!this.waiterSession()){this.retrieved.set(null);this.refreshCount.update(n=>n+1);}
    }else{
      this.feedback.set({key,error:true,message:result.outcome==='denied'?'Session access is not authorized.':'Session could not be verified. Refresh the floor and select again.'});

@@ -132,6 +132,23 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         catch(LiveDiningUnavailableException){return Problem(statusCode:503,detail:"Customer records are unavailable.");}
     }
 
+    [HttpGet("sessions/{sessionId:guid}/customer-scoped")]
+    [Authorize(Policy="WtrScopedCustomerLookup")]
+    public async Task<IActionResult> ReadScopedSessionCustomer(Guid sessionId,[FromServices] CustomerLookupThrottle throttle,CancellationToken ct)
+    {
+        Response.Headers.CacheControl="no-store";
+        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u)return Forbid();
+        if(!throttle.TryAcquire(u))return Problem(statusCode:429,detail:"Too many customer reads. Try again shortly.");
+        if(sessionId==Guid.Empty)return BadRequest();
+        try
+        {
+            var result=await repository.ReadScopedSessionCustomerAsync(t,o,u,sessionId,ct);
+            return result.SessionExists?Ok(new{sessionId,customer=result.Customer}):NotFound();
+        }
+        catch(LiveDiningAccessException){return Forbid();}
+        catch(LiveDiningUnavailableException){return Problem(statusCode:503,detail:"Customer records are unavailable.");}
+    }
+
     [HttpPut("sessions/{sessionId:guid}/customer")] [RequirePermission(Permissions.GuestsManage)]
     public async Task<IActionResult> AttachCustomer(Guid sessionId, DiningCustomerInput request, CancellationToken ct)
     {

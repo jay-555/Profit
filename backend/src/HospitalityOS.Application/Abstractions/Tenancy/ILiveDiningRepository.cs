@@ -19,6 +19,8 @@ public interface ILiveDiningRepository
     Task<DiningCustomerMatch?> FindScopedCustomerAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct)
         => Task.FromException<DiningCustomerMatch?>(new LiveDiningAccessException());
     Task<DiningCustomerMatch?> FindCustomerAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct);
+    Task<SessionCustomerResult> ReadScopedSessionCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)
+        => Task.FromException<SessionCustomerResult>(new LiveDiningAccessException());
     Task<SessionCustomerResult> ReadSessionCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)
         => Task.FromException<SessionCustomerResult>(new LiveDiningAccessException());
     Task<LiveTableResult> AttachCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, DiningCustomerInput customer, CancellationToken ct);

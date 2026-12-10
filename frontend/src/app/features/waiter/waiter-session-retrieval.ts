@@ -1,7 +1,8 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { DiningCustomerScope, LiveTable, LiveTablesService } from '../../core/tenant/live-tables.service';
+import { normalizeDiningCustomer } from '../../core/tenant/dining-customer-rules';
+import { DiningCustomer, DiningCustomerScope, LiveTable, LiveTablesService } from '../../core/tenant/live-tables.service';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { isOpeningUuid } from './waiter-opening-identity';
 import { OrderPage } from '../../core/models/order.models';
@@ -12,9 +13,10 @@ export interface OccupiedSessionRequest {
   tableId: string;
   sessionId: string;
   version: number;
+  includeCustomer?:boolean;
 }
 export type SessionRetrievalResult =
-  | {outcome:'ready';table:LiveTable;page:OrderPage}
+  | {outcome:'ready';table:LiveTable;page:OrderPage;customer?:DiningCustomer|null}
   | {outcome:'busy'|'obsolete'|'invalid'|'review'|'denied'|'unavailable'};
 
 // Reject malformed runtime data before it reaches the waiter workspace.
@@ -65,10 +67,24 @@ export class WaiterSessionRetrieval {
       if(!live())return {outcome:'obsolete'};
       if(!validPage(page,sessionId))
         return {outcome:'review'};
+      let customer:DiningCustomer|null|undefined;
+      if(request.includeCustomer===true){
+        const result=await firstValueFrom(this.floor.readScopedSessionCustomer(scope,sessionId));
+        if(!live())return {outcome:'obsolete'};
+        if(!result||result.sessionId!==sessionId||!('customer' in result))return {outcome:'review'};
+        if(result.customer===null)customer=null;
+        else {
+          const value=result.customer;
+          if(!value||typeof value.phone!=='string'||!(value.name===null||typeof value.name==='string'))return {outcome:'review'};
+          const normalized=normalizeDiningCustomer(value.phone,value.name??'');
+          if(!normalized||normalized.phone!==value.phone||normalized.name!==value.name)return {outcome:'review'};
+          customer=normalized;
+        }
+      }
       // Verify the table has not changed while the session orders were loading.
       const latest=await firstValueFrom(this.floor.getOne(scope.tenantId,scope.outletId,tableId));
       if(!live())return {outcome:'obsolete'};
-      return matches(latest)&&sameOccupiedSnapshot(table,latest)?{outcome:'ready',table:latest,page}:{outcome:'review'};
+      return matches(latest)&&sameOccupiedSnapshot(table,latest)?{outcome:'ready',table:latest,page,...(customer!==undefined?{customer}:{})}:{outcome:'review'};
     } catch(e) {
       if(!live())return {outcome:'obsolete'};
       if(e instanceof HttpErrorResponse && [401,403].includes(e.status))return {outcome:'denied'};

@@ -245,6 +245,15 @@ public sealed class WaiterOpeningActivationRehearsalTests
         Assert.Equal(winner,await repo.FindScopedCustomerAsync(tenant,outlet,actor,sharedPhone,ct));
         await Sql("DELETE FROM public.staff_outlet_assignments WHERE member_id=@m AND outlet_id=@o",("m",secondMember),("o",other));
         await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.FindScopedCustomerAsync(tenant,other,second,sharedPhone,ct));
+        var scopedSession=(await repo.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==raceA).SessionId!.Value;
+        var scopedCustomer=await repo.ReadScopedSessionCustomerAsync(tenant,outlet,actor,scopedSession,ct);
+        Assert.True(scopedCustomer.SessionExists);Assert.Equal(sharedPhone,scopedCustomer.Customer?.Phone);
+        Assert.Equal(winner!.Name,scopedCustomer.Customer?.Name);
+        Assert.False((await repo.ReadScopedSessionCustomerAsync(tenant,outlet,actor,Guid.NewGuid(),ct)).SessionExists);
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.ReadScopedSessionCustomerAsync(tenant,other,actor,scopedSession,ct));
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.ReadScopedSessionCustomerAsync(isolated,isolatedOutlet,actor,scopedSession,ct));
+        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.ReadScopedSessionCustomerAsync(tenant,outlet,manager,scopedSession,ct));
+        Assert.False((await repo.ReadScopedSessionCustomerAsync(tenant,outlet,actor,opened.Receipt!.SessionId,ct)).SessionExists);
         var isolatedSession=(await repo.ReadAsync(isolated,isolatedOutlet,isolatedOwner,ct)).Single(x=>x.TableId==isolatedTable).SessionId!.Value;
         Assert.False((await repo.ReadSessionCustomerAsync(tenant,outlet,owner,isolatedSession,ct)).SessionExists);
         await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.ReadSessionCustomerAsync(isolated,isolatedOutlet,owner,isolatedSession,ct));

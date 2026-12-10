@@ -43,14 +43,23 @@ public sealed partial class LiveDiningRepository
         }
     }
 
-    public async Task<SessionCustomerResult> ReadSessionCustomerAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct)
+    public Task<SessionCustomerResult> ReadSessionCustomerAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct)
+        => ReadSessionCustomerCoreAsync(tenant,outlet,actor,session,false,ct);
+
+    public Task<SessionCustomerResult> ReadScopedSessionCustomerAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct)
+    {
+        if(!Permissions.All.Contains(Permissions.DiningCustomerRead))throw new LiveDiningAccessException();
+        return ReadSessionCustomerCoreAsync(tenant,outlet,actor,session,true,ct);
+    }
+
+    private async Task<SessionCustomerResult> ReadSessionCustomerCoreAsync(Guid tenant,Guid outlet,Guid actor,Guid session,bool scoped,CancellationToken ct)
     {
         try
         {
             await using var connection=Connection();await connection.OpenAsync(ct);
             await using var transaction=await connection.BeginTransactionAsync(ct);
             await Authorize(connection,transaction,tenant,outlet,actor,Permissions.TablesRead,ct);
-            await Authorize(connection,transaction,tenant,outlet,actor,Permissions.GuestsRead,ct);
+            await Authorize(connection,transaction,tenant,outlet,actor,scoped?Permissions.DiningCustomerRead:Permissions.GuestsRead,ct);
             await using var command=Command(connection,transaction,"""
                 SELECT rc.phone,rc.display_name FROM public.dining_sessions s
                 LEFT JOIN public.dining_session_customers sc ON sc.session_id=s.id AND sc.tenant_id=s.tenant_id AND sc.outlet_id=s.outlet_id

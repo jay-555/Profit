@@ -13,7 +13,7 @@ describe('Waiter occupied session retrieval',()=>{
   const request:OccupiedSessionRequest={scope:{tenantId:'10000000-0000-0000-0000-000000000001',outletId:'30000000-0000-0000-0000-000000000001'},scopeKey:'scope',tableId:'40000000-0000-0000-0000-000000000001',sessionId:'50000000-0000-0000-0000-000000000001',version:3};
   beforeEach(()=>{
     key='scope';
-    floor=jasmine.createSpyObj('LiveTablesService',['getOne']);
+    floor=jasmine.createSpyObj('LiveTablesService',['getOne','readScopedSessionCustomer']);
     orders=jasmine.createSpyObj('OrdersService',['list']);
     floor.getOne.and.returnValue(of(table));orders.list.and.returnValue(of(page));
     TestBed.configureTestingModule({providers:[WaiterSessionRetrieval,{provide:LiveTablesService,useValue:floor},{provide:OrdersService,useValue:orders}]});
@@ -69,6 +69,24 @@ describe('Waiter occupied session retrieval',()=>{
     orders.list.and.returnValue(throwError(()=>new HttpErrorResponse({status:403})));
     expect(await service.retrieve(request,()=>key)).toEqual({outcome:'denied'});
     expect(floor.getOne).toHaveBeenCalledTimes(1);
+  });
+  it('does not read customer identity when feature is inactive',async()=>{
+    await service.retrieve(request,()=>key);expect(floor.readScopedSessionCustomer).not.toHaveBeenCalled();
+  });
+  it('returns the existing linked identity or explicit unlinked state',async()=>{
+    const customer={phone:'+919876543210',name:null};
+    floor.readScopedSessionCustomer.and.returnValues(of({sessionId:request.sessionId,customer}),of({sessionId:request.sessionId,customer:null}));
+    expect(await service.retrieve({...request,includeCustomer:true},()=>key)).toEqual({outcome:'ready',table,page,customer});
+    expect(await service.retrieve({...request,includeCustomer:true},()=>key)).toEqual({outcome:'ready',table,page,customer:null});
+  });
+  it('rejects wrong session or malformed customer data',async()=>{
+    floor.readScopedSessionCustomer.and.returnValues(of({sessionId:'wrong',customer:null}),of({sessionId:request.sessionId,customer:{phone:'bad',name:null}}));
+    expect(await service.retrieve({...request,includeCustomer:true},()=>key)).toEqual({outcome:'review'});
+    expect(await service.retrieve({...request,includeCustomer:true},()=>key)).toEqual({outcome:'review'});
+  });
+  it('does not expose partial results after customer authorization denial',async()=>{
+    floor.readScopedSessionCustomer.and.returnValue(throwError(()=>new HttpErrorResponse({status:403})));
+    expect(await service.retrieve({...request,includeCustomer:true},()=>key)).toEqual({outcome:'denied'});
   });
   it('rejects obsolete responses and serializes reads',async()=>{
     const response=new Subject<LiveTable>();floor.getOne.and.returnValue(response);

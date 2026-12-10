@@ -559,6 +559,19 @@ public sealed class OrderHttpAuthenticationTests
         Assert.Equal(19,calls);
     }
 
+    [Fact]
+    public async Task ScopedSessionCustomerRemainsForbiddenWithDormantGrant()
+    {
+        var repository=Stub<ILiveDiningRepository>((method,args)=>throw new InvalidOperationException("Reserved session customer read reached repository"));
+        using var factory=new Factory("waiter",live:repository,assignedOutlets:()=>new[]{Outlet},effectiveGrants:()=>new[]{"tables:read","dining:customer_read"});
+        using var client=ScopedClient(factory);
+        using var denied=await client.GetAsync($"{LiveRoute}/sessions/{Table}/customer-scoped");
+        Assert.Equal(HttpStatusCode.Forbidden,denied.StatusCode);
+        client.DefaultRequestHeaders.Authorization=null;
+        using var anonymous=await client.GetAsync($"{LiveRoute}/sessions/{Table}/customer-scoped");
+        Assert.Equal(HttpStatusCode.Unauthorized,anonymous.StatusCode);
+    }
+
     private static readonly Guid Table = Guid.Parse("40000000-0000-0000-0000-000000000001");
     private static readonly Guid Destination = Guid.Parse("40000000-0000-0000-0000-000000000002");
 

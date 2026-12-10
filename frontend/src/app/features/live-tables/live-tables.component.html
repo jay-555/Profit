@@ -29,6 +29,12 @@
        <h2>Table {{ session.table.label }} · Existing session</h2>
        <p>{{ session.table.guestCount }} guests · {{ waiterLinkedTables().length }} linked table(s)</p>
        @if(waiterLinkedTables().length>1){<p>Tables: @for(t of waiterLinkedTables();track t.tableId){<span>{{ t.label }} · </span>}</p>}
+       @if(session.customer!==undefined && waiterCustomerLookupReady){
+         <section aria-label="Session customer"><h3>Customer</h3>
+           @if(session.customer;as linked){<p>{{linked.name||'Name not provided'}}</p><small>{{linked.phone}}</small>}
+           @else {<p>No customer linked to this session.</p>}
+         </section>
+       }
        <h3>Existing orders</h3>
        @for(order of session.page.orders;track order.id){<p>Order {{ $any(order.id).slice(0,8) }} · {{ order.status }}</p>}
        @empty {<p>No orders on this session yet.</p>}
