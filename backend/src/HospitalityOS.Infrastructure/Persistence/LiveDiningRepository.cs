@@ -2,6 +2,7 @@ using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Domain.Constants;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
+using System.Security.Cryptography;
 namespace HospitalityOS.Infrastructure.Persistence;
 public sealed partial class LiveDiningRepository(IConfiguration configuration) : ILiveDiningRepository
 {
@@ -65,18 +66,18 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
     public Task<LiveTableResult> ChangeAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct,DiningCustomerInput? customer = null)
         => ChangeCoreAsync(tenant,outlet,actor,table,action,version,guests,ct,customer,false);
 
-    public Task<LiveTableResult> OpenScopedSessionAsync(Guid tenant,Guid outlet,Guid actor,Guid table,long version,int? guests,DiningCustomerInput? customer,CancellationToken ct)
+    public Task<LiveTableResult> OpenScopedSessionAsync(Guid tenant,Guid outlet,Guid actor,Guid table,long version,int? guests,DiningCustomerInput? customer,CancellationToken ct,Guid? operationId = null)
     {
         // No role grant or active permission exists yet; fail closed even on direct repository calls.
         if (!Permissions.All.Contains(Permissions.DiningOpenSession) || !Permissions.All.Contains(Permissions.DiningCustomerAttach))
             throw new LiveDiningAccessException();
-        return ChangeCoreAsync(tenant,outlet,actor,table,LiveTableAction.Open,version,guests,ct,customer,true);
+        return ChangeCoreAsync(tenant,outlet,actor,table,LiveTableAction.Open,version,guests,ct,customer,true,operationId);
     }
 
-    private async Task<LiveTableResult> ChangeCoreAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct,DiningCustomerInput? customer,bool scopedOpen)
+    private async Task<LiveTableResult> ChangeCoreAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct,DiningCustomerInput? customer,bool scopedOpen,Guid? operationId = null)
     {
-        if (scopedOpen && (action != LiveTableAction.Open || customer is null || table == Guid.Empty))
-            return new(400,"Scoped opening requires a table and customer phone.");
+        if (scopedOpen && (action != LiveTableAction.Open || customer is null || table == Guid.Empty || operationId is null || operationId == Guid.Empty))
+            return new(400,"Scoped opening requires an operation ID, table and customer phone.");
         if (customer is not null)
         {
             if (action != LiveTableAction.Open || DiningCustomerRules.Normalize(customer) is not { } normalized)
@@ -101,6 +102,20 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             }
             await LockOutlet(c,tx,tenant,outlet,actor,ct);
             NpgsqlCommand Sql(string sql)=>Command(c,tx,sql,tenant,outlet,actor,table);
+            byte[]? fingerprint = null;
+            if (scopedOpen)
+            {
+                byte[] key;
+                try { key = Convert.FromBase64String(configuration["WaiterOpening:FingerprintKey"] ?? ""); }
+                catch (FormatException) { throw new LiveDiningUnavailableException(); }
+                try
+                {
+                    if (key.Length < 32) throw new LiveDiningUnavailableException();
+                    fingerprint = OpeningRequestFingerprint.Compute(key,tenant,outlet,actor,operationId!.Value,table,version,guests!.Value,customer!);
+                }
+                finally { CryptographicOperations.ZeroMemory(key); }
+            }
+            ScopedOpeningReceipt? receipt = null;
             await using var lockTable=Sql("""
                 SELECT d.seats FROM public.dining_tables d JOIN public.dining_areas a ON a.id=d.area_id AND a.outlet_id=d.outlet_id
                 WHERE d.id=@table AND d.outlet_id=@outlet FOR UPDATE OF d
@@ -127,11 +142,24 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                     return new(409,"Customer link conflict.");
                 await using var assign=Sql("INSERT INTO public.dining_session_table_assignments(session_id,table_id,tenant_id,outlet_id,assigned_by) VALUES(@session,@table,@tenant,@outlet,@actor)");
                 assign.Parameters.AddWithValue("session",session); await assign.ExecuteNonQueryAsync(ct);
+                if (scopedOpen)
+                {
+                    await using var record=Sql("""
+                        INSERT INTO public.waiter_opening_operations(operation_id,tenant_id,outlet_id,actor_id,table_id,session_id,expected_version,request_fingerprint)
+                        VALUES(@operation,@tenant,@outlet,@actor,@table,@session,@version,@fingerprint)
+                        """);
+                    record.Parameters.AddWithValue("operation",operationId!.Value);
+                    record.Parameters.AddWithValue("session",session);
+                    record.Parameters.AddWithValue("version",version);
+                    record.Parameters.AddWithValue("fingerprint",fingerprint!);
+                    if(await record.ExecuteNonQueryAsync(ct)!=1) return new(409,"Opening receipt conflict.");
+                    receipt=new(operationId.Value,table,session,checked(version+1));
+                }
             }
             await using var update=Sql("UPDATE public.live_dining_tables SET status=@next,version=version+1,updated_at=now() WHERE table_id=@table AND tenant_id=@tenant AND outlet_id=@outlet AND version=@version");
             update.Parameters.AddWithValue("next",next); update.Parameters.AddWithValue("version",version);
             if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,"Version conflict.");
-            await tx.CommitAsync(ct); return new(204);
+            await tx.CommitAsync(ct); return receipt is null ? new(204) : new(200,Receipt:receipt);
         } catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable) { throw new LiveDiningUnavailableException(); }
           catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation) { return new(409,"Concurrent session conflict."); }
     }

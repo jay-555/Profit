@@ -25,16 +25,17 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
     }
     [HttpPost("{id:guid}/open")] [RequirePermission(Permissions.TablesManage)] public Task<IActionResult> Open(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Open,ct);
     [HttpPost("{id:guid}/open-scoped")] [Authorize(Policy="WtrScopedSessionOpen")]
-    public async Task<IActionResult> OpenScoped(Guid id, LiveTableRequest request, CancellationToken ct)
+    public async Task<IActionResult> OpenScoped(Guid id, ScopedOpeningRequest request, CancellationToken ct)
     {
         if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
-        if (request.Version is not long version || version < 0 || request.GuestCount is null or < 1 or > 99 ||
+        if (request.OperationId is not Guid operation || operation == Guid.Empty || request.Version is not long version || version < 0 || request.GuestCount is null or < 1 or > 99 ||
             request.Customer is null || DiningCustomerRules.Normalize(request.Customer) is not { } customer)
-            return Problem(statusCode:400, detail:"Valid version, guest count and customer phone are required.");
+            return Problem(statusCode:400, detail:"Valid operation ID, version, guest count and customer phone are required.");
         try
         {
-            var result = await repository.OpenScopedSessionAsync(t,o,u,id,version,request.GuestCount,customer,ct);
-            if (result.StatusCode == 204) { await notifier.AfterCommitAsync(t,o); return NoContent(); }
+            var result = await repository.OpenScopedSessionAsync(t,o,u,id,version,request.GuestCount,customer,ct,operation);
+            if (result.StatusCode == 200 && result.Receipt is { } receipt) { await notifier.AfterCommitAsync(t,o); Response.Headers.CacheControl = "no-store"; return Ok(receipt); }
+            if (result.StatusCode is >= 200 and < 300) return Problem(statusCode:503,detail:"Opening receipt unavailable.");
             return Problem(statusCode:result.StatusCode,detail:result.Error);
         }
         catch (LiveDiningAccessException) { return Forbid(); }
@@ -119,6 +120,7 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
           catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
     }
 }
+public sealed record ScopedOpeningRequest(Guid? OperationId, long? Version, int? GuestCount, DiningCustomerInput? Customer);
 public sealed record LiveTableRequest(long? Version,int? GuestCount,DiningCustomerInput? Customer = null);
 
 public sealed record LiveTableTransferRequest(Guid? DestinationTableId,long? SourceVersion,long? DestinationVersion);
