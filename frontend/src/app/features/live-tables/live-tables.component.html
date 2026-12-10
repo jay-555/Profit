@@ -35,6 +35,7 @@
            @else {<p>No customer linked to this session.</p>}
          </section>
        }
+       <app-waiter-session-summary [sessionId]="session.table.sessionId!" [summary]="waiterActiveSummary()" [state]="waiterSummaryState()" />
        <h3>Existing orders</h3>
        @if(session.previews;as previews){
          @for(preview of previews;track preview.details.order.id){

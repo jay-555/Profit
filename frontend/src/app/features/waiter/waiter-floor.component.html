@@ -30,7 +30,7 @@
               @if (summaryMap().get(table.sessionId); as summary) {
                 <span>{{ summary.draftCount }} draft · {{ summary.confirmedCount }} confirmed</span>
                 <strong>{{ summary.confirmedSubtotal | currency:'INR':'symbol':'1.2-2' }}</strong>
-                <small>Confirmed subtotal · excludes tax and payments</small>
+                <small>Confirmed subtotal · not final payable</small>
                 @if (summary.draftCount > 0) {
                   <small>Draft subtotal: {{ summary.draftSubtotal | currency:'INR':'symbol':'1.2-2' }}</small>
                 }

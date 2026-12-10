@@ -20,10 +20,11 @@ import { firstValueFrom, forkJoin } from 'rxjs';
 import { CurrencyPipe } from '@angular/common';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { SessionOrderSummary } from '../../core/models/order.models';
+import { WaiterSessionSummaryComponent } from '../waiter/waiter-session-summary.component';
 import { uniqueSessions, aggregateSummaries } from './session-summary';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
- selector:'app-live-tables', standalone:true, imports:[RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent],
+ selector:'app-live-tables', standalone:true, imports:[RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent,WaiterSessionSummaryComponent],
  providers:[LiveTablesRealtimeService,WaiterSessionOpening,WaiterSessionRetrieval],
  templateUrl:'./live-tables.component.html', changeDetection: ChangeDetectionStrategy.Eager, styleUrl:'./live-tables.component.css'
 })
@@ -100,6 +101,12 @@ export class LiveTablesComponent {
    const table=floor.rows.find(t=>t.tableId===r.table.tableId);
    return table&&sameOccupiedSnapshot(r.table,table)?r:null;
  });
+ readonly waiterActiveSummary=computed(()=>{
+   const r=this.waiterSession(),summary=this.summaries();
+   if(!r||!this.permissions.hasPermission('orders:read')||summary?.state!=='ready')return null;
+   return this.summaryMap().get(r.table.sessionId!)??null;
+ });
+ readonly waiterSummaryState=computed(()=>'ready'===this.summaries()?.state&&this.waiterActiveSummary()?'ready' as const:this.summaries()?.state==='loading'?'loading' as const:'unavailable' as const);
  readonly waiterLinkedTables=computed(()=>{
    const r=this.waiterSession();
    return r?this.rows().filter(t=>t.status==='occupied'&&t.sessionId===r.table.sessionId):[];

@@ -4,6 +4,7 @@ import { normalizeDiningCustomer } from '../../core/tenant/dining-customer-rules
 import { DiningCustomerComponent } from '../live-tables/dining-customer.component';
 import { SCOPED_OPEN_READY } from './waiter-session-opening';
 import { DiningCustomer, DiningCustomerScope, LiveTable, LiveTableStatus } from '../../core/tenant/live-tables.service';
+import { validSessionSummary } from '../live-tables/session-summary';
 import { SessionOrderSummary } from '../../core/models/order.models';
 
 @Component({
@@ -106,7 +107,7 @@ export class WaiterFloorComponent {
     .filter(a => !this.area() || a.id === this.area())
     .map(a => ({...a,tables:this.tables().filter(t => t.areaId === a.id && (this.status() === 'all' || t.status === this.status()))}))
     .filter(a => a.tables.length > 0));
-  readonly summaryMap = computed(() => new Map(this.summaries().filter(s => s.currency === 'INR').map(s => [s.sessionId,s])));
+  readonly summaryMap = computed(() => new Map(this.summaries().filter(validSessionSummary).filter(s=>this.summaries().filter(other=>other?.sessionId===s.sessionId).length===1).map(s => [s.sessionId,s])));
   readonly statuses = ['all','available','occupied','cleaning'] as const;
   clearFilters() { this.area.set(''); this.status.set('all'); }
 }
