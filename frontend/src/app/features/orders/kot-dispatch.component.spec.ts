@@ -5,3 +5,44 @@ describe('Kitchen dispatch response validation',()=>{
  it('rejects empty and malformed responses',()=>{for(const value of [null,{},[],[null],[{...ticket,id:'bad'}],[{...ticket,stationName:' '}],[{...ticket,status:'unknown'}],[{...ticket,version:-1}],[{...ticket,version:0.5}]])expect(validTickets(value)).toBeFalse();});
  it('rejects duplicate ticket and station identities',()=>{expect(validTickets([ticket,ticket])).toBeFalse();expect(validTickets([ticket,{...ticket,id:'10000000-0000-0000-0000-000000000002'}])).toBeFalse();});
 });
+
+import { TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { of, throwError, Subject } from 'rxjs';
+import { KotDispatchComponent } from './kot-dispatch.component';
+describe('Waiter kitchen dispatch recovery',()=>{
+ const scope={tenantId:'tenant',outletId:'outlet',userId:'waiter'};
+ const order='order',key=['hos_kot_v1',scope.userId,scope.tenantId,scope.outletId,order].join(':');
+ const ticket={id:'10000000-0000-0000-0000-000000000001',stationId:'20000000-0000-0000-0000-000000000001',stationName:'Kitchen',status:'queued',version:0};
+ let http:jasmine.SpyObj<HttpClient>;
+ beforeEach(()=>{
+  localStorage.removeItem(key);http=jasmine.createSpyObj('HttpClient',['post']);
+  TestBed.configureTestingModule({imports:[KotDispatchComponent],providers:[{provide:HttpClient,useValue:http}]});
+ });
+ afterEach(()=>localStorage.removeItem(key));
+ function mount(){
+  const f=TestBed.createComponent(KotDispatchComponent);
+  f.componentRef.setInput('scope',scope);f.componentRef.setInput('orderId',order);f.componentRef.setInput('version',2);f.componentRef.setInput('waiterMode',true);f.detectChanges();return f;
+ }
+ it('replays the same persisted identity after an ambiguous response and remount',fakeAsync(()=>{
+  let f=mount();http.post.and.returnValue(throwError(()=>new HttpErrorResponse({status:0})));
+  f.componentInstance.review.set(true);void f.componentInstance.send();tick();
+  const first=http.post.calls.mostRecent().args[1];expect(localStorage.getItem(key)).not.toBeNull();f.destroy();
+  f=mount();http.post.and.returnValue(of([ticket]));
+  f.componentInstance.review.set(true);void f.componentInstance.send();tick();
+  expect(http.post.calls.mostRecent().args[1]).toEqual(first);
+  expect(f.componentInstance.attempt()?.tickets).toEqual([ticket]);f.destroy();
+ }));
+ it('blocks another send when authoritative tickets already exist',fakeAsync(()=>{
+  const f=mount();f.componentRef.setInput('alreadyDispatched',true);f.detectChanges();
+  f.componentInstance.review.set(true);void f.componentInstance.send();tick();expect(http.post).not.toHaveBeenCalled();f.destroy();
+ }));
+ it('serializes pending dispatch and ignores response after scope replacement',fakeAsync(()=>{
+  const f=mount(),response=new Subject<unknown>();http.post.and.returnValue(response);
+  const emitted=jasmine.createSpy('dispatched');f.componentInstance.dispatched.subscribe(emitted);
+  f.componentInstance.review.set(true);void f.componentInstance.send();void f.componentInstance.send();
+  expect(http.post.calls.count()).toBe(1);
+  f.componentRef.setInput('scope',{...scope,outletId:'other'});f.detectChanges();
+  response.next([ticket]);response.complete();tick();expect(emitted).not.toHaveBeenCalled();expect(f.componentInstance.attempt()).toBeNull();f.destroy();
+ }));
+});

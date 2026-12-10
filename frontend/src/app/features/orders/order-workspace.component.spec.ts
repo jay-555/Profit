@@ -74,7 +74,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     discardPeriodicTasks();
   }));
 
-  it('does not expose checkout or dispatch in waiter presentation even with broader grants', fakeAsync(() => {
+  it('does not expose checkout or empty-order dispatch in waiter presentation even with broader grants', fakeAsync(() => {
     routeData.waiter=true;
     permissions.set([...ROLE_PERMISSIONS.cashier,'kot:create','guests:read','guests:manage']);
     const fixture=openConfirmedOrder();
