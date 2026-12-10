@@ -26,6 +26,14 @@ public static class AuthenticationExtensions
                 policy.RequireAuthenticatedUser()
                       .AddRequirements(new PlatformAdminRequirement()));
 
+            // Register the future scoped endpoint policy while its keys remain reserved.
+            // PermissionHandler rejects any requirement outside Permissions.All.
+            options.AddPolicy("WtrScopedSessionOpen", policy =>
+                policy.RequireAuthenticatedUser().AddRequirements(
+                    new PermissionRequirement(Permissions.TablesRead),
+                    new PermissionRequirement(Permissions.DiningOpenSession),
+                    new PermissionRequirement(Permissions.DiningCustomerAttach)));
+
             foreach (var permission in Permissions.All)
             {
                 options.AddPolicy(permission, policy =>

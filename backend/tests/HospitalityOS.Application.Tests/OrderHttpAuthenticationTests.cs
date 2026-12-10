@@ -478,6 +478,28 @@ public sealed class OrderHttpAuthenticationTests
     }
 
     private const string LiveRoute = "/api/tenants/current/live-tables";
+
+    [Theory]
+    [InlineData("owner")]
+    [InlineData("manager")]
+    [InlineData("waiter")]
+    [InlineData("cashier")]
+    public async Task ScopedOpeningRemainsForbiddenEvenWithDormantGrants(string role)
+    {
+        var repository = Stub<ILiveDiningRepository>((method, args) =>
+            throw new InvalidOperationException("Reserved endpoint reached repository: " + method.Name));
+        using var factory = new Factory(role, live: repository, assignedOutlets: () => new[] { Outlet },
+            effectiveGrants: () => new[] { "tables:read", "tables:manage", "guests:manage", "dining:open_session", "dining:customer_attach" });
+        using var client = ScopedClient(factory);
+        using var response = await client.PostAsJsonAsync($"{LiveRoute}/{Table}/open-scoped",
+            new { version = 0, guestCount = 2, customer = new { phone = "9876543210" } });
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        client.DefaultRequestHeaders.Authorization = null;
+        using var anonymous = await client.PostAsJsonAsync($"{LiveRoute}/{Table}/open-scoped",
+            new { version = 0, guestCount = 2, customer = new { phone = "9876543210" } });
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+    }
+
     private static readonly Guid Table = Guid.Parse("40000000-0000-0000-0000-000000000001");
     private static readonly Guid Destination = Guid.Parse("40000000-0000-0000-0000-000000000002");
 

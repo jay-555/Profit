@@ -11,6 +11,9 @@ public interface ILiveDiningRepository
     Task<LiveTableResult> ReleaseAsync(Guid tenant, Guid outlet, Guid actor, Guid table, long version, CancellationToken ct);
     Task<LiveTableResult> TransferAsync(Guid tenant, Guid outlet, Guid actor, Guid source, Guid destination, long sourceVersion, long destinationVersion, CancellationToken ct);
     Task<LiveTableResult> ChangeAsync(Guid tenant, Guid outlet, Guid actor, Guid table, LiveTableAction action, long version, int? guests, CancellationToken ct, DiningCustomerInput? customer = null);
+    // Default denies so existing adapters cannot accidentally authorize the new operation.
+    Task<LiveTableResult> OpenScopedSessionAsync(Guid tenant, Guid outlet, Guid actor, Guid table, long version, int? guests, DiningCustomerInput? customer, CancellationToken ct)
+        => Task.FromException<LiveTableResult>(new LiveDiningAccessException());
     Task<DiningCustomerMatch?> FindCustomerAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct);
     Task<LiveTableResult> AttachCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, DiningCustomerInput customer, CancellationToken ct);
 }

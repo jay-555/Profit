@@ -18,9 +18,16 @@ public class LiveTableAuthorizationContractTests
         Assert.True(type.GetCustomAttribute<RequireOutletAttribute>()?.AllowAssigned);
         var actions = type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(method => method.GetCustomAttributes<HttpMethodAttribute>().Any()).ToArray();
-        Assert.Equal(10, actions.Length);
+        Assert.Equal(11, actions.Length);
         Assert.All(actions, action =>
         {
+            if (action.Name == nameof(LiveTablesController.OpenScoped))
+            {
+                Assert.Equal("WtrScopedSessionOpen", action.GetCustomAttribute<AuthorizeAttribute>()?.Policy);
+                Assert.Equal("{id:guid}/open-scoped", action.GetCustomAttribute<HttpPostAttribute>()?.Template);
+                Assert.Null(action.GetCustomAttribute<AllowAnonymousAttribute>());
+                return;
+            }
             var expected = action.Name switch
             {
                 nameof(LiveTablesController.Get) or nameof(LiveTablesController.GetOne) => Permissions.TablesRead,
