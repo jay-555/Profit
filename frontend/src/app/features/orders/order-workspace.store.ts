@@ -24,7 +24,7 @@ export function orderError(error: unknown): string {
 export function validOrderItem(quantity:number,notes:string|null):boolean {
   return Number.isInteger(quantity)&&quantity>=1&&quantity<=99&&(notes?.length??0)<=500;
 }
-type Scope=OrderScope & {userId:string; accessKey:string};
+type Scope=OrderScope & {userId:string; accessKey:string; accessRevision:number; selectionRevision:number};
 type State={scope:Scope; id:string; sessionId?:string; details:OrderDetails|null; error:string; loading:boolean; recovery:boolean};
 @Injectable()
 export class OrderWorkspaceStore implements OnDestroy {
@@ -40,9 +40,10 @@ export class OrderWorkspaceStore implements OnDestroy {
   readonly scope=computed<Scope|null>(()=>{
     const t=this.tenant.activeTenant(),o=this.outlets.selected(),u=this.auth.user();
     const grants=t?.permissions??[];
+    const accessRevision=this.tenant.accessRevision?.()??0,selectionRevision=this.outlets.selectionRevision?.()??0;
     return t&&o?.isActive&&o.tenantId===t.tenantId&&u&&['orders:read','menu:read','tables:read'].every(p=>grants.includes(p as typeof grants[number]))
-      ?{tenantId:t.tenantId,outletId:o.id,userId:u.id,accessKey:JSON.stringify([t.role,[...new Set(grants)].sort()])}:null;
-  },{equal:(a,b)=>a===b||!!a&&!!b&&a.tenantId===b.tenantId&&a.outletId===b.outletId&&a.userId===b.userId&&a.accessKey===b.accessKey});
+      ?{tenantId:t.tenantId,outletId:o.id,userId:u.id,accessKey:JSON.stringify([t.role,[...new Set(grants)].sort()]),accessRevision,selectionRevision}:null;
+  },{equal:(a,b)=>a===b||!!a&&!!b&&a.tenantId===b.tenantId&&a.outletId===b.outletId&&a.userId===b.userId&&a.accessKey===b.accessKey&&a.accessRevision===b.accessRevision&&a.selectionRevision===b.selectionRevision});
   private readonly current=computed(()=>{const s=this.state();return s&&s.scope===this.scope()?s:null;});
   readonly details=computed(()=>this.current()?.details??null);
   readonly error=computed(()=>this.current()?.error??'');
@@ -115,7 +116,7 @@ export class OrderWorkspaceStore implements OnDestroy {
     const text=reason.trim();
     if(!text||text.length>500)return;
     return this.mutate((s,d)=>this.api.cancel(s,d.order.id,d.order.version,text).pipe(
-      switchMap(()=>this.api.details(s,d.order.id))), 'orders:cancel');
+      switchMap(()=>this.scope()===s ? this.api.details(s,d.order.id) : new Observable<OrderDetails>(subscriber=>subscriber.error(new Error('Scope changed'))))), 'orders:cancel');
   }
   ngOnDestroy(){this.destroyed=true;++this.sequence;this.state.set(null);this.unblock();}
 }

@@ -22,6 +22,14 @@ export class OutletSelectionService {
   readonly loaded = signal(false);
   readonly choices = signal<OutletChoice[]>([]);
   readonly selected = signal<OutletChoice | null>(null);
+  private readonly _selectionRevision = signal(0);
+  readonly selectionRevision = this._selectionRevision.asReadonly();
+  private replaceSelection(next: OutletChoice | null): void {
+    const previous = this.selected();
+    if (previous?.id !== next?.id || previous?.tenantId !== next?.tenantId || previous?.isActive !== next?.isActive)
+      this._selectionRevision.update(n => n + 1);
+    this.selected.set(next);
+  }
   readonly loading = signal(false);
   readonly error = signal('');
   constructor() {
@@ -52,7 +60,7 @@ export class OutletSelectionService {
       this.choices.set(allowed);
       this.loaded.set(true);
       if (previous && !allowed.some(o => o.id === previous)) {
-        this.selected.set(null);
+        this.replaceSelection(null);
         this.write(this.key(tenant, user), '');
         this.error.set('Your access to the selected outlet has changed.');
         return true;
@@ -60,7 +68,7 @@ export class OutletSelectionService {
       return false;
     } catch (error) {
       if (this.current(generation, tenant, user) && error instanceof HttpErrorResponse && [401,403].includes(error.status)) {
-        this.selected.set(null); this.choices.set([]); this.loaded.set(false);
+        this.replaceSelection(null); this.choices.set([]); this.loaded.set(false);
         this.write(this.key(tenant,user),'');
         this.error.set('Your outlet access could not be authorized.');
         return true;
@@ -74,7 +82,7 @@ export class OutletSelectionService {
   private async load(tenant: string | null, user: string | undefined, role: string | undefined) {
     const generation = ++this.generation;
     this.requestRole = role;
-    this.loaded.set(false); this.choices.set([]); this.selected.set(null); this.error.set(''); this.loading.set(false);
+    this.loaded.set(false); this.choices.set([]); this.replaceSelection(null); this.error.set(''); this.loading.set(false);
     if (!tenant || !user || !role) return;
     this.loading.set(true);
     try {
@@ -97,7 +105,7 @@ export class OutletSelectionService {
     const tenant = this.tenant.activeTenantId(), user = this.auth.user()?.id;
     this.requestRole = this.tenant.activeTenant()?.role;
     const generation = ++this.generation;
-    this.selected.set(null); this.error.set(''); this.loading.set(false);
+    this.replaceSelection(null); this.error.set(''); this.loading.set(false);
     if (!tenant || !user) return;
     this.write(this.key(tenant, user), '');
     this.loading.set(true);
@@ -105,7 +113,7 @@ export class OutletSelectionService {
       const item = await firstValueFrom(this.http.get<OutletChoice>(this.url, { headers: { 'X-Outlet-Id': id } }));
       if (!this.current(generation, tenant, user)) return;
       if (item.id !== id || item.tenantId !== tenant || !item.isActive) throw new Error('Invalid outlet');
-      this.selected.set(item); this.write(this.key(tenant, user), id);
+      this.replaceSelection(item); this.write(this.key(tenant, user), id);
     } catch { if (this.current(generation, tenant, user)) { this.choices.set([]); this.loaded.set(false); this.error.set('Unable to validate outlet. Refresh and try again.'); } }
     finally { if (this.current(generation, tenant, user)) this.loading.set(false); }
   }

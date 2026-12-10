@@ -1,0 +1,5 @@
+# WTR-1.6 — Authorization and stale-context regression
+
+Adds synchronous access/selection revisions at production context mutation boundaries. A grant/role/tenant transition or outlet A-B-A transition invalidates the order store even if Angular computed signals were not read between changes. Equivalent permission reorder does not invalidate. Shared store guards cancel follow-up read against obsolete scope. Existing backend authorization, assigned outlets and active catalog denial remain authoritative; no permission or route activation.
+
+Regression coverage: rapid scope changes, revoke/regrant, explicit outlet 401/403, removed assignment, transient failure, and prior role/route/HTTP denial tests. Dedicated workspace remains disabled. Full positive scoped-opening and consolidated billing lifecycle tests require future activation package; no hosted changes. CI results must be verified before WTR-2. Direct test signal mutation is fixture-only; production outlet service updates selection through its revision-aware helper.
