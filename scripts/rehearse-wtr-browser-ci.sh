@@ -74,6 +74,7 @@ BEGIN
  SELECT session_id INTO STRICT visit FROM public.waiter_opening_operations WHERE tenant_id='71000000-0000-0000-0000-000000000001';
  IF (SELECT count(*) FROM public.dining_session_customers WHERE session_id=visit)<>1 THEN RAISE EXCEPTION 'customer link missing'; END IF;
  IF (SELECT count(*) FROM public.restaurant_orders WHERE session_id=visit)<>51 THEN RAISE EXCEPTION 'order count mismatch'; END IF;
+ IF (SELECT count(*) FROM public.restaurant_kot_tickets k JOIN public.restaurant_orders o ON o.id=k.order_id WHERE o.session_id=visit AND k.status='preparing')<>1 THEN RAISE EXCEPTION 'KOT status mismatch'; END IF;
  IF (SELECT count(*) FROM public.restaurant_customers WHERE tenant_id='71000000-0000-0000-0000-000000000001' AND phone='+919876543210')<>1 THEN RAISE EXCEPTION 'customer missing or duplicated'; END IF;
 END $$;
 SQL

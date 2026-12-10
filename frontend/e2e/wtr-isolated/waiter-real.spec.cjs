@@ -30,6 +30,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
  const w=await contextFor(browser,waiter),p=await contextFor(browser,owner);
  try{
   const page=await w.context.newPage();
+  await page.setViewportSize({width:390,height:844});
   await page.goto('/waiter');
   const select=page.getByRole('button',{name:'Select table WTR-01'});
   await select.click();
@@ -41,10 +42,23 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await page.getByLabel('Phone number').fill('9876543210');
   await expect(page.getByText('New customer',{exact:true})).toBeVisible();
   await page.getByLabel('Name (optional)').fill('Browser Guest');
-  const opened=page.waitForResponse(x=>x.url().endsWith('/open-scoped')&&x.request().method()==='POST');
+  // Commit the real request, then deliberately lose only its response.
+  let lostPayload,lostReceipt;
+  await page.route('**/open-scoped',async route=>{
+    const response=await route.fetch();
+    expect(response.status()).toBe(200);
+    lostPayload=route.request().postDataJSON();lostReceipt=await response.json();
+    await route.abort('failed');
+  },{times:1});
   await page.getByRole('button',{name:'Start dining session'}).click();
+  await expect(page.getByRole('button',{name:'Recover opening'})).toBeVisible();
+  const opened=page.waitForResponse(x=>x.url().endsWith('/open-scoped')&&x.request().method()==='POST');
+  await page.getByRole('button',{name:'Recover opening'}).click();
   const response=await opened;expect(response.status()).toBe(200);
   const receipt=await response.json(),payload=response.request().postDataJSON(),session=receipt.sessionId;
+  expect(payload).toEqual(lostPayload);expect(receipt).toEqual(lostReceipt);
+  await expect(page.getByRole('button',{name:'Recover opening'})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
   const replay=await status(await w.context.request.post(live+'/'+table+'/open-scoped',{headers:w.headers,data:payload}),200);
   expect(replay.sessionId).toBe(session);
   const review=page.getByRole('button',{name:'Review session for table WTR-01'});
@@ -61,7 +75,15 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const legacy=await status(await p.context.request.get(live+'/sessions/'+session+'/customer',{headers:p.headers}),200);
   expect(legacy.customer.phone).toBe('+919876543210');
   // Use the real POS-authorized API to populate enough rounds for two pages.
-  for(let i=0;i<51;i++)await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:randomUUID(),sessionId:session}}),201);
+  const populated=randomUUID(),menu='79000000-0000-0000-0000-000000000001';
+  const kot='/api/tenants/current/kot';
+  for(let i=0;i<50;i++)await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:randomUUID(),sessionId:session}}),201);
+  await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:populated,sessionId:session}}),201);
+  await status(await p.context.request.post(orders+'/'+populated+'/items',{headers:p.headers,data:{itemId:randomUUID(),menuItemId:menu,version:0,quantity:2,notes:'Less sugar'}}),200);
+  await status(await p.context.request.post(orders+'/'+populated+'/confirm',{headers:p.headers,data:{version:1}}),200);
+  const dispatch=await status(await p.context.request.post(kot+'/dispatch',{headers:p.headers,data:{orderId:populated,dispatchId:randomUUID(),version:2}}),201);
+  expect(dispatch).toHaveLength(1);
+  const ticket=dispatch[0].id;
   await page.getByRole('button',{name:'Refresh floor'}).click();
   await review.click();
   await expect(panel).toContainText('Orders 1–50',{timeout:60000});
@@ -70,6 +92,19 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(panel.getByRole('button',{name:'Next orders'})).toBeDisabled();
   await panel.getByRole('button',{name:'Previous orders'}).click();
   await expect(panel).toContainText('Orders 1–50',{timeout:60000});
+  // Find the populated round on whichever page the server's sort places it.
+  const tea=panel.getByText('2 × Browser Tea',{exact:true});
+  if(!await tea.isVisible())await panel.getByRole('button',{name:'Next orders'}).click();
+  await expect(tea).toBeVisible({timeout:60000});
+  await expect(panel).toContainText('Less sugar');
+  await expect(panel).toContainText('Browser kitchen · queued');
+  expect((await w.context.request.post(kot+'/tickets/'+ticket+'/start',{headers:w.headers,data:{version:0}})).status()).toBe(403);
+  await status(await p.context.request.post(kot+'/tickets/'+ticket+'/start',{headers:p.headers,data:{version:0}}),200);
+  await page.getByRole('button',{name:'Refresh floor'}).click();
+  await review.click();
+  await expect(panel).toBeVisible({timeout:60000});
+  if(!await panel.getByText('2 × Browser Tea',{exact:true}).isVisible())await panel.getByRole('button',{name:'Next orders'}).click();
+  await expect(panel).toContainText('Browser kitchen · preparing',{timeout:60000});
   expect((await w.context.request.post(live+'/'+table+'/close',{headers:w.headers,data:{version:1}})).status()).toBe(403);
   expect((await w.context.request.get(live+'/sessions/'+session+'/customer',{headers:w.headers})).status()).toBe(403);
   expect((await w.context.request.get(live,{headers:{...w.headers,'X-Outlet-Id':other}})).status()).toBe(403);
