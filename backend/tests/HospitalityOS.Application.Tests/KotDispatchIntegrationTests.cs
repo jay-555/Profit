@@ -527,17 +527,86 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(BillingOutcome.Forbidden,(await billing.DetailAsync(scope with {ActorId=foreignActor},billId,ct)).Outcome);
             Assert.Equal(BillingOutcome.Forbidden,(await billing.IssueAsync(scope with {ActorId=foreignActor},issue,ct)).Outcome);
             config[prefix+"Approved"]="true";
+            // WTR-2.7.4e: verify incremental dispatch with mixed ticket states
+            // and physical table changes, using the existing billable rounds.
+            var incrementalTickets=new List<KotTicket>();
+            var incrementalOrders=new List<Guid>();
+            var incrementalDispatches=new List<Guid>();
+            var incrementalTarget=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Incremental merge',4) RETURNING id",("o",outlet),("a",area)))!;
+            var incrementalMove=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Incremental transfer',4) RETURNING id",("o",outlet),("a",area)))!;
+            async Task<string> KitchenRoundSnapshot(Guid id)=>Assert.IsType<string>(await Sql("""
+                SELECT jsonb_build_object(
+                  'tickets',(SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM public.restaurant_kot_tickets t WHERE t.order_id=@id),
+                  'lines',(SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM public.restaurant_kot_lines l WHERE l.order_id=@id),
+                  'events',(SELECT jsonb_agg(to_jsonb(e) ORDER BY e.ticket_id,e.version) FROM public.restaurant_kot_events e WHERE e.order_id=@id)
+                )::text
+                """,("id",id)));
+            var originalServedSnapshot=await KitchenRoundSnapshot(order);
+            async Task VerifyIncremental(decimal expected,long count){
+                var aggregate=await TransferSummary();
+                Assert.Equal(expected,aggregate.ConfirmedSubtotal);Assert.Equal(count,aggregate.ConfirmedCount);
+                Assert.Equal(0m,aggregate.DraftSubtotal);
+                Assert.Equal(originalServedSnapshot,await KitchenRoundSnapshot(order));
+                Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,session,ct));
+                var list=Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,session,0,50,ct)).Data);
+                Assert.Equal(count,(long)list.Orders.Count);
+                var stored=0m;
+                foreach(var h in list.Orders){
+                    var d=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,h.Id,ct)).Data);
+                    Assert.Equal(h,d.Order);stored+=d.Subtotal;
+                }
+                Assert.Equal(expected,stored);
+                Assert.Equal(2L+incrementalTickets.Count,await Sql("""
+                    SELECT count(*) FROM public.restaurant_kot_tickets k
+                    JOIN public.restaurant_orders o ON o.id=k.order_id
+                    WHERE o.session_id=@s AND o.tenant_id=@t AND o.outlet_id=@o
+                    """,("s",session),("t",tenant),("o",outlet)));
+            }
             async Task<BillIssueRequest> PrepareAnother()
             {
                 var id=Guid.NewGuid();
                 Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,session,id,ct)).StatusCode);
                 Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,id,Guid.NewGuid(),menuA,0,1,null,OrderItemAction.Add,ct)).StatusCode);
                 Assert.Equal(200,(await orders.ConfirmAsync(tenant,outlet,actor,id,1,ct)).StatusCode);
-                var sent=await kot.DispatchAsync(tenant,outlet,actor,id,Guid.NewGuid(),2,ct);
-                Assert.Equal(201,sent.StatusCode);
-                var ticket=Assert.Single(sent.Tickets!);
-                foreach(var (action,version) in new[]{("start",0L),("ready",1L),("serve",2L)})
-                    Assert.Equal(200,(await kot.TransitionAsync(tenant,outlet,actor,ticket.Id,version,action,ct)).StatusCode);
+                var olderSnapshots=new Dictionary<Guid,string>();
+                foreach(var previous in incrementalOrders)olderSnapshots.Add(previous,await KitchenRoundSnapshot(previous));
+                var operation=Guid.NewGuid();
+                var dispatchRace=await Task.WhenAll(kot.DispatchAsync(tenant,outlet,actor,id,operation,2,ct),kot.DispatchAsync(tenant,outlet,actor,id,operation,2,ct));
+                Assert.Equal(new[]{200,201},dispatchRace.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+                var ticket=Assert.Single(dispatchRace[0].Tickets!);
+                Assert.Equal(ticket,Assert.Single(dispatchRace[1].Tickets!));
+                Assert.DoesNotContain(ticket.Id,originalTickets.Select(x=>x.Id));
+                Assert.DoesNotContain(ticket.Id,incrementalTickets.Select(x=>x.Id));
+                Assert.Equal(409,(await kot.DispatchAsync(tenant,outlet,actor,id,Guid.NewGuid(),2,ct)).StatusCode);
+                Assert.Equal(1L,await Sql("SELECT count(*) FROM public.restaurant_kot_lines WHERE order_id=@id",("id",id)));
+                foreach(var previous in olderSnapshots)Assert.Equal(previous.Value,await KitchenRoundSnapshot(previous.Key));
+                incrementalOrders.Add(id);incrementalTickets.Add(ticket);incrementalDispatches.Add(operation);
+                await VerifyIncremental(300m+100m*incrementalOrders.Count,1+incrementalOrders.Count);
+                // Move/merge/release while the newest ticket is preparing or ready.
+                Assert.Equal(200,(await kot.TransitionAsync(tenant,outlet,actor,ticket.Id,0,"start",ct)).StatusCode);
+                var preparingSnapshot=await KitchenRoundSnapshot(id);
+                if(incrementalOrders.Count==1){
+                    var source=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table);
+                    Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,table,incrementalMove,source.Version,0,ct)).StatusCode);
+                    table=incrementalMove;
+                }else if(incrementalOrders.Count==2){
+                    var source=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table);
+                    Assert.Equal(204,(await dining.MergeAsync(tenant,outlet,actor,table,incrementalTarget,source.Version,0,ct)).StatusCode);
+                    var members=(await dining.ReadAsync(tenant,outlet,actor,ct)).Where(x=>x.SessionId==session).ToArray();
+                    Assert.Equal(2,members.Length);
+                    var duplicates=await orders.SessionSummariesAsync(tenant,outlet,actor,members.Select(x=>x.SessionId!.Value).ToArray(),ct);
+                    Assert.Equal(await TransferSummary(),Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(duplicates.Data)));
+                }else{
+                    var member=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==incrementalTarget);
+                    Assert.Equal(204,(await dining.ReleaseAsync(tenant,outlet,actor,incrementalTarget,member.Version,ct)).StatusCode);
+                }
+                Assert.Equal(preparingSnapshot,await KitchenRoundSnapshot(id));
+                foreach(var previous in olderSnapshots)Assert.Equal(previous.Value,await KitchenRoundSnapshot(previous.Key));
+                await VerifyIncremental(300m+100m*incrementalOrders.Count,1+incrementalOrders.Count);
+                Assert.Equal(200,(await kot.TransitionAsync(tenant,outlet,actor,ticket.Id,1,"ready",ct)).StatusCode);
+                Assert.Equal(200,(await kot.TransitionAsync(tenant,outlet,actor,ticket.Id,2,"serve",ct)).StatusCode);
+                Assert.Equal("served",Assert.Single(Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,id,ct)).Data)).Status);
+                foreach(var previous in olderSnapshots)Assert.Equal(previous.Value,await KitchenRoundSnapshot(previous.Key));
                 var req=new BillPreviewRequest(id,2,Array.Empty<RequestedItemDiscount>(),null);
                 var p=Assert.IsType<BillPreview>((await billing.PreviewAsync(scope,req,ct)).Data);
                 return new BillIssueRequest(req,Guid.NewGuid(),p.PreviewFingerprint);
@@ -545,6 +614,23 @@ public sealed class KotDispatchIntegrationTests
             var nextA=await PrepareAnother();
             var nextB=await PrepareAnother();
             var cashierIssue=await PrepareAnother();
+            await VerifyIncremental(600m,4);
+            // A draft and its cancellation affect only the draft subtotal;
+            // use the separate closed journey's cancelled records for history coverage.
+            var subtotalProbe=Guid.NewGuid();
+            Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,session,subtotalProbe,ct)).StatusCode);
+            Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,subtotalProbe,Guid.NewGuid(),menuB,0,2,null,OrderItemAction.Add,ct)).StatusCode);
+            var mixedSubtotal=await TransferSummary();
+            Assert.Equal(600m,mixedSubtotal.ConfirmedSubtotal);Assert.Equal(200m,mixedSubtotal.DraftSubtotal);
+            Assert.Equal(1L,mixedSubtotal.DraftCount);Assert.Equal(4L,mixedSubtotal.ConfirmedCount);
+            Assert.Equal(409,(await kot.DispatchAsync(tenant,outlet,actor,subtotalProbe,Guid.NewGuid(),1,ct)).StatusCode);
+            Assert.Empty(Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,subtotalProbe,ct)).Data));
+            Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,subtotalProbe,1,"Subtotal regression",ct)).StatusCode);
+            var cancelledProbe=await TransferSummary();
+            Assert.Equal(600m,cancelledProbe.ConfirmedSubtotal);Assert.Equal(0m,cancelledProbe.DraftSubtotal);
+            Assert.Equal(1L,cancelledProbe.CancelledCount);Assert.Equal(4L,cancelledProbe.ConfirmedCount);
+            Assert.Equal(originalServedSnapshot,await KitchenRoundSnapshot(order));
+
             // Confirmed additional rounds on the original visit after transfer,
             // merge and release are independently billable and retain original identity.
             var multiRoundSummary=await TransferSummary();
@@ -552,7 +638,8 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(600m,multiRoundSummary.ConfirmedSubtotal);
             Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,session,ct));
             var multiRoundOrders=Assert.IsType<OrderPage>((await orders.ListAsync(tenant,outlet,actor,session,0,50,ct)).Data);
-            Assert.Equal(4,multiRoundOrders.Orders.Count);
+            Assert.Equal(5,multiRoundOrders.Orders.Count);
+            Assert.Single(multiRoundOrders.Orders.Where(x=>x.Status=="cancelled"));
             Assert.Contains(originalOrder.Order,multiRoundOrders.Orders);
             Assert.Equal(originalTickets.Select(x=>x.Id).ToArray(),Assert.IsType<KotTicket[]>((await kot.OrderTicketsAsync(tenant,outlet,actor,order,ct)).Data).OrderBy(x=>x.Id).Select(x=>x.Id).ToArray());
             Assert.Equal(BillingOutcome.Conflict,(await billing.IssueAsync(scope,nextA with {OperationId=issue.OperationId},ct)).Outcome);
