@@ -15,9 +15,15 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
     }
     internal static async Task Authorize(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,string permission,CancellationToken ct)
     {
+        // Role/override/assignment mutations through the application lock the tenant
+        // exclusively. Acquire the shared tenant lock BEFORE evaluating permissions,
+        // so a READ COMMITTED request queued behind revocation sees the new grants.
+        await using(var guard=Command(c,tx,"SELECT id FROM public.tenants WHERE id=@tenant AND is_active FOR SHARE",tenant,outlet,actor))
+            if(await guard.ExecuteScalarAsync(ct) is null) throw new LiveDiningAccessException();
         await using var cmd = Command(c,tx,"""
             SELECT 1 FROM public.tenants t JOIN public.outlets o ON o.tenant_id=t.id
             JOIN public.tenant_members m ON m.tenant_id=t.id
+            JOIN public.tenant_roles r ON r.id=m.role_id AND r.tenant_id=m.tenant_id
             WHERE t.id=@tenant AND t.is_active AND o.id=@outlet AND o.is_active
               AND m.user_id=@actor AND m.is_active
               AND @permission = ANY(hospitality_private.effective_permissions(m.id))
@@ -25,7 +31,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                   SELECT 1 FROM public.staff_outlet_assignments a
                   WHERE a.tenant_id=t.id AND a.member_id=m.id AND a.outlet_id=o.id
               ))
-            FOR SHARE OF t,o,m
+            FOR SHARE OF o,m,r
             """,tenant,outlet,actor);
         cmd.Parameters.AddWithValue("permission", permission);
         if(await cmd.ExecuteScalarAsync(ct) is null) throw new LiveDiningAccessException();

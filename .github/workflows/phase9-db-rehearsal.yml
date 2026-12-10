@@ -2,6 +2,8 @@ name: Phase 9 database rehearsal
 on:
   pull_request:
     branches: [feature/phase-9-orders, dev]
+  push:
+    branches: [dev]
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,10 +37,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - name: Rehearse schema and rollback
         run: bash scripts/rehearse-phase9-ci.sh
+      - name: Rehearse employee invitation schema and security gate
+        run: bash scripts/rehearse-emp1-ci.sh
       - name: Rehearse KOT schema and security gate
         run: bash scripts/rehearse-phase10-ci.sh
       - name: Rehearse billing schema and security gate
         run: bash scripts/rehearse-phase11-ci.sh
+      - name: Verify reconciled POS schema contract
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/pos_schema_reconciliation_gate.sql
+      - name: Rehearse POS security hardening
+        run: bash scripts/rehearse-pos-security-ci.sh
       - name: Execute repository and authenticated HTTP integration fixtures
         env:
           HOS_ORDER_TEST_DISPOSABLE: YES
@@ -50,7 +58,7 @@ jobs:
           HOS_ORDER_TEST_OWNER: 20000000-0000-0000-0000-000000000001
           HOS_LIVE_TEST_OWNER: 20000000-0000-0000-0000-000000000001
         run: |
-          dotnet test backend/tests/HospitalityOS.Application.Tests/HospitalityOS.Application.Tests.csproj --filter 'FullyQualifiedName~LiveDiningIntegrationTests|FullyQualifiedName~OrderTransactionIntegrationTests|FullyQualifiedName~DatabaseBackedAuthenticatedHttpLifecycle|FullyQualifiedName~DatabaseBackedConcurrentOrdersAndDiningNotifications|FullyQualifiedName~KotDispatchIntegrationTests|FullyQualifiedName~InventoryIntegrationTests' --results-directory "$RUNNER_TEMP/phase9-results" --logger 'trx;LogFileName=phase9.trx'
+          dotnet test backend/tests/HospitalityOS.Application.Tests/HospitalityOS.Application.Tests.csproj --filter 'FullyQualifiedName~LiveDiningIntegrationTests|FullyQualifiedName~OrderTransactionIntegrationTests|FullyQualifiedName~DatabaseBackedAuthenticatedHttpLifecycle|FullyQualifiedName~DatabaseBackedConcurrentOrdersAndDiningNotifications|FullyQualifiedName~KotDispatchIntegrationTests|FullyQualifiedName~InventoryIntegrationTests|FullyQualifiedName~EmployeeLifecycleIntegrationTests|FullyQualifiedName~EmployeeHttpSecurityTests' --results-directory "$RUNNER_TEMP/phase9-results" --logger 'trx;LogFileName=phase9.trx'
           python3 scripts/verify-phase10-trx.py "$RUNNER_TEMP/phase9-results/phase9.trx"
       - uses: actions/upload-artifact@v4
         if: always()

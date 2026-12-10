@@ -1,5 +1,6 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed, discardPeriodicTasks, fakeAsync, tick } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { of } from 'rxjs';
@@ -61,17 +62,23 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     return fixture;
   }
 
-  it('hides bill issuance when the caller can read bills but cannot manage the restaurant', fakeAsync(() => {
+  it('shows read-only checkout without granting financial mutations', fakeAsync(() => {
     permissions.set(['billing:read', 'orders:read', 'menu:read', 'tables:read', 'tenant:read']);
     const fixture = openConfirmedOrder();
-    expect(fixture.nativeElement.querySelector('app-checkout')).toBeNull();
+    const checkout = fixture.debugElement.query(By.css('app-checkout'));
+    expect(checkout).not.toBeNull();
+    expect(checkout.componentInstance.canCheckout()).toBeFalse();
+    expect(checkout.componentInstance.canCollect()).toBeFalse();
     discardPeriodicTasks();
   }));
 
-  it('shows bill issuance for a caller who can manage the restaurant', fakeAsync(() => {
+  it('enables checkout for a caller with financial permissions', fakeAsync(() => {
     permissions.set(ROLE_PERMISSIONS.owner);
     const fixture = openConfirmedOrder();
-    expect(fixture.nativeElement.querySelector('app-checkout')).not.toBeNull();
+    const checkout = fixture.debugElement.query(By.css('app-checkout'));
+    expect(checkout).not.toBeNull();
+    expect(checkout.componentInstance.canCheckout()).toBeTrue();
+    expect(checkout.componentInstance.canCollect()).toBeTrue();
     discardPeriodicTasks();
   }));
 });

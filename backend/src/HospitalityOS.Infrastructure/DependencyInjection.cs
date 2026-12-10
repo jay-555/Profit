@@ -25,6 +25,13 @@ public static class DependencyInjection
         services.AddSingleton<IDbConnectionFactory, NpgsqlDbConnectionFactory>();
         services.AddScoped<ICurrentUserService, CurrentUserService>();
         services.AddScoped<TenantMembershipRepository>();
+        services.AddScoped<HospitalityOS.Application.Employees.IEmployeeDetailsRepository>(sp=>sp.GetRequiredService<TenantMembershipRepository>());
+        services.AddScoped<HospitalityOS.Application.Employees.IEmployeeInvitationLifecycleRepository>(sp=>sp.GetRequiredService<TenantMembershipRepository>());
+        services.AddScoped<HospitalityOS.Application.Employees.IEmployeeInvitationAcceptanceRepository>(sp=>sp.GetRequiredService<TenantMembershipRepository>());
+        services.AddScoped<HospitalityOS.Application.Employees.IEmployeeInvitationDeliveryRepository>(sp=>sp.GetRequiredService<TenantMembershipRepository>());
+        services.AddHttpClient<HospitalityOS.Application.Employees.IEmployeeInvitationProvider, SupabaseEmployeeInvitationProvider>()
+            .ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler { AllowAutoRedirect=false });
+        services.AddScoped<HospitalityOS.Application.Employees.IEmployeeInvitationRepository>(sp => sp.GetRequiredService<TenantMembershipRepository>());
         services.AddScoped<ITenantMembershipRepository>(sp => sp.GetRequiredService<TenantMembershipRepository>());
         services.AddScoped<ITenantRoleRepository>(sp => sp.GetRequiredService<TenantMembershipRepository>());
         services.AddScoped<IStaffOutletAssignments, StaffOutletAssignments>();
@@ -36,7 +43,11 @@ public static class DependencyInjection
         services.AddScoped<ILiveDiningRepository, LiveDiningRepository>();
         services.AddScoped<IOrderRepository, OrderRepository>();
         services.AddScoped<IKotRepository, KotRepository>();
-        services.AddScoped<IBillingRepository, BillingRepository>();
+        services.AddScoped<BillingRepository>();
+        services.AddScoped<IBillingRepository>(sp => sp.GetRequiredService<BillingRepository>());
+        services.AddScoped<IBillPaymentRepository>(sp => sp.GetRequiredService<BillingRepository>());
+        services.AddScoped<IBillReceiptRepository>(sp => sp.GetRequiredService<BillingRepository>());
+        services.AddScoped<IOrderSettlementRepository>(sp => sp.GetRequiredService<BillingRepository>());
         services.AddScoped<IOutletVariantRepository, OutletVariantRepository>();
         services.AddScoped<IOutletModifierRepository, OutletModifierRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();

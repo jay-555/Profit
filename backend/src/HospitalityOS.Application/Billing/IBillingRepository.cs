@@ -26,10 +26,15 @@ public sealed record BillAuditPage(IReadOnlyList<BillAuditEvent> Events, int Off
 public enum BillingOutcome { Success, Created, Invalid, Forbidden, NotFound, Conflict, Unavailable }
 public sealed record BillingResult<T>(BillingOutcome Outcome, T? Data = default, string? ErrorCode = null) where T : class;
 
+public sealed record HistoricalBill(Guid Id,Guid OrderId,string BillNumber,string Currency,string Status,long TotalMinor,DateTimeOffset IssuedAt,string OrderStatus,bool SessionClosed);
+public sealed record HistoricalBillPage(IReadOnlyList<HistoricalBill> Bills,int Offset,int Limit,bool HasMore);
+
 public interface IBillingRepository
 {
+    Task<BillingResult<HistoricalBillPage>> HistoryAsync(BillingScope scope,string? number,DateTimeOffset? from,DateTimeOffset? to,string? status,int offset,int limit,CancellationToken ct);
     Task<BillingResult<BillPreview>> PreviewAsync(BillingScope scope, BillPreviewRequest request, CancellationToken ct);
     Task<BillingResult<IssuedBill>> IssueAsync(BillingScope scope, BillIssueRequest request, CancellationToken ct);
+    Task<BillingResult<IssuedBill>> ByOrderAsync(BillingScope scope, Guid orderId, CancellationToken ct);
     Task<BillingResult<IssuedBill>> DetailAsync(BillingScope scope, Guid billId, CancellationToken ct);
     Task<BillingResult<BillAuditPage>> EventsAsync(BillingScope scope, Guid billId, int offset, int limit, CancellationToken ct);
 }

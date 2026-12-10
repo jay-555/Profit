@@ -1,0 +1,91 @@
+{
+  "format": 1,
+  "status": "repository-inventory-only",
+  "versioned": [
+    "20261203000001_multi_tenant_foundation.sql",
+    "20261203000002_rbac_and_member_management.sql",
+    "20261204000001_platform_admins.sql",
+    "20261205000001_restaurant_setup.sql",
+    "20261205000002_outlets.sql",
+    "20261205000003_menu_management_v1.sql",
+    "20261205000004_dining_tables.sql",
+    "20261206000001_payment_preferences.sql",
+    "20261206000002_receipt_preferences.sql",
+    "20261206053548_receipt_field_visibility.sql",
+    "20261207063200_tenant_role_permissions.sql",
+    "20261208000001_inventory_management_v1.sql",
+    "20261208000002_restaurant_staff_roles.sql",
+    "20261210000001_cashier_financial_permissions.sql"
+  ],
+  "stages": [
+    {
+      "id": "phase9",
+      "files": [
+        "dining_outlet_integrity.sql",
+        "live_dining_foundation.sql",
+        "dining_session_table_assignments.sql",
+        "dining_assignment_cutover.sql",
+        "outlet_variant_overrides.sql",
+        "outlet_modifier_overrides.sql",
+        "order_foundation.sql",
+        "dining_customers.sql"
+      ],
+      "requires": [
+        "versioned"
+      ],
+      "runner": "scripts/rehearse-phase9-ci.sh"
+    },
+    {
+      "id": "employee",
+      "files": [
+        "staff_invitations.sql"
+      ],
+      "requires": [
+        "phase9"
+      ],
+      "runner": "scripts/rehearse-emp1-ci.sh"
+    },
+    {
+      "id": "kot",
+      "files": [
+        "kot_foundation.sql"
+      ],
+      "requires": [
+        "phase9"
+      ],
+      "runner": "scripts/rehearse-phase10-ci.sh"
+    },
+    {
+      "id": "billing",
+      "files": [
+        "billing_foundation.sql"
+      ],
+      "requires": [
+        "kot"
+      ],
+      "runner": "scripts/rehearse-phase11-ci.sh"
+    },
+    {
+      "id": "payment",
+      "files": [
+        "payment_recording_foundation.sql"
+      ],
+      "requires": [
+        "billing"
+      ],
+      "runner": "scripts/rehearse-phase11-ci.sh"
+    }
+  ],
+  "excluded": [
+    {
+      "file": "restaurant_role_integration.sql",
+      "disposition": "superseded-do-not-apply",
+      "reason": "Versioned tenant_role_permissions migration removes fixed role constraint and revokes client writes; old candidate restores incompatible fixed role check."
+    },
+    {
+      "file": "staff_outlet_assignments.sql",
+      "disposition": "superseded-do-not-apply",
+      "reason": "Versioned tenant_role_permissions migration creates scoped assignments and unique member key; old candidate duplicates objects."
+    }
+  ]
+}

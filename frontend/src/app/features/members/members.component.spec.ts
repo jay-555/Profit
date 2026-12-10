@@ -32,10 +32,13 @@ describe('MembersComponent assignable roles', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
-  it('falls back to the five restaurant roles when the role list is not available', async () => {
+  it('does not advertise unverified roles when the role list is not available', async () => {
     const fixture = await render(jasmine.createSpy().and.rejectWith(new HttpErrorResponse({ status: 404 })));
     const labels = [...fixture.nativeElement.querySelectorAll('#memberRole option')].map(option => (option as HTMLOptionElement).textContent?.trim());
-    expect(labels).toEqual(jasmine.arrayContaining(['Manager', 'Cashier', 'Waiter', 'Kitchen Staff', 'Accountant']));
+    expect(fixture.componentInstance.assignableRoles()).toEqual([]);
+    expect(fixture.componentInstance.errorMessage()).toBeTruthy();
+    expect(labels).not.toContain('Manager');
+    expect(labels).not.toContain('Cashier');
     expect(labels).not.toContain('Chef');
   });
 

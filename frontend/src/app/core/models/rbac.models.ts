@@ -29,6 +29,8 @@ export type Permission =
   | 'kot:create'
   | 'kot:update_status'
   | 'billing:read'
+  | 'billing:checkout'
+  | 'payments:collect'
   | 'properties:read'
   | 'properties:manage'
   | 'bookings:read'
@@ -58,6 +60,8 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'kot:create',
     'kot:update_status',
     'billing:read',
+    'billing:checkout',
+    'payments:collect',
     'members:read',
     'members:manage',
     'properties:read',

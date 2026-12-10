@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
+import { Component, computed, effect, inject, input, output, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
@@ -18,6 +18,8 @@ template:`
 @if(attempt()?.tickets;as tickets){
   <p role="status" class="desk-alert is-info">Kitchen dispatch recorded · {{tickets.length}} ticket(s).</p>
   @for(t of tickets;track t.id){<p class="book-note">{{t.stationName}} · {{t.id.slice(0,8)}} · {{t.status}} (last dispatch response)</p>}
+}@else if(alreadyDispatched()&&!attempt()){
+  <p role="status">Kitchen dispatch already recorded for this order.</p>
 }@else if(review()){
   <p class="desk-alert is-info">Send all confirmed items to their assigned kitchen stations? This action cannot be undone here.</p>
   <div class="book-actions">
@@ -36,6 +38,8 @@ export class KotDispatchComponent {
   readonly orderId=input.required<string>();
   readonly version=input.required<number>();
   readonly disabled=input(false);
+  readonly alreadyDispatched=input(false);
+  readonly dispatched=output<void>();
   readonly busy=signal(false);
   readonly review=signal(false);
   readonly error=signal('');
@@ -49,7 +53,7 @@ export class KotDispatchComponent {
     catch{this.storageFailed.set(true);this.error.set('Kitchen recovery storage unavailable or invalid. Dispatch blocked.');}
   });});}
   async send(){
-    if(this.busy()||this.disabled()||this.storageFailed()||!this.review()||this.attempt()?.tickets)return;
+    if(this.busy()||this.disabled()||this.storageFailed()||!this.review()||this.attempt()?.tickets||(this.alreadyDispatched()&&!this.attempt()))return;
     const key=this.key(),scope=this.scope(),orderId=this.orderId();
     let a=this.attempt();
     try{
@@ -66,7 +70,7 @@ export class KotDispatchComponent {
       if(!validTickets(tickets))throw new Error('Invalid response');
       const completed={...a,tickets};
       localStorage.setItem(key,JSON.stringify(completed));
-      if(this.key()===key)this.attempt.set(completed);
+      if(this.key()===key){this.attempt.set(completed);this.dispatched.emit();}
     }catch(e){if(this.key()===key){
       const info = extractApiErrorInfo(e);
       if (info.status === 409) {

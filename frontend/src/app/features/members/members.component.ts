@@ -1,4 +1,5 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { EmployeeDetailsComponent } from './employee-details.component';
+import { EmployeeInvitationsComponent } from './employee-invitations.component';
 import { Component, OnInit, computed, inject, signal, DestroyRef, effect, ChangeDetectionStrategy } from '@angular/core';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
@@ -6,13 +7,13 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
-import { ROLE_LABELS, TenantMember } from '../../core/models/rbac.models';
+import { TenantMember } from '../../core/models/rbac.models';
 import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 
 @Component({
   selector: 'app-members',
   standalone: true,
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, EmployeeInvitationsComponent, EmployeeDetailsComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [".book-row-actions .member-remove { color: var(--status-danger-ink); border-color: var(--status-danger-border); } .book-table select { width: auto; min-height: 36px; }"],
   template: `
@@ -32,8 +33,9 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
       }
 
       @if (permissionService.hasPermission('members:manage')) {
+        <app-employee-invitations/>
         <section class="book-card">
-          <h2>Add Member</h2>
+          <h2>Add existing registered account</h2>
           <form class="book-filters" (ngSubmit)="addMember()" style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: flex-end;">
             <div style="flex: 2 1 13rem; min-width: 0;">
               <label for="memberEmail">User Email</label>
@@ -110,6 +112,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
                       }
                       @if (permissionService.hasRole(['owner']) && member.role !== 'owner') {
                         <button type="button" [disabled]="saving() || !!editing()" (click)="openAssignments(member)">Manage outlets</button>
+                        @if (!saving() && !editing()) { <app-employee-details [memberId]="member.memberId"/> }
                       }
                       @if (permissionService.hasRole(['owner']) && member.role !== 'owner') {
                         <button type="button" [disabled]="saving() || !!editing()" (click)="changeActivation(member)">{{member.isActive ? 'Deactivate' : 'Reactivate'}}</button>
@@ -264,25 +267,9 @@ export class MembersComponent implements OnInit {
       this.newMemberRole = roles.find(role => role.id === 'staff')?.id ?? '';
     } catch (error) {
       if (request !== this.rolesRequest) return;
-      if (!(error instanceof HttpErrorResponse) || (error.status !== 404 && error.status !== 405)) {
-        this.errorMessage.set(extractApiErrorMessage(error));
-        return;
-      }
-
-      // A frontend reload can precede the API update in local development.
-      const roles: {id: string; label: string}[] = [
-        {id: 'manager', label: ROLE_LABELS.manager},
-        {id: 'cashier', label: ROLE_LABELS.cashier},
-        {id: 'waiter', label: ROLE_LABELS.waiter},
-        {id: 'kitchen_staff', label: ROLE_LABELS.kitchen_staff},
-        {id: 'accountant', label: ROLE_LABELS.accountant},
-        {id: 'admin', label: ROLE_LABELS.admin},
-        {id: 'staff', label: ROLE_LABELS.staff},
-        {id: 'viewer', label: ROLE_LABELS.viewer}
-      ];
-      if (this.permissionService.hasRole(['owner'])) roles.push({id: 'owner', label: 'Owner'});
-      this.assignableRoles.set(roles);
-      this.newMemberRole = 'staff';
+      this.assignableRoles.set([]);
+      this.newMemberRole = '';
+      this.errorMessage.set(extractApiErrorMessage(error));
     }
   }
 

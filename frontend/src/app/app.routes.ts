@@ -1,4 +1,4 @@
-import { DESK_ACCESS } from './core/auth/desk-access';
+import { DESK_ACCESS, POS_ACCESS } from './core/auth/desk-access';
 import { Routes } from '@angular/router';
 import { platformAdminGuard } from './core/admin/platform-admin.guard';
 import { authGuard } from './core/auth/auth.guard';
@@ -30,6 +30,10 @@ export const routes: Routes = [
     path: 'reset-password',
     loadComponent: () =>
       import('./features/auth/reset-password.component').then((m) => m.ResetPasswordComponent)
+  },
+  {
+    path: 'staff/accept-invitation',
+    loadComponent: () => import('./features/auth/employee-acceptance.component').then(m=>m.EmployeeAcceptanceComponent)
   },
   {
     path: 'select-tenant',
@@ -103,6 +107,21 @@ export const routes: Routes = [
           import('./features/dashboard/dashboard.component').then((m) => m.DashboardComponent)
       },
       {
+        path: 'pos',
+        canActivate: [permissionGuard(...POS_ACCESS), setupRequiredGuard],
+        loadComponent: () => import('./features/pos/pos.component').then(m => m.PosComponent)
+      },
+      {
+        path: 'billing/history',
+        canActivate: [permissionGuard(DESK_ACCESS.billingHistory)],
+        loadComponent: () => import('./features/billing/invoice-history.component').then(m => m.InvoiceHistoryComponent)
+      },
+      {
+        path: 'billing/history/:billId',
+        canActivate: [permissionGuard(DESK_ACCESS.billingHistory)],
+        loadComponent: () => import('./features/billing/invoice-detail.component').then(m => m.InvoiceDetailComponent)
+      },
+      {
         path: 'live-tables',
         canActivate: [permissionGuard(DESK_ACCESS.liveTables), setupRequiredGuard],
         loadComponent: () => import('./features/live-tables/live-tables.component').then(m => m.LiveTablesComponent)
@@ -111,6 +130,13 @@ export const routes: Routes = [
         path: 'kitchen',
         canActivate: [permissionGuard(DESK_ACCESS.kitchen), setupRequiredGuard],
         loadComponent: () => import('./features/kitchen/kitchen.component').then(m => m.KitchenComponent)
+      },
+      {
+        path: 'pos/session/:sessionId',
+        data: { pos: true },
+        canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
+        canActivate: [permissionGuard(...POS_ACCESS), setupRequiredGuard],
+        loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
       },
       {
         path: 'orders/session/:sessionId',

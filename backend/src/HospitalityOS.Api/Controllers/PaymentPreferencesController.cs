@@ -22,6 +22,17 @@ public sealed class PaymentPreferencesController(PaymentPreferencesService servi
         return result is null ? NotFound() : Ok(result);
     }
 
+    [HttpGet("collection")]
+    [RequireOutlet(AllowAssigned = true)]
+    [RequirePermission(Permissions.BillingRead)]
+    [RequirePermission(Permissions.PaymentsCollect)]
+    public async Task<IActionResult> Collection(CancellationToken cancellationToken)
+    {
+        if (tenantContext.TenantId is not Guid tenantId) return Forbid();
+        var result = await service.GetAsync(tenantId, cancellationToken);
+        return result is null ? NotFound() : Ok(result);
+    }
+
     [HttpPut]
     [RequirePermission(Permissions.TenantManage)]
     public async Task<IActionResult> Save([FromBody] PaymentPreferencesRequest request, CancellationToken cancellationToken)

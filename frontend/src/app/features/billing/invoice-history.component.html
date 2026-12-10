@@ -1,0 +1,25 @@
+<section class="history-page">
+ <header><p class="book-note">OPERATIONS · BILLING</p><h1 class="book-title">Invoice history</h1><p>Find issued invoices, including invoices from closed dining sessions.</p></header>
+ @if(!allowed()){<p role="alert">Invoice access is unavailable.</p>}
+ @else if(!scope()){<section class="book-card"><h2>Select an outlet</h2><p>Choose an accessible outlet in the restaurant header.</p></section>}
+ @else{
+ <section class="book-card"><h2>{{outlets.selected()?.name}}</h2>
+ <form class="filters" (submit)="$event.preventDefault();search()">
+ <label>Invoice number<input class="desk-input" maxlength="100" [value]="draft().number" (input)="edit('number',$any($event.target).value)" placeholder="Exact invoice number"></label>
+ <label>From date (IST)<input class="desk-input" type="date" [value]="draft().from" (input)="edit('from',$any($event.target).value)"></label>
+ <label>To date (IST)<input class="desk-input" type="date" [value]="draft().to" (input)="edit('to',$any($event.target).value)"></label>
+ <label>Payment status<select class="desk-input" [value]="draft().status" (change)="edit('status',$any($event.target).value)"><option value="">All statuses</option><option value="issued">Issued</option><option value="partially_paid">Partially paid</option><option value="paid">Paid</option></select></label>
+ <div class="book-actions"><button class="book-primary" type="submit">Search invoices</button><button type="button" (click)="reset()">Clear filters</button></div>
+ </form>@if(filterError()){<p role="alert">{{filterError()}}</p>}</section>
+ <section class="book-card" aria-label="Invoice results">
+ <div class="results-header"><h2>Issued invoices</h2><button type="button" [disabled]="current()?.loading" (click)="refresh()">Refresh invoices</button></div>
+ @if(current()?.loading){<p role="status">Loading invoices…</p>}
+ @else if(current()?.error){<p role="alert">{{current()?.error}}</p>}
+ @else if(page();as p){
+ @for(b of p.bills;track b.id){<article class="invoice-row"><div><a [routerLink]="['/billing/history',b.id]" [queryParams]="{outlet:outlets.selected()?.id}">{{b.billNumber}}</a><small>{{b.issuedAt | date:'dd MMM yyyy, h:mm a':'+0530'}} IST</small></div><div><strong>{{b.totalMinor/100 | currency:'INR'}}</strong><small>{{b.status==='partially_paid'?'Partially paid':b.status==='paid'?'Paid':'Issued'}}</small></div><div><small>Order: {{b.orderStatus}}</small><small>{{b.sessionClosed?'Session closed':'Session active'}}</small></div></article>}
+ @empty{<p role="status">No invoices found for these filters.</p>}
+ <div class="book-actions"><button type="button" [disabled]="p.offset===0" (click)="move(-1)">Previous page</button><span>Page {{p.offset/limit+1}}</span><button type="button" [disabled]="!p.hasMore" (click)="move(1)">Next page</button></div>
+ }
+ </section>
+ }
+</section>

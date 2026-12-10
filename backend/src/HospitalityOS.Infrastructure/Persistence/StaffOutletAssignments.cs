@@ -72,6 +72,11 @@ public sealed class StaffOutletAssignments(IConfiguration configuration) : IStaf
             await remove.ExecuteNonQueryAsync(ct);
         await using(var add = Command("INSERT INTO public.staff_outlet_assignments(tenant_id,member_id,outlet_id) SELECT @tenant,@member,id FROM unnest(@ids) AS u(id)"))
             await add.ExecuteNonQueryAsync(ct);
+        await using(var audit=Command("""
+            INSERT INTO public.tenant_role_audit(tenant_id,actor_id,action,target,details)
+            VALUES(@tenant,@actor,'employee.outlets_updated',@member::text,jsonb_build_object('outletCount',cardinality(@ids)))
+            """))
+            await audit.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);
         return true;
     }

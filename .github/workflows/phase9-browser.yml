@@ -2,6 +2,8 @@ name: Phase 9 browser smoke
 on:
   pull_request:
     branches: [feature/phase-9-orders, dev]
+  push:
+    branches: [dev]
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +21,8 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Verify release smoke report gate
+        run: node --test e2e/test-verify-results.cjs
       - run: npm ci
       - name: Install isolated browser test runner
         run: npm install --prefix e2e --no-save --package-lock=false @playwright/test@1.56.1
