@@ -45,6 +45,8 @@ jobs:
         run: bash scripts/rehearse-phase11-ci.sh
       - name: Verify reconciled POS schema contract
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/pos_schema_reconciliation_gate.sql
+      - name: Rehearse POS security hardening
+        run: bash scripts/rehearse-pos-security-ci.sh
       - name: Execute repository and authenticated HTTP integration fixtures
         env:
           HOS_ORDER_TEST_DISPOSABLE: YES
