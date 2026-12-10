@@ -19,7 +19,7 @@ import { OrdersService } from '../../core/tenant/orders.service';
 import { LiveTablesService, LiveTable } from '../../core/tenant/live-tables.service';
 import { OrderWorkspaceStore, orderError } from './order-workspace.store';
 import { CustomDish, validCustomization, estimatedTotal } from './order-customization';
-import { browseMenu, EffectivePrices } from './order-menu';
+import { browseMenu, browseWaiterMenu, EffectivePrices } from './order-menu';
 import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery } from './order-recovery';
@@ -143,7 +143,7 @@ export class OrderWorkspaceComponent {
   readonly canEdit=computed(()=>this.permissions.hasPermission('orders:update')&&this.draftActionAvailable());
   readonly canCancel = computed(() => !this.isWaiter && this.permissions.hasPermission('orders:cancel') && this.draftActionAvailable());
   private draftActionAvailable(): boolean {
-    return !!this.current() && !!this.details() && !this.workspaceLoading() && this.store.editable() && !this.pendingCreate();
+    return (!this.isWaiter||!this.remoteDirty()) && !!this.current() && !!this.details() && !this.workspaceLoading() && this.store.editable() && !this.pendingCreate();
   }
   private readonly pageOffset=signal(0);
   readonly offset=this.pageOffset.asReadonly();
@@ -209,15 +209,15 @@ export class OrderWorkspaceComponent {
   async submitCustomization(){
     const c=this.customization();if(!c||!this.customValid())return;
     const id=c.lineId??crypto.randomUUID();
-    if(c.lineId)await this.store.customize(id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()]);
-    else await this.store.add(id,c.item.id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()]);
+    if(c.lineId)await this.store.customize(id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()],this.isWaiter?this.estimate():undefined);
+    else await this.store.add(id,c.item.id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()],this.isWaiter?this.estimate():undefined);
     if(this.customization()===c&&!this.store.recoveryRequired()&&(this.details()?.order.version??-1)>c.version&&this.details()?.items.some(i=>i.id===id))this.closeCustomization();
   }
   addDish(id:string){
     const item=this.current()?.menu.items.find(i=>i.id===id);
     if(this.unsaved()||!this.canEdit()||!item?.available||this.review())return;
     if(item.requiresSelection){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});this.scrollToControl('#pos-customization-title');return;}
-    void this.store.add(crypto.randomUUID(),id,1);
+    void this.store.add(crypto.randomUUID(),id,1,null,null,[],this.isWaiter?item.price:undefined);
   }
   changeQuantity(line:OrderLine,delta:number){
     if(this.notesEditing()||!this.canEdit()||this.review()||!this.details()?.items.includes(line))return;
@@ -299,7 +299,10 @@ export class OrderWorkspaceComponent {
         this.workspaceLoading.set(false);
         const tables=r.floor.filter(t=>t.sessionId===ctx.session&&t.status==='occupied');
         if(!tables.length){this.failure.set({context:ctx,message:'This dining session is no longer active in the selected outlet.'});return;}
-        this.result.set({context:ctx,menu:browseMenu(r.categories,r.items,ctx.scope,r.prices),page:r.page,tables});
+        try{
+          const menu=this.isWaiter?browseWaiterMenu(r.categories,r.items,ctx.scope,r.prices):browseMenu(r.categories,r.items,ctx.scope,r.prices);
+          this.result.set({context:ctx,menu,page:r.page,tables});
+        }catch{this.failure.set({context:ctx,message:'Menu pricing could not be verified. Refresh workspace before ordering.'});}
       },error:e=>{if(this.context()===ctx){this.workspaceLoading.set(false);this.failure.set({context:ctx,message:orderError(e)});}}});
       cleanup(()=>sub.unsubscribe());
     });

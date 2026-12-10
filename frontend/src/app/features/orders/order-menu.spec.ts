@@ -1,4 +1,4 @@
-import { browseMenu } from './order-menu';
+import { browseMenu, browseWaiterMenu } from './order-menu';
 import { MenuCategory, MenuItem } from '../../core/models/menu.models';
 
 describe('Order menu browsing', () => {
@@ -62,5 +62,15 @@ describe('Order menu browsing', () => {
     expect(result.items.length).toBe(1);
     expect(result.items[0].price).toBe(0);
     expect(result.items[0].available).toBeFalse();
+    const available={...item,outletOverrides:[]};
+    const variant={id:'v',tenantId:'t',menuItemId:'i',name:'Large',price:150,costPrice:0,sku:null,sortOrder:0,isAvailable:true};
+    const withVariant={...available,variants:[variant]};
+    expect(browseWaiterMenu([category],[withVariant],scope,{variants:[],options:[]}).items[0].available).toBeFalse();
+    expect(browseWaiterMenu([category],[withVariant],scope,{variants:[{id:'v',price:0,isAvailable:true}],options:[]}).items[0].variants[0].price).toBe(0);
+    expect(()=>browseWaiterMenu([category],[withVariant],scope,{variants:[{id:'v',price:NaN,isAvailable:true}],options:[]})).toThrow();
+    expect(()=>browseWaiterMenu([category],[available,available],scope,{variants:[],options:[]})).toThrow();
+    expect(browseWaiterMenu([category],[{...available,basePrice:-1}],scope,{variants:[],options:[]}).items).toEqual([]);
+    const required={...available,modifierGroups:[{id:'g',tenantId:'t',menuItemId:'i',name:'Extras',minSelections:1,maxSelections:1,sortOrder:0,options:[]}]};
+    expect(browseWaiterMenu([category],[required],scope,{variants:[],options:[]}).items[0].available).toBeFalse();
   });
 });

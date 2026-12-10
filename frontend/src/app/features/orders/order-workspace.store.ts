@@ -92,13 +92,13 @@ export class OrderWorkspaceStore implements OnDestroy {
     }catch(e){if(this.live(s.scope,seq))this.state.set({...s,error:orderError(e),recovery:true});}
     finally{this.pending.set(false);}
   }
-  add(itemId:string,menuItemId:string,quantity:number,notes:string|null=null,variantId:string|null=null,modifierOptionIds:string[]=[]){
+  add(itemId:string,menuItemId:string,quantity:number,notes:string|null=null,variantId:string|null=null,modifierOptionIds:string[]=[],expectedLineTotal?:number){
     if(!itemId||!menuItemId||!validOrderItem(quantity,notes))return;
-    return this.mutate((s,d)=>this.api.add(s,d.order.id,{itemId,menuItemId,quantity,notes,version:d.order.version,variantId,modifierOptionIds}));
+    return this.mutate((s,d)=>this.api.add(s,d.order.id,{itemId,menuItemId,quantity,notes,version:d.order.version,variantId,modifierOptionIds,...(expectedLineTotal===undefined?{}:{expectedLineTotal})}));
   }
-  customize(itemId:string,quantity:number,notes:string|null,variantId:string|null,modifierOptionIds:string[]){
+  customize(itemId:string,quantity:number,notes:string|null,variantId:string|null,modifierOptionIds:string[],expectedLineTotal?:number){
     if(!validOrderItem(quantity,notes)||!this.details()?.items.some(i=>i.id===itemId))return;
-    return this.mutate((s,d)=>this.api.customize(s,d.order.id,itemId,{quantity,notes,variantId,modifierOptionIds,version:d.order.version}));
+    return this.mutate((s,d)=>this.api.customize(s,d.order.id,itemId,{quantity,notes,variantId,modifierOptionIds,version:d.order.version,...(expectedLineTotal===undefined?{}:{expectedLineTotal})}));
   }
   update(itemId:string,quantity:number,notes:string|null){
     if(!validOrderItem(quantity,notes)||!this.details()?.items.some(i=>i.id===itemId))return;
