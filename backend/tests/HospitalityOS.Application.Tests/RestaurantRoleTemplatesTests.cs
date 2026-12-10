@@ -29,7 +29,8 @@ public class RestaurantRoleTemplatesTests
             });
             foreach (var permission in proposed.Where(permission => !live.Contains(permission)))
             {
-                Assert.Contains(permission, Permissions.Reserved);
+                Assert.True(Permissions.Reserved.Contains(permission) ||
+                    (role == AppRoles.Manager && (permission == Permissions.BillingCheckout || permission == Permissions.PaymentsCollect)));
                 Assert.False(RolePermissions.HasPermission(role, permission));
             }
         }
@@ -46,8 +47,8 @@ public class RestaurantRoleTemplatesTests
             Assert.DoesNotContain(Permissions.RolesManage, grants);
             Assert.DoesNotContain(Permissions.PaymentsRefund, grants);
             Assert.False(RolePermissions.HasPermission(role, Permissions.TenantManage));
-            Assert.False(RolePermissions.HasPermission(role, Permissions.BillingCheckout));
-            Assert.False(RolePermissions.HasPermission(role, Permissions.PaymentsCollect));
+            Assert.Equal(role == AppRoles.Cashier, RolePermissions.HasPermission(role, Permissions.BillingCheckout));
+            Assert.Equal(role == AppRoles.Cashier, RolePermissions.HasPermission(role, Permissions.PaymentsCollect));
             Assert.False(RolePermissions.HasPermission(role, Permissions.DiscountsApply));
             Assert.False(RolePermissions.HasPermission(role, Permissions.ReportsOutletRead));
         }

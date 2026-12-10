@@ -14,8 +14,8 @@
     "20261206053548_receipt_field_visibility.sql",
     "20261207063200_tenant_role_permissions.sql",
     "20261208000001_inventory_management_v1.sql",
-    "20261208000002_restaurant_staff_roles.sql",
-    "20261210000001_cashier_financial_permissions.sql"
+    "20261210000001_cashier_financial_permissions.sql",
+    "20261210000002_restaurant_staff_roles.sql"
   ],
   "stages": [
     {

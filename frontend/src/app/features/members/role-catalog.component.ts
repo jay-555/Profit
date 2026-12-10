@@ -7,7 +7,7 @@ const descriptions: Record<string,string> = {
   staff:'Existing employee operational permissions.',
   viewer:'Existing read-only permissions.',
   manager:'Runs the floor, orders, kitchen tickets, and inventory for an assigned outlet.',
-  cashier:'Reads orders and bills for an assigned outlet.',
+  cashier:'Reads orders, issues bills and collects payments for an assigned outlet.',
   waiter:'Takes orders and sends them to the kitchen.',
   kitchen_staff:'Kitchen order preparation.',
   accountant:'Reads bills. Does not issue them or open reports.'

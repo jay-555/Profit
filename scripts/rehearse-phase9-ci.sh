@@ -34,6 +34,7 @@ for file in supabase/migrations/*.sql; do
   fi
 done
 p -f supabase/tests/permissions_upgrade_gate.sql
+p -f supabase/tests/restaurant_roles_activation_gate.sql
 # Explicitly model the inventory read grant in the disposable Supabase substitute.
 p -c 'GRANT SELECT ON public.inventory_items TO authenticated'
 p -f supabase/tests/tenant_role_permissions_gate.sql

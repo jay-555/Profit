@@ -8,7 +8,7 @@ describe('RoleCatalogComponent', () => {
     expect(ROLE_CATALOG.map(role => role.id)).toEqual(Object.keys(ROLE_PERMISSIONS) as AppRole[]);
   });
 
-  it('shows Cashier as an active role without checkout grants', async () => {
+  it('shows Cashier as an active role with dedicated checkout grants', async () => {
     await TestBed.configureTestingModule({imports:[RoleCatalogComponent]}).compileComponents();
     const fixture = TestBed.createComponent(RoleCatalogComponent);
     fixture.componentInstance.selected.set('cashier');
@@ -17,7 +17,10 @@ describe('RoleCatalogComponent', () => {
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Active');
     expect(text).not.toContain('no effective grants');
-    expect(text).not.toContain('billing:checkout');
+    expect(text).toContain('billing:checkout');
+    expect(fixture.componentInstance.current().grants).toContain('billing:checkout');
+    expect(fixture.componentInstance.current().grants).toContain('payments:collect');
+    expect(fixture.componentInstance.current().grants).not.toContain('tenant:manage');
     expect(fixture.componentInstance.current().grants).toContain('billing:read');
     expect(fixture.componentInstance.current().grants).not.toContain('orders:update');
   });

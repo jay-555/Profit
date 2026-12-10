@@ -135,7 +135,9 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'menu:read',
     'tables:read',
     'orders:read',
-    'billing:read'
+    'billing:read',
+    'billing:checkout',
+    'payments:collect'
   ],
   waiter: [
     'tenant:read',
