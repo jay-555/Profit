@@ -188,6 +188,15 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(cart.getByText('Current order · confirmed')).toBeVisible();
   await expect(cart.getByRole('button',{name:'Send to kitchen',exact:true})).toBeEnabled();
   await cart.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+  const dispatchPanel=cart.getByRole('region',{name:'Kitchen dispatch'});
+  await expect(dispatchPanel).toContainText('2 items');
+  await expect(dispatchPanel).toContainText('390.00');
+  await expect(dispatchPanel).toContainText('before taxes and discounts');
+  const mobileSend=dispatchPanel.getByRole('button',{name:'Confirm send to kitchen'});
+  expect((await mobileSend.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await dispatchPanel.getByRole('button',{name:'Back',exact:true}).click();
+  await expect(dispatchPanel.getByRole('button',{name:'Send to kitchen',exact:true})).toBeEnabled();
+  await dispatchPanel.getByRole('button',{name:'Send to kitchen',exact:true}).click();
   console.log('[WTR acceptance] dispatch recovery');
   let waiterDispatch;
   await page.route('**/kot/dispatch',async route=>{

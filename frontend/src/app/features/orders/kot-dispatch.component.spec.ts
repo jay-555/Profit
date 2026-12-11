@@ -33,6 +33,19 @@ describe('Waiter kitchen dispatch recovery',()=>{
   expect(http.post.calls.mostRecent().args[1]).toEqual(first);
   expect(f.componentInstance.attempt()?.tickets).toEqual([ticket]);f.destroy();
  }));
+ it('shows reviewed subtotal, accessible busy state and authoritative status in waiter mode',fakeAsync(()=>{
+  const f=mount();f.componentRef.setInput('itemCount',2);f.componentRef.setInput('subtotal',390);
+  f.componentInstance.review.set(true);f.detectChanges();
+  expect(f.nativeElement.textContent).toContain('2 items');expect(f.nativeElement.textContent).toContain('390.00');
+  expect(f.nativeElement.textContent).toContain('before taxes and discounts');
+  const response=new Subject<unknown>();http.post.and.returnValue(response);
+  void f.componentInstance.send();f.detectChanges();
+  expect(f.nativeElement.querySelector('section').getAttribute('aria-busy')).toBe('true');
+  response.next([ticket]);response.complete();tick();f.detectChanges();
+  f.componentRef.setInput('alreadyDispatched',true);f.detectChanges();
+  expect(f.nativeElement.textContent).toContain('Kitchen dispatch already recorded for this order.');
+  expect(f.nativeElement.textContent).not.toContain('last dispatch response');f.destroy();
+ }));
  it('blocks another send when authoritative tickets already exist',fakeAsync(()=>{
   const f=mount();f.componentRef.setInput('alreadyDispatched',true);f.detectChanges();
   f.componentInstance.review.set(true);void f.componentInstance.send();tick();expect(http.post).not.toHaveBeenCalled();f.destroy();
