@@ -262,8 +262,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const winnerIndex=dispatchRace.findIndex(x=>x.status()===201);
   const dispatch=await dispatchRace[winnerIndex].json();
   const winner=requests[winnerIndex],loser=requests[1-winnerIndex];
-  const replay=await status(await winner.actor.context.request.post(kot+'/dispatch',{headers:winner.actor.headers,data:{orderId:populated,dispatchId:winner.dispatchId,version:2}}),200);
-  expect(replay).toEqual(dispatch);
+  const dispatchReplay=await status(await winner.actor.context.request.post(kot+'/dispatch',{headers:winner.actor.headers,data:{orderId:populated,dispatchId:winner.dispatchId,version:2}}),200);
+  expect(dispatchReplay).toEqual(dispatch);
   await status(await loser.actor.context.request.post(kot+'/dispatch',{headers:loser.actor.headers,data:{orderId:populated,dispatchId:winner.dispatchId,version:2}}),409);
   expect(await status(await p.context.request.get(orders+'/'+populated,{headers:p.headers}),200)).toEqual(beforeRace);
   const persisted=execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-Atc',
