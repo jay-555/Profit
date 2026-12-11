@@ -85,7 +85,22 @@ public sealed class KotDispatchIntegrationTests
             await Empty();
             await Sql("UPDATE public.kitchen_stations SET is_active=true WHERE id=@id",("id",stationB));
             await Sql("UPDATE public.menu_items SET name='Renamed after confirmation' WHERE id=@id",("id",menuA));
+            // A suppressed audit insert must roll back tickets AND lines, not report success.
+            await Sql("CREATE FUNCTION public.wtr_dispatch_skip_event() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN IF NEW.order_id::text=TG_ARGV[0] THEN RETURN NULL; END IF; RETURN NEW; END; $");
+            try{
+                await Sql("CREATE TRIGGER wtr_dispatch_skip_event BEFORE INSERT ON public.restaurant_kot_events FOR EACH ROW EXECUTE FUNCTION public.wtr_dispatch_skip_event('"+order.ToString("D")+"')");
+                Assert.Equal(409,(await Send(dispatch,3)).StatusCode);
+                await Empty();
+            }finally{
+                await Sql("DROP TRIGGER IF EXISTS wtr_dispatch_skip_event ON public.restaurant_kot_events");
+                await Sql("DROP FUNCTION IF EXISTS public.wtr_dispatch_skip_event()");
+            }
+            var beforeDispatch=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,order,ct)).Data);
             var results=await Task.WhenAll(Send(dispatch,3),Send(dispatch,3));
+            var afterDispatch=Assert.IsType<OrderDetails>((await orders.DetailsAsync(tenant,outlet,actor,order,ct)).Data);
+            Assert.Equal(beforeDispatch.Order,afterDispatch.Order);
+            Assert.Equal(beforeDispatch.Subtotal,afterDispatch.Subtotal);
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(beforeDispatch),System.Text.Json.JsonSerializer.Serialize(afterDispatch));
             Assert.Equal(new[]{200,201},results.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
             Assert.Equal(409,(await Send(Guid.NewGuid(),3)).StatusCode);
             Assert.Equal(2L,await Count("restaurant_kot_tickets"));

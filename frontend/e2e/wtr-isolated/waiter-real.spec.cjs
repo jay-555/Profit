@@ -254,7 +254,21 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:populated,sessionId:session}}),201);
   await status(await p.context.request.post(orders+'/'+populated+'/items',{headers:p.headers,data:{itemId:randomUUID(),menuItemId:menu,version:0,quantity:2,notes:'Less sugar'}}),200);
   await status(await p.context.request.post(orders+'/'+populated+'/confirm',{headers:p.headers,data:{version:1}}),200);
-  const dispatch=await status(await p.context.request.post(kot+'/dispatch',{headers:p.headers,data:{orderId:populated,dispatchId:randomUUID(),version:2}}),201);
+  // Two assigned waiter identities compete for the same confirmed POS order.
+  const beforeRace=await status(await p.context.request.get(orders+'/'+populated,{headers:p.headers}),200);
+  const requests=[w,w2].map(actor=>({actor,dispatchId:randomUUID()}));
+  const dispatchRace=await Promise.all(requests.map(({actor,dispatchId})=>actor.context.request.post(kot+'/dispatch',{headers:actor.headers,data:{orderId:populated,dispatchId,version:2}})));
+  expect(dispatchRace.map(x=>x.status()).sort()).toEqual([201,409]);
+  const winnerIndex=dispatchRace.findIndex(x=>x.status()===201);
+  const dispatch=await dispatchRace[winnerIndex].json();
+  const winner=requests[winnerIndex],loser=requests[1-winnerIndex];
+  const replay=await status(await winner.actor.context.request.post(kot+'/dispatch',{headers:winner.actor.headers,data:{orderId:populated,dispatchId:winner.dispatchId,version:2}}),200);
+  expect(replay).toEqual(dispatch);
+  await status(await loser.actor.context.request.post(kot+'/dispatch',{headers:loser.actor.headers,data:{orderId:populated,dispatchId:winner.dispatchId,version:2}}),409);
+  expect(await status(await p.context.request.get(orders+'/'+populated,{headers:p.headers}),200)).toEqual(beforeRace);
+  const persisted=execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-Atc',
+    "SELECT (SELECT count(*) FROM public.restaurant_kot_tickets WHERE order_id='"+populated+"'),(SELECT count(*) FROM public.restaurant_kot_lines WHERE order_id='"+populated+"'),(SELECT count(*) FROM public.restaurant_kot_events WHERE order_id='"+populated+"')"],{encoding:'utf8'}).trim();
+  expect(persisted).toBe('1|1|1');
   expect(dispatch).toHaveLength(1);
   const ticket=dispatch[0].id;
   await page.getByRole('button',{name:'Refresh floor'}).click();
