@@ -198,7 +198,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(cart.getByRole('alert')).toContainText(/Retry|retry|verified/);
   await cart.getByRole('button',{name:'Refresh kitchen status'}).click();
   await expect(cart.getByText('Kitchen dispatch already recorded for this order.')).toBeVisible();
-  expect(waiterDispatch).toHaveLength(1);
+  expect(waiterDispatch).toHaveLength(2);
+  expect(waiterDispatch.map(t=>t.stationName).sort()).toEqual(['Browser drinks','Browser kitchen']);
   const waiterOrder=await status(await p.context.request.get(orders+'/'+confirmedId,{headers:p.headers}),200);
   expect(waiterOrder.order.status).toBe('confirmed');expect(waiterOrder.subtotal).toBe(390);
   const audit=await status(await p.context.request.get(orders+'/'+confirmedId+'/events',{headers:p.headers}),200);
@@ -208,9 +209,32 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect((await w.context.request.post('/api/tenants/current/kot/dispatch',{headers:{...w.headers,'X-Outlet-Id':other},data:{orderId:confirmedId,dispatchId:randomUUID(),version:waiterOrder.order.version}})).status()).toBe(403);
   expect((await w.context.request.post('/api/tenants/current/kot/dispatch',{headers:w.headers,data:{orderId:confirmedId,dispatchId:randomUUID(),version:waiterOrder.order.version}})).status()).toBe(409);
   expect((await w.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/start',{headers:w.headers,data:{version:0}})).status()).toBe(403);
-  await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/start',{headers:p.headers,data:{version:0}}),200);
-  await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/ready',{headers:p.headers,data:{version:1}}),200);
-  await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/serve',{headers:p.headers,data:{version:2}}),200);
+  // Inspect real station-scoped ticket details and immutable preparation snapshots.
+  const teaTicket=waiterDispatch.find(t=>t.stationName==='Browser kitchen');
+  const coffeeTicket=waiterDispatch.find(t=>t.stationName==='Browser drinks');
+  const detailFor=t=>p.context.request.get('/api/tenants/current/kot/tickets/'+t.id,{headers:p.headers}).then(r=>status(r,200));
+  const teaDetail=await detailFor(teaTicket),coffeeDetail=await detailFor(coffeeTicket);
+  expect(teaDetail.orderId).toBe(confirmedId);expect(coffeeDetail.orderId).toBe(confirmedId);
+  expect(teaDetail.lines).toHaveLength(1);expect(coffeeDetail.lines).toHaveLength(1);
+  expect(teaDetail.lines[0]).toMatchObject({itemName:'Browser Tea',quantity:2,notes:'Waiter browser note',modifiers:[]});
+  expect(coffeeDetail.lines[0]).toMatchObject({itemName:'Browser Coffee',variantName:'Large',quantity:1,modifiers:[{groupName:'Extras',optionName:'Extra milk'}]});
+  // Render the actual KDS, not a mocked ticket response.
+  const kitchenPage=await p.context.newPage();
+  await kitchenPage.goto('/kitchen');
+  await expect(kitchenPage.getByRole('heading',{name:'Kitchen display'})).toBeVisible();
+  const teaCard=kitchenPage.locator('article.kds-ticket').filter({hasText:'Ticket '+teaTicket.id.slice(0,8)});
+  const coffeeCard=kitchenPage.locator('article.kds-ticket').filter({hasText:'Ticket '+coffeeTicket.id.slice(0,8)});
+  await expect(teaCard).toContainText('Instructions: Waiter browser note');
+  await expect(coffeeCard).toContainText('Large');
+  await expect(coffeeCard).toContainText('Extras: Extra milk');
+  await kitchenPage.getByLabel('Kitchen station').selectOption(coffeeTicket.stationId);
+  await expect(teaCard).toHaveCount(0);await expect(coffeeCard).toBeVisible();
+  await kitchenPage.close();
+  for(const t of waiterDispatch){
+    await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/start',{headers:p.headers,data:{version:0}}),200);
+    await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/ready',{headers:p.headers,data:{version:1}}),200);
+    await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/serve',{headers:p.headers,data:{version:2}}),200);
+  }
   // Financial regression through real POS browser and actual bill/payment endpoints.
   console.log('[WTR acceptance] POS financial regression');
   const billing='/api/tenants/current/billing';
