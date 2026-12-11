@@ -86,7 +86,7 @@ public sealed class KotDispatchIntegrationTests
             await Sql("UPDATE public.kitchen_stations SET is_active=true WHERE id=@id",("id",stationB));
             await Sql("UPDATE public.menu_items SET name='Renamed after confirmation' WHERE id=@id",("id",menuA));
             // A suppressed audit insert must roll back tickets AND lines, not report success.
-            await Sql("CREATE FUNCTION public.wtr_dispatch_skip_event() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN IF NEW.order_id::text=TG_ARGV[0] THEN RETURN NULL; END IF; RETURN NEW; END; $");
+            await Sql("CREATE FUNCTION public.wtr_dispatch_skip_event() RETURNS trigger LANGUAGE plpgsql AS $wtr_dispatch$ BEGIN IF NEW.order_id::text=TG_ARGV[0] THEN RETURN NULL; END IF; RETURN NEW; END; $wtr_dispatch$");
             try{
                 await Sql("CREATE TRIGGER wtr_dispatch_skip_event BEFORE INSERT ON public.restaurant_kot_events FOR EACH ROW EXECUTE FUNCTION public.wtr_dispatch_skip_event('"+order.ToString("D")+"')");
                 Assert.Equal(409,(await Send(dispatch,3)).StatusCode);
