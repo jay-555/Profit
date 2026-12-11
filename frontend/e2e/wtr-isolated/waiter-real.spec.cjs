@@ -188,7 +188,10 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   }
   await choice.click({timeout:12000});
   const checkout=pos.getByRole('region',{name:'Checkout workspace'});
+  const previewResponse=pos.waitForResponse(res=>res.url().endsWith('/billing/preview')&&res.request().method()==='POST',{timeout:12000});
   await checkout.getByRole('button',{name:'Preview bill',exact:true}).click();
+  const preview=await status(await previewResponse,200);
+  expect(preview.totals.totalMinor).toBe(40950);
   await checkout.getByRole('button',{name:'Review bill issuance'}).click();
   await checkout.getByRole('button',{name:'Confirm bill issuance'}).click();
   await expect(checkout).toContainText('Bill issued');

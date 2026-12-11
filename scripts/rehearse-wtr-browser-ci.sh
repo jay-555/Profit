@@ -43,7 +43,7 @@ export Billing__Enabled=true Billing__IssuanceEnabled=true Billing__PaymentsEnab
 # Scoped synthetic policy, never applied to hosted configuration.
 python3 - "$tmp/api-policy.json" <<'PY'
 import json,sys
-policy={"Approved":True,"Receipt":{"Approved":True,"Series":"TEST","SellerLegalName":"Test seller","SellerAddress":"Test address","Gstin":"TESTGSTIN"},"Categories":{"standard":{"Treatment":"IntraState","PriceMode":"Exclusive","CgstBps":250,"SgstBps":250,"IgstBps":0}}}
+policy={"Approved":True,"Receipt":{"Approved":True,"Series":"TEST","SellerLegalName":"Test seller","SellerAddress":"Test address","Gstin":"TESTGSTIN"},"Categories":{"food":{"Treatment":"IntraState","PriceMode":"Exclusive","CgstBps":250,"SgstBps":250,"IgstBps":0}}}
 json.dump({"Billing":{"Policies":{"71000000-0000-0000-0000-000000000001":{"74000000-0000-0000-0000-000000000001":policy}}}},open(sys.argv[1],"w"))
 PY
 export Realtime__LiveTablesEnabled=true Realtime__OrdersEnabled=true Realtime__KotEnabled=true
