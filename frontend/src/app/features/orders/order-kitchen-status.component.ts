@@ -22,6 +22,7 @@ export class OrderKitchenStatusComponent {
  readonly orderId=input.required<string>();
  readonly revision=input(0);
  readonly verified=output<boolean>();
+ readonly checked=output<boolean>();
  readonly allServed=output<boolean>();
  readonly retry=signal(0);
  readonly tickets=signal<KitchenTicket[]|null>(null);
@@ -33,9 +34,9 @@ export class OrderKitchenStatusComponent {
  constructor(){
   effect(cleanup=>{
    const s=this.scope(),id=this.orderId();this.revision();this.retry();
-   this.loading.set(true);this.tickets.set(null);this.error.set('');this.verified.emit(false);this.allServed.emit(false);
+   this.loading.set(true);this.tickets.set(null);this.error.set('');this.checked.emit(false);this.verified.emit(false);this.allServed.emit(false);
    const sub=this.http.get<unknown>(environment.apiBaseUrl+'/tenants/current/kot/orders/'+encodeURIComponent(id)+'/tickets',{headers:{'X-Tenant-Id':s.tenantId,'X-Outlet-Id':s.outletId}}).pipe(timeout(15000)).subscribe({
-    next:value=>{this.loading.set(false);if(Array.isArray(value)&&(value.length===0||validTickets(value))){this.tickets.set(value as KitchenTicket[]);this.verified.emit(value.length>0);this.allServed.emit(value.length>0&&value.every(t=>t.status==='served'));}else this.error.set('Kitchen status could not be verified. Refresh before continuing.');},
+    next:value=>{this.loading.set(false);if(Array.isArray(value)&&(value.length===0||validTickets(value))){this.tickets.set(value as KitchenTicket[]);this.verified.emit(value.length>0);this.allServed.emit(value.length>0&&value.every(t=>t.status==='served'));this.checked.emit(true);}else this.error.set('Kitchen status could not be verified. Refresh before continuing.');},
     error:()=>{this.loading.set(false);this.error.set('Kitchen status unavailable. Refresh when the service is available.');}
    });
    cleanup(()=>sub.unsubscribe());

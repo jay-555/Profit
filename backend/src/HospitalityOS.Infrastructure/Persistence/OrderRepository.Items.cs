@@ -22,10 +22,10 @@ public sealed partial class OrderRepository
             var header=await LoadHeader(c,tx,tenant,outlet,order,false,ct);
             return header is null?new(404):new(200,await Details(c,tx,tenant,outlet,header,ct));
         },ct);
-    public Task<OrderDataResult> ChangeItemAsync(Guid tenant,Guid outlet,Guid actor,Guid order,Guid item,Guid? menuItem,long version,int quantity,string? notes,OrderItemAction action,CancellationToken ct,Guid? variantId=null,IReadOnlyList<Guid>? modifierOptionIds=null)
+    public Task<OrderDataResult> ChangeItemAsync(Guid tenant,Guid outlet,Guid actor,Guid order,Guid item,Guid? menuItem,long version,int quantity,string? notes,OrderItemAction action,CancellationToken ct,Guid? variantId=null,IReadOnlyList<Guid>? modifierOptionIds=null,decimal? expectedLineTotal=null)
     {
         var ids=modifierOptionIds?.ToArray()??Array.Empty<Guid>();
-        if(!OrderModifierRules.ValidIds(ids) || (action!=OrderItemAction.Add && action!=OrderItemAction.Customize && ids.Length>0) || order==Guid.Empty || item==Guid.Empty || version<0 || !Enum.IsDefined(action) || variantId==Guid.Empty || (action!=OrderItemAction.Add && action!=OrderItemAction.Customize && variantId.HasValue) ||
+        if((expectedLineTotal.HasValue&&(expectedLineTotal.Value<0||decimal.Round(expectedLineTotal.Value,2)!=expectedLineTotal.Value||action is not (OrderItemAction.Add or OrderItemAction.Customize))) || !OrderModifierRules.ValidIds(ids) || (action!=OrderItemAction.Add && action!=OrderItemAction.Customize && ids.Length>0) || order==Guid.Empty || item==Guid.Empty || version<0 || !Enum.IsDefined(action) || variantId==Guid.Empty || (action!=OrderItemAction.Add && action!=OrderItemAction.Customize && variantId.HasValue) ||
             (action!=OrderItemAction.Remove && !OrderItemRules.Valid(quantity,notes)) ||
             (action==OrderItemAction.Add && (menuItem is null || menuItem==Guid.Empty)))
             return Task.FromResult(new OrderDataResult(400,Error:"Invalid item request."));
@@ -95,6 +95,10 @@ public sealed partial class OrderRepository
                 snapshot.Parameters.AddWithValue("menu",menuItem!.Value);
                 snapshot.Parameters.AddWithValue("ids",ids);
                 if((bool)(await snapshot.ExecuteScalarAsync(ct))! == false) return new(409,Error:"Invalid modifier selection.");
+                if(expectedLineTotal.HasValue){
+                    await using var total=Sql("SELECT i.quantity*(i.unit_price+coalesce((SELECT sum(m.unit_price) FROM public.restaurant_order_item_modifiers m WHERE m.order_item_id=i.id AND m.tenant_id=i.tenant_id AND m.outlet_id=i.outlet_id),0)) FROM public.restaurant_order_items i WHERE i.id=@item AND i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet");
+                    if(await total.ExecuteScalarAsync(ct) is not decimal actual||actual!=expectedLineTotal.Value)return new(409,Error:"Menu price changed. Refresh workspace and review the current price before adding or customizing items.");
+                }
             } else {
                 // Quantity and notes retain snapshots; removal deletes scoped child snapshots first.
                 if(action==OrderItemAction.Remove){

@@ -36,7 +36,7 @@ describe('OrderWorkspaceStore regression',()=>{
   beforeEach(()=>{
     accessRevision.set(0);selectionRevision.set(0);
     selected.set({id:'a',tenantId:'t',isActive:true});user.set({id:'u'});tenant.set({tenantId:'t',role:'owner',permissions:[...ROLE_PERMISSIONS.owner]});
-    api=jasmine.createSpyObj<OrdersService>('OrdersService',['details','add','confirm','cancel']);
+    api=jasmine.createSpyObj<OrdersService>('OrdersService',['details','add','confirm','cancel','create']);
     TestBed.configureTestingModule({providers:[OrderWorkspaceStore,
       {provide:OrdersService,useValue:api},{provide:AuthService,useValue:{user}},
       {provide:TenantService,useValue:{activeTenant:tenant,accessRevision}},
@@ -114,4 +114,8 @@ describe('OrderWorkspaceStore regression',()=>{
     await store.open('order');api.add.and.returnValue(of(details()));
     await store.add('line','menu',1);expect(store.recoveryRequired()).toBeTrue();
   });
+});
+
+describe('Waiter confirmation recovery contract',()=>{
+  it('requires a valid integer order quantity',()=>expect(validOrderItem(1,null)).toBeTrue());
 });

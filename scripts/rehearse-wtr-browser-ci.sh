@@ -38,11 +38,22 @@ export Supabase__Audience=authenticated
 export Supabase__JwtSecret="$(python3 -c 'import secrets;print(secrets.token_hex(48))')"
 export WaiterOpening__FingerprintKey="$(python3 -c 'import secrets,base64;print(base64.b64encode(secrets.token_bytes(32)).decode())')"
 export ConnectionStrings__DefaultConnection='Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable'
-export Database__AutoMigrate=false Orders__Enabled=true Kot__Enabled=true
+export Database__AutoMigrate=false Orders__Enabled=true Kot__Enabled=true OutletPricing__Enabled=true
+export Billing__Enabled=true Billing__IssuanceEnabled=true Billing__PaymentsEnabled=true Billing__SettlementEnabled=true
+# Scoped synthetic policy, never applied to hosted configuration.
+python3 - "$tmp/api-policy.json" <<'PY'
+import json,sys
+policy={"Approved":True,"Receipt":{"Approved":True,"Series":"TEST","SellerLegalName":"Test seller","SellerAddress":"Test address","Gstin":"TESTGSTIN"},"Categories":{"food":{"Treatment":"IntraState","PriceMode":"Exclusive","CgstBps":250,"SgstBps":250,"IgstBps":0}}}
+json.dump({"Billing":{"Policies":{"71000000-0000-0000-0000-000000000001":{"74000000-0000-0000-0000-000000000001":policy}}}},open(sys.argv[1],"w"))
+PY
 export Realtime__LiveTablesEnabled=true Realtime__OrdersEnabled=true Realtime__KotEnabled=true
 export ASPNETCORE_ENVIRONMENT=Testing ASPNETCORE_URLS=http://127.0.0.1:5001
 dotnet build "$tmp/backend/src/HospitalityOS.Api/HospitalityOS.Api.csproj" -o "$tmp/api" > "$RUNNER_TEMP/wtr-browser-results/build.log" 2>&1
-dotnet "$tmp/api/HospitalityOS.Api.dll" > "$RUNNER_TEMP/wtr-browser-results/api.log" 2>&1 &
+python3 - "$tmp/api/appsettings.Testing.json" "$tmp/api-policy.json" <<'PY'
+import json,sys,pathlib
+p=pathlib.Path(sys.argv[1]);d=json.loads(p.read_text()) if p.exists() else {};d.update(json.load(open(sys.argv[2])));p.write_text(json.dumps(d))
+PY
+(cd "$tmp/api" && exec dotnet HospitalityOS.Api.dll) > "$RUNNER_TEMP/wtr-browser-results/api.log" 2>&1 &
 api_pid=$!
 cd "$tmp/frontend"
 npm ci
@@ -75,6 +86,8 @@ BEGIN
  IF (SELECT count(*) FROM public.dining_session_customers WHERE session_id=visit)<>1 THEN RAISE EXCEPTION 'customer link missing'; END IF;
  IF (SELECT count(*) FROM public.restaurant_orders WHERE session_id=visit)<>51 THEN RAISE EXCEPTION 'order count mismatch'; END IF;
  IF (SELECT count(*) FROM public.restaurant_kot_tickets k JOIN public.restaurant_orders o ON o.id=k.order_id WHERE o.session_id=visit AND k.status='preparing')<>1 THEN RAISE EXCEPTION 'KOT status mismatch'; END IF;
+ IF (SELECT count(*) FROM public.restaurant_kot_tickets k JOIN public.restaurant_orders o ON o.id=k.order_id WHERE o.session_id=visit AND k.status='served' AND k.created_by='72000000-0000-0000-0000-000000000001')<>1 THEN RAISE EXCEPTION 'waiter dispatch missing'; END IF;
+ IF (SELECT count(*) FROM public.restaurant_bills b JOIN public.restaurant_orders o ON o.id=b.order_id WHERE o.session_id=visit AND b.status='paid')<>1 THEN RAISE EXCEPTION 'paid bill missing'; END IF;
  IF (SELECT count(*) FROM public.restaurant_customers WHERE tenant_id='71000000-0000-0000-0000-000000000001' AND phone='+919876543210')<>1 THEN RAISE EXCEPTION 'customer missing or duplicated'; END IF;
 END $$;
 SQL

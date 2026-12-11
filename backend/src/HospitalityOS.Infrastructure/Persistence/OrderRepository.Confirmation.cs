@@ -3,9 +3,9 @@ using Npgsql;
 namespace HospitalityOS.Infrastructure.Persistence;
 public sealed partial class OrderRepository
 {
-    public Task<OrderDataResult> ConfirmAsync(Guid tenant,Guid outlet,Guid actor,Guid order,long version,CancellationToken ct)
+    public Task<OrderDataResult> ConfirmAsync(Guid tenant,Guid outlet,Guid actor,Guid order,long version,CancellationToken ct,decimal? expectedSubtotal=null)
     {
-        if(order==Guid.Empty || version<0) return Task.FromResult(new OrderDataResult(400,Error:"Order and expected version are required."));
+        if(order==Guid.Empty || version<0 || (expectedSubtotal.HasValue&&(expectedSubtotal.Value<0||decimal.Round(expectedSubtotal.Value,2)!=expectedSubtotal.Value))) return Task.FromResult(new OrderDataResult(400,Error:"Order and expected version are required."));
         return Data(tenant,outlet,actor,true,async(c,tx)=>{
             var header=await LoadHeader(c,tx,tenant,outlet,order,true,ct);
             if(header is null) return new(404);
@@ -20,6 +20,7 @@ public sealed partial class OrderRepository
                 if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"Dining session is closed.");
             }
             var details=await Details(c,tx,tenant,outlet,header,ct);
+            if(expectedSubtotal.HasValue&&details.Subtotal!=expectedSubtotal.Value)return new(409,Error:"Reviewed subtotal changed. Refresh and review the order again.");
             if(!OrderLifecycle.CanConfirm(header.Status,details.Items.Count)) return new(409,Error:"Cannot confirm an empty order.");
             // Base and variant items. Reject changed prices/tax classification rather than silently repricing.
             // One statement snapshot for all catalog checks. Data acquires the tenant catalog lock;
