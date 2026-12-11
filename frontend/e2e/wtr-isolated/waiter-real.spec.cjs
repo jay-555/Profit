@@ -87,7 +87,14 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   // A notification during creation may require a deliberate second selection.
   const increase=cart.getByRole('button',{name:'Increase Browser Tea'});
   await expect(cart.getByText('Current order · draft')).toBeVisible();
-  if(!await increase.isVisible()){await expect(add).toBeEnabled();await add.click();}
+  // Wait for the initial lazy creation/add chain and any realtime refresh to settle.
+  await expect(add).toBeEnabled();
+  const initialPage=await status(await w.context.request.get(orders+'/session/'+session,{headers:w.headers}),200);
+  expect(initialPage.orders.filter(o=>o.status==='draft')).toHaveLength(1);
+  const initialDraft=await status(await w.context.request.get(orders+'/'+initialPage.orders.find(o=>o.status==='draft').id,{headers:w.headers}),200);
+  expect(initialDraft.items.length).toBeLessThanOrEqual(1);
+  if(initialDraft.items.length===0){await add.click();}
+  await expect(increase).toHaveCount(1);
   await expect(increase).toBeEnabled();await increase.click();
   const notes=cart.getByLabel('Cooking instructions (save before leaving)');
   await notes.fill('Waiter browser note');await cart.getByRole('button',{name:'Save notes'}).click();
@@ -202,7 +209,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await panel.getByRole('button',{name:'Previous orders'}).click();
   await expect(panel).toContainText('Orders 1–50',{timeout:60000});
   // Find the populated round on whichever page the server's sort places it.
-  const tea=panel.getByText('2 × Browser Tea',{exact:true});
+  const tea=panel.getByText('2 × Browser Tea',{exact:true}).first();
   if(!await tea.isVisible())await panel.getByRole('button',{name:'Next orders'}).click();
   await expect(tea).toBeVisible({timeout:60000});
   await expect(panel).toContainText('Less sugar');
@@ -212,7 +219,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await page.getByRole('button',{name:'Refresh floor'}).click();
   await review.click();
   await expect(panel).toBeVisible({timeout:60000});
-  if(!await panel.getByText('2 × Browser Tea',{exact:true}).isVisible())await panel.getByRole('button',{name:'Next orders'}).click();
+  if(!await panel.getByText('2 × Browser Tea',{exact:true}).first().isVisible())await panel.getByRole('button',{name:'Next orders'}).click();
   await expect(panel).toContainText('Browser kitchen · preparing',{timeout:60000});
   expect((await w.context.request.post(live+'/'+table+'/close',{headers:w.headers,data:{version:1}})).status()).toBe(403);
   expect((await w.context.request.get(live+'/sessions/'+session+'/customer',{headers:w.headers})).status()).toBe(403);
