@@ -123,11 +123,24 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   // Change actual outlet price after selection; backend must reject stale expectation.
   execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',"UPDATE public.outlet_variant_overrides SET price_override=190 WHERE variant_id='79100000-0000-0000-0000-000000000001'"]);
   console.log('[WTR acceptance] stale outlet price');
-  const stale=page.waitForResponse(x=>x.url().endsWith('/items')&&x.request().method()==='POST');
-  await custom.getByRole('button',{name:'Add customized item'}).click();
-  expect((await stale).status()).toBe(409);
+  // Independently require the server price guard, even if realtime already
+  // invalidates the browser selection and prevents its request.
+  const beforeStale=await status(await w.context.request.get(orders+'/'+draft.id,{headers:w.headers}),200);
+  const staleItem=randomUUID();
+  const rejected=await w.context.request.post(orders+'/'+draft.id+'/items',{headers:w.headers,data:{
+    itemId:staleItem,menuItemId:'79000000-0000-0000-0000-000000000002',
+    variantId:'79100000-0000-0000-0000-000000000001',
+    modifierOptionIds:['79300000-0000-0000-0000-000000000001'],
+    version:beforeStale.order.version,quantity:1,notes:null,expectedLineTotal:180
+  }});
+  await status(rejected,409);
+  const afterStale=await status(await w.context.request.get(orders+'/'+draft.id,{headers:w.headers}),200);
+  expect(afterStale.order.version).toBe(beforeStale.order.version);
+  expect(afterStale.subtotal).toBe(beforeStale.subtotal);
+  expect(afterStale.items).toEqual(beforeStale.items);
+  // Do not force a click on a stale/disabled UI. Discard the old selection
+  // and reload the catalog before the normal browser add at the new price.
   await custom.getByRole('button',{name:'Close customization'}).click();
-  await cart.getByRole('button',{name:'Refresh order before editing'}).click();
   await page.getByRole('button',{name:'Refresh workspace'}).click();
   await expect(coffee).toBeEnabled();await coffee.click();
   await custom.getByLabel(/Large/).check();await custom.getByLabel(/Extra milk/).check();
