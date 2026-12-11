@@ -208,6 +208,19 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await cart.getByRole('button',{name:'Refresh kitchen status'}).click();
   await expect(cart.getByText('Kitchen dispatch already recorded for this order.')).toBeVisible();
   expect(waiterDispatch).toHaveLength(2);
+  // New browser context has no dispatch receipt; authoritative server tickets
+  // must still prevent sending again. Check the same order on a second device.
+  const freshDevice=await contextFor(browser,waiter);
+  try{
+    const freshPage=await freshDevice.context.newPage();
+    await freshPage.setViewportSize({width:390,height:844});
+    await freshPage.goto(page.url());
+    const freshCart=freshPage.getByRole('complementary',{name:'Session orders'});
+    const freshChoice=freshCart.locator('button.order-choice').filter({hasText:confirmedId.slice(0,8)});
+    await expect(freshChoice).toBeVisible();await freshChoice.click();
+    await expect(freshCart.getByText('Kitchen dispatch already recorded for this order.')).toBeVisible();
+    await expect(freshCart.getByRole('button',{name:'Send to kitchen',exact:true})).toHaveCount(0);
+  }finally{await freshDevice.context.close();}
   expect(waiterDispatch.map(t=>t.stationName).sort()).toEqual(['Browser drinks','Browser kitchen']);
   const waiterOrder=await status(await p.context.request.get(orders+'/'+confirmedId,{headers:p.headers}),200);
   expect(waiterOrder.order.status).toBe('confirmed');expect(waiterOrder.subtotal).toBe(390);

@@ -15,7 +15,7 @@ export function validTickets(value:unknown):value is KitchenTicket[]{
 template:`
 <section class="order-line" [class.waiter-dispatch]="waiterMode()" aria-label="Kitchen dispatch" [attr.aria-busy]="busy()">
 <h3>Kitchen dispatch</h3>
-@if(error()){<p role="alert" class="desk-alert is-error">{{error()}}</p>}
+@if(error() && !(waiterMode() && alreadyDispatched())){<p role="alert" class="desk-alert is-error">{{error()}}</p>}
 @if(waiterMode() && alreadyDispatched()){
   <p role="status" class="book-note">Kitchen dispatch already recorded for this order.</p>
 }@else if(attempt()?.tickets;as tickets){
@@ -24,6 +24,8 @@ template:`
   @else{<p class="book-note">Use Kitchen status above to verify current preparation progress.</p>}
 }@else if(alreadyDispatched()&&(waiterMode()||!attempt())){
   <p role="status">Kitchen dispatch already recorded for this order.</p>
+}@else if(waiterMode() && staleAttempt()){
+  <p role="alert">The saved dispatch belongs to an older order revision. Verify kitchen status and refresh the order. Do not retry against changed items.</p>
 }@else if(review()){
   <p class="desk-alert is-info">Send all confirmed items to their assigned kitchen stations? This action cannot be undone here.</p>
   @if(waiterMode() && itemCount()!==null && subtotal()!==null){<p class="dispatch-summary">{{itemCount()}} items · {{subtotal() | currency:'INR'}} subtotal (before taxes and discounts)</p>}
@@ -60,6 +62,7 @@ export class KotDispatchComponent {
   readonly error=signal('');
   readonly storageFailed=signal(false);
   readonly attempt=signal<Attempt|null>(null);
+  readonly staleAttempt=computed(()=>{const a=this.attempt();return !!a&&!a.tickets&&a.version!==this.version();});
   private readonly http=inject(HttpClient);
   private destroyed=false;
   private readonly key=computed(()=>{const s=this.scope();return ['hos_kot_v1',s.userId,s.tenantId,s.outletId,this.orderId()].join(':');});
@@ -69,7 +72,7 @@ export class KotDispatchComponent {
     catch{this.storageFailed.set(true);this.error.set('Kitchen recovery storage unavailable or invalid. Dispatch blocked.');}
   });});}
   async send(){
-    if(this.busy()||this.disabled()||this.storageFailed()||!this.review()||this.attempt()?.tickets||(this.alreadyDispatched()&&(this.waiterMode()||!this.attempt())))return;
+    if(this.busy()||this.disabled()||this.storageFailed()||(this.waiterMode()&&this.staleAttempt())||!this.review()||this.attempt()?.tickets||(this.alreadyDispatched()&&(this.waiterMode()||!this.attempt())))return;
     const key=this.key(),scope=this.scope(),orderId=this.orderId();
     const live=()=>!this.destroyed&&this.key()===key&&this.scope()===scope;
     let a=this.attempt();
@@ -77,6 +80,7 @@ export class KotDispatchComponent {
       const raw=localStorage.getItem(key);
       if(raw){const saved=JSON.parse(raw) as Attempt;if(!uuid.test(saved.id)||!Number.isSafeInteger(saved.version)||saved.version<0||(saved.tickets!==undefined&&!validTickets(saved.tickets)))throw new Error('Invalid recovery');a=saved;}
       if(a?.tickets){this.attempt.set(a);this.review.set(false);return;}
+      if(this.waiterMode()&&a&&a.version!==this.version()){this.attempt.set(a);this.review.set(false);return;}
       a=a??{id:crypto.randomUUID(),version:this.version()};
       if(!Number.isSafeInteger(a.version)||a.version<0)throw new Error('Invalid version');
       localStorage.setItem(key,JSON.stringify(a));
@@ -86,17 +90,20 @@ export class KotDispatchComponent {
       const tickets=await firstValueFrom(this.http.post<unknown>(environment.apiBaseUrl+'/tenants/current/kot/dispatch',{orderId,dispatchId:a.id,version:a.version},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}}).pipe(timeout(15000)));
       if(!validTickets(tickets))throw new Error('Invalid response');
       const completed={...a,tickets};
-      localStorage.setItem(key,JSON.stringify(completed));
+      // The API response is committed evidence even if persisting the receipt fails.
+      // Keep the original retry key and request authoritative ticket refresh.
+      try{localStorage.setItem(key,JSON.stringify(completed));}catch{if(live())this.storageFailed.set(true);}
       if(live()){this.attempt.set(completed);this.dispatched.emit();}
     }catch(e){if(live()){
       const info = extractApiErrorInfo(e);
       if (info.status === 409) {
         this.error.set(`${info.message} Do not create another dispatch ID.`);
         if(this.waiterMode())this.dispatched.emit();
-      } else if (info.status === 0 || info.status === 503) {
+      } else if (info.status === 0 || (info.status!==undefined && info.status>=500)) {
         this.error.set(`${info.message} Retry the same dispatch when available.`);
       } else if (e instanceof HttpErrorResponse) {
         this.error.set(info.message);
+        if(this.waiterMode())this.dispatched.emit();
       } else {
         this.error.set('Dispatch outcome could not be verified. Retry the same dispatch.');
       }
