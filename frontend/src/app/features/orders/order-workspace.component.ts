@@ -146,7 +146,7 @@ export class OrderWorkspaceComponent {
     }
     this.review.set(null);this.customerConfirmed.set(false);
     if(review.action==='confirm'){
-      await this.store.confirm(this.isWaiter?d.subtotal:undefined);
+      await this.store.confirm(this.isWaiter?d.subtotal:undefined,this.isWaiter?true:undefined);
     }else await this.store.cancel(reason!);
     const expected=review.action==='confirm'?'confirmed':'cancelled';
     if(this.context()===ctx&&this.details()?.order.id===review.id&&this.details()?.order.status===expected&&!this.store.recoveryRequired()){

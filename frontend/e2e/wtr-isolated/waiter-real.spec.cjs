@@ -151,6 +151,18 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await cart.getByRole('button',{name:'Review and confirm'}).click();
   const confirm=cart.getByRole('button',{name:'Confirm order',exact:true});
   await expect(confirm).toBeDisabled();
+  // Direct HTTP calls must not bypass the waiter acknowledgment contract.
+  const reviewState=await status(await w.context.request.get(orders+'/'+draft.id,{headers:w.headers}),200);
+  const confirmPath=orders+'/'+draft.id+'/confirm';
+  for(const data of [
+    {version:reviewState.order.version},
+    {version:reviewState.order.version,expectedSubtotal:reviewState.subtotal},
+    {version:reviewState.order.version,customerAcknowledged:true}
+  ]) await status(await w.context.request.post(confirmPath,{headers:w.headers,data}),400);
+  await status(await w.context.request.post(confirmPath,{headers:w.headers,data:{version:reviewState.order.version,expectedSubtotal:reviewState.subtotal+1,customerAcknowledged:true}}),409);
+  await status(await w.context.request.post(confirmPath,{headers:w.headers,data:{version:reviewState.order.version-1,expectedSubtotal:reviewState.subtotal,customerAcknowledged:true}}),409);
+  const unchanged=await status(await w.context.request.get(orders+'/'+draft.id,{headers:w.headers}),200);
+  expect(unchanged).toEqual(reviewState);
   await cart.getByLabel('I have reviewed these items and quantities with the customer.').check();
   console.log('[WTR acceptance] confirmation recovery');
   let confirmedId;
@@ -179,6 +191,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect(waiterDispatch).toHaveLength(1);
   const waiterOrder=await status(await p.context.request.get(orders+'/'+confirmedId,{headers:p.headers}),200);
   expect(waiterOrder.order.status).toBe('confirmed');expect(waiterOrder.subtotal).toBe(390);
+  const audit=await status(await p.context.request.get(orders+'/'+confirmedId+'/events',{headers:p.headers}),200);
+  expect(audit.events.some(e=>e.eventType==='confirmed'&&e.reason==='customer_acknowledged'&&e.version===waiterOrder.order.version)).toBe(true);
   const teaLine=waiterOrder.items.find(i=>i.itemName==='Browser Tea');expect(teaLine.quantity).toBe(2);expect(teaLine.notes).toBe('Waiter browser note');
   const coffeeLine=waiterOrder.items.find(i=>i.itemName==='Browser Coffee');expect(coffeeLine.unitPrice).toBe(190);expect(coffeeLine.modifiers[0].unitPrice).toBe(0);
   expect((await w.context.request.post('/api/tenants/current/kot/dispatch',{headers:{...w.headers,'X-Outlet-Id':other},data:{orderId:confirmedId,dispatchId:randomUUID(),version:waiterOrder.order.version}})).status()).toBe(403);
@@ -260,6 +274,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   // Revoke actual assigned outlet, then prove server denial and stale UI removal.
   execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',"DELETE FROM public.staff_outlet_assignments WHERE member_id='73000000-0000-0000-0000-000000000001' AND outlet_id='74000000-0000-0000-0000-000000000001'"]);
   expect((await w.context.request.get(live+'/sessions/'+session+'/customer-scoped',{headers:w.headers})).status()).toBe(403);
+  expect((await w.context.request.post(kot+'/dispatch',{headers:w.headers,data:{orderId:populated,dispatchId:randomUUID(),version:2}})).status()).toBe(403);
+  expect((await w.context.request.post(orders+'/'+populated+'/confirm',{headers:w.headers,data:{version:2,expectedSubtotal:200,customerAcknowledged:true}})).status()).toBe(403);
   await page.getByRole('button',{name:'Refresh floor'}).click();
   await expect(panel).toHaveCount(0);
   expect((await p.context.request.get(live+'/'+table,{headers:p.headers})).status()).toBe(200);
