@@ -148,9 +148,6 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await custom.getByRole('button',{name:'Add customized item'}).click();
   await expect(cart.getByText('Browser Coffee · Large',{exact:true})).toBeVisible();
   await expect(cart.getByRole('button',{name:'Review and confirm'})).toBeEnabled();
-  await cart.getByRole('button',{name:'Review and confirm'}).click();
-  const confirm=cart.getByRole('button',{name:'Confirm order',exact:true});
-  await expect(confirm).toBeDisabled();
   // Direct HTTP calls must not bypass the waiter acknowledgment contract.
   const reviewState=await status(await w.context.request.get(orders+'/'+draft.id,{headers:w.headers}),200);
   const confirmPath=orders+'/'+draft.id+'/confirm';
@@ -163,7 +160,20 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await status(await w.context.request.post(confirmPath,{headers:w.headers,data:{version:reviewState.order.version-1,expectedSubtotal:reviewState.subtotal,customerAcknowledged:true}}),409);
   const unchanged=await status(await w.context.request.get(orders+'/'+draft.id,{headers:w.headers}),200);
   expect(unchanged).toEqual(reviewState);
-  await cart.getByLabel('I have reviewed these items and quantities with the customer.').check();
+  // Complete the direct API probes before opening a customer review. A delayed
+  // order notification can invalidate a review; recover through the normal UI,
+  // never force the disabled confirmation or bypass customer acknowledgment.
+  const reviewButton=cart.getByRole('button',{name:'Review and confirm'});
+  const confirm=cart.getByRole('button',{name:'Confirm order',exact:true});
+  const acknowledgment=cart.getByLabel('I have reviewed these items and quantities with the customer.');
+  await expect(async()=>{
+    await page.getByRole('button',{name:'Refresh workspace'}).click();
+    await expect(reviewButton).toBeEnabled({timeout:5000});
+    await reviewButton.click();
+    await expect(confirm).toBeDisabled();
+    await acknowledgment.check();
+    await expect(confirm).toBeEnabled({timeout:3000});
+  }).toPass({timeout:20000});
   console.log('[WTR acceptance] confirmation recovery');
   let confirmedId;
   await page.route('**/orders/*/confirm',async route=>{
