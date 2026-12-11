@@ -251,9 +251,14 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(coffeeCard).toContainText('Extras: Extra milk');
   await kitchenPage.getByLabel('Kitchen station').selectOption(coffeeTicket.stationId);
   await expect(teaCard).toHaveCount(0);await expect(coffeeCard).toBeVisible();
+  // Keep a second real client open for notification-driven KDS refresh.
+  await kitchenPage.getByLabel('Kitchen station').selectOption('');
+  await expect(kitchenPage.getByText(/Live connection: subscribed/)).toBeVisible();
+  await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+teaTicket.id+'/start',{headers:p.headers,data:{version:0}}),200);
+  await expect(kitchenPage.getByRole('region',{name:'preparing',exact:true}).locator('article.kds-ticket').filter({hasText:'Ticket '+teaTicket.id.slice(0,8)})).toBeVisible({timeout:10000});
   await kitchenPage.close();
   for(const t of waiterDispatch){
-    await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/start',{headers:p.headers,data:{version:0}}),200);
+    if(t.id!==teaTicket.id)await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/start',{headers:p.headers,data:{version:0}}),200);
     await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/ready',{headers:p.headers,data:{version:1}}),200);
     await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/serve',{headers:p.headers,data:{version:2}}),200);
   }
