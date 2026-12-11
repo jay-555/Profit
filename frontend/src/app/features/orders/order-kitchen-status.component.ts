@@ -6,7 +6,7 @@ import { OrderScope } from '../../core/models/order.models';
 import { KitchenTicket, validTickets } from './kot-dispatch.component';
 
 @Component({selector:'app-order-kitchen-status',standalone:true,changeDetection:ChangeDetectionStrategy.Eager,template:`
-<section class="order-line" aria-label="Order kitchen status">
+<section class="order-line" aria-label="Order kitchen status" [attr.aria-busy]="loading()">
 <h3>Kitchen status</h3>
 @if(loading()){<p role="status">Checking kitchen tickets…</p>}
 @else if(error()){<p role="status">{{error()}}</p>}
@@ -16,7 +16,7 @@ import { KitchenTicket, validTickets } from './kot-dispatch.component';
  @for(t of rows;track t.id){<p class="book-note">{{t.stationName}} · {{labels[t.status]}} · {{t.id.slice(0,8)}}</p>}}
 }
 <button type="button" [disabled]="loading()" (click)="retry.update(n=>n+1)">Refresh kitchen status</button>
-</section>`})
+</section>`,styles:[`:host button{min-height:44px;white-space:normal}`]})
 export class OrderKitchenStatusComponent {
  readonly scope=input.required<OrderScope & {userId:string}>();
  readonly orderId=input.required<string>();

@@ -148,10 +148,32 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await custom.getByRole('button',{name:'Add customized item'}).click();
   await expect(cart.getByText('Browser Coffee · Large',{exact:true})).toBeVisible();
   await expect(cart.getByRole('button',{name:'Review and confirm'})).toBeEnabled();
-  await cart.getByRole('button',{name:'Review and confirm'}).click();
+  // Direct HTTP calls must not bypass the waiter acknowledgment contract.
+  const reviewState=await status(await w.context.request.get(orders+'/'+draft.id,{headers:w.headers}),200);
+  const confirmPath=orders+'/'+draft.id+'/confirm';
+  for(const data of [
+    {version:reviewState.order.version},
+    {version:reviewState.order.version,expectedSubtotal:reviewState.subtotal},
+    {version:reviewState.order.version,customerAcknowledged:true}
+  ]) await status(await w.context.request.post(confirmPath,{headers:w.headers,data}),400);
+  await status(await w.context.request.post(confirmPath,{headers:w.headers,data:{version:reviewState.order.version,expectedSubtotal:reviewState.subtotal+1,customerAcknowledged:true}}),409);
+  await status(await w.context.request.post(confirmPath,{headers:w.headers,data:{version:reviewState.order.version-1,expectedSubtotal:reviewState.subtotal,customerAcknowledged:true}}),409);
+  const unchanged=await status(await w.context.request.get(orders+'/'+draft.id,{headers:w.headers}),200);
+  expect(unchanged).toEqual(reviewState);
+  // Complete the direct API probes before opening a customer review. A delayed
+  // order notification can invalidate a review; recover through the normal UI,
+  // never force the disabled confirmation or bypass customer acknowledgment.
+  const reviewButton=cart.getByRole('button',{name:'Review and confirm'});
   const confirm=cart.getByRole('button',{name:'Confirm order',exact:true});
-  await expect(confirm).toBeDisabled();
-  await cart.getByLabel('I have reviewed these items and quantities with the customer.').check();
+  const acknowledgment=cart.getByLabel('I have reviewed these items and quantities with the customer.');
+  await expect(async()=>{
+    await page.getByRole('button',{name:'Refresh workspace'}).click();
+    await expect(reviewButton).toBeEnabled({timeout:5000});
+    await reviewButton.click();
+    await expect(confirm).toBeDisabled();
+    await acknowledgment.check();
+    await expect(confirm).toBeEnabled({timeout:3000});
+  }).toPass({timeout:20000});
   console.log('[WTR acceptance] confirmation recovery');
   let confirmedId;
   await page.route('**/orders/*/confirm',async route=>{
@@ -166,6 +188,15 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(cart.getByText('Current order · confirmed')).toBeVisible();
   await expect(cart.getByRole('button',{name:'Send to kitchen',exact:true})).toBeEnabled();
   await cart.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+  const dispatchPanel=cart.getByRole('region',{name:'Kitchen dispatch'});
+  await expect(dispatchPanel).toContainText('2 items');
+  await expect(dispatchPanel).toContainText('390.00');
+  await expect(dispatchPanel).toContainText('before taxes and discounts');
+  const mobileSend=dispatchPanel.getByRole('button',{name:'Confirm send to kitchen'});
+  expect((await mobileSend.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await dispatchPanel.getByRole('button',{name:'Back',exact:true}).click();
+  await expect(dispatchPanel.getByRole('button',{name:'Send to kitchen',exact:true})).toBeEnabled();
+  await dispatchPanel.getByRole('button',{name:'Send to kitchen',exact:true}).click();
   console.log('[WTR acceptance] dispatch recovery');
   let waiterDispatch;
   await page.route('**/kot/dispatch',async route=>{
@@ -176,17 +207,61 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(cart.getByRole('alert')).toContainText(/Retry|retry|verified/);
   await cart.getByRole('button',{name:'Refresh kitchen status'}).click();
   await expect(cart.getByText('Kitchen dispatch already recorded for this order.')).toBeVisible();
-  expect(waiterDispatch).toHaveLength(1);
+  expect(waiterDispatch).toHaveLength(2);
+  // New browser context has no dispatch receipt; authoritative server tickets
+  // must still prevent sending again. Check the same order on a second device.
+  const freshDevice=await contextFor(browser,waiter);
+  try{
+    const freshPage=await freshDevice.context.newPage();
+    await freshPage.setViewportSize({width:390,height:844});
+    await freshPage.goto(page.url());
+    const freshCart=freshPage.getByRole('complementary',{name:'Session orders'});
+    const freshChoice=freshCart.locator('button.order-choice').filter({hasText:confirmedId.slice(0,8)});
+    await expect(freshChoice).toBeVisible();await freshChoice.click();
+    await expect(freshCart.getByText('Kitchen dispatch already recorded for this order.')).toBeVisible();
+    await expect(freshCart.getByRole('button',{name:'Send to kitchen',exact:true})).toHaveCount(0);
+  }finally{await freshDevice.context.close();}
+  expect(waiterDispatch.map(t=>t.stationName).sort()).toEqual(['Browser drinks','Browser kitchen']);
   const waiterOrder=await status(await p.context.request.get(orders+'/'+confirmedId,{headers:p.headers}),200);
   expect(waiterOrder.order.status).toBe('confirmed');expect(waiterOrder.subtotal).toBe(390);
+  const audit=await status(await p.context.request.get(orders+'/'+confirmedId+'/events',{headers:p.headers}),200);
+  expect(audit.events.some(e=>e.eventType==='confirmed'&&e.reason==='customer_acknowledged'&&e.version===waiterOrder.order.version)).toBe(true);
   const teaLine=waiterOrder.items.find(i=>i.itemName==='Browser Tea');expect(teaLine.quantity).toBe(2);expect(teaLine.notes).toBe('Waiter browser note');
   const coffeeLine=waiterOrder.items.find(i=>i.itemName==='Browser Coffee');expect(coffeeLine.unitPrice).toBe(190);expect(coffeeLine.modifiers[0].unitPrice).toBe(0);
   expect((await w.context.request.post('/api/tenants/current/kot/dispatch',{headers:{...w.headers,'X-Outlet-Id':other},data:{orderId:confirmedId,dispatchId:randomUUID(),version:waiterOrder.order.version}})).status()).toBe(403);
   expect((await w.context.request.post('/api/tenants/current/kot/dispatch',{headers:w.headers,data:{orderId:confirmedId,dispatchId:randomUUID(),version:waiterOrder.order.version}})).status()).toBe(409);
   expect((await w.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/start',{headers:w.headers,data:{version:0}})).status()).toBe(403);
-  await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/start',{headers:p.headers,data:{version:0}}),200);
-  await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/ready',{headers:p.headers,data:{version:1}}),200);
-  await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+waiterDispatch[0].id+'/serve',{headers:p.headers,data:{version:2}}),200);
+  // Inspect real station-scoped ticket details and immutable preparation snapshots.
+  const teaTicket=waiterDispatch.find(t=>t.stationName==='Browser kitchen');
+  const coffeeTicket=waiterDispatch.find(t=>t.stationName==='Browser drinks');
+  const detailFor=t=>p.context.request.get('/api/tenants/current/kot/tickets/'+t.id,{headers:p.headers}).then(r=>status(r,200));
+  const teaDetail=await detailFor(teaTicket),coffeeDetail=await detailFor(coffeeTicket);
+  expect(teaDetail.orderId).toBe(confirmedId);expect(coffeeDetail.orderId).toBe(confirmedId);
+  expect(teaDetail.lines).toHaveLength(1);expect(coffeeDetail.lines).toHaveLength(1);
+  expect(teaDetail.lines[0]).toMatchObject({itemName:'Browser Tea',quantity:2,notes:'Waiter browser note',modifiers:[]});
+  expect(coffeeDetail.lines[0]).toMatchObject({itemName:'Browser Coffee',variantName:'Large',quantity:1,modifiers:[{groupName:'Extras',optionName:'Extra milk'}]});
+  // Render the actual KDS, not a mocked ticket response.
+  const kitchenPage=await p.context.newPage();
+  await kitchenPage.goto('/kitchen');
+  await expect(kitchenPage.getByRole('heading',{name:'Kitchen display'})).toBeVisible();
+  const teaCard=kitchenPage.locator('article.kds-ticket').filter({hasText:'Ticket '+teaTicket.id.slice(0,8)});
+  const coffeeCard=kitchenPage.locator('article.kds-ticket').filter({hasText:'Ticket '+coffeeTicket.id.slice(0,8)});
+  await expect(teaCard).toContainText('Instructions: Waiter browser note');
+  await expect(coffeeCard).toContainText('Large');
+  await expect(coffeeCard).toContainText('Extras: Extra milk');
+  await kitchenPage.getByLabel('Kitchen station').selectOption(coffeeTicket.stationId);
+  await expect(teaCard).toHaveCount(0);await expect(coffeeCard).toBeVisible();
+  // Keep a second real client open for notification-driven KDS refresh.
+  await kitchenPage.getByLabel('Kitchen station').selectOption('');
+  await expect(kitchenPage.getByText(/Live connection: subscribed/)).toBeVisible();
+  await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+teaTicket.id+'/start',{headers:p.headers,data:{version:0}}),200);
+  await expect(kitchenPage.getByRole('region',{name:'preparing',exact:true}).locator('article.kds-ticket').filter({hasText:'Ticket '+teaTicket.id.slice(0,8)})).toBeVisible({timeout:10000});
+  await kitchenPage.close();
+  for(const t of waiterDispatch){
+    if(t.id!==teaTicket.id)await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/start',{headers:p.headers,data:{version:0}}),200);
+    await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/ready',{headers:p.headers,data:{version:1}}),200);
+    await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/serve',{headers:p.headers,data:{version:2}}),200);
+  }
   // Financial regression through real POS browser and actual bill/payment endpoints.
   console.log('[WTR acceptance] POS financial regression');
   const billing='/api/tenants/current/billing';
@@ -230,7 +305,21 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:populated,sessionId:session}}),201);
   await status(await p.context.request.post(orders+'/'+populated+'/items',{headers:p.headers,data:{itemId:randomUUID(),menuItemId:menu,version:0,quantity:2,notes:'Less sugar'}}),200);
   await status(await p.context.request.post(orders+'/'+populated+'/confirm',{headers:p.headers,data:{version:1}}),200);
-  const dispatch=await status(await p.context.request.post(kot+'/dispatch',{headers:p.headers,data:{orderId:populated,dispatchId:randomUUID(),version:2}}),201);
+  // Two assigned waiter identities compete for the same confirmed POS order.
+  const beforeRace=await status(await p.context.request.get(orders+'/'+populated,{headers:p.headers}),200);
+  const requests=[w,w2].map(actor=>({actor,dispatchId:randomUUID()}));
+  const dispatchRace=await Promise.all(requests.map(({actor,dispatchId})=>actor.context.request.post(kot+'/dispatch',{headers:actor.headers,data:{orderId:populated,dispatchId,version:2}})));
+  expect(dispatchRace.map(x=>x.status()).sort()).toEqual([201,409]);
+  const winnerIndex=dispatchRace.findIndex(x=>x.status()===201);
+  const dispatch=await dispatchRace[winnerIndex].json();
+  const winner=requests[winnerIndex],loser=requests[1-winnerIndex];
+  const dispatchReplay=await status(await winner.actor.context.request.post(kot+'/dispatch',{headers:winner.actor.headers,data:{orderId:populated,dispatchId:winner.dispatchId,version:2}}),200);
+  expect(dispatchReplay).toEqual(dispatch);
+  await status(await loser.actor.context.request.post(kot+'/dispatch',{headers:loser.actor.headers,data:{orderId:populated,dispatchId:winner.dispatchId,version:2}}),409);
+  expect(await status(await p.context.request.get(orders+'/'+populated,{headers:p.headers}),200)).toEqual(beforeRace);
+  const persisted=execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-Atc',
+    "SELECT (SELECT count(*) FROM public.restaurant_kot_tickets WHERE order_id='"+populated+"'),(SELECT count(*) FROM public.restaurant_kot_lines WHERE order_id='"+populated+"'),(SELECT count(*) FROM public.restaurant_kot_events WHERE order_id='"+populated+"')"],{encoding:'utf8'}).trim();
+  expect(persisted).toBe('1|1|1');
   expect(dispatch).toHaveLength(1);
   const ticket=dispatch[0].id;
   await page.getByRole('button',{name:'Refresh floor'}).click();
@@ -260,6 +349,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   // Revoke actual assigned outlet, then prove server denial and stale UI removal.
   execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',"DELETE FROM public.staff_outlet_assignments WHERE member_id='73000000-0000-0000-0000-000000000001' AND outlet_id='74000000-0000-0000-0000-000000000001'"]);
   expect((await w.context.request.get(live+'/sessions/'+session+'/customer-scoped',{headers:w.headers})).status()).toBe(403);
+  expect((await w.context.request.post(kot+'/dispatch',{headers:w.headers,data:{orderId:populated,dispatchId:randomUUID(),version:2}})).status()).toBe(403);
+  expect((await w.context.request.post(orders+'/'+populated+'/confirm',{headers:w.headers,data:{version:2,expectedSubtotal:200,customerAcknowledged:true}})).status()).toBe(403);
   await page.getByRole('button',{name:'Refresh floor'}).click();
   await expect(panel).toHaveCount(0);
   expect((await p.context.request.get(live+'/'+table,{headers:p.headers})).status()).toBe(200);
