@@ -75,6 +75,9 @@ BEGIN
  UPDATE public.dining_sessions SET billing_revision=billing_revision+1
  WHERE id=NEW.session_id AND billing_mode='session';
  IF FOUND THEN
+  IF EXISTS(SELECT FROM public.dining_sessions WHERE id=NEW.session_id AND closed_at IS NOT NULL) THEN
+   RAISE EXCEPTION 'Session closed' USING ERRCODE='23514';
+  END IF;
   IF EXISTS(SELECT FROM public.restaurant_bills WHERE session_id=NEW.session_id) THEN
    RAISE EXCEPTION 'Session already invoiced' USING ERRCODE='23514';
   END IF;
@@ -184,3 +187,132 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION public.invalidate_round_request(),public.bill_request_blocker(uuid)
  FROM PUBLIC,anon,authenticated;
+
+-- Settlement is a separate, immutable operation. Payments and bill versions
+-- remain unchanged, so payment replay continues to use the same ledger.
+ALTER TABLE public.restaurant_bills ADD UNIQUE(id,session_id,outlet_id,tenant_id);
+CREATE TABLE public.session_settlements (
+ session_id uuid PRIMARY KEY, bill_id uuid NOT NULL UNIQUE,
+ tenant_id uuid NOT NULL, outlet_id uuid NOT NULL, operation_id uuid NOT NULL,
+ actor_id uuid NOT NULL, bill_version bigint NOT NULL CHECK(bill_version>0),
+ settled_at timestamptz NOT NULL DEFAULT now(),
+ orders jsonb NOT NULL CHECK(jsonb_typeof(orders)='array' AND jsonb_array_length(orders)>0),
+ UNIQUE(tenant_id,outlet_id,operation_id),
+ FOREIGN KEY(bill_id,session_id,outlet_id,tenant_id)
+ REFERENCES public.restaurant_bills(id,session_id,outlet_id,tenant_id)
+);
+ALTER TABLE public.session_settlements ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.session_settlements FROM PUBLIC,anon,authenticated;
+CREATE TRIGGER immutable_settlement BEFORE UPDATE OR DELETE ON public.session_settlements
+ FOR EACH ROW EXECUTE FUNCTION public.protect_billing_identity();
+
+-- Called with the scoped session locked. Check the original covered versions
+-- before completion and exactly one version increment at manager closure.
+CREATE FUNCTION public.session_payment_verified(visit uuid, invoice uuid, expected bigint, completed boolean)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+ WITH ledger AS (
+  SELECT resulting_bill_version,remaining_minor,
+   row_number() OVER w AS position, sum(amount_minor) OVER w AS paid
+  FROM public.restaurant_bill_payments WHERE bill_id=invoice
+  WINDOW w AS (ORDER BY resulting_bill_version)
+ )
+ SELECT EXISTS (
+  SELECT FROM public.restaurant_bills b
+  JOIN public.session_bill_requests r ON r.id=b.request_id AND r.status='issued'
+  WHERE b.id=invoice AND b.session_id=visit AND b.status='paid' AND b.currency='INR'
+   AND b.version=expected AND b.total_minor>0
+   AND (SELECT count(*) FROM ledger)=expected
+   AND (SELECT max(paid) FROM ledger)=b.total_minor
+   AND NOT EXISTS(SELECT FROM ledger WHERE position<>resulting_bill_version OR remaining_minor<>b.total_minor-paid)
+ )
+ AND NOT EXISTS(SELECT FROM public.session_bill_requests WHERE session_id=visit AND status='pending')
+ AND EXISTS(SELECT FROM public.restaurant_bill_orders WHERE bill_id=invoice)
+ AND NOT EXISTS(
+  SELECT FROM public.restaurant_orders o
+  LEFT JOIN public.restaurant_bill_orders c ON c.order_id=o.id AND c.bill_id=invoice
+  WHERE o.session_id=visit AND CASE
+   WHEN o.status='cancelled' THEN c.order_id IS NOT NULL
+   WHEN c.order_id IS NULL THEN true
+   WHEN completed THEN o.status<>'completed' OR o.version<>c.order_version+1 OR NOT EXISTS(
+    SELECT FROM public.restaurant_order_events e WHERE e.order_id=o.id AND e.version=o.version AND e.event_type='completed')
+   ELSE o.status<>'confirmed' OR o.version<>c.order_version END
+ )
+ AND NOT EXISTS(
+  SELECT FROM public.restaurant_bill_orders c JOIN public.restaurant_orders o ON o.id=c.order_id
+  LEFT JOIN public.restaurant_order_items i ON i.order_id=o.id
+  LEFT JOIN public.restaurant_bill_lines l ON l.bill_id=invoice AND l.order_item_id=i.id
+  LEFT JOIN public.restaurant_kot_lines k ON k.order_item_id=i.id
+  WHERE c.bill_id=invoice AND (o.session_id<>visit OR l.id IS NULL OR k.ticket_id IS NULL)
+ )
+ AND NOT EXISTS(
+  SELECT FROM public.restaurant_bill_orders c JOIN public.restaurant_kot_tickets k ON k.order_id=c.order_id
+  WHERE c.bill_id=invoice AND (k.status<>'served' OR k.order_version<>c.order_version)
+ )
+$$;
+
+CREATE FUNCTION public.session_ready_to_close(visit uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+ SELECT EXISTS (
+  SELECT FROM public.session_settlements x WHERE x.session_id=visit
+   AND public.session_payment_verified(visit,x.bill_id,x.bill_version,true)
+ ) OR (
+  NOT EXISTS(SELECT FROM public.restaurant_orders WHERE session_id=visit AND status<>'cancelled')
+  AND NOT EXISTS(SELECT FROM public.restaurant_bills WHERE session_id=visit)
+  AND NOT EXISTS(SELECT FROM public.session_bill_requests WHERE session_id=visit AND status='pending')
+ )
+$$;
+CREATE FUNCTION public.guard_session_closure() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+ IF NOT public.session_ready_to_close(NEW.id) THEN
+  RAISE EXCEPTION 'Session settlement required' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER guard_session_closure BEFORE UPDATE OF closed_at ON public.dining_sessions
+ FOR EACH ROW WHEN (OLD.billing_mode='session' AND OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL)
+ EXECUTE FUNCTION public.guard_session_closure();
+
+CREATE FUNCTION public.settle_session(t uuid, outlet uuid, visit uuid, invoice uuid, expected bigint, actor uuid, op uuid)
+RETURNS public.session_settlements LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE result public.session_settlements; versions jsonb;
+BEGIN
+ PERFORM 1 FROM public.dining_sessions WHERE id=visit AND tenant_id=t AND outlet_id=outlet
+  AND billing_mode='session' FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT * INTO result FROM public.session_settlements
+ WHERE tenant_id=t AND outlet_id=outlet AND operation_id=op;
+ IF FOUND THEN
+  IF (result.session_id,result.bill_id,result.bill_version,result.actor_id)
+    IS DISTINCT FROM (visit,invoice,expected,actor) THEN RETURN NULL; END IF;
+  RETURN result;
+ END IF;
+ IF NOT EXISTS(SELECT FROM public.dining_sessions WHERE id=visit AND closed_at IS NULL)
+  OR NOT EXISTS(SELECT FROM public.dining_session_table_assignments WHERE session_id=visit AND released_at IS NULL)
+  OR EXISTS(SELECT FROM public.session_settlements WHERE session_id=visit) THEN RETURN NULL; END IF;
+ PERFORM 1 FROM public.restaurant_orders WHERE session_id=visit ORDER BY id FOR UPDATE;
+ PERFORM 1 FROM public.restaurant_bills WHERE id=invoice AND session_id=visit FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ PERFORM 1 FROM public.restaurant_bill_payments WHERE bill_id=invoice ORDER BY resulting_bill_version FOR UPDATE;
+ PERFORM 1 FROM public.restaurant_kot_tickets k JOIN public.restaurant_orders o ON o.id=k.order_id
+  WHERE o.session_id=visit ORDER BY k.id FOR UPDATE OF k;
+ IF NOT public.session_payment_verified(visit,invoice,expected,false) THEN RETURN NULL; END IF;
+
+ WITH changed AS (
+  UPDATE public.restaurant_orders SET status='completed',version=version+1,updated_at=now()
+  WHERE session_id=visit AND status='confirmed' RETURNING id,version
+ ), events AS (
+  INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id)
+  SELECT id,t,outlet,version,'completed',actor FROM changed RETURNING order_id,version
+ )
+ SELECT jsonb_agg(jsonb_build_object('OrderId',order_id,'Version',version) ORDER BY order_id)
+ INTO versions FROM events;
+ IF jsonb_array_length(versions) IS DISTINCT FROM (SELECT count(*) FROM public.restaurant_bill_orders WHERE bill_id=invoice)
+ THEN RAISE EXCEPTION 'Incomplete settlement' USING ERRCODE='40001'; END IF;
+ INSERT INTO public.session_settlements(session_id,bill_id,tenant_id,outlet_id,operation_id,actor_id,bill_version,orders)
+ VALUES(visit,invoice,t,outlet,op,actor,expected,versions) RETURNING * INTO result;
+ RETURN result;
+END $$;
+REVOKE ALL ON FUNCTION public.session_payment_verified(uuid,uuid,bigint,boolean),
+ public.session_ready_to_close(uuid),public.guard_session_closure(),
+ public.settle_session(uuid,uuid,uuid,uuid,bigint,uuid,uuid) FROM PUBLIC,anon,authenticated;

@@ -262,6 +262,14 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                 }
                 else if(string.Equals(configuration["Orders:Enabled"],"true",StringComparison.OrdinalIgnoreCase))
                     throw new LiveDiningUnavailableException();
+                // Earlier dining-only schemas have no billing mode or settlement function.
+                await using var mode=GroupSql("SELECT to_jsonb(s)->>'billing_mode' FROM public.dining_sessions s WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet");
+                if (await mode.ExecuteScalarAsync(ct) is "session")
+                {
+                    await using var verified=GroupSql("SELECT public.session_ready_to_close(@session)");
+                    if (await verified.ExecuteScalarAsync(ct) is not true)
+                        return new(409,"Verify payment and settle all rounds before closing the session.");
+                }
                 await using var close=GroupSql("UPDATE public.dining_sessions SET closed_at=now(),closed_by=@actor WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL");
                 if(await close.ExecuteNonQueryAsync(ct)!=1) return new(409,"Session conflict.");
             }

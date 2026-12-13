@@ -85,3 +85,11 @@ The existing bill payment endpoint accepts a positive portion of the verified ou
 Session bills expose sessionId, coverage and sourceOrderId on lines. The single orderId and orderVersion are null. Lookup by any covered order returns the same bill. History lists one row per invoice. Receipt reprints use the stored financial and seller snapshots plus the verified ledger. Cash change is tender less the installment amount.
 
 Keep session opening and checkout disabled until settlement and the full browser rehearsal are complete. A paid invoice does not authorize individual order completion or release tables. WTR-6.6 must verify payment and coverage together before completing all covered orders.
+
+## WTR-6.6 settlement and closure
+
+POST /api/tenants/current/billing/sessions/{sessionId}/settle accepts billId, expectedBillVersion and operationId. Use the latest ledger version. Persist the operation ID before submission and retry the exact payload under the same actor. The server checks billing read, checkout, payment collection and the reserved billing:settle permission on every attempt. Billing:SessionSettlementEnabled defaults off and also requires the existing settlement, orders, kitchen and billing flags.
+
+The transaction verifies the positive paid invoice, each payment and remaining balance, the issued request, covered versions, source lines and served tickets. It writes all completion events and one immutable receipt. Settlement preserves the payment version and occupied table assignments. Manager closure verifies the settled versions and ledger again before releasing the group to cleaning. Empty or cancelled-only visits may close without settlement when no bill or pending request exists. Legacy checkout is unchanged.
+
+The disposable SQL gate covers split payments, stale and missing tickets, event collision rollback, exact retry, actor and outlet isolation, closure and two linked tables. The linked-table fixture exercises SQL transitions. Full authenticated API, browser and independent-connection race tests remain pending.

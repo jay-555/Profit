@@ -127,4 +127,63 @@ BEGIN
  UPDATE public.restaurant_bills SET status='paid',version=2 WHERE id=invoice;
  IF (SELECT sum(amount_minor) FROM public.restaurant_bill_payments WHERE bill_id=invoice)<>200
  THEN RAISE EXCEPTION 'Incorrect session ledger'; END IF;
+ -- Link a second table before the settlement checks.
+ INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(o,area,'3',4) RETURNING id INTO tab;
+ INSERT INTO public.live_dining_tables(table_id,tenant_id,outlet_id,status) VALUES(tab,t,o,'occupied');
+ INSERT INTO public.dining_session_table_assignments(session_id,table_id,tenant_id,outlet_id,assigned_by)
+ VALUES(visit,tab,t,o,actor);
+ -- The stale first ticket and missing second ticket must block a paid bill.
+ IF (public.settle_session(t,o,visit,invoice,2,actor,req)).session_id IS NOT NULL
+ THEN RAISE EXCEPTION 'Missing kitchen coverage accepted'; END IF;
+ UPDATE public.restaurant_kot_tickets SET order_version=1 WHERE order_id=first_id;
+ INSERT INTO public.restaurant_kot_tickets(tenant_id,outlet_id,order_id,dispatch_id,order_version,station_id,station_name,created_by,status)
+ VALUES(t,o,second_id,gen_random_uuid(),3,gen_random_uuid(),'Bar',actor,'served');
+ INSERT INTO public.restaurant_kot_lines(ticket_id,order_id,order_item_id,tenant_id,outlet_id,item_name,quantity)
+ SELECT k.id,second_id,i.id,t,o,i.item_name,1 FROM public.restaurant_kot_tickets k
+ JOIN public.restaurant_order_items i ON i.order_id=k.order_id WHERE k.order_id=second_id;
+ BEGIN
+  UPDATE public.dining_sessions SET closed_at=now(),closed_by=actor WHERE id=visit;
+  RAISE EXCEPTION 'Unsettled visit closed';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ IF (public.settle_session(t,gen_random_uuid(),visit,invoice,2,actor,req)).session_id IS NOT NULL
+ THEN RAISE EXCEPTION 'Foreign outlet settled session'; END IF;
+ UPDATE public.restaurant_bill_payments SET remaining_minor=99 WHERE bill_id=invoice AND resulting_bill_version=1;
+ IF (public.settle_session(t,o,visit,invoice,2,actor,req)).session_id IS NOT NULL
+ THEN RAISE EXCEPTION 'Incorrect running balance accepted'; END IF;
+ UPDATE public.restaurant_bill_payments SET remaining_minor=100 WHERE bill_id=invoice AND resulting_bill_version=1;
+ -- Force a unique violation on one event after the multi-order update.
+ BEGIN
+  INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id)
+  VALUES(second_id,t,o,4,'completed',actor);
+  PERFORM public.settle_session(t,o,visit,invoice,2,actor,req);
+  RAISE EXCEPTION 'Event collision did not abort settlement';
+ EXCEPTION WHEN unique_violation THEN NULL; END;
+ IF (SELECT count(*) FROM public.restaurant_orders WHERE session_id=visit AND status='confirmed')<>2
+ OR EXISTS(SELECT FROM public.session_settlements WHERE session_id=visit)
+ THEN RAISE EXCEPTION 'Partial settlement survived collision'; END IF;
+ IF public.session_ready_to_close(visit) THEN RAISE EXCEPTION 'Paid alone allowed closure'; END IF;
+ IF (public.settle_session(t,o,visit,invoice,1,actor,req)).session_id IS NOT NULL
+ THEN RAISE EXCEPTION 'Stale bill accepted'; END IF;
+ IF (public.settle_session(t,o,visit,invoice,2,actor,req)).session_id IS DISTINCT FROM visit
+ THEN RAISE EXCEPTION 'Settlement failed'; END IF;
+ IF (public.settle_session(t,o,visit,invoice,2,actor,req)).session_id IS DISTINCT FROM visit
+ OR (public.settle_session(t,o,visit,invoice,2,actor,gen_random_uuid())).session_id IS NOT NULL
+ OR (SELECT count(*) FROM public.restaurant_order_events WHERE order_id IN (first_id,second_id) AND event_type='completed')<>2
+ OR NOT public.session_ready_to_close(visit) THEN RAISE EXCEPTION 'Invalid settlement replay or completion'; END IF;
+ IF (public.settle_session(t,o,visit,invoice,2,gen_random_uuid(),req)).session_id IS NOT NULL
+ THEN RAISE EXCEPTION 'Foreign actor replayed settlement'; END IF;
+ IF (SELECT count(*) FROM public.dining_session_table_assignments a JOIN public.live_dining_tables l USING(table_id)
+     WHERE a.session_id=visit AND a.released_at IS NULL AND l.status='occupied')<>2
+ THEN RAISE EXCEPTION 'Settlement released a table'; END IF;
+ UPDATE public.dining_sessions SET closed_at=now(),closed_by=actor WHERE id=visit;
+ IF (public.settle_session(t,o,visit,invoice,2,actor,req)).session_id IS DISTINCT FROM visit
+ THEN RAISE EXCEPTION 'Replay after close failed'; END IF;
+ UPDATE public.dining_session_table_assignments SET released_at=now(),released_by=actor
+ WHERE session_id=visit AND tenant_id=t AND outlet_id=o AND released_at IS NULL;
+ UPDATE public.live_dining_tables SET status='cleaning',version=version+1,updated_at=now()
+ WHERE table_id IN (SELECT table_id FROM public.dining_session_table_assignments WHERE session_id=visit)
+ AND tenant_id=t AND outlet_id=o AND status='occupied';
+ IF (SELECT count(*) FROM public.dining_session_table_assignments a JOIN public.live_dining_tables l USING(table_id)
+     WHERE a.session_id=visit AND a.released_at IS NOT NULL AND l.status='cleaning')<>2
+ THEN RAISE EXCEPTION 'Linked table closure incomplete'; END IF;
 END $test$;
