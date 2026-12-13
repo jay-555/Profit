@@ -79,6 +79,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     permissions.set([...ROLE_PERMISSIONS.cashier,'kot:create','guests:read','guests:manage']);
     const fixture=openConfirmedOrder();
     expect(fixture.componentInstance.isWaiter).toBeTrue();
+    expect(fixture.debugElement.query(By.css('app-waiter-payable'))).toBeNull();
     expect(fixture.debugElement.query(By.css('app-checkout'))).toBeNull();
     expect(fixture.debugElement.query(By.css('app-kot-dispatch'))).toBeNull();
     expect(fixture.debugElement.query(By.css('app-dining-customer'))).toBeNull();

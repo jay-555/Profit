@@ -133,6 +133,9 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const draftEstimate=await status(await readEstimate(),200);
   expect(draftEstimate).toMatchObject({sessionId:session,currency:'INR',issued:false,draftSubtotalMinor:20000});
   expect(draftEstimate.confirmedPayableMinor).toBeNull();
+  const estimatePanel=page.getByRole('status',{name:'Session estimate'});
+  await expect(estimatePanel).toContainText('No confirmed items');
+  await expect(estimatePanel).toContainText('₹200.00');
   expect((await w.context.request.get(estimatePath,{headers:{...w.headers,'X-Outlet-Id':other}})).status()).toBe(403);
   const itemPath=orders+'/'+draft.id+'/items/'+stored.items[0].id;
   console.log('[WTR acceptance] concurrent cart');
@@ -266,6 +269,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect(estimateResponse.headers()['cache-control']).toContain('no-store');
   const unservedEstimate=await status(estimateResponse,200);
   expect(unservedEstimate).toMatchObject({draftSubtotalMinor:0,confirmedPayableMinor:40950});
+  await expect(estimatePanel).toContainText('₹409.50');
+  await expect(estimatePanel).toContainText('₹0.00');
   expect(unservedEstimate.revision).not.toBe(draftEstimate.revision);
   expect((await status(await readEstimate(),200)).revision).toBe(unservedEstimate.revision);
   const createdRound=page.waitForResponse(res=>res.request().method()==='POST'&&new URL(res.url()).pathname===orders);

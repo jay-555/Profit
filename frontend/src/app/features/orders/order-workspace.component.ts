@@ -1,3 +1,5 @@
+import { WaiterPayableComponent } from './waiter-payable.component';
+import { WAITER_WORKSPACE_READY } from '../../core/auth/waiter-workspace.guard';
 import { OrderKitchenStatusComponent } from './order-kitchen-status.component';
 import { CheckoutComponent } from './checkout.component';
 import { PermissionService } from '../../core/auth/permission.service';
@@ -24,7 +26,7 @@ import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
 
-@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
+@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
   templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./waiter-rounds.css']})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
@@ -91,6 +93,17 @@ export class OrderWorkspaceComponent {
   private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[]}|null>(null);
   private readonly failure=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;message:string}|null>(null);
   private readonly reload=signal(0);
+  readonly payableEnabled=computed(()=>{
+    const grants:readonly string[]=this.permissions.permissions();
+    return this.isWaiter && WAITER_WORKSPACE_READY && grants.includes('dining:payable_read');
+  });
+  readonly payableBlocked=computed(()=>this.remoteDirty()||this.workspaceLoading()||this.store.busy()||
+    this.store.loading()||this.store.recoveryRequired()||!!this.pendingCreate()||!!this.confirmationPending()||
+    this.confirmationStorageFailed()||!!this.storageError()||this.initializingCart());
+  readonly payableRevision=computed(()=>{
+    const order=this.details()?.order;
+    return [this.reload(),order?.id,order?.version].join(':');
+  });
   readonly current=computed(()=>{const r=this.result();return r&&r.context===this.context()?r:null;});
   readonly error=computed(()=>{const f=this.failure();return f&&f.context===this.context()?f.message:'';});
   readonly category=signal('');
