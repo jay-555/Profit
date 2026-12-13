@@ -6,7 +6,7 @@ INSERT INTO auth.users(id,email) VALUES
  ('72000000-0000-0000-0000-000000000001','waiter@fixture.invalid'),
  ('72000000-0000-0000-0000-000000000002','owner@fixture.invalid');
 INSERT INTO public.tenants(id,name,slug) VALUES ('71000000-0000-0000-0000-000000000001','WTR browser fixture','wtr-browser-fixture');
-UPDATE public.tenant_roles SET permission_keys=permission_keys || ARRAY['dining:open_session','dining:customer_attach','dining:customer_read'] WHERE tenant_id='71000000-0000-0000-0000-000000000001' AND role_key='waiter';
+UPDATE public.tenant_roles SET permission_keys=permission_keys || ARRAY['dining:open_session','dining:customer_attach','dining:customer_read','dining:payable_read'] WHERE tenant_id='71000000-0000-0000-0000-000000000001' AND role_key='waiter';
 INSERT INTO public.tenant_members(id,tenant_id,user_id,role) VALUES
  ('73000000-0000-0000-0000-000000000001','71000000-0000-0000-0000-000000000001','72000000-0000-0000-0000-000000000001','waiter'),
  ('73000000-0000-0000-0000-000000000002','71000000-0000-0000-0000-000000000001','72000000-0000-0000-0000-000000000002','owner');

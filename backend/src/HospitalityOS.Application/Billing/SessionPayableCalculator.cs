@@ -10,6 +10,11 @@ public sealed record DiningRound(Guid SessionId, Guid OrderId, long Version, str
 public sealed record SessionEstimate(Guid SessionId, DateTimeOffset AsOf, string Revision,
     string CalculationVersion, long DraftSubtotalMinor, long? ConfirmedPayableMinor);
 
+public interface ISessionPayableRepository
+{
+    Task<BillingResult<SessionEstimate>> EstimateAsync(BillingScope scope, Guid sessionId, CancellationToken ct);
+}
+
 public static class SessionPayableCalculator
 {
     public static SessionEstimate Calculate(Guid sessionId, DateTimeOffset asOf, bool active,

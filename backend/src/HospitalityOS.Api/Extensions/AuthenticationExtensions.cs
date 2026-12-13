@@ -39,6 +39,12 @@ public static class AuthenticationExtensions
                     new PermissionRequirement(Permissions.TablesRead),
                     new PermissionRequirement(Permissions.DiningCustomerRead)));
 
+            options.AddPolicy("WtrSessionPayable", policy =>
+                policy.RequireAuthenticatedUser().AddRequirements(
+                    new PermissionRequirement(Permissions.TablesRead),
+                    new PermissionRequirement(Permissions.OrdersRead),
+                    new PermissionRequirement(Permissions.DiningPayableRead)));
+
             foreach (var permission in Permissions.All)
             {
                 options.AddPolicy(permission, policy =>
