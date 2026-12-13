@@ -56,16 +56,20 @@ export class OrderWorkspaceComponent {
   readonly cartCount=computed(()=>this.details()?.items.reduce((sum,line)=>sum+line.quantity,0)??0);
   private readonly host:ElementRef<HTMLElement>=inject(ElementRef);
   private cartFrame:number|undefined;
+  private pendingJump?:string;
   jumpToWaiterSection(section:'menu'|'rounds'|'order'){
     if(!this.isWaiter)return;
     this.scrollToControl(section==='menu'?'#pos-menu-search':section==='rounds'?'#session-orders-panel h2':'#selected-round');
   }
-  private scrollToControl(selector:string){
+  private scrollToControl(selector:string,restore=false){
     if(!this.isPos&&!this.isWaiter)return;
+    if(this.isWaiter)this.pendingJump=selector;
     if(this.cartFrame!==undefined)cancelAnimationFrame(this.cartFrame);
     this.cartFrame=requestAnimationFrame(()=>{
       this.cartFrame=undefined;
       const root:HTMLElement=this.host.nativeElement;
+      this.pendingJump=undefined;
+      if(restore && root.ownerDocument.activeElement!==root.ownerDocument.body)return;
       const toggle=root.querySelector<HTMLElement>('.pos-cart-toggle');
       if(!this.isWaiter&&(!toggle||!toggle.getClientRects().length))return;
       const target=root.querySelector<HTMLElement>(selector);
@@ -382,6 +386,15 @@ export class OrderWorkspaceComponent {
     });
     effect(cleanup=>{
       const ctx=this.context();this.reload();const offset=this.pageOffset();
+      // A subscription refresh removes the workspace while the scoped reads run.
+      // Resume only the same visit's shortcut, without stealing focus from another control.
+      const resume=untracked(()=>{
+        if(!this.isWaiter||!ctx||this.current()?.context!==ctx)return;
+        const root=this.host.nativeElement;
+        const active=root.ownerDocument.activeElement;
+        return this.pendingJump??['#pos-menu-search','#session-orders-panel h2','#selected-round']
+          .find(selector=>root.querySelector(selector)===active);
+      });
       untracked(()=>{this.result.set(null);this.failure.set(null);this.workspaceLoading.set(!!ctx);});
       if(!ctx)return;
       const headers={'X-Tenant-Id':ctx.scope.tenantId,'X-Outlet-Id':ctx.scope.outletId};
@@ -400,6 +413,7 @@ export class OrderWorkspaceComponent {
         try{
           const menu=this.isWaiter?browseWaiterMenu(r.categories,r.items,ctx.scope,r.prices):browseMenu(r.categories,r.items,ctx.scope,r.prices);
           this.result.set({context:ctx,menu,page:r.page,tables});
+          if(resume)this.scrollToControl(resume,true);
         }catch{this.failure.set({context:ctx,message:'Menu pricing could not be verified. Refresh workspace before ordering.'});}
       },error:e=>{if(this.context()===ctx){this.workspaceLoading.set(false);this.failure.set({context:ctx,message:orderError(e)});}}});
       cleanup(()=>sub.unsubscribe());
