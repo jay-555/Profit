@@ -80,6 +80,12 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   // Actual waiter ordering UI, before the large-session pagination fixture.
   await page.goto('/waiter/session/'+session+'?outlet='+outlet);
   await expect(page.getByRole('heading',{name:'Waiter order',exact:true})).toBeVisible();
+  const shortcuts=page.getByRole('navigation',{name:'Waiter shortcuts'});
+  await expect(shortcuts).toBeVisible();
+  await shortcuts.getByRole('button',{name:'Rounds'}).click();
+  await expect(page.getByRole('heading',{name:'Session rounds'})).toBeFocused();
+  await shortcuts.getByRole('button',{name:'Menu',exact:true}).click();
+  await expect(page.getByLabel('Search dishes')).toBeFocused();
   await page.getByRole('button',{name:'Browser menu',exact:true}).click();
   await page.getByLabel('Search dishes').fill('not a dish');
   await expect(page.getByText('No matching dishes.')).toBeVisible();
@@ -212,6 +218,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
     headers:actor.headers,data:{orderId,sessionId:session}
   });
   expect((await status(await startRound(w2,randomUUID()),409)).code).toBe('dispatch_pending');
+  const another=cart.getByRole('button',{name:'Add another round'});
+  await expect(another).toBeDisabled();
   await expect(cart.getByRole('button',{name:'Send to kitchen',exact:true})).toBeEnabled();
   await cart.getByRole('button',{name:'Send to kitchen',exact:true}).click();
   const dispatchPanel=cart.getByRole('region',{name:'Kitchen dispatch'});
@@ -234,6 +242,10 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await cart.getByRole('button',{name:'Refresh kitchen status'}).click();
   await expect(cart.getByText('Kitchen dispatch already recorded for this order.')).toBeVisible();
   expect(waiterDispatch).toHaveLength(2);
+  await expect(another).toBeEnabled();
+  expect((await another.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await expect(cart.getByText(/Read-only round/)).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
   // New browser context has no dispatch receipt; authoritative server tickets
   // must still prevent sending again. Check the same order on a second device.
   const freshDevice=await contextFor(browser,waiter);
@@ -256,6 +268,16 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect(unservedEstimate).toMatchObject({draftSubtotalMinor:0,confirmedPayableMinor:40950});
   expect(unservedEstimate.revision).not.toBe(draftEstimate.revision);
   expect((await status(await readEstimate(),200)).revision).toBe(unservedEstimate.revision);
+  const createdRound=page.waitForResponse(res=>res.request().method()==='POST'&&new URL(res.url()).pathname===orders);
+  await another.click();
+  const extra=await status(await createdRound,201);
+  expect(extra.id).not.toBe(confirmedId);
+  await expect(cart.getByText(/Editing this cart only/)).toBeVisible();
+  await expect(shortcuts.getByRole('button',{name:'Cart · 0'})).toBeVisible();
+  await expect(cart.getByRole('button',{name:/Confirmed/})).toContainText(confirmedId.slice(0,8));
+  await status(await p.context.request.post(orders+'/'+extra.id+'/cancel',{
+    headers:p.headers,data:{version:extra.version,reason:'Unused mobile cart'}
+  }),200);
   // Both waiters see the same unserved, fully dispatched order. Only one
   // additional draft can win. A lost response must replay the same order.
   const attempts=[w,w2].map(actor=>({actor,id:randomUUID()}));
@@ -350,8 +372,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   console.log('[WTR acceptance] pagination');
   const populated=randomUUID(),menu='79000000-0000-0000-0000-000000000001';
   const kot='/api/tenants/current/kot';
-  // The cancelled additional round already occupies one of the 51 rows.
-  for(let i=0;i<48;i++)await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:randomUUID(),sessionId:session}}),201);
+  // Two cancelled additional rounds already occupy two of the 51 rows.
+  for(let i=0;i<47;i++)await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:randomUUID(),sessionId:session}}),201);
   await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:populated,sessionId:session}}),201);
   await status(await p.context.request.post(orders+'/'+populated+'/items',{headers:p.headers,data:{itemId:randomUUID(),menuItemId:menu,version:0,quantity:2,notes:'Less sugar'}}),200);
   await status(await p.context.request.post(orders+'/'+populated+'/confirm',{headers:p.headers,data:{version:1}}),200);

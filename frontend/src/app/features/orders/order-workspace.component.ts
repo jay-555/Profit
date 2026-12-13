@@ -25,7 +25,7 @@ import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
 
 @Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
-  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrl:'./order-workspace.component.css'})
+  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./waiter-rounds.css']})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
   readonly realtime=inject(LiveTablesRealtimeService);
@@ -54,14 +54,18 @@ export class OrderWorkspaceComponent {
   readonly cartCount=computed(()=>this.details()?.items.reduce((sum,line)=>sum+line.quantity,0)??0);
   private readonly host:ElementRef<HTMLElement>=inject(ElementRef);
   private cartFrame:number|undefined;
+  jumpToWaiterSection(section:'menu'|'rounds'|'order'){
+    if(!this.isWaiter)return;
+    this.scrollToControl(section==='menu'?'#pos-menu-search':section==='rounds'?'#session-orders-panel h2':'#selected-round');
+  }
   private scrollToControl(selector:string){
-    if(!this.isPos)return;
+    if(!this.isPos&&!this.isWaiter)return;
     if(this.cartFrame!==undefined)cancelAnimationFrame(this.cartFrame);
     this.cartFrame=requestAnimationFrame(()=>{
       this.cartFrame=undefined;
       const root:HTMLElement=this.host.nativeElement;
       const toggle=root.querySelector<HTMLElement>('.pos-cart-toggle');
-      if(!toggle||!toggle.getClientRects().length)return;
+      if(!this.isWaiter&&(!toggle||!toggle.getClientRects().length))return;
       const target=root.querySelector<HTMLElement>(selector);
       if(!target?.getClientRects().length)return;
       target.focus({preventScroll:true});target.scrollIntoView({block:'start',behavior:'auto'});
@@ -173,7 +177,30 @@ export class OrderWorkspaceComponent {
     if(d)merged.set(d.id,d);
     return [...merged.values()];
   });
+  readonly additionalRound=computed(()=>this.isWaiter&&
+    ((this.summary()?.confirmedCount??0)>0||this.orders().some(o=>o.status==='confirmed')));
+  readonly roundBlock=computed(()=>{
+    if(!this.isWaiter||this.pendingCreate())return '';
+    const totals=this.summary();
+    if(this.storageError()||this.confirmationStorageFailed()||this.confirmationPending()||this.store.recoveryRequired())
+      return 'Recover the previous action before starting a round.';
+    if(this.remoteDirty()||this.workspaceLoading()||!this.current()||!totals)
+      return 'Waiting for session details. Refresh if this continues.';
+    if(!this.permissions.hasAllPermissions(['orders:create','orders:update']))
+      return 'You do not have access to start a cart.';
+    if(totals.completedCount>0)return 'Billing has started. Check with the cashier.';
+    if(totals.draftCount>0||this.details()?.order.status==='draft'||this.draftChoice().kind==='resume')
+      return 'Continue the existing draft.';
+    if(this.draftChoice().kind!=='create')return 'Review the order pages before starting another cart.';
+    if(this.additionalRound()){
+      if(this.details()?.order.status!=='confirmed')return 'Select a confirmed round to check its kitchen status.';
+      if(!this.kitchenChecked())return 'Verify kitchen status before adding another round.';
+      if(!this.kitchenRecorded())return 'Send this round to the kitchen before adding another.';
+    }
+    return '';
+  });
   async createDraft(fromCart=false){
+    if(this.isWaiter&&!this.pendingCreate()&&this.roundBlock())return;
     if(this.confirmationPending()||this.confirmationStorageFailed()||!this.permissions.hasPermission('orders:create') || (!fromCart&&this.unsaved()))return;
     this.customization.set(null);this.review.set(null);
     const ctx=this.context();
@@ -188,7 +215,12 @@ export class OrderWorkspaceComponent {
       // The store already exposes the specific conflict as an alert.
       this.feedback.set('');return;
     }
-    if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,a.id);
+    if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired()){
+      this.clearAttempt(ctx,a.id);
+      if(this.isWaiter&&!fromCart&&this.details()?.order.status==='draft'){
+        this.category.set('');this.search.set('');this.jumpToWaiterSection('menu');
+      }
+    }
   }
   private clearConfirmation(ctx:NonNullable<ReturnType<typeof this.context>>){
     try{sessionStorage.removeItem(confirmationKey(ctx.scope,ctx.session));this.confirmationAttempt.set(null);return true;}
@@ -247,7 +279,7 @@ export class OrderWorkspaceComponent {
     if(this.customization()===c&&!this.store.recoveryRequired()&&(this.details()?.order.version??-1)>c.version&&this.details()?.items.some(i=>i.id===id))this.closeCustomization();
   }
   readonly draftChoice=computed(()=>{const data=this.current(),ctx=this.context();return data&&ctx?waiterDraftChoice(data.page,ctx.session):{kind:'choose' as const};});
-  readonly canStartCart=computed(()=>this.isWaiter&&!this.confirmationPending()&&!this.confirmationStorageFailed()&&!this.details()&&!!this.current()&&!this.remoteDirty()&&!this.workspaceLoading()&&!this.store.busy()&&!this.store.loading()&&!this.store.recoveryRequired()&&!this.pendingCreate()&&!this.storageError()&&this.permissions.hasAllPermissions(['orders:create','orders:update'])&&this.draftChoice().kind!=='choose');
+  readonly canStartCart=computed(()=>this.isWaiter&&!this.confirmationPending()&&!this.confirmationStorageFailed()&&!this.details()&&!!this.current()&&!this.remoteDirty()&&!this.workspaceLoading()&&!this.store.busy()&&!this.store.loading()&&!this.store.recoveryRequired()&&!this.pendingCreate()&&!this.storageError()&&this.permissions.hasAllPermissions(['orders:create','orders:update'])&&(this.draftChoice().kind==='resume'||!this.roundBlock()));
   readonly canAddDish=computed(()=>!this.unsaved()&&(this.canEdit()||this.canStartCart()));
   async addDish(id:string){
     const ctx=this.context(),catalog=this.current(),item=catalog?.menu.items.find(i=>i.id===id);
@@ -362,5 +394,5 @@ export class OrderWorkspaceComponent {
   }
   changePage(delta:number){if(this.unsaved()||this.store.busy()||this.store.loading()||this.pendingCreate()||!this.current())return;if(delta>0&&!this.current()?.page.hasMore)return;this.customization.set(null);this.review.set(null);this.pageOffset.update(n=>Math.max(0,n+delta*50));}
   refresh(){if(!this.unsaved()&&!this.store.busy()&&!this.store.loading()){this.noteDrafts.set({});this.remoteDirty.set(false);this.workspaceLoading.set(true);this.known.set(null);this.pageOffset.set(0);this.customization.set(null);this.review.set(null);this.feedback.set('');this.reload.update(n=>n+1);if(this.details())void this.store.refresh();}}
-  selectOrder(id:string){if(this.unsaved()||this.store.busy()||this.store.loading())return;this.kitchenChecked.set(false);this.kitchenRecorded.set(false);this.kitchenServed.set(false);this.noteDrafts.set({});this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.confirmationPending()&&!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id,this.session());}
+  selectOrder(id:string){if(this.unsaved()||this.store.busy()||this.store.loading())return;this.kitchenChecked.set(false);this.kitchenRecorded.set(false);this.kitchenServed.set(false);this.noteDrafts.set({});this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.confirmationPending()&&!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session())){const ctx=this.context();void this.store.open(id,this.session()).then(()=>{if(!this.destroyed&&ctx===this.context()&&this.details()?.order.id===id)this.jumpToWaiterSection('order');});}}
 }
