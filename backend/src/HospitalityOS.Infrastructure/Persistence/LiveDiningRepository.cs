@@ -156,7 +156,11 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             var next=LiveDiningRules.Next(status,action,active);
             if(current!=version || next is null) return new(409,"Table changed or transition is invalid. Refresh and retry.");
             if(action==LiveTableAction.Open) {
-                await using var insert=Sql("INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tenant,@outlet,@table,@guests,@actor) RETURNING id");
+                var consolidated = scopedOpen && string.Equals(
+                    configuration[$"Billing:Policies:{tenant:D}:{outlet:D}:SessionOpeningEnabled"], "true", StringComparison.OrdinalIgnoreCase);
+                await using var insert=Sql(consolidated
+                    ? "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,billing_mode) VALUES(@tenant,@outlet,@table,@guests,@actor,'session') RETURNING id"
+                    : "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tenant,@outlet,@table,@guests,@actor) RETURNING id");
                 insert.Parameters.AddWithValue("guests",guests!.Value);
                 var session=(Guid)(await insert.ExecuteScalarAsync(ct))!;
                 if (customer is not null && !await LinkCustomerAsync(c, tx, tenant, outlet, actor, session, customer, ct))

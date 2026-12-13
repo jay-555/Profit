@@ -120,6 +120,31 @@ public sealed partial class BillingRepository : ISessionBillRequests
         }, ct);
     }
 
+    public Task<BillingResult<WaiterBillStatus>> StatusAsync(BillingScope scope, Guid sessionId, CancellationToken ct)
+        => WithRequestScope<WaiterBillStatus>(scope,
+            [Permissions.TablesRead, Permissions.OrdersRead, Permissions.DiningPayableRead, Permissions.DiningBillRequest],
+            IsolationLevel.RepeatableRead, async tx =>
+        {
+            await using var cmd = ScopedCommand(tx, scope, """
+                SELECT CASE WHEN EXISTS(SELECT FROM public.session_settlements WHERE session_id=s.id) THEN 'settled'
+                    WHEN r.status='issued' THEN 'issued'
+                    WHEN r.status='invalidated' THEN 'stale'
+                    WHEN r.status IS NULL THEN 'none'
+                    WHEN public.bill_request_blocker(s.id) IS NULL THEN 'ready' ELSE 'waiting' END, r.revision
+                FROM public.dining_sessions s LEFT JOIN LATERAL (
+                    SELECT status,revision FROM public.session_bill_requests
+                    WHERE session_id=s.id ORDER BY (status='issued') DESC,(status='pending') DESC,requested_at DESC LIMIT 1
+                ) r ON true
+                WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet
+                  AND s.billing_mode='session' AND s.closed_at IS NULL
+                """);
+            cmd.Parameters.AddWithValue("session", sessionId);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) return new(BillingOutcome.NotFound);
+            return new(BillingOutcome.Success, new(sessionId, reader.GetString(0),
+                reader.IsDBNull(1) ? null : reader.GetString(1)));
+        }, ct);
+
     public Task<BillingResult<BillQueuePage>> QueueAsync(BillingScope scope, int offset, int limit, CancellationToken ct)
     {
         if (offset < 0 || limit is < 1 or > 50)
@@ -132,7 +157,12 @@ public sealed partial class BillingRepository : ISessionBillRequests
                 SELECT r.id,r.session_id,r.revision,r.requested_at,r.status,
                   ARRAY(SELECT table_id FROM public.dining_session_table_assignments
                         WHERE session_id=r.session_id AND released_at IS NULL ORDER BY table_id),
-                  public.bill_request_blocker(r.session_id)
+                  public.bill_request_blocker(r.session_id),
+                  ARRAY(SELECT t.label FROM public.dining_session_table_assignments a
+                        JOIN public.dining_tables t ON t.id=a.table_id
+                        WHERE a.session_id=r.session_id AND a.released_at IS NULL ORDER BY a.table_id),
+                  (SELECT id FROM public.restaurant_bills WHERE request_id=r.id AND session_id=r.session_id),
+                  EXISTS(SELECT FROM public.session_settlements x WHERE x.session_id=r.session_id)
                 FROM public.session_bill_requests r JOIN public.dining_sessions s ON s.id=r.session_id
                 WHERE r.tenant_id=@tenant AND r.outlet_id=@outlet AND s.closed_at IS NULL
                 ORDER BY (r.status='pending') DESC,r.requested_at,r.id LIMIT @limit OFFSET @offset
@@ -143,7 +173,8 @@ public sealed partial class BillingRepository : ISessionBillRequests
                 while (await reader.ReadAsync(ct))
                     rows.Add(new(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2),
                         reader.GetFieldValue<DateTimeOffset>(3), reader.GetString(4)),
-                        reader.GetFieldValue<Guid[]>(5), reader.IsDBNull(6) ? null : reader.GetString(6)));
+                        reader.GetFieldValue<Guid[]>(5), reader.IsDBNull(6) ? null : reader.GetString(6),
+                        reader.GetFieldValue<string[]>(7), reader.IsDBNull(8) ? null : reader.GetGuid(8), reader.GetBoolean(9)));
 
             for (var i = 0; i < rows.Count; i++)
             {

@@ -23,6 +23,14 @@ public sealed class SessionBillRequestsController(ISessionBillRequests repositor
         return Result(await repository.RequestAsync(scope, sessionId, request, ct));
     }
 
+    [HttpGet("dining/sessions/{sessionId:guid}/bill-request"), Authorize(Policy = "WtrBillRequest")]
+    public async Task<IActionResult> Status(Guid sessionId, CancellationToken ct)
+    {
+        if (Scope() is not { } scope) return Forbid();
+        if (!Enabled()) return StatusCode(503);
+        return Result(await repository.StatusAsync(scope, sessionId, ct));
+    }
+
     [HttpGet("billing/bill-requests"), RequirePermission(Permissions.BillingRead), RequirePermission(Permissions.BillingCheckout)]
     public async Task<IActionResult> Queue(CancellationToken ct, int offset = 0, int limit = 25)
     {

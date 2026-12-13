@@ -93,3 +93,16 @@ POST /api/tenants/current/billing/sessions/{sessionId}/settle accepts billId, ex
 The transaction verifies the positive paid invoice, each payment and remaining balance, the issued request, covered versions, source lines and served tickets. It writes all completion events and one immutable receipt. Settlement preserves the payment version and occupied table assignments. Manager closure verifies the settled versions and ledger again before releasing the group to cleaning. Empty or cancelled-only visits may close without settlement when no bill or pending request exists. Legacy checkout is unchanged.
 
 The disposable SQL gate covers split payments, stale and missing tickets, event collision rollback, exact retry, actor and outlet isolation, closure and two linked tables. The linked-table fixture exercises SQL transitions. Full authenticated API, browser and independent-connection race tests remain pending.
+
+## WTR-6.7 waiter and cashier screens
+
+The waiter workspace reads request status separately from the payable estimate. GET dining/sessions/{id}/bill-request returns only the authorized session state and revision. A legacy or closed visit has no request action. Request retries use the same user, tenant, outlet, visit and revision. The server remains authoritative for empty drafts, kitchen readiness and eligibility.
+
+For isolated rehearsal only, enable SESSION_DESK_READY in invoice-history.component.ts and the existing waiter workspace and scoped opening switches. The server switch Billing:Policies:{tenantId}:{outletId}:SessionOpeningEnabled applies only to new scoped openings in that outlet. Do not enable this switch unless all session checkout, payment and settlement dependencies and grants are available. Opening retries retain the original session. No production role grants changed.
+
+1. Open a scoped visit as the waiter and request a bill after confirming all drafts.
+2. Under Invoice history, choose View bill requests. Review the table labels, confirmed rounds, GST and total. Confirm issuance once. After an interrupted response refresh the queue before retrying.
+3. Open the issued invoice, record each installment and verify the ledger. Use Invoice details and receipt for printing. A paid session can be settled by an authorized cashier. A stale row needs a fresh waiter request.
+4. The settlement handoff lists the linked tables. A manager opens Live Tables and closes the group separately. Cleaning and ready remain distinct.
+
+WTR-6.8 must verify both disabled and enabled wiring, browser role changes, interrupted issue and settlement, linked-table closure and the unchanged legacy scenario against the full disposable database. Component tests use HTTP fixtures and do not establish production readiness.

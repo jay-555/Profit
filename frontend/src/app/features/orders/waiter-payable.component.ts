@@ -1,7 +1,8 @@
+import {WaiterRequestComponent} from './waiter-request.component';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient, HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { SKIP_UNAUTHORIZED_REDIRECT } from '../../core/http/error.interceptor';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { OrderScope } from '../../core/models/order.models';
@@ -35,12 +36,13 @@ export function validEstimate(value:unknown,session:string,now:number):value is 
 }
 
 @Component({
-  selector:'app-waiter-payable', standalone:true, imports:[CurrencyPipe,DatePipe],
+  selector:'app-waiter-payable', standalone:true, imports:[CurrencyPipe,DatePipe,WaiterRequestComponent],
   changeDetection:ChangeDetectionStrategy.OnPush,
   template:`
     <section aria-label="Session estimate" role="status" aria-atomic="true">
       @if(!connected()){<span>Live connection interrupted. Totals hidden until reconnection.</span>}
       @else if(blocked()){<span>Waiting for verified session changes.</span>}
+      @else if(requests()&&(requestView()?.status()==='issued'||requestView()?.status()==='settled')){}
       @else if(estimate();as row){
         <div>Estimated payable
           <strong>@if(row.confirmedPayableMinor===null){No confirmed items}
@@ -51,6 +53,9 @@ export function validEstimate(value:unknown,session:string,now:number):value is 
       } @else if(message()){
         <span>{{message()}}</span><button type="button" (click)="retry.update(increment)">Retry estimate</button>
       } @else {<span>Updating session estimate…</span>}
+      @if(requests()&&connected()&&!blocked()){
+        <app-waiter-request [context]="context()" [refresh]="revision()" [estimate]="estimate()?.revision??null"/>
+      }
     </section>`,
   styles:[`
     :host{display:block;min-width:0}
@@ -65,6 +70,8 @@ export function validEstimate(value:unknown,session:string,now:number):value is 
   `]
 })
 export class WaiterPayableComponent {
+  readonly requestView=viewChild(WaiterRequestComponent);
+  readonly requests=input(false);
   readonly context=input.required<{scope:OrderScope;session:string}>();
   readonly connected=input.required<boolean>();
   readonly blocked=input.required<boolean>();

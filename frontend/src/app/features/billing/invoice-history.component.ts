@@ -34,12 +34,20 @@ export function historyParams(f:HistoryFilter,offset:number,limit:number):HttpPa
 export function validHistoryPage(p:HistoricalPage,offset:number,limit:number):boolean{
  return !!p&&p.offset===offset&&p.limit===limit&&typeof p.hasMore==='boolean'&&Array.isArray(p.bills)&&p.bills.length<=limit&&(!p.hasMore||p.bills.length===limit)&&new Set(p.bills.map(b=>b?.id)).size===p.bills.length&&p.bills.every(b=>!!b&&uuid.test(b.id)&&(b.orderId===null?uuid.test(b.sessionId??''):uuid.test(b.orderId)&&!b.sessionId)&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&b.currency==='INR'&&statuses.includes(b.status)&&Number.isSafeInteger(b.totalMinor)&&b.totalMinor>=0&&b.totalMinor<=100000000000&&Number.isFinite(Date.parse(b.issuedAt))&&['confirmed','completed'].includes(b.orderStatus)&&typeof b.sessionClosed==='boolean');
 }
-@Component({standalone:true,imports:[CurrencyPipe,DatePipe,RouterLink],templateUrl:'./invoice-history.component.html',styleUrl:'./invoice-history.component.css',changeDetection:ChangeDetectionStrategy.Eager})
+import {SessionDeskComponent} from './session-desk.component';
+export const SESSION_DESK_READY:boolean=false;
+@Component({standalone:true,imports:[SessionDeskComponent,CurrencyPipe,DatePipe,RouterLink],templateUrl:'./invoice-history.component.html',styleUrl:'./invoice-history.component.css',changeDetection:ChangeDetectionStrategy.Eager})
 export class InvoiceHistoryComponent{
  private readonly http=inject(HttpClient);private readonly tenant=inject(TenantService);private readonly auth=inject(AuthService);private readonly permissions=inject(PermissionService);
  readonly outlets=inject(OutletSelectionService);
  readonly allowed=computed(()=>this.permissions.hasPermission('billing:read'));
  readonly scope=computed(()=>{const t=this.tenant.activeTenantId(),o=this.outlets.selected(),u=this.auth.user()?.id;return this.allowed()&&t&&u&&o?.isActive&&o.tenantId===t?JSON.stringify([t,o.id,u]):null;});
+ readonly desk=computed(()=>{
+  const key=this.scope();
+  if(!SESSION_DESK_READY||!key||!this.permissions.hasPermission('billing:checkout'))return [];
+  const [tenantId,outletId,userId]=JSON.parse(key);
+  return [{tenantId,outletId,userId}];
+ });
  readonly draft=signal<HistoryFilter>(empty());private readonly applied=signal<HistoryFilter>(empty());
  readonly limit=25;
  private readonly state=signal<{scope:string;page:HistoricalPage|null;loading:boolean;error:string}|null>(null);

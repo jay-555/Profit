@@ -3,6 +3,7 @@
  @if(!allowed()){<p role="alert">Invoice access is unavailable.</p>}
  @else if(!scope()){<section class="book-card"><h2>Select an outlet</h2><p>Choose an accessible outlet in the restaurant header.</p></section>}
  @else{
+ @for(ctx of desk();track ctx){<app-session-desk [scope]="ctx" />}
  <section class="book-card"><h2>{{outlets.selected()?.name}}</h2>
  <form class="filters" (submit)="$event.preventDefault();search()">
  <label>Invoice number<input class="desk-input" maxlength="100" [value]="draft().number" (input)="edit('number',$any($event.target).value)" placeholder="Exact invoice number"></label>

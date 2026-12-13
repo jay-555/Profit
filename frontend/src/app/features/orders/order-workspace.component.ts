@@ -97,6 +97,7 @@ export class OrderWorkspaceComponent {
   private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[]}|null>(null);
   private readonly failure=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;message:string}|null>(null);
   private readonly reload=signal(0);
+  readonly requestEnabled=computed(()=>(this.permissions.permissions() as readonly string[]).includes('dining:bill_request'));
   readonly payableEnabled=computed(()=>{
     const grants:readonly string[]=this.permissions.permissions();
     return this.isWaiter && WAITER_WORKSPACE_READY && grants.includes('dining:payable_read');
