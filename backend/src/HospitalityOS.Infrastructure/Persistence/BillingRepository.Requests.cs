@@ -31,14 +31,14 @@ public sealed partial class BillingRepository : ISessionBillRequests
             foreach (var permission in permissions)
                 await LiveDiningRepository.Authorize(connection, tx, scope.TenantId, scope.OutletId, scope.ActorId, permission, ct);
             var result = await work(tx);
-            if (result.Outcome == BillingOutcome.Success) await tx.CommitAsync(ct);
+            if (result.Outcome is BillingOutcome.Success or BillingOutcome.Created) await tx.CommitAsync(ct);
             return result;
         }
         catch (LiveDiningAccessException) { return new(BillingOutcome.Forbidden); }
         catch (PostgresException e) when (e.SqlState is "23505" or "40001" or "40P01")
         { return new(BillingOutcome.Conflict, ErrorCode: "concurrent_change"); }
         catch (Exception e) when (e is NpgsqlException or InvalidOperationException or ArgumentException
-            or OverflowException or InvalidCastException) { return new(BillingOutcome.Unavailable); }
+            or OverflowException or InvalidCastException or System.Text.Json.JsonException) { return new(BillingOutcome.Unavailable); }
     }
 
     public Task<BillingResult<BillRequestReceipt>> RequestAsync(BillingScope scope, Guid sessionId,

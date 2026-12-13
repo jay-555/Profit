@@ -5,7 +5,8 @@ LANGUAGE sql AS $$
  currency,bill_number,operation_id,request_hash,calculation_version,policy_snapshot,receipt_snapshot,
  subtotal_minor,discount_minor,service_minor,taxable_minor,tax_minor,rounding_minor,total_minor,issued_by)
  VALUES(t,o,ord,CASE WHEN ord IS NOT NULL THEN 0 END,s,r,'INR',gen_random_uuid()::text,
- gen_random_uuid(),repeat('a',64),'fixture','{}','{}',100,0,0,100,0,0,100,gen_random_uuid()) RETURNING id
+ gen_random_uuid(),repeat('a',64),'fixture','{}','{}',CASE WHEN s IS NULL THEN 100 ELSE 200 END,0,0,
+ CASE WHEN s IS NULL THEN 100 ELSE 200 END,0,0,CASE WHEN s IS NULL THEN 100 ELSE 200 END,gen_random_uuid()) RETURNING id
 $$;
 DO $test$
 DECLARE
@@ -53,6 +54,7 @@ BEGIN
  INSERT INTO public.session_bill_requests(tenant_id,outlet_id,session_id,operation_id,requested_by,revision)
  VALUES(t,o,visit,gen_random_uuid(),actor,'original') RETURNING id INTO req;
  UPDATE public.restaurant_orders SET version=version+1 WHERE id=first_id;
+ IF public.bill_request_blocker(visit) IS DISTINCT FROM 'unserved' THEN RAISE EXCEPTION 'Stale ticket accepted'; END IF;
  IF NOT EXISTS(SELECT FROM public.session_bill_requests WHERE id=req AND status='invalidated')
  THEN RAISE EXCEPTION 'Order edit left request current'; END IF;
  BEGIN
@@ -78,7 +80,17 @@ BEGIN
   VALUES(t,gen_random_uuid(),visit,gen_random_uuid(),actor,'wrong scope','invalidated');
   RAISE EXCEPTION 'Wrong outlet accepted';
  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+ INSERT INTO public.restaurant_order_items(order_id,tenant_id,outlet_id,menu_item_id,item_name,tax_category,unit_price,quantity)
+ VALUES(second_id,t,o,gen_random_uuid(),'Coffee','exempt',1,1);
  invoice:=pg_temp.issue_fixture(t,o,NULL,visit,req);
+ -- This helper exercises storage independently of HTTP readiness.
+ INSERT INTO public.restaurant_bill_lines(bill_id,order_id,order_item_id,tenant_id,outlet_id,item_name,modifiers,
+  quantity,unit_minor,modifier_minor,gross_minor,item_discount_minor,bill_discount_minor,bill_discount_eligible,
+  service_minor,taxable_minor,tax_minor,total_minor,price_mode,treatment)
+ SELECT invoice,i.order_id,i.id,t,o,i.item_name,'[]',1,100,0,100,0,0,true,0,100,0,100,'exclusive','exempt'
+ FROM public.restaurant_order_items i WHERE i.order_id IN (first_id,second_id);
+ IF (SELECT count(DISTINCT order_id) FROM public.restaurant_bill_lines WHERE bill_id=invoice)<>2
+ THEN RAISE EXCEPTION 'Missing source order on consolidated lines'; END IF;
  IF (SELECT count(*) FROM public.restaurant_bill_orders WHERE bill_id=invoice AND
  ((order_id=first_id AND order_version=1) OR (order_id=second_id AND order_version=3)))<>2
  THEN RAISE EXCEPTION 'Missing session coverage'; END IF;

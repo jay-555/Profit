@@ -67,23 +67,8 @@ public sealed partial class BillingRepository
                 VALUES(@id,@tenant,@outlet,@order,@version,'INR',@number,@op,@hash,@calc,CAST(@policy AS jsonb),CAST(@receipt AS jsonb),@subtotal,@discount,@service,@taxable,@tax,@rounding,@total,@actor,@at)
                 """,("id",id),("order",p.OrderId),("version",p.OrderVersion),("number",number),("op",request.OperationId),("hash",hash),("calc",p.CalculationVersion),("policy",JsonSerializer.Serialize(new {IssuedResult=issued,PreviewFingerprint=p.PreviewFingerprint})),("receipt",JsonSerializer.Serialize(receipt)),("subtotal",t.SubtotalMinor),("discount",t.DiscountMinor),("service",t.ServiceMinor),("taxable",t.TaxableMinor),("tax",t.TaxMinor),("rounding",t.RoundingMinor),("total",t.TotalMinor),("actor",scope.ActorId),("at",issued.IssuedAt)))
                 await cmd.ExecuteNonQueryAsync(ct);
-            foreach(var l in p.Lines)
-            {
-                var lineId=Guid.NewGuid();
-                var treatment=l.Policy.Treatment switch {GstTreatment.IntraState=>"intra_state",GstTreatment.InterState=>"inter_state",GstTreatment.ZeroRated=>"zero_rated",_=>"exempt"};
-                await using(var cmd=Sql("""
-                    INSERT INTO public.restaurant_bill_lines(id,bill_id,order_id,order_item_id,tenant_id,outlet_id,item_name,variant_name,modifiers,quantity,unit_minor,modifier_minor,gross_minor,item_discount_minor,bill_discount_minor,bill_discount_eligible,service_minor,taxable_minor,tax_minor,total_minor,price_mode,treatment)
-                    VALUES(@id,@bill,@order,@item,@tenant,@outlet,@name,@variant,CAST(@modifiers AS jsonb),@qty,@unit,@modifier,@gross,@itemdiscount,@billdiscount,@eligible,@service,@taxable,@tax,@total,@mode,@treatment)
-                    """,("id",lineId),("bill",id),("order",p.OrderId),("item",l.OrderItemId),("name",l.ItemName),("variant",(object?)l.VariantName??DBNull.Value),("modifiers",JsonSerializer.Serialize(l.Modifiers)),("qty",l.Quantity),("unit",l.UnitMinor),("modifier",l.ModifierMinor),("gross",l.GrossMinor),("itemdiscount",l.ItemDiscountMinor),("billdiscount",l.BillDiscountMinor),("eligible",l.BillDiscountEligible),("service",l.ServiceMinor),("taxable",l.TaxableMinor),("tax",l.TaxMinor),("total",l.TotalMinor),("mode",l.Policy.PriceMode==GstPriceMode.Inclusive?"inclusive":"exclusive"),("treatment",treatment)))
-                    await cmd.ExecuteNonQueryAsync(ct);
-                foreach(var component in l.TaxComponents)
-                {
-                    await using var cmd=Sql("INSERT INTO public.restaurant_bill_tax_components(bill_line_id,bill_id,tenant_id,outlet_id,code,rate_bps,amount_minor) VALUES(@line,@bill,@tenant,@outlet,@code,@rate,@amount)",("line",lineId),("bill",id),("code",component.Code),("rate",component.RateBps),("amount",component.AmountMinor));
-                    await cmd.ExecuteNonQueryAsync(ct);
-                }
-            }
-            await using(var cmd=Sql("INSERT INTO public.restaurant_bill_events(bill_id,tenant_id,outlet_id,version,event_type,actor_id,operation_id) VALUES(@bill,@tenant,@outlet,0,'issued',@actor,@op)",("bill",id),("actor",scope.ActorId),("op",request.OperationId)))
-                await cmd.ExecuteNonQueryAsync(ct);
+            await WriteInvoiceLinesAsync(tx, scope, id, request.OperationId,
+                p.Lines.Select(line => new SessionBillLine(p.OrderId, line)), ct);
             await tx.CommitAsync(ct);
             return new(BillingOutcome.Created,issued);
         }
@@ -94,5 +79,33 @@ public sealed partial class BillingRepository
         catch(OverflowException){return Fail(BillingOutcome.Unavailable,"financial_bound_exceeded");}
         catch(InvalidOperationException){return Fail(BillingOutcome.Unavailable,"issuance_unavailable");}
         catch(JsonException){return Fail(BillingOutcome.Unavailable,"snapshot_unavailable");}
+    }
+
+    private static async Task WriteInvoiceLinesAsync(NpgsqlTransaction tx, BillingScope scope, Guid id,
+        Guid operationId, IEnumerable<SessionBillLine> lines, CancellationToken ct)
+    {
+        NpgsqlCommand Sql(string sql, params (string Name, object Value)[] args)
+        {
+            var cmd = ScopedCommand(tx, scope, sql);
+            foreach (var a in args) cmd.Parameters.AddWithValue(a.Name, a.Value);
+            return cmd;
+        }
+        foreach(var (orderId,l) in lines)
+        {
+            var lineId=Guid.NewGuid();
+            var treatment=l.Policy.Treatment switch {GstTreatment.IntraState=>"intra_state",GstTreatment.InterState=>"inter_state",GstTreatment.ZeroRated=>"zero_rated",_=>"exempt"};
+            await using(var cmd=Sql("""
+                INSERT INTO public.restaurant_bill_lines(id,bill_id,order_id,order_item_id,tenant_id,outlet_id,item_name,variant_name,modifiers,quantity,unit_minor,modifier_minor,gross_minor,item_discount_minor,bill_discount_minor,bill_discount_eligible,service_minor,taxable_minor,tax_minor,total_minor,price_mode,treatment)
+                VALUES(@id,@bill,@order,@item,@tenant,@outlet,@name,@variant,CAST(@modifiers AS jsonb),@qty,@unit,@modifier,@gross,@itemdiscount,@billdiscount,@eligible,@service,@taxable,@tax,@total,@mode,@treatment)
+                """,("id",lineId),("bill",id),("order",orderId),("item",l.OrderItemId),("name",l.ItemName),("variant",(object?)l.VariantName??DBNull.Value),("modifiers",JsonSerializer.Serialize(l.Modifiers)),("qty",l.Quantity),("unit",l.UnitMinor),("modifier",l.ModifierMinor),("gross",l.GrossMinor),("itemdiscount",l.ItemDiscountMinor),("billdiscount",l.BillDiscountMinor),("eligible",l.BillDiscountEligible),("service",l.ServiceMinor),("taxable",l.TaxableMinor),("tax",l.TaxMinor),("total",l.TotalMinor),("mode",l.Policy.PriceMode==GstPriceMode.Inclusive?"inclusive":"exclusive"),("treatment",treatment)))
+                await cmd.ExecuteNonQueryAsync(ct);
+            foreach(var component in l.TaxComponents)
+            {
+                await using var cmd=Sql("INSERT INTO public.restaurant_bill_tax_components(bill_line_id,bill_id,tenant_id,outlet_id,code,rate_bps,amount_minor) VALUES(@line,@bill,@tenant,@outlet,@code,@rate,@amount)",("line",lineId),("bill",id),("code",component.Code),("rate",component.RateBps),("amount",component.AmountMinor));
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+        }
+        await using(var cmd=Sql("INSERT INTO public.restaurant_bill_events(bill_id,tenant_id,outlet_id,version,event_type,actor_id,operation_id) VALUES(@bill,@tenant,@outlet,0,'issued',@actor,@op)",("bill",id),("actor",scope.ActorId),("op",operationId)))
+            await cmd.ExecuteNonQueryAsync(ct);
     }
 }

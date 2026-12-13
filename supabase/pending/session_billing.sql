@@ -178,7 +178,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  THEN 'missing_ticket'
  WHEN EXISTS(
   SELECT FROM public.restaurant_orders o JOIN public.restaurant_kot_tickets k ON k.order_id=o.id
-  WHERE o.session_id=visit AND o.status='confirmed' AND k.status<>'served')
+  WHERE o.session_id=visit AND o.status='confirmed' AND (k.status<>'served' OR k.order_version<>o.version))
  THEN 'unserved'
  END
 $$;

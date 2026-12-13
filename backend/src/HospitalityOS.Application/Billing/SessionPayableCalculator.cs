@@ -18,7 +18,11 @@ public interface ISessionPayableRepository
 public static class SessionPayableCalculator
 {
     public static SessionEstimate Calculate(Guid sessionId, DateTimeOffset asOf, bool active,
-        bool hasInvoice, int expectedOrders, IReadOnlyList<DiningRound> rounds)
+        bool hasInvoice, int expectedOrders, IReadOnlyList<DiningRound> rounds) =>
+        Snapshot(sessionId, asOf, active, hasInvoice, expectedOrders, rounds).Estimate;
+
+    public static (SessionEstimate Estimate, CheckoutCalculation? Checkout) Snapshot(Guid sessionId,
+        DateTimeOffset asOf, bool active, bool hasInvoice, int expectedOrders, IReadOnlyList<DiningRound> rounds)
     {
         ArgumentNullException.ThrowIfNull(rounds);
         if (!active || hasInvoice || sessionId == Guid.Empty || asOf == default || expectedOrders != rounds.Count)
@@ -50,7 +54,7 @@ public static class SessionPayableCalculator
 
         var subtotal = drafts.Count == 0 ? 0L : BillingCalculator.Calculate(drafts, 0, 0).SubtotalMinor;
         // Apply the same checkout policy once across all confirmed lines, including unserved rounds.
-        long? payable = confirmed.Count == 0 ? null : CheckoutCalculator.Calculate(confirmed, null, 0, PayableRounding.None).PayableMinor;
+        var checkout = confirmed.Count == 0 ? null : CheckoutCalculator.Calculate(confirmed, null, 0, PayableRounding.None);
         var revision = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             sessionId, CheckoutCalculator.CalculationVersion,
@@ -59,6 +63,6 @@ public static class SessionPayableCalculator
                 r.OrderId, r.Version, r.Status, r.Currency, items = r.Items.OrderBy(i => i.Id)
             })
         }));
-        return new(sessionId, asOf, Convert.ToHexString(revision), CheckoutCalculator.CalculationVersion, subtotal, payable);
+        return (new(sessionId, asOf, Convert.ToHexString(revision), CheckoutCalculator.CalculationVersion, subtotal, checkout?.PayableMinor), checkout);
     }
 }

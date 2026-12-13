@@ -67,3 +67,13 @@ Both endpoints require Billing:SessionRequestsEnabled in addition to the estimat
 - The queue recomputes pending estimates within a repeatable-read snapshot. Issue must independently recheck the revision, scope, kitchen status and policy under locks in WTR-6.4. A ready queue entry never authorizes issuance.
 
 Local checks covered sequential device submissions and receipt replay in PGlite. Run simultaneous connections, revoked assignment and foreign-outlet HTTP tests in the isolated integration environment before enabling access.
+
+## WTR-6.4 consolidated preview and issue
+
+The cashier routes under /api/tenants/current/billing/sessions/{sessionId} require billing read and checkout permissions. Billing:SessionCheckoutEnabled defaults off and depends on the request flags. Keep it disabled while payment, receipt and history readers still assume a single order.
+
+1. POST preview with requestId and expectedRevision. The server checks the active visit, confirmed rounds and served tickets at the current order versions. It computes the whole checkout once and binds coverage, line snapshots, totals and seller layout to the cashier preview fingerprint.
+2. POST issue with requestId, operationId and previewFingerprint. Retry the identical operation after a lost response. A successful first issue returns 201. An authenticated replay returns the original stored session invoice with 200. A changed preview requires fresh review.
+3. The header trigger captures order versions. The writer compares these with the preview before storing lines, tax components and the issue event in the same transaction. Session invoices use the SessionInvoice key in policy_snapshot. Legacy IssuedResult readers require a separate session path before rollout.
+
+Local verification used the checkout calculator and isolated PostgreSQL SQL statements in PGlite. Full API replay, competing connections, concurrent order admission and permission revocation still need the disposable integration environment.

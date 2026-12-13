@@ -65,7 +65,8 @@ public sealed partial class BillingRepository : ISessionPayableRepository
     }
 
     private async Task<BillingResult<SessionEstimate>> ReadEstimateAsync(NpgsqlConnection c,
-        NpgsqlTransaction tx, BillingScope scope, Guid sessionId, CancellationToken ct)
+        NpgsqlTransaction tx, BillingScope scope, Guid sessionId, CancellationToken ct,
+        Action<IReadOnlyList<DiningRound>, CheckoutCalculation?>? capture = null)
     {
         await using var cmd = new NpgsqlCommand(EstimateSql, c, tx);
         cmd.Parameters.AddWithValue("tenant", scope.TenantId);
@@ -102,7 +103,8 @@ public sealed partial class BillingRepository : ISessionPayableRepository
         } while (await reader.ReadAsync(ct));
 
         if (rounds.Sum(r => r.Items.Count) != expectedLines) return new(BillingOutcome.Unavailable);
-        var estimate = SessionPayableCalculator.Calculate(sessionId, asOf, true, false, expected, rounds);
+        var (estimate, checkout) = SessionPayableCalculator.Snapshot(sessionId, asOf, true, false, expected, rounds);
+        capture?.Invoke(rounds, checkout);
         return new(BillingOutcome.Success, estimate);
     }
 }

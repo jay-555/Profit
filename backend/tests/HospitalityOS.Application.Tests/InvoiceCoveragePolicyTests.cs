@@ -76,4 +76,22 @@ public sealed class InvoiceCoveragePolicyTests
         Assert.Throws<ArgumentException>(() => PaymentCalculator.Calculate(61950, 0, PaymentMethod.Cash, 40000, 40000, methods));
         Assert.Equal(0L, PaymentCalculator.Calculate(40950, 0, PaymentMethod.Upi, 40950, null, methods).RemainingMinor);
     }
+
+    [Fact]
+    public void SnapshotPreservesEachLineAndMatchesCombinedEstimate()
+    {
+        var a = new DiningRound(Session, First.OrderId, 4, "confirmed", "INR",
+            [new(Guid.NewGuid(), 10000, 0, 2, Food), new(Guid.NewGuid(), 19000, 0, 1, Food)]);
+        var b = new DiningRound(Session, Second.OrderId, 2, "confirmed", "INR",
+            [new(Guid.NewGuid(), 10000, 0, 2, Food)]);
+        var (estimate, checkout) = SessionPayableCalculator.Snapshot(Session, DateTimeOffset.UtcNow, true, false, 2, [a,b]);
+        Assert.NotNull(checkout);
+        Assert.Equal(61950L, checkout.PayableMinor);
+        Assert.Equal(estimate.ConfirmedPayableMinor, checkout.PayableMinor);
+        Assert.Equal(2950L, checkout.Calculation.TaxMinor);
+        Assert.Equal(a.Items.Concat(b.Items).Select(i => i.Id).Order(), checkout.Calculation.Lines.Select(l => l.Id).Order());
+        var changed = SessionPayableCalculator.Calculate(Session, DateTimeOffset.UtcNow, true, false, 2,
+            [a, b with { Version = 3 }]);
+        Assert.NotEqual(estimate.Revision, changed.Revision);
+    }
 }
