@@ -1,3 +1,5 @@
+import { WaiterPayableComponent } from './waiter-payable.component';
+import { WAITER_WORKSPACE_READY } from '../../core/auth/waiter-workspace.guard';
 import { OrderKitchenStatusComponent } from './order-kitchen-status.component';
 import { CheckoutComponent } from './checkout.component';
 import { PermissionService } from '../../core/auth/permission.service';
@@ -24,8 +26,8 @@ import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
 
-@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
-  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrl:'./order-workspace.component.css'})
+@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
+  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./waiter-rounds.css']})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
   readonly realtime=inject(LiveTablesRealtimeService);
@@ -54,14 +56,22 @@ export class OrderWorkspaceComponent {
   readonly cartCount=computed(()=>this.details()?.items.reduce((sum,line)=>sum+line.quantity,0)??0);
   private readonly host:ElementRef<HTMLElement>=inject(ElementRef);
   private cartFrame:number|undefined;
-  private scrollToControl(selector:string){
-    if(!this.isPos)return;
+  private pendingJump?:string;
+  jumpToWaiterSection(section:'menu'|'rounds'|'order'){
+    if(!this.isWaiter)return;
+    this.scrollToControl(section==='menu'?'#pos-menu-search':section==='rounds'?'#session-orders-panel h2':'#selected-round');
+  }
+  private scrollToControl(selector:string,restore=false){
+    if(!this.isPos&&!this.isWaiter)return;
+    if(this.isWaiter)this.pendingJump=selector;
     if(this.cartFrame!==undefined)cancelAnimationFrame(this.cartFrame);
     this.cartFrame=requestAnimationFrame(()=>{
       this.cartFrame=undefined;
       const root:HTMLElement=this.host.nativeElement;
+      this.pendingJump=undefined;
+      if(restore && root.ownerDocument.activeElement!==root.ownerDocument.body)return;
       const toggle=root.querySelector<HTMLElement>('.pos-cart-toggle');
-      if(!toggle||!toggle.getClientRects().length)return;
+      if(!this.isWaiter&&(!toggle||!toggle.getClientRects().length))return;
       const target=root.querySelector<HTMLElement>(selector);
       if(!target?.getClientRects().length)return;
       target.focus({preventScroll:true});target.scrollIntoView({block:'start',behavior:'auto'});
@@ -87,6 +97,17 @@ export class OrderWorkspaceComponent {
   private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[]}|null>(null);
   private readonly failure=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;message:string}|null>(null);
   private readonly reload=signal(0);
+  readonly payableEnabled=computed(()=>{
+    const grants:readonly string[]=this.permissions.permissions();
+    return this.isWaiter && WAITER_WORKSPACE_READY && grants.includes('dining:payable_read');
+  });
+  readonly payableBlocked=computed(()=>this.remoteDirty()||this.workspaceLoading()||this.store.busy()||
+    this.store.loading()||this.store.recoveryRequired()||!!this.pendingCreate()||!!this.confirmationPending()||
+    this.confirmationStorageFailed()||!!this.storageError()||this.initializingCart());
+  readonly payableRevision=computed(()=>{
+    const order=this.details()?.order;
+    return [this.reload(),order?.id,order?.version].join(':');
+  });
   readonly current=computed(()=>{const r=this.result();return r&&r.context===this.context()?r:null;});
   readonly error=computed(()=>{const f=this.failure();return f&&f.context===this.context()?f.message:'';});
   readonly category=signal('');
@@ -173,7 +194,30 @@ export class OrderWorkspaceComponent {
     if(d)merged.set(d.id,d);
     return [...merged.values()];
   });
+  readonly additionalRound=computed(()=>this.isWaiter&&
+    ((this.summary()?.confirmedCount??0)>0||this.orders().some(o=>o.status==='confirmed')));
+  readonly roundBlock=computed(()=>{
+    if(!this.isWaiter||this.pendingCreate())return '';
+    const totals=this.summary();
+    if(this.storageError()||this.confirmationStorageFailed()||this.confirmationPending()||this.store.recoveryRequired())
+      return 'Recover the previous action before starting a round.';
+    if(this.remoteDirty()||this.workspaceLoading()||!this.current()||!totals)
+      return 'Waiting for session details. Refresh if this continues.';
+    if(!this.permissions.hasAllPermissions(['orders:create','orders:update']))
+      return 'You do not have access to start a cart.';
+    if(totals.completedCount>0)return 'Billing has started. Check with the cashier.';
+    if(totals.draftCount>0||this.details()?.order.status==='draft'||this.draftChoice().kind==='resume')
+      return 'Continue the existing draft.';
+    if(this.draftChoice().kind!=='create')return 'Review the order pages before starting another cart.';
+    if(this.additionalRound()){
+      if(this.details()?.order.status!=='confirmed')return 'Select a confirmed round to check its kitchen status.';
+      if(!this.kitchenChecked())return 'Verify kitchen status before adding another round.';
+      if(!this.kitchenRecorded())return 'Send this round to the kitchen before adding another.';
+    }
+    return '';
+  });
   async createDraft(fromCart=false){
+    if(this.isWaiter&&!this.pendingCreate()&&this.roundBlock())return;
     if(this.confirmationPending()||this.confirmationStorageFailed()||!this.permissions.hasPermission('orders:create') || (!fromCart&&this.unsaved()))return;
     this.customization.set(null);this.review.set(null);
     const ctx=this.context();
@@ -185,9 +229,15 @@ export class OrderWorkspaceComponent {
     const outcome=await this.store.create(a.id,ctx.session,this.isWaiter);
     if(this.context()===ctx&&outcome==='rejected'){
       this.clearAttempt(ctx,a.id);this.remoteDirty.set(true);
-      this.feedback.set('Another draft exists. Refresh and select the current cart.');return;
+      // The store already exposes the specific conflict as an alert.
+      this.feedback.set('');return;
     }
-    if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,a.id);
+    if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired()){
+      this.clearAttempt(ctx,a.id);
+      if(this.isWaiter&&!fromCart&&this.details()?.order.status==='draft'){
+        this.category.set('');this.search.set('');this.jumpToWaiterSection('menu');
+      }
+    }
   }
   private clearConfirmation(ctx:NonNullable<ReturnType<typeof this.context>>){
     try{sessionStorage.removeItem(confirmationKey(ctx.scope,ctx.session));this.confirmationAttempt.set(null);return true;}
@@ -246,7 +296,7 @@ export class OrderWorkspaceComponent {
     if(this.customization()===c&&!this.store.recoveryRequired()&&(this.details()?.order.version??-1)>c.version&&this.details()?.items.some(i=>i.id===id))this.closeCustomization();
   }
   readonly draftChoice=computed(()=>{const data=this.current(),ctx=this.context();return data&&ctx?waiterDraftChoice(data.page,ctx.session):{kind:'choose' as const};});
-  readonly canStartCart=computed(()=>this.isWaiter&&!this.confirmationPending()&&!this.confirmationStorageFailed()&&!this.details()&&!!this.current()&&!this.remoteDirty()&&!this.workspaceLoading()&&!this.store.busy()&&!this.store.loading()&&!this.store.recoveryRequired()&&!this.pendingCreate()&&!this.storageError()&&this.permissions.hasAllPermissions(['orders:create','orders:update'])&&this.draftChoice().kind!=='choose');
+  readonly canStartCart=computed(()=>this.isWaiter&&!this.confirmationPending()&&!this.confirmationStorageFailed()&&!this.details()&&!!this.current()&&!this.remoteDirty()&&!this.workspaceLoading()&&!this.store.busy()&&!this.store.loading()&&!this.store.recoveryRequired()&&!this.pendingCreate()&&!this.storageError()&&this.permissions.hasAllPermissions(['orders:create','orders:update'])&&(this.draftChoice().kind==='resume'||!this.roundBlock()));
   readonly canAddDish=computed(()=>!this.unsaved()&&(this.canEdit()||this.canStartCart()));
   async addDish(id:string){
     const ctx=this.context(),catalog=this.current(),item=catalog?.menu.items.find(i=>i.id===id);
@@ -260,7 +310,7 @@ export class OrderWorkspaceComponent {
         else if(choice.kind==='create')await this.createDraft(true);
         // Never carry an implicit click across scope changes, refresh or ambiguous writes.
         if(this.destroyed||this.context()!==ctx||this.current()!==catalog||!this.canEdit()){
-          if(!this.destroyed&&this.context()===ctx)this.feedback.set('Review the recovered cart and select the dish again.');
+          if(!this.destroyed&&this.context()===ctx&&!this.store.error())this.feedback.set('Review the recovered cart and select the dish again.');
           return;
         }
       }finally{this.initializingCart.set(false);}
@@ -336,6 +386,15 @@ export class OrderWorkspaceComponent {
     });
     effect(cleanup=>{
       const ctx=this.context();this.reload();const offset=this.pageOffset();
+      // A subscription refresh removes the workspace while the scoped reads run.
+      // Resume only the same visit's shortcut, without stealing focus from another control.
+      const resume=untracked(()=>{
+        if(!this.isWaiter||!ctx||this.current()?.context!==ctx)return;
+        const root=this.host.nativeElement;
+        const active=root.ownerDocument.activeElement;
+        return this.pendingJump??['#pos-menu-search','#session-orders-panel h2','#selected-round']
+          .find(selector=>root.querySelector(selector)===active);
+      });
       untracked(()=>{this.result.set(null);this.failure.set(null);this.workspaceLoading.set(!!ctx);});
       if(!ctx)return;
       const headers={'X-Tenant-Id':ctx.scope.tenantId,'X-Outlet-Id':ctx.scope.outletId};
@@ -354,6 +413,7 @@ export class OrderWorkspaceComponent {
         try{
           const menu=this.isWaiter?browseWaiterMenu(r.categories,r.items,ctx.scope,r.prices):browseMenu(r.categories,r.items,ctx.scope,r.prices);
           this.result.set({context:ctx,menu,page:r.page,tables});
+          if(resume)this.scrollToControl(resume,true);
         }catch{this.failure.set({context:ctx,message:'Menu pricing could not be verified. Refresh workspace before ordering.'});}
       },error:e=>{if(this.context()===ctx){this.workspaceLoading.set(false);this.failure.set({context:ctx,message:orderError(e)});}}});
       cleanup(()=>sub.unsubscribe());
@@ -361,5 +421,5 @@ export class OrderWorkspaceComponent {
   }
   changePage(delta:number){if(this.unsaved()||this.store.busy()||this.store.loading()||this.pendingCreate()||!this.current())return;if(delta>0&&!this.current()?.page.hasMore)return;this.customization.set(null);this.review.set(null);this.pageOffset.update(n=>Math.max(0,n+delta*50));}
   refresh(){if(!this.unsaved()&&!this.store.busy()&&!this.store.loading()){this.noteDrafts.set({});this.remoteDirty.set(false);this.workspaceLoading.set(true);this.known.set(null);this.pageOffset.set(0);this.customization.set(null);this.review.set(null);this.feedback.set('');this.reload.update(n=>n+1);if(this.details())void this.store.refresh();}}
-  selectOrder(id:string){if(this.unsaved()||this.store.busy()||this.store.loading())return;this.kitchenChecked.set(false);this.kitchenRecorded.set(false);this.kitchenServed.set(false);this.noteDrafts.set({});this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.confirmationPending()&&!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session()))void this.store.open(id,this.session());}
+  selectOrder(id:string){if(this.unsaved()||this.store.busy()||this.store.loading())return;this.kitchenChecked.set(false);this.kitchenRecorded.set(false);this.kitchenServed.set(false);this.noteDrafts.set({});this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.confirmationPending()&&!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session())){const ctx=this.context();void this.store.open(id,this.session()).then(()=>{if(!this.destroyed&&ctx===this.context()&&this.details()?.order.id===id)this.jumpToWaiterSection('order');});}}
 }

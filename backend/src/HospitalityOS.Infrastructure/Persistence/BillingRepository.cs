@@ -74,17 +74,12 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
                 {
                     var id=rd.GetGuid(0);
                     var category=rd.GetString(5);
-                    if(category.Contains(':')) return Fail(BillingOutcome.Unavailable,"tax_policy_unavailable");
-                    var section=policySection.GetSection("Categories:"+category);
-                    if(!Enum.TryParse<GstTreatment>(section["Treatment"],true,out var treatment) ||
-                       !Enum.TryParse<GstPriceMode>(section["PriceMode"],true,out var mode) ||
-                       !int.TryParse(section["CgstBps"],out var cg) || !int.TryParse(section["SgstBps"],out var sg) ||
-                       !int.TryParse(section["IgstBps"],out var ig))
+                    if(ReadTaxPolicy(policySection,category) is not { } tax)
                         return Fail(BillingOutcome.Unavailable,"tax_policy_unavailable");
                     var modifiers=JsonSerializer.Deserialize<List<BillModifierSnapshot>>(rd.GetString(6))!;
                     snapshots.Add(id,(rd.GetString(1),rd.IsDBNull(2)?null:rd.GetString(2),modifiers));
                     // Discounts remain disabled until an approved authorization/cap resolver exists.
-                    inputs.Add(new(new(id,Minor(rd.GetDecimal(4)),modifiers.Sum(x=>x.UnitMinor),rd.GetInt32(3),new(treatment,mode,cg,sg,ig)),false));
+                    inputs.Add(new(new(id,Minor(rd.GetDecimal(4)),modifiers.Sum(x=>x.UnitMinor),rd.GetInt32(3),tax),false));
                 }
             }
             if(inputs.Count is <1 or >1000 || requested.Keys.Any(x=>!snapshots.ContainsKey(x))) return Fail(BillingOutcome.Invalid,"invalid_lines");
@@ -106,5 +101,16 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
         }
     }
 
+
+    private static GstPolicy? ReadTaxPolicy(IConfiguration policy, string category)
+    {
+        if (string.IsNullOrWhiteSpace(category) || category.Contains(':')) return null;
+        var section = policy.GetSection("Categories:" + category);
+        if (!Enum.TryParse<GstTreatment>(section["Treatment"], true, out var treatment) ||
+            !Enum.TryParse<GstPriceMode>(section["PriceMode"], true, out var mode) ||
+            !int.TryParse(section["CgstBps"], out var cg) || !int.TryParse(section["SgstBps"], out var sg) ||
+            !int.TryParse(section["IgstBps"], out var ig)) return null;
+        return new(treatment, mode, cg, sg, ig);
+    }
 
 }

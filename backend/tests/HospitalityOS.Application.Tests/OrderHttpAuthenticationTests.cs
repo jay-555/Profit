@@ -665,6 +665,60 @@ public sealed class OrderHttpAuthenticationTests
         // Unique fixture tenant is retained only in the disposable CI database.
     }
 
+    [Theory]
+    [InlineData("owner")]
+    [InlineData("waiter")]
+    [InlineData("cashier")]
+    public async Task SessionPayableRejectsDormantGrants(string role)
+    {
+        using var factory = new Factory(role, assignedOutlets: () => new[] { Outlet },
+            effectiveGrants: () => new[] { "tables:read", "orders:read", "dining:payable_read" });
+        using var client = ScopedClient(factory);
+        var route = $"/api/tenants/current/dining/sessions/{Table}/payable";
+        using var denied = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        client.DefaultRequestHeaders.Authorization = null;
+        using var anonymous = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+    }
+
+    [Fact]
+    public async Task SessionPayableUsesAuthenticatedScopeAndRequiresExplicitOptIn()
+    {
+        var actor = Guid.NewGuid();
+        var session = Guid.NewGuid();
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        config["Orders:Enabled"] = config["Kot:Enabled"] = config["Billing:Enabled"] = "true";
+        var calls = 0;
+        var repo = Stub<ISessionPayableRepository>((method, args) =>
+        {
+            calls++;
+            Assert.Equal(nameof(ISessionPayableRepository.EstimateAsync), method.Name);
+            Assert.Equal(new BillingScope(Tenant, Outlet, actor), args![0]);
+            Assert.Equal(session, args[1]);
+            return Task.FromResult(new BillingResult<SessionEstimate>(BillingOutcome.Success,
+                new(session, DateTimeOffset.UtcNow, "rev", "v1", 5000, 21000)));
+        });
+        var controller = new HospitalityOS.Api.Controllers.SessionPayableController(repo,
+            Stub<ITenantContext>((_, _) => Tenant), Stub<IOutletContext>((_, _) => Outlet),
+            Stub<HospitalityOS.Application.Abstractions.Authentication.ICurrentUserService>((_, _) => actor), config)
+        {
+            ControllerContext = new() { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() }
+        };
+        var disabled = await controller.Get(session, default);
+        Assert.Equal(503, Assert.IsAssignableFrom<Microsoft.AspNetCore.Mvc.ObjectResult>(disabled).StatusCode);
+        Assert.Equal(0, calls);
+        config["Billing:SessionEstimatesEnabled"] = "true";
+        Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestResult>(await controller.Get(Guid.Empty, default));
+        var ok = Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(await controller.Get(session, default));
+        var data = JsonSerializer.SerializeToElement(ok.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal(21000, data.GetProperty("confirmedPayableMinor").GetInt64());
+        Assert.Equal(5000, data.GetProperty("draftSubtotalMinor").GetInt64());
+        Assert.Equal("INR", data.GetProperty("currency").GetString());
+        Assert.False(data.GetProperty("issued").GetBoolean());
+        Assert.Equal(1, calls);
+    }
+
     [Fact]
     public async Task ScopedSessionCustomerRemainsForbiddenWithDormantGrant()
     {

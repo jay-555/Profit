@@ -24,7 +24,7 @@ def replace(path,old,new):
     s=p.read_text()
     assert s.count(old)==1,(path,old)
     p.write_text(s.replace(old,new))
-replace('backend/src/HospitalityOS.Domain/Constants/Permissions.cs','        TenantRead,\n        TenantManage,','        DiningOpenSession,\n        DiningCustomerAttach,\n        DiningCustomerRead,\n        TenantRead,\n        TenantManage,')
+replace('backend/src/HospitalityOS.Domain/Constants/Permissions.cs','        TenantRead,\n        TenantManage,','        DiningOpenSession,\n        DiningCustomerAttach,\n        DiningCustomerRead,\n        DiningPayableRead,\n        TenantRead,\n        TenantManage,')
 replace('frontend/src/app/core/auth/waiter-workspace.guard.ts','WAITER_WORKSPACE_READY: boolean = false','WAITER_WORKSPACE_READY: boolean = true')
 replace('frontend/src/app/features/waiter/waiter-session-opening.ts','SCOPED_OPEN_READY: boolean = false','SCOPED_OPEN_READY: boolean = true')
 replace('frontend/src/app/features/live-tables/live-tables.component.ts','readonly waiterCustomerLookupReady=false','readonly waiterCustomerLookupReady=true')
@@ -39,6 +39,7 @@ export Supabase__JwtSecret="$(python3 -c 'import secrets;print(secrets.token_hex
 export WaiterOpening__FingerprintKey="$(python3 -c 'import secrets,base64;print(base64.b64encode(secrets.token_bytes(32)).decode())')"
 export ConnectionStrings__DefaultConnection='Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable'
 export Database__AutoMigrate=false Orders__Enabled=true Kot__Enabled=true OutletPricing__Enabled=true
+export Billing__SessionEstimatesEnabled=true
 export Billing__Enabled=true Billing__IssuanceEnabled=true Billing__PaymentsEnabled=true Billing__SettlementEnabled=true
 # Scoped synthetic policy, never applied to hosted configuration.
 python3 - "$tmp/api-policy.json" <<'PY'

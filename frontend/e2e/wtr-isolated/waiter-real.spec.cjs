@@ -80,6 +80,12 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   // Actual waiter ordering UI, before the large-session pagination fixture.
   await page.goto('/waiter/session/'+session+'?outlet='+outlet);
   await expect(page.getByRole('heading',{name:'Waiter order',exact:true})).toBeVisible();
+  const shortcuts=page.getByRole('navigation',{name:'Waiter shortcuts'});
+  await expect(shortcuts).toBeVisible();
+  await shortcuts.getByRole('button',{name:'Rounds'}).click();
+  await expect(page.getByRole('heading',{name:'Session rounds'})).toBeFocused();
+  await shortcuts.getByRole('button',{name:'Menu',exact:true}).click();
+  await expect(page.getByLabel('Search dishes')).toBeFocused();
   await page.getByRole('button',{name:'Browser menu',exact:true}).click();
   await page.getByLabel('Search dishes').fill('not a dish');
   await expect(page.getByText('No matching dishes.')).toBeVisible();
@@ -122,6 +128,15 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const draft=draftPage.orders.find(o=>o.status==='draft');
   const stored=await status(await w.context.request.get(orders+'/'+draft.id,{headers:w.headers}),200);
   expect(stored.items[0]).toMatchObject({quantity:2,notes:'Waiter browser note'});
+  const estimatePath='/api/tenants/current/dining/sessions/'+session+'/payable';
+  const readEstimate=()=>w.context.request.get(estimatePath,{headers:w.headers});
+  const draftEstimate=await status(await readEstimate(),200);
+  expect(draftEstimate).toMatchObject({sessionId:session,currency:'INR',issued:false,draftSubtotalMinor:20000});
+  expect(draftEstimate.confirmedPayableMinor).toBeNull();
+  const estimatePanel=page.getByRole('status',{name:'Session estimate'});
+  await expect(estimatePanel).toContainText('No confirmed items');
+  await expect(estimatePanel).toContainText('₹200.00');
+  expect((await w.context.request.get(estimatePath,{headers:{...w.headers,'X-Outlet-Id':other}})).status()).toBe(403);
   const itemPath=orders+'/'+draft.id+'/items/'+stored.items[0].id;
   console.log('[WTR acceptance] concurrent cart');
   const race=await Promise.all([w,w2].map(actor=>actor.context.request.put(itemPath,{headers:actor.headers,data:{version:stored.order.version,quantity:2,notes:'Waiter browser note'}})));
@@ -201,6 +216,13 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(cart.getByRole('button',{name:'Verify confirmation status'})).toBeEnabled();
   await cart.getByRole('button',{name:'Verify confirmation status'}).click();
   await expect(cart.getByText('Current order · confirmed')).toBeVisible();
+  // Omit the optional browser flag: authenticated waiter rules still apply.
+  const startRound=(actor,orderId)=>actor.context.request.post(orders,{
+    headers:actor.headers,data:{orderId,sessionId:session}
+  });
+  expect((await status(await startRound(w2,randomUUID()),409)).code).toBe('dispatch_pending');
+  const another=cart.getByRole('button',{name:'Add another round'});
+  await expect(another).toBeDisabled();
   await expect(cart.getByRole('button',{name:'Send to kitchen',exact:true})).toBeEnabled();
   await cart.getByRole('button',{name:'Send to kitchen',exact:true}).click();
   const dispatchPanel=cart.getByRole('region',{name:'Kitchen dispatch'});
@@ -223,6 +245,10 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await cart.getByRole('button',{name:'Refresh kitchen status'}).click();
   await expect(cart.getByText('Kitchen dispatch already recorded for this order.')).toBeVisible();
   expect(waiterDispatch).toHaveLength(2);
+  await expect(another).toBeEnabled();
+  expect((await another.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await expect(cart.getByText(/Read-only round/)).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
   // New browser context has no dispatch receipt; authoritative server tickets
   // must still prevent sending again. Check the same order on a second device.
   const freshDevice=await contextFor(browser,waiter);
@@ -239,6 +265,51 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect(waiterDispatch.map(t=>t.stationName).sort()).toEqual(['Browser drinks','Browser kitchen']);
   const waiterOrder=await status(await p.context.request.get(orders+'/'+confirmedId,{headers:p.headers}),200);
   expect(waiterOrder.order.status).toBe('confirmed');expect(waiterOrder.subtotal).toBe(390);
+  const estimateResponse=await readEstimate();
+  expect(estimateResponse.headers()['cache-control']).toContain('no-store');
+  const unservedEstimate=await status(estimateResponse,200);
+  expect(unservedEstimate).toMatchObject({draftSubtotalMinor:0,confirmedPayableMinor:40950});
+  await expect(estimatePanel).toContainText('₹409.50');
+  await expect(estimatePanel).toContainText('₹0.00');
+  expect(unservedEstimate.revision).not.toBe(draftEstimate.revision);
+  expect((await status(await readEstimate(),200)).revision).toBe(unservedEstimate.revision);
+  const createdRound=page.waitForResponse(res=>res.request().method()==='POST'&&new URL(res.url()).pathname===orders);
+  await another.click();
+  const extra=await status(await createdRound,201);
+  expect(extra.id).not.toBe(confirmedId);
+  await expect(cart.getByText(/Editing this cart only/)).toBeVisible();
+  await expect(shortcuts.getByRole('button',{name:'Cart · 0'})).toBeVisible();
+  await expect(cart.getByRole('button',{name:/Confirmed/})).toContainText(confirmedId.slice(0,8));
+  await status(await p.context.request.post(orders+'/'+extra.id+'/cancel',{
+    headers:p.headers,data:{version:extra.version,reason:'Unused mobile cart'}
+  }),200);
+  // Both waiters see the same unserved, fully dispatched order. Only one
+  // additional draft can win. A lost response must replay the same order.
+  const attempts=[w,w2].map(actor=>({actor,id:randomUUID()}));
+  const starts=await Promise.all(attempts.map(a=>startRound(a.actor,a.id)));
+  expect(starts.map(r=>r.status()).sort()).toEqual([201,409]);
+  const won=starts.findIndex(r=>r.status()===201);
+  const round=await status(starts[won],201);
+  expect(round.id).toBe(attempts[won].id);
+  expect((await status(starts[1-won],409)).code).toBe('draft_exists');
+  expect(await status(await startRound(attempts[won].actor,round.id),200)).toEqual(round);
+  await status(await startRound(attempts[1-won].actor,round.id),409);
+  const populated=round.id,actorForRound=attempts[won].actor;
+  const kot='/api/tenants/current/kot';
+  console.log('[WTR acceptance] unpaid additional round');
+  await status(await actorForRound.context.request.post(orders+'/'+populated+'/items',{
+    headers:actorForRound.headers,data:{itemId:randomUUID(),menuItemId:'79000000-0000-0000-0000-000000000001',
+      version:round.version,quantity:2,notes:'Less sugar',expectedLineTotal:200}
+  }),200);
+  const mixed=await status(await readEstimate(),200);
+  expect(mixed).toMatchObject({draftSubtotalMinor:20000,confirmedPayableMinor:40950});
+  await status(await actorForRound.context.request.post(orders+'/'+populated+'/confirm',{
+    headers:actorForRound.headers,data:{version:1,expectedSubtotal:200,customerAcknowledged:true}
+  }),200);
+  const combined=await status(await readEstimate(),200);
+  expect(combined).toMatchObject({draftSubtotalMinor:0,confirmedPayableMinor:61950});
+  expect(combined.revision).not.toBe(mixed.revision);
+  await expect(estimatePanel).toContainText('₹619.50',{timeout:10000});
   const audit=await status(await p.context.request.get(orders+'/'+confirmedId+'/events',{headers:p.headers}),200);
   expect(audit.events.some(e=>e.eventType==='confirmed'&&e.reason==='customer_acknowledged'&&e.version===waiterOrder.order.version)).toBe(true);
   const teaLine=waiterOrder.items.find(i=>i.itemName==='Browser Tea');expect(teaLine.quantity).toBe(2);expect(teaLine.notes).toBe('Waiter browser note');
@@ -277,6 +348,31 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
     await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/ready',{headers:p.headers,data:{version:1}}),200);
     await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/serve',{headers:p.headers,data:{version:2}}),200);
   }
+  // Two assigned waiter identities compete for the same confirmed waiter order.
+  const beforeRace=await status(await p.context.request.get(orders+'/'+populated,{headers:p.headers}),200);
+  const requests=[w,w2].map(actor=>({actor,dispatchId:randomUUID()}));
+  const dispatchRace=await Promise.all(requests.map(({actor,dispatchId})=>actor.context.request.post(kot+'/dispatch',{headers:actor.headers,data:{orderId:populated,dispatchId,version:2}})));
+  expect(dispatchRace.map(x=>x.status()).sort()).toEqual([201,409]);
+  const winnerIndex=dispatchRace.findIndex(x=>x.status()===201);
+  const dispatch=await dispatchRace[winnerIndex].json();
+  const winner=requests[winnerIndex],loser=requests[1-winnerIndex];
+  const dispatchReplay=await status(await winner.actor.context.request.post(kot+'/dispatch',{headers:winner.actor.headers,data:{orderId:populated,dispatchId:winner.dispatchId,version:2}}),200);
+  expect(dispatchReplay).toEqual(dispatch);
+  await status(await loser.actor.context.request.post(kot+'/dispatch',{headers:loser.actor.headers,data:{orderId:populated,dispatchId:winner.dispatchId,version:2}}),409);
+  expect(await status(await p.context.request.get(orders+'/'+populated,{headers:p.headers}),200)).toEqual(beforeRace);
+  const persisted=execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-Atc',
+    "SELECT (SELECT count(*) FROM public.restaurant_kot_tickets WHERE order_id='"+populated+"'),(SELECT count(*) FROM public.restaurant_kot_lines WHERE order_id='"+populated+"'),(SELECT count(*) FROM public.restaurant_kot_events WHERE order_id='"+populated+"')"],{encoding:'utf8'}).trim();
+  expect(persisted).toBe('1|1|1');
+  expect(dispatch).toHaveLength(1);
+  // A later round of the same dish must never reprint or edit earlier lines.
+  const nextRound=await detailFor(dispatch[0]);
+  expect(nextRound.orderId).toBe(populated);
+  expect(nextRound.lines).toHaveLength(1);
+  expect(nextRound.lines[0]).toMatchObject({itemName:'Browser Tea',quantity:2,notes:'Less sugar',modifiers:[]});
+  expect((await detailFor(teaTicket)).lines).toEqual(teaDetail.lines);
+  expect((await detailFor(coffeeTicket)).lines).toEqual(coffeeDetail.lines);
+  const ticket=dispatch[0].id;
+  expect(await status(await readEstimate(),200)).toMatchObject({confirmedPayableMinor:61950,revision:combined.revision});
   // Financial regression through real POS browser and actual bill/payment endpoints.
   console.log('[WTR acceptance] POS financial regression');
   const billing='/api/tenants/current/billing';
@@ -295,11 +391,14 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await checkout.getByRole('button',{name:'Preview bill',exact:true}).click();
   const preview=await status(await previewResponse,200);
   expect(preview.totals.totalMinor).toBe(40950);
+  expect(preview.totals.totalMinor).toBe(unservedEstimate.confirmedPayableMinor);
   await checkout.getByRole('button',{name:'Review bill issuance'}).click();
   await checkout.getByRole('button',{name:'Confirm bill issuance'}).click();
   await expect(checkout).toContainText('Bill issued');
   const bill=await status(await p.context.request.get(billing+'/orders/'+confirmedId+'/bill',{headers:p.headers}),200);
   expect(bill.totals.totalMinor).toBe(40950);
+  expect((await status(await startRound(w,randomUUID()),409)).code).toBe('session_billed');
+  expect((await readEstimate()).status()).toBe(409);
   expect((await w.context.request.get(billing+'/bills/'+bill.id,{headers:w.headers})).status()).toBe(403);
   const payment=checkout.getByRole('region',{name:'Payment recording'});
   await payment.getByLabel('Cash',{exact:true}).check();
@@ -314,29 +413,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await page.goto('/waiter');
   // Use the real POS-authorized API to populate enough rounds for two pages.
   console.log('[WTR acceptance] pagination');
-  const populated=randomUUID(),menu='79000000-0000-0000-0000-000000000001';
-  const kot='/api/tenants/current/kot';
-  for(let i=0;i<49;i++)await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:randomUUID(),sessionId:session}}),201);
-  await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:populated,sessionId:session}}),201);
-  await status(await p.context.request.post(orders+'/'+populated+'/items',{headers:p.headers,data:{itemId:randomUUID(),menuItemId:menu,version:0,quantity:2,notes:'Less sugar'}}),200);
-  await status(await p.context.request.post(orders+'/'+populated+'/confirm',{headers:p.headers,data:{version:1}}),200);
-  // Two assigned waiter identities compete for the same confirmed POS order.
-  const beforeRace=await status(await p.context.request.get(orders+'/'+populated,{headers:p.headers}),200);
-  const requests=[w,w2].map(actor=>({actor,dispatchId:randomUUID()}));
-  const dispatchRace=await Promise.all(requests.map(({actor,dispatchId})=>actor.context.request.post(kot+'/dispatch',{headers:actor.headers,data:{orderId:populated,dispatchId,version:2}})));
-  expect(dispatchRace.map(x=>x.status()).sort()).toEqual([201,409]);
-  const winnerIndex=dispatchRace.findIndex(x=>x.status()===201);
-  const dispatch=await dispatchRace[winnerIndex].json();
-  const winner=requests[winnerIndex],loser=requests[1-winnerIndex];
-  const dispatchReplay=await status(await winner.actor.context.request.post(kot+'/dispatch',{headers:winner.actor.headers,data:{orderId:populated,dispatchId:winner.dispatchId,version:2}}),200);
-  expect(dispatchReplay).toEqual(dispatch);
-  await status(await loser.actor.context.request.post(kot+'/dispatch',{headers:loser.actor.headers,data:{orderId:populated,dispatchId:winner.dispatchId,version:2}}),409);
-  expect(await status(await p.context.request.get(orders+'/'+populated,{headers:p.headers}),200)).toEqual(beforeRace);
-  const persisted=execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-Atc',
-    "SELECT (SELECT count(*) FROM public.restaurant_kot_tickets WHERE order_id='"+populated+"'),(SELECT count(*) FROM public.restaurant_kot_lines WHERE order_id='"+populated+"'),(SELECT count(*) FROM public.restaurant_kot_events WHERE order_id='"+populated+"')"],{encoding:'utf8'}).trim();
-  expect(persisted).toBe('1|1|1');
-  expect(dispatch).toHaveLength(1);
-  const ticket=dispatch[0].id;
+  // Initial order, cancelled mobile cart and the second dispatched order already exist.
+  for(let i=0;i<48;i++)await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:randomUUID(),sessionId:session}}),201);
   await page.getByRole('button',{name:'Refresh floor'}).click();
   await review.click();
   await expect(panel).toContainText('Orders 1–50',{timeout:60000});
@@ -347,7 +425,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(panel).toContainText('Orders 1–50',{timeout:60000});
   // Find the populated round on whichever page the server's sort places it.
   const tea=panel.getByText('2 × Browser Tea',{exact:true}).first();
-  if(!await tea.isVisible())await panel.getByRole('button',{name:'Next orders'}).click();
+  if(!await panel.getByText('Less sugar',{exact:false}).first().isVisible())await panel.getByRole('button',{name:'Next orders'}).click();
   await expect(tea).toBeVisible({timeout:60000});
   await expect(panel).toContainText('Less sugar');
   await expect(panel).toContainText('Browser kitchen · queued');
@@ -356,13 +434,14 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await page.getByRole('button',{name:'Refresh floor'}).click();
   await review.click();
   await expect(panel).toBeVisible({timeout:60000});
-  if(!await panel.getByText('2 × Browser Tea',{exact:true}).first().isVisible())await panel.getByRole('button',{name:'Next orders'}).click();
+  if(!await panel.getByText('Less sugar',{exact:false}).first().isVisible())await panel.getByRole('button',{name:'Next orders'}).click();
   await expect(panel).toContainText('Browser kitchen · preparing',{timeout:60000});
   expect((await w.context.request.post(live+'/'+table+'/close',{headers:w.headers,data:{version:1}})).status()).toBe(403);
   expect((await w.context.request.get(live+'/sessions/'+session+'/customer',{headers:w.headers})).status()).toBe(403);
   expect((await w.context.request.get(live,{headers:{...w.headers,'X-Outlet-Id':other}})).status()).toBe(403);
   // Revoke actual assigned outlet, then prove server denial and stale UI removal.
   execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',"DELETE FROM public.staff_outlet_assignments WHERE member_id='73000000-0000-0000-0000-000000000001' AND outlet_id='74000000-0000-0000-0000-000000000001'"]);
+  expect((await readEstimate()).status()).toBe(403);
   expect((await w.context.request.get(live+'/sessions/'+session+'/customer-scoped',{headers:w.headers})).status()).toBe(403);
   expect((await w.context.request.post(kot+'/dispatch',{headers:w.headers,data:{orderId:populated,dispatchId:randomUUID(),version:2}})).status()).toBe(403);
   expect((await w.context.request.post(orders+'/'+populated+'/confirm',{headers:w.headers,data:{version:2,expectedSubtotal:200,customerAcknowledged:true}})).status()).toBe(403);

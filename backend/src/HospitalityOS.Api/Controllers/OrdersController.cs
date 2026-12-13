@@ -55,6 +55,9 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
             await PublishCommittedAsync(t,o,mutation,result.StatusCode);
             if(result.StatusCode==201) return CreatedAtAction(nameof(Get),new{id=result.Order!.Id},result.Order);
             if(result.StatusCode==200) return Ok(result.Order);
+            if(result.StatusCode==409 && result.ConflictCode is { } code)
+                return Conflict(new ProblemDetails { Status=409, Title="Round unavailable",
+                    Detail=result.Error, Extensions={ ["code"]=code } });
             return Problem(statusCode:result.StatusCode,detail:result.Error);
         } catch(LiveDiningAccessException){return Forbid();}
     }

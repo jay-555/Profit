@@ -82,7 +82,9 @@ export class OrderWorkspaceStore implements OnDestroy {
       this.state.set({scope,id:orderId,sessionId,details,error:'',loading:false,recovery:false});return 'verified';
     }catch(e){
       if(!this.live(scope,seq))return 'unknown';
-      const rejected=requireNoDraft&&!acknowledged&&e instanceof HttpErrorResponse&&e.status===409&&e.error?.detail==='A draft already exists. Refresh and review existing orders before starting another cart.';
+      const rejected=requireNoDraft&&!acknowledged&&e instanceof HttpErrorResponse&&e.status===409&&(
+        ['draft_exists','dispatch_pending','session_billed'].includes(e.error?.code)||
+        e.error?.detail==='A draft already exists. Refresh and review existing orders before starting another cart.');
       this.state.set({scope,id:orderId,sessionId,details:null,error:orderError(e),loading:false,recovery:!rejected});
       return rejected?'rejected':'unknown';
     }
