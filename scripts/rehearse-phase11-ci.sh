@@ -40,3 +40,9 @@ payment_absent
 p --single-transaction -f supabase/pending/payment_recording_foundation.sql -f supabase/tests/billing_security_release_gate.sql
 p -f supabase/tests/payment_recording_constraint_gate.sql
 echo 'Payment recording candidate and constraint gate passed'
+
+# Rehearse populated upgrade and rollback, then leave a clean installed stage.
+p -c 'BEGIN' -f supabase/tests/session_billing_seed.sql -f supabase/pending/session_billing.sql -f supabase/tests/session_billing_gate.sql -c 'ROLLBACK'
+[[ "$(p -Atc "SELECT to_regclass('public.restaurant_bill_orders') IS NULL AND NOT EXISTS(SELECT FROM public.restaurant_bills WHERE bill_number='WTR6-HISTORY')")" == t ]]
+p --single-transaction -c "SET LOCAL lock_timeout='5s'" -f supabase/pending/session_billing.sql
+echo 'Session billing storage and legacy upgrade passed'

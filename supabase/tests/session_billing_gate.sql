@@ -1,0 +1,87 @@
+-- Run inside the populated upgrade transaction, then roll back.
+CREATE FUNCTION pg_temp.issue_fixture(t uuid,o uuid,ord uuid,s uuid,r uuid) RETURNS uuid
+LANGUAGE sql AS $$
+ INSERT INTO public.restaurant_bills(tenant_id,outlet_id,order_id,order_version,session_id,request_id,
+ currency,bill_number,operation_id,request_hash,calculation_version,policy_snapshot,receipt_snapshot,
+ subtotal_minor,discount_minor,service_minor,taxable_minor,tax_minor,rounding_minor,total_minor,issued_by)
+ VALUES(t,o,ord,CASE WHEN ord IS NOT NULL THEN 0 END,s,r,'INR',gen_random_uuid()::text,
+ gen_random_uuid(),repeat('a',64),'fixture','{}','{}',100,0,0,100,0,0,100,gen_random_uuid()) RETURNING id
+$$;
+DO $test$
+DECLARE
+ t uuid; o uuid; legacy uuid; actor uuid; tab uuid; area uuid; visit uuid; first_id uuid;
+ second_id uuid; req uuid; invoice uuid; extra uuid;
+BEGIN
+ IF current_setting('hospitalityos.disposable',true) IS DISTINCT FROM 'YES' THEN RAISE EXCEPTION 'Disposable database required'; END IF;
+ SELECT b.tenant_id,b.outlet_id,x.session_id,b.issued_by INTO STRICT t,o,legacy,actor
+ FROM public.restaurant_bills b JOIN public.restaurant_bill_orders c ON c.bill_id=b.id
+ JOIN public.restaurant_orders x ON x.id=c.order_id
+ JOIN public.restaurant_bill_lines l ON l.bill_id=b.id AND l.order_id=x.id
+ JOIN public.restaurant_bill_payments p ON p.bill_id=b.id
+ WHERE b.bill_number='WTR6-HISTORY' AND c.order_version=0 AND x.version=1
+ AND p.amount_minor=b.total_minor AND b.status='paid' AND l.total_minor=100;
+ INSERT INTO public.restaurant_orders(tenant_id,outlet_id,session_id,status,created_by)
+ VALUES(t,o,legacy,'confirmed',actor) RETURNING id INTO extra;
+ invoice:=pg_temp.issue_fixture(t,o,extra,NULL,NULL);
+ IF NOT EXISTS(SELECT FROM public.restaurant_bill_orders WHERE bill_id=invoice AND order_id=extra)
+ THEN RAISE EXCEPTION 'Legacy issue lost coverage'; END IF;
+ BEGIN
+  PERFORM pg_temp.issue_fixture(t,o,extra,NULL,NULL);
+  RAISE EXCEPTION 'Duplicate order accepted';
+ EXCEPTION WHEN unique_violation THEN NULL; END;
+ SELECT area_id INTO STRICT area FROM public.dining_tables WHERE outlet_id=o;
+ INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(o,area,'2',4) RETURNING id INTO tab;
+ INSERT INTO public.live_dining_tables(table_id,tenant_id,outlet_id,status) VALUES(tab,t,o,'occupied');
+ INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,billing_mode)
+ VALUES(t,o,tab,2,actor,'session') RETURNING id INTO visit;
+ INSERT INTO public.dining_session_table_assignments(session_id,table_id,tenant_id,outlet_id,assigned_by) VALUES(visit,tab,t,o,actor);
+ INSERT INTO public.restaurant_orders(tenant_id,outlet_id,session_id,status,created_by)
+ VALUES(t,o,visit,'confirmed',actor) RETURNING id INTO first_id;
+ BEGIN
+  PERFORM pg_temp.issue_fixture(t,o,first_id,NULL,NULL);
+  RAISE EXCEPTION 'Partial invoice accepted';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  UPDATE public.dining_sessions SET billing_mode='legacy' WHERE id=visit;
+  RAISE EXCEPTION 'Mode changed';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ INSERT INTO public.session_bill_requests(tenant_id,outlet_id,session_id,operation_id,requested_by,revision)
+ VALUES(t,o,visit,gen_random_uuid(),actor,'one') RETURNING id INTO req;
+ INSERT INTO public.restaurant_orders(tenant_id,outlet_id,session_id,status,created_by,version)
+ VALUES(t,o,visit,'confirmed',actor,3) RETURNING id INTO second_id;
+ BEGIN
+  PERFORM pg_temp.issue_fixture(t,o,NULL,visit,req);
+  RAISE EXCEPTION 'Stale request accepted';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ INSERT INTO public.session_bill_requests(tenant_id,outlet_id,session_id,operation_id,requested_by,revision)
+ VALUES(t,o,visit,gen_random_uuid(),actor,'two') RETURNING id INTO req;
+ BEGIN
+  INSERT INTO public.session_bill_requests(tenant_id,outlet_id,session_id,operation_id,requested_by,revision,status)
+  VALUES(t,gen_random_uuid(),visit,gen_random_uuid(),actor,'wrong scope','invalidated');
+  RAISE EXCEPTION 'Wrong outlet accepted';
+ EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+ invoice:=pg_temp.issue_fixture(t,o,NULL,visit,req);
+ IF (SELECT count(*) FROM public.restaurant_bill_orders WHERE bill_id=invoice AND
+ ((order_id=first_id AND order_version=0) OR (order_id=second_id AND order_version=3)))<>2
+ THEN RAISE EXCEPTION 'Missing session coverage'; END IF;
+ BEGIN
+  INSERT INTO public.restaurant_bill_orders VALUES(invoice,extra,0,o,t);
+  RAISE EXCEPTION 'Foreign order attached to session invoice';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  DELETE FROM public.restaurant_bill_orders WHERE order_id=first_id;
+  RAISE EXCEPTION 'Coverage deleted';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  UPDATE public.restaurant_bill_lines SET bill_id=invoice WHERE outlet_id=o;
+  RAISE EXCEPTION 'Uncovered order line accepted';
+ EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+ BEGIN
+  PERFORM pg_temp.issue_fixture(t,o,NULL,visit,req);
+  RAISE EXCEPTION 'Duplicate session accepted';
+ EXCEPTION WHEN unique_violation THEN NULL; END;
+ BEGIN
+  INSERT INTO public.restaurant_orders(tenant_id,outlet_id,session_id,created_by) VALUES(t,o,visit,actor);
+  RAISE EXCEPTION 'Late draft accepted';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+END $test$;

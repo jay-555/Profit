@@ -47,3 +47,13 @@ See the [route audit and billing contracts](wtr-6-1-billing-contracts.md). The c
 ## Original implementation brief
 
 Start with 6.1. Trace [order creation](../../backend/src/HospitalityOS.Infrastructure/Persistence/OrderRepository.cs), [issue](../../backend/src/HospitalityOS.Infrastructure/Persistence/BillingRepository.Issue.cs), [payment](../../backend/src/HospitalityOS.Infrastructure/Persistence/BillingRepository.Payments.cs) and [settlement](../../backend/src/HospitalityOS.Infrastructure/Persistence/BillingRepository.Settlement.cs). Produce the route-by-route decision table and paired legacy/session test fixtures before any schema or production permission change.
+
+## WTR-6.2 rehearsal notes
+
+The [candidate](../../supabase/pending/session_billing.sql) follows payment recording. Install it before deploying the changed billing preview query, which reads dining_sessions.billing_mode. No hosted rollout is authorized. Existing rows and ordinary openings default to legacy. Keep session opening disabled until the entire checkout path can serve the visit.
+
+The header uses mutually exclusive order and session references. The database captures coverage at insert, so the future session writer must lock and validate the request, served tickets, order versions and prices before inserting the header. Compare returned coverage against the preview before committing lines and events. The billing_revision counter serializes admission and issue. It does not replace the payable revision. WTR-6.3 must coordinate request creation with order changes and invalidate requests on item edits, confirmation and cancellation. WTR-6.4 must check readiness and reject stale previews.
+
+The [populated gate](../../supabase/tests/session_billing_gate.sql) rolls back its fixture and schema together before a clean install. After live financial writes, preserve coverage, mode and ledger data. Disable new session openings and keep existing visits serviceable. Never reverse the migration by dropping coverage or converting modes.
+
+Local verification used PGlite with simplified outlet and table prerequisites and the actual dining, assignment, order, kitchen, billing and payment candidates. Full PostgreSQL integration, multi-connection races and browser checks remain open before rollout.
