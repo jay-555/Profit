@@ -99,14 +99,29 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect(initialDraft.items.length).toBeLessThanOrEqual(1);
   if(initialDraft.items.length===0){await add.click();}
   await expect(increase).toHaveCount(1);
-  await expect(increase).toBeEnabled();await increase.click();
+  await expect(increase).toBeEnabled();
+  // Wait for the coalesced OrdersChanged readback. Starting a note before
+  // that refresh leaves an unsaved draft protected by the stale-order guard.
+  const draftUrl=orders+'/'+initialDraft.order.id;
+  const quantityRefresh=page.waitForResponse(async res=>{
+    if(res.request().method()!=='GET'||new URL(res.url()).pathname!==draftUrl||!res.ok())return false;
+    const details=await res.json();
+    return details.items.length===1&&details.items[0].quantity===2;
+  });
+  await increase.click();
+  await quantityRefresh;
   const notes=cart.getByLabel('Cooking instructions (save before leaving)');
-  await notes.fill('Waiter browser note');await cart.getByRole('button',{name:'Save notes'}).click();
+  await expect(notes).toBeEditable();
+  await notes.fill('Waiter browser note');
+  const saveNotes=cart.getByRole('button',{name:'Save notes'});
+  await expect(saveNotes).toBeEnabled();
+  await saveNotes.click();
   await expect(cart.getByRole('button',{name:'Review and confirm'})).toBeEnabled();
   // Two independent waiter identities submit the same expected version.
   const draftPage=await status(await w.context.request.get(orders+'/session/'+session,{headers:w.headers}),200);
   const draft=draftPage.orders.find(o=>o.status==='draft');
   const stored=await status(await w.context.request.get(orders+'/'+draft.id,{headers:w.headers}),200);
+  expect(stored.items[0]).toMatchObject({quantity:2,notes:'Waiter browser note'});
   const itemPath=orders+'/'+draft.id+'/items/'+stored.items[0].id;
   console.log('[WTR acceptance] concurrent cart');
   const race=await Promise.all([w,w2].map(actor=>actor.context.request.put(itemPath,{headers:actor.headers,data:{version:stored.order.version,quantity:2,notes:'Waiter browser note'}})));
