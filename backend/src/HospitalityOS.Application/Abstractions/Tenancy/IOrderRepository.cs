@@ -1,6 +1,6 @@
 namespace HospitalityOS.Application.Abstractions.Tenancy;
 public sealed record OrderHeader(Guid Id, Guid SessionId, string Status, string Currency, long Version);
-public sealed record OrderResult(int StatusCode, OrderHeader? Order=null, string? Error=null);
+public sealed record OrderResult(int StatusCode, OrderHeader? Order=null, string? Error=null, string? ConflictCode=null);
 public sealed record OrderModifier(Guid Id,string GroupName,string OptionName,decimal UnitPrice,Guid? ModifierOptionId=null);
 public sealed record OrderLine(Guid Id,Guid MenuItemId,Guid? VariantId,string ItemName,string? VariantName,string TaxCategory,decimal UnitPrice,int Quantity,string? Notes,IReadOnlyList<OrderModifier> Modifiers)
 {

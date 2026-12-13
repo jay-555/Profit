@@ -185,7 +185,8 @@ export class OrderWorkspaceComponent {
     const outcome=await this.store.create(a.id,ctx.session,this.isWaiter);
     if(this.context()===ctx&&outcome==='rejected'){
       this.clearAttempt(ctx,a.id);this.remoteDirty.set(true);
-      this.feedback.set('Another draft exists. Refresh and select the current cart.');return;
+      // The store already exposes the specific conflict as an alert.
+      this.feedback.set('');return;
     }
     if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,a.id);
   }
@@ -260,7 +261,7 @@ export class OrderWorkspaceComponent {
         else if(choice.kind==='create')await this.createDraft(true);
         // Never carry an implicit click across scope changes, refresh or ambiguous writes.
         if(this.destroyed||this.context()!==ctx||this.current()!==catalog||!this.canEdit()){
-          if(!this.destroyed&&this.context()===ctx)this.feedback.set('Review the recovered cart and select the dish again.');
+          if(!this.destroyed&&this.context()===ctx&&!this.store.error())this.feedback.set('Review the recovered cart and select the dish again.');
           return;
         }
       }finally{this.initializingCart.set(false);}

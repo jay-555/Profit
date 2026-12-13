@@ -55,11 +55,10 @@ public sealed partial class OrderRepository(IConfiguration configuration) : IOrd
                 if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"No active scoped dining session.");
             }
             if(action=="create"){
-                if(requireNoDraft){
-                    await using var existing=Sql("SELECT 1 FROM public.restaurant_orders WHERE tenant_id=@tenant AND outlet_id=@outlet AND session_id=@session AND status='draft' LIMIT 1");
-                    existing.Parameters.AddWithValue("session",sessionId);
-                    if(await existing.ExecuteScalarAsync(ct) is not null)return new(409,Error:"A draft already exists. Refresh and review existing orders before starting another cart.");
-                }
+                // Replay was resolved above. Only a genuinely new ID needs round eligibility.
+                // The outlet and session locks serialize this check with dispatch and issuance.
+                var conflict = await CheckNewRoundAsync(Sql, sessionId, requireNoDraft, ct);
+                if (conflict is not null) return conflict;
                 await using var insert=Sql("INSERT INTO public.restaurant_orders(id,tenant_id,outlet_id,session_id,created_by) VALUES(@order,@tenant,@outlet,@session,@actor)");
                 insert.Parameters.AddWithValue("session",sessionId);await insert.ExecuteNonQueryAsync(ct);
             } else {

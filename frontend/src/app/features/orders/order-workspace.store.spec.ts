@@ -43,6 +43,26 @@ describe('OrderWorkspaceStore regression',()=>{
       {provide:OutletSelectionService,useValue:{selected,selectionRevision,registerBlocker:()=>()=>{}}}]});
     store=TestBed.inject(OrderWorkspaceStore);api.details.and.returnValue(of(details()));
   });
+  it('clears only definitive waiter round conflicts and preserves ambiguous recovery',async()=>{
+    for(const code of ['draft_exists','dispatch_pending','session_billed','unknown']){
+      const response=new Subject<OrderDetails['order']>();
+      api.create.and.returnValue(response);
+      const pending=store.create('order','session',true);
+      response.error(new HttpErrorResponse({status:409,error:{code}}));
+      expect(await pending).toBe(code==='unknown'?'unknown':'rejected');
+      expect(store.recoveryRequired()).toBe(code==='unknown');
+    }
+  });
+  it('retains recovery if the read after creation fails',async()=>{
+    api.create.and.returnValue(of(details().order));
+    const read=new Subject<OrderDetails>();
+    api.details.and.returnValue(read);
+    const pending=store.create('order','session',true);
+    await Promise.resolve();
+    read.error(new HttpErrorResponse({status:409,error:{code:'draft_exists'}}));
+    expect(await pending).toBe('unknown');
+    expect(store.recoveryRequired()).toBeTrue();
+  });
   it('serializes mutations and adopts server version',async()=>{
     await store.open('order');const response=new Subject<OrderDetails>();api.add.and.returnValue(response);
     const first=store.add('line','menu',1);expect(store.busy()).toBeTrue();

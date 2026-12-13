@@ -207,6 +207,11 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(cart.getByRole('button',{name:'Verify confirmation status'})).toBeEnabled();
   await cart.getByRole('button',{name:'Verify confirmation status'}).click();
   await expect(cart.getByText('Current order · confirmed')).toBeVisible();
+  // Omit the optional browser flag: authenticated waiter rules still apply.
+  const startRound=(actor,orderId)=>actor.context.request.post(orders,{
+    headers:actor.headers,data:{orderId,sessionId:session}
+  });
+  expect((await status(await startRound(w2,randomUUID()),409)).code).toBe('dispatch_pending');
   await expect(cart.getByRole('button',{name:'Send to kitchen',exact:true})).toBeEnabled();
   await cart.getByRole('button',{name:'Send to kitchen',exact:true}).click();
   const dispatchPanel=cart.getByRole('region',{name:'Kitchen dispatch'});
@@ -251,6 +256,20 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect(unservedEstimate).toMatchObject({draftSubtotalMinor:0,confirmedPayableMinor:40950});
   expect(unservedEstimate.revision).not.toBe(draftEstimate.revision);
   expect((await status(await readEstimate(),200)).revision).toBe(unservedEstimate.revision);
+  // Both waiters see the same unserved, fully dispatched order. Only one
+  // additional draft can win. A lost response must replay the same order.
+  const attempts=[w,w2].map(actor=>({actor,id:randomUUID()}));
+  const starts=await Promise.all(attempts.map(a=>startRound(a.actor,a.id)));
+  expect(starts.map(r=>r.status()).sort()).toEqual([201,409]);
+  const won=starts.findIndex(r=>r.status()===201);
+  const round=await status(starts[won],201);
+  expect(round.id).toBe(attempts[won].id);
+  expect((await status(starts[1-won],409)).code).toBe('draft_exists');
+  expect(await status(await startRound(attempts[won].actor,round.id),200)).toEqual(round);
+  await status(await startRound(attempts[1-won].actor,round.id),409);
+  await status(await p.context.request.post(orders+'/'+round.id+'/cancel',{
+    headers:p.headers,data:{version:round.version,reason:'Unused additional round'}
+  }),200);
   const audit=await status(await p.context.request.get(orders+'/'+confirmedId+'/events',{headers:p.headers}),200);
   expect(audit.events.some(e=>e.eventType==='confirmed'&&e.reason==='customer_acknowledged'&&e.version===waiterOrder.order.version)).toBe(true);
   const teaLine=waiterOrder.items.find(i=>i.itemName==='Browser Tea');expect(teaLine.quantity).toBe(2);expect(teaLine.notes).toBe('Waiter browser note');
@@ -313,6 +332,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(checkout).toContainText('Bill issued');
   const bill=await status(await p.context.request.get(billing+'/orders/'+confirmedId+'/bill',{headers:p.headers}),200);
   expect(bill.totals.totalMinor).toBe(40950);
+  expect((await status(await startRound(w,randomUUID()),409)).code).toBe('session_billed');
   expect((await readEstimate()).status()).toBe(409);
   expect((await w.context.request.get(billing+'/bills/'+bill.id,{headers:w.headers})).status()).toBe(403);
   const payment=checkout.getByRole('region',{name:'Payment recording'});
@@ -330,7 +350,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   console.log('[WTR acceptance] pagination');
   const populated=randomUUID(),menu='79000000-0000-0000-0000-000000000001';
   const kot='/api/tenants/current/kot';
-  for(let i=0;i<49;i++)await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:randomUUID(),sessionId:session}}),201);
+  // The cancelled additional round already occupies one of the 51 rows.
+  for(let i=0;i<48;i++)await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:randomUUID(),sessionId:session}}),201);
   await status(await p.context.request.post(orders,{headers:p.headers,data:{orderId:populated,sessionId:session}}),201);
   await status(await p.context.request.post(orders+'/'+populated+'/items',{headers:p.headers,data:{itemId:randomUUID(),menuItemId:menu,version:0,quantity:2,notes:'Less sugar'}}),200);
   await status(await p.context.request.post(orders+'/'+populated+'/confirm',{headers:p.headers,data:{version:1}}),200);

@@ -247,6 +247,7 @@ public sealed class OrderTransactionIntegrationTests
             var emptyDraft=Guid.NewGuid();var competingDraft=Guid.NewGuid();
             var competing=await Task.WhenAll(orders.CreateAsync(tenant,outlet,actor,cancellationRow.SessionId!.Value,emptyDraft,ct,true),orders.CreateAsync(tenant,outlet,actor,cancellationRow.SessionId!.Value,competingDraft,ct,true));
             Assert.Equal(new[]{201,409},competing.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
+            Assert.Equal("draft_exists",competing.Single(x=>x.StatusCode==409).ConflictCode);
             emptyDraft=competing.Single(x=>x.StatusCode==201).Order!.Id;
             Assert.Equal(200,(await orders.CreateAsync(tenant,outlet,actor,cancellationRow.SessionId.Value,emptyDraft,ct,true)).StatusCode);
             Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_orders WHERE session_id=@s AND status='draft'",("s",cancellationRow.SessionId.Value)))!);
