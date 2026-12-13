@@ -336,6 +336,13 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
     "SELECT (SELECT count(*) FROM public.restaurant_kot_tickets WHERE order_id='"+populated+"'),(SELECT count(*) FROM public.restaurant_kot_lines WHERE order_id='"+populated+"'),(SELECT count(*) FROM public.restaurant_kot_events WHERE order_id='"+populated+"')"],{encoding:'utf8'}).trim();
   expect(persisted).toBe('1|1|1');
   expect(dispatch).toHaveLength(1);
+  // A later round of the same dish must never reprint or edit earlier lines.
+  const nextRound=await detailFor(dispatch[0]);
+  expect(nextRound.orderId).toBe(populated);
+  expect(nextRound.lines).toHaveLength(1);
+  expect(nextRound.lines[0]).toMatchObject({itemName:'Browser Tea',quantity:2,notes:'Less sugar',modifiers:[]});
+  expect((await detailFor(teaTicket)).lines).toEqual(teaDetail.lines);
+  expect((await detailFor(coffeeTicket)).lines).toEqual(coffeeDetail.lines);
   const ticket=dispatch[0].id;
   await page.getByRole('button',{name:'Refresh floor'}).click();
   await review.click();
