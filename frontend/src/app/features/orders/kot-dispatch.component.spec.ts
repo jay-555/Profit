@@ -33,6 +33,35 @@ describe('Waiter kitchen dispatch recovery',()=>{
   expect(http.post.calls.mostRecent().args[1]).toEqual(first);
   expect(f.componentInstance.attempt()?.tickets).toEqual([ticket]);f.destroy();
  }));
+ it('shows reviewed subtotal, accessible busy state and authoritative status in waiter mode',fakeAsync(()=>{
+  const f=mount();f.componentRef.setInput('itemCount',2);f.componentRef.setInput('subtotal',390);
+  f.componentInstance.review.set(true);f.detectChanges();
+  expect(f.nativeElement.textContent).toContain('2 items');expect(f.nativeElement.textContent).toContain('390.00');
+  expect(f.nativeElement.textContent).toContain('before taxes and discounts');
+  const response=new Subject<unknown>();http.post.and.returnValue(response);
+  void f.componentInstance.send();f.detectChanges();
+  expect(f.nativeElement.querySelector('section').getAttribute('aria-busy')).toBe('true');
+  response.next([ticket]);response.complete();tick();f.detectChanges();
+  f.componentRef.setInput('alreadyDispatched',true);f.detectChanges();
+  expect(f.nativeElement.textContent).toContain('Kitchen dispatch already recorded for this order.');
+  expect(f.nativeElement.textContent).not.toContain('last dispatch response');f.destroy();
+ }));
+ it('blocks a saved attempt after order revision changes without replacing its identity',fakeAsync(()=>{
+  localStorage.setItem(key,JSON.stringify({id:ticket.id,version:1}));
+  const f=mount();expect(f.componentInstance.staleAttempt()).toBeTrue();
+  f.componentInstance.review.set(true);void f.componentInstance.send();tick();
+  expect(http.post).not.toHaveBeenCalled();expect(JSON.parse(localStorage.getItem(key)!).version).toBe(1);
+  expect(f.nativeElement.textContent).toContain('older order revision');f.destroy();
+ }));
+ it('keeps committed receipt visible and emits refresh if receipt persistence fails',fakeAsync(()=>{
+  const f=mount(),response=new Subject<unknown>();http.post.and.returnValue(response);
+  const emitted=jasmine.createSpy('dispatched');f.componentInstance.dispatched.subscribe(emitted);
+  f.componentInstance.review.set(true);void f.componentInstance.send();
+  spyOn(Storage.prototype,'setItem').and.throwError('storage unavailable');
+  response.next([ticket]);response.complete();tick();f.detectChanges();
+  expect(f.componentInstance.attempt()?.tickets).toEqual([ticket]);
+  expect(emitted).toHaveBeenCalledTimes(1);expect(f.componentInstance.storageFailed()).toBeTrue();f.destroy();
+ }));
  it('blocks another send when authoritative tickets already exist',fakeAsync(()=>{
   const f=mount();f.componentRef.setInput('alreadyDispatched',true);f.detectChanges();
   f.componentInstance.review.set(true);void f.componentInstance.send();tick();expect(http.post).not.toHaveBeenCalled();f.destroy();

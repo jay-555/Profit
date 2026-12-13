@@ -45,6 +45,8 @@ export class LiveTablesRealtimeService {
    const clearKitchen=()=>{if(kitchenTimer!==undefined){clearTimeout(kitchenTimer);kitchenTimer=undefined;}};
    const queueKitchen=()=>{if(!valid()||!subscribed||!kitchenChanged||kitchenTimer!==undefined)return;
      kitchenTimer=setTimeout(()=>{kitchenTimer=undefined;if(valid()&&subscribed)kitchenChanged();},ORDER_COALESCE_MS);};
+   // Invalidate cached state as soon as transport is lost, not only after reconnect.
+   const invalidate=()=>{if(valid()){changed();ordersChanged?.();kitchenChanged?.();}};
    const subscribe=async()=>{
      subscribed=false;clearOrders();clearKitchen();
      await connection.invoke('Subscribe',tenant,outlet);
@@ -53,7 +55,7 @@ export class LiveTablesRealtimeService {
    connection.on('FloorChanged',()=>{if(valid()&&subscribed)changed();});
    connection.on('OrdersChanged',queueOrders);
    connection.on('KitchenChanged',queueKitchen);
-   connection.onreconnecting(()=>{subscribed=false;clearOrders();clearKitchen();if(valid()){this.lastError.set('Live sync interrupted. Reconnecting...');this.state.set('reconnecting');}});
+   connection.onreconnecting(()=>{subscribed=false;clearOrders();clearKitchen();if(valid()){this.lastError.set('Live sync interrupted. Reconnecting...');this.state.set('reconnecting');invalidate();}});
    connection.onreconnected(async()=>{
      if(!valid())return;
      try{await subscribe();}catch(err){if(valid()){this.lastError.set(err instanceof Error?err.message:'Live sync subscription failed.');this.state.set('offline');}await connection.stop().catch(()=>{});schedule();}
@@ -71,7 +73,7 @@ export class LiveTablesRealtimeService {
      catch(err){if(valid()){this.lastError.set(err instanceof Error?err.message:'Unable to connect to live updates.');this.state.set('offline');}await connection.stop().catch(()=>{});schedule();}
      finally{starting=false;}
    };
-   connection.onclose((err)=>{subscribed=false;clearOrders();clearKitchen();if(valid()){if(err)this.lastError.set(err.message);this.state.set('offline');schedule();}});
+   connection.onclose((err)=>{subscribed=false;clearOrders();clearKitchen();if(valid()){if(err)this.lastError.set(err.message);this.state.set('offline');invalidate();schedule();}});
    void start();
    const stop=()=>{
      if(!active)return;

@@ -29,11 +29,18 @@ public sealed class LiveTableNotifier(IHubContext<LiveTablesHub> hub, LiveTableS
             {
                 if(deadline.IsCancellationRequested) break;
                 if(!subscriptions.IsCurrent(entry)) continue;
-                if(!await access.CanSubscribeAsync(entry.User,tenant,outlet,deadline.Token,permission)) continue;
-                if(!subscriptions.IsCurrent(entry)) continue;
-                // No group broadcast: authorization is checked for each recipient.
-                // No table IDs, guest details or tenant identifiers in the message.
-                await hub.Clients.Client(entry.ConnectionId).SendAsync(eventName,deadline.Token);
+                try
+                {
+                    if(!await access.CanSubscribeAsync(entry.User,tenant,outlet,deadline.Token,permission)) continue;
+                    if(!subscriptions.IsCurrent(entry)) continue;
+                    // No group broadcast or sensitive payload. One failed recipient
+                    // must not prevent delivery to the remaining authorized clients.
+                    await hub.Clients.Client(entry.ConnectionId).SendAsync(eventName,deadline.Token);
+                }
+                catch(Exception ex) when(!deadline.IsCancellationRequested)
+                {
+                    logger.LogWarning("Scoped realtime recipient failed ({FailureType}); client must refresh.",ex.GetType().Name);
+                }
             }
         }
         catch(Exception ex)

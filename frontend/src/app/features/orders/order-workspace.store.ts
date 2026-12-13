@@ -116,9 +116,9 @@ export class OrderWorkspaceStore implements OnDestroy {
     if(!this.details()?.items.some(i=>i.id===itemId))return;
     return this.mutate((s,d)=>this.api.remove(s,d.order.id,itemId,d.order.version));
   }
-  confirm(expectedSubtotal?:number){
+  confirm(expectedSubtotal?:number,customerAcknowledged?:boolean){
     if(!this.details()?.items.length)return;
-    return this.mutate((s,d)=>this.api.confirm(s,d.order.id,d.order.version,expectedSubtotal),'orders:update','confirmed');
+    return this.mutate((s,d)=>this.api.confirm(s,d.order.id,d.order.version,expectedSubtotal,customerAcknowledged),'orders:update','confirmed');
   }
   cancel(reason:string){
     const text=reason.trim();

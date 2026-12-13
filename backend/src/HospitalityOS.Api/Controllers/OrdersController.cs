@@ -44,7 +44,7 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
         }catch(LiveDiningAccessException){return Forbid();}
     }
     [HttpPost("{id:guid}/confirm")] [RequirePermission(Permissions.OrdersUpdate)] public Task<IActionResult> Confirm(Guid id,ConfirmOrderRequest request,CancellationToken ct)
-        => RunData((t,o,u)=>repository.ConfirmAsync(t,o,u,id,request.Version??-1,ct,request.ExpectedSubtotal),OrderNotificationMutation.Update);
+        => RunData((t,o,u)=>repository.ConfirmAsync(t,o,u,id,request.Version??-1,ct,request.ExpectedSubtotal,request.CustomerAcknowledged),OrderNotificationMutation.Update);
     [HttpPost("{id:guid}/cancel")] [RequirePermission(Permissions.OrdersCancel)] public Task<IActionResult> Cancel(Guid id,CancelOrderRequest request,CancellationToken ct)
         => Run((t,o,u)=>repository.CancelAsync(t,o,u,id,request.Version??-1,request.Reason??"",ct),OrderNotificationMutation.Update);
     private async Task<IActionResult> Run(Func<Guid,Guid,Guid,Task<OrderResult>> operation,OrderNotificationMutation mutation){
@@ -72,7 +72,7 @@ public sealed record AddOrderItemRequest(Guid ItemId,Guid MenuItemId,long? Versi
 public sealed record ValidateOrderModifiersRequest(Guid MenuItemId,Guid[]? ModifierOptionIds);
 public sealed record UpdateOrderItemRequest(long? Version,int Quantity,string? Notes);
 
-public sealed record ConfirmOrderRequest(long? Version,decimal? ExpectedSubtotal=null);
+public sealed record ConfirmOrderRequest(long? Version,decimal? ExpectedSubtotal=null,bool CustomerAcknowledged=false);
 
 public sealed record CustomizeOrderItemRequest(long? Version,int Quantity,string? Notes,Guid? VariantId,Guid[] ModifierOptionIds,decimal? ExpectedLineTotal=null);
 

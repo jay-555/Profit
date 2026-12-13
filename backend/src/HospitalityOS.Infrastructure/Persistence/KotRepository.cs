@@ -48,13 +48,18 @@ public sealed partial class KotRepository(IConfiguration configuration) : IKotRe
                 count=(long)(await total.ExecuteScalarAsync(ct))!;
             await using(var routed=Sql("SELECT count(*) FROM public.restaurant_order_items i"+route+" WHERE "+scope))
                 if(count==0 || (long)(await routed.ExecuteScalarAsync(ct))! != count) return new(409,Error:"Every item must have an active outlet kitchen station.");
+            long stationCount;
+            await using(var stations=Sql("SELECT count(DISTINCT s.id) FROM public.restaurant_order_items i"+route+" WHERE "+scope))
+                stationCount=(long)(await stations.ExecuteScalarAsync(ct))!;
+            if(stationCount==0) return new(409,Error:"Incomplete dispatch routing.");
             await using(var tickets=Sql("INSERT INTO public.restaurant_kot_tickets(tenant_id,outlet_id,order_id,dispatch_id,order_version,station_id,station_name,created_by) SELECT DISTINCT @tenant,@outlet,@order,@dispatch,@version,s.id,s.name,@actor FROM public.restaurant_order_items i"+route+" WHERE "+scope))
-                await tickets.ExecuteNonQueryAsync(ct);
+                if(await tickets.ExecuteNonQueryAsync(ct)!=stationCount) return new(409,Error:"Incomplete dispatch tickets.");
             await using(var lines=Sql("INSERT INTO public.restaurant_kot_lines(ticket_id,order_id,order_item_id,tenant_id,outlet_id,item_name,variant_name,quantity,notes,modifiers) SELECT t.id,i.order_id,i.id,i.tenant_id,i.outlet_id,i.item_name,i.variant_name,i.quantity,i.notes,COALESCE((SELECT jsonb_agg(jsonb_build_object('groupName',x.group_name,'optionName',x.option_name) ORDER BY x.id) FROM public.restaurant_order_item_modifiers x WHERE x.order_item_id=i.id AND x.tenant_id=i.tenant_id AND x.outlet_id=i.outlet_id),'[]'::jsonb) FROM public.restaurant_order_items i"+route+" JOIN public.restaurant_kot_tickets t ON t.order_id=i.order_id AND t.tenant_id=i.tenant_id AND t.outlet_id=i.outlet_id AND t.station_id=s.id WHERE "+scope))
                 if(await lines.ExecuteNonQueryAsync(ct)!=count) return new(409,Error:"Incomplete dispatch.");
             await using(var events=Sql("INSERT INTO public.restaurant_kot_events(ticket_id,order_id,tenant_id,outlet_id,version,event_type,actor_id) SELECT id,order_id,tenant_id,outlet_id,0,'queued',@actor FROM public.restaurant_kot_tickets WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet"))
-                await events.ExecuteNonQueryAsync(ct);
+                if(await events.ExecuteNonQueryAsync(ct)!=stationCount) return new(409,Error:"Incomplete dispatch audit.");
             var result=await Read();
+            if(result.Count!=stationCount) return new(409,Error:"Incomplete dispatch result.");
             await tx.CommitAsync(ct);return new(201,result);
         } catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Kitchen schema unavailable.");}
           catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:"Concurrent dispatch conflict.");}
