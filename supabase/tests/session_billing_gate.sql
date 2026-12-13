@@ -114,4 +114,17 @@ BEGIN
   INSERT INTO public.restaurant_orders(tenant_id,outlet_id,session_id,created_by) VALUES(t,o,visit,actor);
   RAISE EXCEPTION 'Late draft accepted';
  EXCEPTION WHEN check_violation THEN NULL; END;
+ -- A session invoice has one ledger even when different methods cover different rounds.
+ INSERT INTO public.restaurant_bill_events(bill_id,tenant_id,outlet_id,version,event_type,actor_id,operation_id)
+ VALUES(invoice,t,o,1,'payment_recorded',actor,gen_random_uuid()),
+       (invoice,t,o,2,'payment_recorded',actor,gen_random_uuid());
+ INSERT INTO public.restaurant_bill_payments(bill_id,tenant_id,outlet_id,operation_id,request_hash,method,
+  amount_minor,recorded_by,cash_tendered_minor,cash_change_minor,resulting_bill_version,remaining_minor)
+ SELECT invoice,t,o,e.operation_id,repeat('b',64),CASE WHEN e.version=1 THEN 'cash' ELSE 'upi' END,
+  100,actor,CASE WHEN e.version=1 THEN 150 END,CASE WHEN e.version=1 THEN 50 ELSE 0 END,
+  e.version,CASE WHEN e.version=1 THEN 100 ELSE 0 END
+ FROM public.restaurant_bill_events e WHERE e.bill_id=invoice AND e.event_type='payment_recorded';
+ UPDATE public.restaurant_bills SET status='paid',version=2 WHERE id=invoice;
+ IF (SELECT sum(amount_minor) FROM public.restaurant_bill_payments WHERE bill_id=invoice)<>200
+ THEN RAISE EXCEPTION 'Incorrect session ledger'; END IF;
 END $test$;

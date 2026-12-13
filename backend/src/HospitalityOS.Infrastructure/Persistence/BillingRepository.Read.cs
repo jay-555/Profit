@@ -10,6 +10,23 @@ namespace HospitalityOS.Infrastructure.Persistence;
 
 public sealed partial class BillingRepository
 {
+    private static IssuedBill? ReadInvoiceSnapshot(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (root.TryGetProperty("IssuedResult", out var legacy)) return legacy.Deserialize<IssuedBill>();
+        if (!root.TryGetProperty("SessionInvoice", out var value) ||
+            value.Deserialize<SessionInvoice>() is not { BillId: Guid id, BillNumber: string number,
+                IssuedBy: Guid actor, IssuedAt: DateTimeOffset at, Coverage.Count: > 0, Lines.Count: > 0 } invoice)
+            return null;
+        var orders = invoice.Coverage.Select(o => o.OrderId).ToHashSet();
+        if (orders.Count != invoice.Coverage.Count || !orders.SetEquals(invoice.Lines.Select(l => l.OrderId)))
+            return null;
+        return new(id, null, null, number, invoice.Currency, "issued", 0, invoice.CalculationVersion,
+            invoice.Totals, invoice.Lines.Select(l => l.Line with { SourceOrderId = l.OrderId }).ToArray(),
+            actor, at, invoice.SessionId, invoice.Coverage);
+    }
+
     public Task<BillingResult<HistoricalBillPage>> HistoryAsync(BillingScope scope,string? number,DateTimeOffset? from,DateTimeOffset? to,string? status,int offset,int limit,CancellationToken ct)
     {
         number=string.IsNullOrWhiteSpace(number)?null:number.Trim();
@@ -20,10 +37,14 @@ public sealed partial class BillingRepository
             return Task.FromResult(new BillingResult<HistoricalBillPage>(BillingOutcome.Invalid,ErrorCode:"invalid_history_filter"));
         return ReadBillAsync<HistoricalBillPage>(scope,scope.OutletId,async (c,tx,sql)=>{
             await using var cmd=sql("""
-                SELECT b.id,b.order_id,b.bill_number,b.currency,b.status,b.total_minor,b.issued_at,o.status,s.closed_at IS NOT NULL
+                SELECT b.id,b.order_id,b.bill_number,b.currency,b.status,b.total_minor,b.issued_at,COALESCE(o.status,
+                    CASE WHEN EXISTS (SELECT FROM public.restaurant_bill_orders c
+                        JOIN public.restaurant_orders x ON x.id=c.order_id
+                        WHERE c.bill_id=b.id AND x.status<>'completed') THEN 'confirmed' ELSE 'completed' END),
+                    s.closed_at IS NOT NULL,b.session_id
                 FROM public.restaurant_bills b
-                JOIN public.restaurant_orders o ON o.id=b.order_id AND o.tenant_id=b.tenant_id AND o.outlet_id=b.outlet_id
-                JOIN public.dining_sessions s ON s.id=o.session_id AND s.tenant_id=o.tenant_id AND s.outlet_id=o.outlet_id
+                LEFT JOIN public.restaurant_orders o ON o.id=b.order_id AND o.tenant_id=b.tenant_id AND o.outlet_id=b.outlet_id
+                JOIN public.dining_sessions s ON s.id=COALESCE(b.session_id,o.session_id) AND s.tenant_id=b.tenant_id AND s.outlet_id=b.outlet_id
                 WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet
                   AND (@number IS NULL OR b.bill_number=@number)
                   AND (@from IS NULL OR b.issued_at>=@from)
@@ -38,28 +59,28 @@ public sealed partial class BillingRepository
             cmd.Parameters.AddWithValue("limit",limit+1);cmd.Parameters.AddWithValue("offset",offset);
             var rows=new List<HistoricalBill>();
             await using var rd=await cmd.ExecuteReaderAsync(ct);
-            while(await rd.ReadAsync(ct)) rows.Add(new(rd.GetGuid(0),rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetString(4),rd.GetInt64(5),rd.GetFieldValue<DateTimeOffset>(6),rd.GetString(7),rd.GetBoolean(8)));
+            while(await rd.ReadAsync(ct)) rows.Add(new(rd.GetGuid(0),rd.IsDBNull(1)?null:rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetString(4),rd.GetInt64(5),rd.GetFieldValue<DateTimeOffset>(6),rd.GetString(7),rd.GetBoolean(8),rd.IsDBNull(9)?null:rd.GetGuid(9)));
             return new(BillingOutcome.Success,new(rows.Take(limit).ToArray(),offset,limit,rows.Count>limit));
         },ct);
     }
 
     public Task<BillingResult<IssuedBill>> ByOrderAsync(BillingScope scope,Guid orderId,CancellationToken ct)
         => ReadBillAsync<IssuedBill>(scope,orderId,async (c,tx,sql)=>{
-            await using var cmd=sql("SELECT id,policy_snapshot->>'IssuedResult',status,version FROM public.restaurant_bills WHERE order_id=@bill AND tenant_id=@tenant AND outlet_id=@outlet");
+            await using var cmd=sql("SELECT id,policy_snapshot::text,status,version FROM public.restaurant_bills WHERE id IN (SELECT bill_id FROM public.restaurant_bill_orders WHERE order_id=@bill AND tenant_id=@tenant AND outlet_id=@outlet) AND tenant_id=@tenant AND outlet_id=@outlet");
             await using var rd=await cmd.ExecuteReaderAsync(ct);
             if(!await rd.ReadAsync(ct)) return new(BillingOutcome.NotFound,ErrorCode:"bill_not_found");
             var id=rd.GetGuid(0);
-            var snapshot=rd.IsDBNull(1)?null:JsonSerializer.Deserialize<IssuedBill>(rd.GetString(1));
-            if(snapshot is null || snapshot.Id!=id || snapshot.OrderId!=orderId) return new(BillingOutcome.Unavailable,ErrorCode:"snapshot_unavailable");
+            var snapshot=rd.IsDBNull(1)?null:ReadInvoiceSnapshot(rd.GetString(1));
+            if(snapshot is null || snapshot.Id!=id || (snapshot.OrderId!=orderId && snapshot.Coverage?.Any(o=>o.OrderId==orderId)!=true)) return new(BillingOutcome.Unavailable,ErrorCode:"snapshot_unavailable");
             return new(BillingOutcome.Success,snapshot with {Status=rd.GetString(2),Version=rd.GetInt64(3)});
         },ct);
 
     public Task<BillingResult<IssuedBill>> DetailAsync(BillingScope scope,Guid billId,CancellationToken ct)
         => ReadBillAsync<IssuedBill>(scope,billId,async (c,tx,sql)=>{
-            await using var cmd=sql("SELECT policy_snapshot->>'IssuedResult',status,version FROM public.restaurant_bills WHERE id=@bill AND tenant_id=@tenant AND outlet_id=@outlet");
+            await using var cmd=sql("SELECT policy_snapshot::text,status,version FROM public.restaurant_bills WHERE id=@bill AND tenant_id=@tenant AND outlet_id=@outlet");
             await using var rd=await cmd.ExecuteReaderAsync(ct);
             if(!await rd.ReadAsync(ct)) return new(BillingOutcome.NotFound,ErrorCode:"bill_not_found");
-            var snapshot=rd.IsDBNull(0)?null:JsonSerializer.Deserialize<IssuedBill>(rd.GetString(0));
+            var snapshot=rd.IsDBNull(0)?null:ReadInvoiceSnapshot(rd.GetString(0));
             if(snapshot is null || snapshot.Id!=billId) return new(BillingOutcome.Unavailable,ErrorCode:"snapshot_unavailable");
             return new(BillingOutcome.Success,snapshot with {Status=rd.GetString(1),Version=rd.GetInt64(2)});
         },ct);

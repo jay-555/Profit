@@ -34,10 +34,10 @@ public sealed partial class BillingRepository
     public Task<BillingResult<BillReceipt>> ReceiptAsync(BillingScope scope,Guid billId,CancellationToken ct)
         => ReadBillAsync<BillReceipt>(scope,billId,async(c,tx,sql)=>{
             IssuedBill bill;ReceiptPolicy seller;
-            await using(var cmd=sql("SELECT policy_snapshot->>'IssuedResult',receipt_snapshot::text,status,version FROM public.restaurant_bills WHERE id=@bill AND tenant_id=@tenant AND outlet_id=@outlet"))
+            await using(var cmd=sql("SELECT policy_snapshot::text,receipt_snapshot::text,status,version FROM public.restaurant_bills WHERE id=@bill AND tenant_id=@tenant AND outlet_id=@outlet"))
             await using(var rd=await cmd.ExecuteReaderAsync(ct)){
                 if(!await rd.ReadAsync(ct))return new(BillingOutcome.NotFound,ErrorCode:"bill_not_found");
-                var snapshot=rd.IsDBNull(0)?null:JsonSerializer.Deserialize<IssuedBill>(rd.GetString(0));
+                var snapshot=rd.IsDBNull(0)?null:ReadInvoiceSnapshot(rd.GetString(0));
                 using var json=JsonDocument.Parse(rd.GetString(1));
                 var policy=JsonSerializer.Deserialize<ReceiptPolicy>(rd.GetString(1));
                 if(snapshot is null||snapshot.Id!=billId||snapshot.Currency!="INR"||policy is null||string.IsNullOrWhiteSpace(policy.SellerLegalName)||string.IsNullOrWhiteSpace(policy.SellerAddress)||string.IsNullOrWhiteSpace(policy.Gstin))
@@ -51,7 +51,7 @@ public sealed partial class BillingRepository
             await using(var cmd=sql("SELECT "+PaymentColumns+" FROM public.restaurant_bill_payments WHERE bill_id=@bill AND tenant_id=@tenant AND outlet_id=@outlet ORDER BY resulting_bill_version"))
             await using(var rd=await cmd.ExecuteReaderAsync(ct))while(await rd.ReadAsync(ct))payments.Add(ReadPayment(rd));
             var paid=payments.Sum(p=>p.AmountMinor);var total=bill.Totals.TotalMinor;
-            if(paid>total||(bill.Status=="paid"&&paid!=total)||(bill.Status=="issued"&&paid!=0)||(bill.Status=="partially_paid"&&(paid<=0||paid>=total)))return new(BillingOutcome.Unavailable,ErrorCode:"payment_record_unavailable");
+            if(!PaymentCalculator.ValidLedger(total,bill.Status,bill.Version,payments))return new(BillingOutcome.Unavailable,ErrorCode:"payment_record_unavailable");
             return new(BillingOutcome.Success,new(bill,seller.SellerLegalName,seller.SellerAddress,seller.Gstin,seller.PaperWidth,seller.Footer,seller.ShowPayment,paid,total-paid,seller.ShowPayment?payments.ToArray():Array.Empty<RecordedPayment>()));
         },ct);
 

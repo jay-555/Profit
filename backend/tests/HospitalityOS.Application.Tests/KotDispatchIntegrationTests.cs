@@ -940,11 +940,11 @@ public sealed class KotDispatchIntegrationTests
                 Assert.Equal(BillingOutcome.Created,collected.Outcome);
                 Assert.Equal(cashier,collected.Data!.RecordedBy);
                 Assert.Equal(BillingOutcome.Success,(await billing.RecordAsync(cashierScope,ownPayment,ct)).Outcome);
-                Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(cashierScope,cashierBill.OrderId,cashierBill.OrderVersion,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(cashierScope,Assert.IsType<Guid>(cashierBill.OrderId),Assert.IsType<long>(cashierBill.OrderVersion),ct)).Outcome);
                 await Sql("INSERT INTO public.tenant_permission_overrides(member_id,permission_key,allowed) VALUES(@m,'payments:collect',false),(@m,'billing:checkout',false)",("m",member));
                 Assert.Equal(BillingOutcome.Forbidden,(await billing.RecordAsync(cashierScope,ownPayment,ct)).Outcome);
                 Assert.Equal(BillingOutcome.Forbidden,(await billing.IssueAsync(cashierScope,ownIssue,ct)).Outcome);
-                Assert.Equal(BillingOutcome.Forbidden,(await billing.CompleteAsync(cashierScope,cashierBill.OrderId,cashierBill.OrderVersion,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.CompleteAsync(cashierScope,Assert.IsType<Guid>(cashierBill.OrderId),Assert.IsType<long>(cashierBill.OrderVersion),ct)).Outcome);
                 Assert.Single(Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(cashierScope,cashierBill.Id,ct)).Data).Payments);
                 await Sql("DELETE FROM public.staff_outlet_assignments WHERE member_id=@m",("m",member));
                 Assert.Equal(BillingOutcome.Forbidden,(await billing.DetailAsync(cashierScope,billId,ct)).Outcome);
@@ -1036,7 +1036,7 @@ public sealed class KotDispatchIntegrationTests
                 var verified=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,b.Id,ct)).Data);
                 Assert.Single(verified.Payments);
                 Assert.Equal(b.Totals.TotalMinor,verified.PaidMinor);
-                Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(scope,b.OrderId,b.OrderVersion,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(scope,Assert.IsType<Guid>(b.OrderId),Assert.IsType<long>(b.OrderVersion),ct)).Outcome);
             }
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Close,occupied.Version,null,ct)).StatusCode);
             var cleaning=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table);

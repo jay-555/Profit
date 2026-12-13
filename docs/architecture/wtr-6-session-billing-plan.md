@@ -77,3 +77,11 @@ The cashier routes under /api/tenants/current/billing/sessions/{sessionId} requi
 3. The header trigger captures order versions. The writer compares these with the preview before storing lines, tax components and the issue event in the same transaction. Session invoices use the SessionInvoice key in policy_snapshot. Legacy IssuedResult readers require a separate session path before rollout.
 
 Local verification used the checkout calculator and isolated PostgreSQL SQL statements in PGlite. Full API replay, competing connections, concurrent order admission and permission revocation still need the disposable integration environment.
+
+## WTR-6.5 session payments and receipts
+
+The existing bill payment endpoint accepts a positive portion of the verified outstanding balance for consolidated invoices. Legacy checkout still requires the entire balance. Use a fresh operation ID for each installment and reuse it only for retries of that same payment. The stored receipt reports the remaining balance at that operation. Always reload the ledger for the current balance.
+
+Session bills expose sessionId, coverage and sourceOrderId on lines. The single orderId and orderVersion are null. Lookup by any covered order returns the same bill. History lists one row per invoice. Receipt reprints use the stored financial and seller snapshots plus the verified ledger. Cash change is tender less the installment amount.
+
+Keep session opening and checkout disabled until settlement and the full browser rehearsal are complete. A paid invoice does not authorize individual order completion or release tables. WTR-6.6 must verify payment and coverage together before completing all covered orders.
