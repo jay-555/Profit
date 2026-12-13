@@ -57,3 +57,13 @@ The header uses mutually exclusive order and session references. The database ca
 The [populated gate](../../supabase/tests/session_billing_gate.sql) rolls back its fixture and schema together before a clean install. After live financial writes, preserve coverage, mode and ledger data. Disable new session openings and keep existing visits serviceable. Never reverse the migration by dropping coverage or converting modes.
 
 Local verification used PGlite with simplified outlet and table prerequisites and the actual dining, assignment, order, kitchen, billing and payment candidates. Full PostgreSQL integration, multi-connection races and browser checks remain open before rollout.
+
+## WTR-6.3 request and queue
+
+Both endpoints require Billing:SessionRequestsEnabled in addition to the estimate flags. The default is off. Waiter grants remain reserved. Do not activate session openings yet. Rebuild disposable databases from the updated pending candidate.
+
+- POST /api/tenants/current/dining/sessions/{sessionId}/bill-request takes operationId and expectedRevision from the current estimate. Reuse the same operation ID for network retries. Each actor receives their original receipt, even after the shared request changes state.
+- GET /api/tenants/current/billing/bill-requests accepts offset and limit (1–50). The response includes current table IDs and request state for open visits, pending first. Stale requests require a new estimate and operation. A kitchen transition refreshes readiness without changing the financial revision.
+- The queue recomputes pending estimates within a repeatable-read snapshot. Issue must independently recheck the revision, scope, kitchen status and policy under locks in WTR-6.4. A ready queue entry never authorizes issuance.
+
+Local checks covered sequential device submissions and receipt replay in PGlite. Run simultaneous connections, revoked assignment and foreign-outlet HTTP tests in the isolated integration environment before enabling access.

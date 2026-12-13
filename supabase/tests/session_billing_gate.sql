@@ -37,6 +37,24 @@ BEGIN
  INSERT INTO public.dining_session_table_assignments(session_id,table_id,tenant_id,outlet_id,assigned_by) VALUES(visit,tab,t,o,actor);
  INSERT INTO public.restaurant_orders(tenant_id,outlet_id,session_id,status,created_by)
  VALUES(t,o,visit,'confirmed',actor) RETURNING id INTO first_id;
+ IF public.bill_request_blocker(visit) IS DISTINCT FROM 'missing_ticket' THEN
+  RAISE EXCEPTION 'Missing kitchen ticket did not block issue'; END IF;
+ INSERT INTO public.restaurant_order_items(order_id,tenant_id,outlet_id,menu_item_id,item_name,tax_category,unit_price,quantity)
+ VALUES(first_id,t,o,gen_random_uuid(),'Tea','exempt',1,1);
+ INSERT INTO public.restaurant_kot_tickets(tenant_id,outlet_id,order_id,dispatch_id,order_version,station_id,station_name,created_by)
+ VALUES(t,o,first_id,gen_random_uuid(),0,gen_random_uuid(),'Bar',actor);
+ INSERT INTO public.restaurant_kot_lines(ticket_id,order_id,order_item_id,tenant_id,outlet_id,item_name,quantity)
+ SELECT k.id,first_id,i.id,t,o,i.item_name,1 FROM public.restaurant_kot_tickets k
+ JOIN public.restaurant_order_items i ON i.order_id=k.order_id WHERE k.order_id=first_id;
+ IF public.bill_request_blocker(visit) IS DISTINCT FROM 'unserved' THEN
+  RAISE EXCEPTION 'Unserved kitchen ticket did not block issue'; END IF;
+ UPDATE public.restaurant_kot_tickets SET status='served' WHERE order_id=first_id;
+ IF public.bill_request_blocker(visit) IS NOT NULL THEN RAISE EXCEPTION 'Served request blocked'; END IF;
+ INSERT INTO public.session_bill_requests(tenant_id,outlet_id,session_id,operation_id,requested_by,revision)
+ VALUES(t,o,visit,gen_random_uuid(),actor,'original') RETURNING id INTO req;
+ UPDATE public.restaurant_orders SET version=version+1 WHERE id=first_id;
+ IF NOT EXISTS(SELECT FROM public.session_bill_requests WHERE id=req AND status='invalidated')
+ THEN RAISE EXCEPTION 'Order edit left request current'; END IF;
  BEGIN
   PERFORM pg_temp.issue_fixture(t,o,first_id,NULL,NULL);
   RAISE EXCEPTION 'Partial invoice accepted';
@@ -62,7 +80,7 @@ BEGIN
  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
  invoice:=pg_temp.issue_fixture(t,o,NULL,visit,req);
  IF (SELECT count(*) FROM public.restaurant_bill_orders WHERE bill_id=invoice AND
- ((order_id=first_id AND order_version=0) OR (order_id=second_id AND order_version=3)))<>2
+ ((order_id=first_id AND order_version=1) OR (order_id=second_id AND order_version=3)))<>2
  THEN RAISE EXCEPTION 'Missing session coverage'; END IF;
  BEGIN
   INSERT INTO public.restaurant_bill_orders VALUES(invoice,extra,0,o,t);

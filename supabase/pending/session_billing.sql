@@ -135,3 +135,52 @@ ALTER TABLE public.session_bill_requests ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.restaurant_bill_orders,public.session_bill_requests FROM PUBLIC,anon,authenticated;
 REVOKE ALL ON FUNCTION public.protect_billing_identity(),public.guard_session_order(),
  public.capture_bill_orders(),public.check_bill_order() FROM PUBLIC,anon,authenticated;
+
+-- Each device retains its own replay key even when several devices join one request.
+CREATE TABLE public.session_bill_request_receipts (
+ tenant_id uuid NOT NULL, outlet_id uuid NOT NULL, operation_id uuid NOT NULL,
+ actor_id uuid NOT NULL, request_id uuid NOT NULL, session_id uuid NOT NULL,
+ initial_state text NOT NULL CHECK(initial_state IN ('ready','waiting')),
+ PRIMARY KEY(tenant_id,outlet_id,operation_id),
+ FOREIGN KEY(request_id,session_id,outlet_id,tenant_id)
+ REFERENCES public.session_bill_requests(id,session_id,outlet_id,tenant_id)
+);
+CREATE INDEX bill_receipts_request ON public.session_bill_request_receipts(request_id);
+ALTER TABLE public.session_bill_request_receipts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.session_bill_request_receipts FROM PUBLIC,anon,authenticated;
+
+-- Repository edits advance the owning order's version in the same transaction.
+CREATE FUNCTION public.invalidate_round_request() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+ UPDATE public.session_bill_requests SET status='invalidated'
+ WHERE session_id=NEW.session_id AND status='pending';
+ RETURN NEW;
+END $$;
+CREATE TRIGGER invalidate_round_request AFTER UPDATE ON public.restaurant_orders
+ FOR EACH ROW WHEN ((OLD.version,OLD.status) IS DISTINCT FROM (NEW.version,NEW.status))
+ EXECUTE FUNCTION public.invalidate_round_request();
+
+CREATE FUNCTION public.bill_request_blocker(visit uuid) RETURNS text
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+ SELECT CASE
+ WHEN NOT EXISTS(SELECT FROM public.dining_session_table_assignments WHERE session_id=visit AND released_at IS NULL)
+ THEN 'unmapped_session'
+ WHEN EXISTS(SELECT FROM public.restaurant_orders WHERE session_id=visit AND status='draft')
+ THEN 'draft'
+ WHEN NOT EXISTS(SELECT FROM public.restaurant_orders WHERE session_id=visit AND status='confirmed')
+ THEN 'empty'
+ WHEN EXISTS(
+  SELECT FROM public.restaurant_orders o
+  LEFT JOIN public.restaurant_order_items i ON i.order_id=o.id
+  LEFT JOIN public.restaurant_kot_lines l ON l.order_item_id=i.id AND l.order_id=o.id
+  WHERE o.session_id=visit AND o.status='confirmed' AND l.ticket_id IS NULL)
+ THEN 'missing_ticket'
+ WHEN EXISTS(
+  SELECT FROM public.restaurant_orders o JOIN public.restaurant_kot_tickets k ON k.order_id=o.id
+  WHERE o.session_id=visit AND o.status='confirmed' AND k.status<>'served')
+ THEN 'unserved'
+ END
+$$;
+REVOKE ALL ON FUNCTION public.invalidate_round_request(),public.bill_request_blocker(uuid)
+ FROM PUBLIC,anon,authenticated;

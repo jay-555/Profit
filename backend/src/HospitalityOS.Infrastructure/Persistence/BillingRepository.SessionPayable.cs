@@ -24,7 +24,7 @@ public sealed partial class BillingRepository : ISessionPayableRepository
             WHERE i.tenant_id=@tenant AND i.outlet_id=@outlet AND r.status IN ('draft','confirmed')
         )
         SELECT statement_timestamp(), s.closed_at IS NULL,
-            EXISTS (SELECT 1 FROM public.restaurant_bills b JOIN rounds billed ON billed.id=b.order_id
+            EXISTS (SELECT 1 FROM public.restaurant_bill_orders b JOIN rounds billed ON billed.id=b.order_id
                     WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet),
             (SELECT count(*) FROM rounds), (SELECT count(*) FROM items),
             r.id, r.version, r.status, r.currency, i.id, i.unit_price, i.quantity, i.tax_category,
@@ -47,43 +47,7 @@ public sealed partial class BillingRepository : ISessionPayableRepository
             foreach (var permission in new[] { Permissions.TablesRead, Permissions.OrdersRead, Permissions.DiningPayableRead })
                 await LiveDiningRepository.Authorize(c, tx, scope.TenantId, scope.OutletId, scope.ActorId, permission, ct);
 
-            await using var cmd = new NpgsqlCommand(EstimateSql, c, tx);
-            cmd.Parameters.AddWithValue("tenant", scope.TenantId);
-            cmd.Parameters.AddWithValue("outlet", scope.OutletId);
-            cmd.Parameters.AddWithValue("session", sessionId);
-            var policy = configuration.GetSection($"Billing:Policies:{scope.TenantId:D}:{scope.OutletId:D}");
-            await using var reader = await cmd.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct)) return new(BillingOutcome.NotFound);
-            if (!reader.GetBoolean(1) || reader.GetBoolean(2)) return new(BillingOutcome.Conflict);
-            if (!string.Equals(policy["Approved"], "true", StringComparison.OrdinalIgnoreCase))
-                return new(BillingOutcome.Unavailable);
-
-            var asOf = reader.GetFieldValue<DateTimeOffset>(0);
-            var expected = checked((int)reader.GetInt64(3));
-            var expectedLines = reader.GetInt64(4);
-            if (expectedLines > 2000) return new(BillingOutcome.Unavailable);
-            var rounds = new List<DiningRound>();
-            var lines = new List<GstInputLine>();
-            do
-            {
-                if (reader.IsDBNull(5)) break;
-                var id = reader.GetGuid(5);
-                if (rounds.Count == 0 || rounds[^1].OrderId != id)
-                {
-                    if (reader.GetString(7) == "completed") return new(BillingOutcome.Conflict);
-                    lines = new();
-                    rounds.Add(new(sessionId, id, reader.GetInt64(6), reader.GetString(7), reader.GetString(8), lines));
-                }
-                if (reader.IsDBNull(9)) continue;
-                var tax = ReadTaxPolicy(policy, reader.GetString(12));
-                if (tax is null) return new(BillingOutcome.Unavailable);
-                lines.Add(new(reader.GetGuid(9), MinorUnits(reader.GetDecimal(10)), MinorUnits(reader.GetDecimal(13)),
-                    reader.GetInt32(11), tax));
-            } while (await reader.ReadAsync(ct));
-
-            if (rounds.Sum(r => r.Items.Count) != expectedLines) return new(BillingOutcome.Unavailable);
-            var estimate = SessionPayableCalculator.Calculate(sessionId, asOf, true, false, expected, rounds);
-            return new(BillingOutcome.Success, estimate);
+            return await ReadEstimateAsync(c, tx, scope, sessionId, ct);
         }
         catch (LiveDiningAccessException) { return new(BillingOutcome.Forbidden); }
         catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or ArgumentException
@@ -98,5 +62,47 @@ public sealed partial class BillingRepository : ISessionPayableRepository
         var minor = price * 100m;
         if (minor != decimal.Truncate(minor)) throw new InvalidOperationException("Fractional paise.");
         return checked((long)minor);
+    }
+
+    private async Task<BillingResult<SessionEstimate>> ReadEstimateAsync(NpgsqlConnection c,
+        NpgsqlTransaction tx, BillingScope scope, Guid sessionId, CancellationToken ct)
+    {
+        await using var cmd = new NpgsqlCommand(EstimateSql, c, tx);
+        cmd.Parameters.AddWithValue("tenant", scope.TenantId);
+        cmd.Parameters.AddWithValue("outlet", scope.OutletId);
+        cmd.Parameters.AddWithValue("session", sessionId);
+        var policy = configuration.GetSection($"Billing:Policies:{scope.TenantId:D}:{scope.OutletId:D}");
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return new(BillingOutcome.NotFound);
+        if (!reader.GetBoolean(1) || reader.GetBoolean(2)) return new(BillingOutcome.Conflict);
+        if (!string.Equals(policy["Approved"], "true", StringComparison.OrdinalIgnoreCase))
+            return new(BillingOutcome.Unavailable);
+
+        var asOf = reader.GetFieldValue<DateTimeOffset>(0);
+        var expected = checked((int)reader.GetInt64(3));
+        var expectedLines = reader.GetInt64(4);
+        if (expectedLines > 2000) return new(BillingOutcome.Unavailable);
+        var rounds = new List<DiningRound>();
+        var lines = new List<GstInputLine>();
+        do
+        {
+            if (reader.IsDBNull(5)) break;
+            var id = reader.GetGuid(5);
+            if (rounds.Count == 0 || rounds[^1].OrderId != id)
+            {
+                if (reader.GetString(7) == "completed") return new(BillingOutcome.Conflict);
+                lines = new();
+                rounds.Add(new(sessionId, id, reader.GetInt64(6), reader.GetString(7), reader.GetString(8), lines));
+            }
+            if (reader.IsDBNull(9)) continue;
+            var tax = ReadTaxPolicy(policy, reader.GetString(12));
+            if (tax is null) return new(BillingOutcome.Unavailable);
+            lines.Add(new(reader.GetGuid(9), MinorUnits(reader.GetDecimal(10)), MinorUnits(reader.GetDecimal(13)),
+                reader.GetInt32(11), tax));
+        } while (await reader.ReadAsync(ct));
+
+        if (rounds.Sum(r => r.Items.Count) != expectedLines) return new(BillingOutcome.Unavailable);
+        var estimate = SessionPayableCalculator.Calculate(sessionId, asOf, true, false, expected, rounds);
+        return new(BillingOutcome.Success, estimate);
     }
 }
