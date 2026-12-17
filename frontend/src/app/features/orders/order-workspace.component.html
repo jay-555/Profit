@@ -16,7 +16,7 @@
 }}
 @if(isPos){<button type="button" class="book-primary pos-cart-toggle" aria-controls="session-orders-panel" [attr.aria-expanded]="cartExpanded()" (click)="toggleCart()">{{cartExpanded()?'Hide order panel':'Show order panel'}} · {{cartCount()}} {{cartCount()===1?'item':'items'}} · {{(details()?.subtotal??0)|currency:'INR'}}</button>}
 @if(isWaiter){
-  <div class="waiter-tools" [class.with-estimate]="payableEnabled()">
+  <div appWaiterTools class="waiter-tools" [class.with-estimate]="payableEnabled()">
   @if(payableEnabled()){
     <app-waiter-payable [requests]="requestEnabled()" [context]="data.context" [connected]="realtime.state()==='subscribed'"
       [blocked]="payableBlocked()" [revision]="payableRevision()" />

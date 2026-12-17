@@ -1,3 +1,4 @@
+import { WaiterToolsDirective } from './waiter-tools.directive';
 import { WaiterPayableComponent } from './waiter-payable.component';
 import { WAITER_WORKSPACE_READY } from '../../core/auth/waiter-workspace.guard';
 import { OrderKitchenStatusComponent } from './order-kitchen-status.component';
@@ -26,7 +27,7 @@ import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
 
-@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
+@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent,WaiterToolsDirective],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
   templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./waiter-rounds.css']})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);

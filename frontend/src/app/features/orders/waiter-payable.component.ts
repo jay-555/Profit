@@ -58,15 +58,20 @@ export function validEstimate(value:unknown,session:string,now:number):value is 
       }
     </section>`,
   styles:[`
-    :host{display:block;min-width:0}
-    section{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;padding:10px 12px;background:#fff8ee;
-      border:1px solid #e7d4bc;border-radius:12px;color:#574336;font-size:.83rem;overflow-wrap:anywhere}
-    div{flex:1 1 105px;min-width:0}
-    strong{display:block;font-size:1.05rem;color:#32251c}
-    div:first-child strong{color:#873510}
-    small{flex-basis:100%;font-size:.75rem}
-    span{flex:1 1 120px}
-    button{min-height:44px;border:1px solid #995226;border-radius:8px;background:white;color:#76320f;padding:0 10px}
+    :host{display:block;min-width:0;color:#392b21;font-variant-numeric:tabular-nums}
+    section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;
+      padding:12px 14px;gap:8px 0;background:#fff9f0;border:1px solid #dec9b1;border-radius:12px;
+      font-size:.8125rem;line-height:1.35;overflow-wrap:anywhere}
+    div{display:grid;gap:3px;color:#604d3e}
+    div+div{border-inline-start:1px solid #dfcdb9;padding-inline-start:14px}
+    strong{font-size:1.125rem;line-height:1.2;color:#392b21;letter-spacing:-.015em}
+    div:first-child strong{color:#883809}
+    small,span,app-waiter-request,button{grid-column:1/-1}
+    small{font-size:.75rem;color:#6b5542}
+    button{min-height:44px;border:1px solid #995226;border-radius:8px;background:white;color:#76320f;font-weight:600}
+    button:focus-visible{outline:3px solid #873510;outline-offset:2px}
+    @media(min-width:768px){section{grid-template-columns:1fr 1fr 2fr;align-items:center;gap:10px}
+      small{grid-column:auto}strong{font-size:1.25rem}}
   `]
 })
 export class WaiterPayableComponent {
