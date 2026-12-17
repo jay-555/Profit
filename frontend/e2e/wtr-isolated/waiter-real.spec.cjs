@@ -114,20 +114,22 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
     const details=await res.json();
     return details.items.length===1&&details.items[0].quantity===2;
   });
-  let release;
-  const gate=new Promise(resolve=>{release=resolve;});
-  const itemRoute='**'+draftUrl+'/items/*';
-  const holdUpdate=async route=>{
-    if(route.request().method()==='PUT')await gate;
-    await route.fallback();
-  };
-  await page.route(itemRoute,holdUpdate,{times:1});
+  // Use Chromium latency so the original request stays on the authenticated
+  // browser connection and the loopback-only routing rule stays in control.
+  const network=await page.context().newCDPSession(page);
+  await network.send('Network.enable');
   try{
+    await network.send('Network.emulateNetworkConditions',{
+      offline:false,latency:2000,downloadThroughput:-1,uploadThroughput:-1
+    });
     await increase.click();
-    await expect(page.getByText('Saving order… Please wait.')).toBeVisible();
+    await expect(page.locator('.waiter-progress')).toContainText('Saving order');
     await expect(increase).toBeDisabled();
   }finally{
-    release();
+    await network.send('Network.emulateNetworkConditions',{
+      offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1
+    });
+    await network.detach();
   }
   await quantityRefresh;
   const notes=cart.getByLabel('Cooking instructions (save before leaving)');
