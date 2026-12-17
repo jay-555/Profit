@@ -1,4 +1,5 @@
 <section class="book-page" [class.waiter-workspace]="isWaiter" [class.browsing]="waiterMenu()" [class.pos-workspace]="isPos">
+@if(isWaiter){<div class="waiter-progress" role="status">@if(slowSave()){Saving order… Please wait.}</div>}
 <header class="book-bar"><div><p class="book-note">{{isWaiter?'OPERATIONS · WAITER':isPos?'OPERATIONS · POS':'OPERATIONS · ORDERS'}}</p><h1 class="book-title">{{isWaiter?'Waiter order':isPos?'Point of Sale':'Order workspace'}}</h1>@if(current();as data){<p>@if(isWaiter){Table {{ data.tables[0].label }} · {{ data.tables[0].guestCount }} guests · {{data.tables[0].areaName}} @if(data.tables.length>1){ · {{data.tables.length}} linked tables}}@else{ {{ data.tables[0].areaName }} · {{ data.tables[0].label }} · {{ data.tables[0].guestCount }} guests · {{ data.tables.length }} table(s)}</p>}</div><div class="book-actions"><a [routerLink]="isWaiter?'/waiter':isPos?'/pos':'/live-tables'">{{isWaiter?'Back to waiter tables':isPos?'Back to POS tables':'Back to live tables'}}</a><button type="button" [disabled]="store.busy() || unsaved()" (click)="refresh()">Refresh workspace</button></div></header>
 @if(unsaved()){<div class="desk-alert is-info"><p role="status">Unsaved edits: save or discard before switching outlets, orders or leaving this page.</p><div class="book-actions"><button type="button" [disabled]="store.busy()" (click)="discardEdits()">Discard unsaved edits</button></div></div>}
 @if(!isWaiter||realtime.state()!=='subscribed'||remoteDirty()){
@@ -91,7 +92,7 @@
 @if(!isWaiter){<p class="book-note">Draft changes save to the server. Confirmed and cancelled orders are read-only.</p>}</aside>
 </div>
 @if(waiterMenu()&&!customization()&&details();as cart){
-  <button type="button" class="view-cart" aria-controls="session-orders-panel" (click)="showWaiterCart()">
+  <button type="button" class="view-cart" [disabled]="store.busy()" aria-controls="session-orders-panel" (click)="showWaiterCart()">
     <span>{{cartCount()}} {{cartCount()===1?'item':'items'}} @if(!payableBlocked()&&realtime.state()==='subscribed'){ · {{cart.subtotal | currency:'INR'}} }</span>
     <strong>View cart <span aria-hidden="true">→</span></strong>
   </button>

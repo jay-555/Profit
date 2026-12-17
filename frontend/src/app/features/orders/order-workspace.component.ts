@@ -28,7 +28,7 @@ import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
 
 @Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent,WaiterToolsDirective],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
-  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./waiter-rounds.css','./waiter-service.css']})
+  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./waiter-rounds.css','./waiter-service.css','./waiter-mobile.css']})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
   readonly realtime=inject(LiveTablesRealtimeService);
@@ -371,7 +371,43 @@ export class OrderWorkspaceComponent {
   removeLine(line:OrderLine){
     if(!this.unsaved()&&this.canEdit()&&!this.review()&&this.details()?.items.includes(line))void this.store.remove(line.id);
   }
+  readonly slowSave=signal(false);
+  private fieldFrame?:number;
+  private readonly revealField=()=>{
+    if(!this.isWaiter||this.fieldFrame!==undefined)return;
+    this.fieldFrame=requestAnimationFrame(()=>{
+      this.fieldFrame=undefined;
+      const field=document.activeElement;
+      if(!(field instanceof HTMLElement)||!this.host.nativeElement.contains(field)||
+         !field.matches('textarea,input:not([type=radio],[type=checkbox])'))return;
+      const viewport=window.visualViewport;
+      const top=viewport?.offsetTop??0;
+      const bottom=top+(viewport?.height??window.innerHeight);
+      const rect=field.getBoundingClientRect();
+      const margin=parseFloat(getComputedStyle(field).scrollMarginTop)||12;
+      if(rect.top<top+margin||rect.bottom>bottom-12)
+        field.scrollIntoView({block:'center',behavior:'instant'});
+    });
+  };
+
   constructor(){
+    if(this.isWaiter){
+      const host=this.host.nativeElement;
+      host.addEventListener('focusin',this.revealField);
+      window.visualViewport?.addEventListener('resize',this.revealField);
+      window.addEventListener('resize',this.revealField);
+      inject(DestroyRef).onDestroy(()=>{
+        host.removeEventListener('focusin',this.revealField);
+        window.visualViewport?.removeEventListener('resize',this.revealField);
+        window.removeEventListener('resize',this.revealField);
+        if(this.fieldFrame!==undefined)cancelAnimationFrame(this.fieldFrame);
+      });
+      effect(cleanup=>{
+        if(!this.store.busy()){this.slowSave.set(false);return;}
+        const timer=setTimeout(()=>this.slowSave.set(true),800);
+        cleanup(()=>clearTimeout(timer));
+      });
+    }
     const unblock=inject(OutletSelectionService).registerBlocker(()=>this.unsaved());
     inject(DestroyRef).onDestroy(()=>{this.destroyed=true;unblock();if(this.cartFrame!==undefined)cancelAnimationFrame(this.cartFrame);});
     effect(cleanup=>{

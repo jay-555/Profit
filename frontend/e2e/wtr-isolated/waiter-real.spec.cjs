@@ -114,11 +114,31 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
     const details=await res.json();
     return details.items.length===1&&details.items[0].quantity===2;
   });
-  await increase.click();
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const itemRoute='**'+draftUrl+'/items/*';
+  const holdUpdate=async route=>{
+    if(route.request().method()==='PUT')await gate;
+    await route.continue();
+  };
+  await page.route(itemRoute,holdUpdate);
+  try{
+    await increase.click();
+    await expect(page.getByText('Saving order… Please wait.')).toBeVisible();
+    await expect(increase).toBeDisabled();
+  }finally{
+    release();
+    await page.unroute(itemRoute,holdUpdate);
+  }
   await quantityRefresh;
   const notes=cart.getByLabel('Cooking instructions (save before leaving)');
   await expect(notes).toBeEditable();
+  await notes.focus();
+  await page.setViewportSize({width:390,height:360});
+  await expect(notes).toBeFocused();
+  await expect(notes).toBeInViewport({ratio:0.95});
   await notes.fill('Waiter browser note');
+  await page.setViewportSize({width:390,height:844});
   const saveNotes=cart.getByRole('button',{name:'Save notes'});
   await expect(saveNotes).toBeEnabled();
   await saveNotes.click();

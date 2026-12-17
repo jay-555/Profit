@@ -1,0 +1,17 @@
+.waiter-progress:not(:empty){
+  position:fixed;
+  inset:auto 12px max(12px,env(safe-area-inset-bottom));
+  margin:auto;
+  width:fit-content;
+  max-width:calc(100% - 24px);
+  padding:12px 16px;
+  border-radius:10px;
+  background:#39271c;
+  color:white;
+  z-index:6;
+  pointer-events:none;
+}
+@media(max-width:760px){
+  .waiter-workspace :is(input,textarea,select){font-size:16px}
+  .waiter-workspace:has(:is(textarea,input[type=search],input[type=text]):focus) .view-cart{position:static}
+}

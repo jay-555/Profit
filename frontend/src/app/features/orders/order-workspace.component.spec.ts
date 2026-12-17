@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed, discardPeriodicTasks, fakeAsync, tick } from
 import { By } from '@angular/platform-browser';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { Permission, ROLE_PERMISSIONS } from '../../core/models/rbac.models';
@@ -25,7 +25,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     const paramMap = convertToParamMap({ sessionId: 'session-1' });
     const queryParamMap = convertToParamMap({ outlet: 'outlet-1' });
     const order = { id: 'order-1', sessionId: 'session-1', status: 'confirmed' as const, currency: 'INR', version: 1 };
-    const api = jasmine.createSpyObj<OrdersService>('OrdersService', ['list', 'details', 'events', 'sessionSummaries','create']);
+    const api = jasmine.createSpyObj<OrdersService>('OrdersService', ['list', 'details', 'events', 'sessionSummaries','create','update']);
     api.list.and.returnValue(of({ orders: [order], offset: 0, limit: 50, hasMore: false }));
     api.details.and.returnValue(of({ order, items: [], subtotal: 0 }));
     api.events.and.returnValue(of({ events: [], offset: 0, limit: 50, hasMore: false }));
@@ -64,7 +64,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     return fixture;
   }
 
-  it('returns from a two-item cart to the same waiter menu without creating a new order', fakeAsync(()=>{
+  function waiterDraft(){
     routeData.waiter=true;
     permissions.set([...ROLE_PERMISSIONS.waiter]);
     const api=TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
@@ -78,6 +78,43 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     root.style.cssText='display:block;width:330px';
     Object.defineProperty(component,'visible',{value:()=>[{name:'Masala tea',id:'tea',price:100,available:true,dietaryType:'Vegetarian'}]});
     fixture.detectChanges();
+    return {fixture,component,root,api};
+  }
+
+  it('keeps the focused waiter field visible when the viewport shrinks',fakeAsync(()=>{
+    const {fixture,root}=waiterDraft();
+    const field=root.querySelector<HTMLInputElement>('#pos-menu-search')!;
+    field.focus();tick(30);
+    spyOn(field,'getBoundingClientRect').and.returnValue(new DOMRect(0,window.innerHeight+100,200,44));
+    const scroll=spyOn(field,'scrollIntoView');
+    window.dispatchEvent(new Event('resize'));tick(30);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(field);
+    fixture.destroy();discardPeriodicTasks();
+  }));
+
+  it('announces slow saves once and prevents duplicate quantity changes',fakeAsync(()=>{
+    const {fixture,root,component,api}=waiterDraft();
+    const response=new Subject<NonNullable<ReturnType<typeof component.details>>>();
+    api.update.and.returnValue(response);
+    component.showWaiterCart();fixture.detectChanges();tick(30);
+    const plus=root.querySelector<HTMLButtonElement>('[aria-label="Increase Masala tea"]')!;
+    const before=component.details()!;
+    plus.click();plus.click();fixture.detectChanges();
+    expect(api.update).toHaveBeenCalledTimes(1);
+    expect(plus.disabled).toBeTrue();
+    const status=root.querySelector('.waiter-progress')!;
+    tick(799);fixture.detectChanges();expect(status.textContent).toBe('');
+    tick(1);fixture.detectChanges();expect(status.textContent).toContain('Saving order');
+    response.next({...before,order:{...before.order,version:3},items:[{...before.items[0],quantity:3,lineTotal:300}],subtotal:300});
+    tick();fixture.detectChanges();
+    expect(component.cartCount()).toBe(3);
+    expect(status.textContent).toBe('');
+    fixture.destroy();discardPeriodicTasks();
+  }));
+
+  it('returns from a two-item cart to the same waiter menu without creating a new order', fakeAsync(()=>{
+    const {fixture,component,root,api}=waiterDraft();
     expect(root.querySelector('.stepper strong')?.textContent).toBe('2');
     expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth);
     const button=root.querySelector<HTMLButtonElement>('.view-cart')!;
