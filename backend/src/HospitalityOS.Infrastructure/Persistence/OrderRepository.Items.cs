@@ -9,7 +9,7 @@ public sealed partial class OrderRepository
     {
         if(offset<0 || limit is <1 or >100 || session==Guid.Empty) return Task.FromResult(new OrderDataResult(400,Error:"Invalid paging or session."));
         return Data(tenant,outlet,actor,false,async (c,tx)=>{
-            await using var cmd=Scoped(c,tx,tenant,outlet,"SELECT id,session_id,status,currency,version FROM public.restaurant_orders WHERE tenant_id=@tenant AND outlet_id=@outlet"+(session.HasValue?" AND session_id=@session":"")+" ORDER BY created_at DESC,id DESC LIMIT @limit OFFSET @offset");
+            await using var cmd=Scoped(c,tx,tenant,outlet,"SELECT id,session_id,status,currency,version,created_at FROM public.restaurant_orders WHERE tenant_id=@tenant AND outlet_id=@outlet"+(session.HasValue?" AND session_id=@session":"")+" ORDER BY created_at DESC,id DESC LIMIT @limit OFFSET @offset");
             if(session.HasValue) cmd.Parameters.AddWithValue("session",session.Value);
             cmd.Parameters.AddWithValue("limit",limit+1);cmd.Parameters.AddWithValue("offset",offset);
             var rows=new List<OrderHeader>();
@@ -139,9 +139,9 @@ public sealed partial class OrderRepository
     private static NpgsqlCommand Scoped(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,string sql){
         var cmd=new NpgsqlCommand(sql,c,tx);cmd.Parameters.AddWithValue("tenant",tenant);cmd.Parameters.AddWithValue("outlet",outlet);return cmd;
     }
-    private static OrderHeader Header(NpgsqlDataReader rd)=>new(rd.GetGuid(0),rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetInt64(4));
+    private static OrderHeader Header(NpgsqlDataReader rd)=>new(rd.GetGuid(0),rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetInt64(4),rd.GetFieldValue<DateTimeOffset>(5));
     private static async Task<OrderHeader?> LoadHeader(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,bool write,CancellationToken ct){
-        await using var cmd=Scoped(c,tx,tenant,outlet,"SELECT id,session_id,status,currency,version FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet"+(write?" FOR UPDATE":""));
+        await using var cmd=Scoped(c,tx,tenant,outlet,"SELECT id,session_id,status,currency,version,created_at FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet"+(write?" FOR UPDATE":""));
         cmd.Parameters.AddWithValue("order",order);
         await using var rd=await cmd.ExecuteReaderAsync(ct);return await rd.ReadAsync(ct)?Header(rd):null;
     }

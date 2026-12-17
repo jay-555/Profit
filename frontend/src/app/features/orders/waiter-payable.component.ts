@@ -44,12 +44,12 @@ export function validEstimate(value:unknown,session:string,now:number):value is 
       @else if(blocked()){<span>Waiting for verified session changes.</span>}
       @else if(requests()&&(requestView()?.status()==='issued'||requestView()?.status()==='settled')){}
       @else if(estimate();as row){
-        <div>Estimated payable
+        <div>Estimated bill
           <strong>@if(row.confirmedPayableMinor===null){No confirmed items}
             @else { {{ row.confirmedPayableMinor / 100 | currency:'INR':'symbol':'1.2-2' }} }</strong>
         </div>
-        <div>Draft before tax<strong>{{ row.draftSubtotalMinor / 100 | currency:'INR':'symbol':'1.2-2' }}</strong></div>
-        <small>Confirmed rounds include tax · Updated {{ row.asOf | date:'HH:mm:ss' }}</small>
+        <div>Cart before tax<strong>{{ row.draftSubtotalMinor / 100 | currency:'INR':'symbol':'1.2-2' }}</strong></div>
+        <small>Confirmed orders include tax · Updated {{ row.asOf | date:'HH:mm:ss' }}</small>
       } @else if(message()){
         <span>{{message()}}</span><button type="button" (click)="retry.update(increment)">Retry estimate</button>
       } @else {<span>Updating session estimate…</span>}

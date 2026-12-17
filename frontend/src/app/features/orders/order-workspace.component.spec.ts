@@ -64,6 +64,37 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     return fixture;
   }
 
+  it('returns from a two-item cart to the same waiter menu without creating a new order', fakeAsync(()=>{
+    routeData.waiter=true;
+    permissions.set([...ROLE_PERMISSIONS.waiter]);
+    const api=TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    const order={id:'order-1',sessionId:'session-1',status:'draft' as const,currency:'INR',version:2,createdAt:'2026-12-17T07:00:00Z'};
+    api.list.and.returnValue(of({orders:[order],offset:0,limit:50,hasMore:false}));
+    api.details.and.returnValue(of({order,items:[{id:'line-1',menuItemId:'tea',itemName:'Masala tea',
+      quantity:2,variantName:null,variantId:null,taxCategory:'food',unitPrice:100,modifiers:[],lineTotal:200,notes:null}],subtotal:200}));
+    const fixture=openConfirmedOrder();
+    const component=fixture.componentInstance;
+    const root=fixture.nativeElement as HTMLElement;
+    root.style.cssText='display:block;width:330px';
+    Object.defineProperty(component,'visible',{value:()=>[{name:'Masala tea',id:'tea',price:100,available:true,dietaryType:'Vegetarian'}]});
+    fixture.detectChanges();
+    expect(root.querySelector('.stepper strong')?.textContent).toBe('2');
+    expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth);
+    const button=root.querySelector<HTMLButtonElement>('.view-cart')!;
+    expect(component.menuQuantities().get('tea')?.quantity).toBe(2);
+    expect(button.textContent).toContain('2 items');
+    expect(button.textContent).toContain('200.00');
+    expect(root.textContent).not.toContain('order-1');
+    button.click();fixture.detectChanges();tick(30);
+    expect(component.waiterMenu()).toBeFalse();
+    expect(root.querySelector('#selected-round')?.textContent).toContain('Current order');
+    expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth);
+    root.querySelector<HTMLButtonElement>('.add-more')!.click();fixture.detectChanges();tick(30);
+    expect(component.waiterMenu()).toBeTrue();
+    expect(component.cartCount()).toBe(2);
+    expect(api.create).not.toHaveBeenCalled();
+    fixture.destroy();discardPeriodicTasks();
+  }));
   it('shows read-only checkout without granting financial mutations', fakeAsync(() => {
     permissions.set(['billing:read', 'orders:read', 'menu:read', 'tables:read', 'tenant:read']);
     const fixture = openConfirmedOrder();
@@ -98,8 +129,8 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     const fixture=openConfirmedOrder();
     const component=fixture.componentInstance;
     const start=fixture.nativeElement.querySelector('.order-panel .book-primary') as HTMLButtonElement;
-    expect(start.textContent).toContain('Add another round');
-    expect(fixture.nativeElement.textContent).toContain('Read-only round');
+    expect(start.textContent).toContain('Add more items');
+    expect(fixture.nativeElement.textContent).toContain('Order details are read-only');
     component.kitchenChecked.set(true);
     component.kitchenRecorded.set(false);
     fixture.detectChanges();
@@ -120,6 +151,16 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     expect(component.details()?.order.id).not.toBe('order-1');
     expect(component.details()?.order.status).toBe('draft');
     expect(component.cartCount()).toBe(0);
+    expect(fixture.nativeElement.querySelector('.round-nav')).toBeNull();
+    expect(component.waiterMenu()).toBeTrue();
+    const cart=fixture.nativeElement.querySelector('.view-cart') as HTMLButtonElement;
+    expect(cart.textContent).toContain('View cart');
+    cart.click();fixture.detectChanges();tick(20);
+    expect(component.waiterMenu()).toBeFalse();
+    expect(fixture.nativeElement.querySelector('.view-cart')).toBeNull();
+    fixture.nativeElement.querySelector('.add-more').click();fixture.detectChanges();tick(20);
+    expect(component.waiterMenu()).toBeTrue();
+    expect(api.create).toHaveBeenCalledTimes(1);
     expect(component.orders().some(o=>o.id==='order-1'&&o.status==='confirmed')).toBeTrue();
     expect(fixture.nativeElement.textContent).toContain('Editing this cart only');
     fixture.destroy();discardPeriodicTasks();
