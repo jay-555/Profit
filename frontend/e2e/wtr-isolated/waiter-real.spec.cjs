@@ -119,16 +119,15 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const itemRoute='**'+draftUrl+'/items/*';
   const holdUpdate=async route=>{
     if(route.request().method()==='PUT')await gate;
-    await route.continue();
+    await route.fallback();
   };
-  await page.route(itemRoute,holdUpdate);
+  await page.route(itemRoute,holdUpdate,{times:1});
   try{
     await increase.click();
     await expect(page.getByText('Saving order… Please wait.')).toBeVisible();
     await expect(increase).toBeDisabled();
   }finally{
     release();
-    await page.unroute(itemRoute,holdUpdate);
   }
   await quantityRefresh;
   const notes=cart.getByLabel('Cooking instructions (save before leaving)');
