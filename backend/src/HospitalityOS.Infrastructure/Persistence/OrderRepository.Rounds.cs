@@ -19,7 +19,18 @@ public sealed partial class OrderRepository
                 WHERE m.tenant_id=@tenant AND m.user_id=@actor AND m.is_active
                 """);
             if (await role.ExecuteScalarAsync(ct) is not bool waiter) throw new LiveDiningAccessException();
-            if (!waiter) return null;
+            if (!waiter)
+            {
+                // Preserve independent legacy POS drafts, but freeze issued session visits.
+                await using var issued = sql("""
+                    SELECT EXISTS (SELECT FROM public.restaurant_bills b
+                     WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.session_id=@session)
+                    """);
+                issued.Parameters.AddWithValue("session",sessionId);
+                return await issued.ExecuteScalarAsync(ct) is true
+                    ? new(409, Error: "Session already invoiced.", ConflictCode: "session_billed")
+                    : null;
+            }
         }
 
         await using var state = sql("""
@@ -50,7 +61,7 @@ public sealed partial class OrderRepository
                 WHERE tenant_id=@tenant AND outlet_id=@outlet AND session_id=@session
             )
             SELECT EXISTS (
-                SELECT 1 FROM public.restaurant_bills b JOIN rounds r ON r.id=b.order_id
+                SELECT 1 FROM public.restaurant_bill_orders b JOIN rounds r ON r.id=b.order_id
                 WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet
             ), EXISTS (
                 SELECT 1 FROM rounds r WHERE r.status='confirmed' AND (

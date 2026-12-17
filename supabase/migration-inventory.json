@@ -75,6 +75,12 @@
         "billing"
       ],
       "runner": "scripts/rehearse-phase11-ci.sh"
+    },
+    {
+      "id": "session-billing",
+      "files": ["session_billing.sql"],
+      "requires": ["payment"],
+      "runner": "scripts/rehearse-phase11-ci.sh"
     }
   ],
   "excluded": [

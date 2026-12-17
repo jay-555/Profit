@@ -376,6 +376,67 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   // Financial regression through real POS browser and actual bill/payment endpoints.
   console.log('[WTR acceptance] POS financial regression');
   const billing='/api/tenants/current/billing';
+  if(process.env.WTR_BILLING_MODE==='session'){
+   const post=(actor,url,data)=>actor.context.request.post(url,{headers:actor.headers,data});
+   const path=billing+'/sessions/'+session;
+   const requestPath='/api/tenants/current/dining/sessions/'+session+'/bill-request';
+   const body={operationId:randomUUID(),expectedRevision:combined.revision};
+   const requests=await Promise.all([post(w,requestPath,body),post(w2,requestPath,{...body,operationId:randomUUID()})]);
+   const requested=await status(requests[0],200);
+   expect(requested.status).toBe('waiting');
+   expect((await status(requests[1],200)).requestId).toBe(requested.requestId);
+   expect(await status(await post(w,requestPath,body),200)).toEqual(requested);
+   expect((await w.context.request.get(billing+'/bill-requests',{headers:w.headers})).status()).toBe(403);
+   const reviewBody={requestId:requested.requestId,expectedRevision:combined.revision};
+   expect((await post(p,path+'/preview',reviewBody)).status()).toBe(409);
+   expect((await post(p,billing+'/preview',{orderId:confirmedId,expectedOrderVersion:waiterOrder.order.version,itemDiscounts:[],billDiscount:null})).status()).toBe(409);
+   for(const [version,action] of ['start','ready','serve'].entries())
+    await status(await post(p,kot+'/tickets/'+ticket+'/'+action,{version}),200);
+   await pos.goto('/billing/history?outlet='+outlet);
+   const desk=pos.getByRole('region',{name:'Session billing'});
+   await desk.getByRole('button',{name:'View bill requests'}).click();
+   await desk.getByRole('button',{name:'Review invoice'}).click();
+   await expect(desk).toContainText('619.50');
+   const issued=pos.waitForResponse(r=>r.url().endsWith(path+'/issue')&&r.request().method()==='POST');
+   await desk.getByRole('button',{name:'Confirm and issue invoice'}).click();
+   const response=await issued;
+   expect(response.status()).toBe(201);
+   const invoice=await response.json(),issue=response.request().postDataJSON();
+   expect(invoice.totals.totalMinor).toBe(61950);
+   expect(invoice.coverage).toHaveLength(2);
+   expect((await status(await post(p,path+'/issue',issue),200)).billId).toBe(invoice.billId);
+   expect((await post(p,path+'/issue',{...issue,operationId:randomUUID()})).status()).toBe(409);
+   for(const id of [confirmedId,populated]){
+    const byOrder=await status(await p.context.request.get(billing+'/orders/'+id+'/bill',{headers:p.headers}),200);
+    expect(byOrder.id).toBe(invoice.billId);
+   }
+   expect((await status(await startRound(w,randomUUID()),409)).code).toBe('session_billed');
+   expect((await status(await startRound(p,randomUUID()),409)).code).toBe('session_billed');
+   const payments=billing+'/bills/'+invoice.billId+'/payments';
+   const cash={operationId:randomUUID(),expectedVersion:0,method:'cash',amountMinor:20000,cashTenderedMinor:25000};
+   const race=await Promise.all([post(p,payments,cash),post(p,payments,cash)]);
+   expect(race.map(r=>r.status()).sort()).toEqual([200,201]);
+   expect(await race[0].json()).toEqual(await race[1].json());
+   const settle={billId:invoice.billId,expectedBillVersion:1,operationId:randomUUID()};
+   expect((await post(p,path+'/settle',settle)).status()).toBe(409);
+   const upi={operationId:randomUUID(),expectedVersion:1,method:'upi',amountMinor:41950};
+   expect((await post(p,payments,{...upi,amountMinor:41951})).status()).toBe(400);
+   expect((await status(await post(p,payments,upi),201)).remainingMinor).toBe(0);
+   await pos.reload();
+   await desk.getByRole('button',{name:'View bill requests'}).click();
+   await desk.getByRole('button',{name:'Open invoice and payment'}).click();
+   const done=pos.waitForResponse(r=>r.url().endsWith(path+'/settle')&&r.request().method()==='POST');
+   await desk.getByRole('button',{name:'Settle all rounds'}).click();
+   const settled=await done;
+   expect(settled.status()).toBe(200);
+   expect((await settled.json()).completedOrders).toHaveLength(2);
+   await expect(desk).toContainText('Ask a manager');
+   const version=Number(execFileSync('psql',['-X','-Atc',"SELECT version FROM public.live_dining_tables WHERE table_id='"+table+"'"],{encoding:'utf8'}).trim());
+   await status(await post(p,live+'/'+table+'/close',{version}),204);
+   expect(await status(await post(p,path+'/settle',settled.request().postDataJSON()),200)).toEqual(await settled.json());
+   return;
+  }
+
   expect((await w.context.request.post(billing+'/preview',{headers:w.headers,data:{orderId:confirmedId,expectedOrderVersion:waiterOrder.order.version,itemDiscounts:[],billDiscount:null}})).status()).toBe(403);
   await pos.goto('/pos/session/'+session+'?outlet='+outlet);
   const choice=pos.locator('button.order-choice').filter({hasText:confirmedId.slice(0,8)});

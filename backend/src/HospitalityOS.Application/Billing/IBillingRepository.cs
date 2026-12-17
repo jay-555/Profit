@@ -14,19 +14,20 @@ public sealed record BillLineSnapshot(Guid OrderItemId, string ItemName, string?
     int Quantity, long UnitMinor, long ModifierMinor, IReadOnlyList<BillModifierSnapshot> Modifiers,
     long GrossMinor, long ItemDiscountMinor, long BillDiscountMinor, bool BillDiscountEligible,
     long ServiceMinor, long TaxableMinor, long TaxMinor, long TotalMinor,
-    GstPolicy Policy, IReadOnlyList<GstComponent> TaxComponents);
+    GstPolicy Policy, IReadOnlyList<GstComponent> TaxComponents, Guid? SourceOrderId = null);
 public sealed record BillPreview(Guid OrderId, long OrderVersion, string Currency,
     string CalculationVersion, string PreviewFingerprint, BillTotals Totals,
     IReadOnlyList<BillLineSnapshot> Lines);
-public sealed record IssuedBill(Guid Id, Guid OrderId, long OrderVersion, string BillNumber,
+public sealed record IssuedBill(Guid Id, Guid? OrderId, long? OrderVersion, string BillNumber,
     string Currency, string Status, long Version, string CalculationVersion,
-    BillTotals Totals, IReadOnlyList<BillLineSnapshot> Lines, Guid IssuedBy, DateTimeOffset IssuedAt);
+    BillTotals Totals, IReadOnlyList<BillLineSnapshot> Lines, Guid IssuedBy, DateTimeOffset IssuedAt,
+    Guid? SessionId = null, IReadOnlyList<CoveredOrder>? Coverage = null);
 public sealed record BillAuditEvent(long Version, string EventType, Guid ActorId, DateTimeOffset OccurredAt);
 public sealed record BillAuditPage(IReadOnlyList<BillAuditEvent> Events, int Offset, int Limit, bool HasMore);
 public enum BillingOutcome { Success, Created, Invalid, Forbidden, NotFound, Conflict, Unavailable }
 public sealed record BillingResult<T>(BillingOutcome Outcome, T? Data = default, string? ErrorCode = null) where T : class;
 
-public sealed record HistoricalBill(Guid Id,Guid OrderId,string BillNumber,string Currency,string Status,long TotalMinor,DateTimeOffset IssuedAt,string OrderStatus,bool SessionClosed);
+public sealed record HistoricalBill(Guid Id,Guid? OrderId,string BillNumber,string Currency,string Status,long TotalMinor,DateTimeOffset IssuedAt,string OrderStatus,bool SessionClosed,Guid? SessionId=null);
 public sealed record HistoricalBillPage(IReadOnlyList<HistoricalBill> Bills,int Offset,int Limit,bool HasMore);
 
 public interface IBillingRepository

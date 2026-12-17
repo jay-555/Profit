@@ -50,7 +50,7 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
                 cmd.Parameters.AddWithValue("order",request.OrderId);
                 return cmd;
             }
-            await using(var cmd=Sql("SELECT o.version,o.status,o.currency,s.closed_at IS NULL FROM public.restaurant_orders o JOIN public.dining_sessions s ON s.id=o.session_id AND s.tenant_id=o.tenant_id AND s.outlet_id=o.outlet_id WHERE o.id=@order AND o.tenant_id=@tenant AND o.outlet_id=@outlet"))
+            await using(var cmd=Sql("SELECT o.version,o.status,o.currency,s.closed_at IS NULL AND s.billing_mode='legacy' FROM public.restaurant_orders o JOIN public.dining_sessions s ON s.id=o.session_id AND s.tenant_id=o.tenant_id AND s.outlet_id=o.outlet_id WHERE o.id=@order AND o.tenant_id=@tenant AND o.outlet_id=@outlet"))
             await using(var rd=await cmd.ExecuteReaderAsync(ct))
             {
                 if(!await rd.ReadAsync(ct)) return Fail(BillingOutcome.NotFound,"order_not_found");

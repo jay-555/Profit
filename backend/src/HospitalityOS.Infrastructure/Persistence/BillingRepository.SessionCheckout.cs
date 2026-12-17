@@ -1,0 +1,175 @@
+using System.Data;
+using System.Security.Cryptography;
+using System.Text.Json;
+using HospitalityOS.Application.Billing;
+using HospitalityOS.Domain.Constants;
+using Microsoft.Extensions.Configuration;
+using Npgsql;
+
+namespace HospitalityOS.Infrastructure.Persistence;
+
+public sealed partial class BillingRepository : ISessionCheckout
+{
+    public Task<BillingResult<SessionInvoice>> PreviewSessionAsync(BillingScope scope, Guid session,
+        SessionPreviewRequest request, CancellationToken ct) =>
+        CheckoutSessionAsync(scope, session, request.RequestId, request.ExpectedRevision, null, ct);
+
+    public Task<BillingResult<SessionInvoice>> IssueSessionAsync(BillingScope scope, Guid session,
+        SessionIssueRequest request, CancellationToken ct) =>
+        CheckoutSessionAsync(scope, session, request.RequestId, null, request, ct);
+
+    private Task<BillingResult<SessionInvoice>> CheckoutSessionAsync(BillingScope scope, Guid session,
+        Guid requestId, string? expected, SessionIssueRequest? issue, CancellationToken ct)
+    {
+        if (session == Guid.Empty || requestId == Guid.Empty ||
+            (issue is null ? expected is not { Length: 64 } || !expected.All(char.IsAsciiHexDigitUpper)
+                : issue.OperationId == Guid.Empty || issue.PreviewFingerprint is not { Length: 64 }
+                    || !issue.PreviewFingerprint.All(char.IsAsciiHexDigitLower)))
+            return Task.FromResult(new BillingResult<SessionInvoice>(BillingOutcome.Invalid));
+
+        return WithRequestScope<SessionInvoice>(scope, [Permissions.BillingRead, Permissions.BillingCheckout],
+            IsolationLevel.ReadCommitted, async tx =>
+        {
+            var c = tx.Connection!;
+            await LiveDiningRepository.LockOutlet(c, tx, scope.TenantId, scope.OutletId, scope.ActorId, ct);
+            NpgsqlCommand Sql(string sql, params (string Name, object Value)[] args)
+            {
+                var cmd = ScopedCommand(tx, scope, sql);
+                cmd.Parameters.AddWithValue("session", session);
+                cmd.Parameters.AddWithValue("request", requestId);
+                foreach (var a in args) cmd.Parameters.AddWithValue(a.Name, a.Value);
+                return cmd;
+            }
+            static string Digest(object value) =>
+                Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value))).ToLowerInvariant();
+            var hash = Digest(new { scope, session, issue });
+            if (issue is not null)
+            {
+                await using var replay = Sql("""
+                    SELECT request_hash,policy_snapshot->>'SessionInvoice' FROM public.restaurant_bills
+                    WHERE tenant_id=@tenant AND outlet_id=@outlet AND operation_id=@op
+                    """, ("op", issue.OperationId));
+                await using var prior = await replay.ExecuteReaderAsync(ct);
+                if (await prior.ReadAsync(ct))
+                {
+                    if (prior.GetString(0) != hash || prior.IsDBNull(1))
+                        return new(BillingOutcome.Conflict, ErrorCode: "operation_conflict");
+                    var original = JsonSerializer.Deserialize<SessionInvoice>(prior.GetString(1));
+                    return original is null ? new(BillingOutcome.Unavailable) : new(BillingOutcome.Success, original);
+                }
+            }
+
+            await using (var visit = Sql("""
+                SELECT closed_at IS NULL FROM public.dining_sessions
+                WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND billing_mode='session' FOR UPDATE
+                """))
+            {
+                var active = await visit.ExecuteScalarAsync(ct);
+                if (active is null) return new(BillingOutcome.NotFound);
+                if (active is not true) return new(BillingOutcome.Conflict, ErrorCode: "session_closed");
+            }
+            await using (var orders = Sql("SELECT id FROM public.restaurant_orders WHERE session_id=@session ORDER BY id FOR UPDATE"))
+                await orders.ExecuteNonQueryAsync(ct);
+            await using (var tickets = Sql("""
+                SELECT k.id FROM public.restaurant_kot_tickets k JOIN public.restaurant_orders o ON o.id=k.order_id
+                WHERE o.session_id=@session ORDER BY k.id FOR UPDATE OF k
+                """)) await tickets.ExecuteNonQueryAsync(ct);
+            await using var pending = Sql("""
+                SELECT revision FROM public.session_bill_requests
+                WHERE id=@request AND session_id=@session AND tenant_id=@tenant AND outlet_id=@outlet
+                  AND status='pending' FOR UPDATE
+                """);
+            if (await pending.ExecuteScalarAsync(ct) is not string revision || (issue is null && revision != expected))
+                return new(BillingOutcome.Conflict, ErrorCode: "stale_request");
+            await using var readiness = Sql("SELECT public.bill_request_blocker(@session)");
+            if (await readiness.ExecuteScalarAsync(ct) is string blocker)
+                return new(BillingOutcome.Conflict, ErrorCode: blocker);
+
+            IReadOnlyList<DiningRound> rounds = [];
+            CheckoutCalculation? checkout = null;
+            var estimate = await ReadEstimateAsync(c, tx, scope, session, ct, (r, result) => (rounds, checkout) = (r, result));
+            if (estimate.Data is null) return new(estimate.Outcome, ErrorCode: "estimate_unavailable");
+            if (checkout is null || estimate.Data.Revision != revision)
+                return new(BillingOutcome.Conflict, ErrorCode: "stale_revision");
+
+            // ReadEstimate rejects previously covered rounds. The blocker checked all locked tickets.
+            var coverage = InvoiceCoveragePolicy.Resolve(SessionBillingMode.Consolidated, session, true, null,
+                rounds.Count, rounds.Select(r => new InvoiceRound(session, r.OrderId, r.Version, r.Status, false, true)).ToArray());
+            if (coverage.Data is null) return new(coverage.Outcome, ErrorCode: coverage.ErrorCode);
+            var lines = await SessionLinesAsync(tx, scope, session, rounds, checkout, ct);
+            var totals = new BillTotals(checkout.EnteredSubtotalMinor, checkout.DiscountMinor,
+                checkout.Calculation.ServiceMinor, checkout.Calculation.TaxableMinor, checkout.Calculation.TaxMinor,
+                checkout.RoundingMinor, checkout.PayableMinor);
+            var policy = configuration.GetSection($"Billing:Policies:{scope.TenantId:D}:{scope.OutletId:D}");
+            if (ReadReceiptPolicy(policy) is not { } seller) return new(BillingOutcome.Unavailable);
+            await using (var preferences = Sql("SELECT id FROM public.tenants WHERE id=@tenant FOR SHARE"))
+                await preferences.ExecuteNonQueryAsync(ct);
+            var receipt = await CaptureReceiptLayoutAsync(c, tx, scope.TenantId, seller, ct);
+            var draft = new SessionInvoice(session, requestId, revision, "INR", CheckoutCalculator.CalculationVersion,
+                coverage.Data, lines, totals, "");
+            var preview = draft with { PreviewFingerprint = Digest(new { scope, mode = "session", ready = true, draft, receipt }) };
+            if (issue is null) return new(BillingOutcome.Success, preview);
+            if (issue.PreviewFingerprint != preview.PreviewFingerprint)
+                return new(BillingOutcome.Conflict, ErrorCode: "stale_preview");
+
+            var number = await AllocateNumberAsync(c, tx, scope.TenantId, scope.OutletId, receipt.Series, ct);
+            var id = Guid.NewGuid();
+            var issued = preview with { BillId = id, BillNumber = number, IssuedBy = scope.ActorId, IssuedAt = DateTimeOffset.UtcNow };
+            await using (var header = Sql("""
+                INSERT INTO public.restaurant_bills(id,tenant_id,outlet_id,session_id,request_id,currency,
+                  bill_number,operation_id,request_hash,calculation_version,policy_snapshot,receipt_snapshot,
+                  subtotal_minor,discount_minor,service_minor,taxable_minor,tax_minor,rounding_minor,total_minor,issued_by,issued_at)
+                VALUES(@id,@tenant,@outlet,@session,@request,'INR',@number,@op,@hash,@calc,CAST(@policy AS jsonb),
+                  CAST(@receipt AS jsonb),@subtotal,@discount,@service,@taxable,@tax,@rounding,@total,@actor,@at)
+                """, ("id", id), ("number", number), ("op", issue.OperationId), ("hash", hash),
+                ("calc", issued.CalculationVersion), ("policy", JsonSerializer.Serialize(new { SessionInvoice = issued })),
+                ("receipt", JsonSerializer.Serialize(receipt)), ("subtotal", totals.SubtotalMinor),
+                ("discount", totals.DiscountMinor), ("service", totals.ServiceMinor), ("taxable", totals.TaxableMinor),
+                ("tax", totals.TaxMinor), ("rounding", totals.RoundingMinor), ("total", totals.TotalMinor),
+                ("actor", scope.ActorId), ("at", issued.IssuedAt!.Value)))
+                await header.ExecuteNonQueryAsync(ct);
+
+            var persisted = new List<CoveredOrder>();
+            await using (var verify = Sql("SELECT order_id,order_version FROM public.restaurant_bill_orders WHERE bill_id=@id", ("id", id)))
+            await using (var reader = await verify.ExecuteReaderAsync(ct))
+                while (await reader.ReadAsync(ct)) persisted.Add(new(reader.GetGuid(0), reader.GetInt64(1)));
+            if (!persisted.OrderBy(x => x.OrderId).SequenceEqual(issued.Coverage))
+                return new(BillingOutcome.Conflict, ErrorCode: "coverage_changed");
+            await WriteInvoiceLinesAsync(tx, scope, id, issue.OperationId, lines, ct);
+            return new(BillingOutcome.Created, issued);
+        }, ct);
+    }
+
+    private static async Task<SessionBillLine[]> SessionLinesAsync(NpgsqlTransaction tx, BillingScope scope,
+        Guid session, IReadOnlyList<DiningRound> rounds, CheckoutCalculation checkout, CancellationToken ct)
+    {
+        await using var cmd = ScopedCommand(tx, scope, """
+            SELECT i.id,i.order_id,i.item_name,i.variant_name,
+              COALESCE((SELECT jsonb_agg(jsonb_build_object('GroupName',m.group_name,
+                'OptionName',m.option_name,'UnitMinor',(m.unit_price*100)::bigint) ORDER BY m.id)
+                FROM public.restaurant_order_item_modifiers m WHERE m.order_item_id=i.id),'[]'::jsonb)::text
+            FROM public.restaurant_order_items i JOIN public.restaurant_orders o ON o.id=i.order_id
+            WHERE o.session_id=@session AND o.status='confirmed' AND i.tenant_id=@tenant AND i.outlet_id=@outlet
+            ORDER BY i.id
+            """);
+        cmd.Parameters.AddWithValue("session", session);
+        var items = rounds.SelectMany(r => r.Items.Select(item => (r.OrderId, Item: item))).ToDictionary(x => x.Item.Id);
+        var calculated = checkout.Calculation.Lines.ToDictionary(x => x.Id);
+        var result = new List<SessionBillLine>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var id = reader.GetGuid(0);
+            var modifiers = JsonSerializer.Deserialize<BillModifierSnapshot[]>(reader.GetString(4))!;
+            if (!items.TryGetValue(id, out var source) || source.OrderId != reader.GetGuid(1)
+                || !calculated.Remove(id, out var x) || modifiers.Sum(m => m.UnitMinor) != source.Item.ModifierMinor)
+                throw new InvalidOperationException("Order item snapshot changed.");
+            var item = source.Item;
+            result.Add(new(source.OrderId, new(id, reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3),
+                item.Quantity, item.UnitMinor, item.ModifierMinor, modifiers, x.GrossMinor, 0, 0, false,
+                x.ServiceMinor, x.TaxableMinor, x.Components.Sum(t => t.AmountMinor), x.TotalMinor, x.Policy, x.Components)));
+        }
+        if (calculated.Count != 0) throw new InvalidOperationException("Incomplete invoice.");
+        return result.ToArray();
+    }
+}

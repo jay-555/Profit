@@ -674,6 +674,22 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(0L,await Count("restaurant_bills"));
             Assert.Equal(BillingOutcome.NotFound,(await billing.ByOrderAsync(scope,order,ct)).Outcome);
             var issue=new BillIssueRequest(request,Guid.NewGuid(),preview.PreviewFingerprint);
+            // An unmapped consolidated visit cannot fall through to per-order checkout.
+            var consolidatedOrder=(Guid)(await Sql("""
+                WITH visit AS (
+                    INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,billing_mode)
+                    SELECT @t,@o,table_id,2,@a,'session' FROM public.dining_sessions WHERE id=@s RETURNING id
+                )
+                INSERT INTO public.restaurant_orders(tenant_id,outlet_id,session_id,status,version,created_by)
+                SELECT @t,@o,id,'confirmed',3,@a FROM visit RETURNING id
+                """,("t",tenant),("o",outlet),("a",actor),("s",session)))!;
+            var partialPreview=request with {OrderId=consolidatedOrder};
+            var partialIssue=issue with {Preview=partialPreview,OperationId=Guid.NewGuid()};
+            Assert.Equal("order_not_eligible",(await billing.PreviewAsync(scope,partialPreview,ct)).ErrorCode);
+            Assert.Equal("order_not_eligible",(await billing.IssueAsync(scope,partialIssue,ct)).ErrorCode);
+            foreach(var relation in new[]{"restaurant_bills","restaurant_bill_lines","restaurant_bill_orders","restaurant_bill_events","restaurant_bill_sequences"})
+                Assert.Equal(0L,(long)(await Sql("SELECT count(*) FROM public."+relation+" WHERE outlet_id=@o",("o",outlet)))!);
+            await Sql("WITH removed AS (DELETE FROM public.restaurant_orders WHERE id=@id RETURNING session_id) DELETE FROM public.dining_sessions WHERE id IN (SELECT session_id FROM removed)",("id",consolidatedOrder));
             Assert.Equal(BillingOutcome.Conflict,(await billing.IssueAsync(scope,issue with {PreviewFingerprint=new string('0',64)},ct)).Outcome);
             Assert.Equal(BillingOutcome.NotFound,(await billing.IssueAsync(scope with {OutletId=other},issue,ct)).Outcome);
             Assert.Equal(BillingOutcome.Forbidden,(await billing.IssueAsync(scope with {ActorId=Guid.NewGuid()},issue,ct)).Outcome);
@@ -924,11 +940,11 @@ public sealed class KotDispatchIntegrationTests
                 Assert.Equal(BillingOutcome.Created,collected.Outcome);
                 Assert.Equal(cashier,collected.Data!.RecordedBy);
                 Assert.Equal(BillingOutcome.Success,(await billing.RecordAsync(cashierScope,ownPayment,ct)).Outcome);
-                Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(cashierScope,cashierBill.OrderId,cashierBill.OrderVersion,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(cashierScope,Assert.IsType<Guid>(cashierBill.OrderId),Assert.IsType<long>(cashierBill.OrderVersion),ct)).Outcome);
                 await Sql("INSERT INTO public.tenant_permission_overrides(member_id,permission_key,allowed) VALUES(@m,'payments:collect',false),(@m,'billing:checkout',false)",("m",member));
                 Assert.Equal(BillingOutcome.Forbidden,(await billing.RecordAsync(cashierScope,ownPayment,ct)).Outcome);
                 Assert.Equal(BillingOutcome.Forbidden,(await billing.IssueAsync(cashierScope,ownIssue,ct)).Outcome);
-                Assert.Equal(BillingOutcome.Forbidden,(await billing.CompleteAsync(cashierScope,cashierBill.OrderId,cashierBill.OrderVersion,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Forbidden,(await billing.CompleteAsync(cashierScope,Assert.IsType<Guid>(cashierBill.OrderId),Assert.IsType<long>(cashierBill.OrderVersion),ct)).Outcome);
                 Assert.Single(Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(cashierScope,cashierBill.Id,ct)).Data).Payments);
                 await Sql("DELETE FROM public.staff_outlet_assignments WHERE member_id=@m",("m",member));
                 Assert.Equal(BillingOutcome.Forbidden,(await billing.DetailAsync(cashierScope,billId,ct)).Outcome);
@@ -1020,7 +1036,7 @@ public sealed class KotDispatchIntegrationTests
                 var verified=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,b.Id,ct)).Data);
                 Assert.Single(verified.Payments);
                 Assert.Equal(b.Totals.TotalMinor,verified.PaidMinor);
-                Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(scope,b.OrderId,b.OrderVersion,ct)).Outcome);
+                Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(scope,Assert.IsType<Guid>(b.OrderId),Assert.IsType<long>(b.OrderVersion),ct)).Outcome);
             }
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Close,occupied.Version,null,ct)).StatusCode);
             var cleaning=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table);
@@ -1049,6 +1065,10 @@ public sealed class KotDispatchIntegrationTests
                 DELETE FROM public.restaurant_bill_events WHERE outlet_id=@o;
                 DELETE FROM public.restaurant_bill_tax_components WHERE outlet_id=@o;
                 DELETE FROM public.restaurant_bill_lines WHERE outlet_id=@o;
+                -- Disposable fixture teardown only. The whole batch runs in one implicit transaction.
+                ALTER TABLE public.restaurant_bill_orders DISABLE TRIGGER immutable_bill_orders;
+                DELETE FROM public.restaurant_bill_orders WHERE outlet_id=@o;
+                ALTER TABLE public.restaurant_bill_orders ENABLE TRIGGER immutable_bill_orders;
                 DELETE FROM public.restaurant_bills WHERE outlet_id=@o;
                 DELETE FROM public.restaurant_bill_sequences WHERE outlet_id=@o;
                 DELETE FROM public.restaurant_kot_events WHERE outlet_id=@o;

@@ -18,7 +18,7 @@
 @if(isWaiter){
   <div class="waiter-tools" [class.with-estimate]="payableEnabled()">
   @if(payableEnabled()){
-    <app-waiter-payable [context]="data.context" [connected]="realtime.state()==='subscribed'"
+    <app-waiter-payable [requests]="requestEnabled()" [context]="data.context" [connected]="realtime.state()==='subscribed'"
       [blocked]="payableBlocked()" [revision]="payableRevision()" />
   }
   <nav class="round-nav" aria-label="Waiter shortcuts">

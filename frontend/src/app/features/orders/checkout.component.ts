@@ -10,7 +10,7 @@ import { OrderScope } from '../../core/models/order.models';
 
 export interface Totals { subtotalMinor:number; discountMinor:number; serviceMinor:number; taxableMinor:number; taxMinor:number; roundingMinor:number; totalMinor:number; }
 interface Preview { orderId:string; orderVersion:number; currency:string; previewFingerprint:string; totals:Totals; lines:BillLine[]; }
-interface Bill { id:string; orderId:string; orderVersion:number; billNumber:string; currency:string; status:string; totals:Totals; lines:BillLine[]; }
+interface Bill { id:string; sessionId?:string|null; coverage?:{orderId:string;version:number}[]; orderId:string|null; orderVersion:number|null; billNumber:string; currency:string; status:string; totals:Totals; lines:BillLine[]; }
 interface TaxComponent {code:string;rateBps:number;amountMinor:number;}
 interface BillLine {orderItemId:string;itemName:string;variantName:string|null;quantity:number;unitMinor:number;modifierMinor:number;modifiers:{groupName:string;optionName:string;unitMinor:number}[];grossMinor:number;itemDiscountMinor:number;billDiscountMinor:number;serviceMinor:number;taxableMinor:number;taxMinor:number;totalMinor:number;policy:{priceMode:number|string;treatment:number|string};taxComponents:TaxComponent[];}
 const minor=(n:number)=>Number.isSafeInteger(n)&&n>=0&&n<=100000000000;
@@ -58,10 +58,10 @@ function validTotals(t:Totals):boolean {
 <dl><dt>Subtotal</dt><dd>{{data.totals.subtotalMinor/100 | currency:'INR'}}</dd><dt>Discount</dt><dd>{{data.totals.discountMinor/100 | currency:'INR'}}</dd><dt>Service charge</dt><dd>{{data.totals.serviceMinor/100 | currency:'INR'}}</dd><dt>Taxable amount</dt><dd>{{data.totals.taxableMinor/100 | currency:'INR'}}</dd><dt>GST</dt><dd>{{data.totals.taxMinor/100 | currency:'INR'}}</dd><dt>Round-off</dt><dd>{{data.totals.roundingMinor/100 | currency:'INR'}}</dd><dt>Total payable</dt><dd><strong>{{data.totals.totalMinor/100 | currency:'INR'}}</strong></dd></dl>
 }
 @if(bill();as issued){
-@if(posMode()&&!completed()){@for(billKey of [issued.id];track billKey){<app-payment-recording [scope]="scope()" [billId]="billKey" [totalMinor]="issued.totals.totalMinor" [canCollect]="canCollect()" [disabled]="busy()||disabled()" (statusChanged)="updatePaymentStatus($event)" />}}
-@if(posMode()){@for(receiptKey of [issued.id];track receiptKey){<app-bill-receipt [scope]="scope()" [billId]="receiptKey" [totalMinor]="issued.totals.totalMinor" [billStatus]="issued.status" [disabled]="busy()||disabled()" />}}
+@if(posMode()&&!completed()){@for(billKey of [issued.id];track billKey){<app-payment-recording [sessionBill]="!!issued.sessionId" (ledgerVersion)="paymentVersion.set($event)" [scope]="scope()" [billId]="billKey" [totalMinor]="issued.totals.totalMinor" [canCollect]="canCollect()" [disabled]="busy()||disabled()" (statusChanged)="updatePaymentStatus($event)" />}}
+@if(posMode()){@for(receiptKey of [issued.id];track receiptKey){<app-bill-receipt [paymentVersion]="paymentVersion()" [scope]="scope()" [billId]="receiptKey" [totalMinor]="issued.totals.totalMinor" [billStatus]="issued.status" [disabled]="busy()||disabled()" />}}
 @if(posMode()&&completed()){<p role="status">Order completed. Close the dining session separately when all orders are resolved.</p>}
-@if(posMode()&&!completed()&&canComplete()&&issued.status==='paid'){
+@if(posMode()&&!completed()&&!issued.sessionId&&canComplete()&&issued.status==='paid'){
 <section aria-label="Order settlement">
 <h4>Complete order</h4>
 @if(settlementError()){<p role="status">{{settlementError()}}</p>}
@@ -84,6 +84,7 @@ function validTotals(t:Totals):boolean {
 styles:[`.checkout{background:var(--bg-elevated);border:1px solid var(--border-hairline);border-radius:var(--radius-lg);padding:14px;margin-top:12px;overflow-wrap:anywhere}.checkout h3,.checkout h4{margin:8px 0 4px}.bill-item{border-top:1px solid var(--border-hairline);padding:10px 0}.bill-item p{margin:4px 0}.checkout dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:12px 0}.checkout dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}.checkout button{min-height:44px;max-width:100%}.checkout{min-width:0;container-type:inline-size}.checkout dl{grid-template-columns:minmax(0,1fr) minmax(0,auto)}.checkout dd{overflow-wrap:anywhere}.payable-highlight{display:grid;gap:4px;padding:12px;border:1px solid var(--border-hairline);border-radius:var(--radius-md);background:var(--accent-tint);color:var(--accent-ink)}.payable-highlight strong{font-size:1.5rem;font-variant-numeric:tabular-nums}.checkout .book-actions{display:flex;flex-wrap:wrap;gap:8px}.checkout button:focus-visible{outline:2px solid var(--accent-primary);outline-offset:2px}@container(max-width:360px){.checkout .book-actions>*{flex:1 1 100%}.checkout button{white-space:normal}.checkout section[aria-label="Order settlement"] button{display:block;width:100%;margin-top:8px}}`]})
 export class CheckoutComponent {
  readonly scope=input.required<OrderScope & {userId:string}>();
+ readonly paymentVersion=signal(0);
  readonly orderId=input.required<string>();
  readonly version=input.required<number>();
  readonly disabled=input(false);
@@ -145,7 +146,7 @@ export class CheckoutComponent {
    else{this.lookupState.set('error');this.lookupError.set('Existing bill could not be verified. Retry lookup before issuing.');}
   }}
  }
- private validDiscovered(b:Bill,id:string){return !!b&&uuid.test(b.id)&&b.orderId===id&&Number.isSafeInteger(b.orderVersion)&&b.orderVersion>=0&&b.currency==='INR'&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&['issued','partially_paid','paid'].includes(b.status)&&validTotals(b.totals)&&validLines(b.lines,b.totals);}
+ private validDiscovered(b:Bill,id:string){return !!b&&uuid.test(b.id)&&(b.sessionId?uuid.test(b.sessionId)&&b.orderId===null&&Array.isArray(b.coverage)&&b.coverage.some(o=>o.orderId===id&&Number.isSafeInteger(o.version)&&o.version>=0):b.orderId===id&&b.orderVersion!==null&&Number.isSafeInteger(b.orderVersion)&&b.orderVersion>=0)&&b.currency==='INR'&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&['issued','partially_paid','paid'].includes(b.status)&&validTotals(b.totals)&&validLines(b.lines,b.totals);}
  async loadPreview(){
   if(this.busy()||this.disabled()||this.blocked()||this.attempt()||!this.mayPreview())return;
   const seq=this.generation,key=this.key(),request=this.request();this.busy.set(true);this.error.set('');this.preview.set(null);this.review.set(false);
@@ -179,7 +180,7 @@ export class CheckoutComponent {
  }
  updatePaymentStatus(status:string){const b=this.bill();if(b&&b.status!==status&&['issued','partially_paid','paid'].includes(status))this.bill.set({...b,status});}
  async completeOrder(){
-  const b=this.bill();if(!b||b.status!=='paid'||!this.canComplete()||this.completed()||!this.settlementReview()||this.disabled()||this.busy()||this.settlementBusy())return;
+  const b=this.bill();if(!b||b.sessionId||b.status!=='paid'||!this.canComplete()||this.completed()||!this.settlementReview()||this.disabled()||this.busy()||this.settlementBusy())return;
   const seq=this.generation,key=this.key(),id=this.orderId(),version=this.version();
   this.settlementBusy.set(true);this.settlementError.set('');
   try{

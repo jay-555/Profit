@@ -18,6 +18,7 @@ git archive HEAD backend frontend | tar -x -C "$tmp"
 python3 - "$tmp" <<'PY'
 from pathlib import Path
 import sys,json
+import os
 root=Path(sys.argv[1])
 def replace(path,old,new):
     p=root/path
@@ -28,11 +29,19 @@ replace('backend/src/HospitalityOS.Domain/Constants/Permissions.cs','        Ten
 replace('frontend/src/app/core/auth/waiter-workspace.guard.ts','WAITER_WORKSPACE_READY: boolean = false','WAITER_WORKSPACE_READY: boolean = true')
 replace('frontend/src/app/features/waiter/waiter-session-opening.ts','SCOPED_OPEN_READY: boolean = false','SCOPED_OPEN_READY: boolean = true')
 replace('frontend/src/app/features/live-tables/live-tables.component.ts','readonly waiterCustomerLookupReady=false','readonly waiterCustomerLookupReady=true')
+if os.environ.get('WTR_BILLING_MODE') == 'session':
+    replace('backend/src/HospitalityOS.Domain/Constants/Permissions.cs','        DiningPayableRead,\n        TenantRead,','        DiningPayableRead,\n        DiningBillRequest,\n        BillingSettle,\n        TenantRead,')
+    replace('frontend/src/app/features/billing/invoice-history.component.ts','SESSION_DESK_READY:boolean=false','SESSION_DESK_READY:boolean=true')
 # HTTP is loopback-only in this temporary test build. Production HTTPS middleware is unchanged.
 replace('backend/src/HospitalityOS.Api/Program.cs','app.UseHttpsRedirection();','// Isolated loopback HTTP browser acceptance only.')
 (root/'frontend/proxy.conf.json').write_text(json.dumps({"/api":{"target":"http://127.0.0.1:5001","secure":False,"changeOrigin":True},"/hubs":{"target":"http://127.0.0.1:5001","secure":False,"changeOrigin":True,"ws":True}}))
 PY
 psql -X -v ON_ERROR_STOP=1 -f scripts/wtr-browser-fixture.sql
+if [[ "${WTR_BILLING_MODE:-legacy}" == session ]]; then
+  psql -X -v ON_ERROR_STOP=1 -c "UPDATE public.tenant_roles SET permission_keys=array_append(permission_keys,'dining:bill_request') WHERE tenant_id='71000000-0000-0000-0000-000000000001' AND role_key='waiter'"
+  psql -X -v ON_ERROR_STOP=1 -c "UPDATE public.tenant_roles SET permission_keys=array_append(permission_keys,'billing:settle') WHERE tenant_id='71000000-0000-0000-0000-000000000001' AND role_key='owner'"
+  export Billing__SessionRequestsEnabled=true Billing__SessionCheckoutEnabled=true Billing__SessionSettlementEnabled=true
+fi
 export Supabase__Url=https://your_project_ref.supabase.co
 export Supabase__Audience=authenticated
 export Supabase__JwtSecret="$(python3 -c 'import secrets;print(secrets.token_hex(48))')"
@@ -45,6 +54,8 @@ export Billing__Enabled=true Billing__IssuanceEnabled=true Billing__PaymentsEnab
 python3 - "$tmp/api-policy.json" <<'PY'
 import json,sys
 policy={"Approved":True,"Receipt":{"Approved":True,"Series":"TEST","SellerLegalName":"Test seller","SellerAddress":"Test address","Gstin":"TESTGSTIN"},"Categories":{"food":{"Treatment":"IntraState","PriceMode":"Exclusive","CgstBps":250,"SgstBps":250,"IgstBps":0}}}
+import os
+policy["SessionOpeningEnabled"]=os.environ.get('WTR_BILLING_MODE')=='session'
 json.dump({"Billing":{"Policies":{"71000000-0000-0000-0000-000000000001":{"74000000-0000-0000-0000-000000000001":policy}}}},open(sys.argv[1],"w"))
 PY
 export Realtime__LiveTablesEnabled=true Realtime__OrdersEnabled=true Realtime__KotEnabled=true
@@ -78,6 +89,25 @@ import json,sys
 r=json.load(open(sys.argv[1]))
 assert r['stats']['expected']==1 and r['stats']['unexpected']==0 and r['stats']['skipped']==0,r['stats']
 PY
+if [[ "${WTR_BILLING_MODE:-legacy}" == session ]]; then
+  psql -X -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+DECLARE visit uuid; invoice uuid;
+BEGIN
+ SELECT session_id INTO STRICT visit FROM public.waiter_opening_operations WHERE tenant_id='71000000-0000-0000-0000-000000000001';
+ SELECT id INTO STRICT invoice FROM public.restaurant_bills WHERE session_id=visit AND status='paid' AND total_minor=61950;
+ IF NOT public.session_ready_to_close(visit)
+ OR (SELECT count(*) FROM public.restaurant_bill_orders WHERE bill_id=invoice)<>2
+ OR (SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=invoice)<>2
+ OR (SELECT count(*) FROM public.session_bill_request_receipts WHERE session_id=visit)<>2
+ OR NOT EXISTS(SELECT FROM public.dining_sessions WHERE id=visit AND billing_mode='session' AND closed_at IS NOT NULL)
+ OR NOT EXISTS(SELECT FROM public.dining_session_table_assignments a JOIN public.live_dining_tables l USING(table_id)
+               WHERE a.session_id=visit AND a.released_at IS NOT NULL AND l.status='cleaning')
+ THEN RAISE EXCEPTION 'Session checkout persistence mismatch'; END IF;
+END $$;
+SQL
+  exit 0
+fi
 # Assert persistence independently of the HTTP responses.
 psql -X -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
