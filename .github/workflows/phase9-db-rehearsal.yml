@@ -9,6 +9,10 @@ permissions:
   contents: read
 jobs:
   rehearsal:
+    strategy:
+      fail-fast: false
+      matrix:
+        billing: [legacy, session]
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -67,11 +71,13 @@ jobs:
         with:
           node-version: '22'
       - name: Run isolated waiter browser acceptance against disposable database
+        env:
+          WTR_BILLING_MODE: ${{ matrix.billing }}
         run: bash scripts/rehearse-wtr-browser-ci.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: phase9-rehearsal-results
+          name: phase9-rehearsal-results-${{ matrix.billing }}
           path: |
             ${{ runner.temp }}/phase9-results
             ${{ runner.temp }}/wtr-results
