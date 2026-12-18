@@ -1,3 +1,5 @@
+import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
+import { FloorFilterComponent, matchesTable } from '../../shared/ui/floor-filter.component';
 import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorInfo, extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { DiningCustomerComponent } from './dining-customer.component';
@@ -22,12 +24,14 @@ import { SessionOrderSummary } from '../../core/models/order.models';
 import { uniqueSessions, aggregateSummaries } from './session-summary';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
- selector:'app-live-tables', standalone:true, imports:[RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent],
+ selector:'app-live-tables', standalone:true, imports:[OperationsHeaderComponent,FloorFilterComponent,RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent],
  providers:[LiveTablesRealtimeService,WaiterSessionOpening,WaiterSessionRetrieval],
- templateUrl:'./live-tables.component.html', changeDetection: ChangeDetectionStrategy.Eager, styleUrl:'./live-tables.component.css'
+ templateUrl:'./live-tables.component.html', changeDetection: ChangeDetectionStrategy.Eager, styleUrls:['../../shared/ui/floor.css','./live-tables.component.css']
 })
 export class LiveTablesComponent {
- readonly waiterPresentation=inject(ActivatedRoute,{optional:true})?.snapshot?.data?.['waiter']===true;
+ private readonly route=inject(ActivatedRoute,{optional:true});
+ readonly waiterPresentation=this.route?.snapshot?.data?.['waiter']===true;
+ private requestedSession=this.route?.snapshot?.queryParamMap?.get('session');
  private readonly tenant=inject(TenantService);
  private readonly auth=inject(AuthService);
  readonly outlets=inject(OutletSelectionService);
@@ -61,8 +65,9 @@ export class LiveTablesComponent {
  readonly selectedId=signal<string|null>(null);
  readonly selected=computed(()=>this.rows().find(t=>t.tableId===this.selectedId()) ?? null);
  readonly areas=computed(()=>Array.from(new Map(this.rows().map(t=>[t.areaId,t.areaName])).entries()).map(([id,name])=>({id,name})));
- readonly groups=computed(()=>this.areas().filter(a=>!this.area()||a.id===this.area()).map(a=>({...a,tables:this.rows().filter(t=>t.areaId===a.id&&(this.status()==='all'||t.status===this.status()))})).filter(a=>a.tables.length));
- readonly counts=computed(()=>({total:this.rows().length,available:this.rows().filter(t=>t.status==='available').length,occupied:this.rows().filter(t=>t.status==='occupied').length,cleaning:this.rows().filter(t=>t.status==='cleaning').length}));
+ readonly query=signal('');
+ readonly areaRows=computed(()=>this.rows().filter(t=>!this.area()||t.areaId===this.area()));
+ readonly groups=computed(()=>this.areas().filter(a=>!this.area()||a.id===this.area()).map(a=>({...a,tables:this.rows().filter(t=>t.areaId===a.id&&matchesTable(t,this.query())&&(this.status()==='all'||t.status===this.status()))})).filter(a=>a.tables.length));
  readonly busy=signal(false);
  private readonly scopedOpening=inject(WaiterSessionOpening);
  readonly waiterOpening=this.scopedOpening.busy;
@@ -219,8 +224,7 @@ export class LiveTablesComponent {
      const stop=this.realtime.connect(s.tenant,s.outlet,s.user,()=>{
        if(!this.destroyed&&this.scope()===s)this.pendingRefresh.set(true);
      },()=>{if(!this.destroyed&&this.scope()===s)this.pendingSummary.set(true);});
-     const timer=setInterval(()=>{if(this.scope()===s)this.pendingRefresh.set(true);},30000);
-     onCleanup(()=>{stop();clearInterval(timer);this.pendingRefresh.set(false);this.pendingSummary.set(false);});
+     onCleanup(()=>{stop();this.pendingRefresh.set(false);this.pendingSummary.set(false);});
    });
    effect(()=>{
      const floor=this.current(),summary=this.summaries();
@@ -240,12 +244,20 @@ export class LiveTablesComponent {
      const previous = untracked(this.current);
      this.result.set({key,rows:previous?.rows ?? [],error:'',loading:true});
      const sub=this.api.get(s.tenant,s.outlet).subscribe({
-       next:rows=>{if(this.scope()===s){this.result.set({key,rows,error:'',loading:false});if(!rows.some(t=>t.tableId===this.selectedId()))this.selectedId.set(null);if(this.area()&&!rows.some(t=>t.areaId===this.area()))this.area.set('');}},
+       next:rows=>{if(this.scope()===s){this.result.set({key,rows,error:'',loading:false});
+         if(this.requestedSession && !this.waiterPresentation){
+           const session=this.requestedSession;
+           this.requestedSession=null;
+           const table=rows.find(t=>t.status==='occupied' && t.sessionId===session);
+           if(table && s.outlet===this.route?.snapshot.queryParamMap.get('outlet')) this.select(table.tableId);
+           else this.feedback.set({key,message:'This session is no longer open in the selected outlet. Check the floor before continuing.',error:true});
+         }
+         if(!rows.some(t=>t.tableId===this.selectedId()))this.selectedId.set(null);if(this.area()&&!rows.some(t=>t.areaId===this.area()))this.area.set('');}},
        error:(e:unknown)=>{if(this.scope()===s)this.result.set({key,rows:[],error:extractApiErrorMessage(e),loading:false});}
      });
      onCleanup(()=>sub.unsubscribe());
    });
  }
  refresh(){if(this.busy()||this.waiterOpening()||this.waiterRetrieving())return;this.closeWaiterSession();this.feedback.set(null);this.selectedId.set(null);this.refreshCount.update(n=>n+1);}
- clearFilters(){this.customer.set(null);this.resetGroup();this.confirming.set(false);this.guests.set(1);this.area.set('');this.status.set('all');this.selectedId.set(null);}
+ clearFilters(){this.query.set('');this.customer.set(null);this.resetGroup();this.confirming.set(false);this.guests.set(1);this.area.set('');this.status.set('all');this.selectedId.set(null);}
 }

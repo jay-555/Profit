@@ -1,10 +1,11 @@
+import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { Component, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 @Component({
   selector: 'app-setup-hub',
   standalone: true,
-  imports: [RouterLink],
+  imports: [OperationsHeaderComponent, RouterLink],
   templateUrl: './setup-hub.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './setup-hub.component.css'

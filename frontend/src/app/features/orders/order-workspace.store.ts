@@ -39,7 +39,7 @@ export class OrderWorkspaceStore implements OnDestroy {
   private readonly unblock=this.outlets.registerBlocker(()=>this.pending());
   readonly scope=computed<Scope|null>(()=>{
     const t=this.tenant.activeTenant(),o=this.outlets.selected(),u=this.auth.user();
-    const grants=t?.permissions??[];
+    const grants=this.tenant.activePermissions?.() ?? t?.permissions ?? [];
     const accessRevision=this.tenant.accessRevision?.()??0,selectionRevision=this.outlets.selectionRevision?.()??0;
     return t&&o?.isActive&&o.tenantId===t.tenantId&&u&&['orders:read','menu:read','tables:read'].every(p=>grants.includes(p as typeof grants[number]))
       ?{tenantId:t.tenantId,outletId:o.id,userId:u.id,accessKey:JSON.stringify([t.role,[...new Set(grants)].sort()]),accessRevision,selectionRevision}:null;
@@ -56,7 +56,9 @@ export class OrderWorkspaceStore implements OnDestroy {
     const scope=this.scope();
     if(!scope||!id||this.pending()||this.destroyed)return;
     const seq=++this.sequence;
-    this.state.set({scope,id,sessionId,details:null,error:'',loading:true,recovery:false});
+    const previous=this.current();
+    const retained=previous?.id===id && previous.sessionId===sessionId ? previous.details : null;
+    this.state.set({scope,id,sessionId,details:retained,error:'',loading:true,recovery:false});
     try{
       const details=await firstValueFrom(this.api.details(scope,id));
       if(details.order.id!==id||(sessionId!==undefined&&details.order.sessionId!==sessionId))throw new Error('Unexpected order');

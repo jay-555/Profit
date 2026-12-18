@@ -12,13 +12,13 @@ import { CreateEmployeeInvitation, EmployeeInvitation, EmployeeInvitationsServic
  selector:'app-employee-invitations',standalone:true,imports:[FormsModule,DatePipe],
  template: `
  <section class="book-card" aria-labelledby="employee-invites-heading">
-   <div class="book-bar"><div><h2 id="employee-invites-heading">Employee registration</h2>
-   <p class="book-note">Invite a new employee or an existing account. Access starts only after verified acceptance.</p></div>
-   <button type="button" class="book-primary" [disabled]="!options()?.intentEnabled || busy() || opened()" (click)="open()">+ Add employee</button></div>
+   <div class="book-bar"><div><h2 id="employee-invites-heading">Invite a teammate</h2>
+   <p class="book-note">New staff receive a private link to set their password and accept their role.</p></div>
+   <button type="button" class="book-primary" [disabled]="!options()?.intentEnabled || busy() || opened()" (click)="open()">+ Invite employee</button></div>
    @if (loading()) {<p role="status">Loading invitation settings…</p>}
    @if (error()) {<p role="alert" class="desk-alert is-error">{{error()}}</p>}
    @if (notice()) {<p role="status" class="desk-alert is-info">{{notice()}}</p>}
-   @if (!loading() && !options()?.intentEnabled) {<p class="book-note">Employee invitations are not enabled. You can still add existing registered accounts below.</p>
+   @if (!loading() && !options()?.intentEnabled) {<p class="book-note">Employee invitations are not enabled. Use “Existing account” for people who already have a login.</p>
      <button type="button" [disabled]="busy()" (click)="refresh()">Refresh invitation settings</button>}
    @if (opened() && options()?.intentEnabled) {
      <form #employeeForm="ngForm" (ngSubmit)="save()" class="employee-form" aria-label="Add employee">
@@ -33,13 +33,14 @@ import { CreateEmployeeInvitation, EmployeeInvitation, EmployeeInvitationsServic
          @if(!outlets().length){<p>No available outlets.</p>}
          </fieldset>
        }
-       @if(!selected().length){<p class="book-note">No outlet access will be assigned. An owner can assign outlets later.</p>}
+       @if(!selected().length){<p class="book-note">No outlet selected. This person will need an owner to assign a location before working there.</p>}
        @if(attempt()){<p role="status">The previous request may have been saved. Retry the same request to avoid duplicates.</p>}
-       <div class="book-actions"><button type="submit" class="book-primary" [disabled]="busy() || (!attempt() && !employeeForm.valid)">{{attempt()?'Retry same invitation':'Create invitation'}}</button>
+       <div class="book-actions"><button type="submit" class="book-primary" [disabled]="busy() || (!attempt() && !employeeForm.valid)">{{busy() ? 'Saving…' : attempt() ? 'Retry same invitation' : options()?.deliveryEnabled ? 'Send invitation' : 'Save draft'}}</button>
        <button type="button" [disabled]="busy() || !!attempt()" (click)="close()">Cancel</button></div>
      </form>
    }
    @if(options()?.intentEnabled){
+     <details class="history"><summary>Invitation history <span>{{invitations().length}} on this page</span></summary>
      <div class="book-bar"><h3>Invitations</h3><button type="button" [disabled]="busy() || loading()" (click)="refresh()">Refresh invitations</button></div>
      <label>Search invitations <input class="desk-input" [ngModel]="search()" (ngModelChange)="search.set($event)" placeholder="Name, email or role"/></label>
      <label>Invitation status <select class="desk-input" [ngModel]="filter()" (ngModelChange)="filter.set($event)"><option value="all">All</option>@for(s of statuses;track s){<option [value]="s">{{s}}</option>}</select></label>
@@ -48,7 +49,7 @@ import { CreateEmployeeInvitation, EmployeeInvitation, EmployeeInvitationsServic
        @for(i of visible();track i.id){
          <article class="employee-invite"><div><strong>{{i.fullName || i.email}}</strong><p>{{i.email}}</p><p>{{i.role}} · {{i.state}} · Delivery: {{i.deliveryState}}</p><p class="book-note">Expires {{i.expiresAt | date:'medium'}}</p></div>
          @if(i.state==='pending' && i.deliveryState==='pending' && options()?.deliveryEnabled){<button type="button" [disabled]="busy() || loading()" (click)="send(i)">Send invitation</button>}
-         @if(i.deliveryState==='uncertain' || i.deliveryState==='sending' || i.deliveryState==='failed'){<p class="book-note">Delivery needs reconciliation. Do not send another invitation.</p>}
+         @if(i.deliveryState==='uncertain' || i.deliveryState==='sending' || i.deliveryState==='failed'){<p class="book-note">Delivery is unresolved. Check the inbox and refresh before trying again.</p>}
          <div class="book-actions">
            @if(i.state==='pending'||i.state==='provisioning'||i.state==='invited'){
              <button type="button" [disabled]="busy()||loading()" (click)="change(i,'cancel')">Cancel invitation</button>
@@ -67,10 +68,16 @@ import { CreateEmployeeInvitation, EmployeeInvitation, EmployeeInvitationsServic
          </article>
        }@empty{<p>No matching invitations on this page.</p>}
      </div>
-     <div class="book-actions"><button type="button" [disabled]="busy() || loading() || offset()===0" (click)="page(-1)">Previous invitations</button><button type="button" [disabled]="busy() || loading() || invitations().length!==50" (click)="page(1)">Next invitations</button></div>
+     <div class="book-actions"><button type="button" [disabled]="busy() || loading() || offset()===0" (click)="page(-1)">Previous invitations</button><button type="button" [disabled]="busy() || loading() || invitations().length!==50" (click)="page(1)">Next invitations</button></div></details>
    }
  </section>`,
  styles:[`
+ .history{margin-top:1rem;border-top:1px solid var(--border-hairline);padding-top:.85rem}
+ summary{cursor:pointer;font-weight:600;padding:.4rem 0}
+ summary span{float:right;font-size:.8rem;color:var(--ink-secondary)}
+ .employee-form label{display:grid;gap:.4rem;font-weight:550}
+ .employee-form fieldset{border:1px solid var(--border-hairline);border-radius:12px;padding:.5rem 1rem}
+ .employee-form .employee-check input{accent-color:var(--accent-primary);width:18px;height:18px}
  .employee-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin:1rem 0}
  .employee-form label,.employee-form fieldset{min-width:0}
  .employee-form input,.employee-form select{width:100%;box-sizing:border-box;min-height:44px}
@@ -87,8 +94,8 @@ import { CreateEmployeeInvitation, EmployeeInvitation, EmployeeInvitationsServic
 export class EmployeeInvitationsComponent {
  private readonly api=inject(EmployeeInvitationsService);private readonly members=inject(TenantMembersService);
  private readonly tenant=inject(TenantService);private readonly auth=inject(AuthService);private readonly permissions=inject(PermissionService);
- readonly owner=computed(()=>this.permissions.hasRole(['owner']));
- private readonly scope=computed(()=>{const t=this.tenant.activeTenantId(),u=this.auth.user()?.id;return t&&u&&this.permissions.hasPermission('members:manage')?t+':'+u+':'+this.owner():null;});
+ readonly owner=computed(()=>this.permissions.isTenantOwner());
+ private readonly scope=computed(()=>{const t=this.tenant.activeTenantId(),u=this.auth.user()?.id;return t&&u&&this.permissions.hasTenantPermission('members:manage')?t+':'+u+':'+this.owner():null;});
  private generation=0;
  readonly historyId=signal<string|null>(null);readonly events=signal<{id:number;action:string;createdAt:string}[]>([]);
  expired(i:EmployeeInvitation){return Date.parse(i.expiresAt)<=Date.now();}
@@ -112,14 +119,20 @@ export class EmployeeInvitationsComponent {
  }
  async open(){if(!this.options()?.intentEnabled||this.busy()||!this.scope())return;const s=this.scope(),g=this.generation;this.error.set('');this.notice.set('');this.resetForm();
    if(this.owner()){this.busy.set(true);try{const o=await this.members.availableOutlets();if(!this.current(g,s))return;this.outlets.set(o);}catch(e){if(this.current(g,s))this.error.set(extractApiErrorInfo(e).message);return;}finally{if(this.current(g,s))this.busy.set(false);}}
-   if(this.current(g,s))this.opened.set(true);
+   if(this.current(g,s)){if(this.outlets().length===1)this.selected.set([this.outlets()[0].id]);this.opened.set(true);}
  }
  toggle(id:string,checked:boolean){if(!this.owner()||this.busy()||this.attempt()||!this.outlets().some(o=>o.id===id))return;this.selected.update(v=>checked?[...new Set([...v,id])]:v.filter(x=>x!==id));}
  async save(){const s=this.scope(),g=this.generation;if(!s||this.busy()||!this.opened()||!this.options()?.intentEnabled)return;
    let body=this.attempt();if(!body){if(!this.name.trim()||!this.email.trim()||!this.options()?.roles.some(r=>r.id===this.role))return;
      body={fullName:this.name.trim(),email:this.email.trim(),mobileNumber:this.mobile.trim()||null,roleId:this.role,outletIds:this.owner()?[...this.selected()]:[],operationId:crypto.randomUUID()};this.attempt.set(body);}
    this.busy.set(true);this.error.set('');
-   try{const result=await this.api.create(body);if(!this.current(g,s))return;this.resetForm();this.offset.set(0);this.notice.set('Invitation recorded. No email has been sent.');this.invitations.update(rows=>[result,...rows.filter(x=>x.id!==result.id)].slice(0,50));}
+   try{const result=await this.api.create(body);if(!this.current(g,s))return;this.resetForm();this.offset.set(0);this.invitations.update(rows=>[result,...rows.filter(x=>x.id!==result.id)].slice(0,50));
+     if(this.options()?.deliveryEnabled && result.state==='pending' && result.deliveryState==='pending'){
+       this.busy.set(false);
+       await this.send(result);
+     } else {
+       this.notice.set(result.deliveryState==='sent' ? 'This invitation was already sent.' : 'Invitation saved. Check delivery in invitation history.');
+     }}
    catch(e){if(this.current(g,s)){const info=extractApiErrorInfo(e);this.error.set(info.message);if(info.status>=400&&info.status<500)this.attempt.set(null);}}
    finally{if(this.current(g,s))this.busy.set(false);}
  }
@@ -132,8 +145,14 @@ export class EmployeeInvitationsComponent {
    this.busy.set(true);this.error.set('');this.notice.set('');
    // Remove the send action until a server refresh confirms status.
    this.invitations.update(rows=>rows.map(x=>x.id===i.id?{...x,deliveryState:'sending'}:x));
-   try{const result=await this.api.send(i.id,i.version);if(this.current(g,s)){this.invitations.update(rows=>rows.map(x=>x.id===result.id?result:x));this.notice.set('Delivery status updated. Membership remains pending until acceptance.');}}
-   catch(e){if(this.current(g,s))this.error.set(extractApiErrorInfo(e).message+' Refresh to reconcile delivery status.');}
+   try{const result=await this.api.send(i.id,i.version);if(this.current(g,s)){this.invitations.update(rows=>rows.map(x=>x.id===result.id?result:x));if(result.deliveryState==='sent'){
+       this.notice.set('Invitation sent to '+result.email+'. They can open the email to join your team.');
+     } else if(result.deliveryState==='failed'){
+       this.error.set('Email could not be sent. Check email settings or add the person under Existing account if they already have a login.');
+     } else {
+       this.error.set('Delivery could not be confirmed. Check the recipient’s inbox and invitation history before sending again.');
+     }}}
+   catch(e){if(this.current(g,s))this.error.set(extractApiErrorInfo(e).message+' Open invitation history and refresh before retrying.');}
    finally{if(this.current(g,s))this.busy.set(false);}
  }
  async change(i:EmployeeInvitation,action:'cancel'|'expire'|'reconcile'|'retry'){

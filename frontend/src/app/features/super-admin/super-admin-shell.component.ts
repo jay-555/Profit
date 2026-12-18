@@ -9,7 +9,7 @@ import { platformSidebarMode } from './platform-sidebar-mode';
   imports: [RouterOutlet, RouterLink, RouterLinkActive],
   template: `
     <div
-      class="platform-shell"
+      class="platform-shell admin-console"
       [class.is-rail]="mode() === 'rail'"
       [class.is-drawer]="mode() === 'drawer'"
       [class.is-nav-open]="navOpen()"
@@ -37,9 +37,9 @@ import { platformSidebarMode } from './platform-sidebar-mode';
         </div>
 
         <nav class="platform-nav" aria-label="Platform">
-          <a class="platform-link" routerLink="/super-admin" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }" aria-label="Fleet overview" data-tooltip="Fleet overview" (click)="closeNav()">
+          <a class="platform-link" routerLink="/super-admin" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }" aria-label="Platform overview" data-tooltip="Platform overview" (click)="closeNav()">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></svg>
-            <span class="platform-link-label">Fleet overview</span>
+            <span class="platform-link-label">Platform overview</span>
           </a>
           <a class="platform-link" routerLink="/super-admin/restaurants" routerLinkActive="is-active" aria-label="Restaurants" data-tooltip="Restaurants" (click)="closeNav()">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7" /><path d="M6 10.5V20h12v-9.5" /></svg>

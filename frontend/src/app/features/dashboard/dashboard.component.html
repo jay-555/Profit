@@ -1,0 +1,108 @@
+<main class="ops-page overview" [attr.aria-busy]="loading() || switching()">
+  <app-operations-header heading="Operations overview"
+    [outlet]="selection()?.name || (owner() && !switching() ? 'All outlets' : 'This restaurant')"
+    detail="Today in IST · Sales, service and kitchen activity"
+    [action]="!switching() && canRead() && (owner() || selection()) ? (loading() ? 'Refreshing…' : 'Refresh') : ''"
+    [disabled]="loading()" (refresh)="refresh()" />
+
+
+
+  @if (switching() || loading()) {
+    <p class="ops-panel ops-empty" role="status">Loading operations…</p>
+  } @else if (!selection() && !owner()) {
+    <p class="ops-panel ops-empty" role="status">Select an outlet to view its operations.</p>
+  } @else if (!canRead()) {
+    <p class="ops-panel ops-empty" role="status">This overview requires reporting and billing access. Ask your manager if you need access.</p>
+  } @else if (error()) {
+    <section class="ops-panel ops-panel-body">
+      <h2>Today’s figures are unavailable</h2>
+      <p role="alert">{{ error() }}</p>
+      <div class="book-actions">
+        <button type="button" (click)="refresh()">Retry overview</button>
+        @if(owner() && selection()){
+          <a class="book-primary" routerLink="/pos">Open POS</a>
+          <a routerLink="/kitchen">Kitchen</a>
+        }
+      </div>
+    </section>
+  } @else if (summary(); as s) {
+    <section class="ops-kpis" aria-label="Today at a glance">
+      <div class="ops-kpi">
+        <div class="ops-kpi-label">Billed today</div>
+        <div class="ops-kpi-value">{{ s.grossRevenueMinor / 100 | currency:'INR' }}</div>
+        <p class="ops-kpi-meta">{{ s.ticketCount }} bills · Includes unpaid amounts</p>
+      </div>
+      <div class="ops-kpi">
+        <div class="ops-kpi-label">Payments recorded</div>
+        <div class="ops-kpi-value">{{ collectedMinor() / 100 | currency:'INR' }}</div>
+        <p class="ops-kpi-meta">All payment methods today</p>
+      </div>
+      <div class="ops-kpi">
+        <div class="ops-kpi-label">Tables occupied</div>
+        <div class="ops-kpi-value">{{ s.occupiedTables }} / {{ s.totalTables }}</div>
+        <p class="ops-kpi-meta">{{ s.openSessions }} open dining sessions</p>
+        @if (s.totalTables) { <progress aria-label="Table occupancy" [value]="s.occupiedTables" [max]="s.totalTables"></progress> }
+      </div>
+      <div class="ops-kpi">
+        <div class="ops-kpi-label">Kitchen tickets</div>
+        <div class="ops-kpi-value">{{ s.pendingKotCount }}</div>
+        <p class="ops-kpi-meta">Queued, preparing or ready</p>
+      </div>
+    </section>
+
+    <div class="ops-grid-main">
+      <section class="ops-panel">
+        <div class="ops-panel-head"><h2 class="ops-panel-title">Bills by hour</h2>
+          @if (s.ticketCount) { <span class="ops-muted">Average {{ s.avgTicketMinor / 100 | currency:'INR' }}</span> }
+        </div>
+        <div class="ops-panel-body pace-chart">
+          @for (pt of s.hourlyPace; track pt.hour) {
+            <div class="pace">
+              <span>{{ formatHour(pt.hour) }}</span>
+              <div class="track"><div [style.width.%]="barWidth(pt.revenueMinor)"></div></div>
+              <strong>{{ pt.revenueMinor / 100 | currency:'INR' }}</strong>
+            </div>
+          } @empty { <p>No bills issued today.</p> }
+        </div>
+      </section>
+      <section class="ops-panel">
+        <div class="ops-panel-head"><h2 class="ops-panel-title">Payment methods</h2></div>
+        <div class="ops-panel-body">
+          @for (tm of s.tenderMix; track tm.method) {
+            <div class="tender">
+              <div class="line"><span>{{ tenderLabel(tm.method) }} · {{ tm.paymentCount }}</span>
+                <strong>{{ tm.amountMinor / 100 | currency:'INR' }}</strong></div>
+              @if (collectedMinor() > 0) {
+                <progress [attr.aria-label]="tenderLabel(tm.method) + ' share of payments'" [max]="collectedMinor()" [value]="tm.amountMinor"></progress>
+              }
+            </div>
+          } @empty { <p>No payments recorded today.</p> }
+        </div>
+      </section>
+    </div>
+
+    <section class="ops-panel">
+      <div class="ops-panel-head"><h2 class="ops-panel-title">Open orders</h2><span class="ops-muted">Latest 10</span></div>
+      <div class="ops-panel-body">
+        @for (ticket of s.liveTickets; track ticket.orderId) {
+          <div class="line">
+            <div>
+              @if (selection()?.id === ticket.outletId) {
+                <a [routerLink]="['/pos/session', ticket.sessionId]">{{ ticket.tableLabel }}</a>
+              } @else { <strong>{{ ticket.outletName }} · {{ ticket.tableLabel }}</strong> }
+              <p class="ops-panel-sub">{{ ticket.itemCount }} items · {{ ticket.status }} · Kitchen {{ ticket.kitchenStatus }}</p>
+            </div>
+            <strong>{{ ticket.totalMinor / 100 | currency:'INR' }}</strong>
+          </div>
+        } @empty { <p>No open orders.</p> }
+      </div>
+    </section>
+    <div class="ops-panel ops-panel-body line" [class.stock-warning]="s.lowStockCount > 0">
+      <span>{{ s.repeatGuests }} returning guests out of {{ s.totalGuests }} on file</span>
+      <span>{{ s.lowStockCount }} low-stock items</span>
+    </div>
+  }
+  @if (owner()) {
+    <details class="setup-check" (toggle)="checklistOpen.set($any($event.target).open)"><summary>Restaurant setup checklist</summary>@if(checklistOpen()){<app-readiness-summary />}</details>
+  }
+</main>

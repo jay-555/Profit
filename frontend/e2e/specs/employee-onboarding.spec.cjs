@@ -3,20 +3,25 @@ const {installOwner}=require('../fixtures/owner.cjs');
 const root='/api/tenants/current/members/invitations';
 const id='40000000-0000-4000-8000-000000000001';
 const roleId='50000000-0000-4000-8000-000000000001';
-async function setup(context,{enabled=true,lost=false,wrongRecipient=false}={}){
+async function setup(context,{enabled=true,delivery=false,lost=false,wrongRecipient=false}={}){
  const creates=[],actions=[],accepts=[];let row=null;
  const fixture=await installOwner(context,{
   tenantHandler:async({route,url,respond})=>{
    const method=route.request().method();
    if(url.pathname==='/api/tenants/current/members'&&method==='GET'){await respond([]);return true;}
    if(url.pathname==='/api/tenants/current/members/assignable-roles'){await respond([{id:'staff',label:'Staff'}]);return true;}
-   if(url.pathname===root+'/options'){await respond({intentEnabled:enabled,deliveryEnabled:false,roles:enabled?[{id:roleId,key:'staff',label:'Staff'}]:[]});return true;}
+   if(url.pathname===root+'/options'){await respond({intentEnabled:enabled,deliveryEnabled:delivery,roles:enabled?[{id:roleId,key:'staff',label:'Staff'}]:[]});return true;}
    if(url.pathname===root&&method==='GET'){await respond(row?[row]:[]);return true;}
    if(url.pathname===root&&method==='POST'){
     const body=route.request().postDataJSON();creates.push(body);
     row={id,email:body.email,fullName:body.fullName,role:'staff',state:'pending',deliveryState:'pending',version:0,expiresAt:'2099-01-01T00:00:00Z'};
     if(lost&&creates.length===1){await route.abort('failed');return true;}
     await respond(row,201);return true;
+   }
+   if(url.pathname===root+'/'+id+'/send'){
+    actions.push(route.request().postDataJSON());
+    row={...row,state:'invited',deliveryState:'sent',version:2};
+    await respond(row);return true;
    }
    if(url.pathname===root+'/'+id+'/cancel'){
     actions.push(route.request().postDataJSON());row={...row,state:'cancelled',version:1};await respond(row);return true;
@@ -36,12 +41,13 @@ async function setup(context,{enabled=true,lost=false,wrongRecipient=false}={}){
  });
  return {...fixture,creates,actions,accepts};
 }
-async function form(page){
+async function form(page,button="Save draft"){
  await page.goto('/members');
- const section=page.getByRole('region',{name:'Employee registration'});
- await section.getByRole('button',{name:'+ Add employee',exact:true}).click();
+ await page.getByRole('button',{name:'Invitations',exact:true}).click();
+ const section=page.getByRole('region',{name:'Invite a teammate'});
+ await section.getByRole('button',{name:'+ Invite employee',exact:true}).click();
  const f=section.getByRole('form',{name:'Add employee'});
- await expect(f.getByRole('button',{name:'Create invitation'})).toBeDisabled();
+ await expect(f.getByRole('button',{name:button})).toBeDisabled();
  await f.getByLabel('Full name').fill('Test Employee');
  await f.getByLabel('Email address').fill('employee@example.invalid');
  await f.getByLabel('Mobile number (optional)').fill('+919876543210');
@@ -49,15 +55,24 @@ async function form(page){
  await f.getByLabel('Main hall').check();
  return {section,f};
 }
+test('invite submits once and sends the saved version',async({context,page})=>{
+ const data=await setup(context,{delivery:true});
+ const {section,f}=await form(page,'Send invitation');
+ await f.getByRole('button',{name:'Send invitation'}).click();
+ await expect(section.getByRole('status')).toContainText('Invitation sent to employee@example.invalid');
+ expect(data.creates).toHaveLength(1);
+ expect(data.actions).toEqual([{version:0}]);
+});
 test('employee registration creates pending intent and cancels with audit history',async({context,page})=>{
  const data=await setup(context);
  const {section,f}=await form(page);
- await f.getByRole('button',{name:'Create invitation'}).click();
- await expect(section).toContainText('Invitation recorded. No email has been sent.');
+ await f.getByRole('button',{name:'Save draft'}).click();
+ await expect(section).toContainText('Invitation saved. Check delivery in invitation history.');
  expect(data.creates).toHaveLength(1);
  expect(data.creates[0]).toMatchObject({fullName:'Test Employee',email:'employee@example.invalid',mobileNumber:'+919876543210',roleId,outletIds:[data.outlets[0].id]});
  expect(data.creates[0].operationId).toMatch(/^[0-9a-f-]{36}$/i);
  await expect(section.getByRole('button',{name:'Send invitation',exact:true})).toHaveCount(0);
+ await section.locator('summary').click();
  page.once('dialog',d=>d.accept());
  await section.getByRole('button',{name:'Cancel invitation'}).click();
  await expect(section.locator('article')).toContainText('cancelled');
@@ -69,22 +84,24 @@ test('ambiguous employee creation retries identical operation on mobile',async({
  await page.setViewportSize({width:390,height:844});
  const data=await setup(context,{lost:true});
  const {section,f}=await form(page);
- await f.getByRole('button',{name:'Create invitation'}).click();
+ await f.getByRole('button',{name:'Save draft'}).click();
  await expect(f.getByRole('button',{name:'Retry same invitation'})).toBeEnabled();
  await expect(f.getByLabel('Email address')).toBeDisabled();
  const layout=await f.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth}));
  expect(layout.scroll).toBeLessThanOrEqual(layout.width+2);
  await f.getByRole('button',{name:'Retry same invitation'}).click();
- await expect(section).toContainText('Invitation recorded. No email has been sent.');
+ await expect(section).toContainText('Invitation saved. Check delivery in invitation history.');
  expect(data.creates).toHaveLength(2);
  expect(data.creates[1]).toEqual(data.creates[0]);
 });
 test('disabled employee registration preserves existing account flow',async({context,page})=>{
  const data=await setup(context,{enabled:false});
  await page.goto('/members');
+ await page.getByRole('button',{name:'Invitations',exact:true}).click();
  await expect(page.getByText('Employee invitations are not enabled.',{exact:false})).toBeVisible();
- await expect(page.getByRole('button',{name:'+ Add employee',exact:true})).toBeDisabled();
- await expect(page.getByRole('heading',{name:'Add existing registered account'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'+ Invite employee',exact:true})).toBeDisabled();
+ await page.getByRole('button',{name:'Existing account',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Link an existing account'})).toBeVisible();
  expect(data.creates).toHaveLength(0);
 });
 test('recipient reviews and explicitly accepts without tenant header',async({context,page})=>{

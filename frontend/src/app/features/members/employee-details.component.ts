@@ -35,10 +35,10 @@ export class EmployeeDetailsComponent{
  readonly opened=signal(false);readonly busy=signal(false);readonly loaded=signal(false);readonly error=signal('');readonly notice=signal('');
  readonly historyOpen=signal(false);readonly historyError=signal('');readonly events=signal<{id:number;action:string;createdAt:string}[]>([]);
  name='';mobile='';private updatedAt:string|null=null;private generation=0;
- constructor(){effect(()=>{this.memberId();this.tenant.activeTenantId();this.auth.user()?.id;this.permissions.hasRole(['owner']);untracked(()=>{this.generation++;this.reset();});});inject(DestroyRef).onDestroy(()=>this.generation++);}
+ constructor(){effect(()=>{this.memberId();this.tenant.activeTenantId();this.auth.user()?.id;this.permissions.isTenantOwner();untracked(()=>{this.generation++;this.reset();});});inject(DestroyRef).onDestroy(()=>this.generation++);}
  private reset(){this.historyOpen.set(false);this.historyError.set('');this.events.set([]);this.opened.set(false);this.busy.set(false);this.loaded.set(false);this.error.set('');this.notice.set('');this.name=this.mobile='';this.updatedAt=null;}
  private url(){return environment.apiBaseUrl+'/tenants/current/members/'+this.memberId()+'/employee-details';}
- private allowed(){return !!this.tenant.activeTenantId()&&!!this.auth.user()?.id&&this.permissions.hasRole(['owner'])&&this.permissions.hasPermission('members:manage');}
+ private allowed(){return !!this.tenant.activeTenantId()&&!!this.auth.user()?.id&&this.permissions.isTenantOwner()&&this.permissions.hasTenantPermission('members:manage');}
  close(){if(!this.busy())this.reset();}
  async open(){if(!this.allowed()||this.busy())return;const g=this.generation;this.opened.set(true);this.busy.set(true);this.error.set('');this.notice.set('');
  try{const d=await firstValueFrom(this.http.get<Details>(this.url(),{context:new HttpContext().set(SKIP_UNAUTHORIZED_REDIRECT,true)}));if(g!==this.generation)return;this.name=d.fullName??'';this.mobile=d.mobileNumber??'';this.updatedAt=d.updatedAt;this.loaded.set(true);}

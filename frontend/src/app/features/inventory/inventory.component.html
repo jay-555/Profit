@@ -1,14 +1,11 @@
-<div class="book-page">
-  <header class="book-bar">
-    <div>
-      <p class="book-kicker">
-        {{ tenantService.activeTenant()?.name || 'Restaurant desk' }}
-        @if (outletSelection.selected(); as outlet) { · {{ outlet.name }} }
-        · {{ store.shortCount() }} low/critical · Stock Value {{ store.totalValuation() | number: '1.0-0' }}
-        @if (!store.canManageInventory()) { · Read-Only View }
-      </p>
-      <h1 class="book-title">Pantry &amp; Inventory</h1>
-    </div>
+<div class="ops-page">
+  <app-operations-header heading="Pantry &amp; Inventory"
+    [outlet]="outletSelection.selected()?.name || tenantService.activeTenant()?.name || 'Select an outlet'"
+    [detail]="store.canManageInventory() ? 'Manage ingredients, purchases and stock movements.' : 'View stock, recipes and purchase history.'"
+    [action]="activeTab() === 'supply' ? '' : 'Refresh stock'"
+    [disabled]="store.loading() || store.saving()" (refresh)="store.loadAll()" />
+  <div class="book-bar">
+    <div>{{ store.shortCount() }} low or critical · Stock value ₹{{ store.totalValuation() | number:'1.0-0' }}</div>
 
     <div class="book-actions">
       <button type="button" (click)="exportCsv()" [disabled]="store.filteredStock().length === 0">
@@ -20,7 +17,7 @@
         </button>
       }
     </div>
-  </header>
+  </div>
 
   @if (store.errorMessage()) {
     <div class="desk-alert is-error" role="alert">{{ store.errorMessage() }}</div>
@@ -42,6 +39,9 @@
     <button type="button" role="tab" class="ops-segment" [class.is-active]="activeTab() === 'catalog'" (click)="activeTab.set('catalog')">
       Catalog &amp; Suppliers ({{ store.items().length }} / {{ store.suppliers().length }})
     </button>
+    <button type="button" role="tab" class="ops-segment" [class.is-active]="activeTab() === 'supply'" (click)="activeTab.set('supply')">
+      Purchases &amp; transfers
+    </button>
     <button type="button" role="tab" class="ops-segment" [class.is-active]="activeTab() === 'recipes'" (click)="activeTab.set('recipes')">
       Dish Recipes (BOM)
     </button>
@@ -53,7 +53,24 @@
   @if (store.loading()) {
     <div class="book-empty">Reading the pantry...</div>
   } @else {
+    @if (activeTab() === 'supply' && store.selectedOutletId()) {
+      <app-supply />
+    }
     @if (activeTab() === 'stock') {
+      @if (shortages().length) {
+        <details class="book-card">
+          <summary>Reorder suggestions · {{ shortages().length }} ingredients</summary>
+          @for (item of shortages(); track item.inventoryItemId) {
+            <div class="book-bar">
+              <strong>{{ item.name }}</strong>
+              <span>{{ item.quantityOnHand }} {{ item.baseUnit }} on hand</span>
+              @if (item.parLevel > item.quantityOnHand) {
+                <span>Order {{ item.parLevel - item.quantityOnHand | number:'1.0-3' }} {{ item.baseUnit }} to reach par</span>
+              } @else { <span>Review par level</span> }
+            </div>
+          }
+        </details>
+      }
       <section class="desk-panel" style="padding: 12px 14px;">
         <div class="book-filters" style="align-items: center;">
           <button type="button" class="pill-btn" [class.is-active]="store.levelFilter() === 'all'" (click)="store.levelFilter.set('all')">All</button>
@@ -221,9 +238,36 @@
               }
             </select>
           </label>
+          @if (selectedRecipeVariants().length) {
+            <label style="min-width: 200px;">
+              <span>Variant (Optional)</span>
+              <select class="desk-input" [ngModel]="selectedRecipeVariantId()" (ngModelChange)="selectRecipeVariant($event)">
+                <option [ngValue]="null">Base dish (all / default)</option>
+                @for (v of selectedRecipeVariants(); track v.id) {
+                  <option [ngValue]="v.id">{{ v.name }}</option>
+                }
+              </select>
+            </label>
+          }
         </div>
 
         @if (selectedRecipeMenuItemId()) {
+          <section class="book-card">
+            <h3>Saved recipe cost</h3>
+            @if (recipeCost(); as cost) {
+              <p>Ingredients per serving · ₹{{ cost | number:'1.2-2' }}</p>
+              <label>Selling price before tax (₹)
+                <input type="number" class="desk-input" min="0.01" step="0.01" [ngModel]="sellingPrice()"
+                  (ngModelChange)="sellingPrice.set($event)" [ngModelOptions]="{standalone:true}">
+              </label>
+              @if ((sellingPrice() ?? 0) > 0) {
+                <p>Food cost {{ cost / sellingPrice()! * 100 | number:'1.1-1' }}% ·
+                  ₹{{ sellingPrice()! - cost | number:'1.2-2' }} left before labour and overheads</p>
+              }
+            } @else {
+              <p class="book-note">Save a recipe and record costs for each ingredient at this outlet to see the estimate.</p>
+            }
+          </section>
           @if (store.canManageInventory()) {
             <div style="display: flex; flex-direction: column; gap: 10px;">
               @for (line of recipeDraftLines(); track $index; let ri = $index) {

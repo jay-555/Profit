@@ -30,6 +30,7 @@ export type Permission =
   | 'kot:update_status'
   | 'billing:read'
   | 'billing:checkout'
+  | 'billing:settle'
   | 'payments:collect'
   | 'properties:read'
   | 'properties:manage'
@@ -50,8 +51,7 @@ export const WTR_RESERVED_PERMISSIONS = [
   'dining:customer_read',
   'dining:customer_attach',
   'dining:payable_read',
-  'dining:bill_request',
-  'billing:settle'
+  'dining:bill_request'
 ] as const;
 export type WtrReservedPermission = typeof WTR_RESERVED_PERMISSIONS[number];
 
@@ -72,6 +72,7 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'kot:update_status',
     'billing:read',
     'billing:checkout',
+    'billing:settle',
     'payments:collect',
     'members:read',
     'members:manage',
@@ -148,6 +149,7 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'orders:read',
     'billing:read',
     'billing:checkout',
+    'billing:settle',
     'payments:collect'
   ],
   waiter: [

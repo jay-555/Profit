@@ -48,13 +48,28 @@ import { RegisteredAdmin } from '../../core/models/admin.models';
         <div class="desk-alert is-error" role="alert">{{ errorMessage() }}</div>
       }
 
-      <div class="book-filters">
+      <div class="book-filters directory-controls">
+        <label>Access
+          <select class="desk-input" [ngModel]="access()" (ngModelChange)="access.set($event)">
+            <option value="all">All statuses</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </select>
+        </label>
         <label class="book-search">
           Search admins
           <input class="desk-input" type="search" [ngModel]="searchQuery()" (ngModelChange)="searchQuery.set($event)" placeholder="Name, email, or restaurant" />
         </label>
       </div>
 
+      @if (!loading() && !errorMessage()) {
+        <div class="directory-count" role="status">
+          {{filteredAdmins().length}} of {{admins().length}} admins
+          @if (access()!=='all' || searchQuery()) {
+            <button type="button" (click)="access.set('all');searchQuery.set('')">Clear filters</button>
+          }
+        </div>
+      }
       @if (loading()) {
         <p class="book-empty">Loading registered admins...</p>
       } @else if (filteredAdmins().length === 0) {
@@ -81,12 +96,12 @@ import { RegisteredAdmin } from '../../core/models/admin.models';
               @for (admin of filteredAdmins(); track admin.membershipId) {
                 <tr>
                   <td><strong>{{ admin.name }}</strong></td>
-                  <td>
+                  <td data-label="Restaurant">
                     {{ admin.tenantName }}
                     <div class="book-muted tabular">{{ admin.tenantSlug }}</div>
                   </td>
                   <td>{{ admin.email }}</td>
-                  <td>{{ roleLabel(admin.role) }}</td>
+                  <td data-label="Role">{{ roleLabel(admin.role) }}</td>
                   <td>
                     <span class="sa-pill" [class.is-active]="admin.isActive" [class.is-suspended]="!admin.isActive">
                       {{ admin.isActive ? 'Active' : 'Disabled' }}
@@ -109,16 +124,17 @@ export class SuperAdminAdminsComponent implements OnInit {
   readonly notice = signal<string | null>(null);
   readonly admins = signal<RegisteredAdmin[]>([]);
   readonly searchQuery = signal('');
+  readonly access = signal('all');
 
   readonly activeCount = computed(() => this.admins().filter((admin) => admin.isActive).length);
   readonly restaurantCount = computed(() => new Set(this.admins().map((admin) => admin.tenantId)).size);
   readonly filteredAdmins = computed(() => {
     const query = this.searchQuery().trim().toLowerCase();
-    if (!query) {
-      return this.admins();
-    }
+    const access = this.access();
+    const rows = this.admins().filter(row => access === 'all' || row.isActive === (access === 'active'));
+    if (!query) return rows;
 
-    return this.admins().filter((admin) =>
+    return rows.filter((admin) =>
       [admin.name, admin.email, admin.tenantName, admin.tenantSlug]
         .join(' ')
         .toLowerCase()

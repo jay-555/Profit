@@ -1,95 +1,163 @@
-import { ReadinessSummaryComponent } from '../setup/readiness-summary.component';
-import { TenantService } from '../../core/tenant/tenant.service';
-import { Component, computed, inject, ChangeDetectionStrategy } from '@angular/core';
+import { AuthService } from '../../core/auth/auth.service';
+import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
+import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
+import { CurrencyPipe } from '@angular/common';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { environment } from '../../../environments/environment';
+import { PermissionService } from '../../core/auth/permission.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
+import { TenantService } from '../../core/tenant/tenant.service';
+import { ReadinessSummaryComponent } from '../setup/readiness-summary.component';
+
+interface DashboardHourlyPoint {
+  hour: number;
+  revenueMinor: number;
+  ticketCount: number;
+}
+
+interface DashboardTenderMix {
+  method: string;
+  amountMinor: number;
+  paymentCount: number;
+}
+
+interface DashboardLiveTicket {
+  orderId: string;
+  sessionId: string;
+  outletId: string;
+  outletName: string;
+  tableLabel: string;
+  status: string;
+  kitchenStatus: string;
+  totalMinor: number;
+  itemCount: number;
+  createdAt: string;
+}
+
+interface DashboardSummary {
+  outletId: string | null;
+  grossRevenueMinor: number;
+  ticketCount: number;
+  avgTicketMinor: number;
+  occupiedTables: number;
+  totalTables: number;
+  openSessions: number;
+  repeatGuests: number;
+  totalGuests: number;
+  lowStockCount: number;
+  pendingKotCount: number;
+  hourlyPace: DashboardHourlyPoint[];
+  tenderMix: DashboardTenderMix[];
+  liveTickets: DashboardLiveTicket[];
+}
+
+const TENDER_LABELS: Record<string, string> = {
+  cash: 'Cash',
+  upi: 'UPI',
+  debit_card: 'Debit card',
+  credit_card: 'Credit card'
+};
 
 @Component({
   selector: 'app-dashboard',
   standalone: true,
-  imports: [ReadinessSummaryComponent],
-  changeDetection: ChangeDetectionStrategy.Eager,
-  template: `
-    <div class="ops-page">
-      <header class="ops-header">
-        <div>
-          <p class="ops-kicker">
-            <span class="ops-live" aria-hidden="true"></span>
-            Live operations · {{ outletName() || 'This restaurant' }}
-          </p>
-          <h1 class="ops-title">Operations Overview</h1>
-          <p class="ops-sub">Live dining pace, kitchen pass, and what the counter has settled this shift.</p>
-        </div>
-      </header>
-
-
-      @if (tenant.activeTenant()?.role === 'owner') { <app-readiness-summary /> }
-      <section class="ops-kpis" aria-label="Key performance">
-        <div class="ops-kpi">
-          <div class="ops-kpi-label"><span>Gross revenue</span><span class="ops-tag">Today</span></div>
-          <div class="ops-kpi-value">—</div>
-          <p class="ops-kpi-meta">No settled tickets yet</p>
-        </div>
-        <div class="ops-kpi">
-          <div class="ops-kpi-label"><span>Tickets</span></div>
-          <div class="ops-kpi-value">—</div>
-          <p class="ops-kpi-meta">No tickets on the book</p>
-        </div>
-        <div class="ops-kpi">
-          <div class="ops-kpi-label"><span>Avg ticket</span></div>
-          <div class="ops-kpi-value">—</div>
-          <p class="ops-kpi-meta">Waiting for the first ticket</p>
-        </div>
-        <div class="ops-kpi">
-          <div class="ops-kpi-label"><span>Floor occupancy</span></div>
-          <div class="ops-kpi-value">—</div>
-          <p class="ops-kpi-meta">No tables on the floor yet</p>
-        </div>
-        <div class="ops-kpi">
-          <div class="ops-kpi-label"><span>Repeat guests</span></div>
-          <div class="ops-kpi-value">—</div>
-          <p class="ops-kpi-meta">No guests on file</p>
-        </div>
-      </section>
-
-      <div class="ops-grid-main">
-        <section class="ops-panel" aria-labelledby="pace-title">
-          <div class="ops-panel-head">
-            <div>
-              <h2 id="pace-title" class="ops-panel-title">Revenue pace</h2>
-              <p class="ops-panel-sub">Sales from tickets already on the book</p>
-            </div>
-            <div class="ops-segments" role="tablist" aria-label="Chart timeframe">
-              <button type="button" class="ops-segment is-active" role="tab" aria-selected="true">Today</button>
-            </div>
-          </div>
-          <p class="ops-empty">No timed tickets yet. A new order stamps the hour it is sent.</p>
-        </section>
-
-        <section class="ops-panel" aria-labelledby="tender-title">
-          <div class="ops-panel-head">
-            <div>
-              <h2 id="tender-title" class="ops-panel-title">Channels and tenders</h2>
-              <p class="ops-panel-sub">Order mix and what the drawer has taken</p>
-            </div>
-          </div>
-          <p class="ops-empty">No open tickets for this outlet.</p>
-        </section>
-      </div>
-
-      <section class="ops-panel" aria-labelledby="tickets-title">
-        <div class="ops-panel-head">
-          <div>
-            <h2 id="tickets-title" class="ops-panel-title">Live tickets</h2>
-            <p class="ops-panel-sub">Advance moves a ticket along the pass</p>
-          </div>
-        </div>
-        <p class="ops-empty">No open tickets.</p>
-      </section>
-    </div>
-  `
+  providers: [LiveTablesRealtimeService],
+  imports: [OperationsHeaderComponent, CurrencyPipe, RouterLink, ReadinessSummaryComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  styleUrl: './dashboard.component.css',
+  templateUrl: './dashboard.component.html'
 })
 export class DashboardComponent {
   readonly tenant = inject(TenantService);
   private readonly outlet = inject(OutletSelectionService);
-  readonly outletName = computed(() => this.outlet.selected()?.tenantId === this.tenant.activeTenantId() ? this.outlet.selected()?.name ?? '' : '');
+  private readonly http = inject(HttpClient, { optional: true });
+  private readonly permissions = inject(PermissionService);
+  private readonly revision = signal(0);
+  readonly owner = computed(() => this.tenant.activeTenant()?.role === 'owner');
+  readonly selection = computed(() => {
+    const outlet = this.outlet.selected();
+    return outlet?.tenantId === this.tenant.activeTenantId() ? outlet : null;
+  });
+  readonly switching = computed(() => !!this.outlet.loading?.() ||
+    (!!this.outlet.selected() && !this.selection()));
+  readonly canRead = computed(() => this.owner() || this.permissions.hasAllPermissions([
+    'tenant:read', 'reports:read', 'billing:read'
+  ]));
+  readonly summary = signal<DashboardSummary | null>(null);
+  readonly collectedMinor = computed(() =>
+    this.summary()?.tenderMix.reduce((sum, entry) => sum + entry.amountMinor, 0) ?? 0
+  );
+  readonly checklistOpen = signal(false);
+  readonly loading = signal(false);
+  readonly error = signal('');
+
+  private readonly realtime=inject(LiveTablesRealtimeService);
+  private readonly auth=inject(AuthService);
+  constructor() {
+    effect(cleanup=>{
+      const tenant=this.tenant.activeTenantId(), outlet=this.selection()?.id, user=this.auth.user()?.id;
+      if(!tenant || !outlet || !user || !this.canRead())return;
+      let pending:ReturnType<typeof setTimeout>|undefined;
+      const update=()=>{
+        clearTimeout(pending);
+        pending=setTimeout(()=>this.refresh(),300);
+      };
+      const stop=this.realtime.connect(tenant,outlet,user,update,update,update,update);
+      cleanup(()=>{stop();clearTimeout(pending);});
+    });
+    effect(onCleanup => {
+      this.revision();
+      const tenantId = this.tenant.activeTenantId();
+      const outletId = this.selection()?.id ?? null;
+      this.summary.set(null);
+      this.error.set('');
+      this.loading.set(false);
+      if (!tenantId || !this.http || this.switching() || !this.canRead() ||
+          (!outletId && !this.owner())) return;
+
+      const headers: Record<string, string> = { 'X-Tenant-Id': tenantId };
+      if (outletId) headers['X-Outlet-Id'] = outletId;
+      this.loading.set(true);
+      const request = untracked(() => this.http!.get<DashboardSummary>(
+        `${environment.apiBaseUrl}/tenants/current/dashboard/summary`, { headers }
+      ).subscribe({
+        next: data => {
+          this.loading.set(false);
+          if (data.outletId !== outletId) {
+            this.error.set('The outlet changed. Refresh to load the current figures.');
+            return;
+          }
+          this.summary.set(data);
+        },
+        error: (error: HttpErrorResponse) => {
+          this.loading.set(false);
+          this.error.set(error.status === 403
+            ? 'You no longer have access to this report. Check your outlet or contact your manager.'
+            : error.status === 0 ? 'Cannot reach the server. Check your connection and try again.'
+            : 'The server could not load the overview (HTTP ' + error.status + '). Try again shortly.');
+        }
+      }));
+      onCleanup(() => request.unsubscribe());
+    });
+  }
+
+  refresh(): void {
+    this.revision.update(value => value + 1);
+  }
+
+  tenderLabel(method: string): string {
+    return TENDER_LABELS[method] ?? method;
+  }
+
+  formatHour(hour: number): string {
+    return `${String(hour).padStart(2, '0')}:00`;
+  }
+
+  barWidth(revenueMinor: number): number {
+    const points = this.summary()?.hourlyPace ?? [];
+    const max = Math.max(...points.map(p => p.revenueMinor), 1);
+    return Math.max(0, Math.round((revenueMinor / max) * 100));
+  }
 }

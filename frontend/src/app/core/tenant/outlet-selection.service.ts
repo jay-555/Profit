@@ -1,10 +1,18 @@
-import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { TenantService } from './tenant.service';
 import { AuthService } from '../auth/auth.service';
-interface OutletChoice { id: string; tenantId: string; name: string; isActive: boolean; }
+import { Permission } from '../models/rbac.models';
+interface OutletChoice {
+  id: string;
+  tenantId: string;
+  name: string;
+  isActive: boolean;
+  outletRole?: string;
+  permissions?: Permission[];
+}
 @Injectable({ providedIn: 'root' })
 export class OutletSelectionService {
   private readonly http = inject(HttpClient);
@@ -32,17 +40,39 @@ export class OutletSelectionService {
   }
   readonly loading = signal(false);
   readonly error = signal('');
+  private readonly membershipRole = computed(() => this.tenant.activeTenant()?.role);
+  private readonly pending = signal<{key:string; id:string}|null>(null);
+  readonly pendingSwitch = computed(() => !!this.pending() && this.blocked());
+
   constructor() {
+    const sync = (event: StorageEvent) => {
+      const tenant=this.tenant.activeTenantId(), user=this.auth.user()?.id;
+      if (!tenant || !user || !event.newValue || event.key !== this.key(tenant,user)) return;
+      this.pending.set({key:event.key,id:event.newValue});
+    };
+    window.addEventListener('storage',sync);
+    inject(DestroyRef).onDestroy(()=>window.removeEventListener('storage',sync));
+    effect(() => {
+      const request=this.pending();
+      if (!request || this.loading() || this.blocked()) return;
+      const tenant=this.tenant.activeTenantId(), user=this.auth.user()?.id;
+      untracked(()=>{
+        this.pending.set(null);
+        if (!tenant || !user || request.key!==this.key(tenant,user) || request.id===this.selected()?.id) return;
+        if (this.choices().some(item=>item.id===request.id)) void this.choose(request.id,true);
+        else this.reload();
+      });
+    });
     effect(() => {
       const tenant = this.tenant.activeTenantId();
       const user = this.auth.user()?.id;
-      const role = this.tenant.activeTenant()?.role;
+      const role = this.membershipRole();
       untracked(() => void this.load(tenant, user, role));
     });
   }
   private key(tenant: string, user: string) { return 'hos_outlet_' + user + '_' + tenant; }
-  private read(key: string) { try { return sessionStorage.getItem(key); } catch { return null; } }
-  private write(key: string, id: string) { try { if (id) sessionStorage.setItem(key, id); else sessionStorage.removeItem(key); } catch {} }
+  private read(key: string) { try { return localStorage.getItem(key); } catch { return null; } }
+  private write(key: string, id: string) { try { if (id) localStorage.setItem(key, id); else localStorage.removeItem(key); } catch {} }
   reload() { if (this.blocked() || this.loading()) return; void this.load(this.tenant.activeTenantId(), this.auth.user()?.id, this.tenant.activeTenant()?.role); }
   // Security refresh deliberately ignores dirty-form blockers; revocation is not a voluntary switch.
   async revalidate(): Promise<boolean> {
@@ -61,14 +91,25 @@ export class OutletSelectionService {
       this.loaded.set(true);
       if (previous && !allowed.some(o => o.id === previous)) {
         this.replaceSelection(null);
+        this.tenant.resetOutletAccess?.();
         this.write(this.key(tenant, user), '');
         this.error.set('Your access to the selected outlet has changed.');
         return true;
       }
+      if (previous) {
+        const verified=await firstValueFrom(this.http.get<OutletChoice>(this.url,{headers:{'X-Outlet-Id':previous}}));
+        if (!this.current(generation,tenant,user)) return false;
+        if (verified.id!==previous || verified.tenantId!==tenant || !verified.isActive)
+          throw new HttpErrorResponse({status:403});
+        const prior=this.selected();
+        if (prior?.name!==verified.name || prior.outletRole!==verified.outletRole ||
+            JSON.stringify(prior.permissions)!==JSON.stringify(verified.permissions)) this.replaceSelection(verified);
+        this.tenant.setOutletAccess?.(verified.outletRole ?? null,verified.permissions ?? null);
+      }
       return false;
     } catch (error) {
       if (this.current(generation, tenant, user) && error instanceof HttpErrorResponse && [401,403].includes(error.status)) {
-        this.replaceSelection(null); this.choices.set([]); this.loaded.set(false);
+        this.replaceSelection(null); this.tenant.resetOutletAccess?.(); this.choices.set([]); this.loaded.set(false);
         this.write(this.key(tenant,user),'');
         this.error.set('Your outlet access could not be authorized.');
         return true;
@@ -82,7 +123,7 @@ export class OutletSelectionService {
   private async load(tenant: string | null, user: string | undefined, role: string | undefined) {
     const generation = ++this.generation;
     this.requestRole = role;
-    this.loaded.set(false); this.choices.set([]); this.replaceSelection(null); this.error.set(''); this.loading.set(false);
+    this.loaded.set(false); this.choices.set([]); this.replaceSelection(null); this.tenant.resetOutletAccess?.(); this.error.set(''); this.loading.set(false);
     if (!tenant || !user || !role) return;
     this.loading.set(true);
     try {
@@ -91,8 +132,7 @@ export class OutletSelectionService {
       this.choices.set(items.filter(o => o.tenantId === tenant && o.isActive));
       this.loaded.set(true);
       const saved = this.read(this.key(tenant, user));
-      const id = this.choices().find(outlet => outlet.id === saved)?.id ?? this.choices()[0]?.id;
-      this.write(this.key(tenant, user), '');
+      const id = this.choices().find(outlet => outlet.id === saved)?.id ?? (this.choices().length === 1 ? this.choices()[0].id : undefined);
       if (id) await this.choose(id, true);
     } catch { if (this.current(generation, tenant, user)) this.error.set('Unable to load outlets. Please retry.'); }
     finally { if (this.current(generation, tenant, user)) this.loading.set(false); }
@@ -105,15 +145,18 @@ export class OutletSelectionService {
     const tenant = this.tenant.activeTenantId(), user = this.auth.user()?.id;
     this.requestRole = this.tenant.activeTenant()?.role;
     const generation = ++this.generation;
-    this.replaceSelection(null); this.error.set(''); this.loading.set(false);
+    this.replaceSelection(null);
+    this.tenant.resetOutletAccess?.();
+    this.error.set(''); this.loading.set(false);
     if (!tenant || !user) return;
-    this.write(this.key(tenant, user), '');
     this.loading.set(true);
     try {
       const item = await firstValueFrom(this.http.get<OutletChoice>(this.url, { headers: { 'X-Outlet-Id': id } }));
       if (!this.current(generation, tenant, user)) return;
       if (item.id !== id || item.tenantId !== tenant || !item.isActive) throw new Error('Invalid outlet');
-      this.replaceSelection(item); this.write(this.key(tenant, user), id);
+      this.replaceSelection(item);
+      this.tenant.setOutletAccess?.(item.outletRole ?? null, item.permissions ?? null);
+      if (!restoring || !this.pending()) this.write(this.key(tenant, user), id);
     } catch { if (this.current(generation, tenant, user)) { this.choices.set([]); this.loaded.set(false); this.error.set('Unable to validate outlet. Refresh and try again.'); } }
     finally { if (this.current(generation, tenant, user)) this.loading.set(false); }
   }

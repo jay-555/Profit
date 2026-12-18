@@ -11,13 +11,13 @@ import { LoginComponent } from './login.component';
 
 describe('LoginComponent', () => {
   let fixture: ComponentFixture<LoginComponent>;
-  let auth: jasmine.SpyObj<Pick<AuthService, 'login'>>;
+  let auth: jasmine.SpyObj<Pick<AuthService, 'login'|'loginStaff'>>;
   let admin: jasmine.SpyObj<Pick<AdminRestaurantsService, 'checkAccess'>>;
   let tenants: jasmine.SpyObj<Pick<TenantService, 'loadUserTenants' | 'activeTenantId' | 'activeTenant'>>;
   let setup: jasmine.SpyObj<Pick<RestaurantSetupService, 'get'>>;
 
   beforeEach(async () => {
-    auth = jasmine.createSpyObj('AuthService', ['login']);
+    auth = jasmine.createSpyObj('AuthService', ['login','loginStaff']);
     admin = jasmine.createSpyObj('AdminRestaurantsService', ['checkAccess']);
     tenants = jasmine.createSpyObj('TenantService', ['loadUserTenants', 'activeTenantId', 'activeTenant']);
     setup = jasmine.createSpyObj('RestaurantSetupService', ['get']);
@@ -41,6 +41,27 @@ describe('LoginComponent', () => {
 
     fixture = TestBed.createComponent(LoginComponent);
     fixture.detectChanges();
+  });
+
+  it('pairs staff with a leading zero PIN and routes using the returned membership',async()=>{
+    const router=TestBed.inject(Router);
+    spyOn(router,'navigateByUrl').and.resolveTo(true);
+    auth.loginStaff.and.resolveTo({success:true});
+    tenants.loadUserTenants.and.resolveTo([{tenantId:'1',name:'Amber',slug:'amber',role:'kitchen_staff',
+      permissions:[...ROLE_PERMISSIONS.kitchen_staff]}]);
+    const page=fixture.componentInstance;
+    page.switchMode(true);
+    page.first=true;
+    page.employeeId=' emp1234567890 ';
+    page.code='abcdef0123456789';
+    page.pin='012345';
+    page.newPin='054321';
+    await page.onSubmit();
+    expect(auth.loginStaff).toHaveBeenCalledWith('EMP1234567890','012345','ABCDEF0123456789','054321');
+    expect(auth.login).not.toHaveBeenCalled();
+    expect(admin.checkAccess).not.toHaveBeenCalled();
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/kitchen');
+    expect(page.pin+page.code+page.newPin).toBe('');
   });
 
   it('shows the sign-in error and does not open the desk', async () => {

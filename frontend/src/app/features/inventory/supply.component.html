@@ -1,0 +1,127 @@
+@if (scope(); as ctx) {
+  <section class="supply" [attr.aria-busy]="busy()">
+    <div class="book-bar">
+      <div>
+        <h2 class="ops-panel-title">{{ mode === 'transfer' ? 'Transfer stock' : mode === 'new' ? 'New purchase order' : mode === 'history' ? 'Purchase history' : 'Open purchase orders' }}</h2>
+        <p class="ops-panel-sub">{{ ctx.outlet.name }} · Quantities use each ingredient’s base unit.</p>
+      </div>
+      @if (!pending()) {
+        <div class="book-actions">
+          @if (mode === 'orders' || mode === 'history') {
+            <button type="button" [disabled]="busy()" (click)="mode = mode === 'orders' ? 'history' : 'orders'; load()">{{ mode === 'history' ? 'Open orders' : 'History' }}</button>
+            <button type="button" [disabled]="busy()" (click)="load(offset)">Refresh</button>
+            @if (store.canManageInventory()) {
+              <button type="button" [disabled]="busy()" (click)="reset(); mode='transfer'">Transfer stock</button>
+              <button class="book-primary" type="button" [disabled]="busy()" (click)="reset(); mode='new'">New purchase order</button>
+            }
+          } @else {
+            <button type="button" (click)="reset(); load()">Discard draft</button>
+          }
+        </div>
+      }
+    </div>
+    @if (error()) { <p class="desk-alert is-error" role="alert">{{ error() }}</p> }
+    @if (message()) { <p class="desk-alert is-info" role="status">{{ message() }}</p> }
+    @if (pending(); as request) {
+      <section class="book-card">
+        <h3>{{ request.label }}</h3>
+        @if (recovery()) { <p role="status">Checking a saved operation. Retry with the same reference to avoid duplicate stock entries.</p> }
+        @if (request.body.action === 'transfer') { <p>Both outlet balances will change immediately.</p> }
+        @if (request.body.action === 'order') { <p>This records the order internally. Stock changes when goods are received.</p> }
+        <div class="book-actions">
+          @if (!recovery()) { <button type="button" [disabled]="busy()" (click)="pending.set(null)">Back</button> }
+          <button type="button" class="book-primary" [disabled]="busy() || !store.canManageInventory()" (click)="confirm()">
+            {{ busy() ? 'Saving…' : recovery() ? 'Retry saved operation' : 'Confirm' }}
+          </button>
+        </div>
+      </section>
+    } @else if (busy()) {
+      <p role="status">Loading purchases…</p>
+    } @else if ((mode === 'new' || mode === 'transfer') && store.canManageInventory()) {
+      <section class="book-card">
+        @if (mode === 'new') {
+          <label>Supplier
+            <select class="desk-input" [(ngModel)]="supplierId">
+              <option value="">Choose supplier</option>
+              @for (s of suppliers(); track s.id) { <option [value]="s.id">{{ s.name }}</option> }
+            </select>
+          </label>
+        } @else {
+          <label>Destination outlet
+            <select class="desk-input" [(ngModel)]="destinationId">
+              <option value="">Choose destination</option>
+              @for (o of destinations(); track o.id) { <option [value]="o.id">{{ o.name }}</option> }
+            </select>
+          </label>
+          <p class="book-note">You need inventory management access at both outlets.</p>
+        }
+        <form class="fields" (submit)="$event.preventDefault(); mode === 'new' ? addLine() : transfer()" ngNativeValidate>
+          <label>Ingredient
+            <select class="desk-input" name="item" required [(ngModel)]="itemId">
+              <option value="">Choose ingredient</option>
+              @for (i of items(); track i.id) { <option [value]="i.id">{{ i.name }} · {{ i.baseUnit }}</option> }
+            </select>
+          </label>
+          <label>Quantity<input class="desk-input" name="quantity" type="number" min="0.001" step="0.001" required [(ngModel)]="quantity"></label>
+          @if (mode === 'new') {
+            <label>Unit cost (₹)<input class="desk-input" name="cost" type="number" min="0" step="0.01" required [(ngModel)]="unitCost"></label>
+          } @else {
+            <label>Reference<input class="desk-input" name="ref" maxlength="120" [(ngModel)]="reference"></label>
+          }
+          <button class="book-primary" type="submit">{{ mode === 'new' ? 'Add ingredient' : 'Review transfer' }}</button>
+        </form>
+        @if (mode === 'new') {
+          @for (l of lines(); track l.itemId) {
+            <div class="row">
+              <strong>{{ l.name }}</strong>
+              <span>{{ l.quantity }} {{ l.unit }} × {{ l.unitCost | currency:'INR' }}</span>
+              <span>{{ l.quantity * l.unitCost | currency:'INR' }}</span>
+              <div class="book-actions"><button type="button" (click)="remove(l.itemId)">Remove</button></div>
+            </div>
+          }
+          <div class="book-bar">
+            <strong>Estimated total {{ total() | currency:'INR' }}</strong>
+            <button type="button" class="book-primary" [disabled]="!supplierId || !lines().length" (click)="reviewOrder()">Review order</button>
+          </div>
+        }
+      </section>
+    } @else {
+      @for (po of orders(); track po.id) {
+        <section class="book-card">
+          <div class="book-bar">
+            <div>
+              <h3>PO {{ po.number }} · {{ po.supplier }}</h3>
+              <p class="book-note">{{ po.createdAt | date:'dd MMM yyyy, HH:mm':'+0530' }} IST · {{ po.status }}</p>
+            </div>
+            @if (store.canManageInventory() && po.status === 'ordered') {
+              <div class="book-actions"><button type="button" (click)="review({action:'cancel',orderId:po.id},'Cancel PO ' + po.number)">Cancel order</button></div>
+            }
+          </div>
+          @for (line of po.lines; track line.itemId) {
+            <div class="row">
+              <div>
+                <strong>{{ line.name }}</strong>
+                <p class="book-note">{{ line.received }} of {{ line.quantity }} {{ line.unit }} received · {{ line.unitCost | currency:'INR' }} per {{ line.unit }}</p>
+              </div>
+              @if (store.canManageInventory() && mode === 'orders' && line.received < line.quantity) {
+                <form class="fields" ngNativeValidate (submit)="$event.preventDefault(); review({action:'receive',orderId:po.id,itemId:line.itemId,quantity:qty.valueAsNumber,reference:ref.value},'Receive ' + qty.value + ' ' + line.unit + ' of ' + line.name + ' · PO ' + po.number)">
+                  <label>Receive now<input #qty type="number" class="desk-input" min="0.001" step="0.001" [max]="(line.quantity-line.received).toFixed(3)" [value]="(line.quantity-line.received).toFixed(3)" required></label>
+                  <label>Delivery reference<input #ref class="desk-input" maxlength="120"></label>
+                  <button class="book-primary" type="submit">Review receipt</button>
+                </form>
+              }
+            </div>
+          }
+        </section>
+      } @empty {
+        @if (!error()) { <p class="book-card" role="status">{{ mode === 'history' ? 'No completed or cancelled purchases on this page.' : 'No open orders on this page.' }}</p> }
+      }
+      @if (offset || orders().length === 25) {
+        <div class="book-actions">
+          <button type="button" [disabled]="!offset" (click)="load(offset-25)">Previous</button>
+          <button type="button" [disabled]="orders().length < 25" (click)="load(offset+25)">Next</button>
+        </div>
+      }
+    }
+  </section>
+}

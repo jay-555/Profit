@@ -473,7 +473,7 @@ html {
   font-size: 14px;
 }
 
-.platform-brand span {
+.platform-brand-copy span {
   display: block;
   font-size: 12px;
   color: var(--ink-muted);
@@ -1613,3 +1613,171 @@ html {
   .restaurant-shell .book-filters > .book-search { flex-basis: 100%; }
   .restaurant-shell .table-grid { grid-template-columns: minmax(0,1fr); }
 }
+
+/* Keep action failures legible in narrow forms and at large text sizes. */
+.alert-error, .auth-page .auth-alert.is-error, .desk-alert.is-error {
+  background: var(--status-danger-bg, #fff1ee);
+  color: var(--status-danger-ink, #85281c);
+  border: 1px solid var(--status-danger-border, #eab5ac);
+  border-inline-start: 4px solid currentColor;
+  border-radius: 10px;
+  padding: .85rem 1rem;
+  line-height: 1.55;
+  font-size: .95rem;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  text-align: start;
+}
+
+/* Shared restaurant and platform workspaces */
+@media screen {
+  .restaurant-shell, .admin-console {
+    --bg-canvas:#f5f6f3;
+    --bg-surface:#fff;
+    --bg-muted:#eef1ed;
+    --border-hairline:#dfe5df;
+    --border-strong:#b8c3ba;
+    --ink-primary:#182c26;
+    --ink-secondary:#435851;
+    --ink-muted:#597068;
+    --accent-primary:#17644f;
+    --accent-hover:#104b3c;
+    --accent-ink:#125740;
+    --accent-tint:#e5f4ec;
+    --radius-md:10px;
+    --radius-lg:16px;
+    --font-display:var(--font-sans);
+    --desk-shadow:0 2px 4px #102a2005,0 6px 18px #102a2004;
+    background:var(--bg-canvas);
+    color:var(--ink-primary);
+    font-variant-numeric:tabular-nums;
+  }
+  :is(.restaurant-shell,.admin-console) :is(.ops-title,.book-title) {
+    font:700 clamp(1.6rem,2.4vw,2.15rem)/1.2 var(--font-sans);
+    letter-spacing:-.035em;
+  }
+  :is(.restaurant-shell,.admin-console) :is(.ops-header,.book-page>.book-bar) {
+    align-items:center;
+    border:0;
+    padding:0;
+    margin-bottom:.25rem;
+  }
+  :is(.restaurant-shell,.admin-console) :is(.ops-panel,.book-card,.desk-panel,.stat,.book-table-wrap) {
+    border:1px solid var(--border-hairline);
+    border-radius:var(--radius-lg);
+    background:var(--bg-surface);
+    box-shadow:var(--desk-shadow);
+  }
+  .restaurant-shell .ops-page { gap:clamp(14px,1.5vw,22px); }
+  .restaurant-shell .ops-panel-head { padding-block:1rem; }
+  .restaurant-shell .ops-panel-sub { font-size:.84rem; line-height:1.55; }
+  :is(.restaurant-shell,.admin-console) .desk-input {
+    border:1px solid var(--border-strong); background:var(--bg-surface);
+    color:var(--ink-primary); border-radius:10px; min-height:44px;
+    padding:.65rem .8rem; max-width:100%;
+  }
+  :is(.restaurant-shell,.admin-console) :is(button,a,input,textarea,select,summary):focus-visible {
+    outline:3px solid #258366; outline-offset:3px;
+  }
+  :is(.restaurant-shell,.admin-console) :is(button,.book-primary,.book-actions a) {
+    touch-action:manipulation;
+  }
+  :is(.restaurant-shell,.admin-console) :is(.book-actions button,.book-actions a,.book-primary,.book-row-actions button) {
+    min-height:44px; border-radius:10px; font-weight:600;
+  }
+  :is(.restaurant-shell,.admin-console) .platform-link.is-active {
+    background:var(--accent-tint); color:var(--accent-ink); box-shadow:inset 3px 0 var(--accent-primary);
+  }
+  :is(.restaurant-shell,.admin-console) .platform-link { min-height:44px; border-radius:10px; }
+  :is(.restaurant-shell,.admin-console) .book-table th { font-size:.75rem; background:var(--bg-muted); }
+  :is(.restaurant-shell,.admin-console) .book-table tbody tr:hover { background:#f6faf7; }
+  .admin-console .book-page { max-width:1300px; margin-inline:auto; gap:1.25rem; }
+  .admin-console .stat-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1rem; }
+  .admin-console .stat-grid:has(.stat:last-child:nth-child(3)) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .admin-console .desk-form-actions a { color:var(--accent-ink); padding:.75rem; }
+  @media(max-width:970px) {
+    .admin-console .stat-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  }
+  @media(max-width:620px) {
+    .admin-console .stat-grid:has(.stat:last-child:nth-child(3)) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .admin-console .stat:last-child:nth-child(3) { grid-column:1/-1; }
+  }
+  .admin-console .stat { padding:1.2rem; min-width:0; }
+  .admin-console .stat strong { font:700 2rem/1.4 var(--font-sans); letter-spacing:-.04em; }
+  .admin-console .stat:first-child { background:var(--accent-tint); border-color:#bedcca; }
+  .admin-console .directory-controls { align-items:end; gap:1rem; display:flex; flex-wrap:wrap; }
+  .admin-console .directory-controls label { display:grid; gap:.45rem; flex:1 1 10rem; min-width:0; }
+  .admin-console .directory-controls .book-search { flex:3 1 18rem; order:-1; }
+  .admin-console .directory-count { display:flex; align-items:center; gap:1rem; color:var(--ink-secondary); font-size:.9rem; }
+  .directory-count button, .admin-console .admin-directory, .admin-console .platform-recent a {
+    font:inherit; font-weight:600; color:var(--accent-ink); text-underline-offset:4px; background:none; border:0; cursor:pointer;
+  }
+  .admin-console .directory-count button { min-height:44px; }
+  .restaurant-summary { display:grid; grid-template-columns:2fr 1fr auto; align-items:center; gap:.8rem; padding:1rem 0; border-top:1px solid var(--border-hairline); overflow-wrap:anywhere; }
+  .restaurant-summary small { display:block; margin-top:.25rem; color:var(--ink-muted); }
+  .admin-console .desk-panel { width:min(100%,54rem); padding:clamp(1rem,3vw,2rem); }
+  .admin-console .desk-section-title { color:var(--accent-ink); font-size:1rem; }
+  @media(max-width:620px) {
+    .admin-console .platform-main { padding:1rem; }
+    .admin-console .stat-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.7rem; }
+    .admin-console .stat { padding:.85rem; overflow-wrap:anywhere; }
+    .restaurant-summary { grid-template-columns:minmax(0,1fr) auto; }
+    .restaurant-summary>div { grid-column:1/-1; }
+    .admin-console .desk-grid { grid-template-columns:minmax(0,1fr); }
+  }
+}
+@media screen and (prefers-reduced-motion:no-preference) {
+  :is(.admin-console,.restaurant-shell) :is(button,.book-actions a,.platform-link,.desk-input,.invoice-result,.dish) {
+    transition:background-color .16s ease,border-color .16s ease,box-shadow .16s ease,transform .14s ease;
+  }
+  :is(.admin-console,.restaurant-shell) button:active:not(:disabled) { transform:translateY(1px); }
+  .admin-console .book-page,.restaurant-shell .ops-page { animation:desk-enter .18s ease-out; }
+  @keyframes desk-enter { from {opacity:.6;transform:translateY(4px)} to {opacity:1;transform:none} }
+}
+
+@media screen {
+  .restaurant-shell .pos-workspace .categories button,
+  .restaurant-shell .pos-workspace .order-choice { border-radius:10px; min-height:44px; font-weight:600; }
+  .restaurant-shell .pos-workspace .categories button[aria-pressed=true] { background:var(--accent-primary); color:white; }
+  .restaurant-shell .pos-workspace .dish { border-radius:14px; padding:.85rem; gap:.35rem; }
+  .restaurant-shell .pos-workspace .dish:hover { border-color:var(--accent-primary); }
+  .restaurant-shell .pos-workspace .dish h3 { line-height:1.35; margin:.3rem 0; }
+  .restaurant-shell .pos-workspace :is(.dish button,.quantity-actions button,.order-line button) {
+    min-height:44px; min-width:44px; border-radius:10px; font:600 .9rem var(--font-sans); cursor:pointer;
+  }
+  .restaurant-shell .pos-workspace .dish button:enabled {
+    background:var(--accent-tint); border:1px solid #bbdcca; color:var(--accent-ink);
+  }
+  .restaurant-shell .pos-workspace .dish button:enabled:hover {
+    background:var(--accent-primary); color:white;
+  }
+  .restaurant-shell .pos-workspace .order-panel { border-top:4px solid var(--accent-primary); }
+  .restaurant-shell .pos-workspace .order-summary { background:var(--bg-muted); padding:.85rem; border-radius:12px; }
+  .restaurant-shell .checkout .bill-heading { align-items:center; background:var(--accent-tint); padding:.85rem; border-radius:12px; }
+  .restaurant-shell .checkout .bill-heading span { font-size:.85rem; font-weight:700; }
+  .restaurant-shell .checkout :is(button,select,input:not([type=checkbox],[type=radio])) { min-height:44px; border-radius:10px; }
+  .restaurant-shell .checkout :is(input[type=checkbox],input[type=radio]) { accent-color:var(--accent-primary); width:18px; height:18px; }
+  .restaurant-shell .checkout .book-primary { min-height:48px; font-weight:700; }
+}
+
+@media screen and (max-width:900px) {
+  .admin-console .book-table,.admin-console .book-table tbody,.admin-console .book-table tr,.admin-console .book-table td {
+    display:block; width:100%; min-width:0; text-align:left; overflow-wrap:anywhere; white-space:normal;
+  }
+  .admin-console .book-table thead { position:absolute; clip-path:inset(100%); width:1px; height:1px; overflow:hidden; }
+  .admin-console .book-table tr { border-bottom:1px solid var(--border-hairline); padding:.75rem 1rem; }
+  .admin-console .book-table td { padding:.35rem 0; border:0; }
+  .admin-console .book-table td[data-label]::before { content:attr(data-label); display:block; color:var(--ink-muted); font:600 .76rem var(--font-sans); margin-bottom:.25rem; }
+  .admin-console .book-row-actions button { width:100%; }
+}
+
+@media screen and (max-width:1050px) {
+  /* Only the cart should stick above the menu on a narrow register. */
+  .restaurant-shell:has(.pos-workspace) .desk-header { position:relative; }
+  .restaurant-shell .mobile-order-actions button {
+    min-height:44px; padding:.6rem .9rem; border-radius:10px;
+    color:var(--accent-ink); background:var(--accent-tint);
+    border:1px solid var(--border-hairline); font:600 .9rem var(--font-sans);
+  }
+}
+

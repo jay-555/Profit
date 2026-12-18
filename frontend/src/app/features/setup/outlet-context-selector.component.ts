@@ -77,7 +77,7 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
         @if (context.loaded() && !context.loading() && !context.choices().length) {
           <p role="status" class="outlet-status is-warn">No accessible outlets. Contact your restaurant owner for access.</p>
         }
-        @if (context.blocked()) { <p class="outlet-status is-warn">Finish current edits first.</p> }
+        @if (context.blocked()) { <p class="outlet-status is-warn">{{context.pendingSwitch?.() ? 'Another tab changed outlets. Finish your edits to switch.' : 'Finish current edits first.'}}</p> }
       </div>
     }
   `

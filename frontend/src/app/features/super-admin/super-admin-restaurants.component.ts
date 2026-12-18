@@ -28,7 +28,14 @@ interface RestaurantRow extends RestaurantSummary {
         <div class="desk-alert is-error" role="alert">{{ errorMessage() }}</div>
       }
 
-      <div class="book-filters">
+      <div class="book-filters directory-controls">
+        <label>Access
+          <select class="desk-input" [ngModel]="access()" (ngModelChange)="access.set($event)">
+            <option value="all">All statuses</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </select>
+        </label>
         <label class="book-search">
           Search restaurants
           <input
@@ -40,6 +47,14 @@ interface RestaurantRow extends RestaurantSummary {
         </label>
       </div>
 
+      @if (!loading() && !errorMessage()) {
+        <div class="directory-count" role="status">
+          {{filteredRestaurants().length}} of {{restaurants().length}} restaurants
+          @if (access()!=='all' || searchQuery()) {
+            <button type="button" (click)="access.set('all');searchQuery.set('')">Clear filters</button>
+          }
+        </div>
+      }
       @if (loading()) {
         <p class="book-empty">Loading restaurants...</p>
       } @else if (filteredRestaurants().length === 0) {
@@ -70,7 +85,7 @@ interface RestaurantRow extends RestaurantSummary {
                     <strong>{{ restaurant.name }}</strong>
                     <div class="book-muted tabular">{{ restaurant.slug }}</div>
                   </td>
-                  <td>
+                  <td data-label="Primary admin">
                     @if (restaurant.primaryAdminName) {
                       <div>{{ restaurant.primaryAdminName }}</div>
                       <div class="book-muted">{{ restaurant.primaryAdminEmail }}</div>
@@ -78,13 +93,13 @@ interface RestaurantRow extends RestaurantSummary {
                       <span class="book-muted">No primary admin</span>
                     }
                   </td>
-                  <td class="is-num tabular">{{ restaurant.activeMemberCount }}</td>
+                  <td class="is-num tabular" data-label="Active members">{{ restaurant.activeMemberCount }}</td>
                   <td>
                     <span class="sa-pill" [class.is-active]="restaurant.isActive" [class.is-suspended]="!restaurant.isActive">
                       {{ restaurant.isActive ? 'Active' : 'Inactive' }}
                     </span>
                   </td>
-                  <td class="tabular">{{ restaurant.createdAt | date:'mediumDate' }}</td>
+                  <td class="tabular" data-label="Created">{{ restaurant.createdAt | date:'mediumDate' }}</td>
                   <td class="book-row-actions">
                     <button
                       type="button"
@@ -109,15 +124,16 @@ export class SuperAdminRestaurantsComponent implements OnInit {
   readonly errorMessage = signal<string | null>(null);
   readonly restaurants = signal<RestaurantRow[]>([]);
   readonly searchQuery = signal('');
+  readonly access = signal('all');
   readonly updatingId = signal<string | null>(null);
 
   readonly filteredRestaurants = computed(() => {
     const query = this.searchQuery().trim().toLowerCase();
-    if (!query) {
-      return this.restaurants();
-    }
+    const access = this.access();
+    const rows = this.restaurants().filter(row => access === 'all' || row.isActive === (access === 'active'));
+    if (!query) return rows;
 
-    return this.restaurants().filter((restaurant) =>
+    return rows.filter((restaurant) =>
       [
         restaurant.name,
         restaurant.slug,

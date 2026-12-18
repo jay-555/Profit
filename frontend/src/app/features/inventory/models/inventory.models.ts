@@ -77,7 +77,7 @@ export interface UpdateOutletParRequest {
 export interface RestockInventoryRequest {
   quantity: number;
   unitCost: number;
-  movementType: 'restock' | 'grn_receipt' | 'transfer_in';
+  movementType: 'restock' | 'grn_receipt';
   reason?: string | null;
   idempotencyKey?: string | null;
 }

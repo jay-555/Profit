@@ -25,10 +25,10 @@
         class="desk-input menu-outlet"
         aria-label="Outlet switcher"
         [ngModel]="store.selectedOutletId()"
-        (ngModelChange)="store.setOutlet($event)">
-        <option [ngValue]="null">All Outlets (Master Menu)</option>
-        @for (outlet of store.outlets(); track outlet.id) {
-          <option [ngValue]="outlet.id">{{ outlet.name }} {{ outlet.code ? '(' + outlet.code + ')' : '' }}</option>
+        [disabled]="outletContext.blocked() || outletContext.loading()" (ngModelChange)="switchMenu($event)">
+        @if (permissionService.isTenantOwner()) { <option [ngValue]="null">All Outlets (Master Menu)</option> }
+        @for (outlet of outletContext.choices(); track outlet.id) {
+          <option [ngValue]="outlet.id">{{ outlet.name }}</option>
         }
       </select>
 

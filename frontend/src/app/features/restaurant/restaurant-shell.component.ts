@@ -1,5 +1,6 @@
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
-import { effect, ChangeDetectionStrategy } from '@angular/core';
+import { RealtimeAccess } from '../../core/tenant/live-tables-realtime.service';
+import { effect, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { AppRole, ROLE_LABELS } from '../../core/models/rbac.models';
 import { DESK_ACCESS, POS_ACCESS } from '../../core/auth/desk-access';
 import { Component, ElementRef, HostListener, OnInit, OnDestroy, computed, inject, signal } from '@angular/core';
@@ -24,6 +25,9 @@ function readSidebarChoice(): 'full' | 'rail' | null {
 @Component({
   selector: 'app-restaurant-shell',
   standalone: true,
+  styles: [`.outlet-prompt{max-width:38rem;margin:clamp(1rem,8vh,6rem) auto;padding:clamp(1rem,4vw,2rem);display:grid;gap:1rem}
+    .outlet-prompt h1,.outlet-prompt p{margin:0}.outlet-prompt .book-actions{display:flex;flex-wrap:wrap;gap:.75rem}
+    .outlet-prompt button{min-height:48px;flex:1 1 12rem;overflow-wrap:anywhere}`],
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent],
   template: `
@@ -101,14 +105,14 @@ function readSidebarChoice(): 'full' | 'rail' | null {
               <span class="platform-link-label">Setup</span>
             </a>
           }
-          @if (!waiterNavigation() && permissionService.hasPermission('roles:read')) {
+          @if (permissionService.hasTenantPermission('roles:read')) {
             <a class="platform-link" routerLink="/settings/roles" routerLinkActive="is-active"
               ariaCurrentWhenActive="page" data-tooltip="Roles &amp; Permissions" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/></svg>
               <span class="platform-link-label">Roles &amp; Permissions</span>
             </a>
           }
-          @if (!waiterNavigation() && permissionService.hasPermission(access.team)) {
+          @if (permissionService.hasTenantPermission(access.team)) {
             <a class="platform-link" routerLink="/members" routerLinkActive="is-active" aria-label="Team" data-tooltip="Team" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0" /><circle cx="17" cy="9" r="2" /><path d="M16 14.5a4 4 0 0 1 4.5 3.5" /></svg>
               <span class="platform-link-label">Team</span>
@@ -179,7 +183,29 @@ function readSidebarChoice(): 'full' | 'rail' | null {
           </div>
         </header>
         <main class="restaurant-viewport" tabindex="-1">
-          @if (accessReady()) {
+          @if (accessReady() && needsOutlet && !outlets.selected()) {
+            <section class="book-card outlet-prompt" aria-labelledby="choose-outlet">
+              <h1 id="choose-outlet">Select an outlet</h1>
+              @if (outlets.loading()) {
+                <p role="status">Checking your outlets…</p>
+              } @else if (outlets.error()) {
+                <p role="alert">{{outlets.error()}}</p>
+                <button class="book-primary" (click)="outlets.reload()">Try again</button>
+              } @else if (outlets.choices().length) {
+                <p class="book-note">Choose where you’re working. All pages will use this outlet until you switch.</p>
+                <div class="book-actions">
+                  @for (outlet of outlets.choices(); track outlet.id) {
+                    <button type="button" class="book-primary" [disabled]="outlets.blocked()" (click)="outlets.choose(outlet.id)">{{outlet.name}}</button>
+                  }
+                </div>
+              } @else if (outlets.loaded()) {
+                @if (permissionService.isTenantOwner()) {
+                  <a routerLink="/setup/outlets">Set up an active outlet</a>
+                } @else { <p>Ask your owner to assign you an active outlet.</p> }
+                <button (click)="outlets.reload()">Refresh access</button>
+              }
+            </section>
+          } @else if (accessReady()) {
             <router-outlet />
           } @else {
             <p class="book-note" role="status">Checking restaurant access…</p>
@@ -206,7 +232,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly accessReady = signal(true);
   private checking = false;
   private destroyed = false;
-  private timer?: ReturnType<typeof setInterval>;
+  private readonly liveAccess=inject(RealtimeAccess);
   private readonly authService = inject(AuthService);
   readonly tenantService = inject(TenantService);
   readonly permissionService = inject(PermissionService);
@@ -214,9 +240,30 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly posAccess = POS_ACCESS;
   // Role selects presentation only; each visible link still requires effective grants.
   readonly waiterNavigation = computed(() => this.tenantService.activeTenant()?.role === 'waiter');
-  private readonly outlets = inject(OutletSelectionService);
+  readonly outlets = inject(OutletSelectionService);
+  get needsOutlet(): boolean {
+    // Keep restaurant setup and staff administration reachable before the first outlet exists.
+    return !/^\/(setup(?:\/outlets|\/general|\/onboarding)?|members(?:\/.*)?|settings\/roles)\/?$/.test(this.router.url.split(/[?#]/)[0]);
+  }
 
   constructor() {
+    effect(cleanup=>{
+      if(this.liveAccess.online())return;
+      const timer=setInterval(()=>void this.refreshAccess(),60000);
+      cleanup(()=>clearInterval(timer));
+    });
+    effect(()=>{
+      if(this.liveAccess.revision())untracked(()=>void this.refreshAccess());
+    });
+    effect(() => {
+      const outlet=this.outlets.selected();
+      if (!outlet) return;
+      const url=this.router.parseUrl(this.router.url);
+      const path=this.router.url.split('?')[0];
+      if (/^\/(pos|orders|waiter)\/session\//.test(path) && url.queryParams['outlet']!==outlet.id) {
+        void this.router.navigateByUrl(path.startsWith('/pos/')?'/pos':'/live-tables',{replaceUrl:true});
+      }
+    });
     effect(() => {
       if (!this.authService.isAuthenticated()) {
         this.accessReady.set(false);
@@ -243,12 +290,12 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.syncMode();
-    this.timer = setInterval(() => void this.refreshAccess(), 60000);
+
   }
 
   ngOnDestroy(): void {
     this.destroyed = true;
-    clearInterval(this.timer);
+
     if (this.focusFrame !== undefined) cancelAnimationFrame(this.focusFrame);
   }
 

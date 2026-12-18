@@ -8,7 +8,8 @@ describe('API error messages', () => {
       status: 500,
       error: { detail: 'Internal dependency failure', traceId: 'trace-123' }
     });
-    expect(extractApiErrorMessage(error)).toBe('Something went wrong on our end. Please try again.');
+    expect(extractApiErrorMessage(error)).toContain('Support reference trace-123');
+    expect(extractApiErrorMessage(error)).not.toContain('Internal dependency failure');
     expect(extractApiErrorInfo(error).traceId).toBe('trace-123');
   });
 

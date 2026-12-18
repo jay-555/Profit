@@ -22,15 +22,15 @@ import { SetupReadinessService } from './setup-readiness.service';
         </div>
       </header>
       @if (state.loading()) {
-        <p class="book-note" role="status">Checking saved configuration?</p>
+        <p class="book-note" role="status">Checking saved configuration…</p>
       } @else {
         <p class="book-note" role="status"><strong>{{ state.completed() }} of {{ state.steps().length }}</strong> setup checks complete</p>
         <progress [value]="state.percent()" max="100" aria-label="Setup checks complete"></progress>
         @if (!state.outlet.selected()) {
-          <p class="book-note">Choose an outlet in the header to check its tables.</p>
+          <p class="book-note">Choose an outlet to check its tables, menu and tax policies.</p>
         }
         @if (state.outlet.selected() && state.next(); as next) {
-          <p class="book-note">{{ next.status === 'unknown' ? 'Could not verify' : 'Recommended next step' }} ? <a [routerLink]="next.route">{{ next.title }}</a></p>
+          <p class="book-note">{{ next.status === 'unknown' ? 'Could not verify' : 'Recommended next step' }} · <a [routerLink]="next.route">{{ next.title }}</a></p>
         }
       }
     </section>

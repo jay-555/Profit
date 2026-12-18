@@ -1,3 +1,4 @@
+import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { PermissionService } from '../../core/auth/permission.service';
@@ -15,7 +16,7 @@ interface RoleEditor {
 
 @Component({
   selector: 'app-tenant-roles',
-  imports: [FormsModule],
+  imports: [OperationsHeaderComponent, FormsModule],
   templateUrl: './tenant-roles.component.html',
   styles: [`
     .role-workspace { display: grid; grid-template-columns: minmax(15rem, 1fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
@@ -28,6 +29,11 @@ interface RoleEditor {
     .role-list button:hover:not(:disabled) { background: var(--bg-muted); }
     .role-list button[aria-pressed="true"] { background: var(--accent-tint); border-color: var(--accent-primary); color: var(--accent-ink); }
     .role-list button:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
+    .permission-tools { display:flex; align-items:center; gap:.85rem; flex-wrap:wrap; }
+    .permission-tools input[type=search] { flex:1 1 12rem; min-width:0; min-height:44px; }
+    .permission-tools label { display:flex; align-items:center; gap:.4rem; }
+    .grant-summary { background:var(--bg-muted); padding:.75rem; border-radius:var(--radius-md); }
+    .grant-summary p { margin:.25rem 0; }
     .grants { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .75rem; }
     fieldset { min-width: 0; margin: 0; border: 1px solid var(--border-hairline); border-radius: .5rem; }
     legend { padding-inline: .25rem; font-weight: 600; color: var(--ink-secondary); }
@@ -41,7 +47,7 @@ interface RoleEditor {
 })
 export class TenantRolesComponent {
   private readonly api = inject(TenantRolesService);
-  private readonly tenant = inject(TenantService);
+  readonly tenant = inject(TenantService);
   private readonly permissions = inject(PermissionService);
   private generation = 0;
 
@@ -53,13 +59,28 @@ export class TenantRolesComponent {
   readonly error = signal('');
   readonly status = signal('');
   readonly deletePending = signal(false);
-  readonly canManage = computed(() => this.permissions.hasPermission('roles:manage'));
+  readonly canManage = computed(() => this.permissions.hasTenantPermission('roles:manage'));
   readonly editable = computed(() => this.canManage() && !this.editor()?.role?.isSystem &&
     (this.editor()?.role?.permissionKeys.every(key => this.canDelegate(key)) ?? true));
   readonly labelFor = permissionLabel;
+  readonly permissionSearch = signal('');
+  readonly selectedOnly = signal(false);
+  readonly grantChanges = computed(() => {
+    const form = this.editor();
+    const initial = form?.role?.permissionKeys ?? [];
+    const current = form?.grants ?? [];
+    return {
+      added: current.filter(key => !initial.includes(key)).map(permissionLabel),
+      removed: initial.filter(key => !current.includes(key)).map(permissionLabel)
+    };
+  });
   readonly groups = computed(() => {
+    const query = this.permissionSearch().trim().toLowerCase();
+    const current = this.editor()?.grants ?? [];
     const groups = new Map<string, Permission[]>();
     for (const key of this.keys()) {
+      if (this.selectedOnly() && !current.includes(key)) continue;
+      if (query && !(permissionLabel(key) + ' ' + key).toLowerCase().includes(query)) continue;
       const area = key.split(':')[0];
       const name = ({ tenant: 'Restaurant', members: 'Team', roles: 'Roles', kot: 'Kitchen' } as Record<string, string>)[area]
         ?? area[0].toUpperCase() + area.slice(1);
@@ -79,7 +100,9 @@ export class TenantRolesComponent {
       this.editor.set(null);
       this.busy.set(false);
       this.status.set('');
-      if (id) void this.load(generation);
+      this.loading.set(false);
+      this.error.set('');
+      if (id && this.permissions.hasTenantPermission('roles:read')) void this.load(generation);
     });
     inject(DestroyRef).onDestroy(() => this.generation++);
   }
@@ -101,6 +124,8 @@ export class TenantRolesComponent {
   }
 
   select(role: TenantRole | null, template?: TenantRole): void {
+    this.permissionSearch.set('');
+    this.selectedOnly.set(false);
     this.deletePending.set(false);
     this.editor.set(role || template || this.canManage()
       ? { role, key: role?.key ?? '', label: role?.label ?? '', grants: [...(role ?? template)?.permissionKeys ?? []] }
@@ -114,7 +139,7 @@ export class TenantRolesComponent {
   }
 
   canDelegate(key: Permission): boolean {
-    return this.permissions.hasPermission(key);
+    return this.permissions.hasTenantPermission(key);
   }
 
   canUseTemplate(role: TenantRole): boolean {
@@ -122,6 +147,7 @@ export class TenantRolesComponent {
   }
 
   toggle(key: Permission, checked: boolean): void {
+    if (this.busy() || !this.editable() || !this.canDelegate(key)) return;
     this.editor.update(editor => editor && ({ ...editor,
       grants: checked ? [...new Set([...editor.grants, key])] : editor.grants.filter(grant => grant !== key)
     }));

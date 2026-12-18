@@ -1,0 +1,50 @@
+.directory-filters { display:grid; gap:1rem; grid-template-columns:2fr 1fr 1fr; }
+.directory-filters label { display:grid; gap:.4rem; min-width:0; font-weight:600; font-size:.86rem; }
+.desk-input, button { min-height:44px; max-width:100%; }
+.book-table select { width:auto; }
+.book-row-actions .member-remove { color:var(--status-danger-ink); border-color:var(--status-danger-border); }
+input[type=checkbox] { accent-color:var(--accent-primary); width:18px; height:18px; }
+.removal { display:flex; gap:.5rem; align-items:center; color:var(--status-danger-ink); }
+@media(max-width:720px) {
+  .directory-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .directory-filters label:first-child { grid-column:1/-1; }
+  .book-table, .book-table tbody, .book-table td { display:block; min-width:0; width:100%; }
+  .book-table thead { position:absolute; clip-path:inset(100%); }
+  .book-table tr { display:block; white-space:normal; overflow-wrap:anywhere; padding-block:.75rem; border-bottom:1px solid var(--border-hairline); }
+  .book-table td { white-space:normal; }
+  .book-row-actions { flex-wrap:wrap; }
+}
+.team [hidden] { display:none !important; }
+.team { max-width:1200px; margin-inline:auto; width:100%; gap:1.25rem; }
+.toolbar,.switcher,.identity,.manage summary,.state { display:flex; align-items:center; }
+.toolbar { flex-wrap:wrap; gap:1rem; justify-content:space-between; }
+.toolbar strong { font-size:.85rem; color:var(--ink-secondary); font-weight:500; }
+.toolbar .book-actions { margin:0; }
+.switcher { padding:4px; border-radius:14px; background:var(--bg-muted); gap:3px; flex-wrap:wrap; }
+.switcher button { background:transparent; border:0; color:var(--ink-secondary); padding:.6rem .9rem; font:inherit; font-size:.9rem; font-weight:600; border-radius:10px; cursor:pointer; }
+.switcher button[aria-pressed=true] { color:var(--ink-primary); background:var(--bg-surface); box-shadow:0 1px 5px #192c2421; }
+.directory { padding:clamp(.85rem,2vw,1.5rem); border-radius:18px; }
+.directory-filters { margin-bottom:1.35rem; align-items:end; }
+.directory .book-table td { padding-block:1rem !important; vertical-align:top; }
+.identity { gap:.7rem; min-height:44px; overflow-wrap:anywhere; white-space:normal; }
+.identity span { flex:none; display:grid; place-items:center; width:36px; height:36px; background:var(--accent-tint); color:var(--accent-ink); border-radius:50%; font-weight:700; }
+.state { width:fit-content; border-radius:20px; margin-top:7px; padding:6px 11px; background:var(--bg-muted); font-weight:600; font-size:.8rem; gap:6px; }
+.state::before { content:""; height:7px; width:7px; border-radius:50%; background:currentColor; }
+.state.active { background:#e6f5eb; color:#206041; }
+.manage summary { min-height:44px; gap:.6rem; cursor:pointer; font-weight:600; color:var(--accent-ink); }
+.manage summary::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg); }
+.manage[open] summary::after { transform:rotate(225deg); }
+.manage .book-row-actions { display:grid; gap:.5rem; max-width:15rem; white-space:normal; }
+@media(max-width:720px) {
+ .switcher { width:100%; }
+ .switcher button { flex:1; font-size:.8rem; padding:.4rem; }
+ .directory .book-table td { padding:.25rem 0 !important; }
+ .manage .book-row-actions { max-width:none; }
+ .toolbar { gap:.55rem; }
+}
+@media(prefers-reduced-motion:no-preference) {
+ .team button,.manage summary::after { transition:background-color .16s,color .16s,transform .16s; }
+ .team button:active:not(:disabled) { transform:translateY(1px); }
+ .team section:not([hidden]),.manage[open] .book-row-actions { animation:reveal .16s ease-out; }
+ @keyframes reveal { from {opacity:.4;transform:translateY(4px)} to {opacity:1;transform:none} }
+}

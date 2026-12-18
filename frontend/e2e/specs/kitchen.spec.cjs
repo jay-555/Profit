@@ -75,7 +75,7 @@ test('kitchen terminals synchronize and recover missed events after reconnect',a
     if(m.protocol==='json'){ws.send('{}'+sep);continue;}
     if(m.type===1&&m.target==='Subscribe'){
      expect(m.arguments).toEqual([f.tenantId,f.outlets[0].id]);
-     const complete=()=>{if(!peers.has(ws))return;p.subscribed=true;ws.send(JSON.stringify({type:3,invocationId:m.invocationId})+sep);};
+     const complete=()=>{if(!peers.has(ws))return;p.subscribed=true;ws.send(JSON.stringify({type:3,invocationId:m.invocationId,result:true})+sep);};
      if(hold)held.push(complete);else complete();
     }
    }});

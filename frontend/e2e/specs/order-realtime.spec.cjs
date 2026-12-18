@@ -23,7 +23,7 @@ test('two terminals synchronize orders and recover missed updates after reconnec
     if(m.protocol==='json'){ws.send('{}'+sep);continue;}
     if(m.type===6)continue;
     if(m.type===1&&m.target==='Subscribe'){
-     const complete=()=>{subscriptions.push(m.arguments);peer.subscribed=true;ws.send(JSON.stringify({type:3,invocationId:m.invocationId})+sep);};
+     const complete=()=>{subscriptions.push(m.arguments);peer.subscribed=true;ws.send(JSON.stringify({type:3,invocationId:m.invocationId,result:true})+sep);};
      if(holdSubscriptions)held.push(complete);else complete();
     }
    }
@@ -111,7 +111,7 @@ test('remote order updates preserve unsaved notes and reject stale saves',async(
     if(m.protocol==='json'){ws.send('{}'+sep);continue;}
     if(m.type===6)continue;
     if(m.type===1&&m.target==='Subscribe'){
-     const complete=()=>{subscriptions.push(m.arguments);peer.subscribed=true;ws.send(JSON.stringify({type:3,invocationId:m.invocationId})+sep);};
+     const complete=()=>{subscriptions.push(m.arguments);peer.subscribed=true;ws.send(JSON.stringify({type:3,invocationId:m.invocationId,result:true})+sep);};
      if(holdSubscriptions)held.push(complete);else complete();
     }
    }

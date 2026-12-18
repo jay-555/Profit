@@ -7,12 +7,13 @@ import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { extractApiErrorMessage, SKIP_UNAUTHORIZED_REDIRECT } from '../../core/http/error.interceptor';
 import { environment } from '../../../environments/environment';
+import { deskLandingPath } from '../../core/auth/desk-access';
 interface Review {id:string;restaurant:string;role:string;state:string;version:number;expiresAt:string;passwordSetupRequired:boolean;}
 @Component({
  selector:'app-employee-acceptance',standalone:true,imports:[FormsModule,RouterLink],
  template:`
  <div class="auth-shell"><div class="card">
- <h1>Employee invitation</h1>
+ <h1>Join your team</h1>
  @if(error()){<p role="alert" class="alert-error">{{error()}}</p>}
  @if(busy()){<p role="status">Please wait…</p>}
  @if(ready() && !auth.isAuthenticated() && valid){
@@ -30,9 +31,11 @@ interface Review {id:string;restaurant:string;role:string;state:string;version:n
      <h2>{{i.restaurant}}</h2><p>Role: {{i.role}}</p>
      @if(i.state==='accepted'){<p>Invitation already accepted.</p><button type="button" [disabled]="busy()" (click)="accept()">Continue to restaurant</button>}
      @else if(i.passwordSetupRequired){
+       <p>Choose a personal password with at least 8 characters. Use it with your email next time.</p>
        <form #setup="ngForm" (ngSubmit)="setPassword()">
        <div class="form-field"><label for="new-password">Choose password</label><input id="new-password" name="newPassword" type="password" required minlength="8" [(ngModel)]="newPassword" autocomplete="new-password"/></div>
        <div class="form-field"><label for="confirm-password">Confirm password</label><input id="confirm-password" name="confirmPassword" type="password" required [(ngModel)]="confirm" autocomplete="new-password"/></div>
+       @if (confirm && newPassword !== confirm) { <p role="alert" class="alert-error">The passwords don’t match. Re-enter the second password.</p> }
        <button class="btn btn-primary" [disabled]="busy()||!setup.valid||newPassword!==confirm">Set password</button>
        </form>
      } @else {<button class="btn btn-primary" type="button" [disabled]="busy()" (click)="accept()">Accept invitation</button>}
@@ -84,7 +87,8 @@ export class EmployeeAcceptanceComponent {
      if(!this.same(user))return;const tenants=await this.tenant.loadUserTenants();
      if(!this.same(user))return;const selected=tenants.find(t=>t.tenantId===result.tenantId);
      if(!selected)throw Error('Membership is not available. Refresh or contact your administrator.');
-     this.tenant.setActiveTenant(selected);await this.router.navigateByUrl('/');
+     this.tenant.setActiveTenant(selected);
+     await this.router.navigateByUrl(deskLandingPath(selected.role, selected.permissions), {replaceUrl:true});
    }catch(e){if(this.same(user))this.error.set(extractApiErrorMessage(e));}
    finally{if(!this.destroyed)this.busy.set(false);}
  }

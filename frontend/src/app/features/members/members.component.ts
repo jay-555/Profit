@@ -1,6 +1,8 @@
+import { StaffPinComponent } from './staff-pin.component';
+import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { EmployeeDetailsComponent } from './employee-details.component';
 import { EmployeeInvitationsComponent } from './employee-invitations.component';
-import { Component, OnInit, computed, inject, signal, DestroyRef, effect, ChangeDetectionStrategy } from '@angular/core';
+import { Component, untracked, computed, inject, signal, DestroyRef, effect, ChangeDetectionStrategy } from '@angular/core';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { FormsModule } from '@angular/forms';
@@ -13,184 +15,107 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 @Component({
   selector: 'app-members',
   standalone: true,
-  imports: [FormsModule, RouterLink, EmployeeInvitationsComponent, EmployeeDetailsComponent],
+  imports: [StaffPinComponent, OperationsHeaderComponent, FormsModule, RouterLink, EmployeeInvitationsComponent, EmployeeDetailsComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
-  styles: [".book-row-actions .member-remove { color: var(--status-danger-ink); border-color: var(--status-danger-border); } .book-table select { width: auto; min-height: 36px; }"],
-  template: `
-    <div class="book-page">
-      <div class="book-bar">
-        <h1 class="book-title">Team Members</h1>
-        <div class="book-actions">
-          @if (permissionService.hasPermission('roles:read')) {
-            <a routerLink="/settings/roles" [class.disabled]="saving() || !!editing()">Roles &amp; permissions</a>
-          }
-          <a routerLink="/">Back to Dashboard</a>
-        </div>
-      </div>
-
-      @if (errorMessage()) {
-        <div class="alert-error">{{ errorMessage() }}</div>
-      }
-
-      @if (permissionService.hasPermission('members:manage')) {
-        <app-employee-invitations/>
-        <section class="book-card">
-          <h2>Add existing registered account</h2>
-          <form class="book-filters" (ngSubmit)="addMember()" style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: flex-end;">
-            <div style="flex: 2 1 13rem; min-width: 0;">
-              <label for="memberEmail">User Email</label>
-              <input
-                class="desk-input" id="memberEmail"
-                name="memberEmail"
-                type="email"
-                required
-                [(ngModel)]="newMemberEmail"
-                placeholder="user@example.com" />
-            </div>
-
-            <div style="flex: 1 1 9rem; min-width: 0;">
-              <label for="memberRole">Role</label>
-              <select class="desk-input" id="memberRole" name="memberRole" [(ngModel)]="newMemberRole">
-                <option value="" disabled>Choose a role</option>
-                @for (role of assignableRoles(); track role.id) {
-                  <option [ngValue]="role.id">{{ role.label }}</option>
-                }
-              </select>
-            </div>
-
-            <button class="book-primary" type="submit" [disabled]="saving() || !!editing() || !newMemberRole">
-              {{ saving() ? 'Adding...' : 'Add Member' }}
-            </button>
-          </form>
-        </section>
-      }
-
-      <section class="book-card">
-        <div class="desk-form" style="margin-bottom:1rem;">
-          <label for="team-search">Search members</label>
-          <input id="team-search" class="desk-input" [ngModel]="search()" (ngModelChange)="search.set($event)" placeholder="Email or role" />
-          <label for="team-status">Status</label>
-          <select id="team-status" class="desk-input" [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event)"><option value="all">All</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
-        </div>
-        @if (loading()) {
-          <p>Loading members...</p>
-        } @else {
-          <div class="book-table-wrap"><table class="book-table">
-            <thead>
-              <tr style="text-align: left; border-bottom: 1px solid #e2e8f0;">
-                <th style="padding: 0.5rem;">Email</th>
-                <th style="padding: 0.5rem;">Role</th>
-                <th style="padding: 0.5rem;">Status</th>
-                @if (permissionService.hasPermission('members:manage')) {
-                  <th style="padding: 0.5rem;">Actions</th>
-                }
-              </tr>
-            </thead>
-            <tbody>
-              @for (member of visibleMembers(); track member.memberId) {
-                <tr style="border-bottom: 1px solid #f1f5f9;">
-                  <td style="padding: 0.5rem;">{{ member.email }}</td>
-                  <td style="padding: 0.5rem;">
-                    @if (permissionService.hasPermission('members:manage') && roleIsAssignable(member.role)) {
-                      <select class="desk-input" [attr.aria-label]="'Role for ' + member.email"
-                        [ngModel]="member.role"
-                        (ngModelChange)="changeRole(member, $event)"
-                        [disabled]="saving() || !!editing()">
-                        @for (role of assignableRoles(); track role.id) {
-                          <option [ngValue]="role.id">{{ role.label }}</option>
-                        }
-                      </select>
-                    } @else {
-                      {{ roleLabel(member.role) }}
-                    }
-                  </td>
-                  <td style="padding: 0.5rem;">{{ member.isActive ? 'Active' : 'Inactive' }}</td>
-                  @if (permissionService.hasPermission('members:manage')) {
-                    <td><div class="book-row-actions">
-                      @if (permissionService.hasPermission('roles:manage') && member.role !== 'owner' && !isOwnMembership(member)) {
-                        <a [routerLink]="['/members', member.memberId, 'access']">Staff access</a>
-                      }
-                      @if (permissionService.hasRole(['owner']) && member.role !== 'owner') {
-                        <button type="button" [disabled]="saving() || !!editing()" (click)="openAssignments(member)">Manage outlets</button>
-                        @if (!saving() && !editing()) { <app-employee-details [memberId]="member.memberId"/> }
-                      }
-                      @if (permissionService.hasRole(['owner']) && member.role !== 'owner') {
-                        <button type="button" [disabled]="saving() || !!editing()" (click)="changeActivation(member)">{{member.isActive ? 'Deactivate' : 'Reactivate'}}</button>
-                      }
-                      <button
-                        class="member-remove"
-                        type="button"
-                        (click)="removeMember(member)"
-                        [disabled]="saving() || !!editing()">
-                        Remove
-                      </button>
-                    </div></td>
-                  }
-                </tr>
-              }
-            </tbody>
-          </table></div>
-          @if (!visibleMembers().length) { <p class="book-note">No matching team members.</p> }
-        }
-      </section>
-      @if (editing(); as member) {
-        <section class="book-card" style="margin-top:1rem;" aria-labelledby="assignment-heading">
-          <h2 id="assignment-heading">Outlet access</h2><p>{{member.email}}</p>
-          @if (assignmentError()) { <p role="alert" class="alert-error">{{assignmentError()}}</p> }
-          @if (assignmentBusy()) { <p role="status">Loading or saving assignments…</p> }
-          @if (assignmentReady()) {
-            @for (outlet of outletChoices(); track outlet.id) {
-              <label style="display:flex;align-items:center;gap:.5rem;margin:.5rem 0;"><input type="checkbox" [checked]="assigned().includes(outlet.id)" [disabled]="assignmentBusy() || !member.isActive" (change)="toggleOutlet(outlet.id,$any($event.target).checked)" />{{outlet.name}}</label>
-            }
-            @if (!outletChoices().length) { <p>No active outlets.</p> }
-            @if (hiddenAssignments()) { <p class="book-note">Saving removes assignments to outlets that are no longer active.</p> }
-            @if (!assigned().length) { <p class="book-note">No outlet access will be assigned.</p> }
-            @if (!member.isActive) { <p class="book-note">Reactivate this member before editing assignments.</p> }
-          }
-          <div class="book-actions"><button type="button" [disabled]="assignmentBusy()" (click)="closeAssignments()">Close</button><button type="button" class="book-primary" [disabled]="!assignmentReady() || assignmentBusy() || !member.isActive" (click)="saveAssignments()">Save assignments</button></div>
-        </section>
-      }
-    </div>
-  `
+  styleUrl: './members.component.css',
+  templateUrl: './members.component.html'
 })
-export class MembersComponent implements OnInit {
+export class MembersComponent {
   private readonly membersService = inject(TenantMembersService);
   readonly permissionService = inject(PermissionService);
 
-  private readonly tenant = inject(TenantService);
+  readonly tenant = inject(TenantService);
   private readonly auth = inject(AuthService);
   private generation = 0;
+  identity(member: TenantMember): string {
+    return member.email.endsWith('@staff.invalid')
+      ? [member.fullName, member.email.split('.')[0].toUpperCase()].filter(Boolean).join(' · ')
+      : member.email;
+  }
+  readonly panel = signal<'directory' | 'pin' | 'invite' | 'existing'>('directory');
   readonly search = signal('');
   readonly statusFilter = signal('all');
+  readonly activeCount = computed(() => this.members().filter(member => member.isActive).length);
+  readonly roleFilter = signal('');
+  readonly memberRoles = computed(() => [...new Set(this.members().map(member => member.role))].sort());
+  readonly saved = signal('');
+  readonly acknowledgeRemoval = signal(false);
+  readonly originalAccess = signal<Record<string, string>>({});
+  readonly changes = computed(() => {
+    const previous = this.originalAccess();
+    const assigned = this.assigned();
+    return this.outletChoices().flatMap(outlet => {
+      const before = previous[outlet.id];
+      const after = assigned.includes(outlet.id) ? this.outletRoleFor(outlet.id) : undefined;
+      if (before === after) return [];
+      const label = (role?: string) => role === undefined ? 'No access' :
+        role ? this.roleLabel(role) : 'Default role';
+      return [outlet.name + ' · ' + label(before) + ' → ' + label(after)];
+    });
+  });
+  private directoryRequest = 0;
+  private tenantRevision = 0;
   readonly visibleMembers = computed(() => this.members().filter(m =>
-    (m.email + ' ' + m.role).toLowerCase().includes(this.search().trim().toLowerCase()) &&
+    (!this.roleFilter() || m.role === this.roleFilter()) &&
+    (m.email + ' ' + (m.fullName ?? '') + ' ' + m.role + ' ' + this.roleLabel(m.role)).toLowerCase().includes(this.search().trim().toLowerCase()) &&
     (this.statusFilter() === 'all' || m.isActive === (this.statusFilter() === 'active'))));
   readonly editing = signal<TenantMember | null>(null);
   readonly outletChoices = signal<{id:string;name:string}[]>([]);
   readonly assigned = signal<string[]>([]);
+  readonly outletRoleOverrides = signal<Record<string, string>>({});
   readonly assignmentBusy = signal(false);
   readonly assignmentReady = signal(false);
   readonly assignmentError = signal<string | null>(null);
   readonly hiddenAssignments = signal(false);
+  readonly nonOwnerAssignableRoles = computed(() =>
+    this.assignableRoles().filter(role => role.id.toLowerCase() !== 'owner')
+  );
   constructor() {
     effect(() => {
       this.tenant.activeTenantId(); this.auth.user()?.id;
-      const canManage = this.permissionService.hasPermission('members:manage');
+      const canManage = this.permissionService.hasTenantPermission('members:manage');
       const request = ++this.rolesRequest;
+      this.tenantRevision++;
+      this.panel.set('directory');
+      this.directoryRequest++;
+      this.members.set([]);
+      this.saved.set('');
+      this.newMemberEmail = '';
+      this.saving.set(false);
+      this.loading.set(false);
+      this.errorMessage.set(null);
+      this.search.set('');
+      this.statusFilter.set('all');
+      this.roleFilter.set('');
+      if (this.tenant.activeTenantId() && this.auth.user()?.id && this.permissionService.hasTenantPermission('members:read')) untracked(() => void this.loadMembers());
       this.assignableRoles.set([]);
       this.newMemberRole = '';
       this.closeAssignments();
       if (canManage) void this.loadAssignableRoles(request);
     });
-    inject(DestroyRef).onDestroy(() => { this.generation++; this.rolesRequest++; });
+    inject(DestroyRef).onDestroy(() => { this.generation++; this.rolesRequest++; this.directoryRequest++; this.tenantRevision++;
+      this.panel.set('directory'); });
   }
   closeAssignments(): void {
     this.generation++;
+    this.originalAccess.set({}); this.acknowledgeRemoval.set(false);
     this.editing.set(null); this.assignmentBusy.set(false); this.assignmentReady.set(false);
-    this.assigned.set([]); this.outletChoices.set([]); this.assignmentError.set(null); this.hiddenAssignments.set(false);
+    this.assigned.set([]); this.outletRoleOverrides.set({}); this.outletChoices.set([]); this.assignmentError.set(null); this.hiddenAssignments.set(false);
+  }
+  outletRoleFor(outletId: string): string {
+    return this.outletRoleOverrides()[outletId] ?? '';
+  }
+  setOutletRole(outletId: string, roleKey: string): void {
+    if (this.assignmentBusy() || !this.assignmentReady()) return;
+    this.outletRoleOverrides.update(map => {
+      const next = { ...map };
+      if (roleKey) next[outletId] = roleKey;
+      else delete next[outletId];
+      return next;
+    });
   }
   async openAssignments(member: TenantMember): Promise<void> {
-    if (!this.permissionService.hasRole(['owner']) || member.role === 'owner' || this.saving()) return;
+    if (!this.permissionService.isTenantOwner() || member.role === 'owner' || this.saving()) return;
     this.closeAssignments();
     const generation = this.generation;
     this.editing.set(member); this.assignmentBusy.set(true);
@@ -198,25 +123,44 @@ export class MembersComponent implements OnInit {
       const [outlets, result] = await Promise.all([this.membersService.availableOutlets(), this.membersService.getAssignments(member.memberId)]);
       if (generation !== this.generation) return;
       this.outletChoices.set(outlets);
-      this.assigned.set(result.outletIds.filter(id => outlets.some(o => o.id === id)));
+      const validIds = result.outletIds.filter(id => outlets.some(o => o.id === id));
+      this.assigned.set(validIds);
+      const overrides: Record<string, string> = {};
+      for (const item of result.assignments ?? []) {
+        if (validIds.includes(item.outletId) && item.roleKey) {
+          overrides[item.outletId] = item.roleKey;
+        }
+      }
+      this.originalAccess.set(Object.fromEntries(validIds.map(id => [id, overrides[id] ?? ''])));
+      this.outletRoleOverrides.set(overrides);
       this.hiddenAssignments.set(result.outletIds.some(id => !outlets.some(o => o.id === id)));
       this.assignmentReady.set(true);
-    } catch (error) { if (generation === this.generation) this.assignmentError.set(extractApiErrorMessage(error)); }
+    } catch (error) { if (generation === this.generation) this.assignmentError.set('Could not load outlet access. ' + extractApiErrorMessage(error)); }
     finally { if (generation === this.generation) this.assignmentBusy.set(false); }
   }
   toggleOutlet(id: string, checked: boolean): void {
     if (this.assignmentBusy() || !this.assignmentReady() || !this.outletChoices().some(o => o.id === id)) return;
     this.assigned.update(ids => checked ? [...new Set([...ids,id])] : ids.filter(x => x !== id));
+    if (!checked) this.setOutletRole(id, '');
   }
   async saveAssignments(): Promise<void> {
     const member = this.editing();
-    if (!member?.isActive || !this.permissionService.hasRole(['owner']) || !this.assignmentReady() || this.assignmentBusy()) return;
+    if (this.hiddenAssignments() && !this.acknowledgeRemoval()) return;
+    if (!member?.isActive || !this.permissionService.isTenantOwner() || !this.assignmentReady() || this.assignmentBusy()) return;
     const generation = this.generation;
     this.assignmentBusy.set(true); this.assignmentError.set(null);
     try {
-      await this.membersService.replaceAssignments(member.memberId, this.assigned());
-      if (generation === this.generation) this.closeAssignments();
-    } catch (error) { if (generation === this.generation) this.assignmentError.set(extractApiErrorMessage(error)); }
+      const ids = this.assigned();
+      const assignments = ids.map(outletId => ({
+        outletId,
+        roleKey: this.outletRoleFor(outletId) || null
+      }));
+      await this.membersService.replaceAssignments(member.memberId, ids, assignments);
+      if (generation === this.generation) {
+        this.saved.set('Outlet access saved for ' + this.identity(member) + '.');
+        this.closeAssignments();
+      }
+    } catch (error) { if (generation === this.generation) this.assignmentError.set('Could not save outlet access. ' + extractApiErrorMessage(error)); }
     finally { if (generation === this.generation) this.assignmentBusy.set(false); }
   }
 
@@ -243,19 +187,17 @@ export class MembersComponent implements OnInit {
   }
 
 
-  async ngOnInit(): Promise<void> {
-    await this.loadMembers();
-  }
-
   async loadMembers(): Promise<void> {
+    const request = ++this.directoryRequest;
     this.loading.set(true);
     this.errorMessage.set(null);
     try {
-      this.members.set(await this.membersService.getMembers());
+      const members = await this.membersService.getMembers();
+      if (request === this.directoryRequest) this.members.set(members);
     } catch (error) {
-      this.errorMessage.set(extractApiErrorMessage(error));
+      if (request === this.directoryRequest) this.errorMessage.set('Could not load staff. ' + extractApiErrorMessage(error));
     } finally {
-      this.loading.set(false);
+      if (request === this.directoryRequest) this.loading.set(false);
     }
   }
 
@@ -269,12 +211,15 @@ export class MembersComponent implements OnInit {
       if (request !== this.rolesRequest) return;
       this.assignableRoles.set([]);
       this.newMemberRole = '';
-      this.errorMessage.set(extractApiErrorMessage(error));
+      this.errorMessage.set('Could not load available roles. ' + extractApiErrorMessage(error));
     }
   }
 
   async addMember(): Promise<void> {
     if (this.saving() || !this.newMemberRole || !this.roleIsAssignable(this.newMemberRole)) return;
+    const revision = this.tenantRevision;
+    if (this.loading() || !this.permissionService.hasTenantPermission('members:manage')) return;
+    this.saved.set('');
     this.saving.set(true);
     this.errorMessage.set(null);
     try {
@@ -282,62 +227,79 @@ export class MembersComponent implements OnInit {
         email: this.newMemberEmail.trim(),
         role: this.newMemberRole
       });
+      if (revision !== this.tenantRevision) return;
       this.members.update((list) => [...list, created]);
+      this.panel.set('directory');
+      this.search.set('');
+      this.roleFilter.set('all');
+      this.statusFilter.set('all');
+      this.saved.set(created.email + ' can sign in with their existing password. Check their outlet access under Manage.');
       this.newMemberEmail = '';
     } catch (error) {
-      this.errorMessage.set(extractApiErrorMessage(error));
+      if (revision === this.tenantRevision) this.errorMessage.set('Could not link this account. ' + extractApiErrorMessage(error));
     } finally {
-      this.saving.set(false);
+      if (revision === this.tenantRevision) this.saving.set(false);
     }
   }
 
   async changeRole(member: TenantMember, role: string): Promise<void> {
     if (this.saving() || !this.roleIsAssignable(role)) return;
+    const revision = this.tenantRevision;
+    if (this.loading() || !this.permissionService.hasTenantPermission('members:manage')) return;
+    this.saved.set('');
     this.saving.set(true);
     this.errorMessage.set(null);
     try {
       const updated = await this.membersService.updateMember(member.memberId, { role });
+      if (revision !== this.tenantRevision) return;
       this.members.update((list) =>
         list.map((m) => (m.memberId === member.memberId ? updated : m))
       );
     } catch (error) {
-      this.errorMessage.set(extractApiErrorMessage(error));
+      if (revision === this.tenantRevision) this.errorMessage.set('Could not change this role. ' + extractApiErrorMessage(error));
     } finally {
-      this.saving.set(false);
+      if (revision === this.tenantRevision) this.saving.set(false);
     }
   }
 
   async changeActivation(member: TenantMember): Promise<void> {
-    if (this.saving() || this.editing() || !this.permissionService.hasRole(['owner']) || member.role === 'owner') return;
+    if (this.saving() || this.editing() || !this.permissionService.isTenantOwner() || member.role === 'owner') return;
     const active = !member.isActive;
     const message = active ? 'Reactivate this member and restore eligible outlet assignments?' : 'Deactivate this member? Their restaurant access will be blocked, but outlet assignments will be retained.';
     if (!window.confirm(message)) return;
     const tenantId = this.tenant.activeTenantId();
     const userId = this.auth.user()?.id;
+    const revision = this.tenantRevision;
+    if (this.loading() || !this.permissionService.hasTenantPermission('members:manage')) return;
+    this.saved.set('');
     this.saving.set(true);
     this.errorMessage.set(null);
     try {
       const updated = await this.membersService.updateMember(member.memberId, {isActive: active});
-      if (tenantId === this.tenant.activeTenantId() && userId === this.auth.user()?.id)
+      if (revision === this.tenantRevision && tenantId === this.tenant.activeTenantId() && userId === this.auth.user()?.id)
         this.members.update(list => list.map(m => m.memberId === member.memberId ? updated : m));
     } catch (error) {
-      if (tenantId === this.tenant.activeTenantId() && userId === this.auth.user()?.id)
-        this.errorMessage.set(extractApiErrorMessage(error));
-    } finally { this.saving.set(false); }
+      if (revision === this.tenantRevision && tenantId === this.tenant.activeTenantId() && userId === this.auth.user()?.id)
+        this.errorMessage.set('Could not change staff status. ' + extractApiErrorMessage(error));
+    } finally { if (revision === this.tenantRevision) this.saving.set(false); }
   }
 
   async removeMember(member: TenantMember): Promise<void> {
     if (this.saving() || this.editing()) return;
     if (!window.confirm('Permanently remove this restaurant membership? Outlet assignments will also be removed. Use Deactivate to retain assignments.')) return;
+    const revision = this.tenantRevision;
+    if (this.loading() || !this.permissionService.hasTenantPermission('members:manage')) return;
+    this.saved.set('');
     this.saving.set(true);
     this.errorMessage.set(null);
     try {
       await this.membersService.removeMember(member.memberId);
+      if (revision !== this.tenantRevision) return;
       this.members.update((list) => list.filter((m) => m.memberId !== member.memberId));
     } catch (error) {
-      this.errorMessage.set(extractApiErrorMessage(error));
+      if (revision === this.tenantRevision) this.errorMessage.set('Could not remove this person. ' + extractApiErrorMessage(error));
     } finally {
-      this.saving.set(false);
+      if (revision === this.tenantRevision) this.saving.set(false);
     }
   }
 }

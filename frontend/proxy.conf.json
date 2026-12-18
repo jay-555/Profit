@@ -1,4 +1,10 @@
 {
+  "/hubs/live-tables": {
+    "target": "https://localhost:5001",
+    "secure": false,
+    "changeOrigin": true,
+    "ws": true
+  },
   "/api": {
     "target": "https://localhost:5001",
     "secure": false,

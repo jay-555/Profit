@@ -4,6 +4,7 @@ import { provideRouter } from '@angular/router';
 import { MenuApiService } from '../../core/menu/menu-api.service';
 import { ROLE_PERMISSIONS } from '../../core/models/rbac.models';
 import { TenantSummary } from '../../core/models/tenant.models';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { MenuComponent } from './menu.component';
 import { MenuItem, Outlet } from './models/menu.models';
@@ -130,6 +131,10 @@ describe('MenuComponent & MenuStore & RBAC', () => {
       imports: [MenuComponent],
       providers: [
         provideRouter([]),
+        { provide: OutletSelectionService, useValue: {
+          choices: () => [outletA], selected: () => null, loading: () => false,
+          blocked: () => false, registerBlocker: () => () => {}, choose: jasmine.createSpy('choose')
+        } },
         { provide: MenuApiService, useValue: api },
         {
           provide: TenantService,

@@ -11,7 +11,7 @@ class FakeHub {
   closed = () => {};
   start = jasmine.createSpy('start').and.callFake(async () => {});
   stop = jasmine.createSpy('stop').and.callFake(async () => {});
-  invoke = jasmine.createSpy('invoke').and.callFake(async (..._args: string[]) => {});
+  invoke = jasmine.createSpy('invoke').and.callFake(async (..._args: string[]) => true);
   on(name: string, handler: () => void) { this.handlers.set(name, handler); }
   off(name: string) { this.handlers.delete(name); }
   onreconnecting(handler: () => void) { this.reconnecting = handler; }
@@ -79,6 +79,33 @@ describe('Orders realtime subscription lifecycle', () => {
     expect(orders).toHaveBeenCalledTimes(1);
     expect(floor).toHaveBeenCalledTimes(2);
     stop(); flushMicrotasks();
+  }));
+
+  it('polls only during a disconnect and catches up on resubscription', fakeAsync(()=>{
+    const refresh=jasmine.createSpy('refresh');
+    const stop=service.connect('tenant','outlet','user',refresh);
+    flushMicrotasks();
+    tick(90000);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    hubs[0].reconnecting();
+    tick(30000);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    hubs[0].reconnected();flushMicrotasks();
+    tick(90000);
+    expect(refresh).toHaveBeenCalledTimes(3);
+    hubs[0].closed();
+    stop();flushMicrotasks();tick(30000);
+    expect(refresh).toHaveBeenCalledTimes(3);
+  }));
+
+  it('coalesces billing notifications and drops stale deliveries', fakeAsync(()=>{
+    const billing=jasmine.createSpy('billing');
+    const stop=service.connect('tenant','outlet','user',()=>{},undefined,undefined,billing);
+    flushMicrotasks();tick(ORDER_COALESCE_MS);
+    hubs[0].emit('BillingChanged');hubs[0].emit('BillingChanged');tick(ORDER_COALESCE_MS);
+    expect(billing).toHaveBeenCalledTimes(2);
+    hubs[0].emit('BillingChanged');stop();flushMicrotasks();tick(ORDER_COALESCE_MS);
+    expect(billing).toHaveBeenCalledTimes(2);
   }));
 
   it('discards old outlet callbacks and queued events after scope replacement', fakeAsync(() => {

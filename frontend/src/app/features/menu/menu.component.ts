@@ -1,3 +1,5 @@
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
+import { DestroyRef } from '@angular/core';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import {
@@ -43,6 +45,17 @@ interface OutletOverrideDraft {
 export class MenuComponent implements OnInit {
   readonly settingsView = inject(ActivatedRoute).snapshot.data['menuSettings'] === true;
   readonly store = inject(MenuStore);
+  readonly outletContext = inject(OutletSelectionService);
+
+  constructor() {
+    const release=this.outletContext.registerBlocker(()=>!!this.editingItemForm() || this.categoryDrawerOpen() || this.outletsDrawerOpen());
+    inject(DestroyRef).onDestroy(release);
+  }
+
+  switchMenu(id:string|null) {
+    if (!id || id===this.outletContext.selected()?.id) void this.store.setOutlet(id);
+    else void this.outletContext.choose(id);
+  }
   readonly tenantService = inject(TenantService);
   readonly permissionService = inject(PermissionService);
 
@@ -88,6 +101,7 @@ export class MenuComponent implements OnInit {
   }
 
   async ngOnInit(): Promise<void> {
+    this.store.selectedOutletId.set(this.outletContext.selected()?.id ?? null);
     await this.store.loadAll();
   }
 

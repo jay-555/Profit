@@ -13,6 +13,8 @@ import { FormsModule } from '@angular/forms';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { InventoryStore } from './inventory.store';
+import { SupplyComponent } from './supply.component';
+import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import {
   AdjustInventoryRequest,
   InventoryItem,
@@ -28,7 +30,7 @@ import {
 @Component({
   selector: 'app-inventory',
   standalone: true,
-  imports: [FormsModule, DatePipe, DecimalPipe],
+  imports: [FormsModule, DatePipe, DecimalPipe, SupplyComponent, OperationsHeaderComponent],
   templateUrl: './inventory.component.html',
   styleUrl: './inventory.component.css'
 })
@@ -46,7 +48,7 @@ export class InventoryComponent implements OnInit {
     'Packaging'
   ];
 
-  readonly activeTab = signal<'stock' | 'catalog' | 'recipes' | 'ledger'>('stock');
+  readonly activeTab = signal<'stock' | 'catalog' | 'recipes' | 'ledger' | 'supply'>('stock');
   readonly drawerError = signal<string | null>(null);
 
   readonly restockTarget = signal<OutletStockItem | null>(null);
@@ -92,15 +94,51 @@ export class InventoryComponent implements OnInit {
   };
 
   readonly selectedRecipeMenuItemId = signal<string | null>(null);
+  readonly selectedRecipeVariantId = signal<string | null>(null);
   readonly recipeDraftLines = signal<RecipeIngredientInput[]>([]);
+  readonly selectedRecipeDish = computed(() => {
+    const id = this.selectedRecipeMenuItemId();
+    return id ? this.store.menuItems().find((m) => m.id === id) ?? null : null;
+  });
+  readonly selectedRecipeVariants = computed(() => this.selectedRecipeDish()?.variants ?? []);
+  readonly sellingPrice = signal<number | null>(null);
+  readonly recipeCost = computed(() => {
+    const dish = this.selectedRecipeDish();
+    const outlet = this.store.selectedOutletId();
+    const lines = this.recipeLinesForDish();
+    if (!dish || !outlet || !lines.length) return null;
+    const stock = new Map(this.store.stock().filter(item => item.outletId === outlet)
+      .map(item => [item.inventoryItemId, item]));
+    const scale = { kg: 1000, g: 1, l: 1000, ml: 1, pcs: 1 };
+    const family = { kg: 'mass', g: 'mass', l: 'volume', ml: 'volume', pcs: 'pieces' };
+    let cost = 0;
+    for (const line of lines) {
+      const ingredient = stock.get(line.inventoryItemId);
+      if (!ingredient || ingredient.avgUnitCost <= 0 || family[line.unit] !== family[ingredient.baseUnit]) return null;
+      cost += line.quantityRequired * ingredient.avgUnitCost * scale[line.unit] / scale[ingredient.baseUnit];
+    }
+    return cost;
+  });
+  readonly shortages = computed(() => this.store.stock()
+    .filter(item => item.outletId === this.store.selectedOutletId() && item.stockLevel !== 'healthy')
+    .sort((a,b) => (b.parLevel - b.quantityOnHand) - (a.parLevel - a.quantityOnHand)));
   readonly recipeLinesForDish = computed(() => {
     const id = this.selectedRecipeMenuItemId();
-    return id ? this.store.recipes().filter((r) => r.menuItemId === id) : [];
+    const variantId = this.selectedRecipeVariantId();
+    return id
+      ? this.store.recipes().filter((r) => r.menuItemId === id && (r.variantId ?? null) === variantId)
+      : [];
   });
 
   private initialized = false;
 
   constructor() {
+    effect(() => {
+      this.selectedRecipeMenuItemId();
+      this.selectedRecipeVariantId();
+      this.store.selectedOutletId();
+      this.sellingPrice.set(null);
+    });
     effect(() => {
       const outletId = this.outletSelection.selected()?.id ?? null;
       if (this.initialized) {
@@ -316,18 +354,30 @@ export class InventoryComponent implements OnInit {
 
   selectRecipeDish(menuItemId: string | null): void {
     this.selectedRecipeMenuItemId.set(menuItemId);
+    this.selectedRecipeVariantId.set(null);
+    this.loadDraftLinesForSelection();
+  }
+
+  selectRecipeVariant(variantId: string | null): void {
+    this.selectedRecipeVariantId.set(variantId || null);
+    this.loadDraftLinesForSelection();
+  }
+
+  private loadDraftLinesForSelection(): void {
+    const menuItemId = this.selectedRecipeMenuItemId();
+    const variantId = this.selectedRecipeVariantId();
     if (!menuItemId) {
       this.recipeDraftLines.set([]);
       return;
     }
     const existing = this.store
       .recipes()
-      .filter((r) => r.menuItemId === menuItemId)
+      .filter((r) => r.menuItemId === menuItemId && (r.variantId ?? null) === variantId)
       .map((r) => ({
         inventoryItemId: r.inventoryItemId,
         quantityRequired: r.quantityRequired,
         unit: r.unit,
-        variantId: r.variantId
+        variantId
       }));
     this.recipeDraftLines.set(existing);
   }
@@ -335,9 +385,10 @@ export class InventoryComponent implements OnInit {
   addRecipeLine(): void {
     const firstIng = this.store.items()[0];
     if (!firstIng) return;
+    const variantId = this.selectedRecipeVariantId();
     this.recipeDraftLines.update((lines) => [
       ...lines,
-      { inventoryItemId: firstIng.id, quantityRequired: 0.1, unit: firstIng.baseUnit, variantId: null }
+      { inventoryItemId: firstIng.id, quantityRequired: 0.1, unit: firstIng.baseUnit, variantId }
     ]);
   }
 
@@ -357,13 +408,22 @@ export class InventoryComponent implements OnInit {
   async saveRecipe(): Promise<void> {
     const dishId = this.selectedRecipeMenuItemId();
     if (!dishId) return;
-    await this.store.saveRecipe(
-      dishId,
-      this.recipeDraftLines().map((l) => ({
-        ...l,
-        quantityRequired: Number(l.quantityRequired)
-      }))
-    );
+    const variantId = this.selectedRecipeVariantId();
+    const otherVariantLines: RecipeIngredientInput[] = this.store
+      .recipes()
+      .filter((r) => r.menuItemId === dishId && (r.variantId ?? null) !== variantId)
+      .map((r) => ({
+        inventoryItemId: r.inventoryItemId,
+        quantityRequired: r.quantityRequired,
+        unit: r.unit,
+        variantId: r.variantId
+      }));
+    const currentLines: RecipeIngredientInput[] = this.recipeDraftLines().map((l) => ({
+      ...l,
+      variantId,
+      quantityRequired: Number(l.quantityRequired)
+    }));
+    await this.store.saveRecipe(dishId, [...otherVariantLines, ...currentLines]);
   }
 
   exportCsv(): void {

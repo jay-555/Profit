@@ -5,18 +5,19 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { Permission } from '../../core/models/rbac.models';
 import { MemberAccess, TenantRolesService, permissionLabel } from '../../core/tenant/tenant-roles.service';
 import { TenantService } from '../../core/tenant/tenant.service';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 
 @Component({
   selector: 'app-member-access',
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, OperationsHeaderComponent],
   styles: [`.access-form { display: grid; gap: .75rem; max-width: 32rem; }
     label { display: grid; gap: .25rem; }`],
   template: `
-    <div class="book-page">
-      <header class="book-bar">
-        <h1 class="book-title">Staff access</h1>
-        <div class="book-actions"><a routerLink="/members">Back to Team</a></div>
-      </header>
+    <div class="ops-page">
+      <nav aria-label="Breadcrumb"><a routerLink="/members">Team</a> / Staff access</nav>
+      <app-operations-header outlet="Restaurant team" heading="Staff access"
+        detail="Change individual permissions here. Manage outlet assignments from Team." />
       @if (error()) { <p class="alert-error" role="alert">{{ error() }}</p> }
       @if (status()) { <p role="status">{{ status() }}</p> }
       @if (current(); as access) {
@@ -47,7 +48,12 @@ import { TenantService } from '../../core/tenant/tenant.service';
                 <label>Expires (local time)<input class="desk-input" type="datetime-local" name="expires" [(ngModel)]="expiry" [disabled]="busy()" /></label>
                 <label>Reason<textarea class="desk-input" name="reason" [(ngModel)]="reason" maxlength="500" [disabled]="busy()"></textarea></label>
               }
-              <div class="book-actions"><button class="book-primary" type="submit" [disabled]="busy()">Save access</button></div>
+              <p class="book-note" aria-live="polite">
+                {{ labelFor(selection) }} will be
+                {{ (action === 'inherit' ? access.rolePermissions.includes(selection) : action === 'allow') ? 'allowed' : 'blocked' }}
+                {{ action === 'inherit' ? 'by the role.' : expiry ? 'until the selected expiry.' : 'with no expiry.' }}
+              </p>
+              <div class="book-actions"><button class="book-primary" type="submit" [disabled]="busy()">{{ busy() ? 'Saving…' : 'Save access' }}</button></div>
             }
           </form>
         </section>
@@ -73,6 +79,7 @@ export class MemberAccessComponent {
   private readonly api = inject(TenantRolesService);
   private readonly tenant = inject(TenantService);
   private readonly route = inject(ActivatedRoute);
+  private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
   private generation = 0;
 
   readonly current = signal<MemberAccess | null>(null);
@@ -96,7 +103,7 @@ export class MemberAccessComponent {
       this.status.set('');
       this.busy.set(false);
       this.selection = '';
-      if (tenant) void this.load(generation);
+      if (tenant && this.memberId) void this.load(generation);
     });
     inject(DestroyRef).onDestroy(() => this.generation++);
   }
@@ -124,6 +131,10 @@ export class MemberAccessComponent {
     this.busy.set(true);
     try {
       const allowed = this.action === 'inherit' ? null : this.action === 'allow';
+      if (allowed !== null && this.expiry && !(Date.parse(this.expiry) > Date.now())) {
+        this.error.set('Choose a future expiry or clear the date for ongoing access.');
+        return;
+      }
       const expires = allowed !== null && this.expiry ? new Date(this.expiry).toISOString() : null;
       await this.api.setOverride(this.memberId, key, allowed, expires, allowed === null ? null : this.reason || null);
       if (generation !== this.generation) return;
@@ -138,7 +149,7 @@ export class MemberAccessComponent {
   }
 
   private get memberId(): string {
-    return this.route.snapshot.paramMap.get('memberId') ?? '';
+    return this.params().get('memberId') ?? '';
   }
 
   private async load(generation: number): Promise<void> {

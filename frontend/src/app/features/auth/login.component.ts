@@ -35,14 +35,36 @@ import { TenantService } from '../../core/tenant/tenant.service';
           <div>
             <p class="auth-kicker">Account access</p>
             <h1 class="auth-title">Sign in</h1>
-            <p class="auth-sub">Sign in with your work email and password.</p>
+            <p class="auth-sub">{{staff ? 'Use your employee ID and six-digit PIN.' : 'Sign in with your work email and password.'}}</p>
           </div>
 
+          <div class="auth-tabs" role="group" aria-label="Sign-in method">
+            <button class="auth-tab" type="button" [disabled]="submitting()" [attr.aria-pressed]="!staff" [class.is-active]="!staff" (click)="switchMode(false)">Email</button>
+            <button class="auth-tab" type="button" [disabled]="submitting()" [attr.aria-pressed]="staff" [class.is-active]="staff" (click)="switchMode(true)">Staff PIN</button>
+          </div>
           @if (errorMessage()) {
             <div class="auth-alert is-error" role="alert">{{ errorMessage() }}</div>
           }
 
           <form (ngSubmit)="onSubmit()" #loginForm="ngForm" style="display: flex; flex-direction: column; gap: 12px;">
+            @if(staff){
+              <label class="auth-field">Employee ID
+                <input class="auth-input" name="employee" required autocomplete="username" [(ngModel)]="employeeId" placeholder="EMP…" />
+              </label>
+              <label class="auth-field">{{first ? 'Temporary PIN' : 'PIN'}}
+                <input class="auth-input" name="pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required autocomplete="current-password" [(ngModel)]="pin"/>
+              </label>
+              <label><input type="checkbox" name="first" [(ngModel)]="first"/> First sign-in or PIN reset</label>
+              @if(first){
+                <label class="auth-field">One-time setup code
+                  <input class="auth-input" name="code" required autocomplete="off" [(ngModel)]="code"/>
+                </label>
+                <label class="auth-field">Choose your own six-digit PIN
+                  <input class="auth-input" name="newPin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required autocomplete="new-password" [(ngModel)]="newPin"/>
+                </label>
+                <p class="auth-sub">Use a different PIN from the temporary one. Only pair a trusted browser.</p>
+              }
+            } @else {
             <label class="auth-field">
               Work Email
               <input
@@ -68,15 +90,18 @@ import { TenantService } from '../../core/tenant/tenant.service';
                 autocomplete="current-password" />
             </label>
 
+            }
             <button type="submit" class="auth-primary" [disabled]="submitting() || !loginForm.valid">
               {{ submitting() ? 'Signing in...' : 'Sign In to Workspace' }}
             </button>
           </form>
 
+          @if(staff){<p class="auth-sub">Forgot your PIN or changed devices? Ask the owner to reset access.</p>} @else {
           <div class="auth-footer">
             <a routerLink="/forgot-password">Forgot password?</a>
             <a routerLink="/register">Create account →</a>
           </div>
+          }
         </section>
       </div>
     </main>
@@ -89,6 +114,17 @@ export class LoginComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
+  staff=false;
+  first=false;
+  employeeId='';
+  pin='';
+  code='';
+  newPin='';
+  switchMode(staff:boolean){
+    this.staff=staff;
+    this.errorMessage.set(null);
+    this.pin=this.code=this.newPin=this.password='';
+  }
   email = '';
   password = '';
 
@@ -106,7 +142,8 @@ export class LoginComponent implements OnInit {
     this.submitting.set(true);
 
     try {
-      const result = await this.authService.login({
+      const result = this.staff ? await this.authService.loginStaff(this.employeeId.trim().toUpperCase(),this.pin,
+        this.first ? this.code.trim().toUpperCase() : '',this.first ? this.newPin : '') : await this.authService.login({
         email: this.email.trim(),
         password: this.password
       });
@@ -116,7 +153,8 @@ export class LoginComponent implements OnInit {
         return;
       }
 
-      const isPlatformAdmin = await this.adminService.checkAccess();
+      this.pin=this.code=this.newPin='';
+      const isPlatformAdmin = !this.staff && await this.adminService.checkAccess();
       if (isPlatformAdmin) {
         await this.router.navigateByUrl('/super-admin');
         return;

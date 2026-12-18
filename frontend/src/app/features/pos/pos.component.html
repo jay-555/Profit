@@ -1,27 +1,114 @@
-<section class="pos-page">
- <header class="pos-header"><div><p class="book-note">OPERATIONS · POS</p><h1 class="book-title">Point of Sale</h1></div><span class="demo-tag">Dine-in workspace</span></header>
- <p class="demo-banner" role="status">Select an active dining session to open the live menu and order workspace. Orders are saved to the server when the service is enabled.</p>
- @if(!allowed()){<p role="alert">POS access is unavailable.</p>}
- @else if(!scope()){<section class="book-card"><h2>{{outlets.loading()?'Loading outlet…':'Select an outlet'}}</h2><p>Choose an accessible outlet using the restaurant header.</p>@if(outlets.error()){<p role="alert">{{outlets.error()}}</p>}</section>}
- @else{
- <div class="pos-context book-card"><div><small>Active outlet</small><strong>{{outlets.selected()?.name}}</strong></div><div class="mode"><button type="button" aria-pressed="true">Dine-in</button><button type="button" disabled>Takeaway</button><button type="button" disabled>Delivery</button></div><label>Dining table<select class="desk-input" [value]="table()" [disabled]="opening()||!!floor()?.loading||!!floor()?.error" (change)="selectTable($any($event.target).value)"><option value="">Select dining table</option>@for(t of rows();track t.tableId){<option [value]="t.tableId" [disabled]="t.status==='cleaning'">{{t.areaName}} · {{t.label}} · {{t.status}} · {{t.seats}} seats</option>}</select></label><button type="button" [disabled]="opening()||!!floor()?.loading" (click)="refreshFloor()">Refresh tables</button><button type="button" [disabled]="opening()" (click)="reset()">Clear selection</button></div>
- @if(floor()?.loading){<p role="status">Loading dining tables…</p>}
- @if(floor()?.error){<p role="alert">{{floor()?.error}}</p>}
- @if(floor()&&!floor()?.loading&&!floor()?.error&&!rows().length){<p role="status">No dining tables configured for this outlet.</p>}
- @if(selectedTable();as t){
- <section class="book-card pos-session"><h2>{{t.label}} · {{t.status}}</h2>
- @if(t.status==='available'&&canOpen()){
- <p>Opening a dining session is a real operation.</p>
- <label>Number of guests<input class="desk-input" type="number" min="1" [max]="t.seats" [value]="guests()" [disabled]="opening()" (input)="guests.set($any($event.target).valueAsNumber)"></label>
- @if(canCustomer()){ @if(diningScope();as ctx){<app-dining-customer [scope]="ctx" [disabled]="opening()||!!floor()?.loading||!!floor()?.error" (customerChange)="customer.set($event)" />}}
- <button class="book-primary" type="button" [disabled]="opening()||!!floor()?.loading||!!floor()?.error||guests()<1||guests()>t.seats||guests()%1!==0" (click)="openSession()">Open dining session</button>
- }@else if(t.status==='occupied'&&session()){
- <p>{{t.guestCount}} session guests</p>
- @if(canCustomer()){ @if(diningScope();as ctx){<app-dining-customer [scope]="ctx" [sessionId]="session()!" [disabled]="opening()||!!floor()?.loading||!!floor()?.error" />}}
- @if(diningScope();as ctx){<a [routerLink]="['/pos/session',session()]" [queryParams]="{outlet:ctx.outletId}">Open POS order workspace</a>}
- }@else{<p>Opening this table requires table management permission.</p>}
- </section>}
- @if(diningNotice()){<p role="status">{{diningNotice()}}</p>}
- @if(!session()){<section class="book-card pos-session"><h2>Start or resume an order</h2><p>Select an occupied table or open an available table to continue to the live menu and cart.</p></section>}
- }
+<section class="ops-page pos-floor">
+  <app-operations-header heading="Point of sale"
+    [outlet]="scope() ? (outlets.selected()?.name || 'Dine-in') : 'Select an outlet'"
+    detail="Choose a table to start a dine-in order or resume an open session."
+    [action]="scope() ? 'Refresh tables' : ''" [disabled]="opening() || !!floor()?.loading"
+    (refresh)="refreshFloor()" />
+
+  @if (!allowed()) {
+    <app-page-state kind="error" heading="POS access is unavailable" detail="Check your outlet and role with your manager." />
+  } @else if (!scope()) {
+    @if (outlets.error()) {
+      <app-page-state kind="error" heading="Unable to load outlets" [detail]="outlets.error()"
+        actionLabel="Try again" (action)="outlets.reload()" />
+    } @else if (outlets.loading()) {
+      <app-page-state kind="loading" heading="Loading outlet…" />
+    } @else {
+      <app-page-state kind="empty" heading="Select an outlet" detail="Choose an outlet in the restaurant header." />
+    }
+  } @else if (floor()?.error) {
+    <app-page-state kind="error" heading="Unable to load dining tables" [detail]="floor()?.error || ''"
+      actionLabel="Try again" (action)="refreshFloor()" />
+  } @else if (!floor() || (floor()?.loading && !rows().length)) {
+    <app-page-state kind="loading" heading="Loading dining tables…" />
+  } @else if (!rows().length) {
+    <app-page-state kind="empty" heading="No tables configured" detail="Add tables in dining setup for this outlet." />
+  } @else {
+    @if (diningNotice()) { <p class="desk-alert" role="status">{{ diningNotice() }}</p> }
+    @if (selectedTable(); as t) {
+      <section class="ops-panel session" [attr.data-status]="t.status">
+        <div class="ops-panel-head">
+          <div>
+            <h2 class="ops-panel-title">{{ t.areaName }} · {{ t.label }}</h2>
+            <p class="ops-panel-sub">{{ t.seats }} seats</p>
+          </div>
+          <span class="live-status">{{ t.status }}</span>
+        </div>
+        <div class="ops-panel-body">
+          @if (t.status === 'available' && canOpen()) {
+            <label>Number of guests
+              <input class="desk-input" type="number" min="1" [max]="t.seats" [value]="guests()"
+                [disabled]="opening() || !!floor()?.loading" (input)="guests.set($any($event.target).valueAsNumber)" />
+            </label>
+            <div class="guest-presets" role="group" aria-label="Quick guest count">
+              @for (count of [1,2,3,4,5,6]; track count) {
+                @if (count <= t.seats) {
+                  <button type="button" [attr.aria-pressed]="guests()===count" [disabled]="opening() || !!floor()?.loading" (click)="guests.set(count)">{{count}}</button>
+                }
+              }
+            </div>
+            @if (guests() < 1 || guests() > t.seats || guests() % 1 !== 0) {
+              <p role="alert">Enter a whole number from 1 to {{ t.seats }}.</p>
+            }
+            @if (canCustomer()) {
+              @if (diningScope(); as ctx) {
+                <app-dining-customer [scope]="ctx" [disabled]="opening() || !!floor()?.loading"
+                  (customerChange)="customer.set($event)" />
+              }
+            }
+          } @else if (t.status === 'occupied' && session()) {
+            <p>{{ t.guestCount }} guests in this session</p>
+            @if (canCustomer()) {
+              @if (diningScope(); as ctx) {
+                <app-dining-customer [scope]="ctx" [sessionId]="session()!" [disabled]="!!floor()?.loading" />
+              }
+            }
+          } @else {
+            <p>{{ t.status === 'occupied' ? 'Session unavailable. Refresh the tables.' : 'Ask a team member with table management access to open this table.' }}</p>
+          }
+          <div class="book-actions">
+            <button type="button" [disabled]="opening()" (click)="reset()">Change table</button>
+            @if (t.status === 'available' && canOpen()) {
+              <button type="button" class="book-primary"
+                [disabled]="opening() || !!floor()?.loading || guests() < 1 || guests() > t.seats || guests() % 1 !== 0"
+                (click)="openSession()">{{ opening() ? 'Opening…' : 'Open table and order' }}</button>
+            } @else if (session() && !floor()?.loading) {
+              <a class="book-primary" [routerLink]="['/pos/session', session()]"
+                [queryParams]="{outlet: diningScope()?.outletId}">Open order</a>
+            }
+          </div>
+        </div>
+      </section>
+    } @else {
+      <app-floor-filter [tables]="rows()" [(status)]="status" [(query)]="query"
+        [disabled]="!!floor()?.loading || opening()">
+        @if (areas().length > 1 || area()) {
+          <label class="area-select">Area
+            <select class="desk-input" [value]="area()" [disabled]="!!floor()?.loading" (change)="area.set($any($event.target).value)">
+              <option value="">All areas</option>
+              @for (name of areas(); track name) { <option [value]="name">{{name}}</option> }
+            </select>
+          </label>
+        }
+      </app-floor-filter>
+      <div class="floor-summary"><strong aria-live="polite">{{visibleTables().length}} of {{rows().length}} tables</strong>
+        @if (query() || area() || status() !== 'all') { <button type="button" (click)="clearFilters()">Clear filters</button> }
+      </div>
+      @if (visibleTables().length) {
+        <div class="live-grid" role="group" aria-label="Dining tables">
+          @for (t of visibleTables(); track t.tableId) {
+            <button type="button" class="live-table" [attr.data-status]="t.status"
+              [disabled]="opening() || !!floor()?.loading || t.status === 'cleaning'" (click)="enterTable(t)">
+              <span class="live-status">{{ t.status }}</span>
+              <strong>{{ t.label }}</strong>
+              <span>{{ t.areaName }} · {{ t.seats }} seats</span>
+              <span class="table-action">{{ t.status === 'occupied' ? t.guestCount + ' guests · Open POS' : t.status === 'cleaning' ? 'Unavailable' : 'Select table' }}</span>
+            </button>
+          }
+        </div>
+      } @else {
+        <app-page-state kind="empty" heading="No matching tables" actionLabel="Clear filters" (action)="clearFilters()" />
+      }
+    }
+  }
 </section>

@@ -40,6 +40,18 @@ describe('SuperAdminRestaurantsComponent', () => {
     expect(text).toContain('Meera Jain');
   });
 
+  it('combines the access filter with search and clears both without changing access', () => {
+    const page = fixture.componentInstance;
+    page.access.set('inactive');
+    expect(page.filteredRestaurants().map(r => r.tenantId)).toEqual(['bazaar']);
+    page.searchQuery.set('Amber');
+    fixture.detectChanges();
+    expect(page.filteredRestaurants()).toEqual([]);
+    fixture.nativeElement.querySelector('.directory-count button').click();
+    expect(page.filteredRestaurants().length).toBe(2);
+    expect(platform.setRestaurantStatus).not.toHaveBeenCalled();
+  });
+
   it('filters by primary admin email', () => {
     fixture.componentInstance.searchQuery.set('meera@bazaar.test');
     fixture.detectChanges();
@@ -79,7 +91,8 @@ describe('SuperAdminRestaurantsComponent', () => {
     fixture.componentInstance.searchQuery.set('bazaar');
     fixture.detectChanges();
 
-    const activate = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
+    const activate = fixture.nativeElement.querySelector('tbody .book-row-actions button') as HTMLButtonElement;
+    expect(activate.textContent).toContain('Activate');
     activate.click();
     await fixture.whenStable();
     fixture.detectChanges();

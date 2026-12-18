@@ -1,6 +1,8 @@
-<div class="book-page">
+<div class="ops-page">
+  <app-operations-header heading="Roles &amp; permissions" [outlet]="tenant.activeTenant()?.name || 'Restaurant'"
+    detail="Define what each role can do. Assign a default role or an outlet override from Team." />
   <header class="book-bar">
-    <h1 class="book-title">Roles &amp; Permissions</h1>
+    <strong>{{ roles().length }} restaurant roles</strong>
     <div class="book-actions">
       @if (canManage()) {
         <button class="book-primary" type="button" [disabled]="loading() || busy()" (click)="select(null)">Create role</button>
@@ -40,6 +42,22 @@
                   <small id="role-key-help">A name such as Floor captain is saved as floor_captain. Use letters, numbers, and underscores.</small>
                 }
               </div>
+            }
+            <div class="permission-tools">
+              <input type="search" class="desk-input" aria-label="Find permissions" placeholder="Find permissions"
+                [value]="permissionSearch()" (input)="permissionSearch.set($any($event.target).value)" />
+              <label><input type="checkbox" [checked]="selectedOnly()" (change)="selectedOnly.set($any($event.target).checked)" />
+                Selected only ({{ form.grants.length }})</label>
+            </div>
+            @if (!groups().length) { <p role="status">No permissions match these filters.</p> }
+            @if (grantChanges(); as changes) {
+              @if (editable() && (changes.added.length || changes.removed.length)) {
+                <div class="grant-summary" role="status">
+                  @if (changes.added.length) { <p><strong>Grant</strong> · {{ changes.added.join(', ') }}</p> }
+                  @if (changes.removed.length) { <p><strong>Remove</strong> · {{ changes.removed.join(', ') }}</p> }
+                  @if (form.role) { <p class="book-note">Saving updates everyone assigned this role.</p> }
+                </div>
+              }
             }
             <div class="grants">
               @for (group of groups(); track group[0]) {

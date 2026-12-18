@@ -1,0 +1,103 @@
+<section class="payment" aria-label="Payment recording" [attr.aria-busy]="busy() || loading()">
+  <h3>Payments</h3>
+  @if (error()) { <p role="alert" class="desk-alert is-error">{{ error() }}</p> }
+  @if (loading()) { <p role="status">Checking payments…</p> }
+  @if (ledger(); as l) {
+    <div class="balance" [class.settled]="l.remainingMinor === 0" role="status" aria-atomic="true">
+      <span>{{ l.remainingMinor ? 'Balance due' : 'Paid in full' }}</span>
+      <strong>{{ l.remainingMinor / 100 | currency:'INR' }}</strong>
+      <span>Recorded {{ l.paidMinor / 100 | currency:'INR' }} of {{ l.totalMinor / 100 | currency:'INR' }}</span>
+    </div>
+    @if (l.payments.length) {
+      <details>
+        <summary>Recorded payments ({{ l.payments.length }})</summary>
+        @for (p of l.payments; track p.id) {
+          <article>
+            <strong>{{ methodLabel(p.method) }} · {{ p.amountMinor / 100 | currency:'INR' }}</strong>
+            <p>{{ p.recordedAt | date:'dd MMM, HH:mm':'+0530' }} IST · Balance {{ p.remainingMinor / 100 | currency:'INR' }}</p>
+            @if (p.cashTenderedMinor !== null) {
+              <p>Received {{ p.cashTenderedMinor / 100 | currency:'INR' }} · Change {{ p.changeMinor / 100 | currency:'INR' }}</p>
+            }
+          </article>
+        }
+      </details>
+    }
+    @if (!loading() && l.remainingMinor && !attempt() && !error() && !eligible()) {
+      <p role="status">{{ canCollect() ? 'No payment methods enabled. Check billing setup.' : 'Your role can view payments only.' }}</p>
+    }
+  }
+  @if (busy()) {
+    <p role="status">Recording payment…</p>
+  } @else if (attempt(); as pending) {
+    <p role="status">Check the {{ labels[pending.method] }} payment of {{ pending.amountMinor / 100 | currency:'INR' }}. Do not collect again.</p>
+    <button type="button" [disabled]="loading() || disabled() || blocked() || accessDenied() || !canCollect()" (click)="submit()">Recover payment</button>
+  } @else if (eligible()) {
+    @if (ledger(); as l) {
+      <label>Split remaining balance
+        <select class="desk-input" [value]="splitCount()" [disabled]="locked()" (change)="selectShares(+$any($event.target).value)">
+          <option value="1">Full or custom amount</option>
+          @for (count of counts; track count) {
+            @if (count <= l.remainingMinor) {
+              <option [value]="count" [selected]="splitCount() === count">{{ count }} equal shares</option>
+            }
+          }
+        </select>
+      </label>
+      @if (shares().length) {
+        <p class="book-note">Record one share at a time. {{ splitCount() }} left, each
+          {{ shares()[shares().length - 1] / 100 | currency:'INR' }}@if (shares()[0] !== shares()[shares().length - 1]) { or {{ shares()[0] / 100 | currency:'INR' }}}.</p>
+      }
+      <label>Payment amount (₹)
+        <input class="desk-input" inputmode="decimal" autocomplete="off" [value]="amountText()" [disabled]="locked()"
+          (input)="editAmount($any($event.target).value)" />
+      </label>
+      <div class="quick">
+        <button type="button" [disabled]="locked()" (click)="selectShares(1)">Full balance</button>
+        @if (l.remainingMinor >= 2) {
+          <button type="button" [disabled]="locked()" (click)="selectShares(2)">Split in two</button>
+        }
+      </div>
+      @if (requestedAmountMinor() === null) {
+        <p role="alert">Enter ₹0.01 to {{ l.remainingMinor / 100 | currency:'INR' }} with up to two decimal places.</p>
+      }
+    }
+    <fieldset>
+      <legend>Payment method</legend>
+      @for (m of enabled(); track m) {
+        <label class="choice">
+          <input type="radio" [name]="'payment-' + billId()" [checked]="method() === m" [disabled]="locked()" (change)="choose(m)" />
+          {{ labels[m] }}
+        </label>
+      }
+    </fieldset>
+    @if (method() === 'cash') {
+      <label>Cash received (₹)
+        <input class="desk-input" inputmode="decimal" autocomplete="off" [value]="tender()" [disabled]="locked()"
+          (input)="tender.set($any($event.target).value)" />
+      </label>
+      <button type="button" [disabled]="locked() || !requestedAmountMinor()" (click)="exactCash()">Exact cash</button>
+      @if (change() !== null) {
+        <p role="status">Change to return <strong>{{ change()! / 100 | currency:'INR' }}</strong></p>
+      } @else if (tender() && requestedAmountMinor()) {
+        <p role="alert">Enter cash received covering this payment.</p>
+      }
+    } @else if (method()) {
+      <p class="book-note">Verify the {{ labels[method()!] }} transaction on your device before recording it here.</p>
+    }
+    @if (balanceAfter() !== null) {
+      <div class="review" role="status">
+        @if (review() && method()) {
+          <strong>{{ labels[method()!] }} · {{ requestedAmountMinor()! / 100 | currency:'INR' }}</strong>
+        }
+        <p>Balance after payment <strong>{{ balanceAfter()! / 100 | currency:'INR' }}</strong></p>
+      </div>
+    }
+    @if (review()) {
+      <button data-payment-confirm class="book-primary" type="button" [disabled]="!valid() || disabled()" (click)="submit()">Confirm payment recording</button>
+      <button type="button" (click)="backFromReview()">Edit payment</button>
+    } @else {
+      <button data-payment-review class="book-primary" type="button" [disabled]="!valid() || disabled()" (click)="beginReview()">Review payment</button>
+    }
+  }
+  <button type="button" [disabled]="busy() || loading() || disabled() || review()" (click)="refresh()">Refresh payment ledger</button>
+</section>

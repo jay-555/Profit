@@ -1,14 +1,21 @@
 const { test, expect } = require('@playwright/test');
 const { installOwner } = require('../fixtures/owner.cjs');
 test('owner restores outlet selection across reload',async ({context,page})=>{
-  const fixture=await installOwner(context);
+  const fixture=await installOwner(context,{preselect:false});
   await page.goto('/');
+  await expect(page.getByRole('heading',{name:'Select an outlet'})).toBeVisible();
+  expect(fixture.requests.some(r=>r.path.endsWith('/dashboard/summary'))).toBeFalsy();
+  await page.getByRole('button',{name:'Main hall',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Operations Overview'})).toBeVisible();
   await expect(page.getByRole('link',{name:'Live Tables',exact:true})).toBeVisible();
   const selector=page.getByLabel('Active outlet');
   await expect(selector).toHaveValue(fixture.outlets[0].id);
   await expect(selector).toBeEnabled();
+  const peer=await context.newPage();
+  await peer.goto('/pos');
+  await expect(peer.getByLabel('Active outlet')).toHaveValue(fixture.outlets[0].id);
   await selector.selectOption(fixture.outlets[1].id);
+  await expect(peer.getByLabel('Active outlet')).toHaveValue(fixture.outlets[1].id);
   await expect(selector).toHaveValue(fixture.outlets[1].id);
   await expect(selector).toBeEnabled();
   await page.reload();

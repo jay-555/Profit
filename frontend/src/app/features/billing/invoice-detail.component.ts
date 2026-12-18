@@ -1,3 +1,5 @@
+import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
+import { BillTotalsComponent } from './bill-totals.component';
 import { Component, ChangeDetectionStrategy, computed, effect, inject, signal, untracked } from '@angular/core';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
@@ -23,7 +25,7 @@ export function validDetail(b:BillDetail,id:string):boolean{
  const t=b?.totals;
  return !!b&&b.id===id&&uuid.test(b.orderId)&&b.currency==='INR'&&['issued','partially_paid','paid'].includes(b.status)&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&Number.isFinite(Date.parse(b.issuedAt))&&Number.isSafeInteger(b.version)&&b.version>=0&&!!t&&[t.subtotalMinor,t.discountMinor,t.serviceMinor,t.taxableMinor,t.taxMinor,t.totalMinor].every(minor)&&Number.isInteger(t.roundingMinor)&&t.roundingMinor>=-49&&t.roundingMinor<=50&&t.taxableMinor+t.taxMinor+t.roundingMinor===t.totalMinor&&Array.isArray(b.lines)&&b.lines.length>0&&b.lines.length<=1000&&b.lines.every(l=>!!l&&uuid.test(l.orderItemId)&&typeof l.itemName==='string'&&Number.isInteger(l.quantity)&&l.quantity>=1&&l.quantity<=99&&minor(l.unitMinor)&&minor(l.totalMinor)&&Array.isArray(l.taxComponents)&&l.taxComponents.every(c=>!!c&&['CGST','SGST','IGST'].includes(c.code)&&minor(c.amountMinor)&&Number.isInteger(c.rateBps)));
 }
-@Component({standalone:true,imports:[CurrencyPipe,DatePipe,RouterLink,BillReceiptComponent],templateUrl:'./invoice-detail.component.html',styleUrl:'./invoice-history.component.css',changeDetection:ChangeDetectionStrategy.Eager})
+@Component({standalone:true,imports:[OperationsHeaderComponent,BillTotalsComponent,CurrencyPipe,DatePipe,RouterLink,BillReceiptComponent],templateUrl:'./invoice-detail.component.html',styleUrl:'./invoice-history.component.css',changeDetection:ChangeDetectionStrategy.Eager})
 export class InvoiceDetailComponent {
  private readonly route=inject(ActivatedRoute);private readonly auth=inject(AuthService);private readonly tenant=inject(TenantService);private readonly permissions=inject(PermissionService);readonly outlets=inject(OutletSelectionService);private readonly http=inject(HttpClient);
  private readonly params=toSignal(this.route.paramMap,{initialValue:this.route.snapshot.paramMap});

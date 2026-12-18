@@ -3,7 +3,7 @@ import { Routes } from '@angular/router';
 import { platformAdminGuard } from './core/admin/platform-admin.guard';
 import { authGuard } from './core/auth/auth.guard';
 import { guestGuard } from './core/auth/guest.guard';
-import { permissionGuard } from './core/auth/permission.guard';
+import { permissionGuard, tenantPermissionGuard } from './core/auth/permission.guard';
 import { waiterWorkspaceGuard } from './core/auth/waiter-workspace.guard';
 import { setupRequiredGuard } from './core/tenant/setup.guard';
 import { tenantGuard } from './core/tenant/tenant.guard';
@@ -228,19 +228,19 @@ export const routes: Routes = [
       },
       {
         path: 'members',
-        canActivate: [permissionGuard(DESK_ACCESS.team), setupRequiredGuard],
+        canActivate: [tenantPermissionGuard(DESK_ACCESS.team), setupRequiredGuard],
         loadComponent: () =>
           import('./features/members/members.component').then((m) => m.MembersComponent)
       },
       {
         path: 'members/:memberId/access',
-        canActivate: [permissionGuard('roles:read', 'roles:manage', 'members:manage')],
+        canActivate: [tenantPermissionGuard('roles:read', 'roles:manage', 'members:manage')],
         loadComponent: () =>
           import('./features/members/member-access.component').then(m => m.MemberAccessComponent)
       },
       {
         path: 'settings/roles',
-        canActivate: [permissionGuard('roles:read')],
+        canActivate: [tenantPermissionGuard('roles:read')],
         loadComponent: () =>
           import('./features/members/tenant-roles.component').then(m => m.TenantRolesComponent)
       },

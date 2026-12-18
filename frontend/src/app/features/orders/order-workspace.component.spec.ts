@@ -50,6 +50,36 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     }).compileComponents();
   });
 
+  it('combines dish search with outlet availability and clears both filters', fakeAsync(() => {
+    const http = TestBed.inject(HttpClient);
+    const dish = {
+      tenantId: 'tenant-1', categoryId: 'mains', basePrice: 280, isAvailable: true,
+      variants: [], modifierGroups: [], outletOverrides: []
+    };
+    (http.get as unknown as jasmine.Spy).and.callFake((url: string) => {
+      if (url.endsWith('/categories')) return of([{ id: 'mains', tenantId: 'tenant-1', isActive: true }]);
+      if (url.endsWith('/items')) return of([
+        { ...dish, id: 'a', name: 'Paneer tikka' },
+        { ...dish, id: 'b', name: 'Paneer masala', outletOverrides: [
+          { tenantId: 'tenant-1', outletId: 'outlet-1', menuItemId: 'b', isAvailable: false }
+        ] },
+        { ...dish, id: 'c', name: 'Dal' }
+      ]);
+      return of({ variants: [], options: [] });
+    });
+    const fixture = TestBed.createComponent(OrderWorkspaceComponent);
+    fixture.detectChanges();
+    tick();
+    const component = fixture.componentInstance;
+    component.search.set(' PANEER ');
+    component.availableOnly.set(true);
+    expect(component.visible().map(item => item.id)).toEqual(['a']);
+    component.clearMenuFilters();
+    expect(component.visible().length).toBe(3);
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
   function openConfirmedOrder(): ComponentFixture<OrderWorkspaceComponent> {
     tenant.set({ tenantId: 'tenant-1', role: 'cashier', permissions: permissions() });
     const fixture = TestBed.createComponent(OrderWorkspaceComponent);
@@ -61,6 +91,30 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     fixture.detectChanges();
     return fixture;
   }
+
+  it('keeps the menu and checkout mounted when a live update echoes the same order version', fakeAsync(()=>{
+    permissions.set(ROLE_PERMISSIONS.cashier);
+    const fixture=openConfirmedOrder();
+    const component=fixture.componentInstance;
+    const find=(selector:string)=>fixture.nativeElement.querySelector(selector);
+    const menu=find('#pos-menu-search'), checkout=find('app-checkout');
+    expect(menu).toBeTruthy();
+    expect(checkout).toBeTruthy();
+    const requests=TestBed.inject(HttpClient).get as jasmine.Spy;
+    const prior=requests.calls.count();
+    component.search.set('Paneer');
+    component.remoteDirty.set(true);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    expect(component.remoteDirty()).toBeFalse();
+    expect(find('#pos-menu-search')).toBe(menu);
+    expect(find('app-checkout')).toBe(checkout);
+    expect(component.search()).toBe('Paneer');
+    expect(requests.calls.count()).toBe(prior);
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
 
   it('shows read-only checkout without granting financial mutations', fakeAsync(() => {
     permissions.set(['billing:read', 'orders:read', 'menu:read', 'tables:read', 'tenant:read']);

@@ -7,15 +7,22 @@ export const LIVE_TABLES_HUB_BUILDER = new InjectionToken<() => HubConnectionBui
  providedIn: 'root', factory: () => () => new HubConnectionBuilder()
 });
 
+@Injectable({providedIn:'root'})
+export class RealtimeAccess {
+ readonly online=signal(false);
+ readonly revision=signal(0);
+}
+
 @Injectable()
 export class LiveTablesRealtimeService {
+ private readonly access=inject(RealtimeAccess);
  private readonly auth=inject(AuthService);
  private readonly buildHub=inject(LIVE_TABLES_HUB_BUILDER);
  private stopCurrent?:()=>void;
  readonly state=signal<'offline'|'connecting'|'subscribed'|'reconnecting'>('offline');
  readonly lastError=signal<string|null>(null);
 
- connect(tenant:string,outlet:string,user:string,changed:()=>void,ordersChanged?:()=>void,kitchenChanged?:()=>void):()=>void {
+ connect(tenant:string,outlet:string,user:string,changed:()=>void,ordersChanged?:()=>void,kitchenChanged?:()=>void,billingChanged?:()=>void):()=>void {
    this.stopCurrent?.();
    let active=true;
    let retry:ReturnType<typeof setTimeout>|undefined;
@@ -45,15 +52,45 @@ export class LiveTablesRealtimeService {
    const clearKitchen=()=>{if(kitchenTimer!==undefined){clearTimeout(kitchenTimer);kitchenTimer=undefined;}};
    const queueKitchen=()=>{if(!valid()||!subscribed||!kitchenChanged||kitchenTimer!==undefined)return;
      kitchenTimer=setTimeout(()=>{kitchenTimer=undefined;if(valid()&&subscribed)kitchenChanged();},ORDER_COALESCE_MS);};
+   let billingTimer:ReturnType<typeof setTimeout>|undefined;
+   const queueBilling=()=>{
+     if(!valid() || !subscribed || !billingChanged || billingTimer!==undefined)return;
+     billingTimer=setTimeout(()=>{
+       billingTimer=undefined;
+       if(valid() && subscribed)billingChanged();
+     },ORDER_COALESCE_MS);
+   };
+   let poll:ReturnType<typeof setInterval>|undefined;
+   const disconnected=()=>{
+     this.access.online.set(false);
+     subscribed=false;
+     clearOrders();clearKitchen();
+     clearTimeout(billingTimer);billingTimer=undefined;
+     if(valid() && poll===undefined)poll=setInterval(()=>{
+       if(!valid() || subscribed)return;
+       for(const refresh of new Set([changed,ordersChanged,kitchenChanged,billingChanged]))refresh?.();
+     },30000);
+   };
+   const stopPolling=()=>{clearInterval(poll);poll=undefined;};
    const subscribe=async()=>{
      subscribed=false;clearOrders();clearKitchen();
-     await connection.invoke('Subscribe',tenant,outlet);
-     if(valid()){subscribed=true;failures=0;this.lastError.set(null);this.state.set('subscribed');changed();queueOrders();queueKitchen();}
+     const enabled=await connection.invoke<boolean>('Subscribe',tenant,outlet);
+     if(enabled!==true)throw new Error('Live notifications unavailable.');
+     if(valid()){
+       stopPolling();
+       this.access.online.set(true);
+       if(failures || this.state()==='reconnecting')this.access.revision.update(n=>n+1);
+     }
+     if(valid()){subscribed=true;failures=0;this.lastError.set(null);this.state.set('subscribed');changed();queueOrders();queueKitchen();queueBilling();}
    };
+   connection.on('AccessChanged',()=>{
+     if(valid() && subscribed)this.access.revision.update(n=>n+1);
+   });
    connection.on('FloorChanged',()=>{if(valid()&&subscribed)changed();});
    connection.on('OrdersChanged',queueOrders);
    connection.on('KitchenChanged',queueKitchen);
-   connection.onreconnecting(()=>{subscribed=false;clearOrders();clearKitchen();if(valid()){this.lastError.set('Live sync interrupted. Reconnecting...');this.state.set('reconnecting');}});
+   connection.on('BillingChanged',queueBilling);
+   connection.onreconnecting(()=>{disconnected();if(valid()){this.lastError.set('Live sync interrupted. Reconnecting...');this.state.set('reconnecting');}});
    connection.onreconnected(async()=>{
      if(!valid())return;
      try{await subscribe();}catch(err){if(valid()){this.lastError.set(err instanceof Error?err.message:'Live sync subscription failed.');this.state.set('offline');}await connection.stop().catch(()=>{});schedule();}
@@ -71,15 +108,18 @@ export class LiveTablesRealtimeService {
      catch(err){if(valid()){this.lastError.set(err instanceof Error?err.message:'Unable to connect to live updates.');this.state.set('offline');}await connection.stop().catch(()=>{});schedule();}
      finally{starting=false;}
    };
-   connection.onclose((err)=>{subscribed=false;clearOrders();clearKitchen();if(valid()){if(err)this.lastError.set(err.message);this.state.set('offline');schedule();}});
+   connection.onclose((err)=>{disconnected();if(valid()){if(err)this.lastError.set(err.message);this.state.set('offline');schedule();}});
+   disconnected();
    void start();
    const stop=()=>{
      if(!active)return;
-     active=false;subscribed=false;clearOrders();clearKitchen();
+     active=false;disconnected();stopPolling();
      if(retry!==undefined)clearTimeout(retry);
+     connection.off('AccessChanged');
      connection.off('FloorChanged');
      connection.off('OrdersChanged');
      connection.off('KitchenChanged');
+     connection.off('BillingChanged');
      this.state.set('offline');
      void connection.stop().catch(()=>{});
    };

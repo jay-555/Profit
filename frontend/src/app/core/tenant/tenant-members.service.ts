@@ -8,6 +8,12 @@ import {
   UpdateTenantMemberRequest
 } from '../models/rbac.models';
 
+export interface OutletRoleAssignment {
+  outletId: string;
+  roleKey: string | null;
+  roleLabel?: string | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class TenantMembersService {
   private readonly http = inject(HttpClient);
@@ -17,12 +23,12 @@ export class TenantMembersService {
     return firstValueFrom(this.http.get<{id: string; name: string}[]>(`${environment.apiBaseUrl}/tenants/current/outlet-context/available`));
   }
 
-  getAssignments(memberId: string): Promise<{outletIds: string[]}> {
-    return firstValueFrom(this.http.get<{outletIds: string[]}>(`${this.baseUrl}/${memberId}/outlets`));
+  getAssignments(memberId: string): Promise<{outletIds: string[]; assignments?: OutletRoleAssignment[]}> {
+    return firstValueFrom(this.http.get<{outletIds: string[]; assignments?: OutletRoleAssignment[]}>(`${this.baseUrl}/${memberId}/outlets`));
   }
 
-  replaceAssignments(memberId: string, outletIds: string[]): Promise<{outletIds: string[]}> {
-    return firstValueFrom(this.http.put<{outletIds: string[]}>(`${this.baseUrl}/${memberId}/outlets`, {outletIds}));
+  replaceAssignments(memberId: string, outletIds: string[], assignments?: OutletRoleAssignment[]): Promise<{outletIds: string[]; assignments?: OutletRoleAssignment[]}> {
+    return firstValueFrom(this.http.put<{outletIds: string[]; assignments?: OutletRoleAssignment[]}>(`${this.baseUrl}/${memberId}/outlets`, {outletIds, assignments}));
   }
 
   getAssignableRoles(): Promise<{id: string; label: string}[]> {

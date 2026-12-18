@@ -3,24 +3,27 @@ const origin = 'http://127.0.0.1:4200';
 const tenantId = '10000000-0000-0000-0000-000000000001';
 const actor = '20000000-0000-0000-0000-000000000001';
 const outlets = ['30000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002'].map((id,i)=>({id,tenantId,name:i?'Rooftop':'Main hall',isActive:true}));
-const token = 'browser-fixture-only';
+
 // Simulate the API's effective permission contract, rather than relying on client fallback.
 const ownerPermissions = ['tenant:read','tenant:manage','members:read','members:manage','roles:read','roles:manage','tables:read','tables:manage','orders:read','orders:create','orders:update','orders:cancel','kot:read','kot:create','kot:update_status','billing:read','billing:checkout','payments:collect','properties:read','properties:manage','bookings:read','bookings:manage','guests:read','guests:manage','reports:read','menu:read','menu:manage','menu:toggle_availability','inventory:read','inventory:manage'];
 const viewerPermissions = ['tenant:read','properties:read','bookings:read','guests:read','reports:read','menu:read','inventory:read'];
-async function installOwner(context, { role = 'owner', multiple = false, scopedHandler, tenantHandler, recipientHandler, permissions: explicitPermissions, noOutlets = false } = {}) {
+async function installOwner(context, { role = 'owner', actorId = actor, preselect = true, multiple = false, scopedHandler, tenantHandler, recipientHandler, permissions: explicitPermissions, noOutlets = false } = {}) {
   const requests = [];
-  if (!['owner','viewer','cashier_demo'].includes(role)) throw new Error('Unsupported browser fixture role: '+role);
+  const token = actorId === actor ? 'browser-fixture-only' : 'browser-fixture-only-'+actorId;
+  if (!['owner','viewer','cashier_demo'].includes(role) && !(explicitPermissions && ['waiter','manager','cashier','kitchen_staff'].includes(role))) throw new Error('Unsupported browser fixture role: '+role);
   const permissions = explicitPermissions ?? (role === 'owner' ? ownerPermissions : viewerPermissions);
   const tenants = [{tenantId,name:'Fixture Restaurant',slug:'fixture',role,permissions}];
   if (multiple) tenants.push({tenantId:'10000000-0000-0000-0000-000000000002',name:'Second Restaurant',slug:'second',role,permissions});
-  await context.addInitScript(({actor,token})=>{
+  await context.addInitScript(({actor,token,role,initialOutlet,tenantId})=>{
+    const outletKey='hos_outlet_'+actor+'_'+tenantId;
+    if(initialOutlet && !localStorage.getItem(outletKey)) localStorage.setItem(outletKey,initialOutlet);
     const now = Math.floor(Date.now()/1000);
     // Dedicated browserFixture environment uses the placeholder project ref; no real auth token.
     localStorage.setItem('sb-your_project_ref-auth-token',JSON.stringify({
       access_token:token,refresh_token:'fixture-refresh',token_type:'bearer',expires_in:3600,expires_at:now+3600,
-      user:{id:actor,aud:'authenticated',role:'authenticated',email:'owner@example.invalid',app_metadata:{},user_metadata:{},created_at:new Date().toISOString()}
+      user:{id:actor,aud:'authenticated',role:'authenticated',email:role+'@example.invalid',app_metadata:{},user_metadata:{},created_at:new Date().toISOString()}
     }));
-  },{actor,token});
+  },{actor:actorId,token,role,tenantId,initialOutlet:preselect&&!noOutlets?outlets[0].id:null});
   await context.route('**/*',async route=>{
     const url=new URL(route.request().url());
     if(url.origin!==origin) return route.abort();
@@ -38,7 +41,7 @@ async function installOwner(context, { role = 'owner', multiple = false, scopedH
       if(handled) return;
     }
     if(scopedHandler && headers['x-tenant-id']===tenantId && outlets.some(o=>o.id===headers['x-outlet-id'])) {
-      const handled=await scopedHandler({route,url,headers,respond});
+      const handled=await scopedHandler({route,url,headers,respond,actorId,permissions});
       if(handled) return;
     }
     if(route.request().method()!=='GET') return respond({detail:'Unexpected fixture mutation'},405);
@@ -57,3 +60,4 @@ async function installOwner(context, { role = 'owner', multiple = false, scopedH
   return {requests,outlets,tenantId};
 }
 module.exports={installOwner};
+

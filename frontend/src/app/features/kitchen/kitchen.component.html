@@ -1,0 +1,83 @@
+<section class="ops-page kitchen-board">
+  <app-operations-header heading="Kitchen display" [outlet]="scope()?.name || 'Select an outlet'"
+    [detail]="history() ? 'Served tickets by station' : permissions.hasPermission('kot:update_status')
+      ? 'Start preparation, mark dishes ready and confirm service.' : 'View kitchen tickets by station.'"
+    [status]="!scope() ? '' : realtime.state() === 'subscribed' ? 'Live updates on' : 'Checking for new tickets every 30 seconds'"
+    [disabled]="busy() || loading()" [action]="scope() ? 'Refresh kitchen' : ''" (refresh)="refresh()" />
+
+  @if (!scope()) {
+    <p role="status" class="ops-panel ops-empty">Select an outlet with kitchen access.</p>
+  } @else {
+    <div class="toolbar">
+      <label>Kitchen station
+        <select class="desk-input" [value]="station()" [disabled]="busy() || loading()" (change)="changeStation($any($event.target).value)">
+          <option value="">All stations</option>
+          @for (s of stations(); track s.id) { <option [value]="s.id">{{ s.name }}</option> }
+        </select>
+      </label>
+      @if (!history()) {
+        <div class="lane-switch" role="group" aria-label="Focus on ticket status">
+          <button type="button" [attr.aria-pressed]="focusLane()===null" (click)="focusLane.set(null)">All</button>
+          @for (status of lanes(); track status) {
+            <button type="button" [attr.aria-pressed]="focusLane()===status" (click)="focusLane.set(status)">{{status}} · {{visible(status).length}}{{more()[status]?'+':''}}</button>
+          }
+        </div>
+      }
+      <div class="book-actions">
+        <button type="button" [disabled]="busy() || loading()" (click)="toggleHistory()">
+          {{ history() ? 'Show active tickets' : 'Show served history' }}
+        </button>
+      </div>
+    </div>
+    @if (error()) { <p role="alert" class="desk-alert is-error">{{ error() }}</p> }
+    @else if (loading() && !rows().length) { <p role="status">Loading kitchen tickets…</p> }
+    @else {
+      <div class="lanes" [class.history]="history() || !!focusLane()" [attr.aria-busy]="loading()">
+        @for (lane of displayedLanes(); track lane) {
+          @let tickets = visible(lane);
+          <section class="lane" [attr.aria-label]="lane" [attr.data-status]="lane">
+            <h2 class="ops-panel-title">{{ lane }} <span>{{ tickets.length }}{{ more()[lane] ? '+' : '' }}</span></h2>
+            @for (d of tickets; track d.ticket.id) {
+              <article class="ops-panel">
+                <div class="ops-panel-head">
+                  <h3>{{ d.ticket.stationName }}</h3>
+                  <strong>#{{ d.ticket.id.slice(0,8) }}</strong>
+                  <p class="ops-panel-sub">Order {{ d.orderId.slice(0,8) }} · Session {{ d.sessionId.slice(0,8) }}</p>
+                </div>
+                <div class="ops-panel-body">
+                  @for (i of d.lines; track i.id) {
+                    <div class="dish">
+                      <strong><span class="portion">{{ i.quantity }} ×</span> {{ i.itemName }}</strong>
+                      @if (i.variantName) { <p>{{ i.variantName }}</p> }
+                      @for (m of i.modifiers; track $index) { <p>{{ m.groupName }} · {{ m.optionName }}</p> }
+                      @if (i.notes) { <p class="instructions">{{ i.notes }}</p> }
+                    </div>
+                  }
+                  @if (lane !== 'served' && permissions.hasPermission('kot:update_status')) {
+                    <button class="book-primary" type="button" [disabled]="busy() || loading()" (click)="transition(d)">
+                      {{ lane === 'queued' ? 'Start preparation' : lane === 'preparing' ? 'Mark ready' : 'Mark served' }}
+                    </button>
+                  }
+                </div>
+              </article>
+            } @empty { <p class="ops-panel ops-empty">No {{ lane }} tickets on this page.</p> }
+            @if (offsets()[lane] || more()[lane]) {
+              @if (!history()) {
+        <div class="lane-switch" role="group" aria-label="Focus on ticket status">
+          <button type="button" [attr.aria-pressed]="focusLane()===null" (click)="focusLane.set(null)">All</button>
+          @for (status of lanes(); track status) {
+            <button type="button" [attr.aria-pressed]="focusLane()===status" (click)="focusLane.set(status)">{{status}} · {{visible(status).length}}{{more()[status]?'+':''}}</button>
+          }
+        </div>
+      }
+      <div class="book-actions">
+                <button type="button" [disabled]="busy() || offsets()[lane] === 0" (click)="page(lane,-1)">Previous</button>
+                <button type="button" [disabled]="busy() || !more()[lane]" (click)="page(lane,1)">Next</button>
+              </div>
+            }
+          </section>
+        }
+      </div>
+    }
+  }
+</section>

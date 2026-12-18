@@ -14,7 +14,7 @@ import { RegisteredAdmin, RestaurantSummary } from '../../core/models/admin.mode
       <header class="book-bar">
         <div>
           <p class="book-kicker">Platform Super Admin</p>
-          <h1 class="book-title">Fleet overview</h1>
+          <h1 class="book-title">Platform overview</h1>
         </div>
         <div class="book-actions">
           <a routerLink="/super-admin/restaurants">Restaurants</a>
@@ -27,8 +27,8 @@ import { RegisteredAdmin, RestaurantSummary } from '../../core/models/admin.mode
       }
 
       @if (loading()) {
-        <p class="book-empty">Loading the fleet...</p>
-      } @else {
+        <p class="book-empty">Loading restaurants…</p>
+      } @else if (!errorMessage()) {
         <section class="stat-grid" aria-label="Live fleet">
           <div class="stat">
             <span>Restaurants</span>
@@ -51,6 +51,20 @@ import { RegisteredAdmin, RestaurantSummary } from '../../core/models/admin.mode
             <p class="book-muted">Restaurant owners and admins</p>
           </div>
         </section>
+        <section class="book-card platform-recent">
+          <div class="book-bar">
+            <h2>Recently registered restaurants</h2>
+            <a routerLink="/super-admin/restaurants">View all restaurants →</a>
+          </div>
+          @for (restaurant of recent(); track restaurant.tenantId) {
+            <div class="restaurant-summary">
+              <div><strong>{{restaurant.name}}</strong><small>{{restaurant.slug}}</small></div>
+              <span>{{restaurant.activeMemberCount}} active staff</span>
+              <span class="sa-pill" [class.is-active]="restaurant.isActive" [class.is-suspended]="!restaurant.isActive">{{restaurant.isActive ? 'Active' : 'Suspended'}}</span>
+            </div>
+          } @empty { <p class="book-muted">Register your first restaurant to see it here.</p> }
+        </section>
+        <a class="admin-directory" routerLink="/super-admin/admins">View registered admins →</a>
       }
     </div>
   `
@@ -62,6 +76,9 @@ export class SuperAdminOverviewComponent implements OnInit {
   readonly errorMessage = signal<string | null>(null);
   readonly restaurants = signal<RestaurantSummary[]>([]);
   readonly admins = signal<RegisteredAdmin[]>([]);
+
+  readonly recent = computed(() => [...this.restaurants()]
+    .sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0,5));
 
   readonly activeCount = computed(() => this.restaurants().filter((restaurant) => restaurant.isActive).length);
   readonly inactiveCount = computed(() => this.restaurants().length - this.activeCount());

@@ -32,7 +32,12 @@ function extractFieldErrors(errorsObj: unknown): { flat: string[]; map: Record<s
     const msgs = values.filter((m): m is string => typeof m === 'string' && m.trim().length > 0);
     if (msgs.length > 0) {
       map[field] = msgs;
-      flat.push(...msgs);
+      const label = field.replace(/^\$\.?/, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_.]/g, ' ').trim();
+      for (const message of msgs) {
+        const text = message.trim();
+        flat.push(label && !text.toLowerCase().includes(label.toLowerCase())
+          ? label.charAt(0).toUpperCase() + label.slice(1) + ' — ' + text : text);
+      }
     }
   }
 
@@ -55,11 +60,18 @@ function defaultStatusMessage(status: number): string {
       return 'This record was updated elsewhere. Refresh and try again.';
     case 422:
       return 'Submitted data could not be processed. Review highlighted fields and retry.';
+    case 429:
+      return 'Too many requests. Wait a minute before trying again.';
+    case 413:
+      return 'This upload is too large. Choose a smaller file.';
+    case 408:
+    case 504:
+      return 'The request timed out. Refresh to check whether your change was saved before retrying.';
     case 503:
       return 'This service is temporarily unavailable. Please try again shortly.';
     default:
       return status >= 500
-        ? 'Something went wrong on our end. Please try again.'
+        ? 'The server could not complete this request. Refresh before retrying. If it continues, contact support.'
         : `Request could not be completed (HTTP ${status}). Please try again.`;
   }
 }
@@ -74,7 +86,7 @@ export function extractApiErrorInfo(error: unknown): ApiErrorInfo {
     if (error.status >= 500 && error.status !== 503) {
       return {
         status: error.status,
-        message: 'Something went wrong on our end. Please try again.',
+        message: defaultStatusMessage(error.status) + (traceId ? ' Support reference ' + traceId : ''),
         code,
         fieldErrors: {},
         traceId
@@ -98,13 +110,17 @@ export function extractApiErrorInfo(error: unknown): ApiErrorInfo {
         return { status: error.status, message: detail, code, fieldErrors, traceId };
       }
 
+      const message = obj['message'] ?? obj['error'];
+      if (error.status < 500 && typeof message === 'string' && message.trim() && !message.includes('<')) {
+        return {status: error.status, message: message.trim(), code, fieldErrors, traceId};
+      }
       const title = typeof obj['title'] === 'string' ? obj['title'].trim() : '';
       if (title.length > 0 && title !== 'One or more validation errors occurred.') {
         return { status: error.status, message: title, code, fieldErrors, traceId };
       }
     }
 
-    if (typeof body === 'string') {
+    if (error.status < 500 && typeof body === 'string') {
       const trimmed = body.trim();
       if (trimmed.length > 0 && !trimmed.startsWith('<')) {
         return { status: error.status, message: trimmed, code, fieldErrors, traceId };
@@ -120,6 +136,9 @@ export function extractApiErrorInfo(error: unknown): ApiErrorInfo {
     };
   }
 
+  if (error instanceof Error && /failed to fetch|networkerror|load failed/i.test(error.message)) {
+    return {status: 0, message: defaultStatusMessage(0), code: null, fieldErrors: {}, traceId: null};
+  }
   if (error instanceof Error && error.message.trim().length > 0) {
     return { status: -1, message: error.message, code: null, fieldErrors: {}, traceId: null };
   }
