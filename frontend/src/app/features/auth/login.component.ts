@@ -1,6 +1,6 @@
 import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router, RouterLink, RouterLinkActive } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
@@ -10,39 +10,28 @@ import { TenantService } from '../../core/tenant/tenant.service';
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [FormsModule, RouterLink, RouterLinkActive],
+  imports: [FormsModule, RouterLink],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
-    <main class="auth-page">
+    <main class="auth-page auth-account">
       <div class="auth-container">
         <div class="auth-brand">
           <span class="auth-brand-link">
             <span class="desk-monogram" aria-hidden="true">H</span>
-            <span>
-              <strong style="display: block; font-size: 14px;">HospitalityOS</strong>
-              <span style="color: var(--ink-muted); font-size: 12.5px;">Workspace sign in</span>
-            </span>
+            <strong>HospitalityOS</strong>
           </span>
         </div>
 
-        <nav class="auth-tabs" aria-label="Account">
-          <a routerLink="/login" routerLinkActive="is-active" class="auth-tab">Sign In</a>
-          <a routerLink="/register" routerLinkActive="is-active" class="auth-tab">Register</a>
-          <a routerLink="/forgot-password" routerLinkActive="is-active" class="auth-tab">Forgot Password</a>
-        </nav>
-
         <section class="auth-card">
           <div>
-            <p class="auth-kicker">Account access</p>
             <h1 class="auth-title">Sign in</h1>
-            <p class="auth-sub">Sign in with your work email and password.</p>
           </div>
 
           @if (errorMessage()) {
             <div class="auth-alert is-error" role="alert">{{ errorMessage() }}</div>
           }
 
-          <form (ngSubmit)="onSubmit()" #loginForm="ngForm" style="display: flex; flex-direction: column; gap: 12px;">
+          <form (ngSubmit)="loginForm.valid && onSubmit()" #loginForm="ngForm" class="auth-form">
             <label class="auth-field">
               Work Email
               <input
@@ -53,20 +42,26 @@ import { TenantService } from '../../core/tenant/tenant.service';
                 email
                 [(ngModel)]="email"
                 placeholder="you@restaurant.com"
-                autocomplete="username" />
+                autocomplete="username" autocapitalize="none" spellcheck="false" />
             </label>
 
-            <label class="auth-field">
-              Password
+            <div class="auth-field">
+              <label for="sign-in-password">Password</label>
+              <div class="auth-password">
               <input
                 class="auth-input"
+                id="sign-in-password"
                 name="password"
-                type="password"
+                [type]="passwordVisible() ? 'text' : 'password'"
                 required
                 [(ngModel)]="password"
-                placeholder="••••••••"
                 autocomplete="current-password" />
-            </label>
+              <button type="button" class="auth-visibility" (click)="passwordVisible.set(!passwordVisible())"
+                aria-controls="sign-in-password" [attr.aria-label]="passwordVisible() ? 'Hide password' : 'Show password'">
+                {{ passwordVisible() ? 'Hide' : 'Show' }}
+              </button>
+              </div>
+            </div>
 
             <button type="submit" class="auth-primary" [disabled]="submitting() || !loginForm.valid">
               {{ submitting() ? 'Signing in...' : 'Sign In to Workspace' }}
@@ -93,6 +88,7 @@ export class LoginComponent implements OnInit {
   password = '';
 
   readonly submitting = signal(false);
+  readonly passwordVisible = signal(false);
   readonly errorMessage = signal<string | null>(null);
 
   ngOnInit(): void {
@@ -102,6 +98,8 @@ export class LoginComponent implements OnInit {
   }
 
   async onSubmit(): Promise<void> {
+    if (this.submitting()) return;
+
     this.errorMessage.set(null);
     this.submitting.set(true);
 

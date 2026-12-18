@@ -43,6 +43,32 @@ describe('LoginComponent', () => {
     fixture.detectChanges();
   });
 
+  it('keeps recovery and registration links and lets users reveal and hide their password', () => {
+    const page: HTMLElement = fixture.nativeElement;
+    expect(page.querySelector('nav')).toBeNull();
+    expect(page.querySelector('a[href="/forgot-password"]')).not.toBeNull();
+    expect(page.querySelector('a[href="/register"]')).not.toBeNull();
+    const password = page.querySelector<HTMLInputElement>('#sign-in-password')!;
+    const toggle = page.querySelector<HTMLButtonElement>('button[aria-controls="sign-in-password"]')!;
+    expect(password.type).toBe('password');
+    toggle.click();
+    fixture.detectChanges();
+    expect(password.type).toBe('text');
+    expect(toggle.getAttribute('aria-label')).toBe('Hide password');
+    toggle.click();
+    fixture.detectChanges();
+    expect(password.type).toBe('password');
+    expect(auth.login).not.toHaveBeenCalled();
+  });
+
+  it('ignores another submit while sign-in is pending', async () => {
+    auth.login.and.resolveTo({ success: false });
+    const pending = fixture.componentInstance.onSubmit();
+    await fixture.componentInstance.onSubmit();
+    await pending;
+    expect(auth.login).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the sign-in error and does not open the desk', async () => {
     auth.login.and.resolveTo({ success: false, error: 'Invalid login credentials' });
     fixture.componentInstance.email = 'owner@restaurant.com';
