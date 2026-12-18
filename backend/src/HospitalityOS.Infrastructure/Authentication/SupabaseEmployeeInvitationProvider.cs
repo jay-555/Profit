@@ -14,7 +14,8 @@ public sealed class SupabaseEmployeeInvitationProvider(HttpClient http,IOptions<
     {
         var settings=options.Value;
         if(!Uri.TryCreate(config["EmployeeInvitations:CallbackUrl"],UriKind.Absolute,out var callback) ||
-            callback.Scheme!=Uri.UriSchemeHttps || callback.AbsolutePath!="/staff/accept-invitation" ||
+            (callback.Scheme != Uri.UriSchemeHttps &&
+             !(callback.IsLoopback && callback.Scheme == Uri.UriSchemeHttp && callback.Port == 4200)) || callback.AbsolutePath!="/staff/accept-invitation" ||
             callback.Query.Length!=0 || callback.Fragment.Length!=0 || callback.UserInfo.Length!=0)
             return new(InvitationDeliveryOutcome.Rejected);
         if(!MailAddress.TryCreate(claim.Email,out var address)||address.Address!=claim.Email)

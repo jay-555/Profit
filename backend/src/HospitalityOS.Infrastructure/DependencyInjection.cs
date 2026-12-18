@@ -4,6 +4,7 @@ using HospitalityOS.Application.Abstractions.Admin;
 using HospitalityOS.Application.Abstractions.Authentication;
 using HospitalityOS.Application.Abstractions.Inventory;
 using HospitalityOS.Application.Abstractions.Menu;
+using HospitalityOS.Application.Abstractions.Reports;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Infrastructure.Authentication;
 using HospitalityOS.Infrastructure.Options;
@@ -34,7 +35,9 @@ public static class DependencyInjection
         services.AddScoped<HospitalityOS.Application.Employees.IEmployeeInvitationRepository>(sp => sp.GetRequiredService<TenantMembershipRepository>());
         services.AddScoped<ITenantMembershipRepository>(sp => sp.GetRequiredService<TenantMembershipRepository>());
         services.AddScoped<ITenantRoleRepository>(sp => sp.GetRequiredService<TenantMembershipRepository>());
-        services.AddScoped<IStaffOutletAssignments, StaffOutletAssignments>();
+        services.AddScoped<StaffOutletAssignments>();
+        services.AddScoped<IStaffOutletAssignments>(sp => sp.GetRequiredService<StaffOutletAssignments>());
+        services.AddScoped<IStaffOutletRoleService>(sp => sp.GetRequiredService<StaffOutletAssignments>());
         services.AddScoped<IPlatformAdminRepository, PlatformAdminRepository>();
         services.AddScoped<IRestaurantSetupRepository, RestaurantSetupRepository>();
         services.AddScoped<IPaymentPreferencesRepository, PaymentPreferencesRepository>();
@@ -48,10 +51,13 @@ public static class DependencyInjection
         services.AddScoped<IBillPaymentRepository>(sp => sp.GetRequiredService<BillingRepository>());
         services.AddScoped<IBillReceiptRepository>(sp => sp.GetRequiredService<BillingRepository>());
         services.AddScoped<IOrderSettlementRepository>(sp => sp.GetRequiredService<BillingRepository>());
+        services.AddScoped<IOutletTaxPolicyRepository, OutletTaxPolicyRepository>();
+        services.AddScoped<IDashboardSummaryRepository, DashboardSummaryRepository>();
         services.AddScoped<IOutletVariantRepository, OutletVariantRepository>();
         services.AddScoped<IOutletModifierRepository, OutletModifierRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();
         services.AddScoped<IInventoryRepository, InventoryRepository>();
+        services.AddScoped<ISupplyRepository, SupplyRepository>();
         services.AddHttpClient<ISupabaseAuthAdminClient, SupabaseAuthAdminClient>();
 
         var supabaseOptions = configuration

@@ -88,6 +88,7 @@ public sealed partial class TenantMembershipRepository : ITenantRoleRepository
         await using var command = new NpgsqlCommand("""
             DELETE FROM public.tenant_roles r WHERE r.tenant_id = @tenant AND r.id = @id
                 AND NOT EXISTS (SELECT 1 FROM public.tenant_members m WHERE m.tenant_id = r.tenant_id AND m.role_id = r.id)
+                AND NOT EXISTS (SELECT 1 FROM public.staff_outlet_assignments a WHERE a.tenant_id = r.tenant_id AND a.role_id = r.id)
             """, connection, transaction);
         command.Parameters.AddWithValue("id", id);
         command.Parameters.AddWithValue("tenant", tenantId);

@@ -752,6 +752,32 @@ public sealed class MenuRepository : IMenuRepository
         return await LoadSingleMenuItemAsync(connection, null, tenantId, itemId, cancellationToken);
     }
 
+    public async Task<bool> MenuItemHasDependenciesAsync(
+        Guid tenantId,
+        Guid itemId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+
+        foreach (var table in new[] { "public.menu_item_recipes", "public.restaurant_order_items" })
+        {
+            var sql = $"SELECT EXISTS (SELECT 1 FROM {table} WHERE tenant_id = @tenantId AND menu_item_id = @itemId);";
+            try
+            {
+                await using var cmd = new NpgsqlCommand(sql, connection);
+                cmd.Parameters.AddWithValue("tenantId", tenantId);
+                cmd.Parameters.AddWithValue("itemId", itemId);
+                if (await cmd.ExecuteScalarAsync(cancellationToken) is true) return true;
+            }
+            catch (PostgresException ex) when (ex.SqlState == "42P01")
+            {
+                // Table does not exist in isolated database environments.
+            }
+        }
+
+        return false;
+    }
+
     public async Task<bool> DeleteMenuItemAsync(
         Guid tenantId,
         Guid itemId,

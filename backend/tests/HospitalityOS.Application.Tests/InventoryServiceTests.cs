@@ -204,9 +204,18 @@ public class InventoryServiceTests
         await handler.HandleAsync(authCtx);
         Assert.Equal(expectedAllowed, authCtx.HasSucceeded);
 
+        var createItemMethod = typeof(InventoryController).GetMethod(nameof(InventoryController.CreateItem))!;
+        var createOutletAttr = createItemMethod.GetCustomAttribute<RequireOutletAttribute>();
+        Assert.NotNull(createOutletAttr);
+        Assert.True(createOutletAttr!.AllowAssigned);
+        Assert.True(createOutletAttr.Optional);
+
         var stockMethod = typeof(InventoryController).GetMethod(nameof(InventoryController.GetStock))!;
         var restockMethod = typeof(InventoryController).GetMethod(nameof(InventoryController.Restock))!;
-        Assert.NotNull(stockMethod.GetCustomAttribute<RequireOutletAttribute>());
+        var stockOutletAttr = stockMethod.GetCustomAttribute<RequireOutletAttribute>();
+        Assert.NotNull(stockOutletAttr);
+        Assert.True(stockOutletAttr!.AllowAssigned);
+        Assert.False(stockOutletAttr.Optional);
         Assert.Equal(Permissions.InventoryRead, stockMethod.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
         Assert.Equal(Permissions.InventoryManage, restockMethod.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
 

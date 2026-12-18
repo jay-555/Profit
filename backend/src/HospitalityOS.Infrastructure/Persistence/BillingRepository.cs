@@ -59,9 +59,10 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
             }
             await using(var cmd=Sql("SELECT EXISTS(SELECT 1 FROM public.restaurant_bills WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet) OR NOT EXISTS(SELECT 1 FROM public.restaurant_kot_tickets WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet) OR EXISTS(SELECT 1 FROM public.restaurant_kot_tickets WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND status<>'served') OR EXISTS(SELECT 1 FROM public.restaurant_order_items i WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet AND NOT EXISTS(SELECT 1 FROM public.restaurant_kot_lines l WHERE l.order_item_id=i.id AND l.order_id=i.order_id AND l.tenant_id=i.tenant_id AND l.outlet_id=i.outlet_id))"))
                 if((bool)(await cmd.ExecuteScalarAsync(ct))!) return Fail(BillingOutcome.Conflict,"bill_or_kitchen_not_eligible");
+            var (hasDbPolicies, approvedDbPolicies) = await LoadDbTaxPoliciesAsync(c, tx, scope.TenantId, scope.OutletId, ct);
             var policySection=configuration.GetSection($"Billing:Policies:{scope.TenantId:D}:{scope.OutletId:D}");
-            // Explicit opt-in policy; no implicit tax or discount defaults for unconfigured outlets.
-            if(!string.Equals(policySection["Approved"],"true",StringComparison.OrdinalIgnoreCase))
+            // Explicit opt-in policy; use DB outlet_tax_policies when configured, else appsettings Billing:Policies.
+            if(!hasDbPolicies && !string.Equals(policySection["Approved"],"true",StringComparison.OrdinalIgnoreCase))
                 return Fail(BillingOutcome.Unavailable,"tax_policy_unavailable");
             var requested=request.ItemDiscounts.ToDictionary(x=>x.OrderItemId,x=>x.Discount);
             var inputs=new List<CheckoutLine>();
@@ -73,18 +74,29 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
                 while(await rd.ReadAsync(ct))
                 {
                     var id=rd.GetGuid(0);
-                    var category=rd.GetString(5);
-                    if(category.Contains(':')) return Fail(BillingOutcome.Unavailable,"tax_policy_unavailable");
-                    var section=policySection.GetSection("Categories:"+category);
-                    if(!Enum.TryParse<GstTreatment>(section["Treatment"],true,out var treatment) ||
-                       !Enum.TryParse<GstPriceMode>(section["PriceMode"],true,out var mode) ||
-                       !int.TryParse(section["CgstBps"],out var cg) || !int.TryParse(section["SgstBps"],out var sg) ||
-                       !int.TryParse(section["IgstBps"],out var ig))
-                        return Fail(BillingOutcome.Unavailable,"tax_policy_unavailable");
+                    var rawCategory=rd.GetString(5);
+                    if(rawCategory.Contains(':')) return Fail(BillingOutcome.Unavailable,"tax_policy_unavailable");
+                    GstPolicy linePolicy;
+                    if(hasDbPolicies)
+                    {
+                        var normalizedCategory=rawCategory.Trim().ToLowerInvariant();
+                        if(!approvedDbPolicies.TryGetValue(normalizedCategory,out linePolicy!))
+                            return Fail(BillingOutcome.Unavailable,"tax_policy_unavailable");
+                    }
+                    else
+                    {
+                        var section=policySection.GetSection("Categories:"+rawCategory);
+                        if(!OutletTaxPolicyRules.TryParseTreatment(section["Treatment"],out var treatment) ||
+                           !OutletTaxPolicyRules.TryParsePriceMode(section["PriceMode"],out var mode) ||
+                           !int.TryParse(section["CgstBps"],out var cg) || !int.TryParse(section["SgstBps"],out var sg) ||
+                           !int.TryParse(section["IgstBps"],out var ig))
+                            return Fail(BillingOutcome.Unavailable,"tax_policy_unavailable");
+                        linePolicy=new(treatment,mode,cg,sg,ig);
+                    }
                     var modifiers=JsonSerializer.Deserialize<List<BillModifierSnapshot>>(rd.GetString(6))!;
                     snapshots.Add(id,(rd.GetString(1),rd.IsDBNull(2)?null:rd.GetString(2),modifiers));
                     // Discounts remain disabled until an approved authorization/cap resolver exists.
-                    inputs.Add(new(new(id,Minor(rd.GetDecimal(4)),modifiers.Sum(x=>x.UnitMinor),rd.GetInt32(3),new(treatment,mode,cg,sg,ig)),false));
+                    inputs.Add(new(new(id,Minor(rd.GetDecimal(4)),modifiers.Sum(x=>x.UnitMinor),rd.GetInt32(3),linePolicy),false));
                 }
             }
             if(inputs.Count is <1 or >1000 || requested.Keys.Any(x=>!snapshots.ContainsKey(x))) return Fail(BillingOutcome.Invalid,"invalid_lines");
@@ -97,6 +109,8 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
             }).ToArray();
             var totals=new BillTotals(result.EnteredSubtotalMinor,result.DiscountMinor,result.Calculation.ServiceMinor,result.Calculation.TaxableMinor,result.Calculation.TaxMinor,result.RoundingMinor,result.PayableMinor);
             var receipt=ReadReceiptPolicy(policySection);
+            if(receipt is null && hasDbPolicies)
+                receipt=await ReadDbReceiptPolicyAsync(c,tx,scope.TenantId,scope.OutletId,ct);
             if(receipt is null) return Fail(BillingOutcome.Unavailable,"receipt_policy_unavailable");
             try{receipt=await CaptureReceiptLayoutAsync(c,tx,scope.TenantId,receipt,ct);}
             catch(InvalidOperationException){return Fail(BillingOutcome.Unavailable,"receipt_policy_unavailable");}

@@ -415,6 +415,11 @@ public sealed partial class MenuService : IMenuService
         Guid itemId,
         CancellationToken cancellationToken = default)
     {
+        if (await _repository.MenuItemHasDependenciesAsync(tenantId, itemId, cancellationToken))
+        {
+            return Fail<bool>(409, "Cannot delete a menu item that has pantry recipes or order history. Archive it instead.");
+        }
+
         var deleted = await _repository.DeleteMenuItemAsync(tenantId, itemId, cancellationToken);
         return deleted ? Ok(204, true) : Fail<bool>(404, "Menu item not found.");
     }

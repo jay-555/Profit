@@ -1,4 +1,7 @@
 using HospitalityOS.Api.Extensions;
+using HospitalityOS.Api.Authorization;
+using Microsoft.AspNetCore.Authentication;
+using System.Threading.RateLimiting;
 using HospitalityOS.Api.Middleware;
 using HospitalityOS.Application;
 using HospitalityOS.Application.Migrations;
@@ -10,6 +13,17 @@ using Microsoft.OpenApi.Models;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
+builder.Services.AddAuthentication().AddScheme<AuthenticationSchemeOptions,StaffPinHandler>(StaffPinHandler.NameKey,_=>{});
+builder.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+    options.ForwardDefaultSelector = http => StaffPinHandler.Bearer(http).StartsWith("Bearer pin_",StringComparison.Ordinal)
+        ? StaffPinHandler.NameKey : null);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode=429;
+    options.AddPolicy("pin", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit=30, Window=TimeSpan.FromMinutes(1) }));
+});
 builder.Services.AddSignalR(options => {
     options.EnableDetailedErrors = false;
     options.MaximumReceiveMessageSize = 4096;
@@ -78,7 +92,7 @@ builder.Services
 
 var app = builder.Build();
 
-if (builder.Configuration.GetValue("Database:AutoMigrate", app.Environment.IsDevelopment()))
+if (builder.Configuration.GetValue("Database:AutoMigrate", false))
 {
     var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
     if (string.IsNullOrWhiteSpace(connectionString))
@@ -107,10 +121,33 @@ if (app.Environment.IsDevelopment())
 app.UseHttpsRedirection();
 app.UseRouting();
 app.UseCors(CorsExtensions.FrontendPolicyName);
+app.UseRateLimiter();
 app.UseAuthentication();
+// A valid staff session outside its assigned scope must not trigger a client sign-out.
+app.Use(async (context,next) =>
+{
+    if (context.Items.ContainsKey(StaffPinHandler.ScopeDenied))
+    {
+        await Results.Problem(statusCode:403, detail:"Choose an assigned restaurant and outlet.").ExecuteAsync(context);
+        return;
+    }
+    await next(context);
+});
 app.UseMiddleware<TenantResolutionMiddleware>();
-app.UseAuthorization();
 app.UseMiddleware<OutletResolutionMiddleware>();
+app.UseAuthorization();
+app.Use(async (context,next) =>
+{
+    await next(context);
+    if (context.Response.StatusCode is <200 or >=300 || HttpMethods.IsGet(context.Request.Method)) return;
+    var path=context.Request.Path;
+    if (!path.StartsWithSegments("/api/tenants/current/members") &&
+        !path.StartsWithSegments("/api/tenants/current/roles") &&
+        !path.StartsWithSegments("/api/tenants/current/outlets") && path!="/api/staff-pin") return;
+    var tenant=context.RequestServices.GetRequiredService<HospitalityOS.Application.Abstractions.Tenancy.ITenantContext>();
+    if (tenant.TenantId is Guid id)
+        await context.RequestServices.GetRequiredService<HospitalityOS.Api.Realtime.LiveTableNotifier>().RefreshAccessAsync(id);
+});
 app.MapControllers();
 app.MapHub<HospitalityOS.Api.Realtime.LiveTablesHub>("/hubs/live-tables", options =>
 {

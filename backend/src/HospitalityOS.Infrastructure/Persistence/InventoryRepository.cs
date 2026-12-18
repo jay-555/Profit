@@ -428,6 +428,7 @@ public sealed class InventoryRepository : IInventoryRepository
                 }
 
                 var replayDto = await LoadSingleOutletStockAsync(connection, tx, tenantId, outletId, itemId, cancellationToken);
+                await tx.CommitAsync(cancellationToken);
                 return new InventoryResult<OutletStockItemDto>(true, 200, Data: replayDto);
             }
         }

@@ -11,7 +11,7 @@ namespace HospitalityOS.Api.Controllers;
 
 [ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet(AllowAssigned = true), RequirePermission(Permissions.BillingRead)]
 [Route("api/tenants/current/billing")]
-public sealed class CheckoutBillingController(IBillingRepository repository, ITenantContext tenant, IOutletContext outlet, ICurrentUserService user, IConfiguration configuration):ControllerBase
+public sealed class CheckoutBillingController(IBillingRepository repository, ITenantContext tenant, IOutletContext outlet, ICurrentUserService user, IConfiguration configuration, Realtime.LiveTableNotifier notifier):ControllerBase
 {
     [HttpGet("bills")]
     [ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
@@ -66,6 +66,7 @@ public sealed class CheckoutBillingController(IBillingRepository repository, ITe
             return Problem(statusCode: 400, title: "Invalid billing request", detail: "Provide complete order preview details, order version, and preview fingerprint.");
         var p = input.Preview;
         var result = await repository.IssueAsync(new(t, o, u), new(new(p.OrderId, p.ExpectedOrderVersion.Value, p.ItemDiscounts, p.BillDiscount), input.OperationId, input.PreviewFingerprint), ct);
+        if(result.Outcome==BillingOutcome.Created) await notifier.BillingAfterCommitAsync(t,o);
         return result.Outcome switch
         {
             BillingOutcome.Created => StatusCode(201, result.Data),

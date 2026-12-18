@@ -13,7 +13,7 @@ public sealed class OutletResolutionMiddleware(RequestDelegate next)
     public const string HeaderName = "X-Outlet-Id";
 
     public async Task InvokeAsync(HttpContext http, ITenantContext tenant, IOutletContext outlet, IMenuService menu,
-        IStaffOutletAssignments assignments, ICurrentUserService user)
+        IStaffOutletRoleService roles, ICurrentUserService user)
     {
         var requirement = http.GetEndpoint()?.Metadata.GetMetadata<RequireOutletAttribute>();
         if (requirement is null)
@@ -27,13 +27,19 @@ public sealed class OutletResolutionMiddleware(RequestDelegate next)
             await Reject(http, 401, "Authentication required.");
             return;
         }
+        var headerValues = http.Request.Headers[HeaderName].ToArray();
+        if (requirement.Optional && (headerValues.Length == 0 || headerValues.All(string.IsNullOrWhiteSpace)))
+        {
+            await next(http);
+            return;
+        }
         var isOwner = tenant.MembershipRole == AppRoles.Owner;
         if (!tenant.HasTenant || (!isOwner && (!requirement.AllowAssigned || user.UserId is null)))
         {
             await Reject(http, 403, "Outlet access denied.");
             return;
         }
-        if (!OutletSelection.TryParse(http.Request.Headers[HeaderName].ToArray(), out var id))
+        if (!OutletSelection.TryParse(headerValues, out var id))
         {
             await Reject(http, 400, "Select a valid outlet.");
             return;
@@ -41,11 +47,24 @@ public sealed class OutletResolutionMiddleware(RequestDelegate next)
 
         var available = OutletSelection.Accessible(tenant.TenantId!.Value,
             await menu.GetOutletsAsync(tenant.TenantId.Value, http.RequestAborted));
-        if (!available.Any(o => o.Id == id) ||
-            (!isOwner && !(await assignments.AccessibleIdsAsync(tenant.TenantId.Value, user.UserId!.Value, http.RequestAborted)).Contains(id)))
+        if (!available.Any(o => o.Id == id))
         {
             await Reject(http, 403, "Outlet access denied.");
             return;
+        }
+
+        if (!isOwner)
+        {
+            var access = await roles.GetOutletScopedAccessAsync(
+                tenant.TenantId.Value, user.UserId!.Value, id, http.RequestAborted);
+            if (access is null)
+            {
+                await Reject(http, 403, "Outlet access denied.");
+                return;
+            }
+            tenant.SetEffectivePermissions(requirement.RequireTenantGrant
+                ? access.Permissions.Intersect(tenant.EffectivePermissions ?? Array.Empty<string>()).ToArray()
+                : access.Permissions);
         }
 
         outlet.SetOutlet(id);

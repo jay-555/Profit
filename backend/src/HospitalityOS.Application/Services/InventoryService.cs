@@ -184,9 +184,9 @@ public sealed class InventoryService : IInventoryService
         var movementType = string.IsNullOrWhiteSpace(request.MovementType)
             ? InventoryMovementTypes.Restock
             : request.MovementType.Trim().ToLowerInvariant();
-        if (!InventoryMovementTypes.Inbound.Contains(movementType))
+        if (movementType is not (InventoryMovementTypes.GrnReceipt or InventoryMovementTypes.Restock))
         {
-            return Fail<OutletStockItemDto>(400, "Inbound movement type must be grn_receipt, restock, or transfer_in.");
+            return Fail<OutletStockItemDto>(400, "Use goods receipt or restock. Transfers require both outlets.");
         }
 
         var idempotencyKey = NormalizeOptional(request.IdempotencyKey);

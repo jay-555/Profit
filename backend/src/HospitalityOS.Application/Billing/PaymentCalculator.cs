@@ -11,8 +11,13 @@ public static class PaymentCalculator
     {
         ArgumentNullException.ThrowIfNull(preferences);
         const long max = BillingCalculator.MaximumMinor;
-        if (totalMinor <= 0 || totalMinor > max || paidMinor != 0 || amountMinor != totalMinor)
-            throw new ArgumentException("A positive, previously unpaid full balance is required.");
+        if (totalMinor <= 0 || totalMinor > max || paidMinor < 0 || paidMinor >= totalMinor)
+            throw new ArgumentException("Bill has no remaining unpaid balance.");
+
+        var outstanding = checked(totalMinor - paidMinor);
+        if (amountMinor <= 0 || amountMinor > outstanding)
+            throw new ArgumentException("Payment amount must be positive and cannot exceed the remaining balance.");
+
         var enabled = method switch
         {
             PaymentMethod.Cash => preferences.Cash,
@@ -22,13 +27,16 @@ public static class PaymentCalculator
             _ => false
         };
         if (!enabled) throw new ArgumentException("Payment method is invalid or disabled.");
+
+        var remaining = checked(outstanding - amountMinor);
         if (method == PaymentMethod.Cash)
         {
             if (cashTenderedMinor is not long tender || tender < amountMinor || tender > max)
-                throw new ArgumentException("Cash tender must cover the balance and remain within bounds.");
-            return new(amountMinor, tender, tender - amountMinor, 0);
+                throw new ArgumentException("Cash tender must cover the payment amount and remain within bounds.");
+            return new(amountMinor, tender, tender - amountMinor, remaining);
         }
+
         if (cashTenderedMinor is not null) throw new ArgumentException("Noncash payment cannot include cash tender.");
-        return new(amountMinor, null, 0, 0);
+        return new(amountMinor, null, 0, remaining);
     }
 }

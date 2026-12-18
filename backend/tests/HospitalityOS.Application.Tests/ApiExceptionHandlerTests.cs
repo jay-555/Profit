@@ -119,7 +119,7 @@ public class ApiExceptionHandlerTests
             new StubTenantContext(Guid.NewGuid(), AppRoles.Owner),
             new StubOutletContext(Guid.NewGuid()),
             new StubCurrentUser(Guid.NewGuid()),
-            config)
+            config, notifier:null!)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };

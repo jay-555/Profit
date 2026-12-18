@@ -15,6 +15,7 @@ using HospitalityOS.Application.DTOs.Menu;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -29,12 +30,34 @@ public sealed class OrderHttpAuthenticationTests
     private const string Secret = "fixture-only-signing-key-never-use-in-production-123456789";
     private const string Route = "/api/tenants/current/orders";
 
+    // The .NET 8 test host's response writer lacks UnflushedBytes when run on .NET 10.
+    private sealed class TestResponseStream : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (ctx,run) =>
+            {
+                if (!ctx.WebSockets.IsWebSocketRequest)
+                {
+                    var original=ctx.Response.Body;
+                    await using var buffered=new BufferedStream(original,4096);
+                    ctx.Response.Body=buffered;
+                    try { await run(ctx); await buffered.FlushAsync(); }
+                    finally { ctx.Response.Body=original; }
+                }
+                else await run(ctx);
+            });
+            next(app);
+        };
+    }
+
     private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.ConfigureTestServices(services =>
             {
+                if(Environment.Version.Major>=10) services.AddSingleton<IStartupFilter,TestResponseStream>();
                 if (payments is not null) { services.RemoveAll<IBillPaymentRepository>(); services.AddSingleton(payments); }
                 if (billing is not null) { services.RemoveAll<IBillingRepository>(); services.AddSingleton(billing); }
                 if (kot is not null) { services.RemoveAll<IKotRepository>(); services.AddSingleton(kot); }
@@ -55,6 +78,15 @@ public sealed class OrderHttpAuthenticationTests
                     if (method.Name != "GetMembershipAsync") throw new InvalidOperationException(method.Name);
                     var allowed = (Guid)args![0]! == Actor && (Guid)args[1]! == Tenant && membershipRole != "inactive" && (accessAllowed?.Invoke() ?? true);
                     return Task.FromResult<UserTenantDto?>(allowed ? new(Tenant, "Fixture", "fixture", membershipRole, effectiveGrants?.Invoke() ?? HospitalityOS.Domain.Authorization.RolePermissions.GetPermissionsForRole(membershipRole)) : null);
+                }));
+                services.RemoveAll<IStaffOutletRoleService>();
+                services.AddSingleton(Stub<IStaffOutletRoleService>((method,args) =>
+                {
+                    Assert.Equal("GetOutletScopedAccessAsync",method.Name);
+                    var assigned=(Guid)args![0]! == Tenant && (Guid)args[1]! == Actor &&
+                        (assignedOutlets?.Invoke() ?? Array.Empty<Guid>()).Contains((Guid)args[2]!);
+                    return Task.FromResult<OutletScopedAccess?>(assigned ? new(membershipRole,
+                        effectiveGrants?.Invoke() ?? HospitalityOS.Domain.Authorization.RolePermissions.GetPermissionsForRole(membershipRole)) : null);
                 }));
                 services.RemoveAll<IStaffOutletAssignments>();
                 services.AddSingleton(Stub<IStaffOutletAssignments>((method, args) =>
@@ -1370,10 +1402,16 @@ public sealed class OrderHttpAuthenticationTests
     [InlineData("FloorChanged")]
     [InlineData("OrdersChanged")]
     [InlineData("KitchenChanged")]
-    public async Task SignalRNotificationsRespectCurrentOutletAndAuthorization(string eventName)
+    [InlineData("BillingChanged")]
+    [InlineData("KitchenChanged","kitchen_staff")]
+    [InlineData("OrdersChanged","waiter")]
+    [InlineData("BillingChanged","cashier")]
+    [InlineData("FloorChanged","manager")]
+    public async Task SignalRNotificationsRespectCurrentOutletAndAuthorization(string eventName,string role="owner")
     {
         var access = true;
-        using var factory = new Factory(accessAllowed: () => Volatile.Read(ref access), realtime: true, kotEnabled: true);
+        using var factory = new Factory(role,accessAllowed: () => Volatile.Read(ref access),
+            realtime: true,kotEnabled: true,assignedOutlets:()=>new[]{Outlet,SecondOutlet});
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
         async Task<System.Net.WebSockets.WebSocket> Connect()
@@ -1444,7 +1482,15 @@ public sealed class OrderHttpAuthenticationTests
         await Invoke(other, "1", "Subscribe", new object[] { Tenant, SecondOutlet });
         using var scope = factory.Services.CreateScope();
         var notifier = scope.ServiceProvider.GetRequiredService<HospitalityOS.Api.Realtime.LiveTableNotifier>();
-        Task Notify() => eventName switch { "KitchenChanged" => notifier.KitchenAfterCommitAsync(Tenant, Outlet), "OrdersChanged" => notifier.OrdersAfterCommitAsync(Tenant, Outlet), _ => notifier.AfterCommitAsync(Tenant, Outlet) };
+        Task Notify() => eventName switch { "BillingChanged" => notifier.BillingAfterCommitAsync(Tenant, Outlet), "KitchenChanged" => notifier.KitchenAfterCommitAsync(Tenant, Outlet), "OrdersChanged" => notifier.OrdersAfterCommitAsync(Tenant, Outlet), _ => notifier.AfterCommitAsync(Tenant, Outlet) };
+        // A forbidden event would arrive before the permitted one and fail ExpectEvent.
+        if(role=="kitchen_staff") {
+            await notifier.AfterCommitAsync(Tenant,Outlet);
+            await notifier.OrdersAfterCommitAsync(Tenant,Outlet);
+            await notifier.BillingAfterCommitAsync(Tenant,Outlet);
+        }
+        if(role=="waiter") await notifier.BillingAfterCommitAsync(Tenant,Outlet);
+        if(role=="cashier") await notifier.KitchenAfterCommitAsync(Tenant,Outlet);
         await Notify();
         await ExpectEvent(a);
         await ExpectEvent(b);

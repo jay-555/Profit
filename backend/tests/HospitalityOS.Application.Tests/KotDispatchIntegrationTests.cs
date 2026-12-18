@@ -85,6 +85,11 @@ public sealed class KotDispatchIntegrationTests
             await Empty();
             await Sql("UPDATE public.kitchen_stations SET is_active=true WHERE id=@id",("id",stationB));
             await Sql("UPDATE public.menu_items SET name='Renamed after confirmation' WHERE id=@id",("id",menuA));
+            // A station at another outlet is forbidden, a shared station in this tenant is valid.
+            await Sql("UPDATE public.kitchen_stations SET outlet_id=@other WHERE id=@id",("other",other),("id",stationB));
+            Assert.Equal(409,(await Send(dispatch,3)).StatusCode);
+            await Empty();
+            await Sql("UPDATE public.kitchen_stations SET outlet_id=NULL WHERE id=@id",("id",stationB));
             var results=await Task.WhenAll(Send(dispatch,3),Send(dispatch,3));
             Assert.Equal(new[]{200,201},results.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
             Assert.Equal(409,(await Send(Guid.NewGuid(),3)).StatusCode);
@@ -480,7 +485,7 @@ public sealed class KotDispatchIntegrationTests
                 DELETE FROM public.dining_sessions WHERE outlet_id=@o;
                 DELETE FROM public.live_dining_tables WHERE outlet_id=@o;
                 DELETE FROM public.menu_items WHERE id IN (@m1,@m2) AND tenant_id=@t;
-                DELETE FROM public.kitchen_stations WHERE outlet_id=@o AND tenant_id=@t;
+                DELETE FROM public.kitchen_stations WHERE (outlet_id=@o OR id=@sharedStation) AND tenant_id=@t;
                 DELETE FROM public.menu_categories WHERE id=@c AND tenant_id=@t;
                 DELETE FROM public.outlets WHERE id IN (@o,@other) AND tenant_id=@t;
                 DELETE FROM public.outlets WHERE id=@fo AND tenant_id=@ft;
@@ -493,7 +498,7 @@ public sealed class KotDispatchIntegrationTests
             cleanup.Parameters.AddWithValue("phone",customerPhone);
             cleanup.Parameters.AddWithValue("fo",foreignOutlet);cleanup.Parameters.AddWithValue("ft",foreignTenant);cleanup.Parameters.AddWithValue("fa",foreignActor);
             cleanup.Parameters.AddWithValue("other",other);cleanup.Parameters.AddWithValue("o",outlet);cleanup.Parameters.AddWithValue("t",tenant);
-            cleanup.Parameters.AddWithValue("m1",menuA);cleanup.Parameters.AddWithValue("m2",menuB);cleanup.Parameters.AddWithValue("c",category);
+            cleanup.Parameters.AddWithValue("m1",menuA);cleanup.Parameters.AddWithValue("m2",menuB);cleanup.Parameters.AddWithValue("sharedStation",stationB);cleanup.Parameters.AddWithValue("c",category);
             await cleanup.ExecuteNonQueryAsync(CancellationToken.None);
         }
     }

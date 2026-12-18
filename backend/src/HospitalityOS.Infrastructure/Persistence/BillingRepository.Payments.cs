@@ -63,7 +63,7 @@ public sealed partial class BillingRepository
             await using(var rd=await cmd.ExecuteReaderAsync(ct)){
                 if(!await rd.ReadAsync(ct))return Fail(BillingOutcome.NotFound,"bill_not_found");
                 total=rd.GetInt64(0);version=rd.GetInt64(1);status=rd.GetString(2);
-                if(rd.GetString(3)!="INR"||status!="issued"||version!=request.ExpectedVersion)return Fail(BillingOutcome.Conflict,"payment_state_conflict");
+                if(rd.GetString(3)!="INR"||status is not ("issued" or "partially_paid")||version!=request.ExpectedVersion)return Fail(BillingOutcome.Conflict,"payment_state_conflict");
             }
             long paid;
             await using(var cmd=Sql("SELECT COALESCE(sum(amount_minor),0)::bigint FROM public.restaurant_bill_payments WHERE "+scoped+" AND bill_id=@bill"))
@@ -78,7 +78,8 @@ public sealed partial class BillingRepository
             try{amounts=PaymentCalculator.Calculate(total,paid,request.Method,request.AmountMinor,request.CashTenderedMinor,preferences);}
             catch(ArgumentException){return Fail(BillingOutcome.Invalid,"invalid_payment_amount_or_method");}
             var next=checked(version+1);var paymentId=Guid.NewGuid();
-            await using(var cmd=Sql("UPDATE public.restaurant_bills SET status='paid',version=@next WHERE "+scoped+" AND id=@bill AND version=@version AND status='issued'",("next",next),("version",version)))
+            var nextStatus=amounts.RemainingMinor==0?"paid":"partially_paid";
+            await using(var cmd=Sql("UPDATE public.restaurant_bills SET status=@nextStatus,version=@next WHERE "+scoped+" AND id=@bill AND version=@version AND status IN ('issued','partially_paid')",("nextStatus",nextStatus),("next",next),("version",version)))
                 if(await cmd.ExecuteNonQueryAsync(ct)!=1)return Fail(BillingOutcome.Conflict,"payment_state_conflict");
             await using(var cmd=Sql("INSERT INTO public.restaurant_bill_events(bill_id,tenant_id,outlet_id,version,event_type,actor_id,operation_id) VALUES(@bill,@tenant,@outlet,@next,'payment_recorded',@actor,@op)",("next",next)))
                 await cmd.ExecuteNonQueryAsync(ct);

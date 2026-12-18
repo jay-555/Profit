@@ -42,6 +42,7 @@ public interface IMenuRepository
     Task<MenuItemDto> CreateMenuItemAsync(Guid tenantId, UpsertMenuItemRequest request, CancellationToken cancellationToken = default);
     Task<MenuItemDto?> UpdateMenuItemAsync(Guid tenantId, Guid itemId, UpsertMenuItemRequest request, CancellationToken cancellationToken = default);
     Task<MenuItemDto?> SetMenuItemArchivedAsync(Guid tenantId, Guid itemId, bool archived, CancellationToken cancellationToken = default);
+    Task<bool> MenuItemHasDependenciesAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default) => Task.FromResult(false);
     Task<bool> DeleteMenuItemAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default);
 
     Task<OutletMenuItemOverrideDto> UpsertOutletMenuItemAsync(

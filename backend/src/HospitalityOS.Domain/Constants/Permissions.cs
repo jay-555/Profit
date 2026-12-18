@@ -41,6 +41,7 @@ public static class Permissions
     public const string KotCreate = "kot:create";
     public const string KotUpdateStatus = "kot:update_status";
     public const string BillingRead = "billing:read";
+    public const string BillingSettle = "billing:settle";
     public const string BillingCheckout = "billing:checkout";
     public const string PaymentsCollect = "payments:collect";
     public const string PaymentsRefund = "payments:refund";
@@ -54,7 +55,7 @@ public static class Permissions
     public const string DiningCustomerAttach = "dining:customer_attach";
     public const string DiningPayableRead = "dining:payable_read";
     public const string DiningBillRequest = "dining:bill_request";
-    public const string BillingSettle = "billing:settle";
+
 
     public static IReadOnlyList<string> Reserved { get; } = Array.AsReadOnly(new string[]
     {
@@ -68,8 +69,7 @@ public static class Permissions
         DiningCustomerRead,
         DiningCustomerAttach,
         DiningPayableRead,
-        DiningBillRequest,
-        BillingSettle
+        DiningBillRequest
     });
 
     // Active permissions only. Owner grants are derived from this list.
@@ -92,6 +92,7 @@ public static class Permissions
         KotUpdateStatus,
         BillingRead,
         BillingCheckout,
+        BillingSettle,
         PaymentsCollect,
         PropertiesRead,
         PropertiesManage,

@@ -11,7 +11,7 @@ namespace HospitalityOS.Api.Controllers;
 
 [ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet(AllowAssigned = true), RequirePermission(Permissions.BillingRead)]
 [Route("api/tenants/current/billing/bills/{billId:guid}/payments")]
-public sealed class BillPaymentsController(IBillPaymentRepository repository,ITenantContext tenant,IOutletContext outlet,ICurrentUserService user,IConfiguration configuration):ControllerBase
+public sealed class BillPaymentsController(IBillPaymentRepository repository,ITenantContext tenant,IOutletContext outlet,ICurrentUserService user,IConfiguration configuration, Realtime.LiveTableNotifier notifier):ControllerBase
 {
     private BillingScope? Scope()=>tenant.TenantId is Guid t&&outlet.OutletId is Guid o&&user.UserId is Guid u?new(t,o,u):null;
     private bool Enabled()=>new[]{"Orders:Enabled","Kot:Enabled","Billing:Enabled","Billing:PaymentsEnabled"}.All(k=>string.Equals(configuration[k],"true",StringComparison.OrdinalIgnoreCase));
@@ -34,7 +34,9 @@ public sealed class BillPaymentsController(IBillPaymentRepository repository,ITe
         if(billId==Guid.Empty||input.OperationId==Guid.Empty||input.ExpectedVersion is not long version||version<0||method is null||input.AmountMinor is not long amount||amount<=0||amount>BillingCalculator.MaximumMinor||
            (method==PaymentMethod.Cash?(input.CashTenderedMinor is not long tender||tender<amount||tender>BillingCalculator.MaximumMinor):input.CashTenderedMinor is not null))
             return Problem(statusCode:400,detail:"Provide a valid operation, bill version, payment method, amount and applicable cash tender.");
-        return Result(await repository.RecordAsync(scope,new(billId,input.OperationId,version,method.Value,amount,input.CashTenderedMinor),ct));
+        var result=await repository.RecordAsync(scope,new(billId,input.OperationId,version,method.Value,amount,input.CashTenderedMinor),ct);
+        if(result.Outcome==BillingOutcome.Created) await notifier.BillingAfterCommitAsync(scope.TenantId,scope.OutletId);
+        return Result(result);
     }
 
     private IActionResult Result<T>(BillingResult<T> result) where T:class

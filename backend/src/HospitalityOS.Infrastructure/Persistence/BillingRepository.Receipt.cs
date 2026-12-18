@@ -20,6 +20,94 @@ public sealed partial class BillingRepository
         return new(series,name,address,gstin);
     }
 
+    private static async Task<(bool HasRows, Dictionary<string, GstPolicy> Approved)> LoadDbTaxPoliciesAsync(
+        NpgsqlConnection c,
+        NpgsqlTransaction tx,
+        Guid tenant,
+        Guid outlet,
+        CancellationToken ct)
+    {
+        var policies = new Dictionary<string, GstPolicy>(StringComparer.OrdinalIgnoreCase);
+        var hasRows = false;
+        try
+        {
+            await using var cmd = new NpgsqlCommand("""
+                SELECT tax_category, treatment, price_mode, cgst_bps, sgst_bps, igst_bps, is_approved
+                FROM public.outlet_tax_policies
+                WHERE tenant_id = @tenant AND outlet_id = @outlet
+                """, c, tx);
+            cmd.Parameters.AddWithValue("tenant", tenant);
+            cmd.Parameters.AddWithValue("outlet", outlet);
+            await using var rd = await cmd.ExecuteReaderAsync(ct);
+            while (await rd.ReadAsync(ct))
+            {
+                hasRows = true;
+                if (!rd.GetBoolean(6)) continue;
+                var category = rd.GetString(0).Trim().ToLowerInvariant();
+                if (!OutletTaxPolicyRules.TryParseTreatment(rd.GetString(1), out var treatment) ||
+                    !OutletTaxPolicyRules.TryParsePriceMode(rd.GetString(2), out var mode))
+                    continue;
+                policies[category] = new GstPolicy(treatment, mode, rd.GetInt32(3), rd.GetInt32(4), rd.GetInt32(5));
+            }
+        }
+        catch (PostgresException ex) when (ex.SqlState == "42P01")
+        {
+            return (false, policies);
+        }
+        return (hasRows, policies);
+    }
+
+    private static async Task<ReceiptPolicy?> ReadDbReceiptPolicyAsync(
+        NpgsqlConnection c,
+        NpgsqlTransaction tx,
+        Guid tenant,
+        Guid outlet,
+        CancellationToken ct)
+    {
+        await using var cmd = new NpgsqlCommand("""
+            SELECT COALESCE(NULLIF(btrim(t.legal_name), ''), NULLIF(btrim(t.name), '')),
+                   NULLIF(btrim(o.name), ''),
+                   NULLIF(btrim(o.address), ''),
+                   NULLIF(btrim(o.city), ''),
+                   NULLIF(btrim(o.state), ''),
+                   NULLIF(btrim(o.pincode), ''),
+                   NULLIF(btrim(o.gst_number), ''),
+                   NULLIF(btrim(o.invoice_prefix), '')
+            FROM public.tenants t
+            JOIN public.outlets o ON o.tenant_id = t.id
+            WHERE t.id = @tenant AND o.id = @outlet
+            """, c, tx);
+        cmd.Parameters.AddWithValue("tenant", tenant);
+        cmd.Parameters.AddWithValue("outlet", outlet);
+        await using var rd = await cmd.ExecuteReaderAsync(ct);
+        if (!await rd.ReadAsync(ct)) return null;
+
+        var sellerLegalName = rd.IsDBNull(0) ? null : rd.GetString(0);
+        if (string.IsNullOrWhiteSpace(sellerLegalName)) return null;
+
+        var outletName = rd.IsDBNull(1) ? string.Empty : rd.GetString(1);
+        var parts = new[]
+        {
+            rd.IsDBNull(2) ? null : rd.GetString(2),
+            rd.IsDBNull(3) ? null : rd.GetString(3),
+            rd.IsDBNull(4) ? null : rd.GetString(4),
+            rd.IsDBNull(5) ? null : rd.GetString(5)
+        }.Where(x => !string.IsNullOrWhiteSpace(x)).ToArray();
+
+        var sellerAddress = parts.Length > 0 ? string.Join(", ", parts) : outletName;
+        if (string.IsNullOrWhiteSpace(sellerAddress)) return null;
+
+        var gstin = rd.IsDBNull(6) ? "UNREGISTERED" : rd.GetString(6);
+        var rawPrefix = rd.IsDBNull(7) ? null : rd.GetString(7).ToUpperInvariant();
+        var series = !string.IsNullOrWhiteSpace(rawPrefix) &&
+                     rawPrefix.Length <= 6 &&
+                     rawPrefix.All(char.IsAsciiLetterOrDigit)
+            ? rawPrefix
+            : "POS";
+
+        return new ReceiptPolicy(series, sellerLegalName, sellerAddress, gstin);
+    }
+
     private static async Task<ReceiptPolicy> CaptureReceiptLayoutAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,ReceiptPolicy policy,CancellationToken ct)
     {
         await using var cmd=new NpgsqlCommand("SELECT receipt_paper_width,receipt_footer,receipt_show_payment FROM public.tenants WHERE id=@tenant",c,tx);

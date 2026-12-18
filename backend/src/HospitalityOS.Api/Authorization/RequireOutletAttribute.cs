@@ -5,4 +5,7 @@ namespace HospitalityOS.Api.Authorization;
 public sealed class RequireOutletAttribute : Attribute
 {
     public bool AllowAssigned { get; init; }
+    public bool Optional { get; init; }
+    // A shared catalog write with an outlet balance affects both scopes.
+    public bool RequireTenantGrant { get; init; }
 }

@@ -17,7 +17,9 @@ public sealed class BillingPreviewController(IRestaurantSetupService setupServic
     [RequirePermission(Permissions.BillingRead)]
     public async Task<IActionResult> Preview([FromBody] BillingPreviewInput input, CancellationToken cancellationToken)
     {
-        var setup = await setupService.GetAsync(tenantContext.TenantId!.Value, cancellationToken);
+        if (tenantContext.TenantId is not Guid tenantId)
+            return Problem(statusCode: 400, title: "Tenant context missing", detail: "An active tenant context is required.");
+        var setup = await setupService.GetAsync(tenantId, cancellationToken);
         if (setup is null) return NotFound();
         if (setup.Currency != "INR" || string.IsNullOrWhiteSpace(setup.GstNumber))
             return Problem(statusCode: 400, detail: "Configure INR and GSTIN in General Setup before previewing registered restaurant GST.");

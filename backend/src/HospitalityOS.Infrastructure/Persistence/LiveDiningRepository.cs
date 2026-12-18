@@ -27,7 +27,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             JOIN public.tenant_roles r ON r.id=m.role_id AND r.tenant_id=m.tenant_id
             WHERE t.id=@tenant AND t.is_active AND o.id=@outlet AND o.is_active
               AND m.user_id=@actor AND m.is_active
-              AND @permission = ANY(hospitality_private.effective_permissions(m.id))
+              AND @permission = ANY(hospitality_private.effective_permissions(m.id, o.id))
               AND (m.role='owner' OR EXISTS (
                   SELECT 1 FROM public.staff_outlet_assignments a
                   WHERE a.tenant_id=t.id AND a.member_id=m.id AND a.outlet_id=o.id

@@ -79,6 +79,7 @@ public sealed class InventoryController : ControllerBase
         });
 
     [HttpPost("items")]
+    [RequireOutlet(AllowAssigned = true, Optional = true, RequireTenantGrant = true)]
     [RequirePermission(Permissions.InventoryManage)]
     public Task<IActionResult> CreateItem(
         [FromBody] UpsertInventoryItemRequest request,
@@ -106,7 +107,7 @@ public sealed class InventoryController : ControllerBase
         });
 
     [HttpGet("stock")]
-    [RequireOutlet]
+    [RequireOutlet(AllowAssigned = true)]
     [RequirePermission(Permissions.InventoryRead)]
     public Task<IActionResult> GetStock(
         [FromQuery] string? storeCategory = null,
@@ -126,7 +127,7 @@ public sealed class InventoryController : ControllerBase
         });
 
     [HttpPut("stock/{itemId:guid}/par")]
-    [RequireOutlet]
+    [RequireOutlet(AllowAssigned = true)]
     [RequirePermission(Permissions.InventoryManage)]
     public Task<IActionResult> UpdatePar(
         Guid itemId,
@@ -144,7 +145,7 @@ public sealed class InventoryController : ControllerBase
         });
 
     [HttpPost("stock/{itemId:guid}/restock")]
-    [RequireOutlet]
+    [RequireOutlet(AllowAssigned = true)]
     [RequirePermission(Permissions.InventoryManage)]
     public Task<IActionResult> Restock(
         Guid itemId,
@@ -167,7 +168,7 @@ public sealed class InventoryController : ControllerBase
         });
 
     [HttpPost("stock/{itemId:guid}/adjust")]
-    [RequireOutlet]
+    [RequireOutlet(AllowAssigned = true)]
     [RequirePermission(Permissions.InventoryManage)]
     public Task<IActionResult> Adjust(
         Guid itemId,
@@ -186,7 +187,7 @@ public sealed class InventoryController : ControllerBase
         });
 
     [HttpGet("movements")]
-    [RequireOutlet]
+    [RequireOutlet(AllowAssigned = true)]
     [RequirePermission(Permissions.InventoryRead)]
     public Task<IActionResult> GetMovements(
         [FromQuery] Guid? itemId = null,

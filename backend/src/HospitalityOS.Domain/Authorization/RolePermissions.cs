@@ -73,7 +73,8 @@ public static class RolePermissions
                 Permissions.OrdersRead,
                 Permissions.BillingRead,
                 Permissions.BillingCheckout,
-                Permissions.PaymentsCollect
+                Permissions.PaymentsCollect,
+                Permissions.BillingSettle
             },
             [AppRoles.Waiter] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {

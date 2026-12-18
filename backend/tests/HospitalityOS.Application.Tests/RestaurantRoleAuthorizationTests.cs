@@ -13,6 +13,8 @@ public sealed class RestaurantRoleAuthorizationTests
     [Theory]
     [InlineData(AppRoles.Cashier, Permissions.BillingCheckout, true)]
     [InlineData(AppRoles.Cashier, Permissions.PaymentsCollect, true)]
+    [InlineData(AppRoles.Cashier, Permissions.BillingSettle, true)]
+    [InlineData(AppRoles.Waiter, Permissions.BillingSettle, false)]
     [InlineData(AppRoles.Cashier, Permissions.OrdersUpdate, false)]
     [InlineData(AppRoles.Waiter, Permissions.OrdersCreate, true)]
     [InlineData(AppRoles.Waiter, Permissions.OrdersUpdate, true)]
@@ -64,7 +66,6 @@ public sealed class RestaurantRoleAuthorizationTests
     [InlineData(Permissions.DiningCustomerAttach)]
     [InlineData(Permissions.DiningPayableRead)]
     [InlineData(Permissions.DiningBillRequest)]
-    [InlineData(Permissions.BillingSettle)]
     public async Task Wtr_reserved_keys_are_denied_even_if_stored_as_effective_grants(string permission)
     {
         Assert.Contains(permission, Permissions.Reserved);
