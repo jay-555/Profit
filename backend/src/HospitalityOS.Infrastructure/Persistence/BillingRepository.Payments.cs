@@ -52,12 +52,33 @@ public sealed partial class BillingRepository
                     return new(BillingOutcome.Success,prior);
                 }
             }
-            Guid order;
-            await using(var cmd=Sql("SELECT order_id FROM public.restaurant_bills WHERE "+scoped+" AND id=@bill")){
-                if(await cmd.ExecuteScalarAsync(ct) is not Guid id)return Fail(BillingOutcome.NotFound,"bill_not_found");order=id;
+            Guid? session;
+            await using (var cmd = Sql("SELECT session_id FROM public.restaurant_bills WHERE "+scoped+" AND id=@bill"))
+            {
+                var value = await cmd.ExecuteScalarAsync(ct);
+                if (value is null) return Fail(BillingOutcome.NotFound,"bill_not_found");
+                session = value as Guid?;
             }
-            await using(var cmd=Sql("SELECT 1 FROM public.restaurant_orders WHERE "+scoped+" AND id=@order AND status='confirmed' FOR UPDATE",("order",order)))
-                if(await cmd.ExecuteScalarAsync(ct) is null)return Fail(BillingOutcome.Conflict,"order_not_eligible");
+            if (session.HasValue)
+            {
+                await using var visit = Sql("SELECT 1 FROM public.dining_sessions WHERE "+scoped+
+                    " AND id=@session AND billing_mode='session' AND closed_at IS NULL FOR UPDATE", ("session", session.Value));
+                if (await visit.ExecuteScalarAsync(ct) is null) return Fail(BillingOutcome.Conflict,"session_not_eligible");
+            }
+            await using (var cmd = Sql("""
+                SELECT o.status,o.version,c.order_version,o.session_id
+                FROM public.restaurant_bill_orders c JOIN public.restaurant_orders o ON o.id=c.order_id
+                WHERE c.bill_id=@bill AND c.tenant_id=@tenant AND c.outlet_id=@outlet
+                ORDER BY o.id FOR UPDATE OF o
+                """))
+            await using (var reader = await cmd.ExecuteReaderAsync(ct))
+            {
+                if (!reader.HasRows) return Fail(BillingOutcome.Conflict,"missing_coverage");
+                while (await reader.ReadAsync(ct))
+                    if (reader.GetString(0)!="confirmed" || reader.GetInt64(1)!=reader.GetInt64(2) ||
+                        (session.HasValue && session.Value!=reader.GetGuid(3)))
+                        return Fail(BillingOutcome.Conflict,"order_not_eligible");
+            }
             long total,version;string status;
             await using(var cmd=Sql("SELECT total_minor,version,status,currency FROM public.restaurant_bills WHERE "+scoped+" AND id=@bill FOR UPDATE"))
             await using(var rd=await cmd.ExecuteReaderAsync(ct)){
@@ -65,9 +86,14 @@ public sealed partial class BillingRepository
                 total=rd.GetInt64(0);version=rd.GetInt64(1);status=rd.GetString(2);
                 if(rd.GetString(3)!="INR"||status is not ("issued" or "partially_paid")||version!=request.ExpectedVersion)return Fail(BillingOutcome.Conflict,"payment_state_conflict");
             }
-            long paid;
-            await using(var cmd=Sql("SELECT COALESCE(sum(amount_minor),0)::bigint FROM public.restaurant_bill_payments WHERE "+scoped+" AND bill_id=@bill"))
-                paid=(long)(await cmd.ExecuteScalarAsync(ct))!;
+            var priorPayments = new List<RecordedPayment>();
+            await using (var cmd = Sql("SELECT "+PaymentColumns+" FROM public.restaurant_bill_payments WHERE "+scoped+
+                " AND bill_id=@bill ORDER BY resulting_bill_version FOR UPDATE"))
+            await using (var rd = await cmd.ExecuteReaderAsync(ct))
+                while (await rd.ReadAsync(ct)) priorPayments.Add(ReadPayment(rd));
+            if (!PaymentCalculator.ValidLedger(total, status, version, priorPayments))
+                return Fail(BillingOutcome.Conflict,"invalid_ledger");
+            var paid = priorPayments.Sum(p => p.AmountMinor);
             HospitalityOS.Application.Billing.PaymentPreferences preferences;
             await using(var cmd=Sql("SELECT payment_cash,payment_upi,payment_debit_card,payment_credit_card FROM public.tenants WHERE id=@tenant AND is_active"))
             await using(var rd=await cmd.ExecuteReaderAsync(ct)){
@@ -75,11 +101,16 @@ public sealed partial class BillingRepository
                 preferences=new(rd.GetBoolean(0),rd.GetBoolean(1),rd.GetBoolean(2),rd.GetBoolean(3));
             }
             PaymentAmounts amounts;
-            try{amounts=PaymentCalculator.Calculate(total,paid,request.Method,request.AmountMinor,request.CashTenderedMinor,preferences);}
+            try
+            {
+                amounts = session.HasValue
+                    ? PaymentCalculator.CalculateSession(total,paid,request.Method,request.AmountMinor,request.CashTenderedMinor,preferences)
+                    : PaymentCalculator.Calculate(total,paid,request.Method,request.AmountMinor,request.CashTenderedMinor,preferences);
+            }
             catch(ArgumentException){return Fail(BillingOutcome.Invalid,"invalid_payment_amount_or_method");}
             var next=checked(version+1);var paymentId=Guid.NewGuid();
             var nextStatus=amounts.RemainingMinor==0?"paid":"partially_paid";
-            await using(var cmd=Sql("UPDATE public.restaurant_bills SET status=@nextStatus,version=@next WHERE "+scoped+" AND id=@bill AND version=@version AND status IN ('issued','partially_paid')",("nextStatus",nextStatus),("next",next),("version",version)))
+            await using(var cmd=Sql("UPDATE public.restaurant_bills SET status=@nextStatus,version=@next WHERE "+scoped+" AND id=@bill AND version=@version AND status=@status",("status",status),("nextStatus",nextStatus),("next",next),("version",version)))
                 if(await cmd.ExecuteNonQueryAsync(ct)!=1)return Fail(BillingOutcome.Conflict,"payment_state_conflict");
             await using(var cmd=Sql("INSERT INTO public.restaurant_bill_events(bill_id,tenant_id,outlet_id,version,event_type,actor_id,operation_id) VALUES(@bill,@tenant,@outlet,@next,'payment_recorded',@actor,@op)",("next",next)))
                 await cmd.ExecuteNonQueryAsync(ct);
@@ -111,7 +142,7 @@ public sealed partial class BillingRepository
             await using(var cmd=sql("SELECT "+PaymentColumns+" FROM public.restaurant_bill_payments WHERE bill_id=@bill AND tenant_id=@tenant AND outlet_id=@outlet ORDER BY resulting_bill_version"))
             await using(var rd=await cmd.ExecuteReaderAsync(ct))while(await rd.ReadAsync(ct))payments.Add(ReadPayment(rd));
             var paid=payments.Sum(p=>p.AmountMinor);
-            if(currency!="INR"||paid>total||(status=="paid"&&paid!=total)||(status=="issued"&&paid!=0)||(status=="partially_paid"&&(paid<=0||paid>=total)))return new(BillingOutcome.Unavailable,ErrorCode:"payment_record_unavailable");
+            if(currency!="INR"||!PaymentCalculator.ValidLedger(total,status,version,payments))return new(BillingOutcome.Unavailable,ErrorCode:"payment_record_unavailable");
             return new(BillingOutcome.Success,new(billId,currency,status,version,total,paid,total-paid,payments));
         },ct);
 }

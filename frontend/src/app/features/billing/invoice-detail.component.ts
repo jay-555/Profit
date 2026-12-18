@@ -15,7 +15,7 @@ import { BillReceiptComponent } from '../orders/bill-receipt.component';
 import { Ledger, validLedger } from '../orders/payment-recording.component';
 
 interface BillDetail {
- id:string;orderId:string;billNumber:string;currency:string;status:string;issuedAt:string;version:number;
+ id:string;orderId:string|null;sessionId?:string|null;billNumber:string;currency:string;status:string;issuedAt:string;version:number;
  totals:{subtotalMinor:number;discountMinor:number;serviceMinor:number;taxableMinor:number;taxMinor:number;roundingMinor:number;totalMinor:number};
  lines:{orderItemId:string;itemName:string;quantity:number;unitMinor:number;totalMinor:number;taxComponents:{code:string;rateBps:number;amountMinor:number}[]}[];
 }
@@ -23,7 +23,7 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const minor=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=100000000000;
 export function validDetail(b:BillDetail,id:string):boolean{
  const t=b?.totals;
- return !!b&&b.id===id&&uuid.test(b.orderId)&&b.currency==='INR'&&['issued','partially_paid','paid'].includes(b.status)&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&Number.isFinite(Date.parse(b.issuedAt))&&Number.isSafeInteger(b.version)&&b.version>=0&&!!t&&[t.subtotalMinor,t.discountMinor,t.serviceMinor,t.taxableMinor,t.taxMinor,t.totalMinor].every(minor)&&Number.isInteger(t.roundingMinor)&&t.roundingMinor>=-49&&t.roundingMinor<=50&&t.taxableMinor+t.taxMinor+t.roundingMinor===t.totalMinor&&Array.isArray(b.lines)&&b.lines.length>0&&b.lines.length<=1000&&b.lines.every(l=>!!l&&uuid.test(l.orderItemId)&&typeof l.itemName==='string'&&Number.isInteger(l.quantity)&&l.quantity>=1&&l.quantity<=99&&minor(l.unitMinor)&&minor(l.totalMinor)&&Array.isArray(l.taxComponents)&&l.taxComponents.every(c=>!!c&&['CGST','SGST','IGST'].includes(c.code)&&minor(c.amountMinor)&&Number.isInteger(c.rateBps)));
+ return !!b&&b.id===id&&(b.orderId===null?uuid.test(b.sessionId??''):uuid.test(b.orderId)&&!b.sessionId)&&b.currency==='INR'&&['issued','partially_paid','paid'].includes(b.status)&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&Number.isFinite(Date.parse(b.issuedAt))&&Number.isSafeInteger(b.version)&&b.version>=0&&!!t&&[t.subtotalMinor,t.discountMinor,t.serviceMinor,t.taxableMinor,t.taxMinor,t.totalMinor].every(minor)&&Number.isInteger(t.roundingMinor)&&t.roundingMinor>=-49&&t.roundingMinor<=50&&t.taxableMinor+t.taxMinor+t.roundingMinor===t.totalMinor&&Array.isArray(b.lines)&&b.lines.length>0&&b.lines.length<=1000&&b.lines.every(l=>!!l&&uuid.test(l.orderItemId)&&typeof l.itemName==='string'&&Number.isInteger(l.quantity)&&l.quantity>=1&&l.quantity<=99&&minor(l.unitMinor)&&minor(l.totalMinor)&&Array.isArray(l.taxComponents)&&l.taxComponents.every(c=>!!c&&['CGST','SGST','IGST'].includes(c.code)&&minor(c.amountMinor)&&Number.isInteger(c.rateBps)));
 }
 @Component({standalone:true,imports:[OperationsHeaderComponent,BillTotalsComponent,CurrencyPipe,DatePipe,RouterLink,BillReceiptComponent],templateUrl:'./invoice-detail.component.html',styleUrl:'./invoice-history.component.css',changeDetection:ChangeDetectionStrategy.Eager})
 export class InvoiceDetailComponent {

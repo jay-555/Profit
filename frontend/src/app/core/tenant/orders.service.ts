@@ -21,9 +21,12 @@ export class OrdersService {
   events(scope:OrderScope,id:string,offset=0,limit=50) {
     return this.http.get<OrderAuditPage>(this.order(id)+'/events',{...this.options(scope),params:{offset,limit}});
   }
+  kitchenTickets(scope:OrderScope,id:string) {
+    return this.http.get<unknown>(environment.apiBaseUrl+'/tenants/current/kot/orders/'+encodeURIComponent(id)+'/tickets',this.options(scope));
+  }
   details(scope:OrderScope,id:string) { return this.http.get<OrderDetails>(this.order(id),this.options(scope)); }
-  create(scope:OrderScope,orderId:string,sessionId:string) {
-    return this.http.post<OrderHeader>(this.url,{orderId,sessionId},this.options(scope));
+  create(scope:OrderScope,orderId:string,sessionId:string,requireNoDraft=false) {
+    return this.http.post<OrderHeader>(this.url,{orderId,sessionId,...(requireNoDraft?{requireNoDraft:true}:{})},this.options(scope));
   }
   add(scope:OrderScope,id:string,body:AddOrderItem) {
     return this.http.post<OrderDetails>(this.order(id)+'/items',body,this.options(scope));
@@ -37,8 +40,8 @@ export class OrdersService {
   remove(scope:OrderScope,id:string,itemId:string,version:number) {
     return this.http.delete<OrderDetails>(this.order(id)+'/items/'+encodeURIComponent(itemId),{...this.options(scope),params:{version}});
   }
-  confirm(scope:OrderScope,id:string,version:number) {
-    return this.http.post<OrderDetails>(this.order(id)+'/confirm',{version},this.options(scope));
+  confirm(scope:OrderScope,id:string,version:number,expectedSubtotal?:number,customerAcknowledged?:boolean) {
+    return this.http.post<OrderDetails>(this.order(id)+'/confirm',{version,...(expectedSubtotal===undefined?{}:{expectedSubtotal}),...(customerAcknowledged===undefined?{}:{customerAcknowledged})},this.options(scope));
   }
   cancel(scope:OrderScope,id:string,version:number,reason:string) {
     return this.http.post<OrderHeader>(this.order(id)+'/cancel',{version,reason},this.options(scope));

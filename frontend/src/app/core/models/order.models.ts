@@ -5,10 +5,10 @@ export interface OrderModifier { id: string; groupName: string; optionName: stri
 export interface OrderLine { id: string; menuItemId: string; variantId: string | null; itemName: string; variantName: string | null; taxCategory: string; unitPrice: number; quantity: number; notes: string | null; modifiers: OrderModifier[]; lineTotal: number; }
 export interface OrderDetails { order: OrderHeader; items: OrderLine[]; subtotal: number; }
 export interface OrderPage { orders: OrderHeader[]; offset: number; limit: number; hasMore: boolean; }
-export interface AddOrderItem { itemId: string; menuItemId: string; version: number; quantity: number; notes: string | null; variantId?: string | null; modifierOptionIds?: string[]; }
+export interface AddOrderItem { itemId: string; menuItemId: string; version: number; quantity: number; notes: string | null; variantId?: string | null; modifierOptionIds?: string[]; expectedLineTotal?:number; }
 export interface UpdateOrderItem { version: number; quantity: number; notes: string | null; }
 
-export interface CustomizeOrderItem extends UpdateOrderItem { variantId: string | null; modifierOptionIds: string[]; }
+export interface CustomizeOrderItem extends UpdateOrderItem { variantId: string | null; modifierOptionIds: string[]; expectedLineTotal?:number; }
 
 export interface SessionOrderSummary { sessionId:string; currency:string; draftCount:number; confirmedCount:number; cancelledCount:number; completedCount:number; draftSubtotal:number; confirmedSubtotal:number; }
 

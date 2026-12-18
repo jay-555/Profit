@@ -25,16 +25,22 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
     }
     [HttpPost("{id:guid}/open")] [RequirePermission(Permissions.TablesManage)] public Task<IActionResult> Open(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Open,ct);
     [HttpPost("{id:guid}/open-scoped")] [Authorize(Policy="WtrScopedSessionOpen")]
-    public async Task<IActionResult> OpenScoped(Guid id, LiveTableRequest request, CancellationToken ct)
+    public async Task<IActionResult> OpenScoped(Guid id, ScopedOpeningRequest request, CancellationToken ct)
     {
         if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
-        if (request.Version is not long version || version < 0 || request.GuestCount is null or < 1 or > 99 ||
+        if (request.OperationId is not Guid operation || operation == Guid.Empty || request.Version is not long version || version < 0 || request.GuestCount is null or < 1 or > 99 ||
             request.Customer is null || DiningCustomerRules.Normalize(request.Customer) is not { } customer)
-            return Problem(statusCode:400, detail:"Valid version, guest count and customer phone are required.");
+            return Problem(statusCode:400, detail:"Valid operation ID, version, guest count and customer phone are required.");
         try
         {
-            var result = await repository.OpenScopedSessionAsync(t,o,u,id,version,request.GuestCount,customer,ct);
-            if (result.StatusCode == 204) { await notifier.AfterCommitAsync(t,o); return NoContent(); }
+            var result = await repository.OpenScopedSessionAsync(t,o,u,id,version,request.GuestCount,customer,ct,operation);
+            if (result.StatusCode == 200 && result.Receipt is { } receipt)
+            {
+                if (!result.Replayed) await notifier.AfterCommitAsync(t,o);
+                Response.Headers.CacheControl = "no-store";
+                return Ok(receipt);
+            }
+            if (result.StatusCode is >= 200 and < 300) return Problem(statusCode:503,detail:"Opening receipt unavailable.");
             return Problem(statusCode:result.StatusCode,detail:result.Error);
         }
         catch (LiveDiningAccessException) { return Forbid(); }
@@ -94,6 +100,55 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "Customer lookup is unavailable."); }
     }
 
+    [HttpPost("customers/lookup-scoped")] [Authorize(Policy="WtrScopedCustomerLookup")]
+    public async Task<IActionResult> FindScopedCustomer(DiningCustomerInput request, [FromServices] CustomerLookupThrottle throttle, CancellationToken ct)
+    {
+        Response.Headers.CacheControl="no-store";
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if (!throttle.TryAcquire(u)) return Problem(statusCode:429,detail:"Too many customer lookups. Try again shortly.");
+        if (DiningCustomerRules.NormalizePhone(request.Phone) is not { } phone)
+            return Problem(statusCode:400,detail:"Enter a valid phone number.");
+        try
+        {
+            var match=await repository.FindScopedCustomerAsync(t,o,u,phone,ct);
+            return Ok(new { customer=match });
+        }
+        catch(LiveDiningAccessException) { return Forbid(); }
+        catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Customer lookup is unavailable."); }
+    }
+
+    [HttpGet("sessions/{sessionId:guid}/customer")]
+    [RequirePermission(Permissions.TablesRead)] [RequirePermission(Permissions.GuestsRead)]
+    public async Task<IActionResult> ReadSessionCustomer(Guid sessionId,CancellationToken ct)
+    {
+        Response.Headers.CacheControl="no-store";
+        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u)return Forbid();
+        try
+        {
+            var result=await repository.ReadSessionCustomerAsync(t,o,u,sessionId,ct);
+            return result.SessionExists?Ok(new{customer=result.Customer}):NotFound();
+        }
+        catch(LiveDiningAccessException){return Forbid();}
+        catch(LiveDiningUnavailableException){return Problem(statusCode:503,detail:"Customer records are unavailable.");}
+    }
+
+    [HttpGet("sessions/{sessionId:guid}/customer-scoped")]
+    [Authorize(Policy="WtrScopedCustomerLookup")]
+    public async Task<IActionResult> ReadScopedSessionCustomer(Guid sessionId,[FromServices] CustomerLookupThrottle throttle,CancellationToken ct)
+    {
+        Response.Headers.CacheControl="no-store";
+        if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u)return Forbid();
+        if(!throttle.TryAcquire(u))return Problem(statusCode:429,detail:"Too many customer reads. Try again shortly.");
+        if(sessionId==Guid.Empty)return BadRequest();
+        try
+        {
+            var result=await repository.ReadScopedSessionCustomerAsync(t,o,u,sessionId,ct);
+            return result.SessionExists?Ok(new{sessionId,customer=result.Customer}):NotFound();
+        }
+        catch(LiveDiningAccessException){return Forbid();}
+        catch(LiveDiningUnavailableException){return Problem(statusCode:503,detail:"Customer records are unavailable.");}
+    }
+
     [HttpPut("sessions/{sessionId:guid}/customer")] [RequirePermission(Permissions.GuestsManage)]
     public async Task<IActionResult> AttachCustomer(Guid sessionId, DiningCustomerInput request, CancellationToken ct)
     {
@@ -119,6 +174,7 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
           catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
     }
 }
+public sealed record ScopedOpeningRequest(Guid? OperationId, long? Version, int? GuestCount, DiningCustomerInput? Customer);
 public sealed record LiveTableRequest(long? Version,int? GuestCount,DiningCustomerInput? Customer = null);
 
 public sealed record LiveTableTransferRequest(Guid? DestinationTableId,long? SourceVersion,long? DestinationVersion);

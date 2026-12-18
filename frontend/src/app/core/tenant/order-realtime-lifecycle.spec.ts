@@ -68,16 +68,24 @@ describe('Orders realtime subscription lifecycle', () => {
     const hub = hubs[0];
     hub.reconnecting();
     expect(service.state()).toBe('reconnecting');
+    // Transport loss invalidates both caches immediately. The pending initial
+    // order refresh and events received while disconnected must stay silent.
+    expect(floor).toHaveBeenCalledTimes(2);
+    expect(orders).toHaveBeenCalledTimes(1);
+    floor.calls.reset();
+    orders.calls.reset();
     hub.emit('OrdersChanged'); hub.emit('FloorChanged');
     tick(ORDER_COALESCE_MS);
     expect(orders).not.toHaveBeenCalled();
-    expect(floor).toHaveBeenCalledTimes(1);
+    expect(floor).not.toHaveBeenCalled();
     hub.reconnected(); flushMicrotasks();
     expect(hub.invoke).toHaveBeenCalledTimes(2);
     expect(service.state()).toBe('subscribed');
+    expect(floor).toHaveBeenCalledTimes(1);
+    expect(orders).not.toHaveBeenCalled();
     tick(ORDER_COALESCE_MS);
     expect(orders).toHaveBeenCalledTimes(1);
-    expect(floor).toHaveBeenCalledTimes(2);
+    expect(floor).toHaveBeenCalledTimes(1);
     stop(); flushMicrotasks();
   }));
 

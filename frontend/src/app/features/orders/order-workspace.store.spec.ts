@@ -36,12 +36,32 @@ describe('OrderWorkspaceStore regression',()=>{
   beforeEach(()=>{
     accessRevision.set(0);selectionRevision.set(0);
     selected.set({id:'a',tenantId:'t',isActive:true});user.set({id:'u'});tenant.set({tenantId:'t',role:'owner',permissions:[...ROLE_PERMISSIONS.owner]});
-    api=jasmine.createSpyObj<OrdersService>('OrdersService',['details','add','confirm','cancel']);
+    api=jasmine.createSpyObj<OrdersService>('OrdersService',['details','add','confirm','cancel','create']);
     TestBed.configureTestingModule({providers:[OrderWorkspaceStore,
       {provide:OrdersService,useValue:api},{provide:AuthService,useValue:{user}},
       {provide:TenantService,useValue:{activeTenant:tenant,accessRevision}},
       {provide:OutletSelectionService,useValue:{selected,selectionRevision,registerBlocker:()=>()=>{}}}]});
     store=TestBed.inject(OrderWorkspaceStore);api.details.and.returnValue(of(details()));
+  });
+  it('clears only definitive waiter round conflicts and preserves ambiguous recovery',async()=>{
+    for(const code of ['draft_exists','dispatch_pending','session_billed','unknown']){
+      const response=new Subject<OrderDetails['order']>();
+      api.create.and.returnValue(response);
+      const pending=store.create('order','session',true);
+      response.error(new HttpErrorResponse({status:409,error:{code}}));
+      expect(await pending).toBe(code==='unknown'?'unknown':'rejected');
+      expect(store.recoveryRequired()).toBe(code==='unknown');
+    }
+  });
+  it('retains recovery if the read after creation fails',async()=>{
+    api.create.and.returnValue(of(details().order));
+    const read=new Subject<OrderDetails>();
+    api.details.and.returnValue(read);
+    const pending=store.create('order','session',true);
+    await Promise.resolve();
+    read.error(new HttpErrorResponse({status:409,error:{code:'draft_exists'}}));
+    expect(await pending).toBe('unknown');
+    expect(store.recoveryRequired()).toBeTrue();
   });
   it('serializes mutations and adopts server version',async()=>{
     await store.open('order');const response=new Subject<OrderDetails>();api.add.and.returnValue(response);
@@ -114,4 +134,8 @@ describe('OrderWorkspaceStore regression',()=>{
     await store.open('order');api.add.and.returnValue(of(details()));
     await store.add('line','menu',1);expect(store.recoveryRequired()).toBeTrue();
   });
+});
+
+describe('Waiter confirmation recovery contract',()=>{
+  it('requires a valid integer order quantity',()=>expect(validOrderItem(1,null)).toBeTrue());
 });

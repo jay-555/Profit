@@ -50,7 +50,7 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
                 cmd.Parameters.AddWithValue("order",request.OrderId);
                 return cmd;
             }
-            await using(var cmd=Sql("SELECT o.version,o.status,o.currency,s.closed_at IS NULL FROM public.restaurant_orders o JOIN public.dining_sessions s ON s.id=o.session_id AND s.tenant_id=o.tenant_id AND s.outlet_id=o.outlet_id WHERE o.id=@order AND o.tenant_id=@tenant AND o.outlet_id=@outlet"))
+            await using(var cmd=Sql("SELECT o.version,o.status,o.currency,s.closed_at IS NULL AND s.billing_mode='legacy' FROM public.restaurant_orders o JOIN public.dining_sessions s ON s.id=o.session_id AND s.tenant_id=o.tenant_id AND s.outlet_id=o.outlet_id WHERE o.id=@order AND o.tenant_id=@tenant AND o.outlet_id=@outlet"))
             await using(var rd=await cmd.ExecuteReaderAsync(ct))
             {
                 if(!await rd.ReadAsync(ct)) return Fail(BillingOutcome.NotFound,"order_not_found");
@@ -83,16 +83,9 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
                         if(!approvedDbPolicies.TryGetValue(normalizedCategory,out linePolicy!))
                             return Fail(BillingOutcome.Unavailable,"tax_policy_unavailable");
                     }
-                    else
-                    {
-                        var section=policySection.GetSection("Categories:"+rawCategory);
-                        if(!OutletTaxPolicyRules.TryParseTreatment(section["Treatment"],out var treatment) ||
-                           !OutletTaxPolicyRules.TryParsePriceMode(section["PriceMode"],out var mode) ||
-                           !int.TryParse(section["CgstBps"],out var cg) || !int.TryParse(section["SgstBps"],out var sg) ||
-                           !int.TryParse(section["IgstBps"],out var ig))
-                            return Fail(BillingOutcome.Unavailable,"tax_policy_unavailable");
-                        linePolicy=new(treatment,mode,cg,sg,ig);
-                    }
+                    else if(ReadTaxPolicy(policySection,rawCategory) is not { } parsed)
+                        return Fail(BillingOutcome.Unavailable,"tax_policy_unavailable");
+                    else linePolicy=parsed;
                     var modifiers=JsonSerializer.Deserialize<List<BillModifierSnapshot>>(rd.GetString(6))!;
                     snapshots.Add(id,(rd.GetString(1),rd.IsDBNull(2)?null:rd.GetString(2),modifiers));
                     // Discounts remain disabled until an approved authorization/cap resolver exists.
@@ -120,5 +113,16 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
         }
     }
 
+
+    private static GstPolicy? ReadTaxPolicy(IConfiguration policy, string category)
+    {
+        if (string.IsNullOrWhiteSpace(category) || category.Contains(':')) return null;
+        var section = policy.GetSection("Categories:" + category);
+        if (!Enum.TryParse<GstTreatment>(section["Treatment"], true, out var treatment) ||
+            !Enum.TryParse<GstPriceMode>(section["PriceMode"], true, out var mode) ||
+            !int.TryParse(section["CgstBps"], out var cg) || !int.TryParse(section["SgstBps"], out var sg) ||
+            !int.TryParse(section["IgstBps"], out var ig)) return null;
+        return new(treatment, mode, cg, sg, ig);
+    }
 
 }

@@ -8,5 +8,12 @@ describe('session summary',()=>{
  expect(aggregateSummaries(['a'],[row,row])).toBeNull();
  expect(aggregateSummaries(['a'],[{...row,currency:'USD'}])).toBeNull();
  });
+ it('rejects malformed counts, nonfinite or negative amounts and inconsistent zero counts',()=>{
+   for(const bad of [{...row,draftCount:-1},{...row,confirmedCount:1.5},{...row,cancelledCount:NaN},{...row,draftSubtotal:Infinity},{...row,confirmedSubtotal:-1},{...row,draftCount:0},{...row,confirmedSubtotal:undefined}])
+     expect(aggregateSummaries(['a'],[bad as typeof row])).toBeNull();
+ });
+ it('adds stored subtotals in paise and excludes cancelled/completed counts',()=>{
+   expect(aggregateSummaries(['a','b'],[{...row,draftSubtotal:.1,confirmedSubtotal:.2,completedCount:8},{...row,sessionId:'b',draftSubtotal:.3,confirmedSubtotal:.4}])).toEqual({orders:6,subtotal:1});
+ });
  it('supports empty floors',()=>expect(aggregateSummaries([],[])).toEqual({orders:0,subtotal:0}));
 });

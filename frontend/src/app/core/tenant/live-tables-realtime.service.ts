@@ -60,12 +60,14 @@ export class LiveTablesRealtimeService {
        if(valid() && subscribed)billingChanged();
      },ORDER_COALESCE_MS);
    };
+   const clearBilling=()=>{if(billingTimer!==undefined){clearTimeout(billingTimer);billingTimer=undefined;}};
    let poll:ReturnType<typeof setInterval>|undefined;
+   const invalidate=()=>{if(valid()){changed();ordersChanged?.();kitchenChanged?.();billingChanged?.();}};
    const disconnected=()=>{
      this.access.online.set(false);
      subscribed=false;
-     clearOrders();clearKitchen();
-     clearTimeout(billingTimer);billingTimer=undefined;
+     clearOrders();clearKitchen();clearBilling();
+     invalidate();
      if(valid() && poll===undefined)poll=setInterval(()=>{
        if(!valid() || subscribed)return;
        for(const refresh of new Set([changed,ordersChanged,kitchenChanged,billingChanged]))refresh?.();

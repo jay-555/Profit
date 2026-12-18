@@ -10,6 +10,7 @@ BEGIN
  ('public','restaurant_orders'),('public','restaurant_order_items'),('public','restaurant_order_item_modifiers'),('public','restaurant_order_events'),
  ('public','restaurant_customers'),('public','dining_session_customers'),
  ('public','restaurant_kot_tickets'),('public','restaurant_kot_lines'),('public','restaurant_kot_events'),
+ ('public','session_settlements'),('public','session_bill_request_receipts'),('public','restaurant_bill_orders'),('public','session_bill_requests'),
  ('public','restaurant_bills'),('public','restaurant_bill_lines'),('public','restaurant_bill_tax_components'),
  ('public','restaurant_bill_payments'),('public','restaurant_bill_events'),('public','restaurant_bill_sequences'),
  ('hospitality_private','staff_invitations'),('hospitality_private','staff_invitation_outlets'),('hospitality_private','staff_member_details')

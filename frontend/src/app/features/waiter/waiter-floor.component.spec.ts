@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { WaiterFloorComponent } from './waiter-floor.component';
-import { LiveTable } from '../../core/tenant/live-tables.service';
+import { LiveTable, LiveTablesService } from '../../core/tenant/live-tables.service';
 
 describe('Waiter floor presentation', () => {
   const rows: LiveTable[] = [
@@ -9,10 +9,11 @@ describe('Waiter floor presentation', () => {
     {tableId:'c',areaId:'roof',areaName:'Rooftop',label:'T-03',seats:2,status:'cleaning',version:2,sessionId:null,guestCount:null}
   ];
   function render() {
-    TestBed.configureTestingModule({imports:[WaiterFloorComponent]});
+    TestBed.configureTestingModule({imports:[WaiterFloorComponent],providers:[{provide:LiveTablesService,useValue:jasmine.createSpyObj('LiveTablesService',['findCustomer','findScopedCustomer','attachCustomer'])}]});
     const fixture=TestBed.createComponent(WaiterFloorComponent);
     fixture.componentRef.setInput('tables',rows);
     fixture.componentRef.setInput('scopeKey','tenant/outlet/revision-1');
+    fixture.componentRef.setInput('customerScope',{tenantId:'tenant',outletId:'outlet'});
     fixture.detectChanges();
     return fixture;
   }
@@ -71,17 +72,36 @@ describe('Waiter floor presentation', () => {
     const fixture=render(),c=fixture.componentInstance;
     const emitted=jasmine.createSpy('open');c.openRequested.subscribe(emitted);
     c.selectTable('a');c.continueToCustomer();fixture.detectChanges();
-    c.phone.set('invalid');expect(c.normalizedCustomer()).toBeNull();
-    c.phone.set('98765 43210');c.name.set('  Rahul  ');
-    expect(c.normalizedCustomer()).toEqual({phone:'+919876543210',name:'Rahul'});
+    expect(c.normalizedCustomer()).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Customer lookup is not enabled yet');
+    expect(fixture.nativeElement.querySelector('app-dining-customer')).toBeNull();
+    c.acceptCustomer({phone:'9876543210',name:null},c.customerContext());
+    expect(c.normalizedCustomer()).toBeNull();
     expect(c.canSubmit()).toBeFalse();c.submitCustomer();expect(emitted).not.toHaveBeenCalled();
-    c.backToGuests();expect(c.phone()).toBe('');expect(c.name()).toBe('');
+    expect(TestBed.inject(LiveTablesService).findScopedCustomer).not.toHaveBeenCalled();
   });
-  it('clears customer input after a scope revision',()=>{
+  it('accepts only resolved valid identity in the current context and never activates opening',()=>{
     const fixture=render(),c=fixture.componentInstance;
-    c.selectTable('a');c.continueToCustomer();c.phone.set('9876543210');c.name.set('Customer');
+    fixture.componentRef.setInput('lookupAllowed',true);fixture.detectChanges();
+    c.selectTable('a');c.continueToCustomer();fixture.detectChanges();
+    const key=c.customerContext();
+    c.acceptCustomer({phone:'invalid',name:null},key);expect(c.normalizedCustomer()).toBeNull();
+    c.acceptCustomer({phone:'98765 43210',name:null},key);expect(c.normalizedCustomer()).toEqual({phone:'+919876543210',name:null});
+    expect(c.canSubmit()).toBeFalse();
     fixture.componentRef.setInput('scopeKey','tenant/outlet/revision-3');fixture.detectChanges();
-    expect(c.selected()).toBeNull();expect(c.phone()).toBe('');expect(c.name()).toBe('');
+    expect(c.selected()).toBeNull();expect(c.normalizedCustomer()).toBeNull();
+    c.acceptCustomer({phone:'9876543210',name:null},key);expect(c.normalizedCustomer()).toBeNull();
+  });
+  it('clears resolved identity on back, table revision and lookup revocation',()=>{
+    const fixture=render(),c=fixture.componentInstance;
+    fixture.componentRef.setInput('lookupAllowed',true);fixture.detectChanges();
+    c.selectTable('a');c.continueToCustomer();c.acceptCustomer({phone:'9876543210',name:'Customer'},c.customerContext());
+    c.backToGuests();expect(c.normalizedCustomer()).toBeNull();
+    c.continueToCustomer();c.acceptCustomer({phone:'9876543210',name:null},c.customerContext());
+    fixture.componentRef.setInput('lookupAllowed',false);fixture.detectChanges();expect(c.normalizedCustomer()).toBeNull();
+    fixture.componentRef.setInput('lookupAllowed',true);fixture.detectChanges();expect(c.normalizedCustomer()).toBeNull();
+    c.acceptCustomer({phone:'9876543210',name:null},c.customerContext());
+    fixture.componentRef.setInput('tables',[{...rows[0],version:1},...rows.slice(1)]);fixture.detectChanges();expect(c.normalizedCustomer()).toBeNull();
   });
   it('emits only the scoped occupied table selection and never a mutation',()=>{
     const fixture=render(),c=fixture.componentInstance;

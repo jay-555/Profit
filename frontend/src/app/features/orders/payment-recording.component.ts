@@ -171,7 +171,9 @@ export class PaymentRecordingComponent {
   readonly disabled = input(false);
   readonly canCollect = input(false);
   readonly accessDenied = signal(false);
+  readonly sessionBill = input(false);
   readonly ledgerChanged = output<Ledger | null>();
+  readonly ledgerVersion = output<number>();
   readonly ledger = signal<Ledger | null>(null);
   readonly preferences = signal<PaymentPreferences | null>(null);
   readonly method = signal<Method | null>(null);
@@ -228,7 +230,7 @@ export class PaymentRecordingComponent {
       !this.blocked() &&
       !this.loading() &&
       !!l &&
-      ['issued', 'partially_paid'].includes(l.status) &&
+      (l.status === 'issued' || (l.status === 'partially_paid' && (this.sessionBill() || l.paidMinor > 0))) &&
       l.remainingMinor > 0 &&
       this.enabled().length > 0;
   });
@@ -341,6 +343,7 @@ export class PaymentRecordingComponent {
       if (!validLedger(l, id, total)) throw Error('Invalid ledger');
       this.ledger.set(l);
       this.ledgerChanged.emit(l);
+      this.ledgerVersion.emit(l.version);
       const a = this.attempt();
       const recorded = a && l.payments.find(p => matches(p, a, id, actor));
       if (recorded) {

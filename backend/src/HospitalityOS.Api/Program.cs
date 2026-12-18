@@ -24,6 +24,7 @@ builder.Services.AddRateLimiter(options =>
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit=30, Window=TimeSpan.FromMinutes(1) }));
 });
+builder.Services.AddSingleton<HospitalityOS.Api.Authorization.CustomerLookupThrottle>();
 builder.Services.AddSignalR(options => {
     options.EnableDetailedErrors = false;
     options.MaximumReceiveMessageSize = 4096;

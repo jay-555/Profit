@@ -19,11 +19,13 @@ describe('OrderWorkspaceComponent checkout gate', () => {
   const permissions = signal<readonly Permission[]>(['billing:read', 'orders:read', 'menu:read', 'tables:read', 'tenant:read']);
   const tenant = signal({ tenantId: 'tenant-1', role: 'cashier', permissions: permissions() });
 
+  const routeData:{pos:boolean;waiter?:boolean}={pos:false};
   beforeEach(async () => {
+    routeData.waiter=false;
     const paramMap = convertToParamMap({ sessionId: 'session-1' });
     const queryParamMap = convertToParamMap({ outlet: 'outlet-1' });
     const order = { id: 'order-1', sessionId: 'session-1', status: 'confirmed' as const, currency: 'INR', version: 1 };
-    const api = jasmine.createSpyObj<OrdersService>('OrdersService', ['list', 'details', 'events', 'sessionSummaries']);
+    const api = jasmine.createSpyObj<OrdersService>('OrdersService', ['list', 'details', 'events', 'sessionSummaries','create']);
     api.list.and.returnValue(of({ orders: [order], offset: 0, limit: 50, hasMore: false }));
     api.details.and.returnValue(of({ order, items: [], subtotal: 0 }));
     api.events.and.returnValue(of({ events: [], offset: 0, limit: 50, hasMore: false }));
@@ -45,7 +47,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
         { provide: AuthService, useValue: { user: () => ({ id: 'user-1' }) } },
         { provide: TenantService, useValue: { activeTenant: tenant, activeTenantId: () => tenant().tenantId } },
         { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'outlet-1', tenantId: 'tenant-1', isActive: true }), registerBlocker: () => () => undefined } },
-        { provide: ActivatedRoute, useValue: { paramMap: of(paramMap), queryParamMap: of(queryParamMap), snapshot: { paramMap, queryParamMap, data: { pos: false } } } }
+        { provide: ActivatedRoute, useValue: { paramMap: of(paramMap), queryParamMap: of(queryParamMap), snapshot: { paramMap, queryParamMap, data: routeData } } }
       ]
     }).compileComponents();
   });
@@ -124,6 +126,57 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     expect(checkout.componentInstance.canCheckout()).toBeFalse();
     expect(checkout.componentInstance.canCollect()).toBeFalse();
     discardPeriodicTasks();
+  }));
+
+  it('does not expose checkout or empty-order dispatch in waiter presentation even with broader grants', fakeAsync(() => {
+    routeData.waiter=true;
+    permissions.set([...ROLE_PERMISSIONS.cashier,'kot:create','guests:read','guests:manage']);
+    const fixture=openConfirmedOrder();
+    expect(fixture.componentInstance.isWaiter).toBeTrue();
+    expect(fixture.debugElement.query(By.css('app-waiter-payable'))).toBeNull();
+    expect(fixture.debugElement.query(By.css('app-checkout'))).toBeNull();
+    expect(fixture.debugElement.query(By.css('app-kot-dispatch'))).toBeNull();
+    expect(fixture.debugElement.query(By.css('app-dining-customer'))).toBeNull();
+    expect(fixture.componentInstance.canCancel()).toBeFalse();
+    expect(fixture.nativeElement.textContent).toContain('Back to waiter tables');
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
+  it('starts a separate empty waiter cart only after kitchen verification', fakeAsync(() => {
+    routeData.waiter=true;
+    permissions.set([...ROLE_PERMISSIONS.waiter]);
+    const api=TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    api.sessionSummaries.and.returnValue(of([{sessionId:'session-1',currency:'INR',draftCount:0,
+      confirmedCount:1,completedCount:0,cancelledCount:0,draftSubtotal:0,confirmedSubtotal:100}]));
+    const fixture=openConfirmedOrder();
+    const component=fixture.componentInstance;
+    const start=fixture.nativeElement.querySelector('.order-panel .book-primary') as HTMLButtonElement;
+    expect(start.textContent).toContain('Add another round');
+    expect(fixture.nativeElement.textContent).toContain('Read-only round');
+    component.kitchenChecked.set(true);
+    component.kitchenRecorded.set(false);
+    fixture.detectChanges();
+    expect(start.disabled).toBeTrue();
+    void component.createDraft();
+    expect(api.create).not.toHaveBeenCalled();
+    component.kitchenRecorded.set(true);
+    fixture.detectChanges();
+    expect(start.disabled).toBeFalse();
+    api.create.and.callFake((_,id,sessionId)=>{
+      const order={id,sessionId,status:'draft' as const,currency:'INR',version:0};
+      api.details.and.returnValue(of({order,items:[],subtotal:0}));
+      return of(order);
+    });
+    start.click();tick();fixture.detectChanges();tick(20);
+    expect(api.create).toHaveBeenCalledTimes(1);
+    expect(api.create.calls.mostRecent().args[3]).toBeTrue();
+    expect(component.details()?.order.id).not.toBe('order-1');
+    expect(component.details()?.order.status).toBe('draft');
+    expect(component.cartCount()).toBe(0);
+    expect(component.orders().some(o=>o.id==='order-1'&&o.status==='confirmed')).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('Editing this cart only');
+    fixture.destroy();discardPeriodicTasks();
   }));
 
   it('enables checkout for a caller with financial permissions', fakeAsync(() => {

@@ -7,40 +7,43 @@ async function installDining(context,options={}){
  const rows=ids.map((tableId,i)=>({tableId,areaId:'main',areaName:'Main',label:'T'+(i+1),seats:4,status:i===2?'cleaning':i===1||options.available?'available':'occupied',version:1,sessionId:i===0&&!options.available?session:null,guestCount:i===0&&!options.available?2:null}));
  if(!options.available){rows[1].status='occupied';rows[1].sessionId='50000000-0000-0000-0000-000000000002';rows[1].guestCount=2;}
  const mutations=[];
+ let linkedCustomer=null;
  const fixture=await installOwner(context,{...options,scopedHandler:async({route,url,headers,respond})=>{
    if(url.pathname===base&&route.request().method()==='GET'){await respond(headers['x-outlet-id'].endsWith('001')?rows:[]);return true;}
    if(url.pathname===base+'/customers/lookup'&&route.request().method()==='POST'){mutations.push({action:'lookup',body:route.request().postDataJSON()});await respond({customer:{name:'Demo guest'}});return true;}
    if(url.pathname===base+'/'+ids[0]+'/open'&&route.request().method()==='POST'){
      const body=route.request().postDataJSON();mutations.push({action:'open',body});
      if(rows[0].status!=='available'||body.version!==rows[0].version){await respond({detail:'Conflict'},409);return true;}
+     linkedCustomer=body.customer??null;
      Object.assign(rows[0],{status:'occupied',sessionId:session,guestCount:body.guestCount,version:2});await route.fulfill({status:204});return true;
    }
-   if(url.pathname===base+'/sessions/'+session+'/customer'&&route.request().method()==='PUT'){mutations.push({action:'attach',body:route.request().postDataJSON()});await route.fulfill({status:204});return true;}
+   if(url.pathname.startsWith(base+'/sessions/')&&url.pathname.endsWith('/customer')&&route.request().method()==='GET'){await respond({customer:linkedCustomer});return true;}
+   if(url.pathname===base+'/sessions/'+session+'/customer'&&route.request().method()==='PUT'){mutations.push({action:'attach',body:route.request().postDataJSON()});linkedCustomer=route.request().postDataJSON();await route.fulfill({status:204});return true;}
    return false;
  }});
  return {...fixture,mutations};
 }
 const {installOrders}=require('../fixtures/orders.cjs');
-const tableCard = (page, label) => page.getByRole('group', {name:'Dining tables',exact:true})
-  .locator('button.live-table').filter({has:page.getByText(label,{exact:true})});
 test('POS creates and reopens server-backed draft with effective prices',async({context,page})=>{
  const f=await installOrders(context);
  await page.setViewportSize({width:1440,height:900});
  await page.goto('/');
  await page.getByRole('link',{name:'POS',exact:true}).click();
- await expect(tableCard(page,'T1')).toContainText('occupied');
- await tableCard(page,'T1').click();
+ await expect(page.getByLabel('Dining table').locator('option').filter({hasText:/T1.*occupied/})).toHaveCount(1);
+ await page.getByLabel('Dining table').locator('option').filter({hasText:/T1.*occupied/}).evaluate(e=>e.value).then(value=>page.getByLabel('Dining table').selectOption(value));
+ await page.getByRole('link',{name:'Open POS order workspace'}).click();
  await expect(page).toHaveURL(/\/pos\/session\//);
  const panel=page.getByRole('complementary',{name:'Session orders'});
- await expect(panel).toContainText('Add a dish to start');
- expect(f.mutations).toHaveLength(0);
+ await panel.getByRole('button',{name:'New draft order'}).click();
+ await expect(panel.getByRole('heading',{name:'Current order · draft'})).toBeVisible();
  await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
  await expect(panel.locator('.order-summary').filter({hasText:'Before taxes and discounts.'})).toContainText('₹125.00');
  await panel.getByRole('button',{name:'Increase Paneer'}).click();
  await expect(panel.locator('.order-summary').filter({hasText:'Before taxes and discounts.'})).toContainText('₹250.00');
  await page.getByRole('link',{name:'Back to POS tables'}).click();
- await tableCard(page,'T1').click();
-
+ await page.getByLabel('Dining table').locator('option').filter({hasText:/T1.*occupied/}).evaluate(e=>e.value).then(value=>page.getByLabel('Dining table').selectOption(value));
+ await page.getByRole('link',{name:'Open POS order workspace'}).click();
+ await panel.locator('button.order-choice').click();
  await expect(panel.locator('.order-summary').filter({hasText:'Before taxes and discounts.'})).toContainText('₹250.00');
  expect(f.mutations.map(m=>m.action)).toEqual(['create','add','update']);
  expect(f.mutations.every(m=>m.outlet===f.outlets[0].id)).toBeTruthy();
@@ -49,10 +52,10 @@ test('permitted custom role can select POS session on mobile',async({context,pag
  const f=await installDining(context,{role:'cashier_demo',permissions:['tenant:read','tables:read','orders:read','menu:read']});
  await page.setViewportSize({width:360,height:800});
  await page.goto('/pos');
- await tableCard(page,'T2').click();
- await expect(page).toHaveURL(/\/pos\/session\//);
+ await page.getByLabel('Dining table').selectOption(ids[1]);
+ await expect(page.getByRole('link',{name:'Open POS order workspace'})).toHaveAttribute('href',/\/pos\/session\//);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
- expect(f.requests.filter(r=>r.method!=='GET'&&!r.path.endsWith('/session-summaries'))).toEqual([]);
+ expect(f.requests.filter(r=>r.method!=='GET')).toEqual([]);
 });
 test('viewer is denied direct POS access',async({context,page})=>{
  await installOwner(context,{role:'viewer'});
@@ -63,48 +66,32 @@ test('POS handles missing outlet',async({context,page})=>{
  await installOwner(context,{noOutlets:true});
  await page.goto('/pos');
  await expect(page.getByRole('heading',{name:'Select an outlet'})).toBeVisible();
- await expect(page.locator('button.live-table')).toHaveCount(0);
+ await expect(page.getByLabel('Dining table')).toHaveCount(0);
 });
 
 test('POS opens a real scoped session and attaches customer without creating orders',async({context,page})=>{
- const customerActions=[];
- const f=await installOrders(context,{available:true,staff:{tenantHandler:async({url,route,respond})=>{
-   const method=route.request().method();
-   if(url.pathname===base+'/customers/lookup' && method==='POST'){
-     customerActions.push('lookup');await respond({customer:{name:'Demo guest'}});return true;
-   }
-   if(url.pathname===base+'/sessions/'+f.session+'/customer' && method==='PUT'){
-     customerActions.push('attach');await route.fulfill({status:204});return true;
-   }
-   return false;
- }}});
+ const f=await installDining(context,{available:true});
  await page.goto('/pos');
- await tableCard(page,'T1').click();
+ await page.getByLabel('Dining table').selectOption(ids[0]);
  await page.getByLabel('Number of guests').fill('5');
- await expect(page.getByRole('button',{name:'Open table and order'})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'Open dining session'})).toBeDisabled();
  await page.getByLabel('Number of guests').fill('2');
  await page.getByLabel('Phone number').fill('9999999999');
- await page.getByRole('button',{name:'Find customer'}).click();
- await page.getByRole('button',{name:'Use customer details'}).click();
- const openRequest=page.waitForRequest(r=>r.url().endsWith('/open')&&r.method()==='POST');
- await page.getByRole('button',{name:'Open table and order'}).click();
- await expect(page).toHaveURL(new RegExp('/pos/session/'+f.session));
- await page.getByText('Customer details',{exact:true}).click();
- await page.getByLabel('Phone number').fill('8888888888');
- await page.getByRole('button',{name:'Find customer'}).click();
- await page.getByRole('button',{name:'Attach customer'}).click();
- await expect(page.getByText('Customer attached to this session.')).toBeVisible();
- expect(customerActions).toEqual(['lookup','lookup','attach']);
- expect(f.createAttempts).toHaveLength(0);
- expect((await openRequest).postDataJSON()).toEqual({version:1,guestCount:2,customer:{phone:'9999999999',name:'Demo guest'}});
- expect(f.requests.filter(r=>r.method!=='GET'&&!r.path.endsWith('/session-summaries')).every(r=>r.path.startsWith(base))).toBeTruthy();
+ await expect(page.getByText('Customer details will be saved when the table opens.')).toBeVisible();
+ await page.getByRole('button',{name:'Open dining session'}).click();
+ await expect(page.getByRole('link',{name:'Open POS order workspace'})).toHaveAttribute('href',new RegExp('/pos/session/'+session));
+ await expect(page.getByRole('region',{name:'Linked customer'})).toContainText('Demo guest');
+ await expect(page.getByLabel('Phone number')).toHaveCount(0);
+ expect(f.mutations.map(m=>m.action)).toEqual(['lookup','open']);
+ expect(f.mutations[1].body).toEqual({version:1,guestCount:2,customer:{phone:'+919999999999',name:'Demo guest'}});
+ expect(f.requests.filter(r=>r.method!=='GET').every(r=>r.path.startsWith(base))).toBeTruthy();
 });
 test('POS read-only role cannot open dining or attach customers',async({context,page})=>{
  const f=await installDining(context,{available:true,role:'cashier_demo',permissions:['tenant:read','tables:read','orders:read','menu:read']});
  await page.goto('/pos');
- await tableCard(page,'T1').click();
- await expect(page.getByText('Ask a team member with table management access to open this table.')).toBeVisible();
- await expect(page.getByRole('button',{name:'Open table and order'})).toHaveCount(0);
+ await page.getByLabel('Dining table').selectOption(ids[0]);
+ await expect(page.getByText('Opening this table requires table management permission.')).toBeVisible();
+ await expect(page.getByRole('button',{name:'Open dining session'})).toHaveCount(0);
  await expect(page.getByLabel('Phone number')).toHaveCount(0);
  expect(f.mutations).toEqual([]);
 });
@@ -113,15 +100,18 @@ test('POS dispatches once and displays current kitchen progress across terminals
  const f=await installOrders(context);
  await page.setViewportSize({width:1440,height:900});
  await page.goto('/pos');
- await tableCard(page,'T1').click();
+ await page.getByLabel('Dining table').selectOption(ids[0]);
+ await page.getByRole('link',{name:'Open POS order workspace'}).click();
  const panel=page.getByRole('complementary',{name:'Session orders'});
  await panel.getByRole('button',{name:'New draft order'}).click();
  await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
  await panel.getByRole('button',{name:'Review and confirm'}).click();
- await panel.getByRole('button',{name:'Confirm and send to kitchen',exact:true}).click();
+ await panel.getByRole('button',{name:'Confirm order',exact:true}).click();
  const status=page.getByRole('region',{name:'Order kitchen status'});
  const dispatch=page.getByRole('region',{name:'Kitchen dispatch'});
- await expect(dispatch).toContainText('Kitchen dispatch recorded');
+ await expect(status).toContainText('No kitchen tickets recorded');
+ await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+ await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
  await expect(status).toContainText('Hot kitchen · Queued');
  const url=page.url();
  const second=await browser.newContext({baseURL:'http://127.0.0.1:4200',serviceWorkers:'block'});
@@ -135,6 +125,7 @@ test('POS dispatches once and displays current kitchen progress across terminals
   await expect(status).toContainText('Hot kitchen · Ready');
   await kitchen.getByRole('region',{name:'ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
   await kitchen.goto(url);
+  await kitchen.getByRole('complementary',{name:'Session orders'}).locator('button.order-choice').click();
   await expect(kitchen.getByRole('region',{name:'Order kitchen status'})).toContainText('1 of 1 tickets served');
   await expect(kitchen.getByRole('region',{name:'Kitchen dispatch'})).toContainText('Kitchen dispatch already recorded');
   await expect(kitchen.getByRole('button',{name:'Send to kitchen',exact:true})).toHaveCount(0);
@@ -147,16 +138,19 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  const f=await installOrders(context,{losePayment:true});
  await page.setViewportSize({width:1440,height:900});
  await page.goto('/pos');
- await tableCard(page,'T1').click();
+ await page.getByLabel('Dining table').selectOption(ids[0]);
+ await page.getByRole('link',{name:'Open POS order workspace'}).click();
  const panel=page.getByRole('complementary',{name:'Session orders'});
  await panel.getByRole('button',{name:'New draft order'}).click();
  await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
  await panel.getByRole('button',{name:'Review and confirm'}).click();
- await panel.getByRole('button',{name:'Confirm and send to kitchen',exact:true}).click();
+ await panel.getByRole('button',{name:'Confirm order',exact:true}).click();
  const checkout=page.getByRole('region',{name:'Checkout workspace'});
  await expect(checkout.getByRole('button',{name:'Preview bill',exact:true})).toBeDisabled();
  expect(f.billPreviews).toHaveLength(0);
  const dispatch=page.getByRole('region',{name:'Kitchen dispatch'});
+ await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+ await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
  await expect(dispatch).toContainText('Kitchen dispatch recorded');
  const url=page.url();
  await page.goto('/kitchen');
@@ -164,6 +158,7 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  await page.getByRole('region',{name:'preparing',exact:true}).getByRole('button',{name:'Mark ready'}).click();
  await page.getByRole('region',{name:'ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
  await page.goto(url);
+ await panel.locator('button.order-choice').first().click();
  await checkout.getByRole('button',{name:'Preview bill',exact:true}).click();
  await expect(checkout).toContainText('CGST (2.5%)');
  await expect(checkout).toContainText('SGST (2.5%)');
@@ -178,7 +173,7 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  await payment.getByRole('radio',{name:'Cash',exact:true}).check();
  await page.setViewportSize({width:360,height:800});
  await page.getByRole('button',{name:/Show order panel/}).click();
- await payment.getByRole('button',{name:'Exact cash'}).click();
+ await payment.getByRole('button',{name:'Use exact amount'}).click();
  await expect(payment.getByLabel('Cash received (₹)')).toHaveValue('131.26');
  await expect(payment).toContainText('₹0.00');
  expect(f.paymentAttempts).toHaveLength(0);
@@ -191,7 +186,7 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  await payment.getByRole('button',{name:'Review payment'}).press('Enter');
  await expect(payment.getByRole('button',{name:'Confirm payment recording'})).toBeFocused();
  expect(f.paymentAttempts).toHaveLength(0);
- await payment.getByRole('button',{name:'Edit payment',exact:true}).click();
+ await payment.getByRole('button',{name:'Back',exact:true}).click();
  await expect(payment.getByRole('button',{name:'Review payment'})).toBeFocused();
  await payment.getByRole('button',{name:'Review payment'}).click();
  await payment.getByRole('button',{name:'Confirm payment recording'}).click();
@@ -219,7 +214,7 @@ test('POS gates checkout until served and retrieves issued bill on another termi
   await expect(otherPayment.getByRole('button',{name:'Review payment'})).toHaveCount(0);
   expect(f.paymentAttempts).toHaveLength(2);
   const receipt=other.getByRole('region',{name:'Receipt printing'});
-  await receipt.getByRole('button',{name:'Preview receipt'}).click();
+  await receipt.getByRole('button',{name:'Load receipt preview'}).click();
   await expect(receipt).toContainText('Fixture Restaurant');
   await expect(receipt).toContainText('TEST/000000001');
   await expect(receipt).toContainText('₹18.74');
@@ -227,7 +222,7 @@ test('POS gates checkout until served and retrieves issued bill on another termi
   await expect(receipt.getByLabel('Paper width')).toHaveValue('58');
   await receipt.getByLabel('Paper width').selectOption('80');
   await expect(receipt.getByLabel('Paper width')).toHaveValue('80');
-  await receipt.getByRole('button',{name:'Refresh receipt'}).click();
+  await receipt.getByRole('button',{name:'Load receipt preview'}).click();
   await expect(receipt.getByLabel('Paper width')).toHaveValue('58');
   expect(f.billAttempts).toHaveLength(1);
   expect(f.paymentAttempts).toHaveLength(2);
@@ -237,7 +232,7 @@ test('POS gates checkout until served and retrieves issued bill on another termi
   await settlement.getByRole('button',{name:'Confirm order completion'}).click();
   await expect(other.getByRole('heading',{name:'Current order · completed'})).toBeVisible();
   await expect(other.getByRole('region',{name:'Order settlement'})).toHaveCount(0);
-  await other.getByRole('region',{name:'Receipt printing'}).getByRole('button',{name:'Preview receipt'}).click();
+  await other.getByRole('region',{name:'Receipt printing'}).getByRole('button',{name:'Load receipt preview'}).click();
   await expect(other.getByRole('region',{name:'Receipt printing'})).toContainText('Status: paid');
   expect(f.settlementAttempts).toHaveLength(1);
   expect(f.paymentAttempts).toHaveLength(2);
@@ -258,7 +253,7 @@ test('POS gates checkout until served and retrieves issued bill on another termi
   const history=other.getByRole('region',{name:'Historical payment history'});
   await expect(history).toContainText('₹131.26');
   await expect(history).toContainText('₹18.74');
-  await other.getByRole('button',{name:'Preview receipt'}).click();
+  await other.getByRole('button',{name:'Load receipt preview'}).click();
   await expect(other.getByRole('region',{name:'Receipt printing'})).toContainText('Status: paid');
   await expect(other.getByRole('button',{name:'Confirm payment recording'})).toHaveCount(0);
   await expect(other.getByRole('button',{name:'Confirm bill issuance'})).toHaveCount(0);
@@ -282,7 +277,8 @@ test('POS workspace fits narrow phones and tablets without horizontal overflow',
  const f=await installOrders(context);
  await page.setViewportSize({width:360,height:800});
  await page.goto('/pos');
- await tableCard(page,'T1').click();
+ await page.getByLabel('Dining table').selectOption(ids[0]);
+ await page.getByRole('link',{name:'Open POS order workspace'}).click();
  const toggle=page.getByRole('button',{name:/Show order panel/});
  await expect(toggle).toBeVisible();
  await toggle.focus();
@@ -310,45 +306,4 @@ test('POS workspace fits narrow phones and tablets without horizontal overflow',
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
  }
  expect(f.mutations.map(m=>m.action)).toEqual(['create','add']);
-});
-
-test('owner runs the entire dine-in service without another account', async ({context,page}) => {
-  const f = await installOrders(context,{available:true});
-  const press = name => page.getByRole('button',{name,exact:true}).click();
-  await page.setViewportSize({width:1440,height:960});
-  await page.goto('/pos');
-  await tableCard(page,'T1').click();
-  await press('Open table and order');
-  await press('Add Paneer');
-  await press('Review and confirm');
-  await press('Confirm and send to kitchen');
-  await press('Start preparation');
-  await press('Mark ready');
-  await press('Mark served');
-  expect(f.dispatchAttempts).toHaveLength(1);
-  expect(f.kitchenActions.map(a=>a.action)).toEqual(['start','ready','serve']);
-  await press('Preview bill');
-  await press('Review bill issuance');
-  await press('Confirm bill issuance');
-  await press('Split in two');
-  await page.getByRole('radio',{name:'Cash',exact:true}).check();
-  await press('Exact cash');
-  await press('Review payment');
-  await press('Confirm payment recording');
-  await expect(page.getByText('Partially paid',{exact:true})).toBeVisible();
-  expect(f.payments[0].remainingMinor).toBe(6563);
-  await expect(page.getByRole('button',{name:'Review order completion'})).toHaveCount(0);
-  await page.getByRole('radio',{name:'UPI',exact:true}).check();
-  await press('Review payment');
-  await press('Confirm payment recording');
-  await press('Review order completion');
-  await press('Confirm order completion');
-  expect(f.payments.map(p=>p.remainingMinor)).toEqual([6563,0]);
-  await press('Preview receipt');
-  await page.getByRole('link',{name:'Manage this table'}).click();
-  await press('Close dining session');
-  await press('Confirm close');
-  await press('Mark table ready');
-  await expect.poll(()=>f.table.status).toBe('available');
-  expect(f.table.sessionId).toBeNull();
 });

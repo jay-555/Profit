@@ -46,7 +46,6 @@ supabase/.temp/
 !.env.example
 !.env.sample
 !.env.template
-environment.development.ts
 environment.local.ts
 environment.*.local.ts
 appsettings.[Ll]ocal.json

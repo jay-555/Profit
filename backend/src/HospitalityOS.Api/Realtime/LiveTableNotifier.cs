@@ -44,15 +44,15 @@ public sealed class LiveTableNotifier(IHubContext<LiveTablesHub> hub, LiveTableS
                 if(!subscriptions.IsCurrent(entry)) continue;
                 try
                 {
-                if(!await access.CanSubscribeAsync(entry.User,tenant,outlet,deadline.Token,permission,entry.PinSession)) continue;
-                if(!subscriptions.IsCurrent(entry)) continue;
-                // No group broadcast: authorization is checked for each recipient.
-                // No table IDs, guest details or tenant identifiers in the message.
-                await hub.Clients.Client(entry.ConnectionId).SendAsync(eventName,deadline.Token);
+                    if(!await access.CanSubscribeAsync(entry.User,tenant,outlet,deadline.Token,permission,entry.PinSession)) continue;
+                    if(!subscriptions.IsCurrent(entry)) continue;
+                    // No group broadcast or sensitive payload. One failed recipient
+                    // must not prevent delivery to the remaining authorized clients.
+                    await hub.Clients.Client(entry.ConnectionId).SendAsync(eventName,deadline.Token);
                 }
-                catch(Exception ex) when (!deadline.IsCancellationRequested)
+                catch(Exception ex) when(!deadline.IsCancellationRequested)
                 {
-                    logger.LogWarning("Skipping unavailable realtime recipient ({Type})",ex.GetType().Name);
+                    logger.LogWarning("Scoped realtime recipient failed ({FailureType}); client must refresh.",ex.GetType().Name);
                 }
             }
         }

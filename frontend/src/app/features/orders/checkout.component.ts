@@ -12,7 +12,7 @@ import { extractApiErrorInfo } from '../../core/http/error.interceptor';
 import { OrderScope } from '../../core/models/order.models';
 
 interface Preview { orderId:string; orderVersion:number; currency:string; previewFingerprint:string; totals:Totals; lines:BillLine[]; }
-interface Bill { id:string; orderId:string; orderVersion:number; billNumber:string; currency:string; status:string; totals:Totals; lines:BillLine[]; }
+interface Bill { id:string; sessionId?:string|null; orderId:string; orderVersion:number; billNumber:string; currency:string; status:string; totals:Totals; lines:BillLine[]; }
 interface TaxComponent {code:string;rateBps:number;amountMinor:number;}
 interface BillLine {orderItemId:string;itemName:string;variantName:string|null;quantity:number;unitMinor:number;modifierMinor:number;modifiers:{groupName:string;optionName:string;unitMinor:number}[];grossMinor:number;itemDiscountMinor:number;billDiscountMinor:number;serviceMinor:number;taxableMinor:number;taxMinor:number;totalMinor:number;policy:{priceMode:number|string;treatment:number|string};taxComponents:TaxComponent[];}
 const minor=(n:number)=>Number.isSafeInteger(n)&&n>=0&&n<=100000000000;
@@ -153,7 +153,7 @@ export class CheckoutComponent {
    if (ledger && ledger.status !== bill.status) this.bill.set({...bill, status: ledger.status});
  }
  async completeOrder(){
-  const b=this.bill();if(!b||this.ledger()?.status!=='paid'||b.status!=='paid'||!this.canComplete()||this.completed()||!this.settlementReview()||this.disabled()||this.busy()||this.settlementBusy())return;
+  const b=this.bill();if(!b||b.sessionId||this.ledger()?.status!=='paid'||b.status!=='paid'||!this.canComplete()||this.completed()||!this.settlementReview()||this.disabled()||this.busy()||this.settlementBusy())return;
   const seq=this.generation,key=this.key(),id=this.orderId(),version=this.version();
   this.settlementBusy.set(true);this.settlementError.set('');
   try{

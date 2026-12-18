@@ -55,10 +55,26 @@ public class LiveDiningIntegrationTests
             var opens=await Task.WhenAll(Change(a,LiveTableAction.Open,0,4),Change(a,LiveTableAction.Open,0,4));
             Assert.Equal(new[]{204,409},opens.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
             var session=(await Row(a)).SessionId;Assert.NotNull(session);
+            // Reserved scoped grants must remain denied even while a real legacy
+            // opening is racing for the same table. Do not activate permissions in CI.
+            var operation=Guid.NewGuid();
+            var scoped=Task.Run(async ()=>await Assert.ThrowsAsync<LiveDiningAccessException>(
+                ()=>repo.OpenScopedSessionAsync(tenant,o,actor,b,0,2,new("9876543210",null),ct,operation)),ct);
+            var legacy=Change(b,LiveTableAction.Open,0,4);
+            await scoped;
+            Assert.Equal(204,(await legacy).StatusCode);
+            await using(var count=new NpgsqlCommand("""
+                SELECT (SELECT count(*) FROM public.dining_sessions WHERE tenant_id=@t AND outlet_id=@o AND table_id=@b),
+                       (SELECT count(*) FROM public.waiter_opening_operations WHERE tenant_id=@t AND outlet_id=@o)
+                """,db))
+            {
+                count.Parameters.AddWithValue("t",tenant);count.Parameters.AddWithValue("o",o);count.Parameters.AddWithValue("b",b);
+                await using var rd=await count.ExecuteReaderAsync(ct);
+                Assert.True(await rd.ReadAsync(ct));Assert.Equal(1L,rd.GetInt64(0));Assert.Equal(0L,rd.GetInt64(1));
+            }
             Assert.Equal(400,(await repo.TransferAsync(tenant,o,actor,a,small,1,0,ct)).StatusCode);
             Assert.Equal(404,(await repo.TransferAsync(tenant,o,actor,a,foreign,1,0,ct)).StatusCode);
             Assert.Equal(session,(await Row(a)).SessionId);Assert.Equal(0L,(await Row(small)).Version);
-            Assert.Equal(204,(await Change(b,LiveTableAction.Open,0,4)).StatusCode);
             var transfers=await Task.WhenAll(repo.TransferAsync(tenant,o,actor,a,c,1,0,ct),repo.TransferAsync(tenant,o,actor,b,c,1,0,ct));
             Assert.Equal(new[]{204,409},transfers.Select(x=>x.StatusCode).OrderBy(x=>x).ToArray());
             var winner=transfers[0].StatusCode==204?a:b;

@@ -45,4 +45,10 @@ describe('OrdersService',()=>{
     api.remove(scope,'order','line',4).subscribe();
     const req=http.expectOne(r=>r.url===url+'/order/items/line');expect(req.request.method).toBe('DELETE');expect(req.request.params.get('version')).toBe('4');req.flush({});
   });
+  it('sends acknowledgment and reviewed subtotal for waiter confirmation without changing POS payload',()=>{
+    api.confirm(scope,'order',4,390,true).subscribe();
+    const waiter=http.expectOne(url+'/order/confirm');expect(waiter.request.body).toEqual({version:4,expectedSubtotal:390,customerAcknowledged:true});waiter.flush({});
+    api.confirm(scope,'order',4).subscribe();
+    const pos=http.expectOne(url+'/order/confirm');expect(pos.request.body).toEqual({version:4});pos.flush({});
+  });
 });

@@ -10,49 +10,55 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
   imports: [FormsModule, RouterLink],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
-    <div class="auth-shell">
-      <div class="card">
-        <div class="auth-header">
-          <h1>Hospitality OS — Forgot Password</h1>
-          <p>Enter your email and we will send you a password reset link.</p>
+    <main class="auth-page auth-account">
+      <div class="auth-container">
+        <div class="auth-brand">
+          <span class="auth-brand-link">
+            <span class="desk-monogram" aria-hidden="true">H</span>
+            <strong>HospitalityOS</strong>
+          </span>
         </div>
 
-        @if (errorMessage()) {
-          <div class="alert-error">{{ errorMessage() }}</div>
-        }
-
-        @if (infoMessage()) {
-          <div class="alert-info">{{ infoMessage() }}</div>
-        }
-
-        <form #forgotForm="ngForm" (ngSubmit)="onSubmit()">
-          <div class="form-field">
-            <label for="email">Email</label>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              required
-              email
-              [(ngModel)]="email"
-              placeholder="you@example.com" />
+        <section class="auth-card">
+          <div>
+            <h1 class="auth-title">Forgot password</h1>
+            <p class="auth-sub">Enter your work email and we will send a password reset link.</p>
           </div>
 
-          <button
-            class="btn btn-primary"
-            type="submit"
-            [disabled]="submitting() || !forgotForm.valid"
-            style="width: 100%;">
-            {{ submitting() ? 'Sending reset link...' : 'Send Reset Link' }}
-          </button>
-        </form>
+          @if (errorMessage()) {
+            <div class="auth-alert is-error" role="alert">{{ errorMessage() }}</div>
+          }
 
-        <div class="auth-footer">
-          <a routerLink="/login">Back to Sign In</a>
-          <a routerLink="/register">Create account</a>
-        </div>
+          @if (infoMessage()) {
+            <div class="auth-alert is-info" role="status">{{ infoMessage() }}</div>
+          }
+
+          <form (ngSubmit)="forgotForm.valid && onSubmit()" #forgotForm="ngForm" class="auth-form">
+            <label class="auth-field">
+              Work Email
+              <input
+                class="auth-input"
+                name="email"
+                type="email"
+                required
+                email
+                [(ngModel)]="email"
+                placeholder="you@restaurant.com"
+                autocomplete="username" autocapitalize="none" spellcheck="false" />
+            </label>
+
+            <button type="submit" class="auth-primary" [disabled]="submitting() || !forgotForm.valid">
+              {{ submitting() ? 'Sending reset link...' : 'Send reset link' }}
+            </button>
+          </form>
+
+          <div class="auth-footer">
+            <a routerLink="/login">Back to sign in</a>
+            <a routerLink="/register">Create account →</a>
+          </div>
+        </section>
       </div>
-    </div>
+    </main>
   `
 })
 export class ForgotPasswordComponent {
@@ -64,6 +70,8 @@ export class ForgotPasswordComponent {
   readonly infoMessage = signal<string | null>(null);
 
   async onSubmit(): Promise<void> {
+    if (this.submitting()) return;
+
     this.errorMessage.set(null);
     this.infoMessage.set(null);
     this.submitting.set(true);

@@ -29,7 +29,8 @@
         "outlet_variant_overrides.sql",
         "outlet_modifier_overrides.sql",
         "order_foundation.sql",
-        "dining_customers.sql"
+        "dining_customers.sql",
+        "waiter_opening_operations.sql"
       ],
       "requires": [
         "versioned"
@@ -74,6 +75,12 @@
       "requires": [
         "billing"
       ],
+      "runner": "scripts/rehearse-phase11-ci.sh"
+    },
+    {
+      "id": "session-billing",
+      "files": ["session_billing.sql"],
+      "requires": ["payment"],
       "runner": "scripts/rehearse-phase11-ci.sh"
     }
   ],

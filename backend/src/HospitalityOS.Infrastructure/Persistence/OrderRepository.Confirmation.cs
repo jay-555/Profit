@@ -3,9 +3,9 @@ using Npgsql;
 namespace HospitalityOS.Infrastructure.Persistence;
 public sealed partial class OrderRepository
 {
-    public Task<OrderDataResult> ConfirmAsync(Guid tenant,Guid outlet,Guid actor,Guid order,long version,CancellationToken ct)
+    public Task<OrderDataResult> ConfirmAsync(Guid tenant,Guid outlet,Guid actor,Guid order,long version,CancellationToken ct,decimal? expectedSubtotal=null,bool customerAcknowledged=false)
     {
-        if(order==Guid.Empty || version<0) return Task.FromResult(new OrderDataResult(400,Error:"Order and expected version are required."));
+        if(order==Guid.Empty || version<0 || (expectedSubtotal.HasValue&&(expectedSubtotal.Value<0||decimal.Round(expectedSubtotal.Value,2)!=expectedSubtotal.Value))) return Task.FromResult(new OrderDataResult(400,Error:"Order and expected version are required."));
         return Data(tenant,outlet,actor,true,async(c,tx)=>{
             var header=await LoadHeader(c,tx,tenant,outlet,order,true,ct);
             if(header is null) return new(404);
@@ -15,11 +15,20 @@ public sealed partial class OrderRepository
                 cmd.Parameters.AddWithValue("order",order);
                 return cmd;
             }
+            // Data holds the tenant/member authorization locks; resolve the actual DB role, never client mode.
+            string role;
+            await using(var membership=Sql("SELECT role FROM public.tenant_members WHERE tenant_id=@tenant AND user_id=@actor AND is_active")){
+                membership.Parameters.AddWithValue("actor",actor);
+                role=(string?)await membership.ExecuteScalarAsync(ct) ?? throw new LiveDiningAccessException();
+            }
+            if(!WaiterConfirmationRules.Allows(role,customerAcknowledged,expectedSubtotal))
+                return new(400,Error:"Waiter confirmation requires customer acknowledgment and the reviewed subtotal.");
             await using(var active=Sql("SELECT 1 FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL FOR UPDATE")){
                 active.Parameters.AddWithValue("session",header.SessionId);
                 if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"Dining session is closed.");
             }
             var details=await Details(c,tx,tenant,outlet,header,ct);
+            if(expectedSubtotal.HasValue&&details.Subtotal!=expectedSubtotal.Value)return new(409,Error:"Reviewed subtotal changed. Refresh and review the order again.");
             if(!OrderLifecycle.CanConfirm(header.Status,details.Items.Count)) return new(409,Error:"Cannot confirm an empty order.");
             // Base and variant items. Reject changed prices/tax classification rather than silently repricing.
             // One statement snapshot for all catalog checks. Data acquires the tenant catalog lock;
@@ -65,8 +74,9 @@ public sealed partial class OrderRepository
                 update.Parameters.AddWithValue("version",version);
                 if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"Order version conflict.");
             }
-            await using(var evt=Sql("INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id) VALUES(@order,@tenant,@outlet,@version,'confirmed',@actor)")){
+            await using(var evt=Sql("INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id,reason) VALUES(@order,@tenant,@outlet,@version,'confirmed',@actor,@reason)")){
                 evt.Parameters.AddWithValue("version",version+1);evt.Parameters.AddWithValue("actor",actor);
+                evt.Parameters.AddWithValue("reason",NpgsqlTypes.NpgsqlDbType.Text, customerAcknowledged && expectedSubtotal.HasValue ? "customer_acknowledged" : (object)DBNull.Value);
                 await evt.ExecuteNonQueryAsync(ct);
             }
             return new(200,details with {Order=header with {Status="confirmed",Version=version+1}});
