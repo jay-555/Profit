@@ -1,4 +1,3 @@
-.round-nav{display:none}
 .waiter-workspace .order-summary{position:static}
 .waiter-workspace .book-primary{width:100%;white-space:normal}
 .round-list{max-height:14rem;overflow:auto;margin:12px 0;scroll-padding:4px}
@@ -11,11 +10,11 @@
 @media(max-width:767px){
   .waiter-workspace .order-layout{grid-template-columns:minmax(0,1fr);gap:12px}
   .waiter-tools{position:sticky;top:0;z-index:3;display:grid;gap:4px}
-  .waiter-tools.with-estimate ~ .order-layout :is(#selected-round,#session-orders-panel h2,#pos-customization-title,#pos-menu-search){scroll-margin-top:175px}
-  .round-nav{display:flex;gap:4px;padding:5px;border-radius:12px;background:#34271f;box-shadow:0 3px 10px #34271f24}
-  .round-nav button{flex:1;min-width:0;min-height:44px;font:inherit;font-weight:600;font-size:.9rem;background:transparent;color:white;border:0;border-radius:8px;overflow-wrap:anywhere}
-  .round-nav button:last-child{background:#fff3e6;color:#71300f}
-  .round-nav button:focus-visible{outline:2px solid #e99765;outline-offset:0}
+  .waiter-tools.in-flow{position:static}
+  .waiter-workspace .order-layout :is(button,a,input,textarea,select,[tabindex],#selected-round,#session-orders-panel h2,#pos-customization-title,#pos-menu-search){
+    scroll-margin-top:var(--waiter-clearance,90px);
+    scroll-margin-bottom:16px;
+  }
   .waiter-workspace .menu-grid{grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:8px}
   .waiter-workspace .dish{display:flex;flex-direction:column;padding:10px;min-width:0}
   .waiter-workspace .dish button{margin-top:auto;width:100%}
@@ -24,3 +23,38 @@
   .waiter-workspace :is(input,textarea){font-size:16px}
 }
 @media(max-height:520px){.waiter-tools.with-estimate{position:static}}
+
+/* The waiter follows one task at a time. Keep the kitchen status component mounted. */
+.waiter-workspace.browsing .order-panel,
+.waiter-workspace:not(.browsing) :is(.categories,.menu-panel){display:none}
+.waiter-workspace .order-layout{grid-template-columns:minmax(0,1fr)}
+.waiter-workspace .order-panel{position:static;max-height:none;overflow:visible;width:100%;max-width:760px;justify-self:center;box-sizing:border-box}
+.waiter-workspace.browsing .order-layout{grid-template-columns:minmax(0,1fr)}
+.waiter-workspace .categories{display:flex;gap:8px;overflow-x:auto;align-items:center;scroll-padding:6px}
+.waiter-workspace .categories h2{display:none}
+.waiter-workspace .categories button{flex:none;max-width:85%;min-height:44px}
+.waiter-workspace .categories button:focus-visible{outline-offset:-4px}
+.waiter-workspace .view-cart,.waiter-workspace .add-more{
+ display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+ font:inherit;font-weight:600;min-height:48px;padding:12px 16px;border-radius:12px;
+ font-variant-numeric:tabular-nums;cursor:pointer;box-sizing:border-box}
+.waiter-workspace .view-cart{
+ position:sticky;bottom:max(10px,env(safe-area-inset-bottom));z-index:4;width:100%;
+ background:#38271d;color:#fff8ef;border:1px solid #38271d;box-shadow:0 3px 14px #34271f29;
+ max-width:700px;margin:12px auto 0}
+.waiter-workspace .view-cart strong{color:#fff;font-weight:700}
+.waiter-workspace .add-more{color:#76320f;background:#fff8ed;border:1px solid #a96843;justify-content:center;width:100%}
+.waiter-workspace.browsing .order-layout :is(button,input,textarea,select){scroll-margin-bottom:88px}
+.waiter-workspace .order-choice time{font-weight:600}
+@media(min-width:900px){
+ .waiter-workspace.browsing .order-layout{grid-template-columns:minmax(150px,1fr) minmax(0,4fr)}
+ .waiter-workspace .categories{display:grid;overflow:visible}
+ .waiter-workspace .categories button{max-width:100%}
+ .waiter-workspace .categories h2{display:block}
+}
+
+/* Touch targets for menu and cart quantities. */
+.waiter-workspace .dish>button,.waiter-workspace .stepper{margin-top:auto}
+.waiter-workspace .stepper{display:grid;grid-template-columns:44px minmax(24px,1fr) 44px;align-items:center;text-align:center}
+.waiter-workspace .stepper button:not(.order-choice):not(.book-primary){padding:0;font-size:1.25rem}
+.waiter-workspace .quantity-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}

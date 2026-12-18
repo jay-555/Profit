@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed, discardPeriodicTasks, fakeAsync, tick } from
 import { By } from '@angular/platform-browser';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { Permission, ROLE_PERMISSIONS } from '../../core/models/rbac.models';
@@ -25,7 +25,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     const paramMap = convertToParamMap({ sessionId: 'session-1' });
     const queryParamMap = convertToParamMap({ outlet: 'outlet-1' });
     const order = { id: 'order-1', sessionId: 'session-1', status: 'confirmed' as const, currency: 'INR', version: 1 };
-    const api = jasmine.createSpyObj<OrdersService>('OrdersService', ['list', 'details', 'events', 'sessionSummaries','create']);
+    const api = jasmine.createSpyObj<OrdersService>('OrdersService', ['list', 'details', 'events', 'sessionSummaries','create','update']);
     api.list.and.returnValue(of({ orders: [order], offset: 0, limit: 50, hasMore: false }));
     api.details.and.returnValue(of({ order, items: [], subtotal: 0 }));
     api.events.and.returnValue(of({ events: [], offset: 0, limit: 50, hasMore: false }));
@@ -64,6 +64,74 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     return fixture;
   }
 
+  function waiterDraft(){
+    routeData.waiter=true;
+    permissions.set([...ROLE_PERMISSIONS.waiter]);
+    const api=TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    const order={id:'order-1',sessionId:'session-1',status:'draft' as const,currency:'INR',version:2,createdAt:'2026-12-17T07:00:00Z'};
+    api.list.and.returnValue(of({orders:[order],offset:0,limit:50,hasMore:false}));
+    api.details.and.returnValue(of({order,items:[{id:'line-1',menuItemId:'tea',itemName:'Masala tea',
+      quantity:2,variantName:null,variantId:null,taxCategory:'food',unitPrice:100,modifiers:[],lineTotal:200,notes:null}],subtotal:200}));
+    const fixture=openConfirmedOrder();
+    const component=fixture.componentInstance;
+    const root=fixture.nativeElement as HTMLElement;
+    root.style.cssText='display:block;width:330px';
+    Object.defineProperty(component,'visible',{value:()=>[{name:'Masala tea',id:'tea',price:100,available:true,dietaryType:'Vegetarian'}]});
+    fixture.detectChanges();
+    return {fixture,component,root,api};
+  }
+
+  it('keeps the focused waiter field visible when the viewport shrinks',fakeAsync(()=>{
+    const {fixture,root}=waiterDraft();
+    const field=root.querySelector<HTMLInputElement>('#pos-menu-search')!;
+    field.focus();tick(30);
+    spyOn(field,'getBoundingClientRect').and.returnValue(new DOMRect(0,window.innerHeight+100,200,44));
+    const scroll=spyOn(field,'scrollIntoView');
+    window.dispatchEvent(new Event('resize'));tick(30);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(field);
+    fixture.destroy();discardPeriodicTasks();
+  }));
+
+  it('announces slow saves once and prevents duplicate quantity changes',fakeAsync(()=>{
+    const {fixture,root,component,api}=waiterDraft();
+    const response=new Subject<NonNullable<ReturnType<typeof component.details>>>();
+    api.update.and.returnValue(response);
+    component.showWaiterCart();fixture.detectChanges();tick(30);
+    const plus=root.querySelector<HTMLButtonElement>('[aria-label="Increase Masala tea"]')!;
+    const before=component.details()!;
+    plus.click();plus.click();fixture.detectChanges();
+    expect(api.update).toHaveBeenCalledTimes(1);
+    expect(plus.disabled).toBeTrue();
+    const status=root.querySelector('.waiter-progress')!;
+    tick(799);fixture.detectChanges();expect(status.textContent).toBe('');
+    tick(1);fixture.detectChanges();expect(status.textContent).toContain('Saving order');
+    response.next({...before,order:{...before.order,version:3},items:[{...before.items[0],quantity:3,lineTotal:300}],subtotal:300});
+    tick();fixture.detectChanges();
+    expect(component.cartCount()).toBe(3);
+    expect(status.textContent).toBe('');
+    fixture.destroy();discardPeriodicTasks();
+  }));
+
+  it('returns from a two-item cart to the same waiter menu without creating a new order', fakeAsync(()=>{
+    const {fixture,component,root,api}=waiterDraft();
+    expect(root.querySelector('.stepper strong')?.textContent).toBe('2');
+    expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth);
+    const button=root.querySelector<HTMLButtonElement>('.view-cart')!;
+    expect(component.menuQuantities().get('tea')?.quantity).toBe(2);
+    expect(button.textContent).toContain('2 items');
+    expect(button.textContent).toContain('200.00');
+    expect(root.textContent).not.toContain('order-1');
+    button.click();fixture.detectChanges();tick(30);
+    expect(component.waiterMenu()).toBeFalse();
+    expect(root.querySelector('#selected-round')?.textContent).toContain('Current order');
+    expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth);
+    root.querySelector<HTMLButtonElement>('.add-more')!.click();fixture.detectChanges();tick(30);
+    expect(component.waiterMenu()).toBeTrue();
+    expect(component.cartCount()).toBe(2);
+    expect(api.create).not.toHaveBeenCalled();
+    fixture.destroy();discardPeriodicTasks();
+  }));
   it('shows read-only checkout without granting financial mutations', fakeAsync(() => {
     permissions.set(['billing:read', 'orders:read', 'menu:read', 'tables:read', 'tenant:read']);
     const fixture = openConfirmedOrder();
@@ -98,8 +166,8 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     const fixture=openConfirmedOrder();
     const component=fixture.componentInstance;
     const start=fixture.nativeElement.querySelector('.order-panel .book-primary') as HTMLButtonElement;
-    expect(start.textContent).toContain('Add another round');
-    expect(fixture.nativeElement.textContent).toContain('Read-only round');
+    expect(start.textContent).toContain('Add more items');
+    expect(fixture.nativeElement.textContent).toContain('Order details are read-only');
     component.kitchenChecked.set(true);
     component.kitchenRecorded.set(false);
     fixture.detectChanges();
@@ -120,6 +188,16 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     expect(component.details()?.order.id).not.toBe('order-1');
     expect(component.details()?.order.status).toBe('draft');
     expect(component.cartCount()).toBe(0);
+    expect(fixture.nativeElement.querySelector('.round-nav')).toBeNull();
+    expect(component.waiterMenu()).toBeTrue();
+    const cart=fixture.nativeElement.querySelector('.view-cart') as HTMLButtonElement;
+    expect(cart.textContent).toContain('View cart');
+    cart.click();fixture.detectChanges();tick(20);
+    expect(component.waiterMenu()).toBeFalse();
+    expect(fixture.nativeElement.querySelector('.view-cart')).toBeNull();
+    fixture.nativeElement.querySelector('.add-more').click();fixture.detectChanges();tick(20);
+    expect(component.waiterMenu()).toBeTrue();
+    expect(api.create).toHaveBeenCalledTimes(1);
     expect(component.orders().some(o=>o.id==='order-1'&&o.status==='confirmed')).toBeTrue();
     expect(fixture.nativeElement.textContent).toContain('Editing this cart only');
     fixture.destroy();discardPeriodicTasks();

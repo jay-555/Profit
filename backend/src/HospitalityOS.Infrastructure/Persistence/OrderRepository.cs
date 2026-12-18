@@ -35,9 +35,9 @@ public sealed partial class OrderRepository(IConfiguration configuration) : IOrd
                 return cmd;
             }
             async Task<OrderHeader?> Read(){
-                await using var cmd=Sql("SELECT id,session_id,status,currency,version FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet"+(action=="read"?"":" FOR UPDATE"));
+                await using var cmd=Sql("SELECT id,session_id,status,currency,version,created_at FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet"+(action=="read"?"":" FOR UPDATE"));
                 await using var rd=await cmd.ExecuteReaderAsync(ct);
-                return await rd.ReadAsync(ct)?new(rd.GetGuid(0),rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetInt64(4)):null;
+                return await rd.ReadAsync(ct)?new(rd.GetGuid(0),rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetInt64(4),rd.GetFieldValue<DateTimeOffset>(5)):null;
             }
             var current=await Read();
             if(action=="read") { await tx.CommitAsync(ct); return current is null?new(404):new(200,current); }

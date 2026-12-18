@@ -80,12 +80,9 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   // Actual waiter ordering UI, before the large-session pagination fixture.
   await page.goto('/waiter/session/'+session+'?outlet='+outlet);
   await expect(page.getByRole('heading',{name:'Waiter order',exact:true})).toBeVisible();
-  const shortcuts=page.getByRole('navigation',{name:'Waiter shortcuts'});
-  await expect(shortcuts).toBeVisible();
-  await shortcuts.getByRole('button',{name:'Rounds'}).click();
-  await expect(page.getByRole('heading',{name:'Session rounds'})).toBeFocused();
-  await shortcuts.getByRole('button',{name:'Menu',exact:true}).click();
-  await expect(page.getByLabel('Search dishes')).toBeFocused();
+  await expect(page.getByRole('navigation',{name:'Waiter shortcuts'})).toHaveCount(0);
+  const viewCart=page.getByRole('button',{name:/View cart/});
+  await expect(page.getByLabel('Search dishes')).toBeVisible();
   await page.getByRole('button',{name:'Browser menu',exact:true}).click();
   await page.getByLabel('Search dishes').fill('not a dish');
   await expect(page.getByText('No matching dishes.')).toBeVisible();
@@ -95,7 +92,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const cart=page.getByRole('complementary',{name:'Session orders'});
   // A notification during creation may require a deliberate second selection.
   const increase=cart.getByRole('button',{name:'Increase Browser Tea'});
-  await expect(cart.getByText('Current order · draft')).toBeVisible();
+
   // Wait for the initial lazy creation/add chain and any realtime refresh to settle.
   await expect(add).toBeEnabled();
   console.log('[WTR acceptance] first-item verification');
@@ -104,6 +101,9 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const initialDraft=await status(await w.context.request.get(orders+'/'+initialPage.orders.find(o=>o.status==='draft').id,{headers:w.headers}),200);
   expect(initialDraft.items.length).toBeLessThanOrEqual(1);
   if(initialDraft.items.length===0){await add.click();}
+  await expect(viewCart).toContainText('1 item');
+  await viewCart.click();
+  await expect(cart.getByRole('heading',{name:'Current order'})).toBeFocused();
   await expect(increase).toHaveCount(1);
   await expect(increase).toBeEnabled();
   // Wait for the coalesced OrdersChanged readback. Starting a note before
@@ -114,11 +114,32 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
     const details=await res.json();
     return details.items.length===1&&details.items[0].quantity===2;
   });
-  await increase.click();
+  // Use Chromium latency so the original request stays on the authenticated
+  // browser connection and the loopback-only routing rule stays in control.
+  const network=await page.context().newCDPSession(page);
+  await network.send('Network.enable');
+  try{
+    await network.send('Network.emulateNetworkConditions',{
+      offline:false,latency:2000,downloadThroughput:-1,uploadThroughput:-1
+    });
+    await increase.click();
+    await expect(page.locator('.waiter-progress')).toContainText('Saving order');
+    await expect(increase).toBeDisabled();
+  }finally{
+    await network.send('Network.emulateNetworkConditions',{
+      offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1
+    });
+    await network.detach();
+  }
   await quantityRefresh;
   const notes=cart.getByLabel('Cooking instructions (save before leaving)');
   await expect(notes).toBeEditable();
+  await notes.focus();
+  await page.setViewportSize({width:390,height:360});
+  await expect(notes).toBeFocused();
+  await expect(notes).toBeInViewport({ratio:0.95});
   await notes.fill('Waiter browser note');
+  await page.setViewportSize({width:390,height:844});
   const saveNotes=cart.getByRole('button',{name:'Save notes'});
   await expect(saveNotes).toBeEnabled();
   await saveNotes.click();
@@ -142,6 +163,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const race=await Promise.all([w,w2].map(actor=>actor.context.request.put(itemPath,{headers:actor.headers,data:{version:stored.order.version,quantity:2,notes:'Waiter browser note'}})));
   expect(race.map(x=>x.status()).sort()).toEqual([200,409]);
   await page.getByRole('button',{name:'Refresh workspace'}).click();
+  await cart.getByRole('button',{name:/Add more items/}).click();
   await page.getByLabel('Search dishes').fill('Browser Coffee');
   const coffee=page.getByRole('button',{name:'Add Browser Coffee',exact:true});
   await expect(coffee).toBeEnabled();await coffee.click();
@@ -176,6 +198,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await custom.getByLabel(/Large/).check();await custom.getByLabel(/Extra milk/).check();
   await expect(custom).toContainText('₹190.00');
   await custom.getByRole('button',{name:'Add customized item'}).click();
+  await expect(viewCart).toContainText('3 items');
+  await viewCart.click();
   await expect(cart.getByText('Browser Coffee · Large',{exact:true})).toBeVisible();
   await expect(cart.getByRole('button',{name:'Review and confirm'})).toBeEnabled();
   // Direct HTTP calls must not bypass the waiter acknowledgment contract.
@@ -215,13 +239,13 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await page.reload();
   await expect(cart.getByRole('button',{name:'Verify confirmation status'})).toBeEnabled();
   await cart.getByRole('button',{name:'Verify confirmation status'}).click();
-  await expect(cart.getByText('Current order · confirmed')).toBeVisible();
+  await expect(cart.getByRole('heading',{name:'Confirmed order'})).toBeVisible();
   // Omit the optional browser flag: authenticated waiter rules still apply.
   const startRound=(actor,orderId)=>actor.context.request.post(orders,{
     headers:actor.headers,data:{orderId,sessionId:session}
   });
   expect((await status(await startRound(w2,randomUUID()),409)).code).toBe('dispatch_pending');
-  const another=cart.getByRole('button',{name:'Add another round'});
+  const another=cart.getByRole('button',{name:'Add more items'});
   await expect(another).toBeDisabled();
   await expect(cart.getByRole('button',{name:'Send to kitchen',exact:true})).toBeEnabled();
   await cart.getByRole('button',{name:'Send to kitchen',exact:true}).click();
@@ -247,7 +271,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect(waiterDispatch).toHaveLength(2);
   await expect(another).toBeEnabled();
   expect((await another.boundingBox()).height).toBeGreaterThanOrEqual(44);
-  await expect(cart.getByText(/Read-only round/)).toBeVisible();
+  await expect(cart.getByText(/Order details are read-only/)).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
   // New browser context has no dispatch receipt; authoritative server tickets
   // must still prevent sending again. Check the same order on a second device.
@@ -257,7 +281,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
     await freshPage.setViewportSize({width:390,height:844});
     await freshPage.goto(page.url());
     const freshCart=freshPage.getByRole('complementary',{name:'Session orders'});
-    const freshChoice=freshCart.locator('button.order-choice').filter({hasText:confirmedId.slice(0,8)});
+    const freshChoice=freshCart.locator('button[data-order-id="'+confirmedId+'"]');
     await expect(freshChoice).toBeVisible();await freshChoice.click();
     await expect(freshCart.getByText('Kitchen dispatch already recorded for this order.')).toBeVisible();
     await expect(freshCart.getByRole('button',{name:'Send to kitchen',exact:true})).toHaveCount(0);
@@ -277,9 +301,10 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await another.click();
   const extra=await status(await createdRound,201);
   expect(extra.id).not.toBe(confirmedId);
+  await expect(viewCart).toContainText('0 items');
+  await viewCart.click();
   await expect(cart.getByText(/Editing this cart only/)).toBeVisible();
-  await expect(shortcuts.getByRole('button',{name:'Cart · 0'})).toBeVisible();
-  await expect(cart.getByRole('button',{name:/Confirmed/})).toContainText(confirmedId.slice(0,8));
+  await expect(cart.getByRole('button',{name:/Confirmed/}).locator('time')).toBeVisible();
   await status(await p.context.request.post(orders+'/'+extra.id+'/cancel',{
     headers:p.headers,data:{version:extra.version,reason:'Unused mobile cart'}
   }),200);

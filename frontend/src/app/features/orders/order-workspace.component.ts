@@ -1,3 +1,4 @@
+import { WaiterToolsDirective } from './waiter-tools.directive';
 import { WaiterPayableComponent } from './waiter-payable.component';
 import { WAITER_WORKSPACE_READY } from '../../core/auth/waiter-workspace.guard';
 import { OrderKitchenStatusComponent } from './order-kitchen-status.component';
@@ -26,8 +27,8 @@ import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
 
-@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
-  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./waiter-rounds.css']})
+@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent,WaiterToolsDirective],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
+  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./waiter-rounds.css','./waiter-service.css','./waiter-mobile.css']})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
   readonly realtime=inject(LiveTablesRealtimeService);
@@ -56,6 +57,25 @@ export class OrderWorkspaceComponent {
   readonly cartCount=computed(()=>this.details()?.items.reduce((sum,line)=>sum+line.quantity,0)??0);
   private readonly host:ElementRef<HTMLElement>=inject(ElementRef);
   private cartFrame:number|undefined;
+  readonly waiterCartOpen=signal(false);
+  readonly waiterMenu=computed(()=>{
+    if(!this.isWaiter)return false;
+    if(this.customization())return true;
+    if(this.waiterCartOpen()||this.confirmationPending()||this.pendingCreate()||
+       this.store.recoveryRequired()||this.storageError()||this.review())return false;
+    const selected=this.details();
+    return selected ? selected.order.status==='draft' : this.orders().length===0;
+  });
+  showWaiterCart(){
+    if(!this.isWaiter||this.customization())return;
+    this.waiterCartOpen.set(true);
+    this.jumpToWaiterSection(this.details()?'order':'rounds');
+  }
+  showWaiterMenu(){
+    if(!this.isWaiter||this.unsaved()||this.store.busy()||this.confirmationPending())return;
+    this.waiterCartOpen.set(false);
+    this.jumpToWaiterSection('menu');
+  }
   private pendingJump?:string;
   jumpToWaiterSection(section:'menu'|'rounds'|'order'){
     if(!this.isWaiter)return;
@@ -82,7 +102,7 @@ export class OrderWorkspaceComponent {
     this.scrollToControl(next?'#session-orders-panel h2':'.pos-cart-toggle');
   }
   browseCartMenu(){this.cartExpanded.set(false);this.scrollToControl('#pos-menu-search');}
-  closeCustomization(){const editing=!!this.customization()?.lineId;this.customization.set(null);if(editing&&this.isPos){this.cartExpanded.set(true);this.scrollToControl('#session-orders-panel h2');}else this.scrollToControl('#pos-menu-search');}
+  closeCustomization(){const editing=!!this.customization()?.lineId;this.customization.set(null);if(editing&&this.isWaiter){this.showWaiterCart();}else if(editing&&this.isPos){this.cartExpanded.set(true);this.scrollToControl('#session-orders-panel h2');}else this.scrollToControl('#pos-menu-search');}
 
   private readonly params=toSignal(this.route.paramMap,{initialValue:this.route.snapshot.paramMap});
   private readonly query=toSignal(this.route.queryParamMap,{initialValue:this.route.snapshot.queryParamMap});
@@ -193,7 +213,8 @@ export class OrderWorkspaceComponent {
     const merged=new Map((known&&known.context===this.context()?known.orders:[]).map(o=>[o.id,o] as const));
     for(const o of rows)merged.set(o.id,o);
     if(d)merged.set(d.id,d);
-    return [...merged.values()];
+    const history=[...merged.values()];
+    return this.isWaiter?history.sort((a,b)=>Date.parse(b.createdAt??'1970-01-01')-Date.parse(a.createdAt??'1970-01-01')):history;
   });
   readonly additionalRound=computed(()=>this.isWaiter&&
     ((this.summary()?.confirmedCount??0)>0||this.orders().some(o=>o.status==='confirmed')));
@@ -201,7 +222,7 @@ export class OrderWorkspaceComponent {
     if(!this.isWaiter||this.pendingCreate())return '';
     const totals=this.summary();
     if(this.storageError()||this.confirmationStorageFailed()||this.confirmationPending()||this.store.recoveryRequired())
-      return 'Recover the previous action before starting a round.';
+      return 'Recover the previous action before adding items.';
     if(this.remoteDirty()||this.workspaceLoading()||!this.current()||!totals)
       return 'Waiting for session details. Refresh if this continues.';
     if(!this.permissions.hasAllPermissions(['orders:create','orders:update']))
@@ -211,9 +232,9 @@ export class OrderWorkspaceComponent {
       return 'Continue the existing draft.';
     if(this.draftChoice().kind!=='create')return 'Review the order pages before starting another cart.';
     if(this.additionalRound()){
-      if(this.details()?.order.status!=='confirmed')return 'Select a confirmed round to check its kitchen status.';
-      if(!this.kitchenChecked())return 'Verify kitchen status before adding another round.';
-      if(!this.kitchenRecorded())return 'Send this round to the kitchen before adding another.';
+      if(this.details()?.order.status!=='confirmed')return 'Select a confirmed order to check its kitchen status.';
+      if(!this.kitchenChecked())return 'Verify kitchen status before adding more items.';
+      if(!this.kitchenRecorded())return 'Send this order to the kitchen before adding more items.';
     }
     return '';
   });
@@ -236,7 +257,7 @@ export class OrderWorkspaceComponent {
     if(this.context()===ctx&&this.details()?.order.id===a.id&&!this.store.recoveryRequired()){
       this.clearAttempt(ctx,a.id);
       if(this.isWaiter&&!fromCart&&this.details()?.order.status==='draft'){
-        this.category.set('');this.search.set('');this.jumpToWaiterSection('menu');
+        this.category.set('');this.search.set('');this.showWaiterMenu();
       }
     }
   }
@@ -298,6 +319,19 @@ export class OrderWorkspaceComponent {
   }
   readonly draftChoice=computed(()=>{const data=this.current(),ctx=this.context();return data&&ctx?waiterDraftChoice(data.page,ctx.session):{kind:'choose' as const};});
   readonly canStartCart=computed(()=>this.isWaiter&&!this.confirmationPending()&&!this.confirmationStorageFailed()&&!this.details()&&!!this.current()&&!this.remoteDirty()&&!this.workspaceLoading()&&!this.store.busy()&&!this.store.loading()&&!this.store.recoveryRequired()&&!this.pendingCreate()&&!this.storageError()&&this.permissions.hasAllPermissions(['orders:create','orders:update'])&&(this.draftChoice().kind==='resume'||!this.roundBlock()));
+  readonly menuQuantities=computed(()=>{
+    const plain=new Map<string,OrderLine>();
+    const repeated=new Set<string>();
+    const cart=this.details();
+    if(!this.isWaiter||cart?.order.status!=='draft')return plain;
+    for(const line of cart.items){
+      if(line.variantId||line.modifiers.length||line.notes)continue;
+      if(plain.has(line.menuItemId))repeated.add(line.menuItemId);
+      plain.set(line.menuItemId,line);
+    }
+    for(const id of repeated)plain.delete(id);
+    return plain;
+  });
   readonly canAddDish=computed(()=>!this.unsaved()&&(this.canEdit()||this.canStartCart()));
   async addDish(id:string){
     const ctx=this.context(),catalog=this.current(),item=catalog?.menu.items.find(i=>i.id===id);
@@ -337,7 +371,43 @@ export class OrderWorkspaceComponent {
   removeLine(line:OrderLine){
     if(!this.unsaved()&&this.canEdit()&&!this.review()&&this.details()?.items.includes(line))void this.store.remove(line.id);
   }
+  readonly slowSave=signal(false);
+  private fieldFrame?:number;
+  private readonly revealField=()=>{
+    if(!this.isWaiter||this.fieldFrame!==undefined)return;
+    this.fieldFrame=requestAnimationFrame(()=>{
+      this.fieldFrame=undefined;
+      const field=document.activeElement;
+      if(!(field instanceof HTMLElement)||!this.host.nativeElement.contains(field)||
+         !field.matches('textarea,input:not([type=radio],[type=checkbox])'))return;
+      const viewport=window.visualViewport;
+      const top=viewport?.offsetTop??0;
+      const bottom=top+(viewport?.height??window.innerHeight);
+      const rect=field.getBoundingClientRect();
+      const margin=parseFloat(getComputedStyle(field).scrollMarginTop)||12;
+      if(rect.top<top+margin||rect.bottom>bottom-12)
+        field.scrollIntoView({block:'center',behavior:'instant'});
+    });
+  };
+
   constructor(){
+    if(this.isWaiter){
+      const host=this.host.nativeElement;
+      host.addEventListener('focusin',this.revealField);
+      window.visualViewport?.addEventListener('resize',this.revealField);
+      window.addEventListener('resize',this.revealField);
+      inject(DestroyRef).onDestroy(()=>{
+        host.removeEventListener('focusin',this.revealField);
+        window.visualViewport?.removeEventListener('resize',this.revealField);
+        window.removeEventListener('resize',this.revealField);
+        if(this.fieldFrame!==undefined)cancelAnimationFrame(this.fieldFrame);
+      });
+      effect(cleanup=>{
+        if(!this.store.busy()){this.slowSave.set(false);return;}
+        const timer=setTimeout(()=>this.slowSave.set(true),800);
+        cleanup(()=>clearTimeout(timer));
+      });
+    }
     const unblock=inject(OutletSelectionService).registerBlocker(()=>this.unsaved());
     inject(DestroyRef).onDestroy(()=>{this.destroyed=true;unblock();if(this.cartFrame!==undefined)cancelAnimationFrame(this.cartFrame);});
     effect(cleanup=>{
@@ -369,7 +439,7 @@ export class OrderWorkspaceComponent {
     });
     effect(()=>{
       const ctx=this.context();
-      untracked(()=>{this.cartExpanded.set(false);this.pageOffset.set(0);this.known.set(null);this.summaryResult.set(null);this.category.set('');this.search.set('');
+      untracked(()=>{this.cartExpanded.set(false);this.waiterCartOpen.set(false);this.pageOffset.set(0);this.known.set(null);this.summaryResult.set(null);this.category.set('');this.search.set('');
         this.customization.set(null);this.review.set(null);this.customerConfirmed.set(false);this.confirmationAttempt.set(null);this.confirmationStorageFailed.set(false);this.feedback.set('');this.attempt.set(null);this.storageError.set('');
         if(ctx&&this.isWaiter)try{const a=readConfirmation(sessionStorage,confirmationKey(ctx.scope,ctx.session));if(a)this.confirmationAttempt.set({context:ctx,...a});}
         catch{this.confirmationStorageFailed.set(true);this.feedback.set('Confirmation recovery invalid. Ordering blocked until verified.');}
