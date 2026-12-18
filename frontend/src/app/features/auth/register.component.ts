@@ -11,61 +11,67 @@ import { TenantService } from '../../core/tenant/tenant.service';
   imports: [FormsModule, RouterLink],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
-    <div class="auth-shell">
-      <div class="card">
-        <div class="auth-header">
-          <h1>Hospitality OS — Register</h1>
-          <p>Create your account to get started.</p>
+    <main class="auth-page auth-account">
+      <div class="auth-container">
+        <div class="auth-brand">
+          <span class="auth-brand-link">
+            <span class="desk-monogram" aria-hidden="true">H</span>
+            <strong>HospitalityOS</strong>
+          </span>
         </div>
 
-        @if (errorMessage()) {
-          <div class="alert-error">{{ errorMessage() }}</div>
-        }
-
-        @if (infoMessage()) {
-          <div class="alert-info">{{ infoMessage() }}</div>
-        }
-
-        <form #registerForm="ngForm" (ngSubmit)="onSubmit()">
-          <div class="form-field">
-            <label for="email">Email</label>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              required
-              email
-              [(ngModel)]="email"
-              placeholder="you@example.com" />
+        <section class="auth-card">
+          <div>
+            <h1 class="auth-title">Create account</h1>
           </div>
 
-          <div class="form-field">
-            <label for="password">Password</label>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              required
-              minlength="6"
-              [(ngModel)]="password"
-              placeholder="At least 6 characters" />
+          @if (errorMessage()) {
+            <div class="auth-alert is-error" role="alert">{{ errorMessage() }}</div>
+          }
+
+          @if (infoMessage()) {
+            <div class="auth-alert is-info" role="status">{{ infoMessage() }}</div>
+          }
+
+          <form (ngSubmit)="registerForm.valid && onSubmit()" #registerForm="ngForm" class="auth-form">
+            <label class="auth-field">
+              Work Email
+              <input
+                class="auth-input"
+                name="email"
+                type="email"
+                required
+                email
+                [(ngModel)]="email"
+                placeholder="you@restaurant.com"
+                autocomplete="username" autocapitalize="none" spellcheck="false" />
+            </label>
+
+            <label class="auth-field">
+              Password
+              <input
+                class="auth-input"
+                name="password"
+                type="password"
+                required
+                minlength="6"
+                [(ngModel)]="password"
+                placeholder="At least 6 characters"
+                autocomplete="new-password" />
+            </label>
+
+            <button type="submit" class="auth-primary" [disabled]="submitting() || !registerForm.valid">
+              {{ submitting() ? 'Creating account...' : 'Create account' }}
+            </button>
+          </form>
+
+          <div class="auth-footer">
+            <a routerLink="/login">Already have an account? Sign in</a>
+            <a routerLink="/forgot-password">Forgot password?</a>
           </div>
-
-          <button
-            class="btn btn-primary"
-            type="submit"
-            [disabled]="submitting() || !registerForm.valid"
-            style="width: 100%;">
-            {{ submitting() ? 'Creating account...' : 'Register' }}
-          </button>
-        </form>
-
-        <div class="auth-footer">
-          <span style="color: #64748b;">Already have an account?</span>
-          <a routerLink="/login">Sign in</a>
-        </div>
+        </section>
       </div>
-    </div>
+    </main>
   `
 })
 export class RegisterComponent {
@@ -81,6 +87,8 @@ export class RegisterComponent {
   readonly infoMessage = signal<string | null>(null);
 
   async onSubmit(): Promise<void> {
+    if (this.submitting()) return;
+
     this.errorMessage.set(null);
     this.infoMessage.set(null);
     this.submitting.set(true);

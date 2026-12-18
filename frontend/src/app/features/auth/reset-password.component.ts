@@ -1,4 +1,4 @@
-import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, DestroyRef, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
@@ -10,73 +10,84 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
   imports: [FormsModule, RouterLink],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
-    <div class="auth-shell">
-      <div class="card">
-        <div class="auth-header">
-          <h1>Hospitality OS — Reset Password</h1>
-          <p>Enter a new password for your account.</p>
+    <main class="auth-page auth-account">
+      <div class="auth-container">
+        <div class="auth-brand">
+          <span class="auth-brand-link">
+            <span class="desk-monogram" aria-hidden="true">H</span>
+            <strong>HospitalityOS</strong>
+          </span>
         </div>
 
-        @if (errorMessage()) {
-          <div class="alert-error">{{ errorMessage() }}</div>
-        }
-
-        @if (infoMessage()) {
-          <div class="alert-info">{{ infoMessage() }}</div>
-        }
-
-        <form #resetForm="ngForm" (ngSubmit)="onSubmit()">
-          <div class="form-field">
-            <label for="newPassword">New Password</label>
-            <input
-              id="newPassword"
-              name="newPassword"
-              type="password"
-              required
-              minlength="6"
-              [(ngModel)]="newPassword"
-              placeholder="At least 6 characters" />
+        <section class="auth-card">
+          <div>
+            <h1 class="auth-title">Reset password</h1>
+            <p class="auth-sub">Enter a new password for your account.</p>
           </div>
 
-          <div class="form-field">
-            <label for="confirmPassword">Confirm Password</label>
-            <input
-              id="confirmPassword"
-              name="confirmPassword"
-              type="password"
-              required
-              minlength="6"
-              [(ngModel)]="confirmPassword"
-              placeholder="Re-enter password" />
+          @if (errorMessage()) {
+            <div class="auth-alert is-error" role="alert">{{ errorMessage() }}</div>
+          }
+
+          @if (infoMessage()) {
+            <div class="auth-alert is-info" role="status">{{ infoMessage() }}</div>
+          }
+
+          <form (ngSubmit)="resetForm.valid && onSubmit()" #resetForm="ngForm" class="auth-form">
+            <label class="auth-field">
+              New Password
+              <input
+                class="auth-input"
+                name="newPassword"
+                type="password"
+                required
+                minlength="6"
+                [(ngModel)]="newPassword"
+                placeholder="At least 6 characters"
+                autocomplete="new-password" />
+            </label>
+
+            <label class="auth-field">
+              Confirm Password
+              <input
+                class="auth-input"
+                name="confirmPassword"
+                type="password"
+                required
+                minlength="6"
+                [(ngModel)]="confirmPassword"
+                placeholder="Re-enter password"
+                autocomplete="new-password" />
+            </label>
+
+            <button type="submit" class="auth-primary" [disabled]="submitting() || completed() || !resetForm.valid">
+              {{ submitting() ? 'Updating password...' : 'Update password' }}
+            </button>
+          </form>
+
+          <div class="auth-footer">
+            <a routerLink="/login">Back to sign in</a>
           </div>
-
-          <button
-            class="btn btn-primary"
-            type="submit"
-            [disabled]="submitting() || !resetForm.valid"
-            style="width: 100%;">
-            {{ submitting() ? 'Updating password...' : 'Update Password' }}
-          </button>
-        </form>
-
-        <div class="auth-footer">
-          <a routerLink="/login">Back to Sign In</a>
-        </div>
+        </section>
       </div>
-    </div>
+    </main>
   `
 })
 export class ResetPasswordComponent {
   private readonly authService = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
 
   newPassword = '';
   confirmPassword = '';
   readonly submitting = signal(false);
+  readonly completed = signal(false);
   readonly errorMessage = signal<string | null>(null);
   readonly infoMessage = signal<string | null>(null);
 
   async onSubmit(): Promise<void> {
+    if (this.submitting() || this.completed()) return;
+
     this.errorMessage.set(null);
     this.infoMessage.set(null);
 
@@ -93,8 +104,12 @@ export class ResetPasswordComponent {
         return;
       }
 
+      if (this.destroyRef.destroyed) return;
+
+      this.completed.set(true);
       this.infoMessage.set('Password updated successfully. Redirecting...');
-      setTimeout(() => void this.router.navigateByUrl('/login'), 1200);
+      const redirect = setTimeout(() => void this.router.navigateByUrl('/login'), 1200);
+      this.destroyRef.onDestroy(() => clearTimeout(redirect));
     } catch (error) {
       this.errorMessage.set(extractApiErrorMessage(error));
     } finally {
