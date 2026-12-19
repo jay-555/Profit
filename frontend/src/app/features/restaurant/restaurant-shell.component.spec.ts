@@ -83,6 +83,11 @@ describe('RestaurantShellComponent', () => {
     expect(fixture.nativeElement.querySelector('router-outlet')).not.toBeNull();
   });
 
+  it('does not poll access on pages that never connected live updates', () => {
+    render('owner', 1440, {id:'main', name:'YatriDeskMain'});
+    expect(window.setInterval).not.toHaveBeenCalled();
+  });
+
   it('shows the Roles & Permissions entry to an owner', () => {
     const fixture = render('owner', 1440);
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(

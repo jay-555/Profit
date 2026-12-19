@@ -27,6 +27,7 @@ async function setup(context,{enabled=true,delivery=false,lost=false,wrongRecipi
     actions.push(route.request().postDataJSON());row={...row,state:'cancelled',version:1};await respond(row);return true;
    }
    if(url.pathname===root+'/'+id+'/history'){await respond([{id:1,action:'employee.invitation_cancel',createdAt:'2026-12-09T00:00:00Z'}]);return true;}
+   if(url.pathname==='/api/staff-pin'&&method==='GET'){await respond([]);return true;}
    return false;
   },
   recipientHandler:async({route,url,headers,respond})=>{
@@ -113,6 +114,42 @@ test('recipient reviews and explicitly accepts without tenant header',async({con
  await expect.poll(()=>data.accepts.length).toBe(1);
  expect(data.accepts).toEqual([{version:2}]);
  await expect(page.getByRole('heading',{name:'Operations Overview'})).toBeVisible();
+});
+test('register user creates a PIN account and shows the setup code',async({context,page})=>{
+ const created=[];
+ await installOwner(context,{
+  tenantHandler:async({route,url,respond})=>{
+   const method=route.request().method();
+   if(url.pathname==='/api/tenants/current/members'&&method==='GET'){await respond([]);return true;}
+   if(url.pathname==='/api/tenants/current/members/assignable-roles'){await respond([{id:'waiter',label:'Waiter'},{id:'owner',label:'Owner'}]);return true;}
+   if(url.pathname==='/api/tenants/current/members/invitations/options'){await respond({intentEnabled:false,deliveryEnabled:false,roles:[]});return true;}
+   if(url.pathname==='/api/staff-pin'&&method==='GET'){await respond(created);return true;}
+   if(url.pathname==='/api/staff-pin'&&method==='POST'){
+    const body=route.request().postDataJSON();
+    created.push({memberId:'60000000-0000-4000-8000-000000000001',employeeId:'EMP0123456789',name:body.name,role:body.role,active:true,temporary:true,email:body.email});
+    await respond({employeeId:'EMP0123456789',setupCode:'ABCD1234ABCD1234'});
+    return true;
+   }
+   return false;
+  }
+ });
+ await page.goto('/members');
+ await page.getByRole('button',{name:'Register user',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'Register user'});
+ await expect(dialog).toBeVisible();
+ await expect(dialog.getByRole('button',{name:'Create PIN account'})).toBeDisabled();
+ await dialog.getByLabel('Full name').fill('Asha');
+ await dialog.getByLabel('Role').selectOption('waiter');
+ await dialog.getByLabel('Outlet').selectOption({label:'Main hall'});
+ await dialog.getByLabel('Temporary PIN · 6 digits').fill('123456');
+ await dialog.getByRole('button',{name:'Create PIN account'}).click();
+ await expect(dialog).toContainText('EMP0123456789');
+ await expect(dialog).toContainText('ABCD1234ABCD1234');
+ await dialog.getByRole('button',{name:'Done and hide code'}).click();
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ await page.getByRole('button',{name:'Staff PIN',exact:true}).click();
+ await expect(page.getByText('Asha · EMP0123456789')).toBeVisible();
+ await expect(page.getByText('Awaiting first sign-in')).toBeVisible();
 });
 test('wrong recipient cannot accept invitation',async({context,page})=>{
  const data=await setup(context,{wrongRecipient:true});

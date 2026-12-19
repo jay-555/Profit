@@ -77,12 +77,14 @@
               @if (editable()) {
                 <button class="book-primary" type="submit" [disabled]="busy() || !form.label.trim() || !form.key">Save role</button>
                 @if (form.role; as role) {
-                  @if (deletePending()) {
-                    <span>Delete {{ role.label }}?</span>
-                    <button type="button" [disabled]="busy()" (click)="remove(role)">Confirm deletion</button>
-                    <button type="button" [disabled]="busy()" (click)="deletePending.set(false)">Cancel</button>
-                  } @else {
-                    <button type="button" [disabled]="busy()" (click)="deletePending.set(true)">Delete role</button>
+                  @if (!role.isSystem) {
+                    @if (deletePending()) {
+                      <span>Delete {{ role.label }}?</span>
+                      <button type="button" [disabled]="busy()" (click)="remove(role)">Confirm deletion</button>
+                      <button type="button" [disabled]="busy()" (click)="deletePending.set(false)">Cancel</button>
+                    } @else {
+                      <button type="button" [disabled]="busy()" (click)="deletePending.set(true)">Delete role</button>
+                    }
                   }
                 } @else {
                   <button type="button" [disabled]="busy()" (click)="cancelCreate()">Cancel</button>

@@ -11,8 +11,9 @@
 }
 @let data = current();
 @if(!context()){<p role="status" class="book-empty">Select the original outlet and open an active dining session.</p>}
-@else if(error()){<p role="alert" class="desk-alert is-error">{{error()}}</p>}
-@else if(!data){<p role="status">Loading session and menu…</p>}
+@else{
+@if(error()){<p role="alert" class="desk-alert is-error">{{error()}}</p>}
+@if(!data){@if(!error()){<p role="status">Loading session and menu…</p>}}
 @else{
 @if(isPos){
   <section class="pos-order-bar" aria-label="Order actions">
@@ -212,6 +213,7 @@
       @else{<p class="book-note">Send the first round to the kitchen to start billing.</p>}
     }
   </section>
+}
 }
 }
 </section>

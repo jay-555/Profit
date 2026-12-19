@@ -1,5 +1,5 @@
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
-import { Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
@@ -60,8 +60,11 @@ export class TenantRolesComponent {
   readonly status = signal('');
   readonly deletePending = signal(false);
   readonly canManage = computed(() => this.permissions.hasTenantPermission('roles:manage'));
-  readonly editable = computed(() => this.canManage() && !this.editor()?.role?.isSystem &&
-    (this.editor()?.role?.permissionKeys.every(key => this.canDelegate(key)) ?? true));
+  readonly editable = computed(() => {
+    const role = this.editor()?.role;
+    return this.canManage() && !(role?.isSystem && role.key === 'owner') &&
+      (role?.permissionKeys.every(key => this.canDelegate(key)) ?? true);
+  });
   readonly labelFor = permissionLabel;
   readonly permissionSearch = signal('');
   readonly selectedOnly = signal(false);
@@ -94,6 +97,7 @@ export class TenantRolesComponent {
   constructor() {
     effect(() => {
       const id = this.tenant.activeTenantId();
+      this.tenant.accessRevision?.();
       const generation = ++this.generation;
       this.roles.set([]);
       this.keys.set([]);
@@ -102,7 +106,7 @@ export class TenantRolesComponent {
       this.status.set('');
       this.loading.set(false);
       this.error.set('');
-      if (id && this.permissions.hasTenantPermission('roles:read')) void this.load(generation);
+      if (id && untracked(() => this.permissions.hasTenantPermission('roles:read'))) void this.load(generation);
     });
     inject(DestroyRef).onDestroy(() => this.generation++);
   }

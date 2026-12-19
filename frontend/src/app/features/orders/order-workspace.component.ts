@@ -546,8 +546,7 @@ export class OrderWorkspaceComponent {
       const invalidate=()=>{if(this.context()===ctx){this.remoteDirty.set(true);if(this.isWaiter)this.customerConfirmed.set(false);}};
       const kitchenChanged=()=>{if(this.context()===ctx){this.kitchenChecked.set(false);this.kitchenRevision.update(n=>n+1);}};
       const stop=this.realtime.connect(ctx.scope.tenantId,ctx.scope.outletId,ctx.scope.userId,invalidate,invalidate,kitchenChanged);
-      const timer=setInterval(()=>{invalidate();kitchenChanged();},30000);
-      cleanup(()=>{clearInterval(timer);stop();});
+      cleanup(()=>stop());
     });
     effect(()=>{
       const ctx=this.context(),dirty=this.remoteDirty(),blocked=this.initializingCart()||this.store.busy()||this.store.loading()||this.workspaceLoading()||!!this.review()||!!this.customization()||this.notesEditing()||!!this.pendingCreate()||this.store.recoveryRequired();
@@ -586,7 +585,7 @@ export class OrderWorkspaceComponent {
     });
     effect(cleanup=>{
       const ctx=this.context();this.reload();const offset=this.pageOffset();
-      // A subscription refresh removes the workspace while the scoped reads run.
+      // Keep the current workspace mounted during a same-context refresh.
       // Resume only the same visit's shortcut, without stealing focus from another control.
       const resume=untracked(()=>{
         if(!this.isWaiter||!ctx||this.current()?.context!==ctx)return;
@@ -595,7 +594,11 @@ export class OrderWorkspaceComponent {
         return this.pendingJump??['#pos-menu-search','#session-orders-panel h2','#selected-round']
           .find(selector=>root.querySelector(selector)===active);
       });
-      untracked(()=>{this.result.set(null);this.failure.set(null);this.workspaceLoading.set(!!ctx);});
+      const keep=untracked(()=>this.current());
+      untracked(()=>{
+        if(!keep){this.result.set(null);this.failure.set(null);}
+        this.workspaceLoading.set(!!ctx);
+      });
       if(!ctx)return;
       const headers={'X-Tenant-Id':ctx.scope.tenantId,'X-Outlet-Id':ctx.scope.outletId};
       const base=environment.apiBaseUrl+'/tenants/current/menu';
@@ -609,12 +612,13 @@ export class OrderWorkspaceComponent {
         if(this.context()!==ctx)return;
         this.workspaceLoading.set(false);
         const tables=r.floor.filter(t=>t.sessionId===ctx.session&&t.status==='occupied');
-        if(!tables.length){this.failure.set({context:ctx,message:'This dining session is no longer active in the selected outlet.'});return;}
+        if(!tables.length){this.result.set(null);this.failure.set({context:ctx,message:'This dining session is no longer active in the selected outlet.'});return;}
         try{
           const menu=this.isWaiter?browseWaiterMenu(r.categories,r.items,ctx.scope,r.prices):browseMenu(r.categories,r.items,ctx.scope,r.prices);
+          this.failure.set(null);
           this.result.set({context:ctx,menu,page:r.page,tables});
           if(resume)this.scrollToControl(resume,true);
-        }catch{this.failure.set({context:ctx,message:'Menu pricing could not be verified. Refresh workspace before ordering.'});}
+        }catch{this.result.set(null);this.failure.set({context:ctx,message:'Menu pricing could not be verified. Refresh workspace before ordering.'});}
       },error:e=>{if(this.context()===ctx){this.workspaceLoading.set(false);this.failure.set({context:ctx,message:orderError(e)});}}});
       cleanup(()=>sub.unsubscribe());
     });
