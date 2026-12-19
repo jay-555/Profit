@@ -81,7 +81,7 @@
     },
     {
       "id": "session-billing",
-      "files": ["session_billing.sql"],
+      "files": ["session_billing.sql", "order_first_item_receipts.sql", "order_round_dispatch_receipts.sql"],
       "requires": ["payment"],
       "runner": "scripts/rehearse-phase11-ci.sh"
     },

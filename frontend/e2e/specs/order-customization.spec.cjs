@@ -18,7 +18,7 @@ test('required selections, effective pricing and editing customization',async({c
  await custom.getByRole('checkbox',{name:/Cheese/}).check();
  await expect(custom.getByRole('checkbox',{name:/Butter/})).toBeDisabled();
  await custom.getByLabel('Quantity',{exact:true}).fill('2');
- await expect(custom.getByText(/Estimated line total:/)).toContainText('₹400.00');
+ await expect(custom.locator('.pos-dialog-total')).toContainText('₹400.00');
  await submit.click();
  await expect(custom).toHaveCount(0);
  const line=panel.locator('.order-line').filter({has:page.getByRole('button',{name:'Increase Paneer'})});
@@ -29,7 +29,7 @@ test('required selections, effective pricing and editing customization',async({c
  await custom.getByRole('checkbox',{name:/Cheese/}).uncheck();
  await expect(custom.getByRole('button',{name:'Save customization'})).toBeDisabled();
  await custom.getByRole('checkbox',{name:/Butter/}).check();
- await expect(custom.getByText(/Estimated line total:/)).toContainText('₹380.00');
+ await expect(custom.locator('.pos-dialog-total')).toContainText('₹380.00');
  await custom.getByRole('button',{name:'Save customization'}).click();
  await expect(custom).toHaveCount(0);
  await expect(line).toContainText('₹380.00');

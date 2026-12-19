@@ -1,7 +1,8 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { environment } from '../../../environments/environment';
-import { OrderAuditPage, SessionOrderSummary, CustomizeOrderItem, AddOrderItem, OrderDetails, OrderHeader, OrderPage, OrderScope, UpdateOrderItem } from '../models/order.models';
+import { ActiveBillPage } from '../models/order.models';
+import { OrderAuditPage, SessionOrderSummary, CustomizeOrderItem, AddOrderItem, OrderDetails, OrderHeader, OrderPage, OrderScope, UpdateOrderItem, FirstOrderItem, FirstOrderItemReceipt, OrderRoundReceipt, SendOrderRound } from '../models/order.models';
 
 @Injectable({providedIn:'root'})
 export class OrdersService {
@@ -14,6 +15,12 @@ export class OrdersService {
   list(scope:OrderScope,sessionId?:string,offset=0,limit=50) {
     const url=sessionId?this.url+'/session/'+encodeURIComponent(sessionId):this.url;
     return this.http.get<OrderPage>(url,{...this.options(scope),params:{offset,limit}});
+  }
+  activeBills(scope: OrderScope, query: string, paymentDue: boolean, cursor: string | null) {
+    return this.http.get<ActiveBillPage>(this.url+'/active-bills',{
+      ...this.options(scope),
+      params: {query,paymentDue,...(cursor ? {cursor} : {})}
+    });
   }
   sessionSummaries(scope:OrderScope,sessionIds:string[]) {
     return this.http.post<SessionOrderSummary[]>(this.url+'/session-summaries',{sessionIds},this.options(scope));
@@ -31,6 +38,9 @@ export class OrdersService {
   add(scope:OrderScope,id:string,body:AddOrderItem) {
     return this.http.post<OrderDetails>(this.order(id)+'/items',body,this.options(scope));
   }
+  addFirstItem(scope: OrderScope, sessionId: string, body: FirstOrderItem) {
+    return this.http.post<FirstOrderItemReceipt>(this.url+'/session/'+encodeURIComponent(sessionId)+'/first-item', body, this.options(scope));
+  }
   update(scope:OrderScope,id:string,itemId:string,body:UpdateOrderItem) {
     return this.http.put<OrderDetails>(this.order(id)+'/items/'+encodeURIComponent(itemId),body,this.options(scope));
   }
@@ -42,6 +52,9 @@ export class OrdersService {
   }
   confirm(scope:OrderScope,id:string,version:number,expectedSubtotal?:number,customerAcknowledged?:boolean) {
     return this.http.post<OrderDetails>(this.order(id)+'/confirm',{version,...(expectedSubtotal===undefined?{}:{expectedSubtotal}),...(customerAcknowledged===undefined?{}:{customerAcknowledged})},this.options(scope));
+  }
+  sendRound(scope: OrderScope, id: string, body: SendOrderRound) {
+    return this.http.post<OrderRoundReceipt>(this.order(id)+'/send-to-kitchen', body, this.options(scope));
   }
   cancel(scope:OrderScope,id:string,version:number,reason:string) {
     return this.http.post<OrderHeader>(this.order(id)+'/cancel',{version,reason},this.options(scope));

@@ -27,6 +27,7 @@ import {DeskScope,QueueRow,SessionPreview,operationKey,uuid,validRow,validPrevie
 })
 export class SessionDeskComponent {
  readonly scope=input.required<DeskScope>();
+ readonly sessionId=input<string>();
  private readonly permissions=inject(PermissionService);
  readonly collect=computed(()=>this.permissions.hasPermission('payments:collect'));
  readonly settleAllowed=computed(()=>this.collect()&&(this.permissions.permissions() as readonly string[]).includes('billing:settle'));
@@ -66,9 +67,12 @@ export class SessionDeskComponent {
  }
  load(offset=0){return this.run(async live=>{
   this.reset();this.rows.set(null);
-  const page=await this.get<{items:QueueRow[];offset:number;limit:number}>('bill-requests?limit=20&offset='+offset);
+  const sessionId=this.sessionId();
+  const filter=sessionId?'&sessionId='+encodeURIComponent(sessionId):'';
+  const page=await this.get<{items:QueueRow[];offset:number;limit:number}>('bill-requests?limit=20&offset='+offset+filter);
   if(!live())return;
-  if(page.offset!==offset||page.limit!==20||!Array.isArray(page.items)||page.items.length>20||!page.items.every(validRow))throw Error();
+  if(page.offset!==offset||page.limit!==20||!Array.isArray(page.items)||page.items.length>20||
+    !page.items.every(row=>validRow(row)&&(!sessionId||row.request.sessionId===sessionId)))throw Error();
   this.offset.set(offset);this.rows.set(page.items);
  });}
  review(row:QueueRow){return this.run(async live=>{

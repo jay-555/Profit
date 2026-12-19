@@ -10,8 +10,18 @@ public sealed record OrderDetails(OrderHeader Order,IReadOnlyList<OrderLine> Ite
 {
     public decimal Subtotal => Items.Sum(x=>x.LineTotal);
 }
-public sealed record OrderPage(IReadOnlyList<OrderHeader> Orders,int Offset,int Limit,bool HasMore);
-public sealed record OrderDataResult(int StatusCode,object? Data=null,string? Error=null);
+public sealed record OrderPage(IReadOnlyList<OrderHeader> Orders,int Offset,int Limit,bool HasMore,string? BillingMode=null,
+    bool UnifiedDispatch=false,bool Consolidated=false);
+public sealed record OrderDataResult(int StatusCode,object? Data=null,string? Error=null,string? ConflictCode=null,bool Replayed=false);
+public sealed record FirstOrderItem(Guid OperationId, Guid ItemId, Guid MenuItemId, int Quantity, string? Notes,
+    Guid? VariantId, Guid[]? ModifierOptionIds, decimal? ExpectedLineTotal);
+public sealed record FirstOrderItemReceipt(Guid OrderId, Guid ItemId, long Version);
+public sealed record SendOrderRound(Guid OperationId, long? Version, decimal? ExpectedSubtotal, bool CustomerAcknowledged);
+public sealed record OrderRoundReceipt(Guid OrderId, long Version, IReadOnlyList<Guid> TicketIds);
+public sealed record ActiveBillRow(Guid Id, Guid SessionId, Guid OrderId, string OrderNumber, string? InvoiceNumber,
+    string? Tables, string? CustomerName, string Type, string Status, decimal? Amount, string? AmountKind, DateTimeOffset UpdatedAt,
+    bool Consolidated);
+public sealed record ActiveBillPage(IReadOnlyList<ActiveBillRow> Rows, string? NextCursor);
 public enum OrderItemAction { Add, Update, Remove, Customize }
 public static class OrderItemRules
 {
@@ -23,6 +33,13 @@ public sealed record OrderAuditEvent(long Version,string EventType,Guid ActorId,
 public sealed record OrderAuditPage(IReadOnlyList<OrderAuditEvent> Events,int Offset,int Limit,bool HasMore);
 public interface IOrderRepository
 {
+    Task<OrderDataResult> ActiveBillsAsync(Guid tenant, Guid outlet, Guid actor, string? query, bool paymentDue,
+        string? cursor, int limit, CancellationToken ct)
+        => Task.FromException<OrderDataResult>(new LiveDiningAccessException());
+    Task<OrderDataResult> SendRoundAsync(Guid tenant, Guid outlet, Guid actor, Guid order, SendOrderRound request, CancellationToken ct)
+        => Task.FromException<OrderDataResult>(new LiveDiningAccessException());
+    Task<OrderDataResult> AddFirstItemAsync(Guid tenant, Guid outlet, Guid actor, Guid session, FirstOrderItem request, CancellationToken ct)
+        => Task.FromException<OrderDataResult>(new LiveDiningAccessException());
     Task<OrderDataResult> EventsAsync(Guid tenant,Guid outlet,Guid actor,Guid order,int offset,int limit,CancellationToken ct);
     Task<OrderDataResult> SessionSummariesAsync(Guid tenant,Guid outlet,Guid actor,IReadOnlyList<Guid> sessions,CancellationToken ct);
     Task<OrderDataResult> EffectivePricesAsync(Guid tenant,Guid outlet,Guid actor,CancellationToken ct);

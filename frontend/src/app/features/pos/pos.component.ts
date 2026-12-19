@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked, DestroyRef } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
+import { HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+import { extractApiErrorInfo } from '../../core/http/error.interceptor';
 import { LiveTablesService, LiveTable, DiningCustomer, DiningCustomerScope } from '../../core/tenant/live-tables.service';
 import { DiningCustomerComponent } from '../live-tables/dining-customer.component';
 import { FloorFilterComponent, FloorStatus, matchesTable } from '../../shared/ui/floor-filter.component';
@@ -10,8 +12,9 @@ import { POS_ACCESS } from '../../core/auth/desk-access';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
+import { ActiveBillsComponent } from './active-bills.component';
 
-@Component({selector:'app-pos',standalone:true,imports:[RouterLink,DiningCustomerComponent,FloorFilterComponent,PageStateComponent],templateUrl:'./pos.component.html',styleUrl:'./pos.component.css',changeDetection:ChangeDetectionStrategy.Eager})
+@Component({selector:'app-pos',standalone:true,imports:[RouterLink,DiningCustomerComponent,FloorFilterComponent,PageStateComponent,ActiveBillsComponent],templateUrl:'./pos.component.html',styleUrl:'./pos.component.css',changeDetection:ChangeDetectionStrategy.Eager})
 export class PosComponent {
  readonly outlets=inject(OutletSelectionService);
  private readonly tenant=inject(TenantService);
@@ -26,6 +29,7 @@ export class PosComponent {
  private readonly router=inject(Router);
  readonly diningScope=computed<DiningCustomerScope|null>(()=>{const o=this.outlets.selected();const t=this.tenant.activeTenantId();return this.scope()&&o&&t?{tenantId:t,outletId:o.id}:null;});
  readonly canOpen=computed(()=>this.permissions.hasPermission('tables:manage'));
+ readonly canReadBilling=computed(()=>this.permissions.hasPermission('billing:read'));
  readonly canReadCustomer=computed(()=>this.permissions.hasAllPermissions(['tables:read','guests:read']));
  readonly sessionCustomerState=signal<{key:string;state:'loading'|'ready'|'error';customer:DiningCustomer|null}|null>(null);
  private customerReadGeneration=0;
@@ -47,7 +51,7 @@ export class PosComponent {
  private readonly floorState=signal<{scope:string;rows:LiveTable[];loading:boolean;error:string}|null>(null);
  readonly floor=computed(()=>{const f=this.floorState();return f?.scope===this.scope()?f:null;});
  readonly rows=computed(()=>this.floor()?.rows??[]);
- readonly serviceMode=signal<'dine-in'|'takeaway'|'delivery'>('dine-in');
+ readonly view=signal<'bills'|'tables'|'seat'>('bills');
  readonly area=signal('');
  readonly status=signal<FloorStatus>('all');
  readonly query=signal('');
@@ -70,13 +74,24 @@ export class PosComponent {
  private destroyed=false;
  readonly table=signal('');
  constructor(){
-   effect(()=>{this.scope();untracked(()=>{this.reset();this.clearFilters();this.floorState.set(null);this.diningNotice.set('');void this.refreshFloor();});});
+   effect(()=>{this.scope();untracked(()=>{this.view.set('bills');this.reset();this.clearFilters();this.floorState.set(null);this.diningNotice.set('');});});
+   effect(()=>{const scope=this.scope(),view=this.view();if(scope&&view!=='bills')untracked(()=>void this.refreshFloor());});
    effect(()=>{this.sessionCustomerKey();untracked(()=>void this.refreshSessionCustomer());});
    const release=this.outlets.registerBlocker(()=>this.opening());
    inject(DestroyRef).onDestroy(()=>{this.destroyed=true;this.generation++;this.customerReadGeneration++;release();});
  }
  reset(){if(this.opening())return;this.customer.set(null);this.customerBlocked.set(false);this.guests.set(1);this.table.set('');}
  clearFilters(){this.query.set('');this.area.set('');this.status.set('all');}
+ showView(view:'bills'|'tables'|'seat'){
+   if(this.opening())return;
+   this.reset();this.clearFilters();
+   this.view.set(view);
+ }
+ chooseDineIn(dialog:HTMLDialogElement){
+   if(!this.canOpen())return;
+   dialog.close();
+   this.showView('seat');
+ }
  private matchesArea(table:LiveTable){return !this.area()||table.areaId===this.area()||table.areaName===this.area();}
  selectTable(value:string){
    if(!this.scope()||this.opening()||this.floor()?.loading||this.floor()?.error)return;
@@ -107,9 +122,34 @@ export class PosComponent {
    const ctx=this.diningScope(),scope=this.scope(),t=this.selectedTable(),guests=this.guests();
    if(!ctx||!scope||!t||t.status!=='available'||t.sessionId||!this.canOpen()||(this.canCustomer()&&this.customerBlocked())||this.opening()||this.floor()?.loading||this.floor()?.error||!Number.isInteger(guests)||guests<1||guests>t.seats)return;
    this.opening.set(true);this.diningNotice.set('');
-   try{await firstValueFrom(this.api.change(ctx.tenantId,ctx.outletId,t.tableId,'open',t.version,guests,this.canCustomer()?this.customer():null));if(this.scope()===scope&&!this.destroyed)this.diningNotice.set('Dining session opened. Refreshing table state.');}
-   catch{if(this.scope()===scope&&!this.destroyed)this.diningNotice.set('Session opening could not be confirmed. Review refreshed table state before retrying.');}
-   finally{this.opening.set(false);if(this.scope()===scope&&!this.destroyed){this.customer.set(null);await this.refreshFloor();}else if(!this.destroyed){this.reset();void this.refreshFloor();}}
+   try {
+     const customer = this.canCustomer() ? this.customer() : null;
+     const actorId = this.auth.user()?.id;
+     if (t.orderSeatingEnabled && actorId) {
+       const sessionId = await this.api.seatForOrder(ctx, actorId, t, guests, customer);
+       if (this.scope() === scope && !this.destroyed) {
+         await this.router.navigate(['/pos/session', sessionId], { queryParams: { outlet: ctx.outletId } });
+       }
+     } else {
+       await firstValueFrom(this.api.change(ctx.tenantId,ctx.outletId,t.tableId,'open',t.version,guests,customer));
+       if(this.scope()===scope && !this.destroyed && this.view()==='seat'){
+         await this.refreshFloor();
+         const seated=this.rows().find(row=>row.tableId===t.tableId && row.status==='occupied');
+         if(seated?.sessionId && this.scope()===scope && !this.destroyed){
+           await this.router.navigate(['/pos/session',seated.sessionId],{queryParams:{outlet:ctx.outletId}});
+         }
+       }else if(this.scope()===scope&&!this.destroyed){
+         this.diningNotice.set('Dining session opened. Refreshing table state.');
+       }
+     }
+   }
+   catch(error){
+     if(this.scope()===scope&&!this.destroyed){
+       const detail=error instanceof HttpErrorResponse?extractApiErrorInfo(error).message:'';
+       this.diningNotice.set(detail||'Session opening could not be confirmed. Review refreshed table state before retrying.');
+     }
+   }
+   finally{this.opening.set(false);if(this.scope()===scope&&!this.destroyed){if(!t.orderSeatingEnabled)this.customer.set(null);await this.refreshFloor();}else if(!this.destroyed){this.reset();void this.refreshFloor();}}
  }
 
 }

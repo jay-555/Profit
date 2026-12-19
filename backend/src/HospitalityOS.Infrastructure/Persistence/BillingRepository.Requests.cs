@@ -43,11 +43,23 @@ public sealed partial class BillingRepository : ISessionBillRequests
 
     public Task<BillingResult<BillRequestReceipt>> RequestAsync(BillingScope scope, Guid sessionId,
         RequestSessionBill request, CancellationToken ct)
+        => CreateBillRequestAsync(scope, sessionId, request,
+            [Permissions.TablesRead, Permissions.OrdersRead, Permissions.DiningPayableRead, Permissions.DiningBillRequest], ct);
+
+    public Task<BillingResult<SessionEstimate>> DeskEstimateAsync(BillingScope scope, Guid sessionId, CancellationToken ct)
+        => WithRequestScope<SessionEstimate>(scope, [Permissions.BillingRead, Permissions.BillingCheckout],
+            IsolationLevel.RepeatableRead, tx => ReadEstimateAsync(tx.Connection!, tx, scope, sessionId, ct), ct);
+
+    public Task<BillingResult<BillRequestReceipt>> RequestAtDeskAsync(BillingScope scope, Guid sessionId,
+        RequestSessionBill request, CancellationToken ct)
+        => CreateBillRequestAsync(scope, sessionId, request, [Permissions.BillingRead, Permissions.BillingCheckout], ct);
+
+    private Task<BillingResult<BillRequestReceipt>> CreateBillRequestAsync(BillingScope scope, Guid sessionId,
+        RequestSessionBill request, string[] permissions, CancellationToken ct)
     {
         if (sessionId == Guid.Empty || !BillRequestPolicy.Valid(request))
             return Task.FromResult(new BillingResult<BillRequestReceipt>(BillingOutcome.Invalid));
-        return WithRequestScope<BillRequestReceipt>(scope,
-            [Permissions.TablesRead, Permissions.OrdersRead, Permissions.DiningPayableRead, Permissions.DiningBillRequest],
+        return WithRequestScope<BillRequestReceipt>(scope, permissions,
             IsolationLevel.ReadCommitted, async tx =>
         {
             var c = tx.Connection!;
@@ -146,8 +158,14 @@ public sealed partial class BillingRepository : ISessionBillRequests
         }, ct);
 
     public Task<BillingResult<BillQueuePage>> QueueAsync(BillingScope scope, int offset, int limit, CancellationToken ct)
+        => ReadQueueAsync(scope, offset, limit, null, ct);
+
+    public Task<BillingResult<BillQueuePage>> QueueForSessionAsync(BillingScope scope, Guid sessionId, CancellationToken ct)
+        => ReadQueueAsync(scope, 0, 20, sessionId, ct);
+
+    private Task<BillingResult<BillQueuePage>> ReadQueueAsync(BillingScope scope, int offset, int limit, Guid? sessionId, CancellationToken ct)
     {
-        if (offset < 0 || limit is < 1 or > 50)
+        if (offset < 0 || limit is < 1 or > 50 || sessionId == Guid.Empty)
             return Task.FromResult(new BillingResult<BillQueuePage>(BillingOutcome.Invalid));
         return WithRequestScope<BillQueuePage>(scope, [Permissions.BillingRead, Permissions.BillingCheckout],
             IsolationLevel.RepeatableRead, async tx =>
@@ -165,10 +183,12 @@ public sealed partial class BillingRepository : ISessionBillRequests
                   EXISTS(SELECT FROM public.session_settlements x WHERE x.session_id=r.session_id)
                 FROM public.session_bill_requests r JOIN public.dining_sessions s ON s.id=r.session_id
                 WHERE r.tenant_id=@tenant AND r.outlet_id=@outlet AND s.closed_at IS NULL
+                  AND (@session IS NULL OR (r.session_id=@session AND r.status<>'invalidated'))
                 ORDER BY (r.status='pending') DESC,r.requested_at,r.id LIMIT @limit OFFSET @offset
                 """);
             cmd.Parameters.AddWithValue("limit", limit);
             cmd.Parameters.AddWithValue("offset", offset);
+            cmd.Parameters.AddWithValue("session", NpgsqlTypes.NpgsqlDbType.Uuid, (object?)sessionId ?? DBNull.Value);
             await using (var reader = await cmd.ExecuteReaderAsync(ct))
                 while (await reader.ReadAsync(ct))
                     rows.Add(new(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2),

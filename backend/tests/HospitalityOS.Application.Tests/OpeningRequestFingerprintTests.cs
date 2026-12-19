@@ -4,6 +4,23 @@ using Xunit;
 public sealed class OpeningRequestFingerprintTests
 {
     [Fact]
+    public void DeskOpeningAllowsNoCustomerAndKeepsItsIdentitySeparateFromWaiterOpening()
+    {
+        var key = new byte[32];
+        var tenant = Guid.NewGuid(); var outlet = Guid.NewGuid(); var actor = Guid.NewGuid();
+        var operation = Guid.NewGuid(); var table = Guid.NewGuid();
+        var customer = new DiningCustomerInput("9876543210", null);
+
+        var withoutCustomer = OpeningRequestFingerprint.ComputeDeskOpening(key, tenant, outlet, actor, operation, table, 0, 2, null);
+        var withCustomer = OpeningRequestFingerprint.ComputeDeskOpening(key, tenant, outlet, actor, operation, table, 0, 2, customer);
+        var waiter = OpeningRequestFingerprint.Compute(key, tenant, outlet, actor, operation, table, 0, 2, customer);
+
+        Assert.Equal(withoutCustomer, OpeningRequestFingerprint.ComputeDeskOpening(key, tenant, outlet, actor, operation, table, 0, 2, null));
+        Assert.False(withoutCustomer.SequenceEqual(withCustomer));
+        Assert.False(waiter.SequenceEqual(withCustomer));
+    }
+
+    [Fact]
     public void CanonicalFingerprintBindsScopeAndPayloadWithoutStoringCustomerDetails()
     {
         var key = new byte[32];

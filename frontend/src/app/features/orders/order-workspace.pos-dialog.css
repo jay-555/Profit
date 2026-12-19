@@ -1,0 +1,20 @@
+.pos-dialog{box-sizing:border-box;width:min(100% - 28px,32rem);max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--border-hairline);border-radius:var(--radius-lg,16px);background:var(--bg-surface);color:var(--ink-primary);overscroll-behavior:contain}
+.pos-dialog::backdrop{background:rgb(16 28 24 / 54%)}
+.pos-dialog-header,.pos-dialog-footer{position:sticky;z-index:1;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;background:var(--bg-surface)}
+.pos-dialog-header{top:0;border-bottom:1px solid var(--border-hairline)}
+.pos-dialog-footer{bottom:0;border-top:1px solid var(--border-hairline)}
+.pos-dialog-header :is(h3,p){margin:0}.pos-dialog-header p{color:var(--ink-secondary);margin-top:4px}
+.pos-dialog-close{min-width:44px;min-height:44px;border-radius:var(--radius-md);font-size:1.3rem}
+.pos-dialog-body{display:grid;gap:14px;padding:14px 18px}
+.pos-dialog-body fieldset{min-inline-size:0;margin:0;padding:8px 12px;border:1px solid var(--border-hairline);border-radius:var(--radius-md)}
+.pos-dialog-body legend{padding-inline:4px;font-weight:700}.pos-dialog-body small{color:var(--ink-secondary);font-weight:normal}
+.pos-dialog-body .custom-choice{justify-content:stretch}.pos-dialog-body .custom-choice span{flex:1}
+.pos-dialog-body .custom-choice strong{white-space:nowrap}
+.pos-item-details{display:grid;gap:10px}.pos-item-details label{display:grid;gap:4px}
+.pos-item-details input{max-width:8rem}.pos-item-details textarea{min-height:60px}
+.pos-dialog-total{display:grid}.pos-dialog-total span{color:var(--ink-secondary)}.pos-dialog-total strong{font-size:1.15rem}
+.pos-dialog-footer button{min-height:44px}
+.pos-review-dialog .pos-cart-review{margin:0;padding:18px;background:var(--bg-surface)}
+.pos-review-dialog .pos-cart-review h3{margin-top:0}
+.pos-review-dialog .pos-cart-review button{min-height:44px;margin-inline-end:8px}
+@media (max-width:600px){.pos-dialog{width:100%;max-width:100%;margin:auto 0 0;max-height:calc(100dvh - 28px);border-radius:18px 18px 0 0}.pos-dialog-footer{padding-bottom:max(14px,env(safe-area-inset-bottom))}}
