@@ -439,14 +439,11 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
 
   expect((await w.context.request.post(billing+'/preview',{headers:w.headers,data:{orderId:confirmedId,expectedOrderVersion:waiterOrder.order.version,itemDiscounts:[],billDiscount:null}})).status()).toBe(403);
   await pos.goto('/pos/session/'+session+'?outlet='+outlet);
+  await pos.getByText('Round history').click();
   const choice=pos.locator('button.order-choice').filter({hasText:confirmedId.slice(0,8)});
-  await expect(choice).toBeAttached();
-  if(!await choice.isVisible()){
-    const toggle=pos.getByRole('button',{name:/Show order panel/});
-    await expect(toggle).toBeVisible();
-    await toggle.click({timeout:12000});
-  }
+  await expect(choice).toBeVisible();
   await choice.click({timeout:12000});
+  await pos.getByRole('region',{name:'Order actions'}).getByRole('button',{name:'Billing'}).click();
   const checkout=pos.getByRole('region',{name:'Checkout workspace'});
   const previewResponse=pos.waitForResponse(res=>res.url().endsWith('/billing/preview')&&res.request().method()==='POST',{timeout:12000});
   await checkout.getByRole('button',{name:'Preview bill',exact:true}).click();

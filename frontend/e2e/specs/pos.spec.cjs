@@ -58,7 +58,7 @@ test('New order opens the seated dine-in workspace with no customer details',asy
  await expect(selector.getByRole('button',{name:/Delivery/})).toBeDisabled();
  await selector.getByRole('button',{name:/Dine-in/}).click();
  await page.getByRole('button',{name:/T1/}).first().click();
- await page.getByRole('button',{name:'Seat guests'}).click();
+ await page.getByRole('button',{name:'Seat guests',exact:true}).click();
  await expect(page).toHaveURL(/\/pos\/session\//);
  await expect(page.getByRole('button',{name:'Add Paneer'})).toBeVisible();
  expect(f.createAttempts).toEqual([]);
@@ -91,11 +91,11 @@ test('POS opens a real scoped session and attaches customer without creating ord
  await page.getByRole('button',{name:'Tables',exact:true}).click();
  await page.getByRole('button',{name:/T1/}).first().click();
  await page.getByLabel('Number of guests').fill('5');
- await expect(page.getByRole('button',{name:'Seat guests'})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'Seat guests',exact:true})).toBeDisabled();
  await page.getByLabel('Number of guests').fill('2');
  await page.getByLabel('Phone number').fill('9999999999');
  await expect(page.getByText('Customer details will be saved when the table opens.')).toBeVisible();
- await page.getByRole('button',{name:'Seat guests'}).click();
+ await page.getByRole('button',{name:'Seat guests',exact:true}).click();
  await expect(page.getByRole('link',{name:'Resume order'})).toHaveAttribute('href',new RegExp('/pos/session/'+session));
  await expect(page.getByRole('region',{name:'Linked customer'})).toContainText('Demo guest');
  await expect(page.getByLabel('Phone number')).toHaveCount(0);
@@ -109,7 +109,7 @@ test('POS read-only role cannot open dining or attach customers',async({context,
  await page.getByRole('button',{name:'Tables',exact:true}).click();
  await page.getByRole('button',{name:/T1/}).first().click();
  await expect(page.getByText('Opening this table requires table management permission.')).toBeVisible();
- await expect(page.getByRole('button',{name:'Seat guests'})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Seat guests',exact:true})).toHaveCount(0);
  await expect(page.getByLabel('Phone number')).toHaveCount(0);
  expect(f.mutations).toEqual([]);
 });
@@ -123,7 +123,7 @@ test('POS dispatches once and displays current kitchen progress across terminals
  const panel=page.getByRole('complementary',{name:'Session orders'});
  await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
  await panel.getByRole('button',{name:'Review cart'}).click();
- await panel.getByRole('button',{name:'Confirm order',exact:true}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Confirm order',exact:true}).click();
  const status=page.getByRole('region',{name:'Order kitchen status'});
  const dispatch=page.getByRole('region',{name:'Kitchen dispatch'});
  await expect(status).toContainText('No kitchen tickets recorded');
@@ -160,7 +160,8 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  const panel=page.getByRole('complementary',{name:'Session orders'});
  await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
  await panel.getByRole('button',{name:'Review cart'}).click();
- await panel.getByRole('button',{name:'Confirm order',exact:true}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Confirm order',exact:true}).click();
+ await page.getByRole('region',{name:'Order actions'}).getByRole('button',{name:'Billing'}).click();
  const checkout=page.getByRole('region',{name:'Checkout workspace'});
  await expect(checkout.getByRole('button',{name:'Preview bill',exact:true})).toBeDisabled();
  expect(f.billPreviews).toHaveLength(0);

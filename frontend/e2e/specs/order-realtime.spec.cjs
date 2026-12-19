@@ -154,7 +154,7 @@ test('remote order updates preserve unsaved notes and reject stale saves',async(
  await lineA.getByRole('button',{name:'Increase Paneer'}).click();
  await expect(lineA).toContainText('₹250.00');
  notify();
- await expect(second.getByText(/Updates waiting until current editing or saving finishes/)).toBeVisible();
+ await expect(second.getByText(/Updates are waiting for the current edit to finish/)).toBeVisible();
  await expect(notes).toHaveValue('Local unsaved note');
  await expect(lineB).toContainText('₹125.00');
  await b.getByRole('button',{name:'Save notes'}).click();
