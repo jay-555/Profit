@@ -350,21 +350,28 @@ export class PaymentRecordingComponent {
         if (this.read(key)?.operationId === recorded.operationId) localStorage.removeItem(key);
         this.attempt.set(null);
         this.method.set(null);
+        this.amountText.set('');
+        this.tender.set('');
         this.splitCount.set(recorded.resultingBillVersion === l.version
           ? Math.max(1, this.splitCount() - 1) : 1);
       } else if (prior?.version !== l.version) {
         this.splitCount.set(1);
       }
+      const keptMethod = this.method();
+      const keptAmount = this.amountText();
+      const keptTender = this.tender();
       const next = this.shares()[0] ?? l.remainingMinor;
-      this.amountText.set(next > 0 ? (next / 100).toFixed(2) : '');
-      this.tender.set('');
+      if (!keptAmount) this.amountText.set(next > 0 ? (next / 100).toFixed(2) : '');
+      if (keptMethod !== 'cash') this.tender.set('');
       if (['issued', 'partially_paid'].includes(l.status) && l.remainingMinor > 0 && !this.blocked() && this.canCollect()) {
         const p = await firstValueFrom(this.http.get<PaymentPreferences>(this.base + '/payment-preferences/collection', { headers }).pipe(timeout(15000)));
         if (seq !== this.generation || key !== this.key()) return;
         if (!p || ![p.cash, p.upi, p.debitCard, p.creditCard].every(v => typeof v === 'boolean')) throw Error('Invalid preferences');
         this.preferences.set(p);
         this.accessDenied.set(false);
-        if (!this.method() || !this.enabled().includes(this.method()!)) this.method.set(null);
+        if (keptMethod && this.enabled().includes(keptMethod)) this.method.set(keptMethod);
+        else if (!this.method() || !this.enabled().includes(this.method()!)) this.method.set(null);
+        if (keptMethod === 'cash') this.tender.set(keptTender);
       }
     } catch (e) {
       if (seq === this.generation && key === this.key()) {

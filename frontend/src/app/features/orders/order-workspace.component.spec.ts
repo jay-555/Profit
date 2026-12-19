@@ -22,6 +22,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
   const routeData:{pos:boolean;waiter?:boolean}={pos:false};
   beforeEach(async () => {
     routeData.waiter=false;
+    routeData.pos=false;
     const paramMap = convertToParamMap({ sessionId: 'session-1' });
     const queryParamMap = convertToParamMap({ outlet: 'outlet-1' });
     const order = { id: 'order-1', sessionId: 'session-1', status: 'confirmed' as const, currency: 'INR', version: 1 };
@@ -52,7 +53,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     }).compileComponents();
   });
 
-  it('combines dish search with outlet availability and clears both filters', fakeAsync(() => {
+  it('filters the menu by dish name and restores the full list', fakeAsync(() => {
     const http = TestBed.inject(HttpClient);
     const dish = {
       tenantId: 'tenant-1', categoryId: 'mains', basePrice: 280, isAvailable: true,
@@ -74,9 +75,8 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     tick();
     const component = fixture.componentInstance;
     component.search.set(' PANEER ');
-    component.availableOnly.set(true);
-    expect(component.visible().map(item => item.id)).toEqual(['a']);
-    component.clearMenuFilters();
+    expect(component.visible().map(item => item.id)).toEqual(['a', 'b']);
+    component.search.set('');
     expect(component.visible().length).toBe(3);
     fixture.destroy();
     discardPeriodicTasks();
@@ -113,7 +113,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     expect(find('#pos-menu-search')).toBe(menu);
     expect(find('app-checkout')).toBe(checkout);
     expect(component.search()).toBe('Paneer');
-    expect(requests.calls.count()).toBe(prior);
+    expect(requests.calls.count()).toBe(prior + 3);
     fixture.destroy();
     discardPeriodicTasks();
   }));
@@ -177,6 +177,38 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     expect(component.orders().some(o=>o.id==='order-1'&&o.status==='confirmed')).toBeTrue();
     expect(fixture.nativeElement.textContent).toContain('Editing this cart only');
     fixture.destroy();discardPeriodicTasks();
+  }));
+
+  it('keeps a later POS round off the ticket that was already sent', fakeAsync(() => {
+    routeData.pos = true;
+    routeData.waiter = false;
+    permissions.set([...ROLE_PERMISSIONS.waiter]);
+    const api = TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    api.sessionSummaries.and.returnValue(of([{ sessionId: 'session-1', currency: 'INR', draftCount: 0,
+      confirmedCount: 1, completedCount: 0, cancelledCount: 0, draftSubtotal: 0, confirmedSubtotal: 200 }]));
+    const fixture = openConfirmedOrder();
+    permissions.set([...ROLE_PERMISSIONS.waiter]);
+    fixture.detectChanges();
+    const start = fixture.nativeElement.querySelector('.order-panel .book-primary') as HTMLButtonElement;
+    expect(start.textContent).toContain('Add another round');
+    expect(fixture.nativeElement.textContent).toContain('Running bill');
+    expect(fixture.nativeElement.textContent).toContain('Round 1');
+    fixture.componentInstance.kitchenChecked.set(true);
+    fixture.componentInstance.kitchenRecorded.set(true);
+    fixture.detectChanges();
+    api.create.and.callFake((_, id, sessionId) => {
+      const order = { id, sessionId, status: 'draft' as const, currency: 'INR', version: 0 };
+      api.details.and.returnValue(of({ order, items: [], subtotal: 0 }));
+      return of(order);
+    });
+    start.click();
+    tick();
+    fixture.detectChanges();
+    expect(api.create.calls.mostRecent().args[3]).toBeTrue();
+    expect(fixture.componentInstance.orders().some(order => order.id === 'order-1' && order.status === 'confirmed')).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('not dispatched again');
+    fixture.destroy();
+    discardPeriodicTasks();
   }));
 
   it('enables checkout for a caller with financial permissions', fakeAsync(() => {

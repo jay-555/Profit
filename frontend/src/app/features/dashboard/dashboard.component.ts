@@ -114,8 +114,7 @@ export class DashboardComponent {
       this.summary.set(null);
       this.error.set('');
       this.loading.set(false);
-      if (!tenantId || !this.http || this.switching() || !this.canRead() ||
-          (!outletId && !this.owner())) return;
+      if (!tenantId || !outletId || !this.http || this.switching() || !this.canRead()) return;
 
       const headers: Record<string, string> = { 'X-Tenant-Id': tenantId };
       if (outletId) headers['X-Outlet-Id'] = outletId;

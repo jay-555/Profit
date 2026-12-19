@@ -18,13 +18,16 @@
 @else if(attempt() && (!posMode() || !attempt()?.billId)){<p role="status" class="desk-alert is-info">A bill issuance may already exist. Recover the same request; do not create another.</p><div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || (!canCheckout() && !attempt()?.billId)" (click)="issue()">Recover issued bill</button></div>}
 @else if(!attempt() && !preview() && canCheckout() && !completed()){<div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || !mayPreview()" (click)="loadPreview()">Preview bill</button></div>}
 @if(bill() ?? preview();as data){
+<section aria-label="Item-wise billing">
 <details [open]="!bill()"><summary>Bill items ({{ data.lines.length }})</summary>
 @for(l of data.lines;track l.orderItemId){<article class="bill-item"><div class="bill-heading"><strong>{{l.itemName}} @if(l.variantName){ · {{l.variantName}}}</strong><strong>{{l.totalMinor/100 | currency:'INR'}}</strong></div><p>{{l.quantity}} × {{l.unitMinor/100 | currency:'INR'}} · {{priceMode(l.policy.priceMode)}}</p>
 @for(m of l.modifiers;track $index){<p>{{m.groupName}}: {{m.optionName}} · {{m.unitMinor/100 | currency:'INR'}} per unit</p>}
+@for(c of l.taxComponents;track $index){<p>{{c.code}} ({{c.rateBps/100}}%)</p>}
 <details><summary>Taxes and discounts</summary><dl><dt>Entered subtotal</dt><dd>{{l.grossMinor/100 | currency:'INR'}}</dd><dt>Item discount</dt><dd>{{l.itemDiscountMinor/100 | currency:'INR'}}</dd><dt>Bill discount allocation</dt><dd>{{l.billDiscountMinor/100 | currency:'INR'}}</dd><dt>Taxable amount</dt><dd>{{l.taxableMinor/100 | currency:'INR'}}</dd>
 @for(c of l.taxComponents;track $index){<dt>{{c.code}} ({{c.rateBps/100}}%)</dt><dd>{{c.amountMinor/100 | currency:'INR'}}</dd>}<dt>Line total</dt><dd>{{l.totalMinor/100 | currency:'INR'}}</dd></dl></details></article>}
 </details>
 <app-bill-totals [totals]="data.totals" [preview]="!bill()" />
+</section>
 }
 @if (!bill() && !attempt() && preview()) {
 
@@ -32,7 +35,7 @@
 @else{<div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || !mayPreview() || preview()?.orderVersion!==version()" (click)="review.set(true)">Review bill issuance</button><button type="button" [disabled]="busy() || disabled()" (click)="loadPreview()">Refresh bill preview</button></div>}
 }
 @if(bill();as issued){
-@if(posMode()&&!completed()){@for(billKey of [issued.id];track billKey){<app-payment-recording [scope]="scope()" [billId]="billKey" [totalMinor]="issued.totals.totalMinor" [canCollect]="canCollect()" [disabled]="busy()||disabled()||settlementBusy()" (ledgerChanged)="updateLedger($event)" />}}
+@if(posMode()&&!completed()){@for(billKey of [issued.id];track billKey){<app-payment-recording [scope]="scope()" [billId]="billKey" [totalMinor]="issued.totals.totalMinor" [canCollect]="canCollect()" [disabled]="busy()||disabled()||settlementBusy()" (ledgerChanged)="updateLedger($event)" /><app-bill-correction [scope]="scope()" [billId]="billKey" [lines]="issued.lines" />}}
 @if(posMode() && (completed() || ledger())){@for(receiptKey of [issued.id];track receiptKey){<app-bill-receipt [scope]="scope()" [billId]="receiptKey" [totalMinor]="issued.totals.totalMinor" [billStatus]="issued.status" [paidMinor]="ledger()?.paidMinor ?? null" [disabled]="busy()||disabled()" />}}
 @if(posMode()&&completed()){<div class="handoff" role="status"><strong>Order completed</strong>@if(tableSession()){
   <span>Close the table when all orders are complete, or keep it open for another order.</span>
@@ -53,13 +56,14 @@
 <button type="button" [disabled]="settlementBusy()" (click)="settlementReview.set(false)">Back</button>
 }@else{<button type="button" [disabled]="disabled()||busy()||settlementBusy()" (click)="settlementReview.set(true)">Review order completion</button>}
 </section>}
-<details><summary>Bill activity</summary>
+<section aria-label="Bill audit history"><details [open]="!!audit()"><summary>Bill activity</summary>
 @if(auditError()){<p role="alert" class="desk-alert is-error">{{auditError()}}</p>}
 @if(audit();as page){@for(e of page.events;track e.version){<p><strong>{{e.eventType}}</strong> · Version {{e.version}}<br>{{e.occurredAt | date:'dd/MM/yyyy HH:mm:ss':'+0530'}} IST<br>Actor: {{e.actorId}}</p>}@empty{<p class="book-note">No events on this page.</p>}
 <div class="book-actions"><button type="button" [disabled]="auditBusy() || disabled() || page.offset===0" (click)="loadAudit(page.offset-50)">Previous bill events</button><button type="button" [disabled]="auditBusy() || disabled() || !page.hasMore" (click)="loadAudit(page.offset+50)">Next bill events</button></div>
 }
+</details>
 <div class="book-actions"><button type="button" [disabled]="auditBusy() || disabled()" (click)="loadAudit(0)">Load bill history</button></div>
 @if(auditBusy()){<p role="status" class="book-note">Loading bill history…</p>}
-</details>}
+</section>}
 @if(busy()){<p role="status" class="book-note">Contacting billing service…</p>}
 </section>

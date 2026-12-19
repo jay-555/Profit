@@ -1,15 +1,17 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked, DestroyRef } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { LiveTablesService, LiveTable, DiningCustomer, DiningCustomerScope } from '../../core/tenant/live-tables.service';
 import { DiningCustomerComponent } from '../live-tables/dining-customer.component';
+import { FloorFilterComponent, FloorStatus, matchesTable } from '../../shared/ui/floor-filter.component';
+import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { PermissionService } from '../../core/auth/permission.service';
 import { POS_ACCESS } from '../../core/auth/desk-access';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
 
-@Component({selector:'app-pos',standalone:true,imports:[RouterLink,DiningCustomerComponent],templateUrl:'./pos.component.html',styleUrl:'./pos.component.css',changeDetection:ChangeDetectionStrategy.Eager})
+@Component({selector:'app-pos',standalone:true,imports:[RouterLink,DiningCustomerComponent,FloorFilterComponent,PageStateComponent],templateUrl:'./pos.component.html',styleUrl:'./pos.component.css',changeDetection:ChangeDetectionStrategy.Eager})
 export class PosComponent {
  readonly outlets=inject(OutletSelectionService);
  private readonly tenant=inject(TenantService);
@@ -21,6 +23,7 @@ export class PosComponent {
    return this.allowed()&&outlet?.isActive&&outlet.tenantId===tenant&&user?JSON.stringify([tenant,outlet.id,user,this.tenant.accessRevision?.()??0,this.outlets.selectionRevision?.()??0]):null;
  });
  private readonly api=inject(LiveTablesService);
+ private readonly router=inject(Router);
  readonly diningScope=computed<DiningCustomerScope|null>(()=>{const o=this.outlets.selected();const t=this.tenant.activeTenantId();return this.scope()&&o&&t?{tenantId:t,outletId:o.id}:null;});
  readonly canOpen=computed(()=>this.permissions.hasPermission('tables:manage'));
  readonly canReadCustomer=computed(()=>this.permissions.hasAllPermissions(['tables:read','guests:read']));
@@ -44,6 +47,18 @@ export class PosComponent {
  private readonly floorState=signal<{scope:string;rows:LiveTable[];loading:boolean;error:string}|null>(null);
  readonly floor=computed(()=>{const f=this.floorState();return f?.scope===this.scope()?f:null;});
  readonly rows=computed(()=>this.floor()?.rows??[]);
+ readonly serviceMode=signal<'dine-in'|'takeaway'|'delivery'>('dine-in');
+ readonly area=signal('');
+ readonly status=signal<FloorStatus>('all');
+ readonly query=signal('');
+ readonly areas=computed(()=>{
+   const names=new Map<string,string>();
+   for(const table of this.rows()) names.set(table.areaId, table.areaName);
+   return [...names].map(([id,name])=>({id,name}));
+ });
+ readonly areaTables=computed(()=>this.rows().filter(table=>this.matchesArea(table)));
+ readonly visibleTables=computed(()=>this.areaTables().filter(table=>
+   (this.status()==='all'||table.status===this.status()) && matchesTable(table, this.query())));
  readonly selectedTable=computed(()=>this.rows().find(t=>t.tableId===this.table())??null);
  readonly session=computed(()=>{const t=this.selectedTable();return t?.status==='occupied'?t.sessionId:null;});
  readonly guests=signal(1);
@@ -55,13 +70,25 @@ export class PosComponent {
  private destroyed=false;
  readonly table=signal('');
  constructor(){
-   effect(()=>{this.scope();untracked(()=>{this.reset();this.floorState.set(null);this.diningNotice.set('');void this.refreshFloor();});});
+   effect(()=>{this.scope();untracked(()=>{this.reset();this.clearFilters();this.floorState.set(null);this.diningNotice.set('');void this.refreshFloor();});});
    effect(()=>{this.sessionCustomerKey();untracked(()=>void this.refreshSessionCustomer());});
    const release=this.outlets.registerBlocker(()=>this.opening());
    inject(DestroyRef).onDestroy(()=>{this.destroyed=true;this.generation++;this.customerReadGeneration++;release();});
  }
  reset(){if(this.opening())return;this.customer.set(null);this.customerBlocked.set(false);this.guests.set(1);this.table.set('');}
- selectTable(value:string){if(!this.scope()||this.opening()||this.floor()?.loading||this.floor()?.error)return;if(value&&!this.rows().some(t=>t.tableId===value&&t.status!=='cleaning'))return;this.table.set(value);this.guests.set(1);this.customer.set(null);this.customerBlocked.set(false);this.diningNotice.set('');}
+ clearFilters(){this.query.set('');this.area.set('');this.status.set('all');}
+ private matchesArea(table:LiveTable){return !this.area()||table.areaId===this.area()||table.areaName===this.area();}
+ selectTable(value:string){
+   if(!this.scope()||this.opening()||this.floor()?.loading||this.floor()?.error)return;
+   const row=this.rows().find(t=>t.tableId===value);
+   if(row?.status==='occupied'&&row.sessionId){
+     const outlet=this.outlets.selected()?.id;
+     if(outlet) void this.router.navigate(['/pos/session',row.sessionId],{queryParams:{outlet}});
+     return;
+   }
+   this.showDetails(value);
+ }
+ showDetails(value:string){if(!this.scope()||this.opening()||this.floor()?.loading||this.floor()?.error)return;if(value&&!this.rows().some(t=>t.tableId===value&&t.status!=='cleaning'))return;this.table.set(value);this.guests.set(1);this.customer.set(null);this.customerBlocked.set(false);this.diningNotice.set('');}
  async refreshFloor(){
    const scope=this.scope(),ctx=this.diningScope(),seq=++this.generation;
    if(!scope||!ctx||this.destroyed)return;

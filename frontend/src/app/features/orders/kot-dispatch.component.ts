@@ -35,7 +35,8 @@ template:`
   </div>
 }@else{
   <div class="book-actions">
-    <button type="button" class="book-primary" [disabled]="busy() || disabled() || storageFailed()" (click)="review.set(true)">{{attempt()?'Review and retry same dispatch':'Send to kitchen'}}</button>
+    <p role="status">Saved and confirmed. Not sent to the kitchen.</p>
+    <button type="button" class="book-primary" [disabled]="busy() || disabled() || storageFailed()" (click)="review.set(true)">{{attempt()?'Review and retry same dispatch':'Review and send'}}</button>
   </div>
 }
 @if(busy()){<p role="status" class="book-note">Sending to kitchen…</p>}

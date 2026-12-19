@@ -1,7 +1,7 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { HttpClient } from '@angular/common/http';
-import { of } from 'rxjs';
+import { from, of } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { TenantService } from './tenant.service';
 import { OutletSelectionService } from './outlet-selection.service';
@@ -27,15 +27,35 @@ describe('Shared outlet selection',()=>{
   }
   beforeEach(()=>localStorage.removeItem(key));
   afterEach(()=>localStorage.removeItem(key));
-  it('waits for a choice when several outlets are available and ignores stale saved IDs',async()=>{
+  it('selects and remembers the first outlet when none is saved',async()=>{
+    const service=await start();
+    expect(service.selected()?.id).toBe('North');
+    expect(localStorage.getItem(key)).toBe('North');
+    expect(request.calls.count()).toBe(2);
+  });
+  it('ignores a stale saved id and selects the first outlet',async()=>{
     localStorage.setItem(key,'unassigned');
     const service=await start();
-    expect(service.selected()).toBeNull();
+    expect(service.selected()?.id).toBe('North');
+    expect(localStorage.getItem(key)).toBe('North');
     await service.choose('unassigned');
-    expect(request.calls.count()).toBe(1);
-    await service.choose('South');
+    expect(service.selected()?.id).toBe('North');
+    expect(request.calls.count()).toBe(2);
+  });
+  it('keeps the current outlet visible until the next choice is confirmed',async()=>{
+    const service=await start();
+    let release:()=>void=()=>{};
+    const pending=new Promise<void>(resolve=>{release=resolve;});
+    request.and.callFake((url:string,options?:{headers:Record<string,string>})=>{
+      if(options?.headers['X-Outlet-Id']==='South')return from(pending.then(()=>rows[1]));
+      return of(options ? rows.find(row=>row.id===options.headers['X-Outlet-Id']) : rows);
+    });
+    const switching=service.choose('South');
+    await Promise.resolve();
+    expect(service.selected()?.id).toBe('North');
+    release();
+    await switching;
     expect(service.selected()?.id).toBe('South');
-    expect(localStorage.getItem(key)).toBe('South');
   });
   it('validates the only assigned outlet automatically',async()=>{
     const service=await start([rows[1]]);

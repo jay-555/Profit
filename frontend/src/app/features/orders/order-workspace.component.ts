@@ -25,9 +25,10 @@ import { browseMenu, browseWaiterMenu, EffectivePrices } from './order-menu';
 import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
+import { nextKitchenItems, RunningLine } from './running-bill';
 
 @Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
-  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./waiter-rounds.css']})
+  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./order-workspace.pos.css','./waiter-rounds.css']})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
   readonly realtime=inject(LiveTablesRealtimeService);
@@ -195,10 +196,19 @@ export class OrderWorkspaceComponent {
     if(d)merged.set(d.id,d);
     return [...merged.values()];
   });
-  readonly additionalRound=computed(()=>this.isWaiter&&
+  private readonly tracksRounds=this.isWaiter||this.isPos;
+  readonly roundLines=computed((): RunningLine[] | null => {
+    const order=this.details();
+    if(!order)return [];
+    const sent=order.order.status!=='draft'&&this.kitchenRecorded();
+    const lines=order.items.map(item=>({orderItemId:item.id,orderId:order.order.id,name:item.itemName,quantity:item.quantity,total:item.lineTotal,sent}));
+    return nextKitchenItems(lines)===null?null:lines;
+  });
+  readonly unsentCount=computed(()=>this.roundLines()?.filter(line=>!line.sent).length??0);
+  readonly additionalRound=computed(()=>this.tracksRounds&&
     ((this.summary()?.confirmedCount??0)>0||this.orders().some(o=>o.status==='confirmed')));
   readonly roundBlock=computed(()=>{
-    if(!this.isWaiter||this.pendingCreate())return '';
+    if(!this.tracksRounds||this.pendingCreate())return '';
     const totals=this.summary();
     if(this.storageError()||this.confirmationStorageFailed()||this.confirmationPending()||this.store.recoveryRequired())
       return 'Recover the previous action before starting a round.';
@@ -218,7 +228,7 @@ export class OrderWorkspaceComponent {
     return '';
   });
   async createDraft(fromCart=false){
-    if(this.isWaiter&&!this.pendingCreate()&&this.roundBlock())return;
+    if(this.tracksRounds&&!this.pendingCreate()&&this.roundBlock())return;
     if(this.confirmationPending()||this.confirmationStorageFailed()||!this.permissions.hasPermission('orders:create') || (!fromCart&&this.unsaved()))return;
     this.customization.set(null);this.review.set(null);
     const ctx=this.context();
@@ -227,7 +237,7 @@ export class OrderWorkspaceComponent {
     try{a={context:ctx,id:readRecovery(sessionStorage,this.key(ctx))??this.pendingCreate()?.id??crypto.randomUUID()};sessionStorage.setItem(this.key(ctx),a.id);this.storageError.set('');}
     catch{this.storageError.set('Draft recovery storage is unavailable. Creation is blocked to avoid duplicate orders.');return;}
     this.attempt.set(a);
-    const outcome=await this.store.create(a.id,ctx.session,this.isWaiter);
+    const outcome=await this.store.create(a.id,ctx.session,this.tracksRounds);
     if(this.context()===ctx&&outcome==='rejected'){
       this.clearAttempt(ctx,a.id);this.remoteDirty.set(true);
       // The store already exposes the specific conflict as an alert.

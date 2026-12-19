@@ -82,7 +82,7 @@
         <p role="alert">Enter cash received covering this payment.</p>
       }
     } @else if (method()) {
-      <p class="book-note">Verify the {{ labels[method()!] }} transaction on your device before recording it here.</p>
+      <p class="book-note">UPI and card payments are confirmed outside this register. Record the amount only after that payment is verified. This screen does not create a dynamic QR.</p>
     }
     @if (balanceAfter() !== null) {
       <div class="review" role="status">

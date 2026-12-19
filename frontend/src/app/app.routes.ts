@@ -113,6 +113,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/pos/pos.component').then(m => m.PosComponent)
       },
       {
+        path: 'reports/shift-close',
+        canActivate: [permissionGuard(DESK_ACCESS.billingHistory)],
+        loadComponent: () => import('./features/billing/shift-close.component').then(m => m.ShiftCloseComponent)
+      },
+      {
         path: 'billing/history',
         canActivate: [permissionGuard(DESK_ACCESS.billingHistory)],
         loadComponent: () => import('./features/billing/invoice-history.component').then(m => m.InvoiceHistoryComponent)

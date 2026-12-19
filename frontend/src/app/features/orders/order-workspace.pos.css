@@ -22,6 +22,13 @@
 .dish strong { margin-bottom: .5rem; }
 .dish button { margin-top: auto; background: var(--accent-tint); border: 1px solid var(--border-strong); border-radius: var(--radius-md); color: var(--accent-ink); font-weight: 600; }
 .dish button:hover:not(:disabled) { background: var(--accent-primary); color: var(--ink-inverse); }
+@media(max-width:767px) {
+  .pos-workspace .order-layout { grid-template-columns:minmax(0,1fr); }
+  .pos-workspace .order-panel { display:none; }
+  .pos-workspace .order-panel.pos-cart-expanded { display:block; }
+  .pos-workspace .pos-cart-toggle { display:block; width:100%; min-height:44px; position:sticky; top:0; z-index:2; }
+  .pos-workspace .mobile-order-actions { display:flex; }
+}
 @media(max-width:600px) { .order-layout > .book-card { padding: .8rem; } }
 .pos-workspace { gap: 12px; }
 .terminal-tools { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }

@@ -16,7 +16,9 @@
     "20261208000001_inventory_management_v1.sql",
     "20261210000001_cashier_financial_permissions.sql",
     "20261210000002_restaurant_staff_roles.sql",
-    "20261211000001_outlet_scoped_roles_and_tax_policies.sql"
+    "20261211000001_outlet_scoped_roles_and_tax_policies.sql",
+    "20261217000001_cashier_paid_settlement.sql",
+    "20261218000001_staff_pin.sql"
   ],
   "stages": [
     {
@@ -82,6 +84,12 @@
       "files": ["session_billing.sql"],
       "requires": ["payment"],
       "runner": "scripts/rehearse-phase11-ci.sh"
+    },
+    {
+      "id": "service-corrections",
+      "files": ["service_corrections.sql"],
+      "requires": ["session-billing"],
+      "runner": "scripts/rehearse-service-corrections-ci.sh"
     }
   ],
   "excluded": [

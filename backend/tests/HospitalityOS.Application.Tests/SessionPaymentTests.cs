@@ -15,7 +15,9 @@ public class SessionPaymentTests
         Assert.Equal(41950, cash.RemainingMinor);
         var upi = PaymentCalculator.CalculateSession(61950, cash.AmountMinor, PaymentMethod.Upi, 41950, null, All);
         Assert.Equal(0, upi.RemainingMinor);
-        Assert.Throws<ArgumentException>(() => PaymentCalculator.Calculate(61950, 0, PaymentMethod.Cash, 20000, 25000, All));
+        var legacy = PaymentCalculator.Calculate(61950, 0, PaymentMethod.Cash, 20000, 25000, All);
+        Assert.Equal(cash.ChangeMinor, legacy.ChangeMinor);
+        Assert.Equal(cash.RemainingMinor, legacy.RemainingMinor);
     }
 
     [Theory]

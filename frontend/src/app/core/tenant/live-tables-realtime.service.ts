@@ -111,7 +111,6 @@ export class LiveTablesRealtimeService {
      finally{starting=false;}
    };
    connection.onclose((err)=>{disconnected();if(valid()){if(err)this.lastError.set(err.message);this.state.set('offline');schedule();}});
-   disconnected();
    void start();
    const stop=()=>{
      if(!active)return;

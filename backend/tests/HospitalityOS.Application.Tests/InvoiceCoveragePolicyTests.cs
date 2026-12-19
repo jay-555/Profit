@@ -70,10 +70,12 @@ public sealed class InvoiceCoveragePolicyTests
     }
 
     [Fact]
-    public void LegacyPaymentRequiresFullBalanceUntilSessionPaymentSupportLands()
+    public void PartialCashLeavesTheOutstandingBalance()
     {
         var methods = new PaymentPreferences(true, true, false, false);
-        Assert.Throws<ArgumentException>(() => PaymentCalculator.Calculate(61950, 0, PaymentMethod.Cash, 40000, 40000, methods));
+        var partial = PaymentCalculator.Calculate(61950, 0, PaymentMethod.Cash, 40000, 40000, methods);
+        Assert.Equal(21950L, partial.RemainingMinor);
+        Assert.Equal(0L, partial.ChangeMinor);
         Assert.Equal(0L, PaymentCalculator.Calculate(40950, 0, PaymentMethod.Upi, 40950, null, methods).RemainingMinor);
     }
 

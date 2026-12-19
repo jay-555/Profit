@@ -76,7 +76,10 @@ function readSidebarChoice(): 'full' | 'rail' | null {
           }
           @if (!waiterNavigation() && permissionService.hasPermission(access.billingHistory)) {
             <a class="platform-link" routerLink="/billing/history" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Invoices" data-tooltip="Invoices" (click)="closeNav()">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM8 8h8M8 12h8M8 16h4"/></svg><span class="platform-link-label">Invoices</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM8 8h8M8 12h8M8 16h4"/></svg>            <span class="platform-link-label">Invoices</span>
+            </a>
+            <a class="platform-link" routerLink="/reports/shift-close" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Shift close" data-tooltip="Shift close" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg><span class="platform-link-label">Shift close</span>
             </a>
           }
           @if (permissionService.hasPermission(access.liveTables)) {
