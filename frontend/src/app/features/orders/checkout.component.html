@@ -61,8 +61,9 @@
 @if(audit();as page){@for(e of page.events;track e.version){<p><strong>{{e.eventType}}</strong> · Version {{e.version}}<br>{{e.occurredAt | date:'dd/MM/yyyy HH:mm:ss':'+0530'}} IST<br>Actor: {{e.actorId}}</p>}@empty{<p class="book-note">No events on this page.</p>}
 <div class="book-actions"><button type="button" [disabled]="auditBusy() || disabled() || page.offset===0" (click)="loadAudit(page.offset-50)">Previous bill events</button><button type="button" [disabled]="auditBusy() || disabled() || !page.hasMore" (click)="loadAudit(page.offset+50)">Next bill events</button></div>
 }
+</details>
 <div class="book-actions"><button type="button" [disabled]="auditBusy() || disabled()" (click)="loadAudit(0)">Load bill history</button></div>
 @if(auditBusy()){<p role="status" class="book-note">Loading bill history…</p>}
-</details></section>}
+</section>}
 @if(busy()){<p role="status" class="book-note">Contacting billing service…</p>}
 </section>

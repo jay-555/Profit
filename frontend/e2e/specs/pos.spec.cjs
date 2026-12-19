@@ -182,7 +182,7 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  await payment.getByRole('button',{name:'Review payment'}).press('Enter');
  await expect(payment.getByRole('button',{name:'Confirm payment recording'})).toBeFocused();
  expect(f.paymentAttempts).toHaveLength(0);
- await payment.getByRole('button',{name:'Back',exact:true}).click();
+ await payment.getByRole('button',{name:'Edit payment',exact:true}).click();
  await expect(payment.getByRole('button',{name:'Review payment'})).toBeFocused();
  await payment.getByRole('button',{name:'Review payment'}).click();
  await payment.getByRole('button',{name:'Confirm payment recording'}).click();

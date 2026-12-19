@@ -85,7 +85,7 @@ test('kitchen terminals synchronize and recover missed events after reconnect',a
  try{
   for(let i=0;i<2;i++){const c=await browser.newContext({baseURL:'http://127.0.0.1:4200',serviceWorkers:'block'});contexts.push(c);await f.attach(c);await hub(c);}
   const a=await contexts[0].newPage(),b=await contexts[1].newPage();
-  for(const p of [a,b]){await p.goto('/kitchen');await expect(p.getByText('Live updates on')).toBeVisible();await expect(p.getByRole('region',{name:'queued',exact:true})).toContainText('No tickets');}
+  for(const p of [a,b]){await p.goto('/kitchen');await expect(p.getByText('Live updates on')).toBeVisible();await expect(p.getByRole('region',{name:'queued',exact:true})).toContainText('No queued tickets');}
   await dispatch.getByRole('button',{name:'Review and send',exact:true}).click();
   await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
   await expect(dispatch).toContainText('Kitchen dispatch recorded');
