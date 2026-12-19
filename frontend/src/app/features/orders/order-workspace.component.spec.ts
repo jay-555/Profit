@@ -325,6 +325,41 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     discardPeriodicTasks();
   }));
 
+  it('keeps POS checkout on the confirmed round chosen from round history', fakeAsync(() => {
+    routeData.pos = true;
+    permissions.set(ROLE_PERMISSIONS.owner);
+    tenant.set({ tenantId: 'tenant-1', role: 'owner', permissions: permissions() });
+    const api = TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    const newer = { id: 'order-new', sessionId: 'session-1', status: 'confirmed' as const, currency: 'INR', version: 2 };
+    const older = { id: 'order-old', sessionId: 'session-1', status: 'confirmed' as const, currency: 'INR', version: 2 };
+    const line = { id: 'line-1', menuItemId: 'tea', variantId: null, itemName: 'Tea', variantName: null,
+      taxCategory: 'standard', unitPrice: 100, quantity: 1, notes: null, modifiers: [], lineTotal: 100 };
+    api.list.and.returnValue(of({ orders: [newer, older], offset: 0, limit: 50, hasMore: false }));
+    api.details.and.callFake((_scope, id) => of({ order: id === older.id ? older : newer, items: [line], subtotal: 100 }));
+    api.sessionSummaries.and.returnValue(of([{ sessionId: 'session-1', currency: 'INR', draftCount: 0,
+      confirmedCount: 2, completedCount: 0, cancelledCount: 0, draftSubtotal: 0, confirmedSubtotal: 200 }]));
+    const fixture = TestBed.createComponent(OrderWorkspaceComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    expect(api.details).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.details()).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Round history');
+    expect(fixture.nativeElement.textContent).toContain('Open billing');
+    fixture.componentInstance.selectOrder(older.id);
+    tick();
+    fixture.detectChanges();
+    void fixture.componentInstance.goToPosSection('billing');
+    tick();
+    fixture.detectChanges();
+    const checkout = fixture.debugElement.query(By.css('app-checkout'));
+    expect(checkout).not.toBeNull();
+    expect(checkout.componentInstance.orderId()).toBe(older.id);
+    expect(fixture.componentInstance.details()?.order.id).toBe(older.id);
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
   it('leaves ambiguous POS drafts unopened until staff choose one', fakeAsync(() => {
     routeData.pos = true;
     permissions.set(ROLE_PERMISSIONS.owner);
