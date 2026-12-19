@@ -14,6 +14,10 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
         cmd.Parameters.AddWithValue("actor",actor); cmd.Parameters.AddWithValue("table",table);
         return cmd;
     }
+    public static bool OutletScopedPermissionsMissing(PostgresException exception) =>
+        exception.SqlState == PostgresErrorCodes.UndefinedFunction
+        && exception.MessageText.Contains("effective_permissions", StringComparison.Ordinal);
+
     internal static async Task Authorize(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,string permission,CancellationToken ct)
     {
         if (!Permissions.All.Contains(permission)) throw new LiveDiningAccessException();
@@ -22,21 +26,39 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
         // so a READ COMMITTED request queued behind revocation sees the new grants.
         await using(var guard=Command(c,tx,"SELECT id FROM public.tenants WHERE id=@tenant AND is_active FOR SHARE",tenant,outlet,actor))
             if(await guard.ExecuteScalarAsync(ct) is null) throw new LiveDiningAccessException();
-        await using var cmd = Command(c,tx,"""
-            SELECT 1 FROM public.tenants t JOIN public.outlets o ON o.tenant_id=t.id
-            JOIN public.tenant_members m ON m.tenant_id=t.id
-            JOIN public.tenant_roles r ON r.id=m.role_id AND r.tenant_id=m.tenant_id
-            WHERE t.id=@tenant AND t.is_active AND o.id=@outlet AND o.is_active
-              AND m.user_id=@actor AND m.is_active
-              AND @permission = ANY(hospitality_private.effective_permissions(m.id, o.id))
-              AND (m.role='owner' OR EXISTS (
-                  SELECT 1 FROM public.staff_outlet_assignments a
-                  WHERE a.tenant_id=t.id AND a.member_id=m.id AND a.outlet_id=o.id
-              ))
-            FOR SHARE OF o,m,r
-            """,tenant,outlet,actor);
-        cmd.Parameters.AddWithValue("permission", permission);
-        if(await cmd.ExecuteScalarAsync(ct) is null) throw new LiveDiningAccessException();
+        const string membershipPermissions = "hospitality_private.effective_permissions(m.id)";
+        const string outletPermissions = "hospitality_private.effective_permissions(m.id, o.id)";
+        await tx.SaveAsync("live_perm", ct);
+        try
+        {
+            if (!await HasPermission(outletPermissions)) throw new LiveDiningAccessException();
+            await tx.ReleaseAsync("live_perm", ct);
+        }
+        catch (PostgresException ex) when (OutletScopedPermissionsMissing(ex))
+        {
+            // Databases that predate outlet-scoped roles only have the membership function.
+            await tx.RollbackAsync("live_perm", ct);
+            if (!await HasPermission(membershipPermissions)) throw new LiveDiningAccessException();
+        }
+
+        async Task<bool> HasPermission(string permissionsCall)
+        {
+            await using var cmd = Command(c, tx, $"""
+                SELECT 1 FROM public.tenants t JOIN public.outlets o ON o.tenant_id=t.id
+                JOIN public.tenant_members m ON m.tenant_id=t.id
+                JOIN public.tenant_roles r ON r.id=m.role_id AND r.tenant_id=m.tenant_id
+                WHERE t.id=@tenant AND t.is_active AND o.id=@outlet AND o.is_active
+                  AND m.user_id=@actor AND m.is_active
+                  AND @permission = ANY({permissionsCall})
+                  AND (m.role='owner' OR EXISTS (
+                      SELECT 1 FROM public.staff_outlet_assignments a
+                      WHERE a.tenant_id=t.id AND a.member_id=m.id AND a.outlet_id=o.id
+                  ))
+                FOR SHARE OF o,m,r
+                """, tenant, outlet, actor);
+            cmd.Parameters.AddWithValue("permission", permission);
+            return await cmd.ExecuteScalarAsync(ct) is not null;
+        }
     }
     public async Task<IReadOnlyList<LiveTableDto>> ReadAsync(Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
     {

@@ -82,6 +82,12 @@
       "files": ["session_billing.sql"],
       "requires": ["payment"],
       "runner": "scripts/rehearse-phase11-ci.sh"
+    },
+    {
+      "id": "service-corrections",
+      "files": ["service_corrections.sql"],
+      "requires": ["session-billing"],
+      "runner": "scripts/rehearse-service-corrections-ci.sh"
     }
   ],
   "excluded": [

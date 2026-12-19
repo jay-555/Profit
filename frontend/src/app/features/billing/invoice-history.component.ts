@@ -34,6 +34,15 @@ export function historyParams(f:HistoryFilter,offset:number,limit:number):HttpPa
  if(to!==null)p=p.set('to',new Date(to+86400000-19800000).toISOString());
  return p;
 }
+export interface HistoryLoadGate { busy: boolean; queued: boolean }
+export function claimHistoryLoad(gate: HistoryLoadGate): { gate: HistoryLoadGate; start: boolean } {
+ if (gate.busy) return { gate: { busy: true, queued: true }, start: false };
+ return { gate: { busy: true, queued: false }, start: true };
+}
+export function releaseHistoryLoad(gate: HistoryLoadGate): { gate: HistoryLoadGate; again: boolean } {
+ if (gate.queued) return { gate: { busy: false, queued: false }, again: true };
+ return { gate: { busy: false, queued: false }, again: false };
+}
 export function validHistoryPage(p:HistoricalPage,offset:number,limit:number):boolean{
  return !!p&&p.offset===offset&&p.limit===limit&&typeof p.hasMore==='boolean'&&Array.isArray(p.bills)&&p.bills.length<=limit&&(!p.hasMore||p.bills.length===limit)&&new Set(p.bills.map(b=>b?.id)).size===p.bills.length&&p.bills.every(b=>!!b&&uuid.test(b.id)&&(b.orderId===null?uuid.test(b.sessionId??''):uuid.test(b.orderId)&&!b.sessionId)&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&b.currency==='INR'&&statuses.includes(b.status)&&Number.isSafeInteger(b.totalMinor)&&b.totalMinor>=0&&b.totalMinor<=100000000000&&Number.isFinite(Date.parse(b.issuedAt))&&['confirmed','completed'].includes(b.orderStatus)&&typeof b.sessionClosed==='boolean');
 }
@@ -56,7 +65,7 @@ export class InvoiceHistoryComponent{
  readonly current=computed(()=>{const s=this.state();return s?.scope===this.scope()?s:null;});
  readonly page=computed(()=>this.current()?.page??null);
  readonly filterError=signal('');
- private generation=0;private destroyed=false;
+ private generation=0;private destroyed=false;private gate:HistoryLoadGate={busy:false,queued:false};private pendingOffset=0;
  private readonly realtime=inject(LiveTablesRealtimeService);
  constructor(){
  effect(cleanup=>{
@@ -79,14 +88,27 @@ export class InvoiceHistoryComponent{
  refresh(){void this.load(this.page()?.offset??0);}
  move(delta:number){const p=this.page();if(!p||this.current()?.loading||(delta>0&&!p.hasMore))return;void this.load(Math.max(0,p.offset+delta*this.limit));}
  private async load(offset:number){
+ this.pendingOffset=offset;
+ const claim=claimHistoryLoad(this.gate);
+ this.gate=claim.gate;
+ if(!claim.start)return;
  const scope=this.scope(),t=this.tenant.activeTenantId(),o=this.outlets.selected();const seq=++this.generation;
+ let visible:HistoricalPage|null=null;
+ try{
  if(!scope||!t||!o||this.destroyed)return;
  const params=historyParams(this.applied(),offset,this.limit);if(!params)return;
- this.state.set({scope,page:null,loading:true,error:''});
- try{const p=await firstValueFrom(this.http.get<HistoricalPage>(environment.apiBaseUrl+'/tenants/current/billing/bills',{params,headers:{'X-Tenant-Id':t,'X-Outlet-Id':o.id}}).pipe(timeout(15000)));
+ visible=this.state()?.scope===scope?this.state()?.page??null:null;
+ this.state.set({scope,page:visible,loading:true,error:''});
+ const p=await firstValueFrom(this.http.get<HistoricalPage>(environment.apiBaseUrl+'/tenants/current/billing/bills',{params,headers:{'X-Tenant-Id':t,'X-Outlet-Id':o.id}}).pipe(timeout(15000)));
  if(this.destroyed||seq!==this.generation||this.scope()!==scope)return;
  if(!validHistoryPage(p,offset,this.limit))throw Error('Invalid invoice page');
  this.state.set({scope,page:p,loading:false,error:''});
- }catch(e){if(!this.destroyed&&seq===this.generation&&this.scope()===scope)this.state.set({scope,page:null,loading:false,error:e instanceof HttpErrorResponse&&[401,403].includes(e.status)?'Invoice access denied.':'Invoice history is unavailable. Refresh to retry.'});}
+ }catch(e){if(!this.destroyed&&seq===this.generation&&scope&&this.scope()===scope)this.state.set({scope,page:visible,loading:false,error:e instanceof HttpErrorResponse&&[401,403].includes(e.status)?'Invoice access denied.':e instanceof HttpErrorResponse&&e.status===0?'Invoice history is offline. Refresh when the connection returns.':'Invoice history is unavailable. Refresh to retry.'});}
+ finally{this.finish(scope);}
+ }
+ private finish(scope:string|null){
+ const release=releaseHistoryLoad(this.gate);
+ this.gate=release.gate;
+ if(release.again&&!this.destroyed&&this.scope()===scope)void this.load(this.pendingOffset);
  }
 }

@@ -57,6 +57,9 @@ public static class DependencyInjection
         services.AddScoped<IOrderSettlementRepository>(sp => sp.GetRequiredService<BillingRepository>());
         services.AddScoped<IOutletTaxPolicyRepository, OutletTaxPolicyRepository>();
         services.AddScoped<IDashboardSummaryRepository, DashboardSummaryRepository>();
+        services.AddScoped<IFinancialCorrectionRepository, FinancialCorrectionRepository>();
+        services.AddScoped<IKotPrintRepository, KotPrintRepository>();
+        services.AddScoped<IShiftCloseRepository, ShiftCloseRepository>();
         services.AddScoped<IOutletVariantRepository, OutletVariantRepository>();
         services.AddScoped<IOutletModifierRepository, OutletModifierRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();

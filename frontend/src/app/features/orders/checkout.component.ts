@@ -1,6 +1,7 @@
 import { BillReceiptComponent } from './bill-receipt.component';
 import { BillTotalsComponent, Totals, validTotals } from '../billing/bill-totals.component';
 export type { Totals } from '../billing/bill-totals.component';
+import { BillCorrectionComponent } from './bill-correction.component';
 import { Ledger, PaymentRecordingComponent } from './payment-recording.component';
 import { RouterLink } from '@angular/router';
 import { Component, viewChild, computed, effect, inject, input, output, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
@@ -29,7 +30,7 @@ const hash=/^[0-9a-f]{64}$/;
 @Component({
   selector: 'app-checkout',
   standalone: true,
-  imports: [RouterLink, CurrencyPipe, DatePipe, PaymentRecordingComponent, BillReceiptComponent, BillTotalsComponent],
+  imports: [RouterLink, CurrencyPipe, DatePipe, PaymentRecordingComponent, BillReceiptComponent, BillTotalsComponent, BillCorrectionComponent],
   templateUrl: './checkout.component.html',
   styleUrl: './checkout.component.css',
   changeDetection: ChangeDetectionStrategy.Eager

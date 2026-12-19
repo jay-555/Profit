@@ -27,7 +27,7 @@ describe('RestaurantShellComponent', () => {
     tenantId:'1',name:'Amber House',slug:'amber',role:'owner',permissions:[...ROLE_PERMISSIONS.owner]
   });
 
-  function render(role: AppRole, width: number): ComponentFixture<RestaurantShellComponent> {
+  function render(role: AppRole, width: number, outlet: {id:string;name:string} | null = null): ComponentFixture<RestaurantShellComponent> {
     membership.set({tenantId:'1',name:'Amber House',slug:'amber',role,permissions:[...ROLE_PERMISSIONS[role]]});
     setWidth(width);
     TestBed.configureTestingModule({
@@ -38,8 +38,8 @@ describe('RestaurantShellComponent', () => {
         {
           provide: OutletSelectionService,
           useValue: {
-            selected: () => null,
-            choices: () => [],
+            selected: () => outlet,
+            choices: () => outlet ? [outlet] : [],
             loading: () => false,
             loaded: () => true,
             blocked: () => false,
@@ -77,12 +77,18 @@ describe('RestaurantShellComponent', () => {
     TestBed.resetTestingModule();
   });
 
+  it('keeps the workspace mounted once an outlet is selected', () => {
+    const fixture = render('owner', 1440, {id:'main', name:'YatriDeskMain'});
+    expect(fixture.nativeElement.querySelector('.outlet-prompt')).toBeNull();
+    expect(fixture.nativeElement.querySelector('router-outlet')).not.toBeNull();
+  });
+
   it('shows the Roles & Permissions entry to an owner', () => {
     const fixture = render('owner', 1440);
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
     );
-    expect(labels).toEqual(['Dashboard', 'POS', 'Invoices', 'Live Tables', 'Kitchen', 'Menu', 'Pantry', 'Setup', 'Roles & Permissions', 'Team']);
+    expect(labels).toEqual(['Dashboard', 'POS', 'Invoices', 'Shift close', 'Live Tables', 'Kitchen', 'Menu', 'Pantry', 'Setup', 'Roles & Permissions', 'Team']);
     expect(fixture.nativeElement.querySelectorAll('a[href="/setup"]').length).toBe(1);
     const header = fixture.nativeElement.querySelector('.desk-header');
     expect(header.textContent).toContain('Amber House');
@@ -167,12 +173,12 @@ describe('RestaurantShellComponent', () => {
     expect(navLabels(fixture)).toEqual([]);
     membership.update(m => ({...m,role:'cashier',permissions:[...ROLE_PERMISSIONS.cashier]}));
     fixture.detectChanges();
-    expect(navLabels(fixture)).toEqual(['Dashboard','POS','Invoices','Live Tables','Menu']);
+    expect(navLabels(fixture)).toEqual(['Dashboard','POS','Invoices','Shift close','Live Tables','Menu']);
   });
 
   it('preserves manager navigation', () => {
     const fixture = render('manager', 1440);
-    expect(navLabels(fixture)).toEqual(['Dashboard','POS','Invoices','Live Tables','Kitchen','Menu','Pantry']);
+    expect(navLabels(fixture)).toEqual(['Dashboard','POS','Invoices','Shift close','Live Tables','Kitchen','Menu','Pantry']);
   });
 
   it('starts as the icon rail below 1440px and the menu button expands it', () => {

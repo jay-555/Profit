@@ -11,6 +11,14 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
+var databaseConnection = builder.Configuration.GetConnectionString("DefaultConnection");
+if (!string.IsNullOrWhiteSpace(databaseConnection)
+    && databaseConnection.IndexOf("Maximum Pool Size", StringComparison.OrdinalIgnoreCase) < 0
+    && databaseConnection.IndexOf("MaxPoolSize", StringComparison.OrdinalIgnoreCase) < 0)
+{
+    builder.Configuration["ConnectionStrings:DefaultConnection"] =
+        databaseConnection + ";Maximum Pool Size=8;Timeout=15;Connection Idle Lifetime=20";
+}
 
 builder.Services.AddControllers();
 builder.Services.AddAuthentication().AddScheme<AuthenticationSchemeOptions,StaffPinHandler>(StaffPinHandler.NameKey,_=>{});

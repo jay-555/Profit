@@ -98,6 +98,7 @@
    @for (group of groups(); track group.id) {
      <section class="floor-area"><h2 class="ops-panel-title">{{ group.name }}</h2><div class="live-grid">
        @for (t of group.tables; track t.tableId) {
+         <div class="live-tile">
          <button type="button" class="live-table" [attr.data-status]="t.status" aria-haspopup="dialog" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)">
            <strong>{{ t.label }}</strong><span>{{ t.seats }} seats</span><span class="live-status">{{ t.status }}</span>
            @if (t.guestCount !== null) {<span>{{ t.guestCount }} session guests</span>}
@@ -110,6 +111,10 @@
            }
            @if (linkedCount(t)>1) {<span>Linked · {{ linkedCount(t) }} tables</span>}
          </button>
+         @if (t.status==='occupied' && t.sessionId && permissions.hasPermission('orders:read')) {
+           <a [routerLink]="['/orders/session', t.sessionId]" [queryParams]="{outlet: scope()?.outlet}">Resume order</a>
+         }
+         </div>
        }
      </div></section>
    } @empty { <app-page-state kind="empty" heading="No matching tables" actionLabel="Clear filters" (action)="clearFilters()" /> }
@@ -134,7 +139,7 @@
          }
        } @else if(t.status==='occupied' && t.sessionId){
          @if(permissions.hasAllPermissions(['orders:read', 'menu:read'])) {
-         <div class="book-actions"><a class="book-primary" [routerLink]="['/orders/session',t.sessionId]" [queryParams]="{outlet:$safeNavigationMigration(scope()?.outlet)}">Open orders</a></div>
+         <div class="book-actions"><a class="book-primary" [routerLink]="['/orders/session',t.sessionId]" [queryParams]="{outlet:$safeNavigationMigration(scope()?.outlet)}">Open orders</a><a [routerLink]="['/pos/session',t.sessionId]" [queryParams]="{outlet:$safeNavigationMigration(scope()?.outlet)}">Resume order</a></div>
          }
          @if(permissions.hasPermission('tables:manage')) {
          @if(groupAction(); as a){

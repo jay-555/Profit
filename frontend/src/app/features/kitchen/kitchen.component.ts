@@ -8,6 +8,7 @@ import { environment } from '../../../environments/environment';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
+import { KotReprintComponent } from './kot-reprint.component';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { KitchenTicket, validTickets } from '../orders/kot-dispatch.component';
 type Status='queued'|'preparing'|'ready'|'served';
@@ -16,7 +17,7 @@ type Detail={ticket:KitchenTicket;orderId:string;sessionId:string;lines:Line[]};
 type Page={tickets:KitchenTicket[];hasMore:boolean;offset:number;limit:number};
 @Component({
  standalone: true,
- imports: [OperationsHeaderComponent],
+ imports: [OperationsHeaderComponent, KotReprintComponent],
  providers: [LiveTablesRealtimeService],
  templateUrl: './kitchen.component.html',
  styleUrl: './kitchen.component.css',

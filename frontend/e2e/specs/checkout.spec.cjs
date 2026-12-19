@@ -16,7 +16,7 @@ async function setup(context,page,options={}){
  await expect(checkout.getByRole('alert')).toContainText('Not eligible');
  const orderUrl=page.url();
  const dispatch=page.getByRole('region',{name:'Kitchen dispatch'});
- await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+ await dispatch.getByRole('button',{name:'Review and send',exact:true}).click();
  await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
  await expect(dispatch).toContainText('Kitchen dispatch recorded');
  await page.goto('/kitchen');

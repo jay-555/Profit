@@ -55,6 +55,15 @@ describe('Dine-in POS', () => {
     fixture.detectChanges();
   });
 
+  it('uses area tabs to show only that area’s tables', () => {
+    const tabs: HTMLButtonElement[] = Array.from(fixture.nativeElement.querySelectorAll('.areas button'));
+    expect(tabs.map(tab => tab.textContent?.trim())).toEqual(['All', 'Main hall', 'Garden']);
+    tabs[1].click();
+    fixture.detectChanges();
+    expect(cards().map(card => card.querySelector('strong')?.textContent)).toEqual(['Table 1', 'Table 3']);
+    expect(pos.visibleTables().every(table => table.areaName === 'Main hall')).toBeTrue();
+  });
+
   it('filters by area name, then clears a status with no matches', () => {
     const search = fixture.nativeElement.querySelector('input[type=search]');
     search.value = ' GARDEN ';
@@ -92,8 +101,9 @@ describe('Dine-in POS', () => {
   });
 
   it('opens only the session at the selected outlet and clears it after a switch', async () => {
-    cards()[1].click();
+    (cards()[1].parentElement?.querySelector('.table-details') as HTMLButtonElement).click();
     fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('a').textContent).toContain('Resume order');
     expect(fixture.nativeElement.querySelector('a').getAttribute('href'))
       .toContain('/pos/session/order-session?outlet=north');
     selected.set({ ...outlet, id: 'south', name: 'South' });

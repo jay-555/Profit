@@ -223,8 +223,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect((await status(await startRound(w2,randomUUID()),409)).code).toBe('dispatch_pending');
   const another=cart.getByRole('button',{name:'Add another round'});
   await expect(another).toBeDisabled();
-  await expect(cart.getByRole('button',{name:'Send to kitchen',exact:true})).toBeEnabled();
-  await cart.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+  await expect(cart.getByRole('button',{name:'Review and send',exact:true})).toBeEnabled();
+  await cart.getByRole('button',{name:'Review and send',exact:true}).click();
   const dispatchPanel=cart.getByRole('region',{name:'Kitchen dispatch'});
   await expect(dispatchPanel).toContainText('2 items');
   await expect(dispatchPanel).toContainText('390.00');
@@ -232,8 +232,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const mobileSend=dispatchPanel.getByRole('button',{name:'Confirm send to kitchen'});
   expect((await mobileSend.boundingBox()).height).toBeGreaterThanOrEqual(44);
   await dispatchPanel.getByRole('button',{name:'Back',exact:true}).click();
-  await expect(dispatchPanel.getByRole('button',{name:'Send to kitchen',exact:true})).toBeEnabled();
-  await dispatchPanel.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+  await expect(dispatchPanel.getByRole('button',{name:'Review and send',exact:true})).toBeEnabled();
+  await dispatchPanel.getByRole('button',{name:'Review and send',exact:true}).click();
   console.log('[WTR acceptance] dispatch recovery');
   let waiterDispatch;
   await page.route('**/kot/dispatch',async route=>{
@@ -260,7 +260,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
     const freshChoice=freshCart.locator('button.order-choice').filter({hasText:confirmedId.slice(0,8)});
     await expect(freshChoice).toBeVisible();await freshChoice.click();
     await expect(freshCart.getByText('Kitchen dispatch already recorded for this order.')).toBeVisible();
-    await expect(freshCart.getByRole('button',{name:'Send to kitchen',exact:true})).toHaveCount(0);
+    await expect(freshCart.getByRole('button',{name:'Review and send',exact:true})).toHaveCount(0);
   }finally{await freshDevice.context.close();}
   expect(waiterDispatch.map(t=>t.stationName).sort()).toEqual(['Browser drinks','Browser kitchen']);
   const waiterOrder=await status(await p.context.request.get(orders+'/'+confirmedId,{headers:p.headers}),200);
@@ -463,7 +463,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect((await w.context.request.get(billing+'/bills/'+bill.id,{headers:w.headers})).status()).toBe(403);
   const payment=checkout.getByRole('region',{name:'Payment recording'});
   await payment.getByLabel('Cash',{exact:true}).check();
-  await payment.getByRole('button',{name:'Use exact amount'}).click();
+  await payment.getByRole('button',{name:'Exact cash'}).click();
   await payment.getByRole('button',{name:'Review payment'}).click();
   await payment.getByRole('button',{name:'Confirm payment recording'}).click();
   await expect(checkout).toContainText('Bill paid');

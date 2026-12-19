@@ -7,6 +7,10 @@ namespace HospitalityOS.Infrastructure.Persistence;
 
 public sealed class DashboardSummaryRepository(IConfiguration configuration) : IDashboardSummaryRepository
 {
+    public static bool MissingBillingRelation(PostgresException exception) =>
+        exception.SqlState == PostgresErrorCodes.UndefinedTable
+        && exception.MessageText.Contains("restaurant_bill", StringComparison.Ordinal);
+
     private string ConnectionString =>
         configuration.GetConnectionString("DefaultConnection")
         ?? throw new InvalidOperationException("DefaultConnection required.");
@@ -47,7 +51,9 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
         var ticketCount = 0;
         var hourlyPace = new List<DashboardHourlyPointDto>();
         var tenderMix = new List<DashboardTenderMixDto>();
+        var billingReady = true;
 
+        try
         {
             await using (var cmd = Cmd($"""
                 SELECT COALESCE(SUM(total_minor), 0)::bigint, COUNT(*)::int
@@ -97,6 +103,10 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
                     tenderMix.Add(new DashboardTenderMixDto(rd.GetString(0), rd.GetInt64(1), rd.GetInt32(2)));
                 }
             }
+        }
+        catch (PostgresException ex) when (MissingBillingRelation(ex))
+        {
+            billingReady = false;
         }
 
         var avgTicketMinor = ticketCount > 0 ? grossRevenueMinor / ticketCount : 0;
@@ -183,7 +193,18 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
                 pendingKotCount = (int)(await cmd.ExecuteScalarAsync(ct) ?? 0);
             }
 
-            await using (var cmd = Cmd("""
+            var estimatedTotal = """
+                (
+                    SELECT COALESCE(SUM((oi.unit_price * oi.quantity * 100)::bigint), 0)::bigint
+                    FROM public.restaurant_order_items oi
+                    WHERE oi.order_id = o.id
+                )
+                """;
+            var ticketTotal = billingReady ? $"COALESCE(b.total_minor, {estimatedTotal})" : estimatedTotal;
+            var billJoin = billingReady
+                ? "LEFT JOIN public.restaurant_bills b ON b.order_id = o.id AND b.tenant_id = o.tenant_id AND b.outlet_id = o.outlet_id"
+                : "";
+            await using (var cmd = Cmd($"""
                 SELECT o.id, o.session_id, o.outlet_id, outl.name, dt.label, o.status,
                        COALESCE((
                            SELECT CASE
@@ -194,18 +215,14 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
                                ELSE 'none'
                            END
                        ), 'none') AS kot_status,
-                       COALESCE(b.total_minor, (
-                           SELECT COALESCE(SUM((oi.unit_price * oi.quantity * 100)::bigint), 0)::bigint
-                           FROM public.restaurant_order_items oi
-                           WHERE oi.order_id = o.id
-                       )) AS est_total_minor,
+                       {ticketTotal} AS est_total_minor,
                        (SELECT COALESCE(SUM(oi.quantity), 0)::int FROM public.restaurant_order_items oi WHERE oi.order_id = o.id) AS item_count,
                        o.created_at
                 FROM public.restaurant_orders o
                 JOIN public.outlets outl ON outl.id = o.outlet_id AND outl.tenant_id = o.tenant_id
                 JOIN public.dining_sessions ds ON ds.id = o.session_id AND ds.tenant_id = o.tenant_id AND ds.outlet_id = o.outlet_id
                 JOIN public.dining_tables dt ON dt.id = ds.table_id AND dt.outlet_id = ds.outlet_id
-                LEFT JOIN public.restaurant_bills b ON b.order_id = o.id AND b.tenant_id = o.tenant_id AND b.outlet_id = o.outlet_id
+                {billJoin}
                 WHERE o.tenant_id = @tenant
                   AND (@outlet IS NULL OR o.outlet_id = @outlet)
                   AND (@allowed IS NULL OR o.outlet_id = ANY(@allowed))

@@ -22,10 +22,10 @@ async function confirmed(context,page,options={}){
 }
 test('confirmed dispatch and kitchen lifecycle with conflict recovery',async({context,page})=>{
  const {f,dispatch}=await confirmed(context,page,{kitchenConflict:true});
- await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+ await dispatch.getByRole('button',{name:'Review and send',exact:true}).click();
  await dispatch.getByRole('button',{name:'Back',exact:true}).click();
  expect(f.dispatchAttempts).toHaveLength(0);
- await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+ await dispatch.getByRole('button',{name:'Review and send',exact:true}).click();
  await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
  await expect(dispatch).toContainText('Kitchen dispatch recorded');
  expect(f.dispatchAttempts).toHaveLength(1);
@@ -47,7 +47,7 @@ test('confirmed dispatch and kitchen lifecycle with conflict recovery',async({co
 });
 test('lost kitchen dispatch response retries identical request after reload',async({context,page})=>{
  const {f,panel,dispatch}=await confirmed(context,page,{loseDispatch:true});
- await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+ await dispatch.getByRole('button',{name:'Review and send',exact:true}).click();
  await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
  await expect(dispatch.getByRole('alert')).toContainText('Retry the same dispatch');
  await page.reload();
@@ -86,7 +86,7 @@ test('kitchen terminals synchronize and recover missed events after reconnect',a
   for(let i=0;i<2;i++){const c=await browser.newContext({baseURL:'http://127.0.0.1:4200',serviceWorkers:'block'});contexts.push(c);await f.attach(c);await hub(c);}
   const a=await contexts[0].newPage(),b=await contexts[1].newPage();
   for(const p of [a,b]){await p.goto('/kitchen');await expect(p.getByText(/Live connection: subscribed/)).toBeVisible();await expect(p.getByRole('region',{name:'queued',exact:true})).toContainText('No tickets');}
-  await dispatch.getByRole('button',{name:'Send to kitchen',exact:true}).click();
+  await dispatch.getByRole('button',{name:'Review and send',exact:true}).click();
   await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
   await expect(dispatch).toContainText('Kitchen dispatch recorded');
   const notify=()=>{for(const p of peers.values())if(p.subscribed)p.ws.send(JSON.stringify({type:1,target:'KitchenChanged',arguments:[]})+sep);};

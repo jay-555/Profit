@@ -47,6 +47,8 @@ jobs:
         run: bash scripts/rehearse-phase10-ci.sh
       - name: Rehearse billing schema and security gate
         run: bash scripts/rehearse-phase11-ci.sh
+      - name: Rehearse service corrections and print jobs
+        run: bash scripts/rehearse-service-corrections-ci.sh
       - name: Verify reconciled POS schema contract
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/pos_schema_reconciliation_gate.sql
       - name: Rehearse POS security hardening

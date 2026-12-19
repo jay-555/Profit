@@ -44,6 +44,7 @@ describe('Checkout and split payments', () => {
       if (url.endsWith('/bill')) return of(bill);
       if (url.endsWith('/receipt')) return of(receipt());
       if (url.endsWith('/collection')) return of({ cash: true, upi: true, debitCard: true, creditCard: false });
+      if (url.endsWith('/corrections')) return of([]);
       throw Error('Unexpected request ' + url);
     };
     post = jasmine.createSpy('post').and.callFake((url, body, options) => {
