@@ -115,6 +115,16 @@ describe('Dashboard outlet isolation', () => {
     http.expectNone(summaryUrl);
   });
 
+  it('does not request a summary before an outlet is selected', () => {
+    http.expectOne(summaryUrl).flush({ outletId: 'a' });
+    selected.set(null);
+    fixture.detectChanges();
+    const empty = TestBed.createComponent(DashboardComponent);
+    empty.detectChanges();
+    http.expectNone(summaryUrl);
+    expect(empty.componentInstance.summary()).toBeNull();
+  });
+
   it('rejects mismatched outlet responses', () => {
     http.expectOne(summaryUrl).flush({ outletId: 'other' });
     fixture.detectChanges();

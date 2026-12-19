@@ -455,7 +455,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect(preview.totals.totalMinor).toBe(unservedEstimate.confirmedPayableMinor);
   await checkout.getByRole('button',{name:'Review bill issuance'}).click();
   await checkout.getByRole('button',{name:'Confirm bill issuance'}).click();
-  await expect(checkout.locator('.bill-heading')).toContainText('Issued');
+  await expect(checkout.locator('.checkout > .bill-heading')).toContainText('Issued');
   const bill=await status(await p.context.request.get(billing+'/orders/'+confirmedId+'/bill',{headers:p.headers}),200);
   expect(bill.totals.totalMinor).toBe(40950);
   expect((await status(await startRound(w,randomUUID()),409)).code).toBe('session_billed');
