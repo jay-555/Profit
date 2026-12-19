@@ -1,4 +1,15 @@
 :host { display: block; min-width: 0; }
+.pos-header .book-actions { display: flex; flex-wrap: wrap; }
+.new-order-dialog { width: min(calc(100% - 24px), 420px); padding: 16px; color: var(--ink-primary); background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 14px; }
+.new-order-dialog::backdrop { background: rgb(14 29 24 / 55%); }
+.new-order-heading { display: flex; justify-content: space-between; align-items: center; }
+.new-order-heading h2, .pos-context h2 { margin: 0; }
+.new-order-heading button, .order-type { min-height: 44px; border: 1px solid var(--border-hairline); border-radius: 8px; background: var(--bg-surface); color: var(--ink-primary); font: inherit; }
+.new-order-heading button { min-width: 44px; }
+.order-type { display: grid; gap: 2px; width: 100%; text-align: left; padding: 9px 12px; margin-top: 9px; cursor: pointer; }
+.order-type span { color: var(--ink-secondary); font-size: .875rem; }
+.order-type:hover:not(:disabled) { background: var(--accent-tint); border-color: var(--accent-primary); }
+.order-type:disabled { background: var(--bg-muted); cursor: default; }
 .pos-context { display: grid; gap: 14px; }
 .pos-context > div:first-child { display: grid; gap: 2px; }
 .pos-context > div:first-child small { color: var(--ink-secondary); font-size: 12px; font-weight: 600; }

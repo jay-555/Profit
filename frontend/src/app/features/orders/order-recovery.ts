@@ -1,3 +1,5 @@
+import { SendOrderRound } from '../../core/models/order.models';
+
 export interface RecoveryScope {userId:string;tenantId:string;outletId:string;}
 export function recoveryKey(scope:RecoveryScope,session:string):string {
   return 'hos_order_create:'+JSON.stringify([scope.userId,scope.tenantId,scope.outletId,session]);
@@ -15,9 +17,16 @@ export function waiterDraftChoice(page:{orders:readonly {id:string;sessionId:str
 }
 
 export function confirmationKey(scope:RecoveryScope,session:string):string{return recoveryKey(scope,session)+':confirm';}
-export function readConfirmation(storage:Storage,key:string):{id:string;version:number}|null{
+export interface ConfirmationAttempt { id: string; version: number; send?: SendOrderRound; }
+export function readConfirmation(storage:Storage,key:string):ConfirmationAttempt|null{
  const raw=storage.getItem(key);if(raw===null)return null;
  const a=JSON.parse(raw);
  if(!a||typeof a.id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(a.id)||!Number.isSafeInteger(a.version)||a.version<0)throw new Error('Invalid confirmation recovery');
- return {id:a.id,version:a.version};
+ if(a.send===undefined) return {id:a.id,version:a.version};
+ const send=a.send;
+ if(!send || typeof send.operationId!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(send.operationId) ||
+    send.version!==a.version || !Number.isFinite(send.expectedSubtotal) || send.expectedSubtotal<0 ||
+    typeof send.customerAcknowledged!=='boolean') throw new Error('Invalid kitchen send recovery');
+ return {id:a.id,version:a.version,send:{operationId:send.operationId,version:send.version,
+   expectedSubtotal:send.expectedSubtotal,customerAcknowledged:send.customerAcknowledged}};
 }

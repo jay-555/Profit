@@ -51,7 +51,7 @@ public sealed class OrderHttpAuthenticationTests
         };
     }
 
-    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null, string? fingerprintKey = null) : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null, string? fingerprintKey = null, bool atomicFirstItem = false, bool unifiedDispatch = false) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -120,6 +120,8 @@ public sealed class OrderHttpAuthenticationTests
             if(fingerprintKey is not null)builder.UseSetting("WaiterOpening:FingerprintKey",fingerprintKey);
             builder.UseSetting("ConnectionStrings:DefaultConnection", database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1");
             builder.UseSetting("Orders:Enabled", (ordersEnabled ?? (orders is not null || database is not null || realtime)) ? "true" : "false");
+            builder.UseSetting("Orders:AtomicFirstItemEnabled", atomicFirstItem ? "true" : "false");
+            builder.UseSetting("Orders:UnifiedDispatchEnabled", unifiedDispatch ? "true" : "false");
             builder.UseSetting("Kot:Enabled", kotEnabled ? "true" : "false");
             builder.UseSetting("Billing:Enabled", billingEnabled ? "true" : "false");
             builder.UseSetting("Billing:IssuanceEnabled", issuanceEnabled ? "true" : "false");
@@ -137,6 +139,8 @@ public sealed class OrderHttpAuthenticationTests
                     ["WaiterOpening:FingerprintKey"] = fingerprintKey,
                     ["ConnectionStrings:DefaultConnection"] = database ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;Password=fixture;Timeout=1",
                     ["Orders:Enabled"] = (ordersEnabled ?? (orders is not null || database is not null || realtime)) ? "true" : "false",
+                    ["Orders:AtomicFirstItemEnabled"] = atomicFirstItem ? "true" : "false",
+                    ["Orders:UnifiedDispatchEnabled"] = unifiedDispatch ? "true" : "false",
                     ["Kot:Enabled"] = kotEnabled ? "true" : "false",
                     ["Billing:Enabled"] = billingEnabled ? "true" : "false",
                     ["Billing:IssuanceEnabled"] = issuanceEnabled ? "true" : "false",
@@ -1739,6 +1743,245 @@ public sealed class OrderHttpAuthenticationTests
         await Invoke(idle, "3", "Unsubscribe", Array.Empty<object>());
         foreach (var socket in new[] { a, b, other, idle })
             await socket.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "test complete", ct);
+    }
+
+    [Fact]
+    public async Task ActiveBills_Returns_Scoped_Open_Checks()
+    {
+        var repository = Stub<IOrderRepository>((method, args) =>
+        {
+            Assert.Equal("ActiveBillsAsync", method.Name);
+            Assert.Equal(Tenant, (Guid)args![0]!);
+            Assert.Equal(Outlet, (Guid)args[1]!);
+            Assert.Equal(Actor, (Guid)args[2]!);
+            Assert.Equal("T07", (string?)args[3]);
+            Assert.False((bool)args[4]!);
+            Assert.Null(args[5]);
+            Assert.Equal(30, (int)args[6]!);
+            return Task.FromResult(new OrderDataResult(200, new ActiveBillPage(
+            [
+                new(Session, Session, Order, "A1B2C3D4E5F6", null, "T07", "Kavya", "dine-in", "in-kitchen", 1220m, "estimate",
+                    DateTimeOffset.Parse("2026-12-19T10:00:00Z"), true)
+            ], null)));
+        });
+        using var factory = new Factory(orders: repository);
+        using var client = ScopedClient(factory);
+        using var response = await client.GetAsync(Route + "/active-bills?query=T07&paymentDue=false");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("T07", json.RootElement.GetProperty("rows")[0].GetProperty("tables").GetString());
+        Assert.Equal("in-kitchen", json.RootElement.GetProperty("rows")[0].GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("nextCursor").ValueKind);
+    }
+
+    [Fact]
+    public async Task ActiveBills_Rejects_Invalid_Search()
+    {
+        var repository = Stub<IOrderRepository>((method, args) =>
+        {
+            Assert.Equal("ActiveBillsAsync", method.Name);
+            return Task.FromResult(new OrderDataResult(400, Error: "Invalid active bills search or limit."));
+        });
+        using var factory = new Factory(orders: repository);
+        using var client = ScopedClient(factory);
+        using var response = await client.GetAsync(Route + "/active-bills?query=" + new string('x', 101));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("Invalid active bills search or limit.", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task ActiveBills_Stay_Unavailable_When_Orders_Are_Disabled()
+    {
+        var calls = 0;
+        var repository = Stub<IOrderRepository>((method, args) =>
+        {
+            calls++;
+            throw new InvalidOperationException(method.Name);
+        });
+        using var factory = new Factory(orders: repository, ordersEnabled: false);
+        using var client = ScopedClient(factory);
+        using var response = await client.GetAsync(Route + "/active-bills");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains("Orders are not enabled.", await response.Content.ReadAsStringAsync());
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task FirstItem_Is_Unavailable_Until_Atomic_Entry_Is_Enabled()
+    {
+        var calls = 0;
+        var repository = Stub<IOrderRepository>((method, args) =>
+        {
+            calls++;
+            throw new InvalidOperationException(method.Name);
+        });
+        using var factory = new Factory(orders: repository);
+        using var client = ScopedClient(factory);
+        using var response = await client.PostAsJsonAsync($"{Route}/session/{Session}/first-item", new
+        {
+            operationId = Guid.NewGuid(), itemId = Item, menuItemId = MenuItem, quantity = 1,
+            notes = (string?)null, variantId = (Guid?)null, modifierOptionIds = Array.Empty<Guid>(), expectedLineTotal = 100m
+        });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains("Atomic item entry is unavailable.", await response.Content.ReadAsStringAsync());
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task FirstItem_Creates_The_Draft_And_Line_Together()
+    {
+        var operation = Guid.Parse("50000000-0000-0000-0000-000000000010");
+        var repository = Stub<IOrderRepository>((method, args) =>
+        {
+            Assert.Equal("AddFirstItemAsync", method.Name);
+            Assert.Equal(Tenant, (Guid)args![0]!);
+            Assert.Equal(Outlet, (Guid)args[1]!);
+            Assert.Equal(Actor, (Guid)args[2]!);
+            Assert.Equal(Session, (Guid)args[3]!);
+            var request = (FirstOrderItem)args[4]!;
+            Assert.Equal(operation, request.OperationId);
+            Assert.Equal(Item, request.ItemId);
+            Assert.Equal(2, request.Quantity);
+            return Task.FromResult(new OrderDataResult(200, new FirstOrderItemReceipt(Order, Item, 1)));
+        });
+        using var factory = new Factory(orders: repository, atomicFirstItem: true);
+        using var client = ScopedClient(factory);
+        using var response = await client.PostAsJsonAsync($"{Route}/session/{Session}/first-item", new
+        {
+            operationId = operation, itemId = Item, menuItemId = MenuItem, quantity = 2,
+            notes = "No onion", variantId = (Guid?)null, modifierOptionIds = Array.Empty<Guid>(), expectedLineTotal = 200m
+        });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(Order, json.RootElement.GetProperty("orderId").GetGuid());
+        Assert.Equal(Item, json.RootElement.GetProperty("itemId").GetGuid());
+        Assert.Equal(1, json.RootElement.GetProperty("version").GetInt64());
+    }
+
+    [Fact]
+    public async Task KitchenSend_Is_Unavailable_Until_Unified_Dispatch_Is_Enabled()
+    {
+        var calls = 0;
+        var repository = Stub<IOrderRepository>((method, args) =>
+        {
+            calls++;
+            throw new InvalidOperationException(method.Name);
+        });
+        using var factory = new Factory(orders: repository, kotEnabled: true);
+        using var client = ScopedClient(factory);
+        using var response = await client.PostAsJsonAsync($"{Route}/{Order}/send-to-kitchen", new
+        {
+            operationId = Guid.NewGuid(), version = 1, expectedSubtotal = 100m, customerAcknowledged = false
+        });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains("Unified kitchen dispatch is unavailable.", await response.Content.ReadAsStringAsync());
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task KitchenSend_Confirms_And_Dispatches_The_Current_Round()
+    {
+        var operation = Guid.Parse("50000000-0000-0000-0000-000000000011");
+        var ticket = Guid.Parse("50000000-0000-0000-0000-000000000012");
+        var repository = Stub<IOrderRepository>((method, args) =>
+        {
+            Assert.Equal("SendRoundAsync", method.Name);
+            Assert.Equal(Order, (Guid)args![3]!);
+            var request = (SendOrderRound)args[4]!;
+            Assert.Equal(operation, request.OperationId);
+            Assert.Equal(1, request.Version);
+            Assert.Equal(100m, request.ExpectedSubtotal);
+            return Task.FromResult(new OrderDataResult(200, new OrderRoundReceipt(Order, 2, [ticket])));
+        });
+        using var factory = new Factory(orders: repository, kotEnabled: true, unifiedDispatch: true);
+        using var client = ScopedClient(factory);
+        using var response = await client.PostAsJsonAsync($"{Route}/{Order}/send-to-kitchen", new
+        {
+            operationId = operation, version = 1, expectedSubtotal = 100m, customerAcknowledged = false
+        });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(Order, json.RootElement.GetProperty("orderId").GetGuid());
+        Assert.Equal(ticket, json.RootElement.GetProperty("ticketIds")[0].GetGuid());
+    }
+
+    [Fact]
+    public async Task OpenOrder_Returns_The_Committed_Visit_Receipt()
+    {
+        var operation = Guid.Parse("50000000-0000-0000-0000-000000000013");
+        var repository = Stub<ILiveDiningRepository>((method, args) =>
+        {
+            Assert.Equal("OpenOrderSessionAsync", method.Name);
+            Assert.Equal(Tenant, (Guid)args![0]!);
+            Assert.Equal(Outlet, (Guid)args[1]!);
+            Assert.Equal(Actor, (Guid)args[2]!);
+            Assert.Equal(Table, (Guid)args[3]!);
+            Assert.Equal(1L, (long)args[4]!);
+            Assert.Equal(2, (int)args[5]!);
+            Assert.Null(args[6]);
+            Assert.Equal(operation, (Guid)args[7]!);
+            return Task.FromResult(new LiveTableResult(200, Receipt: new ScopedOpeningReceipt(operation, Table, Session, 2)));
+        });
+        using var factory = new Factory(live: repository);
+        using var client = ScopedClient(factory);
+        using var response = await client.PostAsJsonAsync($"{LiveRoute}/{Table}/open-order",
+            new { operationId = operation, version = 1, guestCount = 2, customer = (object?)null });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(operation, json.RootElement.GetProperty("operationId").GetGuid());
+        Assert.Equal(Session, json.RootElement.GetProperty("sessionId").GetGuid());
+        Assert.Equal(2, json.RootElement.GetProperty("version").GetInt64());
+    }
+
+    [Fact]
+    public async Task OpenOrder_Rejects_Invalid_Guest_Count()
+    {
+        var calls = 0;
+        var repository = Stub<ILiveDiningRepository>((method, args) =>
+        {
+            calls++;
+            throw new InvalidOperationException(method.Name);
+        });
+        using var factory = new Factory(live: repository);
+        using var client = ScopedClient(factory);
+        using var response = await client.PostAsJsonAsync($"{LiveRoute}/{Table}/open-order",
+            new { operationId = Guid.NewGuid(), version = 1, guestCount = 0 });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("Valid table, operation ID, version and guest count are required.", await response.Content.ReadAsStringAsync());
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task OpenOrder_Returns_Conflict_When_The_Table_Changed()
+    {
+        var repository = Stub<ILiveDiningRepository>((method, args) =>
+        {
+            Assert.Equal("OpenOrderSessionAsync", method.Name);
+            return Task.FromResult(new LiveTableResult(409, "Table changed or transition is invalid. Refresh and retry."));
+        });
+        using var factory = new Factory(live: repository);
+        using var client = ScopedClient(factory);
+        using var response = await client.PostAsJsonAsync($"{LiveRoute}/{Table}/open-order",
+            new { operationId = Guid.NewGuid(), version = 1, guestCount = 2 });
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("Table changed or transition is invalid.", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task OpenOrder_Stays_Unavailable_When_Consolidated_Seating_Is_Disabled()
+    {
+        var repository = Stub<ILiveDiningRepository>((method, args) =>
+        {
+            Assert.Equal("OpenOrderSessionAsync", method.Name);
+            return Task.FromResult(new LiveTableResult(503, "Consolidated order seating is unavailable for this outlet."));
+        });
+        using var factory = new Factory(live: repository);
+        using var client = ScopedClient(factory);
+        using var response = await client.PostAsJsonAsync($"{LiveRoute}/{Table}/open-order",
+            new { operationId = Guid.NewGuid(), version = 1, guestCount = 2 });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains("Consolidated order seating is unavailable for this outlet.", await response.Content.ReadAsStringAsync());
     }
 
     private static T Stub<T>(Func<MethodInfo, object?[]?, object?> handler) where T : class

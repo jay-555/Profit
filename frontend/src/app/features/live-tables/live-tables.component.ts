@@ -1,6 +1,7 @@
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { FloorFilterComponent, matchesTable } from '../../shared/ui/floor-filter.component';
 import { PermissionService } from '../../core/auth/permission.service';
+import { POS_ACCESS } from '../../core/auth/desk-access';
 import { extractApiErrorInfo, extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { DiningCustomerComponent } from './dining-customer.component';
 import { Component, DestroyRef, ElementRef, viewChild, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
@@ -221,6 +222,16 @@ export class LiveTablesComponent {
    if (!this.permissions.hasPermission('tables:manage')) return;
    const s=this.scope(), t=this.selected();
    if(!s||!t||this.busy()||this.current()?.loading||this.current()?.error||!canChange(t,action,this.guests())||(action==='close'&&!this.confirming()))return;
+   const actorId = this.auth.user()?.id;
+   if (action === 'open' && t.orderSeatingEnabled && actorId && this.permissions.hasAllPermissions(POS_ACCESS)) {
+     await this.mutate(async () => {
+       const sessionId = await this.api.seatForOrder({ tenantId: s.tenant, outletId: s.outlet }, actorId, t, this.guests(), this.customer());
+       if (!this.destroyed && this.scope() === s) {
+         await this.router.navigate(['/orders/session', sessionId], { queryParams: { outlet: s.outlet } });
+       }
+     }, this.key(s));
+     return;
+   }
    await this.mutate(()=>firstValueFrom(this.api.change(s.tenant,s.outlet,t.tableId,action,t.version,this.guests(),this.customer())),this.key(s));
  }
  private async mutate(request:()=>Promise<void>,key:string){

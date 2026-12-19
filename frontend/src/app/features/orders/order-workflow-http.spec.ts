@@ -6,7 +6,8 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
-import { OrderDetails, OrderLine, OrderStatus } from '../../core/models/order.models';
+import { FirstOrderItem, OrderDetails, OrderLine, OrderStatus } from '../../core/models/order.models';
+import { OrdersService } from '../../core/tenant/orders.service';
 import { environment } from '../../../environments/environment';
 import { OrderWorkspaceStore } from './order-workspace.store';
 
@@ -51,6 +52,31 @@ describe('Orders workflow HTTP integration', () => {
     await pending;
     expect(store.editable()).toBeTrue();
   }
+
+  it('sends the first item as one scoped session command and keeps the same IDs on retry', async () => {
+    const api = TestBed.inject(OrdersService);
+    const scope = { tenantId: 'tenant', outletId: 'outlet' };
+    const input: FirstOrderItem = {
+      operationId: 'operation', itemId: 'line', menuItemId: 'menu', quantity: 2,
+      notes: 'No onion', variantId: 'large', modifierOptionIds: ['cheese'], expectedLineTotal: 340
+    };
+    const path = '/session/session/first-item';
+    const attempt = api.addFirstItem(scope, 'session', input).subscribe({
+      next: () => fail('Expected a network failure'),
+      error: error => expect(error.status).toBe(0)
+    });
+    const failed = request('POST', path);
+    expect(failed.request.body).toEqual(input);
+    failed.error(new ProgressEvent('error'));
+    expect(attempt.closed).toBeTrue();
+
+    const receipt = { orderId: 'order', itemId: 'line', version: 1 };
+    api.addFirstItem(scope, 'session', input).subscribe(result => expect(result).toEqual(receipt));
+    const retry = request('POST', path);
+    expect(retry.request.body).toEqual(input);
+    retry.flush(receipt);
+    http.expectNone(url);
+  });
 
   it('creates, adds, customizes and confirms using server versions and totals', async () => {
     await create();

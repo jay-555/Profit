@@ -1,0 +1,50 @@
+<section class="book-card active-bills" aria-labelledby="active-bills-heading">
+  <div class="active-bills-heading">
+    <h2 id="active-bills-heading">Active bills</h2>
+    <button type="button" (click)="refresh()">Refresh bills</button>
+  </div>
+  <label>
+    Find a bill
+    <input class="desk-input" type="search" maxlength="100" [value]="query()"
+      [placeholder]="canFindCustomers()?'Table, order number, name or phone':'Table or order number'"
+      (input)="search($any($event.target).value)" />
+  </label>
+  @if(canReadBilling()){
+    <div class="bill-filters" role="group" aria-label="Bill status">
+      <button type="button" [attr.aria-pressed]="!paymentDue()" (click)="filter(false)">All active</button>
+      <button type="button" [attr.aria-pressed]="paymentDue()" (click)="filter(true)">Payment due</button>
+    </div>
+  }
+  @let result=current();
+  @if(result?.failed){<p role="alert">Active bills could not be loaded. Refresh bills to try again.</p>}
+  @else if(!result?.page){<p role="status">Loading active bills…</p>}
+  @else {
+    <ul class="bill-list">
+      @for(row of result!.page!.rows;track row.id){
+        <li class="active-bill">
+          <div>
+            <strong>#{{row.orderNumber}} @if(row.tables){ · {{row.tables}} }</strong>
+            <small>{{row.type==='takeaway'?'Takeaway':'Dine-in'}} @if(row.customerName){ · {{row.customerName}} }</small>
+            @if(row.invoiceNumber){<small>Invoice {{row.invoiceNumber}}</small>}
+          </div>
+          <span class="bill-state" [attr.data-due]="paymentAction(row)">{{label(row.status)}}</span>
+          <div>
+            @if(row.amount!==null){<strong>{{row.amount | currency:'INR'}}</strong><small>{{row.amountKind==='due'?'Balance due':'Estimate before tax'}}</small>}
+          </div>
+          <a [routerLink]="['/pos/session',row.sessionId]"
+            [queryParams]="{outlet:scope().outletId, order:row.orderId, section:paymentAction(row)?'billing':'cart'}">
+            {{paymentAction(row)?'Continue payment':row.status==='draft'?'Resume cart':'Open bill'}}
+          </a>
+        </li>
+      } @empty {
+        <li>{{query() || paymentDue() ? 'No active bills match this search.' : 'There are no active bills for this outlet.'}}</li>
+      }
+    </ul>
+    @if(canGoBack() || result!.page!.nextCursor){
+      <div class="bill-filters" aria-label="Active bill pages">
+        <button type="button" [disabled]="!canGoBack()" (click)="previous()">Previous</button>
+        <button type="button" [disabled]="!result!.page!.nextCursor" (click)="next()">Next</button>
+      </div>
+    }
+  }
+</section>

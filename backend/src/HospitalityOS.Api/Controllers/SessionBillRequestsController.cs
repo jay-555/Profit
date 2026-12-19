@@ -32,12 +32,32 @@ public sealed class SessionBillRequestsController(ISessionBillRequests repositor
     }
 
     [HttpGet("billing/bill-requests"), RequirePermission(Permissions.BillingRead), RequirePermission(Permissions.BillingCheckout)]
-    public async Task<IActionResult> Queue(CancellationToken ct, int offset = 0, int limit = 25)
+    public async Task<IActionResult> Queue(CancellationToken ct, int offset = 0, int limit = 25, Guid? sessionId = null)
     {
         if (Scope() is not { } scope) return Forbid();
         if (!Enabled()) return StatusCode(503);
+        if (sessionId.HasValue)
+            return Result(await repository.QueueForSessionAsync(scope, sessionId.Value, ct));
         if (offset < 0 || limit is < 1 or > 50) return BadRequest();
         return Result(await repository.QueueAsync(scope, offset, limit, ct));
+    }
+
+    [HttpGet("billing/sessions/{sessionId:guid}/estimate")]
+    [RequirePermission(Permissions.BillingRead), RequirePermission(Permissions.BillingCheckout)]
+    public async Task<IActionResult> DeskEstimate(Guid sessionId, CancellationToken ct)
+    {
+        if (Scope() is not { } scope) return Forbid();
+        if (!Enabled()) return StatusCode(503);
+        return Result(await repository.DeskEstimateAsync(scope, sessionId, ct));
+    }
+
+    [HttpPost("billing/sessions/{sessionId:guid}/bill-request")]
+    [RequirePermission(Permissions.BillingRead), RequirePermission(Permissions.BillingCheckout)]
+    public async Task<IActionResult> RequestAtDesk(Guid sessionId, RequestSessionBill request, CancellationToken ct)
+    {
+        if (Scope() is not { } scope) return Forbid();
+        if (!Enabled()) return StatusCode(503);
+        return Result(await repository.RequestAtDeskAsync(scope, sessionId, request, ct));
     }
 
     private BillingScope? Scope() => tenant.TenantId is Guid t && outlet.OutletId is Guid o && user.UserId is Guid u

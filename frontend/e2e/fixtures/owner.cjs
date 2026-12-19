@@ -1,5 +1,5 @@
 const { expect } = require('@playwright/test');
-const origin = 'http://127.0.0.1:4200';
+const origin = process.env.PLAYWRIGHT_TEST_BASE_URL ?? 'http://127.0.0.1:4200';
 const tenantId = '10000000-0000-0000-0000-000000000001';
 const actor = '20000000-0000-0000-0000-000000000001';
 const outlets = ['30000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002'].map((id,i)=>({id,tenantId,name:i?'Rooftop':'Main hall',isActive:true}));

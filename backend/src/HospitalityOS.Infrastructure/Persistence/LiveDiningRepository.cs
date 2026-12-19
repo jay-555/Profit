@@ -74,8 +74,9 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                 WHERE d.outlet_id=@outlet ORDER BY a.name,d.label
                 """,tenant,outlet,actor);
             var rows=new List<LiveTableDto>();
+            var orderSeatingEnabled = OrderSeatingEnabled(tenant, outlet);
             await using(var rd=await cmd.ExecuteReaderAsync(ct)) while(await rd.ReadAsync(ct))
-                rows.Add(new(rd.GetGuid(0),rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetInt32(4),rd.GetString(5),rd.GetInt64(6),rd.IsDBNull(7)?null:rd.GetGuid(7),rd.IsDBNull(8)?null:rd.GetInt32(8)));
+                rows.Add(new(rd.GetGuid(0),rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetInt32(4),rd.GetString(5),rd.GetInt64(6),rd.IsDBNull(7)?null:rd.GetGuid(7),rd.IsDBNull(8)?null:rd.GetInt32(8),orderSeatingEnabled));
             await tx.CommitAsync(ct); return rows;
         } catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable) { throw new LiveDiningUnavailableException(); }
     }
@@ -88,6 +89,9 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
     public Task<LiveTableResult> ChangeAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct,DiningCustomerInput? customer = null)
         => ChangeCoreAsync(tenant,outlet,actor,table,action,version,guests,ct,customer,false);
 
+    public Task<LiveTableResult> OpenOrderSessionAsync(Guid tenant, Guid outlet, Guid actor, Guid table, long version, int guests, DiningCustomerInput? customer, Guid operationId, CancellationToken ct)
+        => ChangeCoreAsync(tenant, outlet, actor, table, LiveTableAction.Open, version, guests, ct, customer, false, operationId);
+
     public Task<LiveTableResult> OpenScopedSessionAsync(Guid tenant,Guid outlet,Guid actor,Guid table,long version,int? guests,DiningCustomerInput? customer,CancellationToken ct,Guid? operationId = null)
     {
         // No role grant or active permission exists yet; fail closed even on direct repository calls.
@@ -98,8 +102,12 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
 
     private async Task<LiveTableResult> ChangeCoreAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct,DiningCustomerInput? customer,bool scopedOpen,Guid? operationId = null)
     {
+        var deskOpening = !scopedOpen && operationId.HasValue;
+        var writesReceipt = scopedOpen || deskOpening;
         if (scopedOpen && (action != LiveTableAction.Open || customer is null || table == Guid.Empty || operationId is null || operationId == Guid.Empty))
             return new(400,"Scoped opening requires an operation ID, table and customer phone.");
+        if (deskOpening && (operationId == Guid.Empty || table == Guid.Empty))
+            return new(400, "A valid operation ID and table are required.");
         if (customer is not null)
         {
             if (action != LiveTableAction.Open || DiningCustomerRules.Normalize(customer) is not { } normalized)
@@ -107,7 +115,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             customer = normalized;
         }
         if(action==LiveTableAction.Close) return await GroupChange(tenant,outlet,actor,table,null,version,null,"close",ct);
-        if(version<0 || (scopedOpen && version==long.MaxValue) || (action==LiveTableAction.Open && (guests is null or <1 or >99))) return new(400,"Invalid version or guest count.");
+        if(version<0 || (writesReceipt && version==long.MaxValue) || (action==LiveTableAction.Open && (guests is null or <1 or >99))) return new(400,"Invalid version or guest count.");
         try {
             await using var c=Connection(); await c.OpenAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
             if (scopedOpen)
@@ -119,13 +127,19 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             else
             {
                 await Authorize(c,tx,tenant,outlet,actor,Permissions.TablesManage,ct);
+                if (deskOpening)
+                {
+                    await Authorize(c,tx,tenant,outlet,actor,Permissions.TablesRead,ct);
+                    await Authorize(c,tx,tenant,outlet,actor,Permissions.OrdersRead,ct);
+                    await Authorize(c,tx,tenant,outlet,actor,Permissions.MenuRead,ct);
+                }
                 if (customer is not null)
                     await Authorize(c,tx,tenant,outlet,actor,Permissions.GuestsManage,ct);
             }
             await LockOutlet(c,tx,tenant,outlet,actor,ct);
             NpgsqlCommand Sql(string sql)=>Command(c,tx,sql,tenant,outlet,actor,table);
             byte[]? fingerprint = null;
-            if (scopedOpen)
+            if (writesReceipt)
             {
                 byte[] key;
                 try { key = Convert.FromBase64String(configuration["WaiterOpening:FingerprintKey"] ?? ""); }
@@ -133,7 +147,9 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                 try
                 {
                     if (key.Length < 32) throw new LiveDiningUnavailableException();
-                    fingerprint = OpeningRequestFingerprint.Compute(key,tenant,outlet,actor,operationId!.Value,table,version,guests!.Value,customer!);
+                    fingerprint = deskOpening
+                        ? OpeningRequestFingerprint.ComputeDeskOpening(key,tenant,outlet,actor,operationId!.Value,table,version,guests!.Value,customer)
+                        : OpeningRequestFingerprint.Compute(key,tenant,outlet,actor,operationId!.Value,table,version,guests!.Value,customer!);
                 }
                 finally { CryptographicOperations.ZeroMemory(key); }
                 // Replay lookup must occur after current authorization and outlet lock,
@@ -158,6 +174,8 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                     return replayResult;
                 }
             }
+            if (deskOpening && !OrderSeatingEnabled(tenant, outlet))
+                return new(503, "Consolidated order seating is unavailable for this outlet.");
             ScopedOpeningReceipt? receipt = null;
             await using var lockTable=Sql("""
                 SELECT d.seats FROM public.dining_tables d JOIN public.dining_areas a ON a.id=d.area_id AND a.outlet_id=d.outlet_id
@@ -178,8 +196,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             var next=LiveDiningRules.Next(status,action,active);
             if(current!=version || next is null) return new(409,"Table changed or transition is invalid. Refresh and retry.");
             if(action==LiveTableAction.Open) {
-                var consolidated = scopedOpen && string.Equals(
-                    configuration[$"Billing:Policies:{tenant:D}:{outlet:D}:SessionOpeningEnabled"], "true", StringComparison.OrdinalIgnoreCase);
+                var consolidated = deskOpening || (scopedOpen && IsEnabled($"Billing:Policies:{tenant:D}:{outlet:D}:SessionOpeningEnabled"));
                 await using var insert=Sql(consolidated
                     ? "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,billing_mode) VALUES(@tenant,@outlet,@table,@guests,@actor,'session') RETURNING id"
                     : "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tenant,@outlet,@table,@guests,@actor) RETURNING id");
@@ -189,7 +206,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                     return new(409,"Customer link conflict.");
                 await using var assign=Sql("INSERT INTO public.dining_session_table_assignments(session_id,table_id,tenant_id,outlet_id,assigned_by) VALUES(@session,@table,@tenant,@outlet,@actor)");
                 assign.Parameters.AddWithValue("session",session); await assign.ExecuteNonQueryAsync(ct);
-                if (scopedOpen)
+                if (writesReceipt)
                 {
                     await using var record=Sql("""
                         INSERT INTO public.waiter_opening_operations(operation_id,tenant_id,outlet_id,actor_id,table_id,session_id,expected_version,request_fingerprint)
@@ -210,6 +227,14 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
         } catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable) { throw new LiveDiningUnavailableException(); }
           catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure) { return new(409,"Concurrent session conflict."); }
     }
+
+    private bool IsEnabled(string key) => string.Equals(configuration[key], "true", StringComparison.OrdinalIgnoreCase);
+
+    private bool OrderSeatingEnabled(Guid tenant, Guid outlet) =>
+        IsEnabled("Dining:OrderSeatingEnabled") &&
+        IsEnabled($"Billing:Policies:{tenant:D}:{outlet:D}:SessionOpeningEnabled") &&
+        new[] { "Orders:Enabled", "Kot:Enabled", "Billing:Enabled", "Billing:SessionEstimatesEnabled", "Billing:SessionRequestsEnabled",
+            "Billing:SessionCheckoutEnabled", "Billing:PaymentsEnabled", "Billing:SettlementEnabled", "Billing:SessionSettlementEnabled" }.All(IsEnabled);
     public Task<LiveTableResult> TransferAsync(Guid tenant,Guid outlet,Guid actor,Guid source,Guid destination,long sourceVersion,long destinationVersion,CancellationToken ct)
         => GroupChange(tenant,outlet,actor,source,destination,sourceVersion,destinationVersion,"transfer",ct);
     public Task<LiveTableResult> MergeAsync(Guid tenant,Guid outlet,Guid actor,Guid source,Guid destination,long sourceVersion,long destinationVersion,CancellationToken ct)

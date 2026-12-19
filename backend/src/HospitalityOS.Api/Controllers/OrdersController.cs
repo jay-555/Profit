@@ -16,6 +16,12 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
         => RunData((t,o,u)=>repository.DetailsAsync(t,o,u,id,ct));
     [HttpGet] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> List(CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
         => RunData((t,o,u)=>repository.ListAsync(t,o,u,null,offset,limit,ct));
+    [HttpGet("active-bills")]
+    [RequirePermission(Permissions.OrdersRead)]
+    [RequirePermission(Permissions.TablesRead)]
+    public Task<IActionResult> ActiveBills(CancellationToken ct, [FromQuery] string? query = null,
+        [FromQuery] bool paymentDue = false, [FromQuery] string? cursor = null, [FromQuery] int limit = 30)
+        => RunData((t,o,u)=>repository.ActiveBillsAsync(t,o,u,query,paymentDue,cursor,limit,ct));
     [HttpGet("{id:guid}/events")] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> Events(Guid id,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
         => RunData((t,o,u)=>repository.EventsAsync(t,o,u,id,offset,limit,ct));
     [HttpGet("session/{sessionId:guid}")] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> Session(Guid sessionId,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
@@ -28,6 +34,16 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
         => RunData((t,o,u)=>repository.ValidateModifiersAsync(t,o,u,request.MenuItemId,request.ModifierOptionIds??Array.Empty<Guid>(),ct));
     [HttpPost("{id:guid}/items")] [RequirePermission(Permissions.OrdersUpdate)] public Task<IActionResult> Add(Guid id,AddOrderItemRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,request.ItemId,request.MenuItemId,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Add,ct,request.VariantId,request.ModifierOptionIds,request.ExpectedLineTotal),OrderNotificationMutation.Update);
+    [HttpPost("session/{sessionId:guid}/first-item")]
+    [RequirePermission(Permissions.OrdersRead)]
+    [RequirePermission(Permissions.OrdersUpdate)]
+    public Task<IActionResult> AddFirstItem(Guid sessionId, FirstOrderItem request, CancellationToken ct)
+    {
+        if (!string.Equals(configuration["Orders:AtomicFirstItemEnabled"], "true", StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult<IActionResult>(Problem(statusCode: 503, detail: "Atomic item entry is unavailable."));
+        return RunData((t, o, u) => repository.AddFirstItemAsync(t, o, u, sessionId, request, ct), OrderNotificationMutation.Update);
+    }
+
     [HttpPut("{id:guid}/items/{itemId:guid}")] [RequirePermission(Permissions.OrdersUpdate)] public Task<IActionResult> Update(Guid id,Guid itemId,UpdateOrderItemRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.ChangeItemAsync(t,o,u,id,itemId,null,request.Version??-1,request.Quantity,request.Notes,OrderItemAction.Update,ct),OrderNotificationMutation.Update);
     [HttpPut("{id:guid}/items/{itemId:guid}/customization")] [RequirePermission(Permissions.OrdersUpdate)] public Task<IActionResult> Customize(Guid id,Guid itemId,CustomizeOrderItemRequest request,CancellationToken ct)
@@ -39,12 +55,29 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
         if(!string.Equals(configuration["Orders:Enabled"],"true",StringComparison.OrdinalIgnoreCase)) return Problem(statusCode:503,detail:"Orders are not enabled.");
         try{
             var result=await operation(t,o,u);
-            await PublishCommittedAsync(t,o,mutation,result.StatusCode);
+            if (!result.Replayed) await PublishCommittedAsync(t,o,mutation,result.StatusCode);
+            if (result.StatusCode == 409 && result.ConflictCode is { } code)
+                return Conflict(new ProblemDetails { Status = 409, Title = "Order conflict", Detail = result.Error, Extensions = { ["code"] = code } });
             return result.StatusCode==200?Ok(result.Data):Problem(statusCode:result.StatusCode,detail:result.Error);
         }catch(LiveDiningAccessException){return Forbid();}
     }
     [HttpPost("{id:guid}/confirm")] [RequirePermission(Permissions.OrdersUpdate)] public Task<IActionResult> Confirm(Guid id,ConfirmOrderRequest request,CancellationToken ct)
         => RunData((t,o,u)=>repository.ConfirmAsync(t,o,u,id,request.Version??-1,ct,request.ExpectedSubtotal,request.CustomerAcknowledged),OrderNotificationMutation.Update);
+    [HttpPost("{id:guid}/send-to-kitchen")]
+    [RequirePermission(Permissions.OrdersRead)]
+    [RequirePermission(Permissions.OrdersUpdate)]
+    [RequirePermission(Permissions.KotCreate)]
+    public Task<IActionResult> SendToKitchen(Guid id, SendOrderRound request, CancellationToken ct)
+    {
+        if (!configuration.GetValue<bool>("Orders:UnifiedDispatchEnabled") || !configuration.GetValue<bool>("Kot:Enabled"))
+            return Task.FromResult<IActionResult>(Problem(statusCode: 503, detail: "Unified kitchen dispatch is unavailable."));
+        return RunData(async (t, o, u) =>
+        {
+            var result = await repository.SendRoundAsync(t, o, u, id, request, ct);
+            if (result.StatusCode == 200 && !result.Replayed) await notifier.KitchenAfterCommitAsync(t, o);
+            return result;
+        }, OrderNotificationMutation.Update);
+    }
     [HttpPost("{id:guid}/cancel")] [RequirePermission(Permissions.OrdersCancel)] public Task<IActionResult> Cancel(Guid id,CancelOrderRequest request,CancellationToken ct)
         => Run((t,o,u)=>repository.CancelAsync(t,o,u,id,request.Version??-1,request.Reason??"",ct),OrderNotificationMutation.Update);
     private async Task<IActionResult> Run(Func<Guid,Guid,Guid,Task<OrderResult>> operation,OrderNotificationMutation mutation){

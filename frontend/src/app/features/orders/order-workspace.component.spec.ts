@@ -1,9 +1,9 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed, discardPeriodicTasks, fakeAsync, tick } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { Permission, ROLE_PERMISSIONS } from '../../core/models/rbac.models';
@@ -26,7 +26,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     const paramMap = convertToParamMap({ sessionId: 'session-1' });
     const queryParamMap = convertToParamMap({ outlet: 'outlet-1' });
     const order = { id: 'order-1', sessionId: 'session-1', status: 'confirmed' as const, currency: 'INR', version: 1 };
-    const api = jasmine.createSpyObj<OrdersService>('OrdersService', ['list', 'details', 'events', 'sessionSummaries','create']);
+    const api = jasmine.createSpyObj<OrdersService>('OrdersService', ['list', 'details', 'events', 'sessionSummaries','create','sendRound','addFirstItem']);
     api.list.and.returnValue(of({ orders: [order], offset: 0, limit: 50, hasMore: false }));
     api.details.and.returnValue(of({ order, items: [], subtotal: 0 }));
     api.events.and.returnValue(of({ events: [], offset: 0, limit: 50, hasMore: false }));
@@ -118,6 +118,47 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     discardPeriodicTasks();
   }));
 
+  it('reviews a round and retries the same kitchen send after losing the response', fakeAsync(() => {
+    routeData.pos = true;
+    permissions.set(ROLE_PERMISSIONS.owner);
+    tenant.set({ tenantId: 'tenant-1', role: 'owner', permissions: permissions() });
+    const api = TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    const order = { id: '52a8d40e-93a8-4a5d-9171-acd48abf32f2', sessionId: 'session-1',
+      status: 'draft' as const, currency: 'INR', version: 1 };
+    const items = [{ id: 'line-1', menuItemId: 'menu-1', variantId: null, itemName: 'Tea',
+      variantName: null, taxCategory: 'standard', unitPrice: 100, quantity: 1, notes: null,
+      modifiers: [], lineTotal: 100 }];
+    api.list.and.returnValue(of({ orders: [order], offset: 0, limit: 50, hasMore: false, unifiedDispatch: true }));
+    api.details.and.returnValue(of({ order, items, subtotal: 100 }));
+    api.sendRound.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    const fixture = TestBed.createComponent(OrderWorkspaceComponent);
+    fixture.detectChanges();
+    tick();
+    const component = fixture.componentInstance;
+    component.selectOrder(order.id);
+    tick();
+    fixture.detectChanges();
+    component.beginReview('confirm');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Send this round to kitchen?');
+    void component.submitReview();
+    tick();
+    const first = api.sendRound.calls.mostRecent().args;
+    expect(first[1]).toBe(order.id);
+    expect(first[2].expectedSubtotal).toBe(100);
+    expect(component.confirmationPending()?.send).toEqual(first[2]);
+    const updated = { ...order, status: 'confirmed' as const, version: 2 };
+    api.details.and.returnValue(of({ order: updated, items, subtotal: 100 }));
+    api.sendRound.and.returnValue(of({ orderId: order.id, version: 2, ticketIds: ['ticket-1'] }));
+    void component.retryRoundSend();
+    tick();
+    expect(api.sendRound.calls.mostRecent().args).toEqual(first);
+    expect(component.confirmationPending()).toBeNull();
+    expect(component.details()?.order.status).toBe('confirmed');
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
   it('shows read-only checkout without granting financial mutations', fakeAsync(() => {
     permissions.set(['billing:read', 'orders:read', 'menu:read', 'tables:read', 'tenant:read']);
     const fixture = openConfirmedOrder();
@@ -189,24 +230,15 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     const fixture = openConfirmedOrder();
     permissions.set([...ROLE_PERMISSIONS.waiter]);
     fixture.detectChanges();
-    const start = fixture.nativeElement.querySelector('.order-panel .book-primary') as HTMLButtonElement;
-    expect(start.textContent).toContain('Add another round');
-    expect(fixture.nativeElement.textContent).toContain('Running bill');
+    expect(fixture.nativeElement.textContent).toContain('Send this round to the kitchen before adding another.');
     expect(fixture.nativeElement.textContent).toContain('Round 1');
+    expect(fixture.nativeElement.textContent).not.toContain('Add another round');
     fixture.componentInstance.kitchenChecked.set(true);
     fixture.componentInstance.kitchenRecorded.set(true);
     fixture.detectChanges();
-    api.create.and.callFake((_, id, sessionId) => {
-      const order = { id, sessionId, status: 'draft' as const, currency: 'INR', version: 0 };
-      api.details.and.returnValue(of({ order, items: [], subtotal: 0 }));
-      return of(order);
-    });
-    start.click();
-    tick();
-    fixture.detectChanges();
-    expect(api.create.calls.mostRecent().args[3]).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('Add more items');
     expect(fixture.componentInstance.orders().some(order => order.id === 'order-1' && order.status === 'confirmed')).toBeTrue();
-    expect(fixture.nativeElement.textContent).toContain('not dispatched again');
+    expect(fixture.componentInstance.details()?.order.status).toBe('confirmed');
     fixture.destroy();
     discardPeriodicTasks();
   }));
@@ -218,6 +250,100 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     expect(checkout).not.toBeNull();
     expect(checkout.componentInstance.canCheckout()).toBeTrue();
     expect(checkout.componentInstance.canCollect()).toBeTrue();
+    discardPeriodicTasks();
+  }));
+
+  it('starts a session cart with the first valid dish and no empty draft', fakeAsync(() => {
+    routeData.pos = true;
+    permissions.set(ROLE_PERMISSIONS.owner);
+    tenant.set({ tenantId: 'tenant-1', role: 'owner', permissions: permissions() });
+    const api = TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    api.list.and.returnValue(of({ orders: [], offset: 0, limit: 50, hasMore: false, billingMode: 'session', unifiedDispatch: true }));
+    api.details.and.returnValue(of({
+      order: { id: 'order-new', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 },
+      items: [{ id: 'line-new', menuItemId: 'paneer', variantId: null, itemName: 'Paneer', variantName: null,
+        taxCategory: 'standard', unitPrice: 125, quantity: 1, notes: null, modifiers: [], lineTotal: 125 }],
+      subtotal: 125
+    }));
+    api.addFirstItem.and.callFake((_scope, _session, request) => of({ orderId: 'order-new', itemId: request.itemId, version: 1 }));
+    const http = TestBed.inject(HttpClient) as jasmine.SpyObj<HttpClient>;
+    (http.get as unknown as jasmine.Spy).and.callFake((url: string) => {
+      if (String(url).includes('effective-prices')) return of({ variants: [], options: [] });
+      if (String(url).endsWith('/categories')) return of([{ id: 'mains', tenantId: 'tenant-1', name: 'Mains', isActive: true, archivedAt: null, sortOrder: 0 }]);
+      if (String(url).includes('/items')) return of([{
+        id: 'paneer', tenantId: 'tenant-1', categoryId: 'mains', name: 'Paneer', description: null, dietaryType: 'veg',
+        basePrice: 125, isAvailable: true, archivedAt: null, outletOverrides: [], variants: [], modifierGroups: []
+      }]);
+      return of([]);
+    });
+    const fixture = TestBed.createComponent(OrderWorkspaceComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Choose a dish from the menu to start the cart.');
+    expect(api.create).not.toHaveBeenCalled();
+    void fixture.componentInstance.addDish('paneer');
+    tick();
+    fixture.detectChanges();
+    expect(api.addFirstItem).toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.details()?.items[0].itemName).toBe('Paneer');
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
+  it('resumes the single POS draft when an occupied table opens the session', fakeAsync(() => {
+    routeData.pos = true;
+    permissions.set(ROLE_PERMISSIONS.owner);
+    tenant.set({ tenantId: 'tenant-1', role: 'owner', permissions: permissions() });
+    const api = TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    const draft = { id: 'order-draft', sessionId: 'session-1', status: 'draft' as const, currency: 'INR', version: 1 };
+    api.list.and.returnValue(of({ orders: [draft], offset: 0, limit: 50, hasMore: false, billingMode: 'session' }));
+    api.details.and.returnValue(of({
+      order: draft,
+      items: [{ id: 'line-1', menuItemId: 'paneer', variantId: null, itemName: 'Paneer', variantName: null,
+        taxCategory: 'standard', unitPrice: 100, quantity: 1, notes: null, modifiers: [], lineTotal: 100 }],
+      subtotal: 100
+    }));
+    const http = TestBed.inject(HttpClient) as jasmine.SpyObj<HttpClient>;
+    (http.get as unknown as jasmine.Spy).and.callFake((url: string) => {
+      if (String(url).includes('effective-prices')) return of({ variants: [], options: [] });
+      if (String(url).endsWith('/categories')) return of([{ id: 'mains', tenantId: 'tenant-1', name: 'Mains', isActive: true, archivedAt: null, sortOrder: 0 }]);
+      if (String(url).includes('/items')) return of([{
+        id: 'paneer', tenantId: 'tenant-1', categoryId: 'mains', name: 'Paneer', description: null, dietaryType: 'veg',
+        basePrice: 100, isAvailable: true, archivedAt: null, outletOverrides: [], variants: [], modifierGroups: []
+      }]);
+      return of([]);
+    });
+    const fixture = TestBed.createComponent(OrderWorkspaceComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    expect(api.details).toHaveBeenCalledWith(jasmine.objectContaining({ outletId: 'outlet-1' }), 'order-draft');
+    expect(fixture.nativeElement.textContent).toContain('1 item in cart');
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
+  it('leaves ambiguous POS drafts unopened until staff choose one', fakeAsync(() => {
+    routeData.pos = true;
+    permissions.set(ROLE_PERMISSIONS.owner);
+    tenant.set({ tenantId: 'tenant-1', role: 'owner', permissions: permissions() });
+    const api = TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    api.list.and.returnValue(of({
+      orders: [
+        { id: 'draft-a', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 },
+        { id: 'draft-b', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 }
+      ],
+      offset: 0, limit: 50, hasMore: false, billingMode: 'session'
+    }));
+    const fixture = TestBed.createComponent(OrderWorkspaceComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    expect(api.details).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.details()).toBeNull();
+    fixture.destroy();
     discardPeriodicTasks();
   }));
 });

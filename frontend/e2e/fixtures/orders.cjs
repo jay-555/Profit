@@ -135,6 +135,15 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     return send(null);
    }
   if(method==='GET'){
+   if(path===base+'/orders/active-bills'){
+    const query=(url.searchParams.get('query')??'').toLowerCase().replace(/^#/,'');
+    const reference=order?.id.replaceAll('-','').slice(0,12).toUpperCase();
+    const matching=order&&items.length&&order.status!=='cancelled'&&[reference,table.label]
+      .some(value=>value?.toLowerCase().includes(query));
+    return send({rows:matching?[{id:order.id,sessionId:session,orderId:order.id,orderNumber:reference,
+      invoiceNumber:null,tables:table.label,customerName:null,type:'dine-in',status:order.status==='draft'?'draft':'in-kitchen',
+      amount:subtotal(),amountKind:'estimate',updatedAt:'2026-12-06T10:00:00Z',consolidated:false}]:[],nextCursor:null});
+   }
    if(path===base+'/live-tables')return send([table]);
    if(path===base+'/menu/categories')return send([category]);
    if(path===base+'/menu/items')return send([dish]);
