@@ -54,7 +54,9 @@
                     </div>
                   }
                   @if (scope(); as kitchenScope) {
-                    <app-kot-reprint [ticketId]="d.ticket.id" [tenantId]="kitchenScope.tenantId" [outletId]="kitchenScope.outletId" />
+                    @if (permissions.hasPermission('kot:update_status')) {
+                      <app-kot-reprint [ticketId]="d.ticket.id" [tenantId]="kitchenScope.tenantId" [outletId]="kitchenScope.outletId" />
+                    }
                   }
                   @if (lane !== 'served' && permissions.hasPermission('kot:update_status')) {
                     <button class="book-primary" type="button" [disabled]="busy() || loading()" (click)="transition(d)">

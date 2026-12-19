@@ -973,7 +973,7 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(BillingOutcome.NotFound,(await billing.RecordAsync(foreignScope,payment,ct)).Outcome);
             Assert.Equal(BillingOutcome.Forbidden,(await billing.RecordAsync(scope with {ActorId=foreignActor},payment,ct)).Outcome);
             Assert.Equal(BillingOutcome.Conflict,(await billing.RecordAsync(scope,payment with {ExpectedVersion=1},ct)).Outcome);
-            Assert.Equal(BillingOutcome.Invalid,(await billing.RecordAsync(scope,payment with {AmountMinor=1},ct)).Outcome);
+            Assert.Equal(BillingOutcome.Invalid,(await billing.RecordAsync(scope,payment with {AmountMinor=payment.AmountMinor+1},ct)).Outcome);
             Assert.Equal(BillingOutcome.Invalid,(await billing.RecordAsync(scope,payment with {CashTenderedMinor=1},ct)).Outcome);
             // Inject failure after bill update and audit insert. All writes must roll back.
             await Sql("CREATE FUNCTION public.payment_fixture_fail() RETURNS trigger LANGUAGE plpgsql AS $payment$ BEGIN IF NEW.outlet_id::text = TG_ARGV[0] THEN RAISE EXCEPTION 'forced payment failure'; END IF; RETURN NEW; END; $payment$");

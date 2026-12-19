@@ -1,7 +1,7 @@
 <div class="ops-page">
   <app-operations-header heading="Pantry &amp; Inventory"
     [outlet]="outletSelection.selected()?.name || tenantService.activeTenant()?.name || 'Select an outlet'"
-    [detail]="store.canManageInventory() ? 'Manage ingredients, purchases and stock movements.' : 'View stock, recipes and purchase history.'"
+    [detail]="store.canManageInventory() ? 'Manage ingredients, purchases and stock movements.' : 'View stock, recipes and purchase history. · Read-Only View'"
     [action]="activeTab() === 'supply' ? '' : 'Refresh stock'"
     [disabled]="store.loading() || store.saving()" (refresh)="store.loadAll()" />
   <div class="book-bar">

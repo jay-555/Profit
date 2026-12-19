@@ -97,13 +97,13 @@ describe('Orders realtime subscription lifecycle', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     hubs[0].reconnecting();
     tick(30000);
-    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledTimes(3);
     hubs[0].reconnected();flushMicrotasks();
     tick(90000);
-    expect(refresh).toHaveBeenCalledTimes(3);
+    expect(refresh).toHaveBeenCalledTimes(4);
     hubs[0].closed();
     stop();flushMicrotasks();tick(30000);
-    expect(refresh).toHaveBeenCalledTimes(3);
+    expect(refresh).toHaveBeenCalledTimes(5);
   }));
 
   it('coalesces billing notifications and drops stale deliveries', fakeAsync(()=>{

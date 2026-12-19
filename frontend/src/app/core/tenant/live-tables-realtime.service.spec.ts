@@ -14,7 +14,7 @@ describe('scoped realtime recovery',()=>{
  let hub:any;
  beforeEach(()=>{
   handlers={};
-  hub={start:jasmine.createSpy('start').and.resolveTo(undefined),stop:jasmine.createSpy('stop').and.resolveTo(undefined),invoke:jasmine.createSpy('invoke').and.resolveTo(undefined),
+  hub={start:jasmine.createSpy('start').and.resolveTo(undefined),stop:jasmine.createSpy('stop').and.resolveTo(undefined),invoke:jasmine.createSpy('invoke').and.resolveTo(true),
    on:(name:string,fn:()=>void)=>handlers[name]=fn,off:(name:string)=>delete handlers[name],
    onreconnecting:(fn:()=>void)=>reconnect=fn,onreconnected:(fn:()=>Promise<void>)=>reconnected=fn,onclose:(fn:()=>void)=>closed=fn};
   const builder:any={withUrl:()=>builder,configureLogging:()=>builder,withAutomaticReconnect:()=>builder,build:()=>hub};
