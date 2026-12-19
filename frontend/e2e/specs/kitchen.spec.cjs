@@ -33,7 +33,7 @@ test('confirmed dispatch and kitchen lifecycle with conflict recovery',async({co
  await expect(page.getByRole('heading',{name:'Kitchen display'})).toBeVisible();
  const queued=page.getByRole('region',{name:'queued',exact:true});
  await expect(queued).toContainText('2 × Paneer');
- await expect(queued).toContainText('Instructions: Less spicy');
+ await expect(queued).toContainText('Less spicy');
  await page.getByLabel('Kitchen station').selectOption({label:'Hot kitchen'});
  await queued.getByRole('button',{name:'Start preparation'}).click();
  await expect(page.getByRole('alert').filter({hasText:'Stale ticket'})).toBeVisible();
@@ -85,7 +85,7 @@ test('kitchen terminals synchronize and recover missed events after reconnect',a
  try{
   for(let i=0;i<2;i++){const c=await browser.newContext({baseURL:'http://127.0.0.1:4200',serviceWorkers:'block'});contexts.push(c);await f.attach(c);await hub(c);}
   const a=await contexts[0].newPage(),b=await contexts[1].newPage();
-  for(const p of [a,b]){await p.goto('/kitchen');await expect(p.getByText(/Live connection: subscribed/)).toBeVisible();await expect(p.getByRole('region',{name:'queued',exact:true})).toContainText('No tickets');}
+  for(const p of [a,b]){await p.goto('/kitchen');await expect(p.getByText('Live updates on')).toBeVisible();await expect(p.getByRole('region',{name:'queued',exact:true})).toContainText('No tickets');}
   await dispatch.getByRole('button',{name:'Review and send',exact:true}).click();
   await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
   await expect(dispatch).toContainText('Kitchen dispatch recorded');
@@ -98,7 +98,7 @@ test('kitchen terminals synchronize and recover missed events after reconnect',a
   await expect(a.getByRole('region',{name:'preparing',exact:true})).toContainText('2 × Paneer');
   await expect(b.getByRole('region',{name:'queued',exact:true})).toContainText('2 × Paneer');
   hold=false;for(const complete of held.splice(0))complete();
-  await expect(b.getByText(/Live connection: subscribed/)).toBeVisible({timeout:20000});
+  await expect(b.getByText('Live updates on')).toBeVisible({timeout:20000});
   await expect(b.getByRole('region',{name:'preparing',exact:true})).toContainText('2 × Paneer',{timeout:10000});
   await b.getByRole('button',{name:'Mark ready'}).click();
   await expect(b.getByRole('region',{name:'ready',exact:true})).toContainText('2 × Paneer');

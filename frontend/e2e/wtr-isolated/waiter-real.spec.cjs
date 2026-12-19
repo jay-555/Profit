@@ -330,18 +330,18 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const kitchenPage=await p.context.newPage();
   await kitchenPage.goto('/kitchen');
   await expect(kitchenPage.getByRole('heading',{name:'Kitchen display'})).toBeVisible();
-  const teaCard=kitchenPage.locator('article.kds-ticket').filter({hasText:'Ticket '+teaTicket.id.slice(0,8)});
-  const coffeeCard=kitchenPage.locator('article.kds-ticket').filter({hasText:'Ticket '+coffeeTicket.id.slice(0,8)});
-  await expect(teaCard).toContainText('Instructions: Waiter browser note');
+  const teaCard=kitchenPage.locator('article.ops-panel').filter({hasText:'#'+teaTicket.id.slice(0,8)});
+  const coffeeCard=kitchenPage.locator('article.ops-panel').filter({hasText:'#'+coffeeTicket.id.slice(0,8)});
+  await expect(teaCard).toContainText('Waiter browser note');
   await expect(coffeeCard).toContainText('Large');
-  await expect(coffeeCard).toContainText('Extras: Extra milk');
+  await expect(coffeeCard).toContainText('Extras · Extra milk');
   await kitchenPage.getByLabel('Kitchen station').selectOption(coffeeTicket.stationId);
   await expect(teaCard).toHaveCount(0);await expect(coffeeCard).toBeVisible();
   // Keep a second real client open for notification-driven KDS refresh.
   await kitchenPage.getByLabel('Kitchen station').selectOption('');
-  await expect(kitchenPage.getByText(/Live connection: subscribed/)).toBeVisible();
+  await expect(kitchenPage.getByText('Live updates on')).toBeVisible();
   await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+teaTicket.id+'/start',{headers:p.headers,data:{version:0}}),200);
-  await expect(kitchenPage.getByRole('region',{name:'preparing',exact:true}).locator('article.kds-ticket').filter({hasText:'Ticket '+teaTicket.id.slice(0,8)})).toBeVisible({timeout:10000});
+  await expect(kitchenPage.getByRole('region',{name:'preparing',exact:true}).locator('article.ops-panel').filter({hasText:'#'+teaTicket.id.slice(0,8)})).toBeVisible({timeout:10000});
   await kitchenPage.close();
   for(const t of waiterDispatch){
     if(t.id!==teaTicket.id)await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/start',{headers:p.headers,data:{version:0}}),200);
