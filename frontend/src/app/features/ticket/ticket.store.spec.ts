@@ -108,6 +108,14 @@ describe('Table ticket store', () => {
       expect(store.error().length).toBeGreaterThan(0);
     });
   }
+  it('clears an old refusal message once staff change the items', async () => {
+    await start();
+    api.sendRound.and.returnValue(refusal('no_station'));
+    await store.send(true);
+    expect(store.error()).toContain('station');
+    store.add(lineFor(dish, null, []));
+    expect(store.error()).toBe('');
+  });
   it('lets a new send use a fresh round id after a refusal', async () => {
     await start();
     api.sendRound.and.returnValue(refusal('price_changed'));

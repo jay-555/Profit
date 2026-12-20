@@ -76,7 +76,10 @@ export class TicketStore {
   }
 
   private key(): string { const s = this.scope!; return cartKey(s.tenantId, s.outletId, s.userId, this.session); }
-  private setCart(next: Cart): void { this.cart.set(next); if (this.scope) saveCart(this.storage, this.key(), next); }
+  private setCart(next: Cart): void {
+    // A refusal message belongs to the items that were refused; once staff change them it is out of date.
+    if (this.sendState() === 'idle' && this.cart() !== next && this.refusal()) { this.error.set(''); this.refusal.set(''); }
+    this.cart.set(next); if (this.scope) saveCart(this.storage, this.key(), next); }
 
   async refresh(): Promise<void> {
     if (!this.scope) return;
