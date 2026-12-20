@@ -1,4 +1,14 @@
+-- Test only: run on the disposable rehearsal database after the migrations, never on a real project.
+-- To upgrade a real database, run supabase/migrations/20261220000001_manager_staff_register.sql instead.
 BEGIN;
+
+DO $$
+BEGIN
+    IF current_setting('hospitalityos.disposable', true) IS DISTINCT FROM 'YES' THEN
+        RAISE EXCEPTION 'This is a test file for the disposable rehearsal database. Run the manager_staff_register migration instead.';
+    END IF;
+END;
+$$;
 
 INSERT INTO auth.users (id, email) VALUES
     ('20000000-0000-0000-0000-000000000a90', 'register-owner@example.invalid');
