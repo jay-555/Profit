@@ -17,3 +17,13 @@ describe('session summary',()=>{
  });
  it('supports empty floors',()=>expect(aggregateSummaries([],[])).toEqual({orders:0,subtotal:0}));
 });
+
+import { tileState } from './session-summary';
+describe('Floor tile state', () => {
+  const row = (over: Partial<Parameters<typeof tileState>[0]> = {}) => ({ confirmedCount: 0, completedCount: 0, foodReadyCount: 0, billIssued: false, ...over });
+  it('says No items yet until something is sent', () => expect(tileState(row())).toBe('empty'));
+  it('says Running once something is sent', () => expect(tileState(row({ confirmedCount: 2 }))).toBe('running'));
+  it('says Food ready when the kitchen has finished something', () => expect(tileState(row({ confirmedCount: 2, foodReadyCount: 1 }))).toBe('food_ready'));
+  it('says Bill printed over everything else', () => expect(tileState(row({ confirmedCount: 2, foodReadyCount: 1, billIssued: true }))).toBe('bill_printed'));
+  it('treats completed rounds as a printed bill for older servers that send no bill flag', () => expect(tileState({ confirmedCount: 0, completedCount: 1 })).toBe('bill_printed'));
+});

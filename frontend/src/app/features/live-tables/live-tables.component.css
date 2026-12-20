@@ -23,3 +23,7 @@
 .live-drawer::backdrop { background: rgb(0 0 0 / 35%); }
 .live-drawer .desk-form { margin-top: 16px; }
 .live-drawer .book-bar { align-items: flex-start; }
+.tile-state { align-self: flex-start; padding: 2px 8px; border-radius: 999px; background: #F2F4F7; font-size: .75rem; font-weight: 600; }
+.tile-state[data-state="running"] { background: #E7F3EF; color: #084D40; }
+.tile-state[data-state="food_ready"] { background: #FEF0C7; color: #93370D; }
+.tile-state[data-state="bill_printed"] { background: #EFF4FF; color: #175CD3; }

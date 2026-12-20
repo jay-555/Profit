@@ -104,9 +104,9 @@
            @if (t.guestCount !== null) {<span>{{ t.guestCount }} session guests</span>}
            @if(t.status==='occupied' && t.sessionId && permissions.hasPermission('orders:read')){
              @if(summaryMap().get(t.sessionId); as summary){
-               <span>{{ summary.draftCount }} draft · {{ summary.confirmedCount }} confirmed</span>
+               <span class="tile-state" [attr.data-state]="tileState(summary)">{{ tileLabel(summary) }}</span>
                <strong>{{ summary.draftSubtotal + summary.confirmedSubtotal | currency:'INR':'symbol':'1.2-2' }}</strong>
-               <span>Session subtotal{{ linkedCount(t)>1?' · shared':'' }}</span>
+               <span>{{ linkedCount(t)>1?'Shared total':'Total' }}</span>
              } @else {<span>{{ summaries()?.state==='unavailable'?'Orders unavailable':'Loading orders…' }}</span>}
            }
            @if (linkedCount(t)>1) {<span>Linked · {{ linkedCount(t) }} tables</span>}

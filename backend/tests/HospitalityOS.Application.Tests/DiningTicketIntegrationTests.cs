@@ -87,6 +87,16 @@ public sealed class DiningTicketIntegrationTests
             Assert.Equal(2,retried.Ticket!.Rounds.Single().Prints.Single(p=>p.TicketId==firstTicket.Id).Jobs);
             Assert.Equal("operation_conflict",(await tickets.ReprintAsync(tenant,outlet,actor,secondTicket.Id,reprintId,ct)).Code);
             Assert.Equal("not_found",(await tickets.ReprintAsync(tenant,outlet,actor,Guid.NewGuid(),Guid.NewGuid(),ct)).Code);
+
+            // Floor tile facts: nothing ready yet, then one ready ticket, and no bill.
+            async Task<SessionOrderSummary> Summary()=>Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>((await orders.SessionSummariesAsync(tenant,outlet,actor,[session],ct)).Data));
+            var tile=await Summary();
+            Assert.Equal((0L,false),(tile.FoodReadyCount,tile.BillIssued));
+            var kitchen=new KotRepository(config);
+            Assert.Equal(200,(await kitchen.TransitionAsync(tenant,outlet,actor,firstTicket.Id,firstTicket.Version,"start",ct)).StatusCode);
+            Assert.Equal(200,(await kitchen.TransitionAsync(tenant,outlet,actor,firstTicket.Id,firstTicket.Version+1,"ready",ct)).StatusCode);
+            tile=await Summary();
+            Assert.Equal((1L,false),(tile.FoodReadyCount,tile.BillIssued));
             Assert.Equal(3L,await Count("SELECT count(*) FROM public.restaurant_kot_print_jobs WHERE outlet_id=@o AND status='queued'"));
             Assert.Equal(2L,await Count("SELECT count(*) FROM public.restaurant_order_events WHERE outlet_id=@o"));
 

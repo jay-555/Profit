@@ -33,7 +33,10 @@ public sealed partial class OrderRepository
                     count(o.id) FILTER (WHERE o.status='completed'),
                     coalesce(sum(t.subtotal) FILTER (WHERE o.status='draft'),0),
                     coalesce(sum(t.subtotal) FILTER (WHERE o.status='confirmed'),0),
-                    count(o.id) FILTER (WHERE o.currency<>'INR' OR o.status NOT IN ('draft','confirmed','cancelled','completed'))
+                    count(o.id) FILTER (WHERE o.currency<>'INR' OR o.status NOT IN ('draft','confirmed','cancelled','completed')),
+                    (SELECT count(*) FROM public.restaurant_kot_tickets k JOIN public.restaurant_orders ko ON ko.id=k.order_id AND ko.tenant_id=k.tenant_id AND ko.outlet_id=k.outlet_id
+                        WHERE ko.session_id=a.id AND ko.status='confirmed' AND k.status='ready' AND k.tenant_id=@tenant AND k.outlet_id=@outlet),
+                    (count(o.id) FILTER (WHERE o.status='completed')>0 OR EXISTS(SELECT 1 FROM public.restaurant_bills b WHERE b.session_id=a.id AND b.tenant_id=@tenant AND b.outlet_id=@outlet))
                 FROM active a LEFT JOIN orders o ON o.session_id=a.id
                 LEFT JOIN totals t ON t.order_id=o.id GROUP BY a.id ORDER BY a.id
                 """);
@@ -42,7 +45,7 @@ public sealed partial class OrderRepository
             await using(var rd=await cmd.ExecuteReaderAsync(ct)){
                 while(await rd.ReadAsync(ct)){
                     if(rd.GetInt64(7)>0)return new(409,Error:"Unsupported session currency or order status.");
-                    rows.Add(new(rd.GetGuid(0),"INR",rd.GetInt64(1),rd.GetInt64(2),rd.GetInt64(3),rd.GetInt64(4),rd.GetDecimal(5),rd.GetDecimal(6)));
+                    rows.Add(new(rd.GetGuid(0),"INR",rd.GetInt64(1),rd.GetInt64(2),rd.GetInt64(3),rd.GetInt64(4),rd.GetDecimal(5),rd.GetDecimal(6),rd.GetInt64(8),rd.GetBoolean(9)));
                 }
             }
             return rows.Count!=ids.Length?new(404,Error:"Active session not found."):new(200,rows);

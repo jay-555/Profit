@@ -23,7 +23,7 @@ import { CurrencyPipe } from '@angular/common';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { SessionOrderSummary } from '../../core/models/order.models';
 import { WaiterSessionSummaryComponent } from '../waiter/waiter-session-summary.component';
-import { uniqueSessions, aggregateSummaries } from './session-summary';
+import { uniqueSessions, aggregateSummaries, tileState, TILE_LABEL } from './session-summary';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
  selector:'app-live-tables', standalone:true, imports:[OperationsHeaderComponent,FloorFilterComponent,RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent,WaiterSessionSummaryComponent],
@@ -60,6 +60,8 @@ export class LiveTablesComponent {
  private readonly summaryResult=signal<{floor:NonNullable<ReturnType<LiveTablesComponent['current']>>;scope:NonNullable<ReturnType<LiveTablesComponent['scope']>>;rows:SessionOrderSummary[];state:'loading'|'ready'|'unavailable'}|null>(null);
  readonly sessionIds=computed(()=>uniqueSessions(this.rows()));
  readonly summaries=computed(()=>{const r=this.summaryResult();return r&&r.floor===this.current()&&r.scope===this.scope()?r:null;});
+ readonly tileState=tileState;
+ tileLabel=(row:SessionOrderSummary)=>TILE_LABEL[tileState(row)];
  readonly summaryMap=computed(()=>new Map((this.summaries()?.state==='ready'?this.summaries()?.rows??[]:[]).map(r=>[r.sessionId,r])));
  readonly orderTotals=computed(()=>this.summaries()?.state==='ready'?aggregateSummaries(this.sessionIds(),this.summaries()!.rows):null);
  readonly area=signal('');
