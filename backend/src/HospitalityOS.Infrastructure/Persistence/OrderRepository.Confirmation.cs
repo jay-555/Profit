@@ -33,7 +33,24 @@ public sealed partial class OrderRepository
             // Base and variant items. Reject changed prices/tax classification rather than silently repricing.
             // One statement snapshot for all catalog checks. Data acquires the tenant catalog lock;
             // writers bypassing that lock are not coordinated.
-            await using(var validate=Sql("""
+            if(await DraftCatalogChanged(c,tx,tenant,outlet,order,ct)) return new(409,Error:"Menu availability, price, tax category or required selections changed. Review and re-add affected items.");
+            await using(var update=Sql("UPDATE public.restaurant_orders SET status='confirmed',version=version+1,updated_at=now() WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND status='draft' AND version=@version")){
+                update.Parameters.AddWithValue("version",version);
+                if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"Order version conflict.");
+            }
+            await using(var evt=Sql("INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id,reason) VALUES(@order,@tenant,@outlet,@version,'confirmed',@actor,@reason)")){
+                evt.Parameters.AddWithValue("version",version+1);evt.Parameters.AddWithValue("actor",actor);
+                evt.Parameters.AddWithValue("reason",NpgsqlTypes.NpgsqlDbType.Text, customerAcknowledged && expectedSubtotal.HasValue ? "customer_acknowledged" : (object)DBNull.Value);
+                await evt.ExecuteNonQueryAsync(ct);
+            }
+            return new(200,details with {Order=header with {Status="confirmed",Version=version+1}});
+        },ct);
+    }
+
+    /// <summary>True when any item on this draft no longer matches the live menu (availability, price, tax class, name or required choices).</summary>
+    private async Task<bool> DraftCatalogChanged(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,CancellationToken ct)
+    {
+        await using var validate=Scoped(c,tx,tenant,outlet,EffectiveSql("""
                 SELECT EXISTS(
                     SELECT 1 FROM public.restaurant_order_items i
                     LEFT JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id
@@ -67,19 +84,8 @@ public sealed partial class OrderRepository
                         )
                       )
                 )
-                """)){
-                if((bool)(await validate.ExecuteScalarAsync(ct))!) return new(409,Error:"Menu availability, price, tax category or required selections changed. Review and re-add affected items.");
-            }
-            await using(var update=Sql("UPDATE public.restaurant_orders SET status='confirmed',version=version+1,updated_at=now() WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND status='draft' AND version=@version")){
-                update.Parameters.AddWithValue("version",version);
-                if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"Order version conflict.");
-            }
-            await using(var evt=Sql("INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id,reason) VALUES(@order,@tenant,@outlet,@version,'confirmed',@actor,@reason)")){
-                evt.Parameters.AddWithValue("version",version+1);evt.Parameters.AddWithValue("actor",actor);
-                evt.Parameters.AddWithValue("reason",NpgsqlTypes.NpgsqlDbType.Text, customerAcknowledged && expectedSubtotal.HasValue ? "customer_acknowledged" : (object)DBNull.Value);
-                await evt.ExecuteNonQueryAsync(ct);
-            }
-            return new(200,details with {Order=header with {Status="confirmed",Version=version+1}});
-        },ct);
+                """));
+        validate.Parameters.AddWithValue("order",order);
+        return (bool)(await validate.ExecuteScalarAsync(ct))!;
     }
 }

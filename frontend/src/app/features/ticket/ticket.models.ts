@@ -93,3 +93,10 @@ export interface CancelItemBody {
 export type CancelRefusal =
   | 'invalid_cancel' | 'approval_required' | 'approval_invalid' | 'already_cancelled' | 'not_cancellable'
   | 'operation_conflict' | 'session_closed' | 'bill_issued' | 'not_found';
+
+/** Fills in lists an older API build leaves out, so the screen never fails while drawing a ticket. */
+export function normaliseTicket(t: DiningTicket): DiningTicket {
+  return { ...t, rounds: (t.rounds ?? []).map(r => ({
+    ...r, lines: r.lines ?? [], kitchenTickets: r.kitchenTickets ?? [], cancellations: r.cancellations ?? [], prints: r.prints ?? [],
+  })) };
+}

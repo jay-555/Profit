@@ -309,7 +309,9 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(200,reuseOrders.StatusCode);Assert.Empty(Assert.IsType<OrderPage>(reuseOrders.Data).Orders);
             var reuseSummaryResult=await orders.SessionSummariesAsync(tenant,outlet,actor,new[]{reuseSession},ct);
             Assert.Equal(200,reuseSummaryResult.StatusCode);
-            Assert.Equal(new SessionOrderSummary(reuseSession,"INR",0,0,0,0,0m,0m),Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(reuseSummaryResult.Data)));
+            var reuseSummary=Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(reuseSummaryResult.Data));
+            Assert.NotNull(reuseSummary.OpenedAt);
+            Assert.Equal(new SessionOrderSummary(reuseSession,"INR",0,0,0,0,0m,0m){OpenedAt=reuseSummary.OpenedAt},reuseSummary);
             Assert.Equal(409,(await dining.ReleaseAsync(tenant,outlet,actor,mergeTarget,releasedMember.Version,ct)).StatusCode);
             Assert.Equal(reusedMember,(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==mergeTarget));
             Assert.Equal(200,(await Send(dispatch,3)).StatusCode);
@@ -355,7 +357,7 @@ public sealed class KotDispatchIntegrationTests
                 }
                 var summaryResult=await orders.SessionSummariesAsync(tenant,outlet,actor,new[]{journeySession},ct);
                 Assert.Equal(200,summaryResult.StatusCode);
-                Assert.Equal(new SessionOrderSummary(journeySession,"INR",journeyRounds.Count,0,0,0,100m*journeyRounds.Sum(x=>x.Quantity),0m),Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(summaryResult.Data)));
+                {var got=Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(summaryResult.Data));Assert.NotNull(got.OpenedAt);Assert.Equal(new SessionOrderSummary(journeySession,"INR",journeyRounds.Count,0,0,0,100m*journeyRounds.Sum(x=>x.Quantity),0m) with {OpenedAt=got.OpenedAt},got);}
                 Assert.Equal(originalCustomer,await dining.ReadSessionCustomerAsync(tenant,outlet,actor,journeySession,ct));
                 Assert.Equal(1L,await Sql("SELECT count(*) FROM public.restaurant_customers WHERE tenant_id=@t AND phone=@p",("t",tenant),("p",customerPhone)));
                 Assert.Equal(beforeReleaseSnapshot,await TransferSnapshot());Assert.Equal(beforeReleaseSummary,await TransferSummary());
@@ -380,7 +382,7 @@ public sealed class KotDispatchIntegrationTests
             foreach(var round in journeyRounds)
                 Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,round.Id,round.Header.Version,"Fixture visit ended",ct)).StatusCode);
             var cancelledSummary=await orders.SessionSummariesAsync(tenant,outlet,actor,new[]{journeySession},ct);
-            Assert.Equal(new SessionOrderSummary(journeySession,"INR",0,0,journeyRounds.Count,0,0m,0m),Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(cancelledSummary.Data)));
+            {var got=Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>(cancelledSummary.Data));Assert.NotNull(got.OpenedAt);Assert.Equal(new SessionOrderSummary(journeySession,"INR",0,0,journeyRounds.Count,0,0m,0m) with {OpenedAt=got.OpenedAt},got);}
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyC,LiveTableAction.Close,(await JourneyTable(journeyC)).Version,null,ct)).StatusCode);
             Assert.Equal(409,(await orders.CreateAsync(tenant,outlet,actor,journeySession,Guid.NewGuid(),ct)).StatusCode);
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyB,LiveTableAction.Close,nextJourney.Version,null,ct)).StatusCode);

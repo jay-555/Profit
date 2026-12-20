@@ -27,3 +27,19 @@ describe('Floor tile state', () => {
   it('says Bill printed over everything else', () => expect(tileState(row({ confirmedCount: 2, foodReadyCount: 1, billIssued: true }))).toBe('bill_printed'));
   it('treats completed rounds as a printed bill for older servers that send no bill flag', () => expect(tileState({ confirmedCount: 0, completedCount: 1 })).toBe('bill_printed'));
 });
+
+import { elapsedLabel } from './session-summary';
+describe('Live table extras', () => {
+  it('says Not sent when items were added on an older screen but nothing is in the kitchen', () =>
+    expect(tileState({ confirmedCount: 0, completedCount: 0, draftSubtotal: 250 })).toBe('not_sent'));
+  it('prefers Running once something is sent', () =>
+    expect(tileState({ confirmedCount: 1, completedCount: 0, draftSubtotal: 250 })).toBe('running'));
+  it('shows how long a table has been open', () => {
+    const now = Date.parse('2026-12-20T12:00:00Z');
+    expect(elapsedLabel('2026-12-20T11:55:00Z', now)).toBe('5 min');
+    expect(elapsedLabel('2026-12-20T10:40:00Z', now)).toBe('1 h 20 min');
+    expect(elapsedLabel('2026-12-20T12:05:00Z', now)).toBe('0 min');
+    expect(elapsedLabel(null, now)).toBe('');
+    expect(elapsedLabel('nonsense', now)).toBe('');
+  });
+});

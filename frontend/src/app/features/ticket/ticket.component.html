@@ -80,11 +80,36 @@
         </ul>
       </section>
 
+      @if (olderRounds().length) {
+        <section aria-labelledby="tk-older" class="tk-older">
+          <h2 id="tk-older">Not sent yet</h2>
+          <p class="tk-muted">Added earlier on this table and never sent to the kitchen.</p>
+          @for (r of olderRounds(); track r.orderId) {
+            <div class="tk-round">
+              <ul class="tk-sent-lines">
+                @for (l of r.lines; track l.itemId) {
+                  <li><span>{{ l.quantity }} × {{ l.itemName }}@if (l.variantName) { · {{ l.variantName }} }@if (l.modifiers.length) { <em> ({{ l.modifiers.join(', ') }})</em> }@if (l.notes) { <em> — {{ l.notes }}</em> }</span>
+                    <span class="tk-status" data-status="queued">Not sent</span></li>
+                }
+              </ul>
+              @if (canSend()) {
+                <div class="tk-actions">
+                  <button type="button" [disabled]="!!store.sendingOlder() || store.locked()" (click)="sendOlder(r, false)">KOT</button>
+                  <button type="button" class="tk-primary" [disabled]="!!store.sendingOlder() || store.locked()" (click)="sendOlder(r, true)">
+                    {{ store.sendingOlder() === r.orderId ? 'Sending…' : 'KOT & Print' }}
+                  </button>
+                </div>
+              }
+            </div>
+          }
+        </section>
+      }
+
       @if (store.ticket(); as ticket) {
         <section aria-labelledby="tk-sent">
           <h2 id="tk-sent">Sent</h2>
-          @if (!ticket.rounds.length) { <p class="tk-muted">Nothing sent yet.</p> }
-          @for (r of ticket.rounds; track r.orderId) {
+          @if (!sentRounds().length) { <p class="tk-muted">Nothing sent yet.</p> }
+          @for (r of sentRounds(); track r.orderId) {
             <div class="tk-round">
               <p class="tk-round-head">KOT #{{ r.kotNumber }} <span class="tk-muted">· {{ r.sentAt | date:'shortTime' }}@if (printLabel(r)) { · {{ printLabel(r) }} }</span>
                 @if (canSend() && r.prints.length && !store.locked()) { <button type="button" class="tk-quiet tk-reprint" (click)="reprint(r)" [attr.aria-label]="'Reprint KOT ' + r.kotNumber">Reprint</button> }

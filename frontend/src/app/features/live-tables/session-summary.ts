@@ -20,11 +20,20 @@ export function aggregateSummaries(ids:string[],rows:SessionOrderSummary[]) {
   return Number.isSafeInteger(orders)&&Number.isSafeInteger(paise)?{orders,subtotal:paise/100}:null;
 }
 
-export type TileState='bill_printed'|'food_ready'|'running'|'empty';
+export type TileState='bill_printed'|'food_ready'|'running'|'not_sent'|'empty';
 /** What a floor tile says about its table, in the words staff use. The most urgent fact wins. */
-export function tileState(row:Pick<SessionOrderSummary,'confirmedCount'|'completedCount'|'foodReadyCount'|'billIssued'>):TileState{
+export function tileState(row:Pick<SessionOrderSummary,'confirmedCount'|'completedCount'|'foodReadyCount'|'billIssued'>&Partial<Pick<SessionOrderSummary,'draftSubtotal'>>):TileState{
   if(row.billIssued||row.completedCount>0)return 'bill_printed';
   if((row.foodReadyCount??0)>0)return 'food_ready';
-  return row.confirmedCount>0?'running':'empty';
+  if(row.confirmedCount>0)return 'running';
+  return (row.draftSubtotal??0)>0?'not_sent':'empty';
 }
-export const TILE_LABEL:Record<TileState,string>={bill_printed:'Bill printed',food_ready:'Food ready',running:'Running',empty:'No items yet'};
+export const TILE_LABEL:Record<TileState,string>={bill_printed:'Bill printed',food_ready:'Food ready',running:'Running',not_sent:'Not sent',empty:'No items yet'};
+
+/** Minutes a table has been open, as staff say it: "5 min", "1 h 20 min". Empty when the time is unknown. */
+export function elapsedLabel(openedAt:string|null|undefined,now:number):string{
+  const t=openedAt?Date.parse(openedAt):NaN;
+  if(!Number.isFinite(t))return '';
+  const mins=Math.max(0,Math.floor((now-t)/60000));
+  return mins<60?`${mins} min`:`${Math.floor(mins/60)} h ${mins%60} min`;
+}

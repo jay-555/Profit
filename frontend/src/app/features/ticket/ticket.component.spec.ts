@@ -27,7 +27,7 @@ describe('Table ticket screen', () => {
     lines: [{ itemId: 'it1', menuItemId: 'i1', variantId: null, itemName: 'Dal Tadka', variantName: null, quantity: 2, notes: null, modifiers: [], modifierOptionIds: [], lineTotal: 240, kitchenStatus: status }],
     cancellations: [{ itemId: 'it0', itemName: 'Masala Chaas', quantity: 1, reasonCode: 'changed_mind', note: null, outcome: 'no_charge', kitchenStatus: 'queued', at: '2026-12-20T10:00:00Z', requestedBy: 'u' }] });
 
-  async function open(kitchenStatus = '') {
+  async function open(kitchenStatus = '', extra: unknown[] = []) {
     grants.set(grants());
     TestBed.configureTestingModule({
       imports: [TicketComponent],
@@ -45,7 +45,7 @@ describe('Table ticket screen', () => {
     fixture = TestBed.createComponent(TicketComponent);
     fixture.detectChanges();
     await Promise.resolve();
-    http.expectOne(r => r.url.endsWith('/dining/sessions/s1/ticket')).flush({ sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 0, subtotal: 0, unsentDraftCount: 0, rounds: kitchenStatus ? [round(kitchenStatus)] : [] });
+    http.expectOne(r => r.url.endsWith('/dining/sessions/s1/ticket')).flush({ sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 0, subtotal: 0, unsentDraftCount: 0, rounds: [...(kitchenStatus ? [round(kitchenStatus)] : []), ...extra] });
     http.expectOne(r => r.url.endsWith('/menu/categories')).flush([category]);
     http.expectOne(r => r.url.endsWith('/menu/items')).flush([item('i1', 'Dal Tadka'), item('i2', 'Sold Out Curry', { isAvailable: false })]);
     http.expectOne(r => r.url.endsWith('/orders/effective-prices')).flush({ variants: [], options: [] });
@@ -163,6 +163,24 @@ describe('Table ticket screen', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(text()).not.toContain('Manager approval');
+  });
+  it('lists older unsent items on the table and sends them to the kitchen', async () => {
+    const older = { orderId: 'old1', kotNumber: 0, status: 'draft', sentBy: 'u', sentAt: null, kitchenTickets: [], prints: [], cancellations: [],
+      lines: [{ itemId: 'o1', menuItemId: 'i1', variantId: null, itemName: 'Paneer Tikka', variantName: null, quantity: 3, notes: null, modifiers: [], modifierOptionIds: [], lineTotal: 450, kitchenStatus: 'queued' }] };
+    await open('preparing', [older]);
+    expect(text()).toContain('Not sent yet');
+    expect(text()).toContain('3 × Paneer Tikka');
+    expect(text()).toContain('KOT #1');
+    expect(text()).not.toContain('KOT #0');
+    const kot = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.tk-older button')).find(b => b.textContent?.trim() === 'KOT & Print') as HTMLButtonElement;
+    kot.click();
+    const req = http.expectOne(r => r.url.endsWith('/dining/sessions/s1/rounds/old1/send'));
+    expect(req.request.body).toEqual({ print: true });
+    req.flush({ replayed: false, ticket: { sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 5, subtotal: 450, unsentDraftCount: 0, rounds: [{ ...older, status: 'confirmed', kotNumber: 2 }] } }, { status: 201, statusText: 'Created' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(text()).not.toContain('Not sent yet');
+    expect(text()).toContain('KOT #2');
   });
   it('shows a plain access message instead of the screen without read access', async () => {
     grants.set(['menu:read']);

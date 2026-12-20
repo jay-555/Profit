@@ -95,9 +95,13 @@ export class TicketComponent {
     const q = this.search().trim().toLowerCase(), c = this.category();
     return this.dishes().filter(d => (!c || d.categoryId === c) && d.name.toLowerCase().includes(q));
   });
-  readonly lastRound = computed(() => this.store.ticket()?.rounds.at(-1));
+  readonly sentRounds = computed(() => (this.store.ticket()?.rounds ?? []).filter(r => r.status !== 'draft'));
+  /** Older items left on this table by the previous screens that were never sent to the kitchen. */
+  readonly olderRounds = computed(() => (this.store.ticket()?.rounds ?? []).filter(r => r.status === 'draft' && r.lines.length));
+  readonly lastRound = computed(() => this.sentRounds().at(-1));
   readonly sentSubtotal = computed(() => this.store.ticket()?.subtotal ?? 0);
-  readonly grandTotal = computed(() => this.sentSubtotal() + this.store.total());
+  readonly olderSubtotal = computed(() => this.olderRounds().reduce((sum, r) => sum + r.lines.reduce((t, l) => t + l.lineTotal, 0), 0));
+  readonly grandTotal = computed(() => this.sentSubtotal() + this.olderSubtotal() + this.store.total());
   readonly choiceValid = computed(() => {
     const c = this.choice();
     return !!c && validCustomization(c.dish, c.variantId, c.optionIds, c.quantity, c.notes);
@@ -247,6 +251,11 @@ export class TicketComponent {
     let ok = true;
     for (const p of round.prints) ok = (await this.store.reprint(p.ticketId)) && ok;
     if (ok) this.toast.success('Reprint queued.');
+  }
+
+  // ---- older items that were never sent ----
+  async sendOlder(round: TicketRound, print: boolean) {
+    if (await this.store.sendOlder(round.orderId, print)) this.toast.success(print ? 'Sent to kitchen. Print queued.' : 'Sent to kitchen.');
   }
 
   // ---- sending ----

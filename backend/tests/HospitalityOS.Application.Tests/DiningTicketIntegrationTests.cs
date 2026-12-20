@@ -91,6 +91,7 @@ public sealed class DiningTicketIntegrationTests
             // Floor tile facts: nothing ready yet, then one ready ticket, and no bill.
             async Task<SessionOrderSummary> Summary()=>Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>((await orders.SessionSummariesAsync(tenant,outlet,actor,[session],ct)).Data));
             var tile=await Summary();
+            Assert.True(tile.OpenedAt is { } opened && opened>DateTimeOffset.UtcNow.AddHours(-1));
             Assert.Equal((0L,false),(tile.FoodReadyCount,tile.BillIssued));
             var kitchen=new KotRepository(config);
             Assert.Equal(200,(await kitchen.TransitionAsync(tenant,outlet,actor,firstTicket.Id,firstTicket.Version,"start",ct)).StatusCode);
@@ -140,11 +141,33 @@ public sealed class DiningTicketIntegrationTests
             Assert.Equal(3L,await Orders());
             Assert.Equal(4L,await Count("SELECT count(*) FROM public.restaurant_kot_tickets WHERE outlet_id=@o"));
 
-            // A draft left by the old order screen is counted but not listed, and does not block sending.
-            Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,session,Guid.NewGuid(),ct)).StatusCode);
+            // A draft left by the old order screen is listed as not sent (number 0), is not billed yet, and does not block sending.
+            var oldRound=Guid.NewGuid();
+            Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,session,oldRound,ct)).StatusCode);
+            Assert.Equal(200,(await orders.ChangeItemAsync(tenant,outlet,actor,oldRound,Guid.NewGuid(),naan,0,2,null,OrderItemAction.Add,ct)).StatusCode);
             var withDraft=await Send(new(Guid.NewGuid(),[Line(naan,1)],70m,false));
             Assert.Equal(201,withDraft.StatusCode);
-            Assert.Equal(1,withDraft.Ticket!.UnsentDraftCount);Assert.Equal(4,withDraft.Ticket.Rounds.Count);
+            Assert.Equal(1,withDraft.Ticket!.UnsentDraftCount);Assert.Equal(5,withDraft.Ticket.Rounds.Count);
+            var notSent=Assert.Single(withDraft.Ticket.Rounds,r=>r.Status=="draft");
+            Assert.Equal(0,notSent.KotNumber);Assert.Equal(oldRound,notSent.OrderId);Assert.Equal(2,Assert.Single(notSent.Lines).Quantity);Assert.Empty(notSent.KitchenTickets);
+            Assert.Equal(withDraft.Ticket.Rounds.Where(r=>r.Status!="draft").Sum(r=>r.Lines.Sum(l=>l.LineTotal)),withDraft.Ticket.Subtotal);
+            Assert.Equal(new[]{1,2,3,4},withDraft.Ticket.Rounds.Where(r=>r.Status!="draft").Select(r=>r.KotNumber));
+
+            // Sending the older round puts it in the kitchen once; asking resent changes nothing.
+            Assert.Equal("not_found",(await tickets.SendDraftAsync(tenant,outlet,actor,session,Guid.NewGuid(),false,ct)).Code);
+            var sentOld=await tickets.SendDraftAsync(tenant,outlet,actor,session,oldRound,true,ct);
+            Assert.Equal(201,sentOld.StatusCode);Assert.Equal(0,sentOld.Ticket!.UnsentDraftCount);
+            Assert.Equal(1,Assert.Single(sentOld.Ticket.Rounds,r=>r.OrderId==oldRound).Prints.Sum(p=>p.Jobs));
+            Assert.True(sentOld.Ticket.Rounds.Single(r=>r.OrderId==oldRound).KotNumber>0);
+            var tickCount=await Count("SELECT count(*) FROM public.restaurant_kot_tickets WHERE outlet_id=@o");
+            var resent=await tickets.SendDraftAsync(tenant,outlet,actor,session,oldRound,true,ct);
+            Assert.Equal(200,resent.StatusCode);Assert.True(resent.Replayed);
+            Assert.Equal(tickCount,await Count("SELECT count(*) FROM public.restaurant_kot_tickets WHERE outlet_id=@o"));
+            var emptyRound=Guid.NewGuid();
+            Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,session,emptyRound,ct)).StatusCode);
+            Assert.Equal("empty",(await tickets.SendDraftAsync(tenant,outlet,actor,session,emptyRound,false,ct)).Code);
+            await Sql("DELETE FROM public.restaurant_order_events WHERE order_id=@id",("id",emptyRound));
+            await Sql("DELETE FROM public.restaurant_orders WHERE id=@id",("id",emptyRound));
 
             // Other outlets and strangers cannot read or send.
             Assert.Equal(404,(await tickets.TicketAsync(tenant,other,actor,session,ct)).StatusCode);

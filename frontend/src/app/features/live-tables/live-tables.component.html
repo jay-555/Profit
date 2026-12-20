@@ -95,15 +95,37 @@
        </select>
      </label>
    </app-floor-filter>
+   <ul class="floor-legend" aria-label="Table colours">
+     <li data-key="available"><i></i>Available <strong>{{ legend().available }}</strong></li>
+     <li data-key="running"><i></i>Running <strong>{{ legend().running }}</strong></li>
+     @if (legend().not_sent) { <li data-key="not_sent"><i></i>Not sent <strong>{{ legend().not_sent }}</strong></li> }
+     <li data-key="food_ready"><i></i>Food ready <strong>{{ legend().food_ready }}</strong></li>
+     <li data-key="bill_printed"><i></i>Bill printed <strong>{{ legend().bill_printed }}</strong></li>
+     <li data-key="cleaning"><i></i>Cleaning <strong>{{ legend().cleaning }}</strong></li>
+   </ul>
    @for (group of groups(); track group.id) {
      <section class="floor-area"><h2 class="ops-panel-title">{{ group.name }}</h2><div class="live-grid">
        @for (t of group.tables; track t.tableId) {
-         <div class="live-tile">
+         @let quick = t.status==='occupied' && !!t.sessionId && permissions.hasAllPermissions(['orders:read','menu:read']);
+         @let sum = t.sessionId ? summaryMap().get(t.sessionId) : undefined;
+         <div class="live-tile" [attr.data-state]="t.status==='occupied' ? (sum ? tileState(sum) : 'empty') : t.status">
+         @if (quick) {
+           <a class="live-table live-open" [attr.data-status]="t.status" [routerLink]="['/ticket/session', t.sessionId]" [queryParams]="{outlet: scope()?.outlet}" [attr.aria-label]="'Open table ' + t.label">
+             <strong>{{ t.label }}</strong>
+             @if (sum) {
+               <span class="tile-state" [attr.data-state]="tileState(sum)">{{ tileLabel(sum) }}</span>
+               <strong class="tile-amount">{{ sum.draftSubtotal + sum.confirmedSubtotal | currency:'INR':'symbol':'1.0-2' }}</strong>
+               <span class="tile-meta">{{ elapsed(sum) }}@if (t.guestCount !== null) { · {{ t.guestCount }} guests }</span>
+             } @else { <span class="tile-meta">{{ summaries()?.state==='unavailable'?'Orders unavailable':'Loading orders…' }}</span> }
+             @if (linkedCount(t)>1) {<span class="tile-meta">Linked · {{ linkedCount(t) }} tables</span>}
+           </a>
+           <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label">Manage</button>
+         } @else {
          <button type="button" class="live-table" [attr.data-status]="t.status" aria-haspopup="dialog" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)">
            <strong>{{ t.label }}</strong><span>{{ t.seats }} seats</span><span class="live-status">{{ t.status }}</span>
            @if (t.guestCount !== null) {<span>{{ t.guestCount }} session guests</span>}
            @if(t.status==='occupied' && t.sessionId && permissions.hasPermission('orders:read')){
-             @if(summaryMap().get(t.sessionId); as summary){
+             @if(sum; as summary){
                <span class="tile-state" [attr.data-state]="tileState(summary)">{{ tileLabel(summary) }}</span>
                <strong>{{ summary.draftSubtotal + summary.confirmedSubtotal | currency:'INR':'symbol':'1.2-2' }}</strong>
                <span>{{ linkedCount(t)>1?'Shared total':'Total' }}</span>
@@ -111,8 +133,6 @@
            }
            @if (linkedCount(t)>1) {<span>Linked · {{ linkedCount(t) }} tables</span>}
          </button>
-         @if (t.status==='occupied' && t.sessionId && permissions.hasPermission('orders:read')) {
-           <a [routerLink]="['/ticket/session', t.sessionId]" [queryParams]="{outlet: scope()?.outlet}">Open ticket</a>
          }
          </div>
        }

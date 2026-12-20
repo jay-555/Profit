@@ -1757,6 +1757,9 @@ public sealed class OrderHttpAuthenticationTests
         public int Reads { get; private set; }
         public Task<SendRoundResult> SendRoundAsync(Guid tenant,Guid outlet,Guid actor,Guid session,SendRoundRequest request,CancellationToken ct)
         { Sends.Add((tenant,outlet,actor,session,request)); return Task.FromResult(send(request)); }
+        public List<(Guid Session,Guid Order,bool Print)> DraftSends { get; } = [];
+        public Task<SendRoundResult> SendDraftAsync(Guid tenant,Guid outlet,Guid actor,Guid session,Guid order,bool print,CancellationToken ct)
+        { DraftSends.Add((session,order,print)); return Task.FromResult(new SendRoundResult(201,EmptyTicket(Table))); }
         public Task<TicketResult> TicketAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct)
         { Reads++; return Task.FromResult(new TicketResult(200,EmptyTicket(session))); }
     }
@@ -1809,6 +1812,31 @@ public sealed class OrderHttpAuthenticationTests
         using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/kot-tickets/{Guid.NewGuid()}/reprint",new{operationId=Guid.NewGuid()});
         Assert.Equal((HttpStatusCode)expected,response.StatusCode);
         Assert.Empty(tickets.Reprints);
+    }
+
+    [Fact]
+    public async Task SendingAnOlderRoundPassesTheTableRoundAndPrintToTheRepository()
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory("owner",ordersEnabled:true,kotEnabled:true,tickets:tickets);
+        using var client=ScopedClient(factory);
+        var round=Guid.NewGuid();
+        using var response=await client.PostAsJsonAsync(TicketRoute(Table)+$"/rounds/{round}/send",new{print=true});
+        Assert.Equal(HttpStatusCode.Created,response.StatusCode);
+        Assert.Equal((Table,round,true),tickets.DraftSends.Single());
+    }
+
+    [Theory]
+    [InlineData("viewer",true,403)]
+    [InlineData("owner",false,503)]
+    public async Task SendingAnOlderRoundIsRefusedBeforeTheRepository(string role,bool kotEnabled,int expected)
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory(role,ordersEnabled:true,kotEnabled:kotEnabled,tickets:tickets);
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync(TicketRoute(Table)+$"/rounds/{Guid.NewGuid()}/send",new{print=false});
+        Assert.Equal((HttpStatusCode)expected,response.StatusCode);
+        Assert.Empty(tickets.DraftSends);
     }
 
     [Fact]

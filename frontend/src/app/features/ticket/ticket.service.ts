@@ -19,6 +19,9 @@ export class TicketService {
   sendRound(scope: OrderScope, session: string, body: SendRoundBody) {
     return this.http.post<SendRoundResponse>(this.url(session) + '/rounds', body, { ...this.options(scope), observe: 'response' });
   }
+  sendDraft(scope: OrderScope, session: string, orderId: string, print: boolean) {
+    return this.http.post<SendRoundResponse>(this.url(session) + '/rounds/' + encodeURIComponent(orderId) + '/send', { print }, { ...this.options(scope), observe: 'response' });
+  }
   cancelItem(scope: OrderScope, itemId: string, body: CancelItemBody) {
     return this.http.post<SendRoundResponse>(environment.apiBaseUrl + '/tenants/current/dining/order-items/' + encodeURIComponent(itemId) + '/cancel',
       body, { ...this.options(scope), observe: 'response' });

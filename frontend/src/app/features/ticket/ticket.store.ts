@@ -3,7 +3,7 @@ import { Injectable, InjectionToken, computed, inject, signal } from '@angular/c
 import { firstValueFrom } from 'rxjs';
 import { OrderScope } from '../../core/models/order.models';
 import { TicketService } from './ticket.service';
-import { CancelItemBody, DiningTicket } from './ticket.models';
+import { CancelItemBody, DiningTicket, normaliseTicket } from './ticket.models';
 import {
   Cart, CartLine, CartStorage, addLine, cartCount, cartKey, cartTotal, changeQuantity, emptyCart, loadCart, newId,
   removeLine, roundSent, saveCart, sendBody, setNotes,
@@ -88,7 +88,7 @@ export class TicketStore {
     try {
       const ticket = await firstValueFrom(this.api.ticket(scope, session));
       if (this.session !== session) return;
-      this.ticket.set(ticket);
+      this.ticket.set(normaliseTicket(ticket));
       // The server already holds this round, so the earlier send landed even though the reply was lost.
       if (roundSent(ticket, this.cart().roundId)) { this.setCart(emptyCart()); this.sendState.set('idle'); this.error.set(''); }
     } catch (e) {
@@ -137,7 +137,7 @@ export class TicketStore {
     const session = this.session;
     try {
       const res = await firstValueFrom(this.api.cancelItem(this.scope, itemId, body));
-      if (this.session === session) this.ticket.set(res.body!.ticket);
+      if (this.session === session) this.ticket.set(normaliseTicket(res.body!.ticket));
       return { status: 'done' };
     } catch (e) {
       const code = cancelCode(e);
@@ -147,6 +147,23 @@ export class TicketStore {
       }
       return { status: 'unknown', code: '', message: 'No answer from the server. The cancel may or may not have gone through. Tap Check and retry; it will not cancel twice.' };
     }
+  }
+
+  readonly sendingOlder = signal<string | null>(null);
+  /** Sends an older round that was never sent from the previous screens. Safe to tap again: an already-sent round just refreshes. */
+  async sendOlder(orderId: string, print: boolean): Promise<boolean> {
+    if (!this.scope || this.sendingOlder() || this.locked()) return false;
+    const session = this.session;
+    this.sendingOlder.set(orderId); this.error.set('');
+    try {
+      const res = await firstValueFrom(this.api.sendDraft(this.scope, session, orderId, print));
+      if (this.session === session) this.ticket.set(normaliseTicket(res.body!.ticket));
+      return true;
+    } catch (e) {
+      this.error.set(describe(e));
+      if (e instanceof HttpErrorResponse && e.status >= 400 && e.status < 500) await this.refresh();
+      return false;
+    } finally { this.sendingOlder.set(null); }
   }
 
   private readonly reprintIds = new Map<string, string>();
@@ -161,7 +178,7 @@ export class TicketStore {
     try {
       const res = await firstValueFrom(this.api.reprint(this.scope, kitchenTicketId, operationId));
       this.reprintIds.delete(kitchenTicketId);
-      this.ticket.set(res.body!.ticket);
+      this.ticket.set(normaliseTicket(res.body!.ticket));
       return true;
     } catch (e) {
       if (e instanceof HttpErrorResponse && e.status >= 400 && e.status < 500) this.reprintIds.delete(kitchenTicketId);
@@ -177,7 +194,7 @@ export class TicketStore {
     try {
       const res = await firstValueFrom(this.api.sendRound(scope, session, sendBody(this.cart(), roundId, print)));
       if (this.session !== session) return 'ignored';
-      this.ticket.set(res.body!.ticket);
+      this.ticket.set(normaliseTicket(res.body!.ticket));
       this.setCart(emptyCart());
       this.sendState.set('idle');
       return 'sent';

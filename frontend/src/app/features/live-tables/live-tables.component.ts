@@ -23,7 +23,7 @@ import { CurrencyPipe } from '@angular/common';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { SessionOrderSummary } from '../../core/models/order.models';
 import { WaiterSessionSummaryComponent } from '../waiter/waiter-session-summary.component';
-import { uniqueSessions, aggregateSummaries, tileState, TILE_LABEL } from './session-summary';
+import { uniqueSessions, aggregateSummaries, tileState, TILE_LABEL, elapsedLabel } from './session-summary';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
  selector:'app-live-tables', standalone:true, imports:[OperationsHeaderComponent,FloorFilterComponent,RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent,WaiterSessionSummaryComponent],
@@ -61,6 +61,19 @@ export class LiveTablesComponent {
  readonly sessionIds=computed(()=>uniqueSessions(this.rows()));
  readonly summaries=computed(()=>{const r=this.summaryResult();return r&&r.floor===this.current()&&r.scope===this.scope()?r:null;});
  readonly tileState=tileState;
+ private readonly clock=signal(Date.now());
+ private readonly clockTimer=setInterval(()=>this.clock.set(Date.now()),30000);
+ readonly elapsed=(row:SessionOrderSummary)=>elapsedLabel(row.openedAt,this.clock());
+ /** Counts for the colour key above the floor, over every table in the outlet (not just the filtered view). */
+ readonly legend=computed(()=>{
+  const counts={available:0,running:0,not_sent:0,food_ready:0,bill_printed:0,cleaning:0};
+  for(const t of this.rows()){
+   if(t.status==='available')counts.available++;
+   else if(t.status==='cleaning')counts.cleaning++;
+   else if(t.status==='occupied'){const s=t.sessionId?this.summaryMap().get(t.sessionId):undefined;const st=s?tileState(s):'empty';counts[st==='empty'?'running':st]++;}
+  }
+  return counts;
+ });
  tileLabel=(row:SessionOrderSummary)=>TILE_LABEL[tileState(row)];
  readonly summaryMap=computed(()=>new Map((this.summaries()?.state==='ready'?this.summaries()?.rows??[]:[]).map(r=>[r.sessionId,r])));
  readonly orderTotals=computed(()=>this.summaries()?.state==='ready'?aggregateSummaries(this.sessionIds(),this.summaries()!.rows):null);
@@ -270,7 +283,7 @@ export class LiveTablesComponent {
      onCleanup(()=>sub.unsubscribe());
    });
    const release=this.outlets.registerBlocker(()=>this.busy()||this.waiterOpening()||this.waiterRetrieving());
-   this.destroyRef.onDestroy(()=>{this.destroyed=true;release();});
+   this.destroyRef.onDestroy(()=>{this.destroyed=true;clearInterval(this.clockTimer);release();});
    effect(()=>{this.scope();untracked(()=>{this.feedback.set(null);this.closeWaiterSession();this.scopedOpening.discardOutside(this.waiterScopeKey());this.clearFilters();});});
    effect(onCleanup=>{
      const s=this.scope();

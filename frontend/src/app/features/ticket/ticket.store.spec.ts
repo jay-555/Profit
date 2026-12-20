@@ -41,6 +41,16 @@ describe('Table ticket store', () => {
     expect(api.sendRound.calls.mostRecent().args[2].print).toBeTrue();
     expect(data.size).toBe(0);
   });
+  it('still shows a sent round when an older API leaves out lists', async () => {
+    await start();
+    const old = ticket(['r']) as unknown as { rounds: Record<string, unknown>[] };
+    delete old.rounds[0]['cancellations']; delete old.rounds[0]['prints']; delete old.rounds[0]['lines'];
+    api.sendRound.and.returnValue(reply(old as unknown as DiningTicket));
+    expect(await store.send(false)).toBe('sent');
+    expect(store.sendState()).toBe('idle');
+    const r = store.ticket()!.rounds[0];
+    expect([r.lines, r.cancellations, r.prints]).toEqual([[], [], []]);
+  });
   it('KOT sends without asking for a print', async () => {
     await start();
     api.sendRound.and.returnValue(reply(ticket(['r'])));

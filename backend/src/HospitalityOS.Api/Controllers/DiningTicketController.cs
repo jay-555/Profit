@@ -46,6 +46,23 @@ public sealed class DiningTicketController(IDiningTicketRepository repository,IT
         }catch(LiveDiningAccessException){return Forbid();}
     }
 
+    /// <summary>Sends an older not-yet-sent round on this table (made on the previous screens) to the kitchen.</summary>
+    [HttpPost("rounds/{orderId:guid}/send")] [RequirePermission(Permissions.OrdersCreate)] [RequirePermission(Permissions.KotCreate)]
+    public async Task<IActionResult> SendDraft(Guid sessionId,Guid orderId,SendDraftBody body,CancellationToken ct)
+    {
+        if(Scope() is not var (t,o,u)) return Forbid();
+        if(!OrdersEnabled() || !KotEnabled()) return Problem(statusCode:503,detail:"Sending to the kitchen is not enabled.");
+        try{
+            var result=await repository.SendDraftAsync(t,o,u,sessionId,orderId,body?.Print??false,ct);
+            if(result.StatusCode==201) await PublishAsync(t,o);
+            return result.StatusCode switch{
+                201 => StatusCode(201,new SendRoundResponse(false,result.Ticket!)),
+                200 => Ok(new SendRoundResponse(true,result.Ticket!)),
+                _ => Refusal(result)
+            };
+        }catch(LiveDiningAccessException){return Forbid();}
+    }
+
     /// <summary>Cancels some or all of one sent item. After cooking starts a manager must approve, either by holding the right or by entering their employee id and PIN.</summary>
     [HttpPost("~/api/tenants/current/dining/order-items/{itemId:guid}/cancel")] [RequirePermission(Permissions.OrdersUpdate)]
     [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("pin")]
@@ -111,3 +128,4 @@ public sealed record SendRoundResponse(bool Replayed,DiningTicket Ticket);
 
 public sealed record CancelItemBody(Guid OperationId,int Quantity,string? ReasonCode,string? Note,string? Outcome,string? ApproverEmployeeId,string? ApproverPin);
 public sealed record ReprintBody(Guid OperationId);
+public sealed record SendDraftBody(bool Print=false);
