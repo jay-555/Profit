@@ -178,8 +178,11 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             var next=LiveDiningRules.Next(status,action,active);
             if(current!=version || next is null) return new(409,"Table changed or transition is invalid. Refresh and retry.");
             if(action==LiveTableAction.Open) {
-                var consolidated = scopedOpen && string.Equals(
-                    configuration[$"Billing:Policies:{tenant:D}:{outlet:D}:SessionOpeningEnabled"], "true", StringComparison.OrdinalIgnoreCase);
+                // Tables open in session billing mode (one bill for the whole table) when the outlet turns on the table bill,
+                // or when a waiter opens through the scoped path with session opening enabled. A table's mode never changes later.
+                var consolidated = (scopedOpen && string.Equals(
+                    configuration[$"Billing:Policies:{tenant:D}:{outlet:D}:SessionOpeningEnabled"], "true", StringComparison.OrdinalIgnoreCase))
+                    || string.Equals(configuration[$"Billing:Policies:{tenant:D}:{outlet:D}:TableBillEnabled"], "true", StringComparison.OrdinalIgnoreCase);
                 await using var insert=Sql(consolidated
                     ? "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,billing_mode) VALUES(@tenant,@outlet,@table,@guests,@actor,'session') RETURNING id"
                     : "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tenant,@outlet,@table,@guests,@actor) RETURNING id");

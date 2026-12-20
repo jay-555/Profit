@@ -41,13 +41,32 @@ public sealed partial class BillingRepository : ISessionBillRequests
             or OverflowException or InvalidCastException or System.Text.Json.JsonException) { return new(BillingOutcome.Unavailable); }
     }
 
+    private static readonly string[] WaiterPermissions =
+        [Permissions.TablesRead, Permissions.OrdersRead, Permissions.DiningPayableRead, Permissions.DiningBillRequest];
+    // The cashier or owner at the ticket asks for the table bill with the rights they already hold.
+    private static readonly string[] CashierPermissions =
+        [Permissions.TablesRead, Permissions.OrdersRead, Permissions.BillingRead, Permissions.BillingCheckout];
+
     public Task<BillingResult<BillRequestReceipt>> RequestAsync(BillingScope scope, Guid sessionId,
-        RequestSessionBill request, CancellationToken ct)
+        RequestSessionBill request, CancellationToken ct) => RequestCoreAsync(scope, sessionId, request, WaiterPermissions, ct);
+
+    public Task<BillingResult<BillRequestReceipt>> CashierRequestAsync(BillingScope scope, Guid sessionId,
+        RequestSessionBill request, CancellationToken ct) => RequestCoreAsync(scope, sessionId, request, CashierPermissions, ct);
+
+    public Task<BillingResult<WaiterBillStatus>> CashierStatusAsync(BillingScope scope, Guid sessionId, CancellationToken ct)
+        => StatusCoreAsync(scope, sessionId, CashierPermissions, ct);
+
+    /// <summary>The current revision and payable amount of a table, for a cashier who holds the billing rights.</summary>
+    public Task<BillingResult<SessionEstimate>> CashierEstimateAsync(BillingScope scope, Guid sessionId, CancellationToken ct)
+        => WithRequestScope<SessionEstimate>(scope, CashierPermissions, IsolationLevel.ReadCommitted,
+            tx => ReadEstimateAsync(tx.Connection!, tx, scope, sessionId, ct), ct);
+
+    private Task<BillingResult<BillRequestReceipt>> RequestCoreAsync(BillingScope scope, Guid sessionId,
+        RequestSessionBill request, string[] permissions, CancellationToken ct)
     {
         if (sessionId == Guid.Empty || !BillRequestPolicy.Valid(request))
             return Task.FromResult(new BillingResult<BillRequestReceipt>(BillingOutcome.Invalid));
-        return WithRequestScope<BillRequestReceipt>(scope,
-            [Permissions.TablesRead, Permissions.OrdersRead, Permissions.DiningPayableRead, Permissions.DiningBillRequest],
+        return WithRequestScope<BillRequestReceipt>(scope, permissions,
             IsolationLevel.ReadCommitted, async tx =>
         {
             var c = tx.Connection!;
@@ -121,8 +140,10 @@ public sealed partial class BillingRepository : ISessionBillRequests
     }
 
     public Task<BillingResult<WaiterBillStatus>> StatusAsync(BillingScope scope, Guid sessionId, CancellationToken ct)
-        => WithRequestScope<WaiterBillStatus>(scope,
-            [Permissions.TablesRead, Permissions.OrdersRead, Permissions.DiningPayableRead, Permissions.DiningBillRequest],
+        => StatusCoreAsync(scope, sessionId, WaiterPermissions, ct);
+
+    private Task<BillingResult<WaiterBillStatus>> StatusCoreAsync(BillingScope scope, Guid sessionId, string[] permissions, CancellationToken ct)
+        => WithRequestScope<WaiterBillStatus>(scope, permissions,
             IsolationLevel.RepeatableRead, async tx =>
         {
             await using var cmd = ScopedCommand(tx, scope, """
@@ -130,7 +151,8 @@ public sealed partial class BillingRepository : ISessionBillRequests
                     WHEN r.status='issued' THEN 'issued'
                     WHEN r.status='invalidated' THEN 'stale'
                     WHEN r.status IS NULL THEN 'none'
-                    WHEN public.bill_request_blocker(s.id) IS NULL THEN 'ready' ELSE 'waiting' END, r.revision
+                    WHEN public.bill_request_blocker(s.id) IS NULL THEN 'ready' ELSE 'waiting' END, r.revision,
+                    (SELECT b.id FROM public.restaurant_bills b WHERE b.session_id=s.id AND b.tenant_id=s.tenant_id AND b.outlet_id=s.outlet_id ORDER BY b.issued_at DESC LIMIT 1)
                 FROM public.dining_sessions s LEFT JOIN LATERAL (
                     SELECT status,revision FROM public.session_bill_requests
                     WHERE session_id=s.id ORDER BY (status='issued') DESC,(status='pending') DESC,requested_at DESC LIMIT 1
@@ -142,7 +164,7 @@ public sealed partial class BillingRepository : ISessionBillRequests
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             if (!await reader.ReadAsync(ct)) return new(BillingOutcome.NotFound);
             return new(BillingOutcome.Success, new(sessionId, reader.GetString(0),
-                reader.IsDBNull(1) ? null : reader.GetString(1)));
+                reader.IsDBNull(1) ? null : reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetGuid(2)));
         }, ct);
 
     public Task<BillingResult<BillQueuePage>> QueueAsync(BillingScope scope, int offset, int limit, CancellationToken ct)
