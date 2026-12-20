@@ -22,9 +22,7 @@ public sealed partial class BillingRepository
             await using var c = new NpgsqlConnection(cs);
             await c.OpenAsync(ct);
             await using var tx = await c.BeginTransactionAsync(ct);
-            await LiveDiningRepository.Authorize(c, tx, scope.TenantId, scope.OutletId, scope.ActorId, Permissions.BillingCheckout, ct);
-            await LiveDiningRepository.Authorize(c, tx, scope.TenantId, scope.OutletId, scope.ActorId, Permissions.PaymentsCollect, ct);
-            await LiveDiningRepository.Authorize(c, tx, scope.TenantId, scope.OutletId, scope.ActorId, Permissions.BillingRead, ct);
+            await LiveDiningRepository.AuthorizeAll(c, tx, scope.TenantId, scope.OutletId, scope.ActorId,[Permissions.BillingCheckout,Permissions.PaymentsCollect,Permissions.BillingRead],ct);
             try
             {
                 await LiveDiningRepository.Authorize(c, tx, scope.TenantId, scope.OutletId, scope.ActorId, Permissions.OrdersUpdate, ct);

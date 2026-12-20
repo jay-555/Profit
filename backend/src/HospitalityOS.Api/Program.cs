@@ -40,6 +40,9 @@ builder.Services.AddSignalR(options => {
 builder.Services.AddScoped<HospitalityOS.Api.Realtime.LiveTableSubscriptionAccess>();
 builder.Services.AddSingleton<HospitalityOS.Api.Realtime.LiveTableSubscriptions>();
 builder.Services.AddScoped<HospitalityOS.Api.Realtime.LiveTableNotifier>();
+builder.Services.AddSingleton<HospitalityOS.Api.Realtime.LiveTableNotificationQueue>();
+builder.Services.AddScoped<HospitalityOS.Api.Realtime.LiveTableNotificationSender>();
+builder.Services.AddHostedService<HospitalityOS.Api.Realtime.LiveTableNotificationWorker>();
 builder.Services.AddScoped<HospitalityOS.Application.Abstractions.Tenancy.IApprovalPinVerifier,HospitalityOS.Api.Authorization.ApprovalPinVerifier>();
 builder.Services.PostConfigure<JwtBearerOptions>(
     JwtBearerDefaults.AuthenticationScheme, options =>

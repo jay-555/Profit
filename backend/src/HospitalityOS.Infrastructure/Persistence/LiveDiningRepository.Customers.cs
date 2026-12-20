@@ -24,8 +24,7 @@ public sealed partial class LiveDiningRepository
             await using var transaction = await connection.BeginTransactionAsync(ct);
             if (scoped)
             {
-                await Authorize(connection,transaction,tenant,outlet,actor,Permissions.TablesRead,ct);
-                await Authorize(connection,transaction,tenant,outlet,actor,Permissions.DiningCustomerRead,ct);
+                await AuthorizeAll(connection,transaction,tenant,outlet,actor,[Permissions.TablesRead,Permissions.DiningCustomerRead],ct);
                 if (DiningCustomerRules.NormalizePhone(phone) != phone) throw new LiveDiningAccessException();
             }
             else await Authorize(connection, transaction, tenant, outlet, actor, Permissions.GuestsRead, ct);
@@ -58,8 +57,7 @@ public sealed partial class LiveDiningRepository
         {
             await using var connection=Connection();await connection.OpenAsync(ct);
             await using var transaction=await connection.BeginTransactionAsync(ct);
-            await Authorize(connection,transaction,tenant,outlet,actor,Permissions.TablesRead,ct);
-            await Authorize(connection,transaction,tenant,outlet,actor,scoped?Permissions.DiningCustomerRead:Permissions.GuestsRead,ct);
+            await AuthorizeAll(connection,transaction,tenant,outlet,actor,[Permissions.TablesRead,scoped?Permissions.DiningCustomerRead:Permissions.GuestsRead],ct);
             await using var command=Command(connection,transaction,"""
                 SELECT rc.phone,rc.display_name FROM public.dining_sessions s
                 LEFT JOIN public.dining_session_customers sc ON sc.session_id=s.id AND sc.tenant_id=s.tenant_id AND sc.outlet_id=s.outlet_id

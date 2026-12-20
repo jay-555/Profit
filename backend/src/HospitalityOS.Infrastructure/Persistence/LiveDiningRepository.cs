@@ -84,21 +84,47 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
         exception.SqlState == PostgresErrorCodes.UndefinedFunction
         && exception.MessageText.Contains("effective_permissions", StringComparison.Ordinal);
 
-    internal static async Task Authorize(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,string permission,CancellationToken ct)
+    internal static Task Authorize(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,string permission,CancellationToken ct)
+        => AuthorizeAll(c,tx,tenant,outlet,actor,[permission],ct);
+
+    // Databases (by connection string) where the outlet-scoped permission function has answered. There the tenant guard and the
+    // permission check go out as one batch: one round trip instead of four. Older databases keep the savepoint fallback below.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,bool> outletPermissionsAvailable=new();
+
+    /// <summary>Checks that the actor holds every one of <paramref name="permissions"/> in this outlet.</summary>
+    internal static async Task AuthorizeAll(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,string[] permissions,CancellationToken ct)
     {
-        if (!Permissions.All.Contains(permission)) throw new LiveDiningAccessException();
+        if (permissions.Length == 0 || permissions.Any(p => !Permissions.All.Contains(p))) throw new LiveDiningAccessException();
         // Role/override/assignment mutations through the application lock the tenant
         // exclusively. Acquire the shared tenant lock BEFORE evaluating permissions,
         // so a READ COMMITTED request queued behind revocation sees the new grants.
-        await using(var guard=Command(c,tx,"SELECT id FROM public.tenants WHERE id=@tenant AND is_active FOR SHARE",tenant,outlet,actor))
-            if(await guard.ExecuteScalarAsync(ct) is null) throw new LiveDiningAccessException();
+        // A batch runs its statements in order, each with its own snapshot, so this still holds when they share a round trip.
+        const string guardSql = "SELECT id FROM public.tenants WHERE id=@tenant AND is_active FOR SHARE";
         const string membershipPermissions = "hospitality_private.effective_permissions(m.id)";
         const string outletPermissions = "hospitality_private.effective_permissions(m.id, o.id)";
+        if (outletPermissionsAvailable.ContainsKey(c.ConnectionString))
+        {
+            await using var batch = new NpgsqlBatch(c, tx);
+            var guard = new NpgsqlBatchCommand(guardSql);
+            guard.Parameters.AddWithValue("tenant", tenant);
+            batch.BatchCommands.Add(guard);
+            var check = new NpgsqlBatchCommand(PermissionSql(outletPermissions));
+            AddPermissionParameters(check.Parameters);
+            batch.BatchCommands.Add(check);
+            await using var rd = await batch.ExecuteReaderAsync(ct);
+            if (!await rd.ReadAsync(ct)) throw new LiveDiningAccessException();
+            if (!await rd.NextResultAsync(ct) || !await rd.ReadAsync(ct)) throw new LiveDiningAccessException();
+            return;
+        }
+
+        await using(var guard=Command(c,tx,guardSql,tenant,outlet,actor))
+            if(await guard.ExecuteScalarAsync(ct) is null) throw new LiveDiningAccessException();
         await tx.SaveAsync("live_perm", ct);
         try
         {
             if (!await HasPermission(outletPermissions)) throw new LiveDiningAccessException();
             await tx.ReleaseAsync("live_perm", ct);
+            outletPermissionsAvailable.TryAdd(c.ConnectionString, true);
         }
         catch (PostgresException ex) when (OutletScopedPermissionsMissing(ex))
         {
@@ -109,22 +135,32 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
 
         async Task<bool> HasPermission(string permissionsCall)
         {
-            await using var cmd = Command(c, tx, $"""
-                SELECT 1 FROM public.tenants t JOIN public.outlets o ON o.tenant_id=t.id
-                JOIN public.tenant_members m ON m.tenant_id=t.id
-                JOIN public.tenant_roles r ON r.id=m.role_id AND r.tenant_id=m.tenant_id
-                WHERE t.id=@tenant AND t.is_active AND o.id=@outlet AND o.is_active
-                  AND m.user_id=@actor AND m.is_active
-                  AND @permission = ANY({permissionsCall})
-                  AND (m.role='owner' OR EXISTS (
-                      SELECT 1 FROM public.staff_outlet_assignments a
-                      WHERE a.tenant_id=t.id AND a.member_id=m.id AND a.outlet_id=o.id
-                  ))
-                FOR SHARE OF o,m,r
-                """, tenant, outlet, actor);
-            cmd.Parameters.AddWithValue("permission", permission);
+            await using var cmd = new NpgsqlCommand(PermissionSql(permissionsCall), c, tx);
+            AddPermissionParameters(cmd.Parameters);
             return await cmd.ExecuteScalarAsync(ct) is not null;
         }
+
+        void AddPermissionParameters(NpgsqlParameterCollection parameters)
+        {
+            parameters.AddWithValue("tenant", tenant);
+            parameters.AddWithValue("outlet", outlet);
+            parameters.AddWithValue("actor", actor);
+            parameters.AddWithValue("permissions", permissions);
+        }
+
+        static string PermissionSql(string permissionsCall) => $"""
+            SELECT 1 FROM public.tenants t JOIN public.outlets o ON o.tenant_id=t.id
+            JOIN public.tenant_members m ON m.tenant_id=t.id
+            JOIN public.tenant_roles r ON r.id=m.role_id AND r.tenant_id=m.tenant_id
+            WHERE t.id=@tenant AND t.is_active AND o.id=@outlet AND o.is_active
+              AND m.user_id=@actor AND m.is_active
+              AND @permissions <@ {permissionsCall}
+              AND (m.role='owner' OR EXISTS (
+                  SELECT 1 FROM public.staff_outlet_assignments a
+                  WHERE a.tenant_id=t.id AND a.member_id=m.id AND a.outlet_id=o.id
+              ))
+            FOR SHARE OF o,m,r
+            """;
     }
     public async Task<IReadOnlyList<LiveTableDto>> ReadAsync(Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
     {
@@ -178,9 +214,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             await using var c=Connection(); await c.OpenAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
             if (scopedOpen)
             {
-                await Authorize(c,tx,tenant,outlet,actor,Permissions.TablesRead,ct);
-                await Authorize(c,tx,tenant,outlet,actor,Permissions.DiningOpenSession,ct);
-                await Authorize(c,tx,tenant,outlet,actor,Permissions.DiningCustomerAttach,ct);
+                await AuthorizeAll(c,tx,tenant,outlet,actor,[Permissions.TablesRead,Permissions.DiningOpenSession,Permissions.DiningCustomerAttach],ct);
             }
             else
             {
