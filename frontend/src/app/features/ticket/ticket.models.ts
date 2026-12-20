@@ -14,6 +14,18 @@ export interface TicketLine {
   kitchenStatus: string;
 }
 export interface TicketKitchenTicket { id: string; stationId: string; stationName: string; status: string; version: number; }
+/** A dish cancelled after it was sent. outcome is no_charge or charge. */
+export interface TicketCancellation {
+  itemId: string;
+  itemName: string;
+  quantity: number;
+  reasonCode: string;
+  note: string | null;
+  outcome: string;
+  kitchenStatus: string;
+  at: string;
+  requestedBy: string;
+}
 export interface TicketRound {
   orderId: string;
   kotNumber: number;
@@ -22,6 +34,7 @@ export interface TicketRound {
   sentAt: string | null;
   lines: TicketLine[];
   kitchenTickets: TicketKitchenTicket[];
+  cancellations: TicketCancellation[];
 }
 export interface DiningTicket {
   sessionId: string;
@@ -53,3 +66,27 @@ export interface SendRoundBody {
 export type SendRefusal =
   | 'invalid_round' | 'round_conflict' | 'price_changed' | 'item_unavailable'
   | 'no_station' | 'session_closed' | 'bill_issued';
+
+export const CANCEL_REASONS = [
+  { code: 'changed_mind', label: 'Guest changed mind' },
+  { code: 'wrong_item', label: 'Wrong item' },
+  { code: 'out_of_stock', label: 'Out of stock' },
+  { code: 'long_wait', label: 'Long wait' },
+  { code: 'quality_issue', label: 'Quality issue' },
+  { code: 'other', label: 'Other' },
+] as const;
+export type CancelReason = typeof CANCEL_REASONS[number]['code'];
+
+export interface CancelItemBody {
+  operationId: string;
+  quantity: number;
+  reasonCode: CancelReason;
+  note: string | null;
+  outcome: 'no_charge' | 'charge';
+  approverEmployeeId?: string;
+  approverPin?: string;
+}
+/** Refusal codes the server sends with a 4xx on a cancel. */
+export type CancelRefusal =
+  | 'invalid_cancel' | 'approval_required' | 'approval_invalid' | 'already_cancelled' | 'not_cancellable'
+  | 'operation_conflict' | 'session_closed' | 'bill_issued' | 'not_found';

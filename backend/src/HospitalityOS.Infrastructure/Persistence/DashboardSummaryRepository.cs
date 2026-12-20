@@ -197,7 +197,7 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
                 (
                     SELECT COALESCE(SUM((oi.unit_price * oi.quantity * 100)::bigint), 0)::bigint
                     FROM public.restaurant_order_items oi
-                    WHERE oi.order_id = o.id
+                    WHERE oi.order_id = o.id AND oi.voided_at IS NULL
                 )
                 """;
             bool takeawayReady;
@@ -222,7 +222,7 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
                            END
                        ), 'none') AS kot_status,
                        {ticketTotal} AS est_total_minor,
-                       (SELECT COALESCE(SUM(oi.quantity), 0)::int FROM public.restaurant_order_items oi WHERE oi.order_id = o.id) AS item_count,
+                       (SELECT COALESCE(SUM(oi.quantity), 0)::int FROM public.restaurant_order_items oi WHERE oi.order_id = o.id AND oi.voided_at IS NULL) AS item_count,
                        o.created_at
                 FROM public.restaurant_orders o
                 JOIN public.outlets outl ON outl.id = o.outlet_id AND outl.tenant_id = o.tenant_id

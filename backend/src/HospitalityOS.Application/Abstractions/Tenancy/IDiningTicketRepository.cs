@@ -8,8 +8,11 @@ public sealed record SendRoundRequest(Guid RoundId,IReadOnlyList<SendRoundLine> 
 
 public sealed record TicketLine(Guid ItemId,Guid MenuItemId,Guid? VariantId,string ItemName,string? VariantName,int Quantity,string? Notes,IReadOnlyList<string> Modifiers,IReadOnlyList<Guid> ModifierOptionIds,decimal LineTotal,string KitchenStatus);
 
+/// <summary>A dish (or part of its quantity) cancelled after the KOT was sent. <see cref="Outcome"/> is no_charge or charge.</summary>
+public sealed record TicketCancellation(Guid ItemId,string ItemName,int Quantity,string ReasonCode,string? Note,string Outcome,string KitchenStatus,DateTimeOffset At,Guid RequestedBy);
+
 /// <summary>One send. <see cref="KotNumber"/> counts sends on this table from 1.</summary>
-public sealed record TicketRound(Guid OrderId,int KotNumber,string Status,Guid SentBy,DateTimeOffset? SentAt,IReadOnlyList<TicketLine> Lines,IReadOnlyList<KotTicket> KitchenTickets);
+public sealed record TicketRound(Guid OrderId,int KotNumber,string Status,Guid SentBy,DateTimeOffset? SentAt,IReadOnlyList<TicketLine> Lines,IReadOnlyList<KotTicket> KitchenTickets,IReadOnlyList<TicketCancellation> Cancellations);
 
 /// <summary>The table ticket: every sent round on a session, newest last. Old-screen drafts are counted but not listed.</summary>
 public sealed record DiningTicket(Guid SessionId,bool SessionOpen,bool BillIssued,long TicketVersion,decimal Subtotal,int UnsentDraftCount,IReadOnlyList<TicketRound> Rounds);
@@ -22,10 +25,43 @@ public sealed record TicketResult(int StatusCode,DiningTicket? Ticket=null,strin
 /// </summary>
 public sealed record SendRoundResult(int StatusCode,DiningTicket? Ticket=null,string? Error=null,string? Code=null,bool Replayed=false);
 
+/// <summary>
+/// Cancels some or all of one sent item. <see cref="ApprovedBy"/> is set only by the server after it has checked a
+/// manager's PIN; it is never read from the request body.
+/// </summary>
+public sealed record CancelItemRequest(Guid OperationId,int Quantity,string ReasonCode,string? Note,string Outcome,Guid? ApprovedBy);
+
+/// <summary>
+/// Result of a cancel. <see cref="Code"/> names a refusal the screen can act on: invalid_cancel, approval_required,
+/// approval_invalid, already_cancelled, not_cancellable, operation_conflict, session_closed, bill_issued.
+/// </summary>
+public sealed record CancelItemResult(int StatusCode,DiningTicket? Ticket=null,string? Error=null,string? Code=null,bool Replayed=false);
+
 public interface IDiningTicketRepository
 {
+    Task<CancelItemResult> CancelItemAsync(Guid tenant,Guid outlet,Guid actor,Guid item,CancelItemRequest request,CancellationToken ct);
     Task<SendRoundResult> SendRoundAsync(Guid tenant,Guid outlet,Guid actor,Guid session,SendRoundRequest request,CancellationToken ct);
     Task<TicketResult> TicketAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct);
+}
+
+public static class CancelRules
+{
+    public static readonly IReadOnlyList<string> Reasons=["changed_mind","wrong_item","out_of_stock","long_wait","quality_issue","other"];
+
+    /// <summary>Returns why the request is malformed, or null when it can be processed.</summary>
+    public static string? Problem(CancelItemRequest? request)
+    {
+        if(request is null || request.OperationId==Guid.Empty) return "A cancel id is required.";
+        if(request.Quantity is < 1 or > 99) return "Quantity must be 1 to 99.";
+        if(!Reasons.Contains(request.ReasonCode)) return "Choose a reason.";
+        if(request.Note is { Length: > 500 }) return "The note can be at most 500 characters.";
+        if(request.ReasonCode=="other" && string.IsNullOrWhiteSpace(request.Note)) return "Write a short note for the reason Other.";
+        if(request.Outcome is not ("no_charge" or "charge")) return "Choose whether the guest is charged.";
+        return null;
+    }
+
+    /// <summary>Before cooking starts anyone who can edit orders may cancel; after that a manager must approve, and may choose to charge.</summary>
+    public static bool NeedsManager(string kitchenStatus) => kitchenStatus!="queued";
 }
 
 public static class SendRoundRules
@@ -68,4 +104,11 @@ public static class SendRoundRules
 
     /// <summary>Kitchen status shown for a line: not_sent until a KOT exists, then the KOT's own status.</summary>
     public static string KitchenStatus(string? ticketStatus) => ticketStatus ?? "not_sent";
+}
+
+/// <summary>Checks a staff member's employee id and PIN so a manager can approve a cancel on someone else's device.</summary>
+public interface IApprovalPinVerifier
+{
+    /// <summary>Returns the approver's user id, or null when the id or PIN is wrong or the PIN is locked.</summary>
+    Task<Guid?> VerifyAsync(Guid tenant,string employeeId,string pin,CancellationToken ct);
 }

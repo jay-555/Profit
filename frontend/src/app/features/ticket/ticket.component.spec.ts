@@ -23,7 +23,11 @@ describe('Table ticket screen', () => {
   let http: HttpTestingController;
   const grants = signal<string[]>(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']);
 
-  async function open() {
+  const round = (status: string) => ({ orderId: 'r1', kotNumber: 1, status: 'confirmed', sentBy: 'u', sentAt: null, kitchenTickets: [],
+    lines: [{ itemId: 'it1', menuItemId: 'i1', variantId: null, itemName: 'Dal Tadka', variantName: null, quantity: 2, notes: null, modifiers: [], modifierOptionIds: [], lineTotal: 240, kitchenStatus: status }],
+    cancellations: [{ itemId: 'it0', itemName: 'Masala Chaas', quantity: 1, reasonCode: 'changed_mind', note: null, outcome: 'no_charge', kitchenStatus: 'queued', at: '2026-12-20T10:00:00Z', requestedBy: 'u' }] });
+
+  async function open(kitchenStatus = '') {
     grants.set(grants());
     TestBed.configureTestingModule({
       imports: [TicketComponent],
@@ -41,7 +45,7 @@ describe('Table ticket screen', () => {
     fixture = TestBed.createComponent(TicketComponent);
     fixture.detectChanges();
     await Promise.resolve();
-    http.expectOne(r => r.url.endsWith('/dining/sessions/s1/ticket')).flush({ sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 0, subtotal: 0, unsentDraftCount: 0, rounds: [] });
+    http.expectOne(r => r.url.endsWith('/dining/sessions/s1/ticket')).flush({ sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 0, subtotal: 0, unsentDraftCount: 0, rounds: kitchenStatus ? [round(kitchenStatus)] : [] });
     http.expectOne(r => r.url.endsWith('/menu/categories')).flush([category]);
     http.expectOne(r => r.url.endsWith('/menu/items')).flush([item('i1', 'Dal Tadka'), item('i2', 'Sold Out Curry', { isAvailable: false })]);
     http.expectOne(r => r.url.endsWith('/orders/effective-prices')).flush({ variants: [], options: [] });
@@ -97,6 +101,55 @@ describe('Table ticket screen', () => {
     await open();
     for (const gone of ['Save', 'Confirm order', 'Draft', 'Version', 'Audit', 'Cancel order', 'Previous page', 'Next page', 'Dispatch'])
       expect(text()).not.toContain(gone);
+  });
+  it('lists a cancelled dish struck through with its reason', async () => {
+    await open('queued');
+    expect(text()).toContain('Masala Chaas');
+    expect(text()).toContain('Guest changed mind');
+    expect(text()).toContain('not charged');
+  });
+  it('lets a waiter cancel before cooking with just a reason and no manager approval', async () => {
+    grants.set([...grants(), 'orders:update']);
+    await open('queued');
+    button('Cancel')!.click();
+    fixture.detectChanges();
+    expect(text()).toContain('Why?');
+    expect(text()).not.toContain('Manager approval');
+    expect(text()).not.toContain('Charge the guest');
+  });
+  it('asks for a manager approval and the charge choice once cooking has started', async () => {
+    grants.set([...grants(), 'orders:update']);
+    await open('preparing');
+    button('Cancel')!.click();
+    fixture.detectChanges();
+    expect(text()).toContain('Manager approval');
+    expect(text()).toContain('Charge the guest');
+  });
+  it('does not ask a manager who holds the cancel right to approve their own cancel', async () => {
+    grants.set([...grants(), 'orders:update', 'orders:cancel']);
+    await open('preparing');
+    button('Cancel')!.click();
+    fixture.detectChanges();
+    expect(text()).not.toContain('Manager approval');
+  });
+  it('sends the cancel with the reason and the approver, then closes', async () => {
+    grants.set([...grants(), 'orders:update']);
+    await open('preparing');
+    button('Cancel')!.click();
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    (root.querySelector('input[name="cancel-reason"]') as HTMLInputElement).dispatchEvent(new Event('change'));
+    const [employee, pin] = Array.from(root.querySelectorAll('input[type="text"], input[type="password"]')).filter(i => (i as HTMLInputElement).closest('fieldset')?.textContent?.includes('Manager approval')) as HTMLInputElement[];
+    employee.value = 'EMP-7'; employee.dispatchEvent(new Event('input'));
+    pin.value = '123456'; pin.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    button('Cancel item')!.click();
+    const req = http.expectOne(r => r.url.endsWith('/dining/order-items/it1/cancel'));
+    expect(req.request.body).toEqual(jasmine.objectContaining({ quantity: 2, reasonCode: 'changed_mind', outcome: 'no_charge', approverEmployeeId: 'EMP-7', approverPin: '123456' }));
+    req.flush({ replayed: false, ticket: { sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 2, subtotal: 0, unsentDraftCount: 0, rounds: [] } }, { status: 200, statusText: 'OK' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(text()).not.toContain('Manager approval');
   });
   it('shows a plain access message instead of the screen without read access', async () => {
     grants.set(['menu:read']);

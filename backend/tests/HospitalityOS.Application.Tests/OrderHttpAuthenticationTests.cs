@@ -51,7 +51,7 @@ public sealed class OrderHttpAuthenticationTests
         };
     }
 
-    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null, string? fingerprintKey = null, IDiningTicketRepository? tickets = null) : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null, string? fingerprintKey = null, IDiningTicketRepository? tickets = null, IApprovalPinVerifier? approvals = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -62,6 +62,7 @@ public sealed class OrderHttpAuthenticationTests
                 if (billing is not null) { services.RemoveAll<IBillingRepository>(); services.AddSingleton(billing); }
                 if (kot is not null) { services.RemoveAll<IKotRepository>(); services.AddSingleton(kot); }
                 if (tickets is not null) { services.RemoveAll<IDiningTicketRepository>(); services.AddSingleton(tickets); }
+                if (approvals is not null) { services.RemoveAll<IApprovalPinVerifier>(); services.AddSingleton(approvals); }
                 if (orders is not null)
                 {
                     services.RemoveAll<IOrderRepository>();
@@ -1744,8 +1745,11 @@ public sealed class OrderHttpAuthenticationTests
 
 
     private static string TicketRoute(Guid session)=>$"/api/tenants/current/dining/sessions/{session}";
-    private sealed class RecordingTickets(Func<SendRoundRequest,SendRoundResult> send) : IDiningTicketRepository
+    private sealed class RecordingTickets(Func<SendRoundRequest,SendRoundResult> send,Func<CancelItemRequest,CancelItemResult>? cancel=null) : IDiningTicketRepository
     {
+        public List<(Guid Actor,Guid Item,CancelItemRequest Request)> Cancels { get; } = [];
+        public Task<CancelItemResult> CancelItemAsync(Guid tenant,Guid outlet,Guid actor,Guid item,CancelItemRequest request,CancellationToken ct)
+        { Cancels.Add((actor,item,request)); return Task.FromResult((cancel??(_=>throw new InvalidOperationException("Unexpected cancel")))(request)); }
         public List<(Guid Tenant,Guid Outlet,Guid Actor,Guid Session,SendRoundRequest Request)> Sends { get; } = [];
         public int Reads { get; private set; }
         public Task<SendRoundResult> SendRoundAsync(Guid tenant,Guid outlet,Guid actor,Guid session,SendRoundRequest request,CancellationToken ct)
@@ -1769,6 +1773,65 @@ public sealed class OrderHttpAuthenticationTests
         using var response=await client.PostAsJsonAsync(TicketRoute(Table)+"/rounds",SendBody(Guid.NewGuid(),true));
         Assert.Equal((HttpStatusCode)expected,response.StatusCode);
         Assert.Empty(tickets.Sends);
+    }
+
+    private sealed class FixedApprover(Guid? approver) : IApprovalPinVerifier
+    {
+        public List<(string Employee,string Pin)> Tried { get; } = [];
+        public Task<Guid?> VerifyAsync(Guid tenant,string employeeId,string pin,CancellationToken ct){ Tried.Add((employeeId,pin)); return Task.FromResult(approver); }
+    }
+    private static object CancelBody(string outcome="no_charge",object? extra=null)=>new{operationId=Guid.NewGuid(),quantity=1,reasonCode="wrong_item",note=(string?)null,outcome,
+        approverEmployeeId=extra is null?null:"EMP-1",approverPin=extra is null?null:"123456"};
+
+    [Fact]
+    public async Task CancelItemPassesTheVerifiedApproverNotTheBodyToTheRepository()
+    {
+        var approver=Guid.NewGuid();
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"),_=>new CancelItemResult(201,EmptyTicket(Table)));
+        var pins=new FixedApprover(approver);
+        using var factory=new Factory("owner",ordersEnabled:true,tickets:tickets,approvals:pins);
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/order-items/{Guid.NewGuid()}/cancel",CancelBody("charge",new object()));
+        Assert.Equal(HttpStatusCode.OK,response.StatusCode);
+        Assert.Equal(approver,tickets.Cancels.Single().Request.ApprovedBy);
+        Assert.Equal("charge",tickets.Cancels.Single().Request.Outcome);
+        Assert.Equal(("EMP-1","123456"),pins.Tried.Single());
+    }
+
+    [Fact]
+    public async Task CancelItemWithAWrongPinNeverReachesTheRepository()
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory("owner",ordersEnabled:true,tickets:tickets,approvals:new FixedApprover(null));
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/order-items/{Guid.NewGuid()}/cancel",CancelBody("charge",new object()));
+        Assert.Equal(HttpStatusCode.Forbidden,response.StatusCode);
+        Assert.Contains("approval_invalid",await response.Content.ReadAsStringAsync());
+        Assert.Empty(tickets.Cancels);
+    }
+
+    [Fact]
+    public async Task CancelItemWithoutAnApproverLeavesTheApprovedByEmpty()
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"),_=>new CancelItemResult(403,Error:"A manager must approve.",Code:"approval_required"));
+        using var factory=new Factory("owner",ordersEnabled:true,tickets:tickets,approvals:new FixedApprover(Guid.NewGuid()));
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/order-items/{Guid.NewGuid()}/cancel",CancelBody());
+        Assert.Equal(HttpStatusCode.Forbidden,response.StatusCode);
+        Assert.Contains("approval_required",await response.Content.ReadAsStringAsync());
+        Assert.Null(tickets.Cancels.Single().Request.ApprovedBy);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    public async Task CancelItemIsRefusedWhenOrdersAreOff(bool ordersEnabled)
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory("owner",ordersEnabled:ordersEnabled,tickets:tickets);
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/order-items/{Guid.NewGuid()}/cancel",CancelBody());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable,response.StatusCode);
+        Assert.Empty(tickets.Cancels);
     }
 
     [Fact]

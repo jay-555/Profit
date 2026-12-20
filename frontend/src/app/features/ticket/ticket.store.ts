@@ -3,7 +3,7 @@ import { Injectable, InjectionToken, computed, inject, signal } from '@angular/c
 import { firstValueFrom } from 'rxjs';
 import { OrderScope } from '../../core/models/order.models';
 import { TicketService } from './ticket.service';
-import { DiningTicket } from './ticket.models';
+import { CancelItemBody, DiningTicket } from './ticket.models';
 import {
   Cart, CartLine, CartStorage, addLine, cartCount, cartKey, cartTotal, changeQuantity, emptyCart, loadCart, newId,
   removeLine, roundSent, saveCart, sendBody, setNotes,
@@ -26,6 +26,21 @@ const REFUSALS: Record<string, string> = {
   invalid_round: 'These items could not be sent. Check the list and try again.',
   round_conflict: 'This send clashed with an earlier one. The ticket was refreshed; check it and send again.',
 };
+
+export type CancelOutcome = { status: 'done' } | { status: 'refused' | 'unknown'; code: string; message: string };
+
+const CANCEL_REFUSALS: Record<string, string> = {
+  invalid_cancel: 'Check the quantity and reason, then try again.',
+  approval_required: 'Cooking has started. A manager must approve: enter their employee ID and PIN.',
+  approval_invalid: 'That employee ID or PIN is not right, or that person cannot approve cancels.',
+  already_cancelled: 'This item is already cancelled. The ticket was refreshed.',
+  not_cancellable: 'This item can no longer be cancelled. The ticket was refreshed.',
+  operation_conflict: 'This cancel clashed with an earlier one. Close this and check the ticket.',
+  session_closed: 'This table is closed.',
+  bill_issued: 'The bill is already printed. Ask a cashier to reopen the table first.',
+  not_found: 'That item was not found. The ticket was refreshed.',
+};
+const CANCEL_CODES = Object.keys(CANCEL_REFUSALS);
 
 /** The unsent items and the sent ticket for one table, on this device. */
 @Injectable()
@@ -110,6 +125,27 @@ export class TicketStore {
     this.setCart({ ...this.cart(), roundId: null }); this.sendState.set('idle'); this.error.set('');
   }
 
+  /**
+   * Cancels some or all of one sent item. The caller keeps `body.operationId` while a cancel is unresolved, so a retry
+   * after a lost reply is recognised by the server and never cancels twice.
+   */
+  async cancelItem(itemId: string, body: CancelItemBody): Promise<CancelOutcome> {
+    if (!this.scope) return { status: 'refused', code: '', message: 'Open a table first.' };
+    const session = this.session;
+    try {
+      const res = await firstValueFrom(this.api.cancelItem(this.scope, itemId, body));
+      if (this.session === session) this.ticket.set(res.body!.ticket);
+      return { status: 'done' };
+    } catch (e) {
+      const code = cancelCode(e);
+      if (code || (e instanceof HttpErrorResponse && e.status >= 400 && e.status < 500)) {
+        if (code === 'already_cancelled' || code === 'not_cancellable' || code === 'bill_issued' || code === 'session_closed') await this.refresh();
+        return { status: 'refused', code, message: CANCEL_REFUSALS[code] ?? describe(e) };
+      }
+      return { status: 'unknown', code: '', message: 'No answer from the server. The cancel may or may not have gone through. Tap Check and retry; it will not cancel twice.' };
+    }
+  }
+
   private async post(roundId: string, print: boolean): Promise<SendOutcome> {
     const scope = this.scope!, session = this.session;
     this.sendState.set('sending'); this.error.set(''); this.refusal.set('');
@@ -154,4 +190,8 @@ function describe(e: unknown): string {
     if (e.status === 0) return 'Cannot reach the server.';
   }
   return 'Something went wrong. Try again.';
+}
+function cancelCode(e: unknown): string {
+  const code = e instanceof HttpErrorResponse ? (e.error as { code?: unknown } | null)?.code : null;
+  return typeof code === 'string' && CANCEL_CODES.includes(code) ? code : '';
 }

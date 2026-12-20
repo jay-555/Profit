@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { environment } from '../../../environments/environment';
 import { OrderScope } from '../../core/models/order.models';
-import { DiningTicket, SendRoundBody, SendRoundResponse } from './ticket.models';
+import { CancelItemBody, DiningTicket, SendRoundBody, SendRoundResponse } from './ticket.models';
 
 @Injectable({ providedIn: 'root' })
 export class TicketService {
@@ -18,5 +18,9 @@ export class TicketService {
   }
   sendRound(scope: OrderScope, session: string, body: SendRoundBody) {
     return this.http.post<SendRoundResponse>(this.url(session) + '/rounds', body, { ...this.options(scope), observe: 'response' });
+  }
+  cancelItem(scope: OrderScope, itemId: string, body: CancelItemBody) {
+    return this.http.post<SendRoundResponse>(environment.apiBaseUrl + '/tenants/current/dining/order-items/' + encodeURIComponent(itemId) + '/cancel',
+      body, { ...this.options(scope), observe: 'response' });
   }
 }

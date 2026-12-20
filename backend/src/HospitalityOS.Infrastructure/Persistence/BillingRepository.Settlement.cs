@@ -149,7 +149,7 @@ public sealed partial class BillingRepository
         await using (var itemsCmd = new NpgsqlCommand("""
             SELECT menu_item_id, variant_id, quantity
             FROM public.restaurant_order_items
-            WHERE tenant_id = @tenant AND outlet_id = @outlet AND order_id = @order
+            WHERE tenant_id = @tenant AND outlet_id = @outlet AND order_id = @order AND voided_at IS NULL
             """, c, tx))
         {
             itemsCmd.Parameters.AddWithValue("tenant", tenantId);

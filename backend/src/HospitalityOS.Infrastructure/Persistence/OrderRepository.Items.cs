@@ -158,7 +158,7 @@ public sealed partial class OrderRepository
     }
     private static async Task<OrderDetails> Details(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,OrderHeader header,CancellationToken ct){
         var lines=new Dictionary<Guid,OrderLine>();var modifiers=new Dictionary<Guid,List<OrderModifier>>();
-        await using(var cmd=Scoped(c,tx,tenant,outlet,"SELECT id,menu_item_id,variant_id,item_name,variant_name,tax_category,unit_price,quantity,notes FROM public.restaurant_order_items WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet ORDER BY id")){
+        await using(var cmd=Scoped(c,tx,tenant,outlet,"SELECT id,menu_item_id,variant_id,item_name,variant_name,tax_category,unit_price,quantity,notes FROM public.restaurant_order_items WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND voided_at IS NULL ORDER BY id")){
             cmd.Parameters.AddWithValue("order",header.Id);
             await using var rd=await cmd.ExecuteReaderAsync(ct);
             while(await rd.ReadAsync(ct)){
@@ -166,7 +166,7 @@ public sealed partial class OrderRepository
                 lines.Add(id,new(id,rd.GetGuid(1),rd.IsDBNull(2)?null:rd.GetGuid(2),rd.GetString(3),rd.IsDBNull(4)?null:rd.GetString(4),rd.GetString(5),rd.GetDecimal(6),rd.GetInt32(7),rd.IsDBNull(8)?null:rd.GetString(8),list));
             }
         }
-        await using(var cmd=Scoped(c,tx,tenant,outlet,"SELECT m.order_item_id,m.id,m.group_name,m.option_name,m.unit_price,m.modifier_option_id FROM public.restaurant_order_item_modifiers m JOIN public.restaurant_order_items i ON i.id=m.order_item_id AND i.tenant_id=m.tenant_id AND i.outlet_id=m.outlet_id WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet ORDER BY m.id")){
+        await using(var cmd=Scoped(c,tx,tenant,outlet,"SELECT m.order_item_id,m.id,m.group_name,m.option_name,m.unit_price,m.modifier_option_id FROM public.restaurant_order_item_modifiers m JOIN public.restaurant_order_items i ON i.id=m.order_item_id AND i.tenant_id=m.tenant_id AND i.outlet_id=m.outlet_id WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet AND i.voided_at IS NULL ORDER BY m.id")){
             cmd.Parameters.AddWithValue("order",header.Id);
             await using var rd=await cmd.ExecuteReaderAsync(ct);
             while(await rd.ReadAsync(ct)) modifiers[rd.GetGuid(0)].Add(new(rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetDecimal(4),rd.GetGuid(5)));

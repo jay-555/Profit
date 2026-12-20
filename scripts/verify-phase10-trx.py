@@ -14,6 +14,7 @@ required = {
     "TenantIsolation_IdempotentRestock_Concurrency_And_AppendOnlyLedger",
     "TokensReplayOrdersAndClosure",
     "TableTicketSendsRetriesAndRefusals",
+    "SentItemsAreCancelledBillCorrectlyWithApproval",
 }
 root = ET.parse(sys.argv[1]).getroot()
 rows = root.findall(".//{*}UnitTestResult")

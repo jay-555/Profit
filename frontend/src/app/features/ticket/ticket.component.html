@@ -92,9 +92,19 @@
                   <li>
                     <span>{{ l.quantity }} × {{ l.itemName }}@if (l.variantName) { · {{ l.variantName }} }@if (l.modifiers.length) { <em> ({{ l.modifiers.join(', ') }})</em> }@if (l.notes) { <em> — {{ l.notes }}</em> }</span>
                     <span class="tk-status" [attr.data-status]="l.kitchenStatus">{{ kitchenLabel(l.kitchenStatus) }}</span>
+                    @if (canCancel() && !store.locked()) {
+                      <button type="button" class="tk-quiet tk-cancel" (click)="openCancel(l)" [attr.aria-label]="'Cancel ' + l.itemName">Cancel</button>
+                    }
                   </li>
                 }
               </ul>
+              @if (r.cancellations.length) {
+                <ul class="tk-cancelled" aria-label="Cancelled items">
+                  @for (c of r.cancellations; track $index) {
+                    <li><s>{{ c.quantity }} × {{ c.itemName }}</s> <span class="tk-muted">· {{ reasonLabel(c.reasonCode) }} · {{ c.outcome === 'charge' ? 'charged' : 'not charged' }}</span></li>
+                  }
+                </ul>
+              }
             </div>
           }
         </section>
@@ -115,6 +125,45 @@
     </aside>
   </div>
 </section>
+
+<app-modal [open]="!!cancelDraft()" [heading]="'Cancel ' + (cancelDraft()?.line?.itemName ?? '')" (closed)="cancelDraft()?.busy ? null : cancelDraft.set(null)">
+  @if (cancelDraft(); as d) {
+    @if (d.line.quantity > 1) {
+      <div class="tk-stepper" role="group" aria-label="How many to cancel">
+        <button type="button" (click)="cancelQuantity(-1)" aria-label="Cancel one fewer">−</button>
+        <output>{{ d.quantity }} of {{ d.line.quantity }}</output>
+        <button type="button" (click)="cancelQuantity(1)" aria-label="Cancel one more">+</button>
+      </div>
+    }
+    <fieldset class="tk-group"><legend>Why?</legend>
+      @for (r of cancelReasons; track r.code) {
+        <label><input type="radio" name="cancel-reason" [checked]="d.reason === r.code" (change)="patchCancel({ reason: r.code })" /> {{ r.label }}</label>
+      }
+    </fieldset>
+    <label class="tk-group">Note{{ d.reason === 'other' ? ' (required)' : '' }}
+      <input type="text" maxlength="500" [value]="d.note" (input)="patchCancel({ note: $any($event.target).value })" />
+    </label>
+    @if (cooking(d.line)) {
+      <fieldset class="tk-group"><legend>The kitchen already started this</legend>
+        <label><input type="radio" name="cancel-outcome" [checked]="d.outcome === 'no_charge'" (change)="patchCancel({ outcome: 'no_charge' })" /> Do not charge the guest</label>
+        <label><input type="radio" name="cancel-outcome" [checked]="d.outcome === 'charge'" (change)="patchCancel({ outcome: 'charge' })" /> Charge the guest (food was made)</label>
+      </fieldset>
+    }
+    @if (needsApproval(d)) {
+      <fieldset class="tk-group"><legend>Manager approval</legend>
+        <label>Employee ID <input type="text" autocomplete="off" maxlength="64" [value]="d.employeeId" (input)="patchCancel({ employeeId: $any($event.target).value })" /></label>
+        <label>PIN <input type="password" inputmode="numeric" autocomplete="off" maxlength="6" [value]="d.pin" (input)="patchCancel({ pin: $any($event.target).value })" /></label>
+      </fieldset>
+    }
+    @if (d.error) { <p class="tk-notice" role="alert">{{ d.error }}</p> }
+  }
+  <div modal-actions>
+    <button type="button" class="tk-quiet" [disabled]="cancelDraft()?.busy" (click)="cancelDraft.set(null)">Keep item</button>
+    <button type="button" class="tk-primary" [disabled]="!cancelDraft() || cancelDraft()!.busy || !cancelValid(cancelDraft()!)" (click)="submitCancel()">
+      {{ cancelDraft()?.unknown ? 'Check and retry' : cancelDraft()?.busy ? 'Cancelling…' : 'Cancel item' }}
+    </button>
+  </div>
+</app-modal>
 
 <app-modal [open]="!!choice()" [heading]="choice()?.dish?.name ?? ''" (closed)="choice.set(null)">
   @if (choice(); as c) {

@@ -149,7 +149,7 @@ public sealed partial class BillingRepository : ISessionCheckout
                 'OptionName',m.option_name,'UnitMinor',(m.unit_price*100)::bigint) ORDER BY m.id)
                 FROM public.restaurant_order_item_modifiers m WHERE m.order_item_id=i.id),'[]'::jsonb)::text
             FROM public.restaurant_order_items i JOIN public.restaurant_orders o ON o.id=i.order_id
-            WHERE o.session_id=@session AND o.status='confirmed' AND i.tenant_id=@tenant AND i.outlet_id=@outlet
+            WHERE o.session_id=@session AND o.status='confirmed' AND i.tenant_id=@tenant AND i.outlet_id=@outlet AND i.voided_at IS NULL
             ORDER BY i.id
             """);
         cmd.Parameters.AddWithValue("session", session);

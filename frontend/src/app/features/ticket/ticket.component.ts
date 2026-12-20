@@ -16,7 +16,8 @@ import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
 import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
 import { EffectivePrices, browseMenu, browseWaiterMenu } from '../orders/order-menu';
-import { lineFor, lineTotal, needsChoice, repeatRound } from './ticket-cart';
+import { lineFor, lineTotal, needsChoice, newId, repeatRound } from './ticket-cart';
+import { CANCEL_REASONS, CancelReason, TicketLine } from './ticket.models';
 import { TicketStore } from './ticket.store';
 
 /** Quick notes for the kitchen. One tap fills the note; staff can still type anything. */
@@ -24,6 +25,19 @@ export const NOTE_CHIPS = ['No onion', 'Less spicy', 'Extra spicy', 'No sugar', 
 
 const KITCHEN_LABEL: Record<string, string> = { not_sent: 'Not sent', queued: 'Sent to kitchen', preparing: 'Preparing', ready: 'Ready', served: 'Served' };
 
+interface CancelDraft {
+  line: TicketLine;
+  operationId: string;
+  quantity: number;
+  reason: CancelReason | '';
+  note: string;
+  outcome: 'no_charge' | 'charge';
+  employeeId: string;
+  pin: string;
+  error: string;
+  busy: boolean;
+  unknown: boolean;
+}
 interface Choice { dish: CustomDish; variantId: string | null; optionIds: string[]; quantity: number; notes: string; }
 
 /** One screen for a table: pick dishes, see what was already sent, send, then go to the bill. */
@@ -60,6 +74,8 @@ export class TicketComponent {
 
   readonly canSee = computed(() => this.permissions.hasAllPermissions(['orders:read', 'menu:read', 'tables:read']));
   readonly canSend = computed(() => this.permissions.hasAllPermissions(['orders:create', 'kot:create']));
+  readonly canCancel = computed(() => this.permissions.hasPermission('orders:update') && !!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued);
+  readonly canCancelAlone = computed(() => this.permissions.hasPermission('orders:cancel'));
   readonly canBill = computed(() => this.permissions.hasPermission('billing:read'));
 
   readonly dishes = signal<CustomDish[]>([]);
@@ -72,6 +88,8 @@ export class TicketComponent {
   readonly search = signal('');
   readonly choice = signal<Choice | null>(null);
   readonly skipped = signal<string[]>([]);
+  readonly cancelDraft = signal<CancelDraft | null>(null);
+  readonly cancelReasons = CANCEL_REASONS;
 
   readonly visible = computed(() => {
     const q = this.search().trim().toLowerCase(), c = this.category();
@@ -100,6 +118,7 @@ export class TicketComponent {
   readonly billLink = computed(() => ['/pos/session', this.session()]);
 
   readonly lineTotal = lineTotal;
+  reasonLabel = (code: string) => CANCEL_REASONS.find(r => r.code === code)?.label ?? code;
   kitchenLabel = (status: string) => KITCHEN_LABEL[status] ?? status;
 
   constructor() {
@@ -185,6 +204,37 @@ export class TicketComponent {
     const result = repeatRound(this.lastRound(), this.dishes());
     this.store.addMany(result.lines);
     this.skipped.set(result.skipped);
+  }
+
+  // ---- cancelling something already sent ----
+  /** Cooking has started, so the guest may still be charged and a manager must approve. */
+  cooking(line: TicketLine) { return line.kitchenStatus !== 'queued' && line.kitchenStatus !== 'not_sent'; }
+  needsApproval(d: CancelDraft) { return this.cooking(d.line) && !this.canCancelAlone(); }
+  openCancel(line: TicketLine) {
+    this.cancelDraft.set({ line, operationId: newId(), quantity: line.quantity, reason: '', note: '', outcome: 'no_charge', employeeId: '', pin: '', error: '', busy: false, unknown: false });
+  }
+  patchCancel(patch: Partial<CancelDraft>) { this.cancelDraft.update(d => d && !d.busy ? { ...d, ...patch } : d); }
+  cancelQuantity(delta: number) {
+    const d = this.cancelDraft();
+    if (d) this.patchCancel({ quantity: Math.min(d.line.quantity, Math.max(1, d.quantity + delta)) });
+  }
+  cancelValid(d: CancelDraft) {
+    if (!d.reason || (d.reason === 'other' && !d.note.trim())) return false;
+    return !this.needsApproval(d) || (d.employeeId.trim().length > 0 && /^[0-9]{6}$/.test(d.pin)) || !!d.unknown;
+  }
+  async submitCancel() {
+    const d = this.cancelDraft();
+    if (!d || d.busy || !d.reason || !this.cancelValid(d)) return;
+    this.cancelDraft.set({ ...d, busy: true, error: '' });
+    const result = await this.store.cancelItem(d.line.itemId, {
+      operationId: d.operationId, quantity: d.quantity, reasonCode: d.reason, note: d.note.trim() || null,
+      outcome: this.cooking(d.line) ? d.outcome : 'no_charge',
+      ...(this.needsApproval(d) ? { approverEmployeeId: d.employeeId.trim(), approverPin: d.pin } : {}),
+    });
+    if (result.status === 'done') { this.cancelDraft.set(null); this.toast.success('Item cancelled. The kitchen was told.'); return; }
+    // A refusal created nothing, so the next try is a fresh cancel. After a lost reply the same id is kept so it can never double up.
+    this.cancelDraft.update(x => x && { ...x, busy: false, error: result.message, unknown: result.status === 'unknown',
+      operationId: result.status === 'unknown' ? x.operationId : newId(), pin: result.code.startsWith('approval') ? '' : x.pin });
   }
 
   // ---- sending ----

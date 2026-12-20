@@ -23,7 +23,7 @@ public sealed partial class OrderRepository
                         WHERE m.order_item_id=i.id AND m.tenant_id=@tenant AND m.outlet_id=@outlet
                     ),0))) AS subtotal
                     FROM public.restaurant_order_items i JOIN orders o ON o.id=i.order_id
-                    WHERE i.tenant_id=@tenant AND i.outlet_id=@outlet AND o.status IN ('draft','confirmed')
+                    WHERE i.tenant_id=@tenant AND i.outlet_id=@outlet AND i.voided_at IS NULL AND o.status IN ('draft','confirmed')
                     GROUP BY i.order_id
                 )
                 SELECT a.id,

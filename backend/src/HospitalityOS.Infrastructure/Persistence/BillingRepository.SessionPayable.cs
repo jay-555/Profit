@@ -21,7 +21,7 @@ public sealed partial class BillingRepository : ISessionPayableRepository
         ), items AS (
             SELECT i.id, i.order_id, i.unit_price, i.quantity, i.tax_category
             FROM public.restaurant_order_items i JOIN rounds r ON r.id=i.order_id
-            WHERE i.tenant_id=@tenant AND i.outlet_id=@outlet AND r.status IN ('draft','confirmed')
+            WHERE i.tenant_id=@tenant AND i.outlet_id=@outlet AND i.voided_at IS NULL AND r.status IN ('draft','confirmed')
         )
         SELECT statement_timestamp(), s.closed_at IS NULL,
             EXISTS (SELECT 1 FROM public.restaurant_bill_orders b JOIN rounds billed ON billed.id=b.order_id

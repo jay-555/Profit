@@ -96,6 +96,12 @@
       "files": ["takeaway_sessions.sql"],
       "requires": ["session-billing"],
       "runner": "scripts/rehearse-takeaway-ci.sh"
+    },
+    {
+      "id": "item-cancellations",
+      "files": ["item_cancellations.sql"],
+      "requires": ["takeaway"],
+      "runner": "scripts/rehearse-item-cancellations-ci.sh"
     }
   ],
   "excluded": [

@@ -122,12 +122,12 @@ public sealed partial class OrderRepository : IDiningTicketRepository
     private static async Task<string> StoredFingerprint(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,CancellationToken ct)
     {
         await using var cmd=Scoped(c,tx,tenant,outlet,"""
-            SELECT i.id,i.menu_item_id,i.variant_id,i.quantity,i.notes,
+            SELECT i.id,i.menu_item_id,i.variant_id,i.quantity+CASE WHEN i.voided_at IS NULL THEN coalesce((SELECT sum(x.quantity) FROM public.restaurant_order_item_cancellations x WHERE x.order_item_id=i.id AND x.outcome='no_charge'),0)::int ELSE 0 END,i.notes,
                    coalesce(array_agg(m.modifier_option_id) FILTER (WHERE m.modifier_option_id IS NOT NULL),'{}')
             FROM public.restaurant_order_items i
             LEFT JOIN public.restaurant_order_item_modifiers m ON m.order_item_id=i.id AND m.tenant_id=i.tenant_id AND m.outlet_id=i.outlet_id
             WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet
-            GROUP BY i.id,i.menu_item_id,i.variant_id,i.quantity,i.notes
+            GROUP BY i.id,i.menu_item_id,i.variant_id,i.quantity,i.voided_at,i.notes
             """);
         cmd.Parameters.AddWithValue("order",order);
         var lines=new List<SendRoundLine>();
@@ -182,6 +182,22 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             while(await rd.ReadAsync(ct)) lineStatus[rd.GetGuid(0)]=rd.GetString(1);
         }
 
+        var cancelled=new Dictionary<Guid,List<TicketCancellation>>();
+        await using(var cmd=Sql("""
+            SELECT x.order_id,x.order_item_id,i.item_name,x.quantity,x.reason_code,x.note,x.outcome,x.kitchen_status,x.created_at,x.requested_by
+            FROM public.restaurant_order_item_cancellations x
+            JOIN public.restaurant_order_items i ON i.id=x.order_item_id AND i.tenant_id=x.tenant_id AND i.outlet_id=x.outlet_id
+            JOIN public.restaurant_orders o ON o.id=x.order_id AND o.tenant_id=x.tenant_id AND o.outlet_id=x.outlet_id
+            WHERE o.session_id=@session AND x.tenant_id=@tenant AND x.outlet_id=@outlet ORDER BY x.created_at,x.id
+            """)){
+            await using var rd=await cmd.ExecuteReaderAsync(ct);
+            while(await rd.ReadAsync(ct)){
+                var orderId=rd.GetGuid(0);
+                if(!cancelled.TryGetValue(orderId,out var list)) cancelled[orderId]=list=[];
+                list.Add(new(rd.GetGuid(1),rd.GetString(2),rd.GetInt32(3),rd.GetString(4),rd.IsDBNull(5)?null:rd.GetString(5),rd.GetString(6),rd.GetString(7),rd.GetFieldValue<DateTimeOffset>(8),rd.GetGuid(9)));
+            }
+        }
+
         var result=new List<TicketRound>();
         decimal subtotal=0;
         long version=rounds.Count+drafts;
@@ -191,9 +207,9 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             var lines=details.Items.Select(i=>new TicketLine(i.Id,i.MenuItemId,i.VariantId,i.ItemName,i.VariantName,i.Quantity,i.Notes,
                 i.Modifiers.Select(m=>m.OptionName).ToArray(),i.Modifiers.Where(m=>m.ModifierOptionId.HasValue).Select(m=>m.ModifierOptionId!.Value).ToArray(),i.LineTotal,SendRoundRules.KitchenStatus(lineStatus.GetValueOrDefault(i.Id)))).ToArray();
             DateTimeOffset? sentAt=kitchen.Count>0?kitchen.Min(k=>k.CreatedAt):null;
-            result.Add(new(round.Id,index+1,round.Status,round.SentBy,sentAt,lines,kitchen.Select(k=>k.Ticket).ToArray()));
+            result.Add(new(round.Id,index+1,round.Status,round.SentBy,sentAt,lines,kitchen.Select(k=>k.Ticket).ToArray(),cancelled.TryGetValue(round.Id,out var gone)?gone:[]));
             if(round.Status is "confirmed" or "completed") subtotal+=details.Subtotal;
-            version+=round.Version+kitchen.Sum(k=>k.Ticket.Version+1);
+            version+=round.Version+kitchen.Sum(k=>k.Ticket.Version+1)+(cancelled.TryGetValue(round.Id,out var cancels)?cancels.Count:0);
         }
         return new(session,open,await BillIssued(c,tx,tenant,outlet,session,ct),version,subtotal,drafts,result);
     }

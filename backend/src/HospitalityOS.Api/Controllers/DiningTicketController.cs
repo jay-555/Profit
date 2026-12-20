@@ -14,7 +14,7 @@ namespace HospitalityOS.Api.Controllers;
 [ApiController, Authorize(Policy=PolicyNames.RequireTenant), RequireOutlet(AllowAssigned = true)]
 [Route("api/tenants/current/dining/sessions/{sessionId:guid}")]
 public sealed class DiningTicketController(IDiningTicketRepository repository,ITenantContext tenant,IOutletContext outlet,ICurrentUserService user,
-    IConfiguration configuration,LiveTableNotifier notifier,ILogger<DiningTicketController> logger) : ControllerBase
+    IConfiguration configuration,IApprovalPinVerifier approvals,LiveTableNotifier notifier,ILogger<DiningTicketController> logger) : ControllerBase
 {
     [HttpGet("ticket")] [RequirePermission(Permissions.OrdersRead)]
     public async Task<IActionResult> Ticket(Guid sessionId,CancellationToken ct)
@@ -46,6 +46,29 @@ public sealed class DiningTicketController(IDiningTicketRepository repository,IT
         }catch(LiveDiningAccessException){return Forbid();}
     }
 
+    /// <summary>Cancels some or all of one sent item. After cooking starts a manager must approve, either by holding the right or by entering their employee id and PIN.</summary>
+    [HttpPost("~/api/tenants/current/dining/order-items/{itemId:guid}/cancel")] [RequirePermission(Permissions.OrdersUpdate)]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("pin")]
+    public async Task<IActionResult> CancelItem(Guid itemId,CancelItemBody body,CancellationToken ct)
+    {
+        if(Scope() is not var (t,o,u)) return Forbid();
+        if(!OrdersEnabled()) return Problem(statusCode:503,detail:"Orders are not enabled.");
+        Guid? approver=null;
+        if(!string.IsNullOrWhiteSpace(body.ApproverEmployeeId) || !string.IsNullOrEmpty(body.ApproverPin)){
+            approver=await approvals.VerifyAsync(t,body.ApproverEmployeeId??"",body.ApproverPin??"",ct);
+            if(approver is null) return Refusal(new SendRoundResult(403,Error:"The approver's employee ID or PIN is not right.",Code:"approval_invalid"));
+        }
+        var request=new CancelItemRequest(body.OperationId,body.Quantity,body.ReasonCode??"",body.Note,body.Outcome??"no_charge",approver);
+        try{
+            var result=await repository.CancelItemAsync(t,o,u,itemId,request,ct);
+            if(result.StatusCode is 200 or 201){
+                if(result.StatusCode==201) await PublishAsync(t,o);
+                return Ok(new SendRoundResponse(result.Replayed,result.Ticket!));
+            }
+            return Refusal(new SendRoundResult(result.StatusCode,Error:result.Error,Code:result.Code));
+        }catch(LiveDiningAccessException){return Forbid();}
+    }
+
     private ObjectResult Refusal(SendRoundResult result)
     {
         var problem=new ProblemDetails{Status=result.StatusCode,Detail=result.Error};
@@ -72,3 +95,5 @@ public sealed class DiningTicketController(IDiningTicketRepository repository,IT
 public sealed record SendRoundLineBody(Guid LineId,Guid MenuItemId,Guid? VariantId,Guid[]? ModifierOptionIds,int Quantity,string? Notes);
 public sealed record SendRoundBody(Guid RoundId,SendRoundLineBody[]? Lines,decimal? ExpectedSubtotal,bool Print=false);
 public sealed record SendRoundResponse(bool Replayed,DiningTicket Ticket);
+
+public sealed record CancelItemBody(Guid OperationId,int Quantity,string? ReasonCode,string? Note,string? Outcome,string? ApproverEmployeeId,string? ApproverPin);

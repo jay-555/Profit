@@ -11,7 +11,7 @@ const scope = { tenantId: 't', outletId: 'o', userId: 'u' };
 const dish = { id: 'd1', name: 'Dal', categoryId: 'c', price: 100, available: true, variants: [], groups: [] } as unknown as CustomDish;
 const ticket = (roundIds: string[] = []): DiningTicket => ({
   sessionId: 's', sessionOpen: true, billIssued: false, ticketVersion: roundIds.length, subtotal: roundIds.length * 100, unsentDraftCount: 0,
-  rounds: roundIds.map((id, i) => ({ orderId: id, kotNumber: i + 1, status: 'confirmed', sentBy: 'u', sentAt: null, lines: [], kitchenTickets: [] })),
+  rounds: roundIds.map((id, i) => ({ orderId: id, kotNumber: i + 1, status: 'confirmed', sentBy: 'u', sentAt: null, lines: [], kitchenTickets: [], cancellations: [] })),
 });
 const reply = (t: DiningTicket, status = 201): Observable<HttpResponse<SendRoundResponse>> =>
   of(new HttpResponse({ status, body: { replayed: status === 200, ticket: t } }));
@@ -125,5 +125,36 @@ describe('Table ticket store', () => {
     const other = TestBed.runInInjectionContext(() => new TicketStore());
     await other.open(scope, 'another-table');
     expect(other.cart().lines).toEqual([]);
+  });
+
+  describe('cancelling a sent item', () => {
+    const body = { operationId: 'op-1', quantity: 1, reasonCode: 'wrong_item' as const, note: null, outcome: 'no_charge' as const };
+    beforeEach(async () => { await store.open(scope, 's'); });
+
+    it('shows the refreshed ticket once the server cancels', async () => {
+      api.cancelItem = jasmine.createSpy().and.returnValue(reply(ticket(['r'])));
+      expect(await store.cancelItem('item-1', body)).toEqual({ status: 'done' });
+      expect(store.ticket()?.rounds.length).toBe(1);
+      expect(api.cancelItem).toHaveBeenCalledWith(scope, 'item-1', body);
+    });
+    it('tells staff a manager must approve once cooking has started', async () => {
+      api.cancelItem = jasmine.createSpy().and.returnValue(refusal('approval_required', 403));
+      const result = await store.cancelItem('item-1', body);
+      expect(result.status).toBe('refused');
+      expect(result).toEqual(jasmine.objectContaining({ code: 'approval_required' }));
+      expect((result as { message: string }).message).toContain('manager');
+    });
+    it('refreshes the ticket when the item was already cancelled elsewhere', async () => {
+      api.cancelItem = jasmine.createSpy().and.returnValue(refusal('already_cancelled'));
+      api.ticket.calls.reset();
+      await store.cancelItem('item-1', body);
+      expect(api.ticket).toHaveBeenCalledTimes(1);
+    });
+    it('reports an unknown outcome after a lost reply so the same cancel id can be retried', async () => {
+      api.cancelItem = jasmine.createSpy().and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+      const result = await store.cancelItem('item-1', body);
+      expect(result.status).toBe('unknown');
+      expect((result as { message: string }).message).toContain('will not cancel twice');
+    });
   });
 });
