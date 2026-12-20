@@ -1,0 +1,44 @@
+using HospitalityOS.Api.Authorization;
+using HospitalityOS.Application.Abstractions.Authentication;
+using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Domain.Constants;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace HospitalityOS.Api.Controllers;
+
+/// <summary>CRM: the Customers page. Customers belong to the restaurant; the outlet header is only used to check access.</summary>
+[ApiController, Authorize(Policy = PolicyNames.RequireTenant), RequireOutlet(AllowAssigned = true)]
+[Route("api/tenants/current/customers")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+public sealed class CustomersController(ICustomerRepository repository, ITenantContext tenant, IOutletContext outlet, ICurrentUserService user) : ControllerBase
+{
+    [HttpGet] [RequirePermission(Permissions.CustomersRead)]
+    public Task<IActionResult> List(CancellationToken ct, string? q = null, int offset = 0, int limit = 25)
+        => Run((t, o, u) => repository.ListAsync(t, o, u, q, offset, limit, ct));
+
+    [HttpGet("{id:guid}")] [RequirePermission(Permissions.CustomersRead)]
+    public Task<IActionResult> Profile(Guid id, CancellationToken ct)
+        => Run((t, o, u) => repository.ProfileAsync(t, o, u, id, ct));
+
+    [HttpGet("{id:guid}/bills")] [RequirePermission(Permissions.CustomersRead)]
+    public Task<IActionResult> Bills(Guid id, CancellationToken ct, int offset = 0, int limit = 20)
+        => Run((t, o, u) => repository.BillsAsync(t, o, u, id, offset, limit, ct));
+
+    [HttpPatch("{id:guid}")] [RequirePermission(Permissions.CustomersManage)]
+    public Task<IActionResult> Update(Guid id, CustomerUpdate request, CancellationToken ct)
+        => Run((t, o, u) => repository.UpdateAsync(t, o, u, id, request, ct));
+
+    private async Task<IActionResult> Run<T>(Func<Guid, Guid, Guid, Task<CustomerResult<T>>> work)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        Response.Headers.CacheControl = "no-store";
+        try
+        {
+            var result = await work(t, o, u);
+            return result.StatusCode == 200 ? Ok(result.Data) : Problem(statusCode: result.StatusCode, detail: result.Error);
+        }
+        catch (LiveDiningAccessException) { return Forbid(); }
+        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "The Customers page needs the crm_customer_profiles database update."); }
+    }
+}

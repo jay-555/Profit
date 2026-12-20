@@ -11,6 +11,8 @@ export const DESK_ACCESS = {
   kitchen: 'kot:read',
   orders: 'orders:read',
   billingHistory: 'billing:read',
+  customers: 'customers:read',
+  customersManage: 'customers:manage',
   setup: 'tenant:manage',
   team: 'members:read'
 } as const satisfies Record<string, Permission>;
@@ -35,6 +37,7 @@ export function deskLandingPath(role: string | undefined, permissions: readonly 
     { path: '/', grants: [DESK_ACCESS.dashboard] },
     { path: '/menu', grants: [DESK_ACCESS.menu] },
     { path: '/inventory', grants: [DESK_ACCESS.inventory] },
+    { path: '/customers', grants: [DESK_ACCESS.customers] },
     { path: '/members', grants: [DESK_ACCESS.team] },
     { path: '/settings/roles', grants: ['roles:read'] },
     { path: '/setup', grants: [DESK_ACCESS.setup] }

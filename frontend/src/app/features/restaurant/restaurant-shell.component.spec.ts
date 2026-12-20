@@ -102,7 +102,7 @@ describe('RestaurantShellComponent', () => {
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
     );
-    expect(labels).toEqual(['Today', 'Floor and tables', 'Take order', 'Kitchen', 'Print station', 'Bills', 'Shift close', 'Menu', 'Inventory', 'Team', 'Roles and permissions', 'Setup']);
+    expect(labels).toEqual(['Today', 'Floor and tables', 'Take order', 'Kitchen', 'Print station', 'Bills', 'Shift close', 'Menu', 'Customers', 'Inventory', 'Team', 'Roles and permissions', 'Setup']);
     expect(fixture.nativeElement.querySelectorAll('a[href="/setup"]').length).toBe(1);
     const header = fixture.nativeElement.querySelector('.desk-header');
     expect(header.textContent).toContain('Amber House');
@@ -192,7 +192,7 @@ describe('RestaurantShellComponent', () => {
 
   it('preserves manager navigation and adds Team for registering staff', () => {
     const fixture = render('manager', 1440);
-    expect(navLabels(fixture)).toEqual(['Today','Floor and tables','Take order','Kitchen','Print station','Bills','Shift close','Menu','Inventory','Team']);
+    expect(navLabels(fixture)).toEqual(['Today','Floor and tables','Take order','Kitchen','Print station','Bills','Shift close','Menu','Customers','Inventory','Team']);
   });
 
   it('starts as the icon rail below 1440px and the menu button expands it', () => {

@@ -44,6 +44,7 @@ public static class DependencyInjection
         services.AddScoped<IReceiptPreferencesRepository, ReceiptPreferencesRepository>();
         services.AddScoped<IDiningSetupRepository, DiningSetupRepository>();
         services.AddScoped<ILiveDiningRepository, LiveDiningRepository>();
+        services.AddScoped<ICustomerRepository, CustomerRepository>();
         services.AddScoped<IOrderRepository, OrderRepository>();
         services.AddScoped<IDiningTicketRepository, OrderRepository>();
         services.AddScoped<IKotRepository, KotRepository>();

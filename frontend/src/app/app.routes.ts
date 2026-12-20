@@ -129,6 +129,16 @@ export const routes: Routes = [
         loadComponent: () => import('./features/billing/invoice-detail.component').then(m => m.InvoiceDetailComponent)
       },
       {
+        path: 'customers',
+        canActivate: [permissionGuard(DESK_ACCESS.customers)],
+        loadComponent: () => import('./features/customers/customers.component').then(m => m.CustomersComponent)
+      },
+      {
+        path: 'customers/:customerId',
+        canActivate: [permissionGuard(DESK_ACCESS.customers)],
+        loadComponent: () => import('./features/customers/customer-profile.component').then(m => m.CustomerProfileComponent)
+      },
+      {
         path: 'live-tables',
         canActivate: [permissionGuard(DESK_ACCESS.liveTables), setupRequiredGuard],
         loadComponent: () => import('./features/live-tables/live-tables.component').then(m => m.LiveTablesComponent)

@@ -93,11 +93,17 @@ function readSidebarChoice(): 'full' | 'rail' | null {
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg><span class="platform-link-label">Shift close</span>
             </a>
           }
-          @if (permissionService.hasPermission(access.menu) || (!waiterNavigation() && permissionService.hasPermission(access.inventory))) { <span class="platform-nav-section" aria-hidden="true">Business</span> }
+          @if (permissionService.hasPermission(access.menu) || (!waiterNavigation() && (permissionService.hasPermission(access.inventory) || permissionService.hasPermission(access.customers)))) { <span class="platform-nav-section" aria-hidden="true">Business</span> }
           @if (permissionService.hasPermission(access.menu)) {
             <a class="platform-link" routerLink="/menu" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Menu" data-tooltip="Menu" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v14H4zM13 5h7v14h-7z" /><path d="M7 9h2M16 9h2M16 13h2" /></svg>
               <span class="platform-link-label">Menu</span>
+            </a>
+          }
+          @if (!waiterNavigation() && permissionService.hasPermission(access.customers)) {
+            <a class="platform-link" routerLink="/customers" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Customers" data-tooltip="Customers" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6" /></svg>
+              <span class="platform-link-label">Customers</span>
             </a>
           }
           @if (!waiterNavigation() && permissionService.hasPermission(access.inventory)) {
