@@ -1,33 +1,21 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Injectable, InjectionToken, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { OrderScope } from '../../core/models/order.models';
 import { TicketService } from './ticket.service';
+import { REFUSALS, describe, isConnectionFailure, refusalCode } from './ticket-errors';
+import { SendQueue } from './send-queue';
 import { CancelItemBody, DiningTicket, normaliseTicket } from './ticket.models';
 import {
-  Cart, CartLine, CartStorage, addLine, cartCount, cartKey, cartTotal, changeQuantity, emptyCart, loadCart, newId,
+  CART_STORAGE, Cart, CartLine, addLine, cartCount, cartKey, cartTotal, changeQuantity, emptyCart, loadCart, newId,
   removeLine, roundSent, saveCart, sendBody, setNotes,
 } from './ticket-cart';
 
-export const CART_STORAGE = new InjectionToken<CartStorage>('Where unsent items are kept on this device', {
-  providedIn: 'root', factory: () => localStorage,
-});
+export { CART_STORAGE };
 
 /** idle: free to edit. sending: waiting for the server. unknown: the reply was lost, so the send may or may not have landed. */
 export type SendState = 'idle' | 'sending' | 'unknown';
-export type SendOutcome = 'sent' | 'refused' | 'unknown' | 'ignored';
-
-const REFUSALS: Record<string, string> = {
-  price_changed: 'A price changed while you were ordering. Check the new total, then send again.',
-  item_unavailable: 'A dish is no longer available. Remove it and send again.',
-  no_station: 'A dish has no kitchen station set up, so it cannot be sent.',
-  session_closed: 'This table is closed. Items cannot be added.',
-  bill_issued: 'The bill is already printed. Ask a cashier to reopen the table to add items.',
-  invalid_round: 'These items could not be sent. Check the list and try again.',
-  table_unavailable: 'This table is not free. If it is being cleaned, mark it ready from the floor first.',
-  table_not_found: 'This table was not found. Go back to the floor and pick it again.',
-  round_conflict: 'This send clashed with an earlier one. The ticket was refreshed; check it and send again.',
-};
+export type SendOutcome = 'sent' | 'queued' | 'refused' | 'unknown' | 'ignored';
 
 export type CancelOutcome = { status: 'done' } | { status: 'refused' | 'unknown'; code: string; message: string };
 
@@ -49,6 +37,8 @@ const CANCEL_CODES = Object.keys(CANCEL_REFUSALS);
 export class TicketStore {
   private readonly api = inject(TicketService);
   private readonly storage = inject(CART_STORAGE);
+  private readonly queue = inject(SendQueue);
+  private label = '';
   private scope: (OrderScope & { userId: string }) | null = null;
   private session = '';
   private table = '';
@@ -62,6 +52,21 @@ export class TicketStore {
   readonly error = signal('');
   readonly refusal = signal('');
   readonly loading = signal(false);
+  /** A calm message, not an error: the send is saved on this device and will go out by itself. */
+  readonly notice = signal('');
+  private readonly here = signal({ session: '', table: '' });
+  /** Sends saved on this device for this table, waiting for the connection or needing a decision. */
+  readonly queued = computed(() => {
+    const h = this.here();
+    return this.queue.entries().filter(e => (h.session && e.session === h.session) || (h.table && e.table === h.table));
+  });
+
+  constructor() {
+    // When a queued send reaches the kitchen, bring this screen up to date.
+    effect(() => { this.queue.delivered(); untracked(() => { if (this.scope && this.session) void this.refresh(); }); });
+  }
+
+  setLabel(label: string): void { this.label = label; }
 
   readonly total = computed(() => cartTotal(this.cart()));
   readonly count = computed(() => cartCount(this.cart()));
@@ -71,6 +76,7 @@ export class TicketStore {
   /** Starts on a table: brings back any items saved on this device, then loads the ticket. */
   async open(scope: OrderScope & { userId: string }, session: string): Promise<void> {
     this.scope = scope; this.session = session; this.table = ''; this.startedSession.set('');
+    this.here.set({ session, table: '' }); this.notice.set(''); this.queue.attach(scope);
     this.sendState.set('idle'); this.error.set(''); this.refusal.set(''); this.ticket.set(null);
     const saved = loadCart(this.storage, this.key());
     this.cart.set(saved);
@@ -83,6 +89,7 @@ export class TicketStore {
   /** Starts on a table that may have no session yet: nothing exists on the server until the first KOT. */
   async openTable(scope: OrderScope & { userId: string }, table: string): Promise<void> {
     this.scope = scope; this.session = ''; this.table = table; this.startedSession.set('');
+    this.here.set({ session: '', table }); this.notice.set(''); this.queue.attach(scope);
     this.sendState.set('idle'); this.error.set(''); this.refusal.set(''); this.ticket.set(null);
     const saved = loadCart(this.storage, this.key());
     this.cart.set(saved);
@@ -214,9 +221,30 @@ export class TicketStore {
     }
   }
 
+  /** Saves the items as a queued send and frees the cart, so the next round can be taken while the signal is down. */
+  private park(roundId: string, print: boolean): SendOutcome {
+    this.queue.enqueue({ id: roundId, session: this.session, table: this.table, label: this.label, cart: { ...this.cart(), roundId }, print });
+    this.setCart(emptyCart());
+    this.sendState.set('idle'); this.error.set('');
+    this.notice.set('No connection. These items are saved on this device and will be sent to the kitchen by themselves when it is back. Nothing has reached the kitchen yet.');
+    void this.queue.flush();
+    return 'queued';
+  }
+
+  /** Puts the items of a refused queued send back in the cart for this table, so they can be fixed and sent again. */
+  putBack(id: string): boolean {
+    if (this.locked()) return false;
+    const entry = this.queued().find(e => e.id === id && e.status === 'needs_attention');
+    if (!entry || !this.queue.takeBack(id)) return false;
+    this.setCart(entry.cart.lines.reduce(addLine, this.cart()));
+    return true;
+  }
+
   private async post(roundId: string, print: boolean): Promise<SendOutcome> {
     const scope = this.scope!, session = this.session, table = this.table;
-    this.sendState.set('sending'); this.error.set(''); this.refusal.set('');
+    this.sendState.set('sending'); this.error.set(''); this.refusal.set(''); this.notice.set('');
+    // With no connection there is nothing to wait for: save it now. It goes out by itself when the signal is back.
+    if (!this.queue.online()) return this.park(roundId, print);
     try {
       const body = sendBody(this.cart(), roundId, print);
       const res = await firstValueFrom(session ? this.api.sendRound(scope, session, body) : this.api.sendRoundToTable(scope, table, body));
@@ -225,11 +253,13 @@ export class TicketStore {
       this.ticket.set(ticket);
       this.setCart(emptyCart());
       // The first KOT opened the table: from here on this screen belongs to the running table.
-      if (!session) { this.session = ticket.sessionId; this.startedSession.set(ticket.sessionId); }
+      if (!session) { this.session = ticket.sessionId; this.here.set({ session: ticket.sessionId, table }); this.startedSession.set(ticket.sessionId); }
       this.sendState.set('idle');
       return 'sent';
     } catch (e) {
       if (this.session !== session || this.table !== table) return 'ignored';
+      // No answer: the send may or may not have landed. Keep it under the same round id and let the queue repeat it safely.
+      if (isConnectionFailure(e)) return this.park(roundId, print);
       const code = refusalCode(e);
       if (code) {
         this.refusal.set(code); this.error.set(REFUSALS[code] ?? describe(e));
@@ -249,20 +279,6 @@ export class TicketStore {
   }
 }
 
-function refusalCode(e: unknown): string {
-  const code = e instanceof HttpErrorResponse ? (e.error as { code?: unknown } | null)?.code : null;
-  return typeof code === 'string' && code in REFUSALS ? code : '';
-}
-function describe(e: unknown): string {
-  if (e instanceof HttpErrorResponse) {
-    if (e.status === 403) return 'You do not have permission to do that.';
-    if (e.status === 401) return 'Please sign in again.';
-    const detail = (e.error as { detail?: unknown } | null)?.detail;
-    if (typeof detail === 'string' && detail) return detail;
-    if (e.status === 0) return 'Cannot reach the server.';
-  }
-  return 'Something went wrong. Try again.';
-}
 function cancelCode(e: unknown): string {
   const code = e instanceof HttpErrorResponse ? (e.error as { code?: unknown } | null)?.code : null;
   return typeof code === 'string' && CANCEL_CODES.includes(code) ? code : '';

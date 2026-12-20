@@ -12,6 +12,8 @@ import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtim
 import { LiveTable, LiveTablesService, TakeawaySession, validTakeaway } from '../../core/tenant/live-tables.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
+import { SendQueueListComponent } from './send-queue-banner.component';
+import { SendQueue } from './send-queue';
 import { TableBillComponent } from './table-bill.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
@@ -45,7 +47,7 @@ interface Choice { dish: CustomDish; variantId: string | null; optionIds: string
 @Component({
   selector: 'app-ticket',
   standalone: true,
-  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, TableBillComponent],
+  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, TableBillComponent, SendQueueListComponent],
   providers: [TicketStore, LiveTablesRealtimeService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './ticket.component.html',
@@ -59,6 +61,7 @@ export class TicketComponent {
   private readonly floor = inject(LiveTablesService);
   private readonly realtime = inject(LiveTablesRealtimeService);
   private readonly toast = inject(ToastService);
+  readonly queue = inject(SendQueue);
   private readonly permissions = inject(PermissionService);
   private readonly tenant = inject(TenantService);
   private readonly outlets = inject(OutletSelectionService);
@@ -181,6 +184,7 @@ export class TicketComponent {
         this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? null
           : floor.find(t => t.tableId === tableId) ?? null);
         const here = this.table();
+        this.store.setLabel(here?.label ?? '');
         // Another device may have opened this table already, or it may be waiting to be cleaned.
         if (!session && here?.status === 'occupied' && here.sessionId) void this.router.navigate(['/ticket/session', here.sessionId], { replaceUrl: true, queryParams: { outlet: scope.outletId } });
         else if (!session && here && here.status !== 'available') this.tableNotice.set('This table is being cleaned. Mark it ready from the floor before taking an order.');
@@ -301,11 +305,13 @@ export class TicketComponent {
   private afterSend(outcome: string, print: boolean) {
     this.skipped.set([]);
     if (outcome === 'sent') this.toast.success(print ? 'Sent to kitchen. Print queued.' : 'Sent to kitchen.');
+    if (outcome === 'queued') this.toast.success('No connection. Saved on this device; it will send by itself.');
     // A price change means the menu on screen is old, so reload it before the next try.
     if (outcome === 'refused' && ['price_changed', 'item_unavailable'].includes(this.store.refusal())) {
       const scope = this.scope();
       if (scope) this.loadMenu(scope, this.session());
     }
   }
+  putBack(id: string) { if (this.store.putBack(id)) this.toast.success('Items are back in the cart.'); }
   reload() { void this.store.refresh(); const s = this.scope(); if (s) this.loadMenu(s, this.session()); }
 }

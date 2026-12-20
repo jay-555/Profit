@@ -5,6 +5,7 @@ import { CustomDish } from '../orders/order-customization';
 import { lineFor } from './ticket-cart';
 import { DiningTicket, SendRoundResponse } from './ticket.models';
 import { CART_STORAGE, TicketStore } from './ticket.store';
+import { SendQueue } from './send-queue';
 import { TicketService } from './ticket.service';
 
 const scope = { tenantId: 't', outletId: 'o', userId: 'u' };
@@ -72,7 +73,7 @@ describe('Table ticket store', () => {
   it('resends a cut-off first KOT to the table with the same round id and nothing else', async () => {
     await store.openTable(scope, 'tbl');
     store.add(lineFor(dish, null, []));
-    api.sendRoundToTable.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    api.sendRoundToTable.and.returnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
     expect(await store.send(false)).toBe('unknown');
     const first = api.sendRoundToTable.calls.mostRecent().args[2].roundId;
     expect(store.locked()).toBeTrue();
@@ -113,7 +114,7 @@ describe('Table ticket store', () => {
   });
   it('locks editing and keeps the same round id after a lost reply, then retries without a double send', async () => {
     await start();
-    api.sendRound.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    api.sendRound.and.returnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
     expect(await store.send(true)).toBe('unknown');
     const roundId = api.sendRound.calls.mostRecent().args[2].roundId;
     expect(store.sendState()).toBe('unknown');
@@ -126,7 +127,7 @@ describe('Table ticket store', () => {
   });
   it('recognises a send that landed when the reply was lost', async () => {
     await start();
-    api.sendRound.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    api.sendRound.and.returnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
     await store.send(true);
     const roundId = api.sendRound.calls.mostRecent().args[2].roundId;
     api.ticket.and.returnValue(of(ticket([roundId])));
@@ -136,7 +137,7 @@ describe('Table ticket store', () => {
   });
   it('brings back a cut-off send after a reload and finishes it with the same round id', async () => {
     await start();
-    api.sendRound.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    api.sendRound.and.returnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
     await store.send(true);
     const roundId = api.sendRound.calls.mostRecent().args[2].roundId;
     const reloaded = TestBed.runInInjectionContext(() => new TicketStore());
@@ -214,7 +215,7 @@ describe('Table ticket store', () => {
       expect(api.ticket).toHaveBeenCalledTimes(1);
     });
     it('reports an unknown outcome after a lost reply so the same cancel id can be retried', async () => {
-      api.cancelItem = jasmine.createSpy().and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+      api.cancelItem = jasmine.createSpy().and.returnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
       const result = await store.cancelItem('item-1', body);
       expect(result.status).toBe('unknown');
       expect((result as { message: string }).message).toContain('will not cancel twice');
@@ -229,7 +230,7 @@ describe('Table ticket store', () => {
       expect(store.ticket()?.rounds.length).toBe(1);
     });
     it('uses the same reprint id after a lost reply so it can never print twice', async () => {
-      api.reprint = jasmine.createSpy().and.returnValues(throwError(() => new HttpErrorResponse({ status: 0 })), reply(ticket(['r'])));
+      api.reprint = jasmine.createSpy().and.returnValues(throwError(() => new HttpErrorResponse({ status: 500 })), reply(ticket(['r'])));
       expect(await store.reprint('kt1')).toBeFalse();
       expect(store.error()).toContain('will not print twice');
       expect(await store.reprint('kt1')).toBeTrue();
@@ -241,6 +242,92 @@ describe('Table ticket store', () => {
       await store.reprint('kt1'); await store.reprint('kt1');
       const [first, second] = (api.reprint as jasmine.Spy).calls.allArgs();
       expect(first[2]).not.toBe(second[2]);
+    });
+  });
+
+  describe('when the connection is down', () => {
+    const lost = () => throwError(() => new HttpErrorResponse({ status: 0 }));
+    const setOnline = (value: boolean) => Object.defineProperty(navigator, 'onLine', { value, configurable: true });
+    afterEach(() => { delete (navigator as unknown as Record<string, unknown>)['onLine']; TestBed.inject(SendQueue).stop(); });
+
+    it('saves the send, frees the cart and says nothing has reached the kitchen', async () => {
+      await start();
+      api.sendRound.and.returnValue(lost());
+      expect(await store.send(true)).toBe('queued');
+      expect(store.cart().lines).toEqual([]);
+      expect(store.sendState()).toBe('idle');
+      expect(store.queued().length).toBe(1);
+      expect(store.queued()[0].cart.lines[0].name).toBe('Dal');
+      expect(store.notice()).toContain('Nothing has reached the kitchen yet');
+      expect(store.error()).toBe('');
+    });
+
+    it('lets the next round be taken while the first is saved, and sends both in order later', async () => {
+      await start();
+      api.sendRound.and.returnValue(lost());
+      await store.send(false);
+      store.add(lineFor(dish, null, [], 3));
+      expect(await store.send(false)).toBe('queued');
+      const ids = store.queued().map(e => e.id);
+      expect(new Set(ids).size).toBe(2);
+      api.sendRound.calls.reset();
+      api.sendRound.and.returnValue(reply(ticket(ids)));
+      await TestBed.inject(SendQueue).flush();
+      expect(api.sendRound.calls.allArgs().map(a => a[2].roundId)).toEqual(ids);
+      expect(store.queued()).toEqual([]);
+    });
+
+    it('does not even try when the browser is offline, and sends the same round id once it is back', async () => {
+      await start();
+      setOnline(false);
+      expect(await store.send(true)).toBe('queued');
+      expect(api.sendRound).not.toHaveBeenCalled();
+      const id = store.queued()[0].id;
+      setOnline(true);
+      api.sendRound.and.returnValue(reply(ticket([id])));
+      await TestBed.inject(SendQueue).flush();
+      expect(api.sendRound).toHaveBeenCalledTimes(1);
+      expect(api.sendRound.calls.mostRecent().args[2].roundId).toBe(id);
+      expect(store.queued()).toEqual([]);
+    });
+
+    it('saves the first KOT on a free table and opens the table when it goes out', async () => {
+      await store.openTable(scope, 'tbl');
+      store.setLabel('T9');
+      store.add(lineFor(dish, null, []));
+      api.sendRoundToTable.and.returnValue(lost());
+      expect(await store.send(false)).toBe('queued');
+      expect(store.queued()[0].label).toBe('T9');
+      expect(store.queued()[0].table).toBe('tbl');
+      api.sendRoundToTable.calls.reset();
+      api.sendRoundToTable.and.returnValue(reply({ ...ticket(['x']), sessionId: 'new' }));
+      await TestBed.inject(SendQueue).flush();
+      expect(api.sendRoundToTable).toHaveBeenCalledTimes(1);
+      expect(store.queued()).toEqual([]);
+    });
+
+    it('keeps a refused saved send, shows why, and puts the items back in the cart on request', async () => {
+      await start();
+      api.sendRound.and.returnValue(lost());
+      await store.send(false);
+      const id = store.queued()[0].id;
+      api.sendRound.and.returnValue(refusal('item_unavailable'));
+      await TestBed.inject(SendQueue).flush();
+      expect(store.queued()[0].status).toBe('needs_attention');
+      expect(store.queued()[0].message).toContain('no longer available');
+      expect(store.putBack(id)).toBeTrue();
+      expect(store.cart().lines[0].name).toBe('Dal');
+      expect(store.queued()).toEqual([]);
+    });
+
+    it('only shows saved sends for the table on screen', async () => {
+      await start();
+      api.sendRound.and.returnValue(lost());
+      await store.send(false);
+      await store.open(scope, 'other-session');
+      expect(store.queued()).toEqual([]);
+      await store.open(scope, 's');
+      expect(store.queued().length).toBe(1);
     });
   });
 });

@@ -1,3 +1,4 @@
+import { InjectionToken } from '@angular/core';
 import { CustomDish } from '../orders/order-customization';
 import { DiningTicket, SendRoundBody, TicketRound } from './ticket.models';
 
@@ -116,10 +117,9 @@ const isLine = (l: unknown): l is CartLine => {
     typeof x.unitPrice === 'number' && Number.isFinite(x.unitPrice) && x.unitPrice >= 0 &&
     Number.isInteger(x.quantity) && x.quantity >= 1 && x.quantity <= MAX_QUANTITY && typeof x.notes === 'string' && x.notes.length <= MAX_NOTE;
 };
-/** Returns the saved cart, or an empty one when nothing valid is saved. Damaged data is ignored, never trusted. */
-export function loadCart(storage: CartStorage, key: string): Cart {
+/** Reads a cart from saved text. Damaged data gives an empty cart, never a half-trusted one. */
+export function loadCartFromJson(raw: string | null): Cart {
   try {
-    const raw = storage.getItem(key);
     if (!raw) return emptyCart();
     const parsed = JSON.parse(raw) as Cart;
     if (!Array.isArray(parsed.lines) || parsed.lines.length > MAX_LINES || !parsed.lines.every(isLine) ||
@@ -127,9 +127,17 @@ export function loadCart(storage: CartStorage, key: string): Cart {
     return { lines: parsed.lines, roundId: parsed.roundId };
   } catch { return emptyCart(); }
 }
+/** Returns the saved cart, or an empty one when nothing valid is saved. Damaged data is ignored, never trusted. */
+export function loadCart(storage: CartStorage, key: string): Cart {
+  try { return loadCartFromJson(storage.getItem(key)); } catch { return emptyCart(); }
+}
 export function saveCart(storage: CartStorage, key: string, cart: Cart): void {
   try {
     if (!cart.lines.length && !cart.roundId) storage.removeItem(key);
     else storage.setItem(key, JSON.stringify(cart));
   } catch { /* Storage can be full or blocked; the cart still works in memory. */ }
 }
+
+export const CART_STORAGE = new InjectionToken<CartStorage>('Where unsent items are kept on this device', {
+  providedIn: 'root', factory: () => localStorage,
+});

@@ -1,3 +1,4 @@
+import { SendQueueFloorComponent } from '../ticket/send-queue-banner.component';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { FloorFilterComponent, matchesTable } from '../../shared/ui/floor-filter.component';
 import { PermissionService } from '../../core/auth/permission.service';
@@ -26,7 +27,7 @@ import { WaiterSessionSummaryComponent } from '../waiter/waiter-session-summary.
 import { uniqueSessions, aggregateSummaries, tileState, TILE_LABEL, elapsedLabel } from './session-summary';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
- selector:'app-live-tables', standalone:true, imports:[OperationsHeaderComponent,FloorFilterComponent,RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent,WaiterSessionSummaryComponent],
+ selector:'app-live-tables', standalone:true, imports:[OperationsHeaderComponent,FloorFilterComponent,RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent,WaiterSessionSummaryComponent,SendQueueFloorComponent],
  providers:[LiveTablesRealtimeService,WaiterSessionOpening,WaiterSessionRetrieval],
  templateUrl:'./live-tables.component.html', changeDetection: ChangeDetectionStrategy.Eager, styleUrls:['../../shared/ui/floor.css','./live-tables.component.css']
 })

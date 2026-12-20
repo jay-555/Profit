@@ -50,6 +50,10 @@
 
     <aside class="tk-ticket" aria-label="Table ticket">
       @if (store.error()) { <p class="tk-notice" role="alert">{{ store.error() }}</p> }
+      @if (store.notice()) { <p class="tk-notice" role="status">{{ store.notice() }}</p> }
+      <app-send-queue-list [entries]="store.queued()" [sendingId]="queue.sendingId()" [online]="queue.connected()"
+        [signInNeeded]="queue.signInNeeded()" [canPutBack]="true" (sendNow)="queue.flush()"
+        (retry)="queue.retryNow($event)" (putBack)="putBack($event)" (discard)="queue.discard($event)" />
       @if (store.sendState() === 'unknown') {
         <div class="tk-notice" role="alert">
           <button type="button" class="tk-primary" (click)="retry()">Check and retry</button>
