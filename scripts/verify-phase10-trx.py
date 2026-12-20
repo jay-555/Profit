@@ -13,6 +13,7 @@ required = {
     "DispatchRoutingSnapshotsAndConcurrentRetries",
     "TenantIsolation_IdempotentRestock_Concurrency_And_AppendOnlyLedger",
     "TokensReplayOrdersAndClosure",
+    "TableTicketSendsRetriesAndRefusals",
 }
 root = ET.parse(sys.argv[1]).getroot()
 rows = root.findall(".//{*}UnitTestResult")

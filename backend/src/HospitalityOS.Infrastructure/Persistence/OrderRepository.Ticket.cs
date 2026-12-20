@@ -1,0 +1,200 @@
+using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Domain.Constants;
+using Microsoft.Extensions.Configuration;
+using Npgsql;
+using NpgsqlTypes;
+namespace HospitalityOS.Infrastructure.Persistence;
+
+/// <summary>
+/// The table ticket: one call to send a round (order, items, confirmation, kitchen tickets and optional
+/// print jobs in a single transaction) and one call to read everything sent on a session.
+/// </summary>
+public sealed partial class OrderRepository : IDiningTicketRepository
+{
+    public async Task<SendRoundResult> SendRoundAsync(Guid tenant,Guid outlet,Guid actor,Guid session,SendRoundRequest request,CancellationToken ct)
+    {
+        if(session==Guid.Empty) return new(400,Error:"A dining session is required.",Code:"invalid_round");
+        if(SendRoundRules.Problem(request) is { } problem) return new(400,Error:problem,Code:"invalid_round");
+        var order=request.RoundId;
+        try{
+            await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
+            await c.OpenAsync(ct);
+            await using var tx=await c.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted,ct);
+            await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.OrdersCreate,ct);
+            await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.KotCreate,ct);
+            await CatalogTransactionLock.Acquire(c,tx,tenant,ct);
+            await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);
+            NpgsqlCommand Sql(string sql){
+                var cmd=Scoped(c,tx,tenant,outlet,sql);
+                cmd.Parameters.AddWithValue("order",order);cmd.Parameters.AddWithValue("session",session);cmd.Parameters.AddWithValue("actor",actor);
+                return cmd;
+            }
+
+            var existing=await LoadHeader(c,tx,tenant,outlet,order,true,ct);
+            if(existing is not null){
+                // The round id is the retry key: only the same person, table and items count as a retry.
+                await using(var owner=Sql("SELECT 1 FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND created_by=@actor AND session_id=@session")){
+                    if(await owner.ExecuteScalarAsync(ct) is null) return new(409,Error:"This round id is already used.",Code:"round_conflict");
+                }
+                if(existing.Status is not ("confirmed" or "completed") || await StoredFingerprint(c,tx,tenant,outlet,order,ct)!=SendRoundRules.Fingerprint(request.Lines))
+                    return new(409,Error:"This round id was already sent with different items.",Code:"round_conflict");
+                var replay=await ReadTicket(c,tx,tenant,outlet,session,ct);
+                await tx.CommitAsync(ct);
+                return new(200,replay,Replayed:true);
+            }
+
+            await using(var active=Sql("SELECT 1 FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL FOR UPDATE")){
+                if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"This table is closed.",Code:"session_closed");
+            }
+            if(await BillIssued(c,tx,tenant,outlet,session,ct))
+                return new(409,Error:"The bill for this table is already issued. Ask the cashier before adding items.",Code:"bill_issued");
+
+            await using(var insert=Sql("INSERT INTO public.restaurant_orders(id,tenant_id,outlet_id,session_id,created_by) VALUES(@order,@tenant,@outlet,@session,@actor)"))
+                await insert.ExecuteNonQueryAsync(ct);
+            await AddEvent(Sql,0,"created",null,ct);
+            foreach(var line in request.Lines){
+                if(await InsertLineSnapshotAsync(c,tx,tenant,outlet,order,line.LineId,line.MenuItemId,line.VariantId,line.Quantity,line.Notes,line.ModifierOptionIds.ToArray(),ct) is { } error)
+                    return new(409,Error:$"{error} Check the dish and send again.",Code:"item_unavailable");
+            }
+            var header=await LoadHeader(c,tx,tenant,outlet,order,true,ct)??throw new InvalidOperationException("Round was not saved.");
+            var details=await Details(c,tx,tenant,outlet,header,ct);
+            if(request.ExpectedSubtotal is { } expected && details.Subtotal!=expected)
+                return new(409,Error:$"Prices changed. The new total for these items is {details.Subtotal:0.00}. Check and send again.",Code:"price_changed");
+
+            await using(var confirm=Sql("UPDATE public.restaurant_orders SET status='confirmed',version=1,updated_at=now() WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND status='draft' AND version=0")){
+                if(await confirm.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"This round changed while sending. Send again.",Code:"round_conflict");
+            }
+            await AddEvent(Sql,1,"confirmed","sent_round",ct);
+
+            var dispatch=await KotRepository.DispatchInTransactionAsync(c,tx,tenant,outlet,actor,order,order,1,ct);
+            if(dispatch.StatusCode!=201 || dispatch.Tickets is null)
+                return new(409,Error:dispatch.Error??"The kitchen ticket could not be created.",Code:"no_station");
+            if(request.Print){
+                foreach(var ticket in dispatch.Tickets){
+                    await using var job=Sql("INSERT INTO public.restaurant_kot_print_jobs(id,tenant_id,outlet_id,ticket_id,operation_id,status,created_by) VALUES(gen_random_uuid(),@tenant,@outlet,@ticket,@operation,'queued',@actor)");
+                    job.Parameters.AddWithValue("ticket",ticket.Id);
+                    job.Parameters.AddWithValue("operation",SendRoundRules.PrintOperationId(order,ticket.StationId));
+                    await job.ExecuteNonQueryAsync(ct);
+                }
+            }
+            var ticketView=await ReadTicket(c,tx,tenant,outlet,session,ct);
+            await tx.CommitAsync(ct);
+            return new(201,ticketView);
+        }catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Order schema unavailable.");}
+         catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:"Another send happened at the same moment. Send again.",Code:"round_conflict");}
+    }
+
+    public async Task<TicketResult> TicketAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct)
+    {
+        if(session==Guid.Empty) return new(400,Error:"A dining session is required.");
+        try{
+            await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
+            await c.OpenAsync(ct);
+            await using var tx=await c.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead,ct);
+            await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.OrdersRead,ct);
+            var ticket=await ReadTicket(c,tx,tenant,outlet,session,ct);
+            await tx.CommitAsync(ct);
+            return ticket is null?new(404,Error:"Table not found."):new(200,ticket);
+        }catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Order schema unavailable.");}
+    }
+
+    private static async Task AddEvent(Func<string,NpgsqlCommand> sql,long version,string type,string? reason,CancellationToken ct)
+    {
+        await using var evt=sql("INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id,reason) VALUES(@order,@tenant,@outlet,@version,@event,@actor,@reason)");
+        evt.Parameters.AddWithValue("version",version);evt.Parameters.AddWithValue("event",type);
+        evt.Parameters.AddWithValue("reason",NpgsqlDbType.Text,(object?)reason??DBNull.Value);
+        await evt.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task<bool> BillIssued(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid session,CancellationToken ct)
+    {
+        await using var cmd=Scoped(c,tx,tenant,outlet,"""
+            WITH rounds AS (SELECT id,status FROM public.restaurant_orders WHERE tenant_id=@tenant AND outlet_id=@outlet AND session_id=@session)
+            SELECT EXISTS(SELECT 1 FROM rounds WHERE status='completed')
+                OR EXISTS(SELECT 1 FROM public.restaurant_bills b WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.session_id=@session)
+                OR EXISTS(SELECT 1 FROM public.restaurant_bills b JOIN rounds r ON r.id=b.order_id WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet)
+                OR EXISTS(SELECT 1 FROM public.restaurant_bill_orders b JOIN rounds r ON r.id=b.order_id WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet)
+            """);
+        cmd.Parameters.AddWithValue("session",session);
+        return (bool)(await cmd.ExecuteScalarAsync(ct))!;
+    }
+
+    private static async Task<string> StoredFingerprint(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,CancellationToken ct)
+    {
+        await using var cmd=Scoped(c,tx,tenant,outlet,"""
+            SELECT i.id,i.menu_item_id,i.variant_id,i.quantity,i.notes,
+                   coalesce(array_agg(m.modifier_option_id) FILTER (WHERE m.modifier_option_id IS NOT NULL),'{}')
+            FROM public.restaurant_order_items i
+            LEFT JOIN public.restaurant_order_item_modifiers m ON m.order_item_id=i.id AND m.tenant_id=i.tenant_id AND m.outlet_id=i.outlet_id
+            WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet
+            GROUP BY i.id,i.menu_item_id,i.variant_id,i.quantity,i.notes
+            """);
+        cmd.Parameters.AddWithValue("order",order);
+        var lines=new List<SendRoundLine>();
+        await using var rd=await cmd.ExecuteReaderAsync(ct);
+        while(await rd.ReadAsync(ct))
+            lines.Add(new(rd.GetGuid(0),rd.GetGuid(1),rd.IsDBNull(2)?null:rd.GetGuid(2),rd.GetFieldValue<Guid[]>(5),rd.GetInt32(3),rd.IsDBNull(4)?null:rd.GetString(4)));
+        return SendRoundRules.Fingerprint(lines);
+    }
+
+    /// <summary>Reads the ticket for a session in this outlet, or null when the session is not here.</summary>
+    private static async Task<DiningTicket?> ReadTicket(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid session,CancellationToken ct)
+    {
+        NpgsqlCommand Sql(string sql){var cmd=Scoped(c,tx,tenant,outlet,sql);cmd.Parameters.AddWithValue("session",session);return cmd;}
+        bool open;
+        await using(var s=Sql("SELECT closed_at IS NULL FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet")){
+            if(await s.ExecuteScalarAsync(ct) is not bool isOpen) return null;
+            open=isOpen;
+        }
+
+        var rounds=new List<(Guid Id,string Status,Guid SentBy,long Version)>();
+        var drafts=0;
+        await using(var cmd=Sql("SELECT id,status,created_by,version FROM public.restaurant_orders WHERE tenant_id=@tenant AND outlet_id=@outlet AND session_id=@session ORDER BY created_at,id")){
+            await using var rd=await cmd.ExecuteReaderAsync(ct);
+            while(await rd.ReadAsync(ct)){
+                var status=rd.GetString(1);
+                if(status=="draft"){drafts++;continue;}
+                rounds.Add((rd.GetGuid(0),status,rd.GetGuid(2),rd.GetInt64(3)));
+            }
+        }
+
+        var tickets=new Dictionary<Guid,List<(KotTicket Ticket,DateTimeOffset CreatedAt)>>();
+        var lineStatus=new Dictionary<Guid,string>();
+        await using(var cmd=Sql("""
+            SELECT t.order_id,t.id,t.station_id,t.station_name,t.status,t.version,t.created_at
+            FROM public.restaurant_kot_tickets t JOIN public.restaurant_orders o ON o.id=t.order_id AND o.tenant_id=t.tenant_id AND o.outlet_id=t.outlet_id
+            WHERE o.session_id=@session AND t.tenant_id=@tenant AND t.outlet_id=@outlet ORDER BY t.station_name,t.id
+            """)){
+            await using var rd=await cmd.ExecuteReaderAsync(ct);
+            while(await rd.ReadAsync(ct)){
+                var orderId=rd.GetGuid(0);
+                if(!tickets.TryGetValue(orderId,out var list)) tickets[orderId]=list=[];
+                list.Add((new(rd.GetGuid(1),rd.GetGuid(2),rd.GetString(3),rd.GetString(4),rd.GetInt64(5)),rd.GetFieldValue<DateTimeOffset>(6)));
+            }
+        }
+        await using(var cmd=Sql("""
+            SELECT l.order_item_id,t.status FROM public.restaurant_kot_lines l
+            JOIN public.restaurant_kot_tickets t ON t.id=l.ticket_id AND t.order_id=l.order_id AND t.tenant_id=l.tenant_id AND t.outlet_id=l.outlet_id
+            JOIN public.restaurant_orders o ON o.id=l.order_id AND o.tenant_id=l.tenant_id AND o.outlet_id=l.outlet_id
+            WHERE o.session_id=@session AND l.tenant_id=@tenant AND l.outlet_id=@outlet
+            """)){
+            await using var rd=await cmd.ExecuteReaderAsync(ct);
+            while(await rd.ReadAsync(ct)) lineStatus[rd.GetGuid(0)]=rd.GetString(1);
+        }
+
+        var result=new List<TicketRound>();
+        decimal subtotal=0;
+        long version=rounds.Count+drafts;
+        foreach(var (round,index) in rounds.Select((r,i)=>(r,i))){
+            var details=await Details(c,tx,tenant,outlet,new OrderHeader(round.Id,session,round.Status,"INR",round.Version),ct);
+            var kitchen=tickets.TryGetValue(round.Id,out var list)?list:[];
+            var lines=details.Items.Select(i=>new TicketLine(i.Id,i.MenuItemId,i.ItemName,i.VariantName,i.Quantity,i.Notes,
+                i.Modifiers.Select(m=>m.OptionName).ToArray(),i.LineTotal,SendRoundRules.KitchenStatus(lineStatus.GetValueOrDefault(i.Id)))).ToArray();
+            DateTimeOffset? sentAt=kitchen.Count>0?kitchen.Min(k=>k.CreatedAt):null;
+            result.Add(new(round.Id,index+1,round.Status,round.SentBy,sentAt,lines,kitchen.Select(k=>k.Ticket).ToArray()));
+            if(round.Status is "confirmed" or "completed") subtotal+=details.Subtotal;
+            version+=round.Version+kitchen.Sum(k=>k.Ticket.Version+1);
+        }
+        return new(session,open,await BillIssued(c,tx,tenant,outlet,session,ct),version,subtotal,drafts,result);
+    }
+}
