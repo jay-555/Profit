@@ -186,7 +186,13 @@ export class TicketComponent {
         this.takeaway.set((Array.isArray(r.takeaways) ? r.takeaways : []).find(t => validTakeaway(t) && t.sessionId === session) ?? null);
         this.menuLoading.set(false);
       },
-      error: () => { this.menuLoading.set(false); this.menuError.set('The menu could not be loaded. Reload to try again.'); },
+      error: (e: { status?: number; url?: string | null }) => {
+        this.menuLoading.set(false);
+        // Say which call failed so a permission gap on one role can be found without guessing.
+        const path = (e?.url ?? '').split('?')[0].replace(/^.*\/tenants\/current\//, '');
+        const why = e?.status === 403 ? ' This login is not allowed to read it.' : '';
+        this.menuError.set('The menu could not be loaded. Reload to try again.' + (e?.status ? ` (${e.status}${path ? ' ' + path : ''}).` + why : ''));
+      },
     });
   }
 

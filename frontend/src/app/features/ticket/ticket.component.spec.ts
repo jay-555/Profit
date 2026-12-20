@@ -27,7 +27,7 @@ describe('Table ticket screen', () => {
     lines: [{ itemId: 'it1', menuItemId: 'i1', variantId: null, itemName: 'Dal Tadka', variantName: null, quantity: 2, notes: null, modifiers: [], modifierOptionIds: [], lineTotal: 240, kitchenStatus: status }],
     cancellations: [{ itemId: 'it0', itemName: 'Masala Chaas', quantity: 1, reasonCode: 'changed_mind', note: null, outcome: 'no_charge', kitchenStatus: 'queued', at: '2026-12-20T10:00:00Z', requestedBy: 'u' }] });
 
-  async function open(kitchenStatus = '', extra: unknown[] = []) {
+  async function open(kitchenStatus = '', extra: unknown[] = [], menuFailure = 0) {
     grants.set(grants());
     TestBed.configureTestingModule({
       imports: [TicketComponent],
@@ -46,6 +46,11 @@ describe('Table ticket screen', () => {
     fixture.detectChanges();
     await Promise.resolve();
     http.expectOne(r => r.url.endsWith('/dining/sessions/s1/ticket')).flush({ sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 0, subtotal: 0, unsentDraftCount: 0, rounds: [...(kitchenStatus ? [round(kitchenStatus)] : []), ...extra] });
+    if (menuFailure) {
+      http.expectOne(r => r.url.endsWith('/menu/categories')).flush('no', { status: menuFailure, statusText: 'Forbidden' });
+      fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+      return;
+    }
     http.expectOne(r => r.url.endsWith('/menu/categories')).flush([category]);
     http.expectOne(r => r.url.endsWith('/menu/items')).flush([item('i1', 'Dal Tadka'), item('i2', 'Sold Out Curry', { isAvailable: false })]);
     http.expectOne(r => r.url.endsWith('/orders/effective-prices')).flush({ variants: [], options: [] });
@@ -57,6 +62,13 @@ describe('Table ticket screen', () => {
   const button = (label: string) => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button, a')).find(b => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
 
   afterEach(() => { grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']); });
+
+  it('says which menu call was refused when a login cannot read the menu', async () => {
+    await open('', [], 403);
+    expect(text()).toContain('The menu could not be loaded');
+    expect(text()).toContain('403 menu/categories');
+    expect(text()).toContain('not allowed');
+  });
 
   it('shows the table, the menu and the two send buttons, with KOT & Print as the main one', async () => {
     await open();
