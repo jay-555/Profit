@@ -1,0 +1,129 @@
+import { HttpErrorResponse, HttpResponse } from '@angular/common/http';
+import { TestBed } from '@angular/core/testing';
+import { Observable, of, throwError } from 'rxjs';
+import { CustomDish } from '../orders/order-customization';
+import { lineFor } from './ticket-cart';
+import { DiningTicket, SendRoundResponse } from './ticket.models';
+import { CART_STORAGE, TicketStore } from './ticket.store';
+import { TicketService } from './ticket.service';
+
+const scope = { tenantId: 't', outletId: 'o', userId: 'u' };
+const dish = { id: 'd1', name: 'Dal', categoryId: 'c', price: 100, available: true, variants: [], groups: [] } as unknown as CustomDish;
+const ticket = (roundIds: string[] = []): DiningTicket => ({
+  sessionId: 's', sessionOpen: true, billIssued: false, ticketVersion: roundIds.length, subtotal: roundIds.length * 100, unsentDraftCount: 0,
+  rounds: roundIds.map((id, i) => ({ orderId: id, kotNumber: i + 1, status: 'confirmed', sentBy: 'u', sentAt: null, lines: [], kitchenTickets: [] })),
+});
+const reply = (t: DiningTicket, status = 201): Observable<HttpResponse<SendRoundResponse>> =>
+  of(new HttpResponse({ status, body: { replayed: status === 200, ticket: t } }));
+const refusal = (code: string, status = 409) => throwError(() => new HttpErrorResponse({ status, error: { code } }));
+
+describe('Table ticket store', () => {
+  let api: jasmine.SpyObj<TicketService>;
+  let store: TicketStore;
+  let data: Map<string, string>;
+
+  beforeEach(() => {
+    data = new Map();
+    api = jasmine.createSpyObj<TicketService>('TicketService', ['ticket', 'sendRound']);
+    api.ticket.and.returnValue(of(ticket()));
+    TestBed.configureTestingModule({ providers: [TicketStore, { provide: TicketService, useValue: api },
+      { provide: CART_STORAGE, useValue: { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => data.set(k, v), removeItem: (k: string) => data.delete(k) } }] });
+    store = TestBed.inject(TicketStore);
+  });
+  const start = async () => { await store.open(scope, 's'); store.add(lineFor(dish, null, [])); };
+
+  it('sends the items once, clears the cart and shows the new round', async () => {
+    await start();
+    api.sendRound.and.returnValue(reply(ticket(['r'])));
+    expect(await store.send(true)).toBe('sent');
+    expect(store.cart().lines).toEqual([]);
+    expect(store.ticket()?.rounds.length).toBe(1);
+    expect(api.sendRound.calls.mostRecent().args[2].print).toBeTrue();
+    expect(data.size).toBe(0);
+  });
+  it('KOT sends without asking for a print', async () => {
+    await start();
+    api.sendRound.and.returnValue(reply(ticket(['r'])));
+    await store.send(false);
+    expect(api.sendRound.calls.mostRecent().args[2].print).toBeFalse();
+  });
+  it('does nothing when there is nothing to send, or a send is already running', async () => {
+    await store.open(scope, 's');
+    expect(await store.send(true)).toBe('ignored');
+    await start();
+    api.sendRound.and.returnValue(new Observable<never>(() => {}));
+    void store.send(true);
+    expect(await store.send(true)).toBe('ignored');
+    expect(api.sendRound).toHaveBeenCalledTimes(1);
+  });
+  it('locks editing and keeps the same round id after a lost reply, then retries without a double send', async () => {
+    await start();
+    api.sendRound.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    expect(await store.send(true)).toBe('unknown');
+    const roundId = api.sendRound.calls.mostRecent().args[2].roundId;
+    expect(store.sendState()).toBe('unknown');
+    store.add(lineFor(dish, null, []));
+    expect(store.cart().lines[0].quantity).toBe(1); // editing is locked
+    api.sendRound.and.returnValue(reply(ticket([roundId]), 200));
+    expect(await store.retry()).toBe('sent');
+    expect(api.sendRound.calls.mostRecent().args[2].roundId).toBe(roundId);
+    expect(store.cart().lines).toEqual([]);
+  });
+  it('recognises a send that landed when the reply was lost', async () => {
+    await start();
+    api.sendRound.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    await store.send(true);
+    const roundId = api.sendRound.calls.mostRecent().args[2].roundId;
+    api.ticket.and.returnValue(of(ticket([roundId])));
+    expect(await store.retry()).toBe('sent');
+    expect(api.sendRound).toHaveBeenCalledTimes(1);
+    expect(store.sendState()).toBe('idle');
+  });
+  it('brings back a cut-off send after a reload and finishes it with the same round id', async () => {
+    await start();
+    api.sendRound.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    await store.send(true);
+    const roundId = api.sendRound.calls.mostRecent().args[2].roundId;
+    const reloaded = TestBed.runInInjectionContext(() => new TicketStore());
+    await reloaded.open(scope, 's');
+    expect(reloaded.sendState()).toBe('unknown');
+    expect(reloaded.cart().roundId).toBe(roundId);
+  });
+  it('keeps the items and says why when the price changed', async () => {
+    await start();
+    api.sendRound.and.returnValue(refusal('price_changed'));
+    expect(await store.send(true)).toBe('refused');
+    expect(store.refusal()).toBe('price_changed');
+    expect(store.error()).toContain('price');
+    expect(store.cart().lines.length).toBe(1);
+    expect(store.cart().roundId).toBeNull();
+    expect(store.sendState()).toBe('idle');
+  });
+  for (const code of ['item_unavailable', 'no_station', 'session_closed', 'bill_issued', 'round_conflict']) {
+    it(`keeps the items when the server refuses with ${code}`, async () => {
+      await start();
+      api.sendRound.and.returnValue(refusal(code));
+      expect(await store.send(true)).toBe('refused');
+      expect(store.cart().lines.length).toBe(1);
+      expect(store.error().length).toBeGreaterThan(0);
+    });
+  }
+  it('lets a new send use a fresh round id after a refusal', async () => {
+    await start();
+    api.sendRound.and.returnValue(refusal('price_changed'));
+    await store.send(true);
+    const first = api.sendRound.calls.mostRecent().args[2].roundId;
+    api.sendRound.and.returnValue(reply(ticket(['r2'])));
+    await store.send(true);
+    expect(api.sendRound.calls.mostRecent().args[2].roundId).not.toBe(first);
+  });
+  it('keeps unsent items on the device between visits', async () => {
+    await start();
+    const again = TestBed.runInInjectionContext(() => new TicketStore());
+    await again.open(scope, 's');
+    expect(again.cart().lines.length).toBe(1);
+    const other = TestBed.runInInjectionContext(() => new TicketStore());
+    await other.open(scope, 'another-table');
+    expect(other.cart().lines).toEqual([]);
+  });
+});

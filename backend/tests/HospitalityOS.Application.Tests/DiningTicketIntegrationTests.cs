@@ -95,7 +95,7 @@ public sealed class DiningTicketIntegrationTests
             Assert.Equal(new[]{1,2,3},ticket.Rounds.Select(r=>r.KotNumber));
             Assert.Equal(540m,ticket.Subtotal);
             var dalLine=ticket.Rounds.SelectMany(r=>r.Lines).Single(l=>l.MenuItemId==dal);
-            Assert.Equal(new[]{"Extra butter"},dalLine.Modifiers);Assert.Equal(270m,dalLine.LineTotal);
+            Assert.Equal(new[]{"Extra butter"},dalLine.Modifiers);Assert.Equal(new[]{butter},dalLine.ModifierOptionIds);Assert.Null(dalLine.VariantId);Assert.Equal(270m,dalLine.LineTotal);
             Assert.Equal(0L,await Count("SELECT count(*) FROM public.restaurant_kot_print_jobs j JOIN public.restaurant_kot_tickets t ON t.id=j.ticket_id WHERE t.order_id<>'"+first.RoundId+"' AND j.outlet_id=@o"));
             Assert.True(ticket.TicketVersion>sent.Ticket.TicketVersion);
 

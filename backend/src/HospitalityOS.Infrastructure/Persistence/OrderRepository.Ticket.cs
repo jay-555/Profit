@@ -188,8 +188,8 @@ public sealed partial class OrderRepository : IDiningTicketRepository
         foreach(var (round,index) in rounds.Select((r,i)=>(r,i))){
             var details=await Details(c,tx,tenant,outlet,new OrderHeader(round.Id,session,round.Status,"INR",round.Version),ct);
             var kitchen=tickets.TryGetValue(round.Id,out var list)?list:[];
-            var lines=details.Items.Select(i=>new TicketLine(i.Id,i.MenuItemId,i.ItemName,i.VariantName,i.Quantity,i.Notes,
-                i.Modifiers.Select(m=>m.OptionName).ToArray(),i.LineTotal,SendRoundRules.KitchenStatus(lineStatus.GetValueOrDefault(i.Id)))).ToArray();
+            var lines=details.Items.Select(i=>new TicketLine(i.Id,i.MenuItemId,i.VariantId,i.ItemName,i.VariantName,i.Quantity,i.Notes,
+                i.Modifiers.Select(m=>m.OptionName).ToArray(),i.Modifiers.Where(m=>m.ModifierOptionId.HasValue).Select(m=>m.ModifierOptionId!.Value).ToArray(),i.LineTotal,SendRoundRules.KitchenStatus(lineStatus.GetValueOrDefault(i.Id)))).ToArray();
             DateTimeOffset? sentAt=kitchen.Count>0?kitchen.Min(k=>k.CreatedAt):null;
             result.Add(new(round.Id,index+1,round.Status,round.SentBy,sentAt,lines,kitchen.Select(k=>k.Ticket).ToArray()));
             if(round.Status is "confirmed" or "completed") subtotal+=details.Subtotal;

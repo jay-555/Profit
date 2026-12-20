@@ -1,0 +1,154 @@
+@if (!canSee()) {
+  <section class="tk-page"><p class="tk-notice" role="alert">You do not have access to orders for this outlet.</p></section>
+} @else {
+<section class="tk-page">
+  <header class="tk-head">
+    <a class="tk-back" routerLink="/live-tables" aria-label="Back to tables">‹ Tables</a>
+    <div class="tk-title">
+      <h1>{{ title() }}</h1>
+      @if (subtitle()) { <span>{{ subtitle() }}</span> }
+    </div>
+    <button type="button" class="tk-quiet" (click)="reload()" [disabled]="store.loading() || menuLoading()">Refresh</button>
+  </header>
+
+  <div class="tk-body">
+    <div class="tk-menu">
+      <input class="tk-search" type="search" placeholder="Search dishes" aria-label="Search dishes"
+        [value]="search()" (input)="search.set($any($event.target).value)" />
+      <div class="tk-chips" role="group" aria-label="Categories">
+        <button type="button" [class.on]="!category()" (click)="category.set('')">All</button>
+        @for (c of categories(); track c.id) {
+          <button type="button" [class.on]="category() === c.id" (click)="category.set(c.id)">{{ c.name }}</button>
+        }
+      </div>
+      @if (menuError()) { <p class="tk-notice" role="alert">{{ menuError() }}</p> }
+      @if (menuLoading() && !dishes().length) { <p class="tk-muted">Loading menu…</p> }
+      <ul class="tk-dishes">
+        @for (d of visible(); track d.id) {
+          <li>
+            <button type="button" class="tk-dish" [disabled]="!d.available || !canSend() || store.locked()" (click)="tapDish(d)">
+              <span class="tk-dish-name">{{ d.name }}</span>
+              <span class="tk-dish-meta">
+                @if (!d.available) { Sold out } @else { {{ d.price | currency:'INR':'symbol':'1.0-2' }}@if (d.requiresSelection) { · options } }
+              </span>
+            </button>
+          </li>
+        }
+      </ul>
+      @if (!menuLoading() && !visible().length && !menuError()) { <p class="tk-muted">No dishes match.</p> }
+    </div>
+
+    <aside class="tk-ticket" aria-label="Table ticket">
+      @if (store.error()) { <p class="tk-notice" role="alert">{{ store.error() }}</p> }
+      @if (store.sendState() === 'unknown') {
+        <div class="tk-notice" role="alert">
+          <button type="button" class="tk-primary" (click)="retry()">Check and retry</button>
+        </div>
+      }
+
+      <section aria-labelledby="tk-new">
+        <div class="tk-section-head">
+          <h2 id="tk-new">New</h2>
+          @if (canSend() && lastRound() && !store.locked()) { <button type="button" class="tk-quiet" (click)="repeatLast()">Repeat last round</button> }
+        </div>
+        @if (skipped().length) { <p class="tk-muted">Not available now: {{ skipped().join(', ') }}</p> }
+        @if (!store.cart().lines.length) { <p class="tk-muted">Tap a dish to add it.</p> }
+        <ul class="tk-lines">
+          @for (l of store.cart().lines; track l.lineId) {
+            <li class="tk-line">
+              <div class="tk-line-main">
+                <strong>{{ l.name }}@if (l.variantName) { · {{ l.variantName }} }</strong>
+                @if (l.optionNames.length) { <span class="tk-muted">{{ l.optionNames.join(', ') }}</span> }
+              </div>
+              <div class="tk-stepper" role="group" [attr.aria-label]="'Quantity of ' + l.name">
+                <button type="button" [disabled]="store.locked()" (click)="step(l.lineId, l.quantity - 1)" [attr.aria-label]="l.quantity === 1 ? 'Remove ' + l.name : 'One less ' + l.name">{{ l.quantity === 1 ? '🗑' : '−' }}</button>
+                <output>{{ l.quantity }}</output>
+                <button type="button" [disabled]="store.locked()" (click)="step(l.lineId, l.quantity + 1)" [attr.aria-label]="'One more ' + l.name">+</button>
+              </div>
+              <span class="tk-money">{{ lineTotal(l) | currency:'INR':'symbol':'1.0-2' }}</span>
+              <div class="tk-notes">
+                <input type="text" maxlength="500" placeholder="Note for kitchen" [attr.aria-label]="'Note for ' + l.name"
+                  [value]="l.notes" [disabled]="store.locked()" (change)="store.setNote(l.lineId, $any($event.target).value)" />
+                <div class="tk-chips small">
+                  @for (chip of noteChips; track chip) {
+                    <button type="button" [class.on]="hasChip(l.notes, chip)" [disabled]="store.locked()" (click)="addNoteChip(l.lineId, l.notes, chip)">{{ chip }}</button>
+                  }
+                </div>
+              </div>
+            </li>
+          }
+        </ul>
+      </section>
+
+      @if (store.ticket(); as ticket) {
+        <section aria-labelledby="tk-sent">
+          <h2 id="tk-sent">Sent</h2>
+          @if (!ticket.rounds.length) { <p class="tk-muted">Nothing sent yet.</p> }
+          @for (r of ticket.rounds; track r.orderId) {
+            <div class="tk-round">
+              <p class="tk-round-head">KOT #{{ r.kotNumber }} <span class="tk-muted">· {{ r.sentAt | date:'shortTime' }}</span></p>
+              <ul class="tk-sent-lines">
+                @for (l of r.lines; track l.itemId) {
+                  <li>
+                    <span>{{ l.quantity }} × {{ l.itemName }}@if (l.variantName) { · {{ l.variantName }} }@if (l.modifiers.length) { <em> ({{ l.modifiers.join(', ') }})</em> }@if (l.notes) { <em> — {{ l.notes }}</em> }</span>
+                    <span class="tk-status" [attr.data-status]="l.kitchenStatus">{{ kitchenLabel(l.kitchenStatus) }}</span>
+                  </li>
+                }
+              </ul>
+            </div>
+          }
+        </section>
+      }
+
+      <footer class="tk-foot">
+        <div class="tk-total"><span>Total</span><strong>{{ grandTotal() | currency:'INR':'symbol':'1.2-2' }}</strong></div>
+        <div class="tk-actions">
+          @if (canSend()) {
+            <button type="button" [disabled]="!store.canSend()" (click)="send(false)">KOT</button>
+            <button type="button" class="tk-primary" [disabled]="!store.canSend()" (click)="send(true)">
+              {{ store.sendState() === 'sending' ? 'Sending…' : 'KOT & Print' }}
+            </button>
+          }
+          @if (canBill()) { <a class="tk-bill" [routerLink]="billLink()" [queryParams]="{ outlet: scope()?.outletId }">Bill</a> }
+        </div>
+      </footer>
+    </aside>
+  </div>
+</section>
+
+<app-modal [open]="!!choice()" [heading]="choice()?.dish?.name ?? ''" (closed)="choice.set(null)">
+  @if (choice(); as c) {
+    @if (c.dish.variants.length) {
+      <fieldset class="tk-group"><legend>Size</legend>
+        @for (v of c.dish.variants; track v.id) {
+          <label><input type="radio" name="variant" [checked]="c.variantId === v.id" [disabled]="!v.isAvailable" (change)="pickVariant(v.id)" />
+            {{ v.name }} · {{ v.price | currency:'INR':'symbol':'1.0-2' }}</label>
+        }
+      </fieldset>
+    }
+    @for (g of c.dish.groups; track g.id) {
+      <fieldset class="tk-group"><legend>{{ g.name }}@if (g.minSelections) { <span class="tk-muted"> (required)</span> }</legend>
+        @for (o of g.options; track o.id) {
+          <label>
+            <input [type]="g.maxSelections === 1 ? 'radio' : 'checkbox'" [name]="'g' + g.id" [checked]="chosen(o.id)" [disabled]="!o.isAvailable"
+              (change)="toggleOption(g.id, o.id, g.maxSelections === 1)" />
+            {{ o.name }}@if (o.price) { · +{{ o.price | currency:'INR':'symbol':'1.0-2' }} }
+          </label>
+        }
+      </fieldset>
+    }
+    <label class="tk-group">Note for kitchen
+      <input type="text" maxlength="500" [value]="c.notes" (input)="choiceNotes($any($event.target).value)" />
+    </label>
+    <div class="tk-stepper" role="group" aria-label="Quantity">
+      <button type="button" (click)="choiceQuantity(-1)" aria-label="One less">−</button>
+      <output>{{ c.quantity }}</output>
+      <button type="button" (click)="choiceQuantity(1)" aria-label="One more">+</button>
+    </div>
+  }
+  <div modal-actions>
+    <button type="button" class="tk-quiet" (click)="choice.set(null)">Cancel</button>
+    <button type="button" class="tk-primary" [disabled]="!choiceValid()" (click)="confirmChoice()">Add · {{ choiceTotal() | currency:'INR':'symbol':'1.0-2' }}</button>
+  </div>
+</app-modal>
+}

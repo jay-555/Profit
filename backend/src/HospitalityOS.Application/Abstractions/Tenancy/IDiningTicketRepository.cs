@@ -6,7 +6,7 @@ public sealed record SendRoundLine(Guid LineId,Guid MenuItemId,Guid? VariantId,I
 /// <summary>Everything a device sends when staff tap KOT or KOT &amp; Print. <see cref="RoundId"/> is made on the device and is the retry key.</summary>
 public sealed record SendRoundRequest(Guid RoundId,IReadOnlyList<SendRoundLine> Lines,decimal? ExpectedSubtotal,bool Print);
 
-public sealed record TicketLine(Guid ItemId,Guid MenuItemId,string ItemName,string? VariantName,int Quantity,string? Notes,IReadOnlyList<string> Modifiers,decimal LineTotal,string KitchenStatus);
+public sealed record TicketLine(Guid ItemId,Guid MenuItemId,Guid? VariantId,string ItemName,string? VariantName,int Quantity,string? Notes,IReadOnlyList<string> Modifiers,IReadOnlyList<Guid> ModifierOptionIds,decimal LineTotal,string KitchenStatus);
 
 /// <summary>One send. <see cref="KotNumber"/> counts sends on this table from 1.</summary>
 public sealed record TicketRound(Guid OrderId,int KotNumber,string Status,Guid SentBy,DateTimeOffset? SentAt,IReadOnlyList<TicketLine> Lines,IReadOnlyList<KotTicket> KitchenTickets);

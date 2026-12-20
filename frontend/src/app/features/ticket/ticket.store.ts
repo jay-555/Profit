@@ -1,0 +1,157 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { Injectable, InjectionToken, computed, inject, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { OrderScope } from '../../core/models/order.models';
+import { TicketService } from './ticket.service';
+import { DiningTicket } from './ticket.models';
+import {
+  Cart, CartLine, CartStorage, addLine, cartCount, cartKey, cartTotal, changeQuantity, emptyCart, loadCart, newId,
+  removeLine, roundSent, saveCart, sendBody, setNotes,
+} from './ticket-cart';
+
+export const CART_STORAGE = new InjectionToken<CartStorage>('Where unsent items are kept on this device', {
+  providedIn: 'root', factory: () => localStorage,
+});
+
+/** idle: free to edit. sending: waiting for the server. unknown: the reply was lost, so the send may or may not have landed. */
+export type SendState = 'idle' | 'sending' | 'unknown';
+export type SendOutcome = 'sent' | 'refused' | 'unknown' | 'ignored';
+
+const REFUSALS: Record<string, string> = {
+  price_changed: 'A price changed while you were ordering. Check the new total, then send again.',
+  item_unavailable: 'A dish is no longer available. Remove it and send again.',
+  no_station: 'A dish has no kitchen station set up, so it cannot be sent.',
+  session_closed: 'This table is closed. Items cannot be added.',
+  bill_issued: 'The bill is already printed. Ask a cashier to reopen the table to add items.',
+  invalid_round: 'These items could not be sent. Check the list and try again.',
+  round_conflict: 'This send clashed with an earlier one. The ticket was refreshed; check it and send again.',
+};
+
+/** The unsent items and the sent ticket for one table, on this device. */
+@Injectable()
+export class TicketStore {
+  private readonly api = inject(TicketService);
+  private readonly storage = inject(CART_STORAGE);
+  private scope: (OrderScope & { userId: string }) | null = null;
+  private session = '';
+  private lastPrint = true;
+
+  readonly cart = signal<Cart>(emptyCart());
+  readonly ticket = signal<DiningTicket | null>(null);
+  readonly sendState = signal<SendState>('idle');
+  readonly error = signal('');
+  readonly refusal = signal('');
+  readonly loading = signal(false);
+
+  readonly total = computed(() => cartTotal(this.cart()));
+  readonly count = computed(() => cartCount(this.cart()));
+  readonly locked = computed(() => this.sendState() !== 'idle');
+  readonly canSend = computed(() => this.sendState() === 'idle' && this.cart().lines.length > 0);
+
+  /** Starts on a table: brings back any items saved on this device, then loads the ticket. */
+  async open(scope: OrderScope & { userId: string }, session: string): Promise<void> {
+    this.scope = scope; this.session = session;
+    this.sendState.set('idle'); this.error.set(''); this.refusal.set(''); this.ticket.set(null);
+    const saved = loadCart(this.storage, this.key());
+    this.cart.set(saved);
+    // A saved round id means a send may have been cut off before this screen closed.
+    if (saved.roundId) this.sendState.set('unknown');
+    await this.refresh();
+    if (this.sendState() === 'unknown' && !this.cart().roundId) this.sendState.set('idle');
+  }
+
+  private key(): string { const s = this.scope!; return cartKey(s.tenantId, s.outletId, s.userId, this.session); }
+  private setCart(next: Cart): void { this.cart.set(next); if (this.scope) saveCart(this.storage, this.key(), next); }
+
+  async refresh(): Promise<void> {
+    if (!this.scope) return;
+    const scope = this.scope, session = this.session;
+    this.loading.set(true);
+    try {
+      const ticket = await firstValueFrom(this.api.ticket(scope, session));
+      if (this.session !== session) return;
+      this.ticket.set(ticket);
+      // The server already holds this round, so the earlier send landed even though the reply was lost.
+      if (roundSent(ticket, this.cart().roundId)) { this.setCart(emptyCart()); this.sendState.set('idle'); this.error.set(''); }
+    } catch (e) {
+      if (this.session === session) this.error.set(this.sendState() === 'unknown' ? this.error() : describe(e));
+    } finally { this.loading.set(false); }
+  }
+
+  // ---- editing the unsent items (blocked while a send is in flight or unknown) ----
+  add(line: CartLine): void { if (!this.locked()) this.setCart(addLine(this.cart(), line)); }
+  addMany(lines: CartLine[]): void { if (!this.locked()) this.setCart(lines.reduce(addLine, this.cart())); }
+  setQuantity(lineId: string, quantity: number): void { if (!this.locked()) this.setCart(changeQuantity(this.cart(), lineId, quantity)); }
+  setNote(lineId: string, notes: string): void { if (!this.locked()) this.setCart(setNotes(this.cart(), lineId, notes)); }
+  remove(lineId: string): void { if (!this.locked()) this.setCart(removeLine(this.cart(), lineId)); }
+  clear(): void { if (!this.locked()) this.setCart(emptyCart()); }
+
+  /** Sends the unsent items as one round. `print` is false for KOT, true for KOT & Print. */
+  async send(print: boolean): Promise<SendOutcome> {
+    if (!this.scope || !this.canSend()) return 'ignored';
+    this.lastPrint = print;
+    const roundId = this.cart().roundId ?? newId();
+    this.setCart({ ...this.cart(), roundId });
+    return this.post(roundId, print);
+  }
+
+  /** After a lost reply: asks the server first, and resends the same round only if it never arrived. */
+  async retry(): Promise<SendOutcome> {
+    const roundId = this.cart().roundId;
+    if (!this.scope || this.sendState() !== 'unknown' || !roundId) return 'ignored';
+    await this.refresh();
+    if (this.sendState() === 'idle') return 'sent';
+    return this.post(roundId, this.lastPrint);
+  }
+
+  /** Gives up waiting on an unknown send: the items stay in the cart under a new round id. Only use after checking the ticket. */
+  discardUnknown(): void {
+    if (this.sendState() !== 'unknown') return;
+    this.setCart({ ...this.cart(), roundId: null }); this.sendState.set('idle'); this.error.set('');
+  }
+
+  private async post(roundId: string, print: boolean): Promise<SendOutcome> {
+    const scope = this.scope!, session = this.session;
+    this.sendState.set('sending'); this.error.set(''); this.refusal.set('');
+    try {
+      const res = await firstValueFrom(this.api.sendRound(scope, session, sendBody(this.cart(), roundId, print)));
+      if (this.session !== session) return 'ignored';
+      this.ticket.set(res.body!.ticket);
+      this.setCart(emptyCart());
+      this.sendState.set('idle');
+      return 'sent';
+    } catch (e) {
+      if (this.session !== session) return 'ignored';
+      const code = refusalCode(e);
+      if (code) {
+        this.refusal.set(code); this.error.set(REFUSALS[code] ?? describe(e));
+        this.setCart({ ...this.cart(), roundId: null });
+        this.sendState.set('idle');
+        await this.refresh();
+        return 'refused';
+      }
+      if (e instanceof HttpErrorResponse && e.status >= 400 && e.status < 500) {
+        this.error.set(describe(e)); this.setCart({ ...this.cart(), roundId: null }); this.sendState.set('idle');
+        return 'refused';
+      }
+      this.error.set('No answer from the server. The items may or may not have been sent. Tap Check and retry; nothing will be sent twice.');
+      this.sendState.set('unknown');
+      return 'unknown';
+    }
+  }
+}
+
+function refusalCode(e: unknown): string {
+  const code = e instanceof HttpErrorResponse ? (e.error as { code?: unknown } | null)?.code : null;
+  return typeof code === 'string' && code in REFUSALS ? code : '';
+}
+function describe(e: unknown): string {
+  if (e instanceof HttpErrorResponse) {
+    if (e.status === 403) return 'You do not have permission to do that.';
+    if (e.status === 401) return 'Please sign in again.';
+    const detail = (e.error as { detail?: unknown } | null)?.detail;
+    if (typeof detail === 'string' && detail) return detail;
+    if (e.status === 0) return 'Cannot reach the server.';
+  }
+  return 'Something went wrong. Try again.';
+}
