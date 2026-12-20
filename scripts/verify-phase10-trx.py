@@ -16,6 +16,10 @@ required = {
     "TableTicketSendsRetriesAndRefusals",
     "SentItemsAreCancelledBillCorrectlyWithApproval",
     "OneBillCoversEveryKotOnTheTableThenIsPaidAndSettled",
+    "WaiterLinksChangesAndRemovesTheCustomerAndTheBillKeepsACopy",
+    "ManagerFindsACustomerSeesTheirHistoryAndEditsTheProfile",
+    "ManagerTagsACustomerAndTheTicketShowsTheTagsAndAllergyNote",
+    "ConsentIsLoggedExportIsOwnerOnlyAndErasureBlanksTheCustomerAndTheirBills",
 }
 root = ET.parse(sys.argv[1]).getroot()
 rows = root.findall(".//{*}UnitTestResult")

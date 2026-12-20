@@ -12,6 +12,10 @@ const baseline={
  'order-items.spec.cjs':['create draft, edit items, reopen and remove'],
  'order-lifecycle.spec.cjs':['confirm draft after review and retain read-only audit','cancel requires reason and acknowledgement and preserves history'],
  'order-realtime.spec.cjs':['two terminals synchronize orders and recover missed updates after reconnect','remote order updates preserve unsaved notes and reject stale saves','live order updates keep the workspace mounted'],
+ 'ready-alert.spec.cjs':['floor staff get a live alert when the kitchen marks an order ready'],
+ 'send-to-kitchen.spec.cjs':['Send to kitchen confirms and dispatches the round in one tap'],
+ 'takeaway.spec.cjs':['takeaway explains when it is switched off','takeaway: token, one-tap kitchen, bill, payment and close'],
+ 'today-alerts.spec.cjs':['Today lists what needs attention and links to it'],
  'order-recovery.spec.cjs':['stale mutation requires refresh before retry','lost create response retries same ID after reload','unsaved notes block navigation and outlet switch until discarded']
 };
 const report=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
