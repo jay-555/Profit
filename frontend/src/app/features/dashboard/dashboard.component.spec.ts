@@ -133,3 +133,23 @@ describe('Dashboard outlet isolation', () => {
     expect(fixture.nativeElement.textContent).not.toContain('No bills issued');
   });
 });
+
+import { todayAlerts } from './dashboard.component';
+describe('Today alerts', () => {
+  const now = Date.parse('2026-12-20T12:00:00Z');
+  const ticket = (table: string, kitchenStatus: string, minutesAgo: number) => ({
+    orderId: table, sessionId: 's', outletId: 'o', outletName: 'Main', tableLabel: table, status: 'confirmed',
+    kitchenStatus, totalMinor: 100, itemCount: 1, createdAt: new Date(now - minutesAgo * 60000).toISOString()
+  });
+  it('lists ready, slow and low-stock items in that order', () => {
+    const alerts = todayAlerts({ liveTickets: [ticket('T1', 'ready', 5), ticket('T2', 'queued', 25), ticket('T3', 'preparing', 10)], lowStockCount: 2 }, null, now);
+    expect(alerts.map(a => a.title)).toEqual(['1 order ready to serve', '1 order waiting over 20 min', '2 items low on stock']);
+    expect(alerts[0].detail).toBe('Table T1');
+    expect(alerts[1].detail).toBe('Table T2');
+  });
+  it('prefers the live ready count and is empty when nothing needs attention', () => {
+    expect(todayAlerts({ liveTickets: [], lowStockCount: 0 }, 3, now)[0].title).toBe('3 orders ready to serve');
+    expect(todayAlerts({ liveTickets: [ticket('T1', 'queued', 2)], lowStockCount: 0 }, null, now)).toEqual([]);
+    expect(todayAlerts(null, 4, now)).toEqual([]);
+  });
+});

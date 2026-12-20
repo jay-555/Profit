@@ -187,7 +187,7 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
             await using (var cmd = Cmd($"""
                 SELECT COUNT(*)::int
                 FROM public.restaurant_kot_tickets
-                WHERE {scopeFilter} AND status IN ('pending', 'preparing', 'ready')
+                WHERE {scopeFilter} AND status IN ('queued', 'preparing', 'ready')
                 """))
             {
                 pendingKotCount = (int)(await cmd.ExecuteScalarAsync(ct) ?? 0);
@@ -209,7 +209,7 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
                        COALESCE((
                            SELECT CASE
                                WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'preparing') THEN 'preparing'
-                               WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'pending') THEN 'pending'
+                               WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'queued') THEN 'queued'
                                WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'ready') THEN 'ready'
                                WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'served') THEN 'served'
                                ELSE 'none'

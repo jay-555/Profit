@@ -30,6 +30,13 @@
       </div>
     </section>
   } @else if (summary(); as s) {
+    <section class="today-alerts" aria-label="Needs attention">
+      @for (a of alerts(); track a.key) {
+        <a class="today-alert" [attr.data-tone]="a.tone" [routerLink]="a.link"><span class="ta-dot" aria-hidden="true"></span><span class="ta-copy"><strong>{{ a.title }}</strong><small>{{ a.detail }}</small></span><span class="ta-action">{{ a.action }} →</span></a>
+      } @empty {
+        <p class="today-alert" data-tone="calm" role="status"><span class="ta-dot" aria-hidden="true"></span><span class="ta-copy"><strong>All clear</strong><small>No orders waiting and stock looks fine.</small></span></p>
+      }
+    </section>
     <section class="ops-kpis" aria-label="Today at a glance">
       <div class="ops-kpi">
         <div class="ops-kpi-label">Billed today</div>
