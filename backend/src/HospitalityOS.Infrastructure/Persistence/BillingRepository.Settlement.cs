@@ -107,6 +107,18 @@ public sealed partial class BillingRepository
 
             await DeductBomInventoryAsync(c, tx, scope.TenantId, scope.OutletId, orderId, scope.ActorId, ct);
 
+            // Takeaway has no table to clear: the session closes once its last open order is paid and completed.
+            await using (var schema = Sql("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='dining_sessions' AND column_name='service_mode')"))
+            if (await schema.ExecuteScalarAsync(ct) is true)
+            {
+                await using var close = Sql("""
+                    UPDATE public.dining_sessions SET closed_at=now(), closed_by=@actor
+                    WHERE tenant_id=@tenant AND outlet_id=@outlet AND id=@session AND service_mode='takeaway' AND closed_at IS NULL
+                      AND NOT EXISTS(SELECT 1 FROM public.restaurant_orders WHERE session_id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND status IN ('draft','confirmed'))
+                    """, ("session", session));
+                await close.ExecuteNonQueryAsync(ct);
+            }
+
             await tx.CommitAsync(ct);
             return new(BillingOutcome.Success, new(orderId, bill, version + 1, "completed"));
         }

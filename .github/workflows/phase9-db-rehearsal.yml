@@ -49,6 +49,8 @@ jobs:
         run: bash scripts/rehearse-phase11-ci.sh
       - name: Rehearse service corrections and print jobs
         run: bash scripts/rehearse-service-corrections-ci.sh
+      - name: Rehearse takeaway sessions
+        run: bash scripts/rehearse-takeaway-ci.sh
       - name: Verify reconciled POS schema contract
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/pos_schema_reconciliation_gate.sql
       - name: Rehearse POS security hardening
@@ -65,7 +67,7 @@ jobs:
           HOS_ORDER_TEST_OWNER: 20000000-0000-0000-0000-000000000001
           HOS_LIVE_TEST_OWNER: 20000000-0000-0000-0000-000000000001
         run: |
-          dotnet test backend/tests/HospitalityOS.Application.Tests/HospitalityOS.Application.Tests.csproj --filter 'FullyQualifiedName~LiveDiningIntegrationTests|FullyQualifiedName~OrderTransactionIntegrationTests|FullyQualifiedName~DatabaseBackedAuthenticatedHttpLifecycle|FullyQualifiedName~DatabaseBackedConcurrentOrdersAndDiningNotifications|FullyQualifiedName~KotDispatchIntegrationTests|FullyQualifiedName~InventoryIntegrationTests|FullyQualifiedName~EmployeeLifecycleIntegrationTests|FullyQualifiedName~EmployeeHttpSecurityTests' --results-directory "$RUNNER_TEMP/phase9-results" --logger 'trx;LogFileName=phase9.trx'
+          dotnet test backend/tests/HospitalityOS.Application.Tests/HospitalityOS.Application.Tests.csproj --filter 'FullyQualifiedName~LiveDiningIntegrationTests|FullyQualifiedName~OrderTransactionIntegrationTests|FullyQualifiedName~DatabaseBackedAuthenticatedHttpLifecycle|FullyQualifiedName~DatabaseBackedConcurrentOrdersAndDiningNotifications|FullyQualifiedName~KotDispatchIntegrationTests|FullyQualifiedName~InventoryIntegrationTests|FullyQualifiedName~EmployeeLifecycleIntegrationTests|FullyQualifiedName~EmployeeHttpSecurityTests|FullyQualifiedName~TakeawayIntegrationTests' --results-directory "$RUNNER_TEMP/phase9-results" --logger 'trx;LogFileName=phase9.trx'
           python3 scripts/verify-phase10-trx.py "$RUNNER_TEMP/phase9-results/phase9.trx"
       - name: Rehearse scoped waiter opening in isolated activation build
         run: bash scripts/rehearse-wtr-opening-ci.sh

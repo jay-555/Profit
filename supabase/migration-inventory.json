@@ -90,6 +90,12 @@
       "files": ["service_corrections.sql"],
       "requires": ["session-billing"],
       "runner": "scripts/rehearse-service-corrections-ci.sh"
+    },
+    {
+      "id": "takeaway",
+      "files": ["takeaway_sessions.sql"],
+      "requires": ["session-billing"],
+      "runner": "scripts/rehearse-takeaway-ci.sh"
     }
   ],
   "excluded": [
