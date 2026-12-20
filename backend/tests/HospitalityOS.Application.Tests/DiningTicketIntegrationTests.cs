@@ -101,6 +101,22 @@ public sealed class DiningTicketIntegrationTests
             Assert.Equal(3L,await Count("SELECT count(*) FROM public.restaurant_kot_print_jobs WHERE outlet_id=@o AND status='queued'"));
             Assert.Equal(2L,await Count("SELECT count(*) FROM public.restaurant_order_events WHERE outlet_id=@o"));
 
+            // The print station reads the waiting slips with what goes on paper, then reports each one back.
+            var printing=new KotPrintRepository(config);
+            var queue=await printing.QueueAsync(tenant,outlet,actor,20,ct);
+            Assert.Equal(200,queue.StatusCode);
+            Assert.Equal(3,queue.Slips!.Count);
+            Assert.All(queue.Slips,slip=>{Assert.Equal("kot",slip.Kind);Assert.Equal(1,slip.KotNumber);Assert.Equal("T4",slip.Tables);});
+            var tandoor=queue.Slips.Single(x=>x.Lines.Any(l=>l.Name=="Butter Naan"));
+            Assert.Equal("Tandoor",tandoor.StationName);
+            var naanLine=Assert.Single(tandoor.Lines);
+            Assert.Equal((2,"Butter Naan","Less spicy"),(naanLine.Quantity,naanLine.Name,naanLine.Notes));
+            Assert.Single(printing.QueueAsync(tenant,outlet,actor,1,ct).Result.Slips!);
+            Assert.Equal(200,(await printing.RetryAsync(tenant,outlet,actor,tandoor.JobId,"printed",ct)).StatusCode);
+            Assert.Equal(2,(await printing.QueueAsync(tenant,outlet,actor,20,ct)).Slips!.Count);
+            Assert.DoesNotContain((await printing.QueueAsync(tenant,outlet,actor,20,ct)).Slips!,x=>x.JobId==tandoor.JobId);
+            Assert.Equal(0,(await printing.QueueAsync(tenant,outlet,Guid.NewGuid(),20,ct)).Slips?.Count ?? 0);
+
             // A retry after a dropped connection returns the same result and prints nothing new.
             var replay=await Send(first);
             Assert.Equal(200,replay.StatusCode);Assert.True(replay.Replayed);

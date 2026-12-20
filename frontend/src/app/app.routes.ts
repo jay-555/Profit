@@ -149,6 +149,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
       },
       {
+        path: 'print-station',
+        canActivate: [permissionGuard(DESK_ACCESS.kitchen), setupRequiredGuard],
+        loadComponent: () => import('./features/print-station/print-station.component').then(m => m.PrintStationComponent)
+      },
+      {
         path: 'kitchen',
         canActivate: [permissionGuard(DESK_ACCESS.kitchen), setupRequiredGuard],
         loadComponent: () => import('./features/kitchen/kitchen.component').then(m => m.KitchenComponent)

@@ -8,6 +8,71 @@ namespace HospitalityOS.Infrastructure.Persistence;
 
 public sealed class KotPrintRepository(IConfiguration configuration) : IKotPrintRepository
 {
+    public async Task<PrintQueueResult> QueueAsync(Guid tenant, Guid outlet, Guid actor, int limit, CancellationToken ct)
+    {
+        try
+        {
+            var connectionString = configuration.GetConnectionString("DefaultConnection");
+            if (string.IsNullOrWhiteSpace(connectionString)) return new(503, Error: "Print schema unavailable.");
+            await using var c = new NpgsqlConnection(connectionString);
+            await c.OpenAsync(ct);
+            await using var tx = await c.BeginTransactionAsync(ct);
+            await LiveDiningRepository.Authorize(c, tx, tenant, outlet, actor, Permissions.KotRead, ct);
+            var heads = new List<(Guid Job, string Kind, int Attempt, Guid Ticket, DateTimeOffset At, string Station, int Number, string Tables, Guid Operation)>();
+            await using (var cmd = Sql(c, tx, tenant, outlet, """
+                SELECT j.id,j.kind,j.attempt,j.ticket_id,j.created_at,t.station_name,
+                  (SELECT count(*) FROM public.restaurant_orders x WHERE x.session_id=o.session_id AND x.tenant_id=o.tenant_id AND x.outlet_id=o.outlet_id
+                     AND x.status<>'draft' AND (x.created_at,x.id)<=(o.created_at,o.id))::int,
+                  coalesce((SELECT string_agg(DISTINCT d.label,', ') FROM public.dining_session_table_assignments a JOIN public.dining_tables d ON d.id=a.table_id WHERE a.session_id=o.session_id),''),
+                  j.operation_id
+                FROM public.restaurant_kot_print_jobs j
+                JOIN public.restaurant_kot_tickets t ON t.id=j.ticket_id AND t.tenant_id=j.tenant_id AND t.outlet_id=j.outlet_id
+                JOIN public.restaurant_orders o ON o.id=t.order_id AND o.tenant_id=t.tenant_id AND o.outlet_id=t.outlet_id
+                WHERE j.tenant_id=@tenant AND j.outlet_id=@outlet AND j.status='queued'
+                ORDER BY j.created_at,j.id LIMIT @limit
+                """, ("limit", Math.Clamp(limit, 1, 50))))
+            await using (var rd = await cmd.ExecuteReaderAsync(ct))
+                while (await rd.ReadAsync(ct))
+                    heads.Add((rd.GetGuid(0), rd.GetString(1), rd.GetInt32(2), rd.GetGuid(3), rd.GetFieldValue<DateTimeOffset>(4), rd.GetString(5), rd.GetInt32(6), rd.GetString(7), rd.GetGuid(8)));
+            var slips = new List<PrintSlip>();
+            foreach (var h in heads)
+            {
+                var lines = new List<SlipLine>();
+                // A cancelled slip lists what was cancelled by that very action; a kitchen slip lists what is on the ticket.
+                var sql = h.Kind == "cancelled"
+                    ? """
+                      SELECT x.quantity,i.item_name,i.variant_name,x.note,'[]'::text
+                      FROM public.restaurant_order_item_cancellations x JOIN public.restaurant_order_items i ON i.id=x.order_item_id
+                      WHERE x.tenant_id=@tenant AND x.outlet_id=@outlet AND x.operation_id=@operation ORDER BY x.created_at,x.id
+                      """
+                    : """
+                      SELECT quantity,item_name,variant_name,notes,modifiers::text
+                      FROM public.restaurant_kot_lines WHERE tenant_id=@tenant AND outlet_id=@outlet AND ticket_id=@ticket ORDER BY item_name,id
+                      """;
+                await using var cmd = Sql(c, tx, tenant, outlet, sql, ("ticket", h.Ticket), ("operation", h.Operation));
+                await using var rd = await cmd.ExecuteReaderAsync(ct);
+                while (await rd.ReadAsync(ct))
+                    lines.Add(new(rd.GetInt32(0), rd.GetString(1), rd.IsDBNull(2) ? null : rd.GetString(2), rd.IsDBNull(3) ? null : rd.GetString(3), Modifiers(rd.GetString(4))));
+                slips.Add(new(h.Job, h.Kind, h.Attempt, h.Ticket, h.Number, h.Station, h.Tables, h.At, lines));
+            }
+            return new(200, slips);
+        }
+        catch (LiveDiningAccessException) { return new(403, Error: "You do not have permission to print."); }
+        catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn) { return new(503, Error: "Print schema unavailable."); }
+        catch (NpgsqlException) { return new(503, Error: "Print schema unavailable."); }
+    }
+
+    private static IReadOnlyList<string> Modifiers(string json)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array ? [] : doc.RootElement.EnumerateArray()
+                .Select(m => m.TryGetProperty("optionName", out var o) ? o.GetString() : null).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!).ToList();
+        }
+        catch (System.Text.Json.JsonException) { return []; }
+    }
+
     public Task<PrintJobResult> PrintAsync(Guid tenant, Guid outlet, Guid actor, Guid ticketId, Guid operationId, string outcome, CancellationToken ct)
         => Run(tenant, outlet, actor, async (c, tx) =>
         {

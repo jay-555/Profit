@@ -83,6 +83,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
           }
           @if (!waiterNavigation() && permissionService.hasPermission(access.kitchen)) {
             <a class="platform-link" routerLink="/kitchen" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Kitchen" data-tooltip="Kitchen" (click)="closeNav()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M18 3v18M18 3c-4 3-4 8 0 9"/></svg><span class="platform-link-label">Kitchen</span>@if (readyAlerts.readyCount(); as ready) {<span class="nav-pill" [attr.title]="ready + ' ready to serve'">{{ ready }}{{ readyAlerts.readyMore() ? '+' : '' }} ready</span>}</a>
+            <a class="platform-link" routerLink="/print-station" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Print station" data-tooltip="Print station" (click)="closeNav()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 14h10v7H7z"/></svg><span class="platform-link-label">Print station</span></a>
           }
           @if (!waiterNavigation() && permissionService.hasPermission(access.billingHistory)) {
             <a class="platform-link" routerLink="/billing/history" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Bills" data-tooltip="Bills" (click)="closeNav()">

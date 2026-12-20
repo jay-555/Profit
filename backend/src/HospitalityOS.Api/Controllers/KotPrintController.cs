@@ -12,6 +12,15 @@ namespace HospitalityOS.Api.Controllers;
 [Route("api/tenants/current/kot")]
 public sealed class KotPrintController(IKotPrintRepository prints, ITenantContext tenant, IOutletContext outlet, ICurrentUserService user) : ControllerBase
 {
+    /// <summary>The kitchen slips waiting to print, with what goes on each. A print station polls this and reports back with the retry route.</summary>
+    [HttpGet("print-queue")]
+    public async Task<IActionResult> Queue([FromQuery] int limit, CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        var result = await prints.QueueAsync(t, o, u, limit <= 0 ? 20 : limit, ct);
+        return result.Slips is null ? Problem(statusCode: result.StatusCode, detail: result.Error ?? "The print queue could not be read.") : Ok(result.Slips);
+    }
+
     [HttpPost("tickets/{ticketId:guid}/print")]
     public Task<IActionResult> Print(Guid ticketId, PrintInput input, CancellationToken ct) =>
         Send(actor => prints.PrintAsync(actor.Tenant, actor.Outlet, actor.User, ticketId, input.OperationId, input.Outcome ?? "", ct));
