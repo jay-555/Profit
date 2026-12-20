@@ -129,7 +129,7 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         try
         {
             var result=await repository.ReadSessionCustomerAsync(t,o,u,sessionId,ct);
-            return result.SessionExists?Ok(new{customer=result.Customer}):NotFound();
+            return result.SessionExists?Ok(new{customer=result.Customer,tags=result.Tags??[],allergyNote=result.AllergyNote}):NotFound();
         }
         catch(LiveDiningAccessException){return Forbid();}
         catch(LiveDiningUnavailableException){return Problem(statusCode:503,detail:"Customer records are unavailable.");}
@@ -146,7 +146,7 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         try
         {
             var result=await repository.ReadScopedSessionCustomerAsync(t,o,u,sessionId,ct);
-            return result.SessionExists?Ok(new{sessionId,customer=result.Customer}):NotFound();
+            return result.SessionExists?Ok(new{sessionId,customer=result.Customer,tags=result.Tags??[],allergyNote=result.AllergyNote}):NotFound();
         }
         catch(LiveDiningAccessException){return Forbid();}
         catch(LiveDiningUnavailableException){return Problem(statusCode:503,detail:"Customer records are unavailable.");}

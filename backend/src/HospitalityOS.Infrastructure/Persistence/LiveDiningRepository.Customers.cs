@@ -37,15 +37,54 @@ public sealed partial class LiveDiningRepository
                 GROUP BY rc.id, rc.display_name
                 """, tenant, outlet, actor);
             command.Parameters.AddWithValue("phone", phone);
-            await using var reader=await command.ExecuteReaderAsync(ct);
-            return await reader.ReadAsync(ct)
-                ? new(reader.IsDBNull(0)?null:reader.GetString(0), reader.GetInt32(1),
-                    reader.IsDBNull(2)?null:reader.GetFieldValue<DateTimeOffset>(2))
-                : null;
+            DiningCustomerMatch match;
+            await using (var reader=await command.ExecuteReaderAsync(ct))
+            {
+                if (!await reader.ReadAsync(ct)) return null;
+                match = new(reader.IsDBNull(0)?null:reader.GetString(0), reader.GetInt32(1),
+                    reader.IsDBNull(2)?null:reader.GetFieldValue<DateTimeOffset>(2));
+            }
+            var (tags, allergy) = await ReadCustomerFlagsAsync(connection, transaction, tenant, phone, ct);
+            return match with { Tags = tags, AllergyNote = allergy };
         }
         catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.UndefinedTable)
         {
             throw new LiveDiningUnavailableException();
+        }
+    }
+
+    /// <summary>
+    /// The customer's tags and allergy note for the ticket. Before crm_customer_tags.sql is applied there are none, and the
+    /// ticket keeps working. Runs last in a read-only transaction, so a missing table only ends that transaction.
+    /// </summary>
+    private static async Task<(IReadOnlyList<DiningCustomerTag> Tags, string? AllergyNote)> ReadCustomerFlagsAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Guid tenant, string phone, CancellationToken ct)
+    {
+        try
+        {
+            await using var command = new NpgsqlCommand("""
+                SELECT rc.allergy_note, t.name, t.kind
+                FROM public.restaurant_customers rc
+                LEFT JOIN public.customer_tag_links l ON l.tenant_id = rc.tenant_id AND l.customer_id = rc.id
+                LEFT JOIN public.customer_tags t ON t.id = l.tag_id AND t.tenant_id = l.tenant_id
+                WHERE rc.tenant_id = @tenant AND rc.phone = @phone
+                ORDER BY CASE t.kind WHEN 'allergy' THEN 0 WHEN 'vip' THEN 1 ELSE 2 END, lower(t.name)
+                """, connection, transaction);
+            command.Parameters.AddWithValue("tenant", tenant);
+            command.Parameters.AddWithValue("phone", phone);
+            string? allergy = null;
+            var tags = new List<DiningCustomerTag>();
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                allergy ??= reader.IsDBNull(0) ? null : reader.GetString(0);
+                if (!reader.IsDBNull(1)) tags.Add(new(reader.GetString(1), reader.GetString(2)));
+            }
+            return (tags, allergy);
+        }
+        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn)
+        {
+            return ([], null);
         }
     }
 
@@ -74,7 +113,11 @@ public sealed partial class LiveDiningRepository
             command.Parameters.AddWithValue("session",session);
             await using var reader=await command.ExecuteReaderAsync(ct);
             if(!await reader.ReadAsync(ct))return new(false,null);
-            return new(true,reader.IsDBNull(0)?null:new(reader.GetString(0),reader.IsDBNull(1)?null:reader.GetString(1)));
+            if(reader.IsDBNull(0))return new(true,null);
+            var customer=new DiningCustomerInput(reader.GetString(0),reader.IsDBNull(1)?null:reader.GetString(1));
+            await reader.DisposeAsync();
+            var (tags,allergy)=await ReadCustomerFlagsAsync(connection,transaction,tenant,customer.Phone!,ct);
+            return new(true,customer,tags,allergy);
         }
         catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){throw new LiveDiningUnavailableException();}
     }

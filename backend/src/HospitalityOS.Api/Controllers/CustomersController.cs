@@ -14,8 +14,8 @@ namespace HospitalityOS.Api.Controllers;
 public sealed class CustomersController(ICustomerRepository repository, ITenantContext tenant, IOutletContext outlet, ICurrentUserService user) : ControllerBase
 {
     [HttpGet] [RequirePermission(Permissions.CustomersRead)]
-    public Task<IActionResult> List(CancellationToken ct, string? q = null, int offset = 0, int limit = 25)
-        => Run((t, o, u) => repository.ListAsync(t, o, u, q, offset, limit, ct));
+    public Task<IActionResult> List(CancellationToken ct, string? q = null, Guid? tag = null, int offset = 0, int limit = 25)
+        => Run((t, o, u) => repository.ListAsync(t, o, u, q, tag, offset, limit, ct));
 
     [HttpGet("{id:guid}")] [RequirePermission(Permissions.CustomersRead)]
     public Task<IActionResult> Profile(Guid id, CancellationToken ct)
@@ -29,6 +29,29 @@ public sealed class CustomersController(ICustomerRepository repository, ITenantC
     public Task<IActionResult> Update(Guid id, CustomerUpdate request, CancellationToken ct)
         => Run((t, o, u) => repository.UpdateAsync(t, o, u, id, request, ct));
 
+    [HttpPut("{id:guid}/tags")] [RequirePermission(Permissions.CustomersManage)]
+    public Task<IActionResult> SetTags(Guid id, CustomerTagsUpdate request, CancellationToken ct)
+        => Run((t, o, u) => repository.SetTagsAsync(t, o, u, id, request, ct));
+
+    [HttpGet("~/api/tenants/current/customer-tags")] [RequirePermission(Permissions.CustomersRead)]
+    public Task<IActionResult> Tags(CancellationToken ct)
+        => Run((t, o, u) => repository.TagsAsync(t, o, u, ct));
+
+    [HttpPost("~/api/tenants/current/customer-tags")] [RequirePermission(Permissions.CustomersManage)]
+    public Task<IActionResult> CreateTag(CustomerTagInput request, CancellationToken ct)
+        => Run((t, o, u) => repository.CreateTagAsync(t, o, u, request, ct));
+
+    [HttpPatch("~/api/tenants/current/customer-tags/{tagId:guid}")] [RequirePermission(Permissions.CustomersManage)]
+    public Task<IActionResult> UpdateTag(Guid tagId, CustomerTagInput request, CancellationToken ct)
+        => Run((t, o, u) => repository.UpdateTagAsync(t, o, u, tagId, request, ct));
+
+    [HttpDelete("~/api/tenants/current/customer-tags/{tagId:guid}")] [RequirePermission(Permissions.CustomersManage)]
+    public async Task<IActionResult> DeleteTag(Guid tagId, CancellationToken ct)
+    {
+        var result = await Run((t, o, u) => repository.DeleteTagAsync(t, o, u, tagId, ct));
+        return result is OkObjectResult ? NoContent() : result;
+    }
+
     private async Task<IActionResult> Run<T>(Func<Guid, Guid, Guid, Task<CustomerResult<T>>> work)
     {
         if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
@@ -39,6 +62,6 @@ public sealed class CustomersController(ICustomerRepository repository, ITenantC
             return result.StatusCode == 200 ? Ok(result.Data) : Problem(statusCode: result.StatusCode, detail: result.Error);
         }
         catch (LiveDiningAccessException) { return Forbid(); }
-        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "The Customers page needs the crm_customer_profiles database update."); }
+        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "The Customers page needs the latest CRM database update (crm_customer_profiles.sql, then crm_customer_tags.sql)."); }
     }
 }

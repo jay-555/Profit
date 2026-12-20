@@ -115,6 +115,12 @@
       "files": ["crm_customer_profiles.sql"],
       "requires": ["crm-customer-entry"],
       "runner": "scripts/rehearse-crm-customer-profiles-ci.sh"
+    },
+    {
+      "id": "crm-customer-tags",
+      "files": ["crm_customer_tags.sql"],
+      "requires": ["crm-customer-profiles"],
+      "runner": "scripts/rehearse-crm-customer-tags-ci.sh"
     }
   ],
   "excluded": [

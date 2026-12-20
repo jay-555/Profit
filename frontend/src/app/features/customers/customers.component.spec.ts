@@ -10,6 +10,7 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { CustomerProfile, CustomersService } from '../../core/tenant/customers.service';
 import { CustomersComponent } from './customers.component';
 import { CustomerProfileComponent } from './customer-profile.component';
+import { CustomerTagsComponent } from './customer-tags.component';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const outletA = '22222222-2222-4222-8222-222222222222';
@@ -52,7 +53,7 @@ describe('CustomersComponent', () => {
     expect(text).toContain('Asha');
     expect(text).toContain('••••3210');
     expect(fixture.nativeElement.querySelector('a[href="/customers/' + id + '"]')).toBeTruthy();
-    expect(list).toHaveBeenCalledWith({ tenantId: 'tenant-1', outletId: outletA }, '', 0, 25);
+    expect(list).toHaveBeenCalledWith({ tenantId: 'tenant-1', outletId: outletA }, '', 0, 25, '');
   });
 
   it('refuses a two digit search without calling the server', async () => {
@@ -115,5 +116,95 @@ describe('CustomerProfileComponent', () => {
     expect(update.calls.mostRecent().args[3]).toBe(2);
     expect(c.editing()).toBeFalse();
     expect(c.saved()).toBeTrue();
+  });
+});
+
+describe('Customer tags and notes', () => {
+  afterEach(() => TestBed.resetTestingModule());
+  const vip = { id: '66666666-6666-4666-8666-666666666666', name: 'VIP', kind: 'vip' as const };
+  const nuts = { id: '77777777-7777-4777-8777-777777777777', name: 'Nuts', kind: 'allergy' as const };
+  const noBills = () => jasmine.createSpy('bills').and.resolveTo({ bills: [], offset: 0, limit: 20, hasMore: false });
+
+  it('shows tags, notes and the allergy note on the profile', async () => {
+    setup(['customers:read'], {
+      profile: jasmine.createSpy('profile').and.resolveTo(profile({ tags: [vip], notes: 'Window table', allergyNote: 'Peanuts' })),
+      bills: noBills()
+    });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Allergy: Peanuts');
+    expect(text).toContain('Window table');
+    expect(fixture.nativeElement.querySelector('.ctag[data-kind="vip"]')?.textContent).toContain('VIP');
+    expect(text).not.toContain('Edit tags');
+  });
+
+  it('saves the chosen tags with the version and caps the count', async () => {
+    const setTags = jasmine.createSpy('setTags').and.resolveTo(profile({ version: 2, tags: [vip, nuts] }));
+    setup(['customers:read', 'customers:manage'], {
+      profile: jasmine.createSpy('profile').and.resolveTo(profile({ tags: [vip] })), bills: noBills(), setTags,
+      tags: jasmine.createSpy('tags').and.resolveTo([{ ...vip, customers: 1 }, { ...nuts, customers: 0 }])
+    });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    const c = fixture.componentInstance;
+    c.startTags();
+    expect(c.picked()).toEqual([vip.id]);
+    c.toggleTag(nuts.id, true);
+    await c.saveTags();
+    expect(setTags).toHaveBeenCalledWith({ tenantId: 'tenant-1', outletId: outletA }, id, [vip.id, nuts.id], 1);
+    expect(c.profile()?.tags?.length).toBe(2);
+    expect(c.pickingTags()).toBeFalse();
+    c.startTags();
+    c.picked.set(Array.from({ length: 10 }, (_, i) => String(i)));
+    c.toggleTag('extra', true);
+    expect(c.picked().length).toBe(10);
+    expect(c.tagError()).toContain('10');
+  });
+
+  it('sends notes and the allergy note with an edit', async () => {
+    const update = jasmine.createSpy('update').and.resolveTo(profile({ version: 2, allergyNote: 'Peanuts' }));
+    setup(['customers:read', 'customers:manage'], { profile: jasmine.createSpy('profile').and.resolveTo(profile()), bills: noBills(), update, tags: jasmine.createSpy('tags').and.resolveTo([]) });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    const c = fixture.componentInstance;
+    c.startEdit();
+    c.edit('allergyNote', 'Peanuts');
+    c.edit('notes', 'Window table');
+    await c.save();
+    expect(update.calls.mostRecent().args[2]).toEqual(jasmine.objectContaining({ allergyNote: 'Peanuts', notes: 'Window table' }));
+  });
+
+  it('filters the list by tag', async () => {
+    const list = jasmine.createSpy('list').and.resolveTo({ customers: [], offset: 0, limit: 25, hasMore: false });
+    setup(['customers:read'], { list, tags: jasmine.createSpy('tags').and.resolveTo([{ ...vip, customers: 3 }]) });
+    const fixture = TestBed.createComponent(CustomersComponent);
+    await settle(fixture);
+    expect(fixture.nativeElement.textContent).toContain('VIP (3)');
+    fixture.componentInstance.filterTag(vip.id);
+    expect(list.calls.mostRecent().args).toEqual([{ tenantId: 'tenant-1', outletId: outletA }, '', 0, 25, vip.id]);
+    fixture.componentInstance.filterTag('not-a-tag');
+    expect(list.calls.mostRecent().args[4]).toBe('');
+  });
+
+  it('adds the suggested tags and asks before deleting one', async () => {
+    let rows: unknown[] = [];
+    const tags = jasmine.createSpy('tags').and.callFake(() => Promise.resolve(rows));
+    const createTag = jasmine.createSpy('createTag').and.callFake((_: unknown, name: string, kind: string) => {
+      rows = [...rows, { id: `00000000-0000-4000-8000-00000000000${rows.length}`, name, kind, customers: 0 }];
+      return Promise.resolve(rows[rows.length - 1]);
+    });
+    const deleteTag = jasmine.createSpy('deleteTag').and.resolveTo(null);
+    setup(['customers:read', 'customers:manage'], { tags, createTag, deleteTag });
+    const fixture = TestBed.createComponent(CustomerTagsComponent);
+    await settle(fixture);
+    await fixture.componentInstance.addSuggested();
+    expect(createTag.calls.allArgs().map(a => a[1])).toEqual(['VIP', 'Regular', 'Corporate', 'Allergy']);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('.tag-row').length).toBe(4);
+    const del = [...fixture.nativeElement.querySelectorAll('button')].find((b: HTMLButtonElement) => b.textContent?.trim() === 'Delete') as HTMLButtonElement;
+    del.click(); fixture.detectChanges();
+    expect(deleteTag).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).toContain('Confirm delete');
   });
 });

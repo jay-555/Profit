@@ -2,11 +2,12 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed, fakeAsync, flushMicrotasks, tick } from '@angular/core/testing';
 import { Observable, of, throwError } from 'rxjs';
 import { CustomerCaptureMode, DiningCustomer, DiningCustomerMatch, LiveTablesService } from '../../core/tenant/live-tables.service';
-import { TicketCustomerComponent, customerError, maskPhone } from './ticket-customer.component';
+import { TicketCustomerComponent, customerError, customerFlags, maskPhone } from './ticket-customer.component';
 
 class FakeLiveTables {
   mode: CustomerCaptureMode = 'optional';
   current: DiningCustomer | null = null;
+  flags: Record<string, unknown> = {};
   match: DiningCustomerMatch | null = null;
   readFails = false;
   attached: DiningCustomer[] = [];
@@ -15,7 +16,7 @@ class FakeLiveTables {
   attachError: unknown = null;
   customerCapture() { return of({ mode: this.mode }); }
   readSessionCustomer(): Observable<{ customer: DiningCustomer | null }> {
-    return this.readFails ? throwError(() => new HttpErrorResponse({ status: 403 })) : of({ customer: this.current });
+    return this.readFails ? throwError(() => new HttpErrorResponse({ status: 403 })) : of({ customer: this.current, ...this.flags });
   }
   findCustomer(_: unknown, phone: string) { this.lookups.push(phone); return of({ customer: this.match }); }
   attachCustomer(_: unknown, __: string, customer: DiningCustomer) {
@@ -48,6 +49,31 @@ describe('Ticket customer button', () => {
     fixture.detectChanges();
   }
   beforeEach(() => { api = new FakeLiveTables(); });
+
+  it('shows the allergy badge and VIP tag on the chip, and the allergy note in the sheet', fakeAsync(() => {
+    api.current = { phone: '+919876543210', name: 'Ravi' };
+    api.flags = { tags: [{ name: 'Gold', kind: 'vip' }, { name: 'Corporate', kind: 'general' }], allergyNote: 'Peanuts' };
+    let allergy: string | null | undefined;
+    TestBed.configureTestingModule({ providers: [{ provide: LiveTablesService, useValue: api }] });
+    fixture = TestBed.createComponent(TicketCustomerComponent);
+    fixture.componentInstance.allergy.subscribe(a => allergy = a);
+    fixture.componentRef.setInput('scope', { tenantId: 't', outletId: 'o' });
+    fixture.componentRef.setInput('sessionId', 's1');
+    fixture.detectChanges(); flushMicrotasks(); fixture.detectChanges();
+    expect(chip()?.textContent).toContain('Allergy');
+    expect(chip()?.textContent).toContain('Gold');
+    expect(chip()?.textContent).not.toContain('Corporate');
+    expect(allergy).toBe('Peanuts');
+    chip()!.click(); fixture.detectChanges();
+    expect(text()).toContain('Allergy: Peanuts');
+    expect(text()).toContain('Corporate');
+  }));
+
+  it('drops malformed tags and flattens the allergy note', () => {
+    expect(customerFlags({ tags: [{ name: 'VIP', kind: 'vip' }, { name: '', kind: 'vip' }, { name: 'x', kind: 'gold' as never }], allergyNote: ' Nuts\n and  shellfish ' }))
+      .toEqual({ tags: [{ name: 'VIP', kind: 'vip' }], allergyNote: 'Nuts and shellfish' });
+    expect(customerFlags(null)).toEqual({ tags: [], allergyNote: null });
+  });
 
   it('offers + Customer when the table has none', fakeAsync(() => {
     show();

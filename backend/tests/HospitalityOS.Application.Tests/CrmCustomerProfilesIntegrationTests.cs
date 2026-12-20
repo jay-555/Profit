@@ -79,12 +79,12 @@ public sealed class CrmCustomerProfilesIntegrationTests
             var takeaway=(Guid)(await Sql("INSERT INTO public.restaurant_customers(tenant_id,phone,display_name) VALUES(@t,@p,'Kabir') RETURNING id",("t",tenant),("p","+91"+second)))!;
 
             // Find by the last digits of the phone, or by part of the name. The list masks the phone.
-            var byDigits=Assert.IsType<CustomerPage>((await customers.ListAsync(tenant,outlet,manager,first,0,25,ct)).Data);
+            var byDigits=Assert.IsType<CustomerPage>((await customers.ListAsync(tenant, outlet, manager, first, null, 0,25,ct)).Data);
             var row=Assert.Single(byDigits.Customers);
             Assert.Equal(("Meera","••••"+first[^4..],1,total),(row.Name,row.Phone,row.Visits,row.SpendMinor));
-            Assert.Contains(Assert.IsType<CustomerPage>((await customers.ListAsync(tenant,outlet,manager,"eer",0,100,ct)).Data).Customers,c=>c.Id==row.Id);
-            Assert.Equal(400,(await customers.ListAsync(tenant,outlet,manager,"12",0,25,ct)).StatusCode);
-            Assert.Equal(400,(await customers.ListAsync(tenant,outlet,manager,null,0,101,ct)).StatusCode);
+            Assert.Contains(Assert.IsType<CustomerPage>((await customers.ListAsync(tenant, outlet, manager, "eer", null, 0,100,ct)).Data).Customers,c=>c.Id==row.Id);
+            Assert.Equal(400,(await customers.ListAsync(tenant, outlet, manager, "12", null, 0,25,ct)).StatusCode);
+            Assert.Equal(400,(await customers.ListAsync(tenant, outlet, manager, null, null, 0,101,ct)).StatusCode);
 
             // The profile adds up visits, bills, spend and the dishes they order most.
             var profile=Assert.IsType<CustomerProfile>((await customers.ProfileAsync(tenant,outlet,manager,row.Id,ct)).Data);
@@ -115,8 +115,8 @@ public sealed class CrmCustomerProfilesIntegrationTests
             Assert.Equal(200,(await customers.ProfileAsync(tenant,outlet,viewer,row.Id,ct)).StatusCode);
             await Assert.ThrowsAsync<LiveDiningAccessException>(()=>customers.UpdateAsync(tenant,outlet,viewer,row.Id,new("X",null,null,null,edited.Data.Version),ct));
             foreach(var floor in new[]{cashier,waiter,cook})
-                await Assert.ThrowsAsync<LiveDiningAccessException>(()=>customers.ListAsync(tenant,outlet,floor,null,0,25,ct));
-            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>customers.ListAsync(tenant,outlet,Guid.NewGuid(),null,0,25,ct));
+                await Assert.ThrowsAsync<LiveDiningAccessException>(()=>customers.ListAsync(tenant, outlet, floor, null, null, 0,25,ct));
+            await Assert.ThrowsAsync<LiveDiningAccessException>(()=>customers.ListAsync(tenant, outlet, Guid.NewGuid(), null, null, 0,25,ct));
         }finally{
             await using var cleanup=db.CreateCommand();
             cleanup.CommandText="""

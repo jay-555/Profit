@@ -4,17 +4,32 @@ import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 
 /** A row on the Customers page. The server masks the phone to its last four digits. */
-export interface CustomerListItem { id: string; name: string | null; phone: string; visits: number; spendMinor: number; lastVisitAt: string | null }
+export interface CustomerListItem { id: string; name: string | null; phone: string; visits: number; spendMinor: number; lastVisitAt: string | null; tags?: CustomerTag[] }
+export type CustomerTagKind = 'general' | 'vip' | 'allergy';
+export interface CustomerTag { id: string; name: string; kind: CustomerTagKind }
+export interface CustomerTagRow extends CustomerTag { customers: number }
+export const CUSTOMER_TAG_KINDS: { value: CustomerTagKind; label: string }[] = [
+  { value: 'general', label: 'General' }, { value: 'vip', label: 'VIP' }, { value: 'allergy', label: 'Allergy' }
+];
+/** Offered when a restaurant has no tags yet. */
+export const SUGGESTED_CUSTOMER_TAGS: { name: string; kind: CustomerTagKind }[] = [
+  { name: 'VIP', kind: 'vip' }, { name: 'Regular', kind: 'general' }, { name: 'Corporate', kind: 'general' }, { name: 'Allergy', kind: 'allergy' }
+];
+export const CUSTOMER_TAG_NAME_MAX = 40;
+export const CUSTOMER_TAGS_PER_CUSTOMER = 10;
+export const CUSTOMER_NOTES_MAX = 1000;
+export const CUSTOMER_ALLERGY_MAX = 200;
 export interface CustomerPage { customers: CustomerListItem[]; offset: number; limit: number; hasMore: boolean }
 export interface CustomerDish { name: string; quantity: number }
 export interface CustomerProfile {
   id: string; phone: string; name: string | null; email: string | null; birthday: string | null; anniversary: string | null;
   createdAt: string; version: number; visits: number; bills: number; spendMinor: number; averageBillMinor: number;
   firstVisitAt: string | null; lastVisitAt: string | null; topDishes: CustomerDish[];
+  notes?: string | null; allergyNote?: string | null; tags?: CustomerTag[] | null;
 }
 export interface CustomerBill { billId: string; billNumber: string; outletId: string; outletName: string; issuedAt: string; totalMinor: number; status: string }
 export interface CustomerBillPage { bills: CustomerBill[]; offset: number; limit: number; hasMore: boolean }
-export interface CustomerEdit { name: string; email: string; birthday: string; anniversary: string }
+export interface CustomerEdit { name: string; email: string; birthday: string; anniversary: string; notes: string; allergyNote: string }
 export interface CustomerScope { tenantId: string; outletId: string }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -46,11 +61,14 @@ export function customerEditError(edit: CustomerEdit, now = Date.now()): string 
   if (mail && (mail.length > 254 || !email.test(mail))) return 'Enter a valid email address.';
   if (edit.birthday && !validDate(edit.birthday, today)) return 'Birthday must be a real date, not in the future.';
   if (edit.anniversary && !validDate(edit.anniversary, today)) return 'Anniversary must be a real date, not in the future.';
+  if (edit.notes.trim().length > CUSTOMER_NOTES_MAX) return `Notes can be at most ${CUSTOMER_NOTES_MAX} characters.`;
+  const allergy = edit.allergyNote.trim();
+  if (allergy.length > CUSTOMER_ALLERGY_MAX || /[\u0000-\u001f\u007f]/.test(allergy)) return `The allergy note can be at most ${CUSTOMER_ALLERGY_MAX} characters on one line.`;
   return '';
 }
 
 export function customerEditFrom(p: CustomerProfile): CustomerEdit {
-  return { name: p.name ?? '', email: p.email ?? '', birthday: p.birthday ?? '', anniversary: p.anniversary ?? '' };
+  return { name: p.name ?? '', email: p.email ?? '', birthday: p.birthday ?? '', anniversary: p.anniversary ?? '', notes: p.notes ?? '', allergyNote: p.allergyNote ?? '' };
 }
 
 const count = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;
@@ -58,13 +76,26 @@ const time = (v: unknown) => v === null || (typeof v === 'string' && Number.isFi
 function validPaging(p: { offset: number; limit: number; hasMore: boolean }, rows: unknown[], offset: number, limit: number) {
   return p.offset === offset && p.limit === limit && typeof p.hasMore === 'boolean' && rows.length <= limit && (!p.hasMore || rows.length === limit);
 }
+/** Trims and collapses spaces; returns null when the name cannot be saved. */
+export function customerTagName(raw: string): string | null {
+  const name = raw.trim().split(/\s+/).filter(Boolean).join(' ');
+  return name && name.length <= CUSTOMER_TAG_NAME_MAX && !/[\u0000-\u001f\u007f]/.test(name) ? name : null;
+}
+const tagKinds = new Set(['general', 'vip', 'allergy']);
+const validTag = (t: CustomerTag) => !!t && uuid.test(t.id) && typeof t.name === 'string' && tagKinds.has(t.kind);
+export function validCustomerTags(rows: CustomerTagRow[]): boolean {
+  return Array.isArray(rows) && rows.every(r => validTag(r) && count(r.customers));
+}
+
 export function validCustomerPage(p: CustomerPage, offset: number, limit: number): boolean {
   return !!p && Array.isArray(p.customers) && validPaging(p, p.customers, offset, limit) &&
-    p.customers.every(c => !!c && uuid.test(c.id) && typeof c.phone === 'string' && count(c.visits) && count(c.spendMinor) && time(c.lastVisitAt));
+    p.customers.every(c => !!c && uuid.test(c.id) && typeof c.phone === 'string' && count(c.visits) && count(c.spendMinor) && time(c.lastVisitAt) &&
+      (c.tags === undefined || (Array.isArray(c.tags) && c.tags.every(validTag))));
 }
 export function validCustomerProfile(p: CustomerProfile, id: string): boolean {
   return !!p && p.id === id && typeof p.phone === 'string' && count(p.version) && count(p.visits) && count(p.bills) &&
-    count(p.spendMinor) && count(p.averageBillMinor) && time(p.firstVisitAt) && time(p.lastVisitAt) && Array.isArray(p.topDishes);
+    count(p.spendMinor) && count(p.averageBillMinor) && time(p.firstVisitAt) && time(p.lastVisitAt) && Array.isArray(p.topDishes) &&
+    (p.tags == null || (Array.isArray(p.tags) && p.tags.every(validTag)));
 }
 export function validCustomerBillPage(p: CustomerBillPage, offset: number, limit: number): boolean {
   return !!p && Array.isArray(p.bills) && validPaging(p, p.bills, offset, limit) &&
@@ -75,11 +106,13 @@ export function validCustomerBillPage(p: CustomerBillPage, offset: number, limit
 export class CustomersService {
   private readonly http = inject(HttpClient);
   private readonly base = environment.apiBaseUrl + '/tenants/current/customers';
+  private readonly tagBase = environment.apiBaseUrl + '/tenants/current/customer-tags';
   private headers(s: CustomerScope) { return { 'X-Tenant-Id': s.tenantId, 'X-Outlet-Id': s.outletId }; }
 
-  list(s: CustomerScope, query: string, offset: number, limit: number): Promise<CustomerPage> {
+  list(s: CustomerScope, query: string, offset: number, limit: number, tag = ''): Promise<CustomerPage> {
     let params = new HttpParams().set('offset', offset).set('limit', limit);
     if (query) params = params.set('q', query);
+    if (tag) params = params.set('tag', tag);
     return firstValueFrom(this.http.get<CustomerPage>(this.base, { params, headers: this.headers(s) }).pipe(timeout(15000)));
   }
   profile(s: CustomerScope, id: string): Promise<CustomerProfile> {
@@ -92,8 +125,24 @@ export class CustomersService {
   update(s: CustomerScope, id: string, edit: CustomerEdit, version: number): Promise<CustomerProfile> {
     const body = {
       name: edit.name.trim() || null, email: edit.email.trim() || null,
-      birthday: edit.birthday || null, anniversary: edit.anniversary || null, version
+      birthday: edit.birthday || null, anniversary: edit.anniversary || null, version,
+      notes: edit.notes.trim() || null, allergyNote: edit.allergyNote.trim() || null
     };
     return firstValueFrom(this.http.patch<CustomerProfile>(`${this.base}/${id}`, body, { headers: this.headers(s) }).pipe(timeout(15000)));
+  }
+  setTags(s: CustomerScope, id: string, tagIds: string[], version: number): Promise<CustomerProfile> {
+    return firstValueFrom(this.http.put<CustomerProfile>(`${this.base}/${id}/tags`, { tagIds, version }, { headers: this.headers(s) }).pipe(timeout(15000)));
+  }
+  tags(s: CustomerScope): Promise<CustomerTagRow[]> {
+    return firstValueFrom(this.http.get<CustomerTagRow[]>(this.tagBase, { headers: this.headers(s) }).pipe(timeout(15000)));
+  }
+  createTag(s: CustomerScope, name: string, kind: CustomerTagKind): Promise<CustomerTagRow> {
+    return firstValueFrom(this.http.post<CustomerTagRow>(this.tagBase, { name, kind }, { headers: this.headers(s) }).pipe(timeout(15000)));
+  }
+  updateTag(s: CustomerScope, id: string, name: string, kind: CustomerTagKind): Promise<CustomerTagRow> {
+    return firstValueFrom(this.http.patch<CustomerTagRow>(`${this.tagBase}/${id}`, { name, kind }, { headers: this.headers(s) }).pipe(timeout(15000)));
+  }
+  deleteTag(s: CustomerScope, id: string): Promise<unknown> {
+    return firstValueFrom(this.http.delete(`${this.tagBase}/${id}`, { headers: this.headers(s) }).pipe(timeout(15000)));
   }
 }

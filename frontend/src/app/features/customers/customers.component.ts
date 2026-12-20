@@ -6,7 +6,7 @@ import { PermissionService } from '../../core/auth/permission.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
-import { CUSTOMER_QUERY_MAX, CustomerPage, CustomersService, customerQuery, validCustomerPage } from '../../core/tenant/customers.service';
+import { CUSTOMER_QUERY_MAX, CustomerPage, CustomerTagRow, CustomersService, customerQuery, validCustomerPage, validCustomerTags } from '../../core/tenant/customers.service';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 
@@ -14,7 +14,7 @@ export function customerFailure(e: unknown, subject: string): string {
   if (e instanceof HttpErrorResponse) {
     if ([401, 403].includes(e.status)) return `${subject} access denied.`;
     if (e.status === 404) return `${subject} not found.`;
-    if (e.status === 503) return 'Customers need a database update. Ask your administrator to apply the CRM customer profiles update.';
+    if (e.status === 503) return 'Customers need a database update. Ask your administrator to apply the latest CRM update.';
     if (e.status === 0) return 'You are offline. Refresh when the connection returns.';
   }
   return `${subject} could not load. Refresh to retry.`;
@@ -34,14 +34,23 @@ export function customerFailure(e: unknown, subject: string): string {
   @if (!allowed()) { <p class="desk-alert is-error" role="alert">Customer access is unavailable.</p> }
   @else if (!scope()) { <section class="book-card"><h2>Select an outlet</h2><p>Choose an accessible outlet in the restaurant header.</p></section> }
   @else {
+  @if (canManage()) { <a class="manage-tags" routerLink="/customers/tags">Manage tags</a> }
   <section class="book-card">
     <form class="customer-search" role="search" (submit)="$event.preventDefault(); search()">
       <label>Search by mobile or name
         <input class="desk-input" type="search" [attr.maxlength]="maxQuery" [value]="draft()" (input)="draft.set($any($event.target).value)" placeholder="98765 or Asha" autocomplete="off">
       </label>
+      @if (tags().length) {
+        <label class="tag-filter">Tag
+          <select class="desk-input" [value]="tag()" (change)="filterTag($any($event.target).value)">
+            <option value="">All customers</option>
+            @for (t of tags(); track t.id) { <option [value]="t.id">{{ t.name }} ({{ t.customers }})</option> }
+          </select>
+        </label>
+      }
       <div class="book-actions">
         <button class="book-primary" type="submit">Search</button>
-        @if (applied()) { <button type="button" (click)="clear()">Show all</button> }
+        @if (applied() || tag()) { <button type="button" (click)="clear()">Show all</button> }
       </div>
     </form>
     @if (queryError()) { <p class="desk-alert is-error" role="alert">{{ queryError() }}</p> }
@@ -57,14 +66,15 @@ export function customerFailure(e: unknown, subject: string): string {
         </div>
         @for (c of p.customers; track c.id) {
           <div class="customer-row" role="row">
-            <span role="cell"><a [routerLink]="['/customers', c.id]">{{ c.name || 'Unnamed guest' }}</a><small>{{ c.phone }}</small></span>
+            <span role="cell"><a [routerLink]="['/customers', c.id]">{{ c.name || 'Unnamed guest' }}</a><small>{{ c.phone }}</small>
+              @if (c.tags?.length) { <span class="tag-list">@for (t of c.tags; track t.id) { <span class="ctag" [attr.data-kind]="t.kind">{{ t.name }}</span> }</span> }</span>
             <span role="cell" data-label="Visits">{{ c.visits }}</span>
             <span role="cell" data-label="Spend">{{ c.spendMinor / 100 | currency:'INR' }}</span>
             <span role="cell" data-label="Last visit">{{ c.lastVisitAt ? (c.lastVisitAt | date:'dd MMM yyyy':'+0530') : 'Not yet' }}</span>
           </div>
         } @empty {
-          <app-page-state kind="empty" [heading]="applied() ? 'No matching customers' : 'No customers yet'"
-            [detail]="applied() ? 'Try the full mobile number or another spelling of the name.' : 'Customers appear here once staff add a guest to a table or takeaway order.'" />
+          <app-page-state kind="empty" [heading]="applied() || tag() ? 'No matching customers' : 'No customers yet'"
+            [detail]="applied() || tag() ? 'Try the full mobile number, another spelling of the name, or another tag.' : 'Customers appear here once staff add a guest to a table or takeaway order.'" />
         }
       </div>
       @if (p.offset > 0 || p.hasMore) {
@@ -88,6 +98,9 @@ export class CustomersComponent {
   readonly limit = 25;
   readonly maxQuery = CUSTOMER_QUERY_MAX;
   readonly allowed = computed(() => this.permissions.hasPermission('customers:read'));
+  readonly canManage = computed(() => this.permissions.hasPermission('customers:manage'));
+  readonly tags = signal<CustomerTagRow[]>([]);
+  readonly tag = signal('');
   readonly scope = computed(() => {
     const t = this.tenant.activeTenantId(), o = this.outlets.selected(), u = this.auth.user()?.id;
     return this.allowed() && t && u && o?.isActive && o.tenantId === t ? JSON.stringify([t, o.id, u]) : null;
@@ -103,7 +116,7 @@ export class CustomersComponent {
   constructor() {
     effect(() => {
       this.scope();
-      untracked(() => { this.page.set(null); this.error.set(''); void this.load(0); });
+      untracked(() => { this.page.set(null); this.error.set(''); this.tag.set(''); this.tags.set([]); void this.load(0); void this.loadTags(); });
     });
     inject(DestroyRef).onDestroy(() => this.generation++);
   }
@@ -115,7 +128,8 @@ export class CustomersComponent {
     this.applied.set(q);
     void this.load(0);
   }
-  clear() { this.draft.set(''); this.applied.set(''); this.queryError.set(''); void this.load(0); }
+  clear() { this.draft.set(''); this.applied.set(''); this.tag.set(''); this.queryError.set(''); void this.load(0); }
+  filterTag(id: string) { this.tag.set(this.tags().some(t => t.id === id) ? id : ''); void this.load(0); }
   refresh() { void this.load(this.page()?.offset ?? 0); }
   move(delta: number) {
     const p = this.page();
@@ -130,7 +144,7 @@ export class CustomersComponent {
     const [tenantId, outletId] = JSON.parse(key) as string[];
     this.loading.set(true);
     try {
-      const p = await this.service.list({ tenantId, outletId }, this.applied(), offset, this.limit);
+      const p = await this.service.list({ tenantId, outletId }, this.applied(), offset, this.limit, this.tag());
       if (seq !== this.generation) return;
       if (!validCustomerPage(p, offset, this.limit)) throw Error('Invalid customer page');
       this.page.set(p);
@@ -140,5 +154,16 @@ export class CustomersComponent {
     } finally {
       if (seq === this.generation) this.loading.set(false);
     }
+  }
+
+  /** The tag filter is optional: without tags (or before the tags update) the page works as before. */
+  private async loadTags() {
+    const key = this.scope();
+    if (!key) return;
+    const [tenantId, outletId] = JSON.parse(key) as string[];
+    try {
+      const rows = await this.service.tags({ tenantId, outletId });
+      if (this.scope() === key && validCustomerTags(rows)) this.tags.set(rows);
+    } catch { /* no tags to filter by */ }
   }
 }

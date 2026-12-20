@@ -18,7 +18,7 @@
     }
     @if (canSeeCustomer() && store.ticket()?.sessionId && scope(); as s) {
       <app-ticket-customer [scope]="s" [sessionId]="store.ticket()!.sessionId" [locked]="!store.ticket()!.sessionOpen || store.ticket()!.billIssued"
-        [canManage]="canManageCustomer()" (changed)="customerChanged($event)" />
+        [canManage]="canManageCustomer()" (changed)="customerChanged($event)" (allergy)="customerAllergy.set($event)" />
     }
     <button type="button" class="tk-quiet" (click)="reload()" [disabled]="store.loading() || menuLoading()">Refresh</button>
   </header>
@@ -74,6 +74,10 @@
         </div>
         @if (!store.cart().lines.length) { <p class="tk-muted">Tap a dish to add it.</p> }
         @if (hasNote(store.cart().orderNote)) { <p class="tk-order-note"><span class="tk-muted">Whole order:</span> <span class="tk-note-text">{{ store.cart().orderNote }}</span></p> }
+        @if (allergyOffer(); as note) {
+          <p class="tk-allergy-offer" role="note"><span>Customer allergy: {{ note }}</span>
+            <button type="button" class="tk-quiet" [disabled]="store.locked()" (click)="addAllergyNote(note)">Add to kitchen note</button></p>
+        }
         <ul class="tk-lines">
           @for (l of store.cart().lines; track l.lineId) {
             <li class="tk-line">

@@ -69,10 +69,42 @@ public sealed class CustomerRulesTests
         Assert.True(type.GetCustomAttribute<RequireOutletAttribute>()?.AllowAssigned);
         var actions = type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any()).ToArray();
-        Assert.Equal(4, actions.Length);
+        Assert.Equal(9, actions.Length);
+        string[] reads = [nameof(CustomersController.List), nameof(CustomersController.Profile), nameof(CustomersController.Bills), nameof(CustomersController.Tags)];
         Assert.All(actions, action => Assert.Equal(
-            action.Name == nameof(CustomersController.Update) ? Permissions.CustomersManage : Permissions.CustomersRead,
+            reads.Contains(action.Name) ? Permissions.CustomersRead : Permissions.CustomersManage,
             Assert.Single(action.GetCustomAttributes<RequirePermissionAttribute>()).Policy));
+    }
+
+    [Theory]
+    [InlineData("  Window   seat ", null, "Window seat", "general")]
+    [InlineData("VIP", " VIP ", "VIP", "vip")]
+    [InlineData("Peanuts", "allergy", "Peanuts", "allergy")]
+    public void TagsAreTrimmedAndDefaultToGeneral(string name, string? kind, string expectedName, string expectedKind)
+    {
+        var (cleanName, cleanKind, error) = CustomerRules.ValidateTag(new(name, kind));
+        Assert.Null(error);
+        Assert.Equal((expectedName, expectedKind), (cleanName, cleanKind));
+    }
+
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    [InlineData("This tag name is far too long to be useful", null)]
+    [InlineData("Gold", "gold")]
+    [InlineData("Bad\u0007", null)]
+    public void BadTagsAreRefused(string name, string? kind) => Assert.NotNull(CustomerRules.ValidateTag(new(name, kind)).Error);
+
+    [Fact]
+    public void NotesAndAllergyNoteAreTrimmedAndLimited()
+    {
+        var (update, error) = CustomerRules.Validate(new("x", null, null, null, 1, " Likes the window\nNo onions ", "  Peanuts "), Today);
+        Assert.Null(error);
+        Assert.Equal(("Likes the window\nNo onions", "Peanuts"), (update!.Notes, update.AllergyNote));
+        Assert.Null(CustomerRules.Validate(new("x", null, null, null, 1, "  ", ""), Today).Update!.Notes);
+        Assert.NotNull(CustomerRules.Validate(new("x", null, null, null, 1, new string('a', 1001), null), Today).Error);
+        Assert.NotNull(CustomerRules.Validate(new("x", null, null, null, 1, null, new string('a', 201)), Today).Error);
+        Assert.NotNull(CustomerRules.Validate(new("x", null, null, null, 1, null, "Peanuts\nShellfish"), Today).Error);
     }
 
     [Fact]

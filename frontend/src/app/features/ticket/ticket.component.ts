@@ -20,7 +20,7 @@ import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
 import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
 import { EffectivePrices, browseMenu, browseWaiterMenu } from '../orders/order-menu';
-import { MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, lineFor, lineTotal, needsChoice, newId } from './ticket-cart';
+import { MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, allergyOrderNote, lineFor, lineTotal, needsChoice, newId } from './ticket-cart';
 import { CANCEL_REASONS, CancelReason, TicketLine, TicketRound } from './ticket.models';
 import { TicketStore } from './ticket.store';
 
@@ -88,6 +88,20 @@ export class TicketComponent {
   readonly canBill = computed(() => this.permissions.hasPermission('billing:read'));
   readonly canSeeCustomer = computed(() => this.permissions.hasAllPermissions(['guests:read', 'tables:read']));
   readonly canManageCustomer = computed(() => this.permissions.hasPermission('guests:manage'));
+  /** The linked customer's allergy note, from the Customer button. */
+  readonly customerAllergy = signal<string | null>(null);
+  /**
+   * Offered as the whole-order note while nothing has gone to the kitchen yet, so the first KOT carries it. Staff choose;
+   * it is never added on its own.
+   */
+  readonly allergyOffer = computed(() => {
+    const note = this.customerAllergy(), cart = this.store.cart();
+    if (!note || !cart.lines.length || this.sentRounds().length || this.store.locked()) return null;
+    return (cart.orderNote ?? '').toLowerCase().includes(note.toLowerCase()) ? null : note;
+  });
+  addAllergyNote(note: string) {
+    this.store.setOrderNote(allergyOrderNote(this.store.cart().orderNote ?? '', note));
+  }
   /** Keeps the takeaway heading in step with the customer chosen on the ticket. */
   customerChanged(customer: DiningCustomer | null) {
     this.takeaway.update(t => t && { ...t, customerName: customer?.name ?? null });

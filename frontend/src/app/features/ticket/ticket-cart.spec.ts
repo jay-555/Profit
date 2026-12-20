@@ -1,8 +1,7 @@
 import { CustomDish } from '../orders/order-customization';
 import {
   Cart, CartStorage, addLine, cartKey, cartTotal, changeQuantity, emptyCart, lineFor, loadCart, needsChoice, repeatRound, roundSent,
-  saveCart, loadCartFromJson, sendBody, setNotes, setOrderNote,
-} from './ticket-cart';
+  saveCart, loadCartFromJson, sendBody, setNotes, setOrderNote, allergyOrderNote } from './ticket-cart';
 import { DiningTicket, TicketRound } from './ticket.models';
 
 const dish = (over: Partial<CustomDish> = {}): CustomDish => ({
@@ -118,5 +117,13 @@ describe('Table ticket cart', () => {
       saveCart(storage, 'k', emptyCart());
       expect(storage.data.has('k')).toBeFalse();
     });
+  });
+});
+
+describe('Allergy order note', () => {
+  it('puts the allergy first and keeps what staff typed, within the limit', () => {
+    expect(allergyOrderNote('', ' Peanuts ')).toBe('ALLERGY: Peanuts');
+    expect(allergyOrderNote('Serve together', 'Peanuts')).toBe('ALLERGY: Peanuts. Serve together');
+    expect(allergyOrderNote('x'.repeat(200), 'Peanuts').length).toBe(200);
   });
 });
