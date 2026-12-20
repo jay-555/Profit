@@ -51,6 +51,8 @@ public static class RolePermissions
             [AppRoles.Manager] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 Permissions.TenantRead,
+                Permissions.MembersRead,
+                Permissions.StaffRegister,
                 Permissions.MenuRead,
                 Permissions.TablesRead,
                 Permissions.TablesManage,

@@ -190,9 +190,9 @@ describe('RestaurantShellComponent', () => {
     expect(navLabels(fixture)).toEqual(['Today','Floor and tables','Take order','Bills','Shift close','Menu']);
   });
 
-  it('preserves manager navigation', () => {
+  it('preserves manager navigation and adds Team for registering staff', () => {
     const fixture = render('manager', 1440);
-    expect(navLabels(fixture)).toEqual(['Today','Floor and tables','Take order','Kitchen','Bills','Shift close','Menu','Inventory']);
+    expect(navLabels(fixture)).toEqual(['Today','Floor and tables','Take order','Kitchen','Bills','Shift close','Menu','Inventory','Team']);
   });
 
   it('starts as the icon rail below 1440px and the menu button expands it', () => {

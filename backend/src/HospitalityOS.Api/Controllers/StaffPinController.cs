@@ -33,7 +33,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     [HttpGet,Authorize(Policy=PolicyNames.RequireTenant),RequirePermission(Permissions.MembersManage)]
     public async Task<IActionResult> Directory(CancellationToken ct)
     {
-        if(tenant.MembershipRole!="owner" || tenant.TenantId is not Guid tid)return Forbid();
+        if(tenant.TenantId is not Guid tid)return Forbid();
         await using var c=await db.OpenConnectionAsync(ct);
         await using var cmd=new NpgsqlCommand("""
             SELECT p.member_id,p.employee_id,pr.full_name,p.contact_email,m.role,p.temporary,m.is_active
@@ -49,17 +49,71 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         return Ok(rows);
     }
 
-    [HttpPost,Authorize(Policy=PolicyNames.RequireTenant),RequirePermission(Permissions.MembersManage)]
+    /// <summary>Roles a PIN account can be created with.</summary>
+    public static readonly string[] StaffRoles=["waiter","cashier","manager","kitchen_staff","accountant"];
+    /// <summary>Roles a caller holding only staff:register may assign.</summary>
+    public static readonly string[] FrontlineRoles=["waiter","cashier","kitchen_staff"];
+
+    /// <summary>Roles the caller may assign: all staff roles with members:manage, frontline roles with staff:register.</summary>
+    public static string[] AssignableRoles(IEnumerable<string>? grants)
+    {
+        var held=grants as ICollection<string> ?? grants?.ToArray() ?? [];
+        if(held.Contains(Permissions.MembersManage))return StaffRoles;
+        return held.Contains(Permissions.StaffRegister)?FrontlineRoles:[];
+    }
+
+    [HttpGet("roles"),Authorize(Policy=PolicyNames.RequireTenant)]
+    public async Task<IActionResult> Roles(CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid tid)return Forbid();
+        var allowed=AssignableRoles(tenant.EffectivePermissions);
+        if(allowed.Length==0)return Forbid();
+        await using var c=await db.OpenConnectionAsync(ct);
+        await using var cmd=new NpgsqlCommand("""
+            SELECT role_key,label FROM public.tenant_roles
+            WHERE tenant_id=@t AND is_system AND role_key=ANY(@roles) ORDER BY label
+            """,c);
+        cmd.Parameters.AddWithValue("t",tid);
+        cmd.Parameters.AddWithValue("roles",allowed);
+        await using var r=await cmd.ExecuteReaderAsync(ct);
+        var rows=new List<object>();
+        while(await r.ReadAsync(ct))rows.Add(new {id=r.GetString(0),label=r.GetString(1)});
+        return Ok(rows);
+    }
+
+    [HttpPost,Authorize(Policy=PolicyNames.RequireTenant)]
     public async Task<IActionResult> Save(Provision input,CancellationToken ct)
     {
-        if(tenant.MembershipRole!="owner" || tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
+        if(tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
+        var claimed=AssignableRoles(tenant.EffectivePermissions);
+        // Resetting a PIN stays with full member managers.
+        if(claimed.Length==0 || (input.MemberId is not null && claimed!=StaffRoles))return Forbid();
+        if(input.MemberId is null && (string.IsNullOrWhiteSpace(input.Name) || input.Role is null || !StaffRoles.Contains(input.Role)))
+            return Problem(statusCode:400,detail:"Enter a name and choose a staff role.");
+        if(input.MemberId is null && !claimed.Contains(input.Role!))
+            return Problem(statusCode:403,detail:"You can't register staff with this role.");
         await using var c=await db.OpenConnectionAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
         await using var cmd=new NpgsqlCommand("",c,tx);
         cmd.Parameters.AddWithValue("t",tid);
         cmd.Parameters.AddWithValue("actor",uid);
-        cmd.CommandText="SELECT id FROM public.tenant_members WHERE tenant_id=@t AND user_id=@actor AND role='owner' AND is_active FOR SHARE";
-        if(await cmd.ExecuteScalarAsync(ct) is not Guid)return Forbid();
+        // Re-check the caller's live grants inside the transaction rather than trusting the request snapshot.
+        cmd.CommandText="""
+            SELECT id,hospitality_private.effective_permissions(id) FROM public.tenant_members
+            WHERE tenant_id=@t AND user_id=@actor AND is_active FOR SHARE
+            """;
+        Guid actorMember;
+        string[] allowed;
+        await using(var r=await cmd.ExecuteReaderAsync(ct))
+        {
+            if(!await r.ReadAsync(ct))return Forbid();
+            actorMember=r.GetGuid(0);
+            allowed=AssignableRoles(r.IsDBNull(1)?[]:r.GetFieldValue<string[]>(1));
+        }
+        if(allowed.Length==0 || (input.MemberId is not null && allowed!=StaffRoles) || (input.MemberId is null && !allowed.Contains(input.Role!)))
+            return Forbid();
+        cmd.Parameters.AddWithValue("actorMember",actorMember);
+        cmd.Parameters.AddWithValue("anyOutlet",allowed==StaffRoles);
         var code=Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
         cmd.Parameters.AddWithValue("pair",Digest(code));
         cmd.Parameters.AddWithValue("hash",hasher.HashPassword("",input.Pin));
@@ -77,8 +131,6 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         }
         else
         {
-            if(string.IsNullOrWhiteSpace(input.Name) || input.Role is not ("waiter" or "cashier" or "manager" or "kitchen_staff" or "accountant"))
-                return Problem(statusCode:400,detail:"Enter a name and choose a staff role.");
             cmd.Parameters.AddWithValue("role",input.Role);
             cmd.Parameters.AddWithValue("outlet",input.OutletId);
             cmd.CommandText="""
@@ -88,6 +140,13 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
                 """;
             if(await cmd.ExecuteScalarAsync(ct) is not Guid)
                 return Problem(statusCode:409,detail:"Check PIN setup, outlet and role availability.");
+            // Callers with staff:register only may add staff to outlets they are assigned to.
+            cmd.CommandText="""
+                SELECT @anyOutlet OR EXISTS (SELECT 1 FROM public.staff_outlet_assignments a
+                    WHERE a.tenant_id=@t AND a.member_id=@actorMember AND a.outlet_id=@outlet)
+                """;
+            if(await cmd.ExecuteScalarAsync(ct) is not true)
+                return Problem(statusCode:403,detail:"You can only register staff at your own outlets.");
             var employee="EMP"+Convert.ToHexString(RandomNumberGenerator.GetBytes(5));
             // Never bind an owner-provided email to a verified Supabase identity.
             var user=await admin.CreateConfirmedUserAsync(employee.ToLowerInvariant()+"."+Guid.NewGuid().ToString("N")+"@staff.invalid",
@@ -109,6 +168,16 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         }
         if(await cmd.ExecuteScalarAsync(ct) is not string employeeId)
             return Problem(statusCode:409,detail:"Select an active PIN account in this restaurant.");
+        cmd.Parameters.AddWithValue("employeeId",employeeId);
+        cmd.Parameters.AddWithValue("action",input.MemberId is null?"member.pin_registered":"member.pin_reset");
+        cmd.Parameters.AddWithValue("details",NpgsqlTypes.NpgsqlDbType.Jsonb,System.Text.Json.JsonSerializer.Serialize(
+            input.MemberId is null?new {employeeId,role=input.Role,outletId=(Guid?)input.OutletId}:new {employeeId,role=(string?)null,outletId=(Guid?)null}));
+        cmd.CommandText="""
+            INSERT INTO public.tenant_role_audit(tenant_id,actor_id,action,target,details)
+            SELECT @t,@actor,@action,p.member_id::text,@details FROM hospitality_private.staff_pin p
+            WHERE p.tenant_id=@t AND p.employee_id=@employeeId
+            """;
+        await cmd.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);
         return Ok(new {employeeId,setupCode=code});
     }

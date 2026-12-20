@@ -6,14 +6,15 @@
         <div class="switcher" role="group" aria-label="Team view">
           <button type="button" [attr.aria-pressed]="panel()==='directory'" (click)="panel.set('directory')" [disabled]="saving()">Staff · {{members().length}}</button>
           @if (permissionService.hasTenantPermission('members:manage')) {
-            @if(permissionService.isTenantOwner()){
-              <button type="button" [attr.aria-pressed]="panel()==='pin'" (click)="panel.set('pin')" [disabled]="saving() || !!editing()">Staff PIN</button>
-            }
+            <button type="button" [attr.aria-pressed]="panel()==='pin'" (click)="panel.set('pin')" [disabled]="saving() || !!editing()">Staff PIN</button>
             <button type="button" [attr.aria-pressed]="panel()==='invite'" (click)="panel.set('invite')" [disabled]="saving() || !!editing()">Invitations</button>
             <button type="button" [attr.aria-pressed]="panel()==='existing'" (click)="panel.set('existing')" [disabled]="saving() || !!editing()">Existing account</button>
           }
         </div>
         <strong>{{ activeCount() }} active · {{ members().length - activeCount() }} inactive</strong>
+        @if (canRegister()) {
+          <button type="button" class="book-primary" [disabled]="saving() || !!editing()" (click)="pins()?.openRegister()">Register New Member</button>
+        }
         <div class="book-actions">
           @if (permissionService.hasTenantPermission('roles:read')) {
             <a routerLink="/settings/roles" [class.disabled]="saving() || !!editing()">Roles &amp; permissions</a>
@@ -27,12 +28,12 @@
         <div role="alert" class="alert-error">{{ errorMessage() }}</div>
       }
 
-      @if (permissionService.hasTenantPermission('members:manage')) {
-        @if(panel()==='pin' && permissionService.isTenantOwner()){
-          @for(id of [tenant.activeTenantId()];track id){
-            <app-staff-pin [roles]="assignableRoles()" (changed)="loadMembers()"/>
-          }
+      @if (canRegister()) {
+        @for(id of [tenant.activeTenantId()];track id){
+          <app-staff-pin [canManage]="permissionService.hasTenantPermission('members:manage')" [directory]="panel()==='pin'" (changed)="loadMembers()"/>
         }
+      }
+      @if (permissionService.hasTenantPermission('members:manage')) {
         <app-employee-invitations [hidden]="panel()!=='invite'"/>
         <section class="book-card" [hidden]="panel()!=='existing'">
           <h2>Link an existing account</h2>

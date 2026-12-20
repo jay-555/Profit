@@ -1,0 +1,136 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { TenantMembersService } from '../../core/tenant/tenant-members.service';
+import { environment } from '../../../environments/environment';
+import { StaffPinComponent } from './staff-pin.component';
+
+describe('Staff PIN registration dialog', () => {
+  let fixture: ComponentFixture<StaffPinComponent>;
+  let http: HttpTestingController;
+  const roles = [{ id: 'cashier', label: 'Cashier' }, { id: 'waiter', label: 'Waiter' }];
+
+  async function configure(): Promise<void> {
+    await TestBed.configureTestingModule({
+      imports: [StaffPinComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: TenantMembersService, useValue: { availableOutlets: () => Promise.resolve([{ id: 'outlet-1', name: 'Main hall' }]) } }
+      ]
+    }).compileComponents();
+    fixture = TestBed.createComponent(StaffPinComponent);
+    http = TestBed.inject(HttpTestingController);
+  }
+
+  beforeEach(async () => {
+    await configure();
+    fixture.componentRef.setInput('directory', true);
+    fixture.detectChanges();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin/roles').flush(roles);
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([]);
+    await fixture.whenStable();
+    fixture.detectChanges();
+  });
+
+  afterEach(() => http.verify());
+
+  function form(): HTMLFormElement {
+    return fixture.nativeElement.querySelector('dialog form');
+  }
+
+  it('keeps Create disabled until the registration form is complete', () => {
+    fixture.componentInstance.openRegister();
+    fixture.detectChanges();
+    const dialog = fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;
+    expect(dialog.open).toBeTrue();
+    expect(form().querySelector('button[type=submit]')?.hasAttribute('disabled')).toBeTrue();
+    const options = [...form().querySelectorAll('select[name=role] option')].map(option => option.textContent?.trim());
+    expect(options).toEqual(['Choose a role', 'Cashier', 'Waiter']);
+  });
+
+  it('shows the employee ID and setup code, then hides them', async () => {
+    fixture.componentInstance.openRegister();
+    fixture.componentInstance.name = 'Asha';
+    fixture.componentInstance.role = 'waiter';
+    fixture.componentInstance.outlet = 'outlet-1';
+    fixture.componentInstance.pin = '123456';
+    const pending = fixture.componentInstance.save();
+    const request = http.expectOne(environment.apiBaseUrl + '/staff-pin');
+    expect(request.request.body).toEqual({ name: 'Asha', email: null, role: 'waiter', outletId: 'outlet-1', pin: '123456' });
+    request.flush({ employeeId: 'EMP0123456789', setupCode: 'ABCD1234ABCD1234' });
+    await Promise.resolve();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([]);
+    await pending;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('EMP0123456789');
+    expect(fixture.nativeElement.textContent).toContain('ABCD1234ABCD1234');
+    fixture.nativeElement.querySelector('.setup button').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('ABCD1234ABCD1234');
+  });
+
+  it('still loads outlets when the PIN directory is unavailable', async () => {
+    const pending = fixture.componentInstance.loadDirectory();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush({ detail: 'This service is temporarily unavailable. Please try again shortly.' }, { status: 503, statusText: 'Unavailable' });
+    await pending;
+    await fixture.componentInstance.loadOutlets();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.outlets()).toEqual([{ id: 'outlet-1', name: 'Main hall' }]);
+    fixture.componentInstance.openRegister();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('dialog select[name=outlet]')?.textContent).toContain('Main hall');
+  });
+
+  it('keeps an API error inside the registration dialog', async () => {
+    fixture.componentInstance.openRegister();
+    fixture.componentInstance.name = 'Asha';
+    fixture.componentInstance.role = 'waiter';
+    fixture.componentInstance.outlet = 'outlet-1';
+    fixture.componentInstance.pin = '123456';
+    const pending = fixture.componentInstance.save();
+    const request = http.expectOne(environment.apiBaseUrl + '/staff-pin');
+    request.flush({ detail: 'Check PIN setup, outlet and role availability.' }, { status: 409, statusText: 'Conflict' });
+    await pending;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('dialog')?.textContent).toContain('Check PIN setup');
+    expect((fixture.nativeElement.querySelector('dialog') as HTMLDialogElement).open).toBeTrue();
+  });
+
+  it('lets a manager register without loading or showing the PIN directory', async () => {
+    TestBed.resetTestingModule();
+    await configure();
+    fixture.componentRef.setInput('canManage', false);
+    fixture.detectChanges();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin/roles').flush([{ id: 'waiter', label: 'Waiter' }]);
+    http.expectNone(environment.apiBaseUrl + '/staff-pin');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('PIN accounts');
+    fixture.componentInstance.openRegister();
+    fixture.componentInstance.name = 'Ravi';
+    fixture.componentInstance.role = 'waiter';
+    fixture.componentInstance.outlet = 'outlet-1';
+    fixture.componentInstance.pin = '654321';
+    fixture.detectChanges();
+    const options = [...form().querySelectorAll('select[name=role] option')].map(option => option.textContent?.trim());
+    expect(options).toEqual(['Choose a role', 'Waiter']);
+    const pending = fixture.componentInstance.save();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush({ employeeId: 'EMP00000000AA', setupCode: 'FFFF0000FFFF0000' });
+    await pending;
+    http.expectNone(environment.apiBaseUrl + '/staff-pin');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('dialog')?.textContent).toContain('EMP00000000AA');
+  });
+
+  it('shows the API message when the role list is refused', async () => {
+    TestBed.resetTestingModule();
+    await configure();
+    fixture.componentRef.setInput('canManage', false);
+    fixture.detectChanges();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin/roles').flush({ detail: 'You do not have permission.' }, { status: 403, statusText: 'Forbidden' });
+    await fixture.whenStable();
+    expect(fixture.componentInstance.roles()).toEqual([]);
+    expect(fixture.componentInstance.error()).toContain('permission');
+  });
+});

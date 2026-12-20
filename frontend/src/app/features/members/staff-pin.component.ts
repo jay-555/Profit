@@ -1,4 +1,4 @@
-import { Component, inject, input, output, OnInit, signal, DestroyRef } from '@angular/core';
+import { Component, ElementRef, inject, input, output, OnInit, signal, DestroyRef, viewChild } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
@@ -13,82 +13,145 @@ interface Setup { employeeId:string; setupCode:string }
   selector:'app-staff-pin',standalone:true,imports:[FormsModule],
   styles:[`
     :host,form,label {display:grid;gap:.75rem;min-width:0}
-    form {grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));align-items:end}
+    form {grid-template-columns:1fr;align-items:end}
     label {gap:.35rem;font-weight:600}
     article {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;padding:.85rem 0;border-bottom:1px solid var(--border-strong)}
     article div,.setup {display:grid;gap:.4rem;overflow-wrap:anywhere}
     .setup {background:var(--accent-tint);padding:1rem;border-radius:var(--radius-md)}
     code {font-size:1.1rem;user-select:all}
     button {min-height:44px}
+    dialog {box-sizing:border-box;width:min(100% - 28px,32rem);max-height:calc(100dvh - 32px);margin:auto;padding:0;border:1px solid var(--border-hairline);border-radius:var(--radius-lg,16px);background:var(--bg-surface);color:var(--ink-primary)}
+    dialog::backdrop {background:rgb(16 28 24 / 54%)}
+    .pin-dialog-body {display:grid;gap:1rem;padding:1rem 1.1rem 1.15rem;overflow:auto}
+    .pin-dialog-body h2,.pin-dialog-body p {margin:0}
+    .pin-dialog-body .book-note {color:var(--ink-secondary)}
+    @media(max-width:600px){dialog{width:100%;max-width:100%;margin:auto 0 0;border-radius:18px 18px 0 0}}
   `],
   template:`
-    @if(error()){<p role="alert" class="desk-alert is-error">{{error()}}</p>}
-    @if(setup();as result){
-      <section class="setup" role="status">
-        <strong>Share these details privately with {{savedName}}</strong>
-        <span>Employee ID <code>{{result.employeeId}}</code></span>
-        <span>Setup code <code>{{result.setupCode}}</code></span>
-        <span>Valid for 24 hours. Share the temporary PIN separately. Choose Staff PIN → First sign-in on the employee’s browser.</span>
-        <div class="book-actions"><button (click)="setup.set(null)">Done and hide code</button></div>
-      </section>
-    } @else {
-      <section class="book-card">
-        <h2>{{reset ? 'Reset PIN for '+reset.name+' · '+reset.employeeId : 'Add staff with a PIN'}}</h2>
-        <p class="book-note">{{reset ? 'This signs them out and removes their paired browser.' : 'Employee ID is generated automatically. Additional outlets can be assigned in Staff.'}}</p>
-        <form #form="ngForm" (ngSubmit)="form.valid && save()">
-          @if(!reset){
-            <label>Full name<input class="desk-input" name="name" required maxlength="100" [(ngModel)]="name"/></label>
-            <label>Email (optional)<input class="desk-input" type="email" email name="email" maxlength="254" [(ngModel)]="email"/></label>
-            <label>Role<select class="desk-input" name="role" required [(ngModel)]="role">
+    <dialog #registerDialog aria-labelledby="register-user-title" (cancel)="dismiss($event)" (close)="registerOpen.set(false)">
+      <div class="pin-dialog-body">
+        @if(error()){<p role="alert" class="desk-alert is-error">{{error()}}</p>}
+        <h2 id="register-user-title">Register new member</h2>
+        @if(setup();as result){
+          <section class="setup" role="status">
+            <strong>Share these details privately with {{savedName}}</strong>
+            <span>Employee ID <code>{{result.employeeId}}</code></span>
+            <span>Setup code <code>{{result.setupCode}}</code></span>
+            <span>Valid for 24 hours. Share the temporary PIN separately. The person uses Staff PIN and First sign-in on their browser.</span>
+            <div class="book-actions"><button type="button" class="book-primary" (click)="finish()">Done and hide code</button></div>
+          </section>
+        } @else {
+          <p class="book-note">Employee ID is generated automatically. They sign in with this temporary PIN, then choose their own.</p>
+          <form #form="ngForm" aria-label="Register new member" (ngSubmit)="form.valid && save()">
+            <label>Full name<input class="desk-input" name="name" required maxlength="100" [(ngModel)]="name" [disabled]="busy()"/></label>
+            <label>Email (optional)<input class="desk-input" type="email" email name="email" maxlength="254" [(ngModel)]="email" [disabled]="busy()"/></label>
+            <label>Role<select class="desk-input" name="role" required [(ngModel)]="role" [disabled]="busy()">
               <option value="">Choose a role</option>
-              @for(r of roles();track r.id){@if(allowed.includes(r.id)){<option [value]="r.id">{{r.label}}</option>}}
+              @for(r of roles();track r.id){<option [value]="r.id">{{r.label}}</option>}
             </select></label>
-            <label>Outlet<select class="desk-input" name="outlet" required [(ngModel)]="outlet">
+            <label>Outlet<select class="desk-input" name="outlet" required [(ngModel)]="outlet" [disabled]="busy()">
               <option value="">Choose an outlet</option>
               @for(o of outlets();track o.id){<option [value]="o.id">{{o.name}}</option>}
             </select></label>
-          }
-          <label>Temporary PIN · 6 digits<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" required name="pin" pattern="[0-9]{6}" maxlength="6" [(ngModel)]="pin"/></label>
-          <button type="submit" class="book-primary" [disabled]="busy() || !form.valid">{{busy()?'Saving…':reset?'Confirm PIN reset':'Create PIN account'}}</button>
-          @if(reset){<button type="button" [disabled]="busy()" (click)="edit(null)">Cancel</button>}
-        </form>
+            <label>Temporary PIN · 6 digits<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" required name="pin" pattern="[0-9]{6}" maxlength="6" [(ngModel)]="pin" [disabled]="busy()"/></label>
+            <div class="book-actions">
+              <button type="button" [disabled]="busy()" (click)="close()">Cancel</button>
+              <button type="submit" class="book-primary" [disabled]="busy() || !form.valid">{{busy()?'Saving…':'Create PIN account'}}</button>
+            </div>
+          </form>
+        }
+      </div>
+    </dialog>
+    @if(directory()){
+      @if(error() && !registerOpen()){<p role="alert" class="desk-alert is-error">{{error()}}</p>}
+      @if(reset){
+        <section class="book-card">
+          <h2>Reset PIN for {{reset.name}} · {{reset.employeeId}}</h2>
+          <p class="book-note">This signs them out and removes their paired browser.</p>
+          <form #resetForm="ngForm" aria-label="Reset PIN" (ngSubmit)="resetForm.valid && save()">
+            <label>Temporary PIN · 6 digits<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" required name="resetPin" pattern="[0-9]{6}" maxlength="6" [(ngModel)]="pin" [disabled]="busy()"/></label>
+            <div class="book-actions">
+              <button type="button" [disabled]="busy()" (click)="edit(null)">Cancel</button>
+              <button type="submit" class="book-primary" [disabled]="busy() || !resetForm.valid">{{busy()?'Saving…':'Confirm PIN reset'}}</button>
+            </div>
+          </form>
+        </section>
+      }
+      @if(setup() && !registerOpen()){
+        @if(setup();as result){
+          <section class="setup" role="status">
+            <strong>Share these details privately with {{savedName}}</strong>
+            <span>Employee ID <code>{{result.employeeId}}</code></span>
+            <span>Setup code <code>{{result.setupCode}}</code></span>
+            <span>Valid for 24 hours. Share the temporary PIN separately. The person uses Staff PIN and First sign-in on their browser.</span>
+            <div class="book-actions"><button type="button" class="book-primary" (click)="finish()">Done and hide code</button></div>
+          </section>
+        }
+      }
+      <section class="book-card"><h2>PIN accounts</h2>
+        @for(s of rows();track s.memberId){
+          <article><div><strong>{{s.name}} · {{s.employeeId}}</strong>
+            <span>{{s.role}} · {{!s.active?'Inactive':s.temporary?'Awaiting first sign-in':'Paired'}} {{s.email}}</span></div>
+            <button class="book-primary" [disabled]="!s.active || busy() || !!setup()" (click)="edit(s)">Reset PIN</button>
+          </article>
+        } @empty {<p class="book-note">Only accounts created with a PIN appear here.</p>}
       </section>
     }
-    <section class="book-card"><h2>PIN accounts</h2>
-      @for(s of rows();track s.memberId){
-        <article><div><strong>{{s.name}} · {{s.employeeId}}</strong>
-          <span>{{s.role}} · {{!s.active?'Inactive':s.temporary?'Awaiting first sign-in':'Paired'}} {{s.email}}</span></div>
-          <button class="book-primary" [disabled]="!s.active || busy() || !!setup()" (click)="edit(s)">Reset PIN</button>
-        </article>
-      } @empty {<p class="book-note">Only accounts created with a PIN appear here.</p>}
-    </section>
   `
 })
 export class StaffPinComponent implements OnInit {
-  readonly roles=input.required<{id:string;label:string}[]>();
+  /** Full member managers also see and reset existing PIN accounts. */
+  readonly canManage=input(true);
+  readonly directory=input(false);
   readonly changed=output<void>();
-  readonly allowed=['waiter','manager','cashier','kitchen_staff','accountant'];
+  /** Roles this person may assign, decided by the API from their grants. */
+  readonly roles=signal<{id:string;label:string}[]>([]);
   private readonly api=environment.apiBaseUrl+'/staff-pin';
   private readonly http=inject(HttpClient);
   private readonly members=inject(TenantMembersService);
   private readonly destroy=inject(DestroyRef);
+  private readonly registerDialog=viewChild<ElementRef<HTMLDialogElement>>('registerDialog');
   readonly outlets=signal<{id:string;name:string}[]>([]);
   readonly rows=signal<Staff[]>([]);
   readonly busy=signal(false);
   readonly setup=signal<Setup|null>(null);
   readonly error=signal('');
+  readonly registerOpen=signal(false);
   name='';email='';role='';outlet='';pin='';savedName='';
   reset:Staff|null=null;
   async ngOnInit(){
-    try {
-      const [outlets,rows]=await Promise.all([this.members.availableOutlets(),firstValueFrom(this.http.get<Staff[]>(this.api))]);
-      this.outlets.set(outlets);this.rows.set(rows);
-    } catch(e){this.error.set(extractApiErrorMessage(e));}
+    await Promise.all([this.loadOutlets(),this.loadRoles(),this.loadDirectory()]);
   }
+  async loadRoles(){
+    try { this.roles.set(await firstValueFrom(this.http.get<{id:string;label:string}[]>(this.api+'/roles'))); }
+    catch(e){ this.roles.set([]); this.error.set(extractApiErrorMessage(e)); }
+  }
+  async loadOutlets(){
+    try { this.outlets.set(await this.members.availableOutlets()); }
+    catch(e){ this.error.set(extractApiErrorMessage(e)); }
+  }
+  async loadDirectory(){
+    if(!this.canManage())return;
+    try { this.rows.set(await firstValueFrom(this.http.get<Staff[]>(this.api))); }
+    catch(e){ this.error.set(extractApiErrorMessage(e)); }
+  }
+  openRegister(){
+    if(this.busy())return;
+    this.edit(null);this.setup.set(null);this.error.set('');this.name=this.email=this.role=this.outlet=this.pin='';
+    this.registerOpen.set(true);
+    if(!this.outlets().length)void this.loadOutlets();
+    if(!this.roles().length)void this.loadRoles();
+    const dialog=this.registerDialog()?.nativeElement;
+    if(dialog && !dialog.open)dialog.showModal();
+  }
+  dismiss(event:Event){if(this.busy())event.preventDefault();else this.registerOpen.set(false);}
+  close(){if(this.busy())return;this.registerDialog()?.nativeElement.close();this.registerOpen.set(false);}
+  finish(){this.setup.set(null);if(this.registerOpen())this.close();}
   edit(row:Staff|null){this.reset=row;this.pin='';this.error.set('');}
   async save(){
     if(this.busy())return;
     this.busy.set(true);this.error.set('');
+    const creating=!this.reset;
     const data=this.reset?{memberId:this.reset.memberId,pin:this.pin}:
       {name:this.name.trim(),email:this.email.trim()||null,role:this.role,outletId:this.outlet,pin:this.pin};
     this.savedName=this.reset?.name??this.name;
@@ -98,7 +161,8 @@ export class StaffPinComponent implements OnInit {
       this.setup.set(result);
       this.reset=null;this.name=this.email=this.role=this.outlet='';
       this.changed.emit();
-      await this.ngOnInit();
+      await Promise.all([this.loadOutlets(),this.loadDirectory()]);
+      if(creating)this.registerOpen.set(true);
     } catch(e){this.error.set(extractApiErrorMessage(e));}
     finally{this.pin='';this.busy.set(false);}
   }

@@ -17,6 +17,7 @@ export type Permission =
   | 'tenant:manage'
   | 'members:read'
   | 'members:manage'
+  | 'staff:register'
   | 'roles:read'
   | 'roles:manage'
   | 'tables:read'
@@ -76,6 +77,7 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'payments:collect',
     'members:read',
     'members:manage',
+    'staff:register',
     'properties:read',
     'properties:manage',
     'bookings:read',
@@ -128,6 +130,8 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
   ],
   manager: [
     'tenant:read',
+    'members:read',
+    'staff:register',
     'menu:read',
     'tables:read',
     'tables:manage',

@@ -7,6 +7,8 @@ public static class Permissions
 
     public const string MembersRead = "members:read";
     public const string MembersManage = "members:manage";
+    // Narrow grant: register PIN staff with frontline roles only, at the caller's own outlets.
+    public const string StaffRegister = "staff:register";
 
     public const string PropertiesRead = "properties:read";
     public const string PropertiesManage = "properties:manage";
@@ -79,6 +81,7 @@ public static class Permissions
         TenantManage,
         MembersRead,
         MembersManage,
+        StaffRegister,
         RolesRead,
         RolesManage,
         TablesRead,
