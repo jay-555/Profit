@@ -15,7 +15,7 @@
       <a class="quick-action" routerLink="/billing/history"><span class="qa-icon" aria-hidden="true">▤</span><span><strong>Bills</strong><small>{{ summary() ? summary()!.ticketCount + ' bills today' : 'Find and reprint bills' }}</small></span></a>
     </nav>
   }
-  @if (switching() || loading()) {
+  @if (switching() || (loading() && !summary())) {
     <p class="ops-panel ops-empty" role="status">Loading operations…</p>
   } @else if (!selection() && !owner()) {
     <p class="ops-panel ops-empty" role="status">Select an outlet to view its operations.</p>

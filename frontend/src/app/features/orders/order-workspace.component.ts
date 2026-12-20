@@ -45,6 +45,7 @@ export class OrderWorkspaceComponent {
     this.noteDrafts.update(old=>{const next={...old};if(value===(line.notes??''))delete next[line.id];else next[line.id]=value;return next;});
   }
   readonly workspaceLoading=signal(false);
+  private shownOffset=-1;
   private readonly route=inject(ActivatedRoute);
   readonly isPos=this.route.snapshot.data['pos']===true;
   readonly isWaiter=this.route.snapshot.data['waiter']===true;
@@ -374,7 +375,8 @@ export class OrderWorkspaceComponent {
       const invalidate=()=>{if(this.context()===ctx){this.remoteDirty.set(true);if(this.isWaiter)this.customerConfirmed.set(false);}};
       const kitchenChanged=()=>{if(this.context()===ctx){this.kitchenChecked.set(false);this.kitchenRevision.update(n=>n+1);}};
       const stop=this.realtime.connect(ctx.scope.tenantId,ctx.scope.outletId,ctx.scope.userId,invalidate,invalidate,kitchenChanged);
-      const timer=setInterval(()=>{invalidate();kitchenChanged();},30000);
+      // Live updates cover changes while subscribed; poll only as a fallback.
+      const timer=setInterval(()=>{if(this.realtime.state()!=='subscribed'){invalidate();kitchenChanged();}},30000);
       cleanup(()=>{clearInterval(timer);stop();});
     });
     effect(()=>{
@@ -407,23 +409,25 @@ export class OrderWorkspaceComponent {
     effect(()=>{const ctx=this.context(),d=this.details()?.order;if(ctx&&d)untracked(()=>{const k=this.known();const rows=k?.context===ctx?k.orders:[];this.known.set({context:ctx,orders:[d,...rows.filter(o=>o.id!==d.id)]});});});
     effect(cleanup=>{
       const ctx=this.context();this.reload();this.details()?.order.version;this.details()?.order.id;
-      this.summaryResult.set(null);
+      // Keep the totals on screen while the same session refreshes in the background.
+      if(untracked(()=>this.summaryResult()?.context)!==ctx)this.summaryResult.set(null);
       if(!ctx)return;
       const sub=this.api.sessionSummaries(ctx.scope,[ctx.session]).pipe(catchError(()=>of([] as SessionOrderSummary[]))).subscribe(rows=>{if(this.context()===ctx)this.summaryResult.set({context:ctx,summary:rows.length===1&&rows[0].sessionId===ctx.session&&rows[0].currency==='INR'?rows[0]:null});});
       cleanup(()=>sub.unsubscribe());
     });
     effect(cleanup=>{
       const ctx=this.context();this.reload();const offset=this.pageOffset();
-      // A subscription refresh removes the workspace while the scoped reads run.
+      // A background refresh of the same order page keeps the current workspace on screen and swaps it in place.
+      const sameView=untracked(()=>{const shown=this.result();return !!ctx&&!!shown&&shown.context===ctx&&this.shownOffset===offset;});
       // Resume only the same visit's shortcut, without stealing focus from another control.
-      const resume=untracked(()=>{
+      const resume=sameView?undefined:untracked(()=>{
         if(!this.isWaiter||!ctx||this.current()?.context!==ctx)return;
         const root=this.host.nativeElement;
         const active=root.ownerDocument.activeElement;
         return this.pendingJump??['#pos-menu-search','#session-orders-panel h2','#selected-round']
           .find(selector=>root.querySelector(selector)===active);
       });
-      untracked(()=>{this.result.set(null);this.failure.set(null);this.workspaceLoading.set(!!ctx);});
+      untracked(()=>{if(!sameView){this.result.set(null);this.failure.set(null);}this.workspaceLoading.set(!!ctx);});
       if(!ctx)return;
       const headers={'X-Tenant-Id':ctx.scope.tenantId,'X-Outlet-Id':ctx.scope.outletId};
       const base=environment.apiBaseUrl+'/tenants/current/menu';
@@ -445,6 +449,7 @@ export class OrderWorkspaceComponent {
         if(takeaway)this.lastTakeaway.set(takeaway);
         try{
           const menu=this.isWaiter?browseWaiterMenu(r.categories,r.items,ctx.scope,r.prices):browseMenu(r.categories,r.items,ctx.scope,r.prices);
+          this.failure.set(null);this.shownOffset=offset;
           this.result.set({context:ctx,menu,page:r.page,tables,takeaway});
           if(resume)this.scrollToControl(resume,true);
         }catch{this.failure.set({context:ctx,message:'Menu pricing could not be verified. Refresh workspace before ordering.'});}

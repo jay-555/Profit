@@ -76,6 +76,14 @@ function defaultStatusMessage(status: number): string {
   }
 }
 
+/** Turns the API's "X are not enabled." feature-switch replies into a sentence that says what to do. */
+export function switchedOffMessage(detail: string): string {
+  const match = /^(Orders|Kitchen operations) (?:are|is) not enabled\.?$/i.exec(detail);
+  if (!match) return detail;
+  const what = match[1].toLowerCase() === 'orders' ? 'Ordering' : 'The kitchen screen';
+  return what + ' is switched off on the server. An admin needs to turn it on in the API settings and restart the API.';
+}
+
 export function extractApiErrorInfo(error: unknown): ApiErrorInfo {
   if (error instanceof HttpErrorResponse) {
     const body = error.error;
@@ -107,7 +115,7 @@ export function extractApiErrorInfo(error: unknown): ApiErrorInfo {
     if (obj) {
       const detail = typeof obj['detail'] === 'string' ? obj['detail'].trim() : '';
       if (detail.length > 0) {
-        return { status: error.status, message: detail, code, fieldErrors, traceId };
+        return { status: error.status, message: error.status === 503 ? switchedOffMessage(detail) : detail, code, fieldErrors, traceId };
       }
 
       const message = obj['message'] ?? obj['error'];

@@ -78,7 +78,8 @@ export class TenantService {
         restored.role===this.activeTenant()?.role) {
       // Refresh tenant grants without temporarily replacing a narrower outlet role.
       const before=this.accessFingerprint(this.activeRole(),this.activePermissions());
-      this._activeTenant.set(restored);
+      // An unchanged membership keeps the same object, so pages that read it do not reload.
+      if (JSON.stringify(restored) !== JSON.stringify(this._activeTenant())) this._activeTenant.set(restored);
       if (before!==this.accessFingerprint(this.activeRole(),this.activePermissions())) this._accessRevision.update(n=>n+1);
     } else if (restored) {
       this.replaceActive(restored);

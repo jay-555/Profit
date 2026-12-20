@@ -13,13 +13,18 @@ describe('API error messages', () => {
     expect(extractApiErrorInfo(error).traceId).toBe('trace-123');
   });
 
+  it('explains a switched-off feature in plain words', () => {
+    const info = extractApiErrorInfo(new HttpErrorResponse({ status: 503, error: { detail: 'Orders are not enabled.' } }));
+    expect(info.message).toBe('Ordering is switched off on the server. An admin needs to turn it on in the API settings and restart the API.');
+  });
+
   it('preserves safe 503 operational details', () => {
     const error = new HttpErrorResponse({
       status: 503,
-      error: { detail: 'Orders are not enabled.', errorCode: 'orders_disabled' }
+      error: { detail: 'Table maintenance is running.', errorCode: 'orders_disabled' }
     });
     const info = extractApiErrorInfo(error);
-    expect(info.message).toBe('Orders are not enabled.');
+    expect(info.message).toBe('Table maintenance is running.');
     expect(info.code).toBe('orders_disabled');
   });
 

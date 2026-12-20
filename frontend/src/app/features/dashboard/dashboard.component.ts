@@ -88,6 +88,7 @@ export class DashboardComponent {
     'tenant:read', 'reports:read', 'billing:read'
   ]));
   readonly summary = signal<DashboardSummary | null>(null);
+  private shownTenant: string | null = null;
   private readonly readyAlerts = inject(ReadyAlertsService);
   /** Ticks every minute so "waiting over 20 minutes" stays current between refreshes. */
   private readonly clock = signal(Date.now());
@@ -119,7 +120,10 @@ export class DashboardComponent {
       this.revision();
       const tenantId = this.tenant.activeTenantId();
       const outletId = this.selection()?.id ?? null;
-      this.summary.set(null);
+      // A refresh for the same outlet keeps today's figures on screen until the new ones arrive.
+      const shown = untracked(() => this.summary());
+      if (!shown || shown.outletId !== outletId || !tenantId || tenantId !== this.shownTenant) this.summary.set(null);
+      this.shownTenant = tenantId;
       this.error.set('');
       this.loading.set(false);
       if (!tenantId || !outletId || !this.http || this.switching() || !this.canRead()) return;

@@ -31,6 +31,10 @@ export class LiveTablesRealtimeService {
    let failures=0;
    let starting=false;
    let subscribed=false;
+   // Pages only need a catch-up reload after live updates actually dropped, not after a failed first connect.
+   let everSubscribed=false;
+   // The server answered that live updates are switched off; retrying fast cannot change that.
+   let serverOff=false;
    let kitchenTimer:ReturnType<typeof setTimeout>|undefined;
    let orderTimer:ReturnType<typeof setTimeout>|undefined;
    const valid=()=>active&&this.auth.user()?.id===user;
@@ -69,7 +73,7 @@ export class LiveTablesRealtimeService {
      this.access.online.set(false);
      subscribed=false;
      clearOrders();clearKitchen();clearBilling();
-     invalidate();
+     if(everSubscribed){everSubscribed=false;invalidate();}
      if(valid() && poll===undefined)poll=setInterval(()=>{
        if(!valid() || subscribed)return;
        this.access.kitchenEvents.update(n=>n+1);
@@ -80,13 +84,14 @@ export class LiveTablesRealtimeService {
    const subscribe=async()=>{
      subscribed=false;clearOrders();clearKitchen();
      const enabled=await connection.invoke<boolean>('Subscribe',tenant,outlet);
-     if(enabled!==true)throw new Error('Live notifications unavailable.');
+     if(enabled!==true){serverOff=true;throw new Error('Live updates are switched off on the server. Pages refresh every 30 seconds instead.');}
+     serverOff=false;
      if(valid()){
        stopPolling();
        this.access.online.set(true);
        if(failures || this.state()==='reconnecting')this.access.revision.update(n=>n+1);
      }
-     if(valid()){subscribed=true;failures=0;this.lastError.set(null);this.state.set('subscribed');this.access.kitchenEvents.update(n=>n+1);changed();queueOrders();queueKitchen();queueBilling();}
+     if(valid()){subscribed=true;everSubscribed=true;failures=0;this.lastError.set(null);this.state.set('subscribed');this.access.kitchenEvents.update(n=>n+1);changed();queueOrders();queueKitchen();queueBilling();}
    };
    connection.on('AccessChanged',()=>{
      if(valid() && subscribed)this.access.revision.update(n=>n+1);
@@ -103,7 +108,7 @@ export class LiveTablesRealtimeService {
    const schedule=()=>{
      if(!valid()||retry!==undefined)return;
      this.state.set('offline');
-     retry=setTimeout(()=>{retry=undefined;void start();},retryDelay(failures++));
+     retry=setTimeout(()=>{retry=undefined;void start();},serverOff?SERVER_OFF_RETRY_MS:retryDelay(failures++));
    };
    const start=async()=>{
      if(!valid()||starting)return;
@@ -132,6 +137,8 @@ export class LiveTablesRealtimeService {
  }
 }
 
+/** How often to re-check live updates after the server said they are switched off. */
+export const SERVER_OFF_RETRY_MS=5*60_000;
 export function retryDelay(attempt:number):number { return Math.min(30000,2000*2**Math.min(attempt,4)); }
 
 
