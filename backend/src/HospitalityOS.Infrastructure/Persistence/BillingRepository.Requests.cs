@@ -109,6 +109,8 @@ public sealed partial class BillingRepository : ISessionBillRequests
             var blocker = await check.ExecuteScalarAsync(ct) as string;
             if (blocker is "unmapped_session" or "draft" or "empty")
                 return new(BillingOutcome.Conflict, ErrorCode: blocker);
+            if (await LiveDiningRepository.CustomerRequiredAsync(c, tx, scope.TenantId, scope.OutletId, sessionId, ct))
+                return new(BillingOutcome.Conflict, ErrorCode: "customer_required");
             var estimate = await ReadEstimateAsync(c, tx, scope, sessionId, ct);
             if (estimate.Data is null) return new(estimate.Outcome, ErrorCode: "estimate_unavailable");
             if (estimate.Data.Revision != request.ExpectedRevision || estimate.Data.ConfirmedPayableMinor is null)

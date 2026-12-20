@@ -18,7 +18,7 @@ public class LiveTableAuthorizationContractTests
         Assert.True(type.GetCustomAttribute<RequireOutletAttribute>()?.AllowAssigned);
         var actions = type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(method => method.GetCustomAttributes<HttpMethodAttribute>().Any()).ToArray();
-        Assert.Equal(17, actions.Length);
+        Assert.Equal(20, actions.Length);
         Assert.All(actions, action =>
         {
             if (action.Name == nameof(LiveTablesController.OpenScoped))
@@ -52,7 +52,9 @@ public class LiveTableAuthorizationContractTests
             {
                 nameof(LiveTablesController.Get) or nameof(LiveTablesController.GetOne) or nameof(LiveTablesController.ReadTakeaways) => Permissions.TablesRead,
                 nameof(LiveTablesController.FindCustomer) => Permissions.GuestsRead,
-                nameof(LiveTablesController.AttachCustomer) => Permissions.GuestsManage,
+                nameof(LiveTablesController.AttachCustomer) or nameof(LiveTablesController.DetachCustomer) => Permissions.GuestsManage,
+                nameof(LiveTablesController.ReadCustomerCapture) => Permissions.TablesRead,
+                nameof(LiveTablesController.SaveCustomerCapture) => Permissions.TenantManage,
                 _ => Permissions.TablesManage
             };
             Assert.Equal(expected, action.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);

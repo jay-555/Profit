@@ -86,9 +86,11 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
           catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
     }
     [HttpPost("customers/lookup")] [RequirePermission(Permissions.GuestsRead)]
-    public async Task<IActionResult> FindCustomer(DiningCustomerInput request, CancellationToken ct)
+    public async Task<IActionResult> FindCustomer(DiningCustomerInput request, [FromServices] CustomerLookupThrottle throttle, CancellationToken ct)
     {
         if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        // Same per-user limit as the waiter lookup, so the ticket's phone search cannot be used to list numbers.
+        if (!throttle.TryAcquire(u)) return Problem(statusCode: 429, detail: "Too many customer lookups. Try again shortly.");
         if (DiningCustomerRules.NormalizePhone(request.Phone) is not { } phone)
             return Problem(statusCode: 400, detail: "Enter a valid phone number.");
         Response.Headers.CacheControl = "no-store";
@@ -163,6 +165,42 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "Customer records are unavailable."); }
     }
 
+    [HttpDelete("sessions/{sessionId:guid}/customer")] [RequirePermission(Permissions.GuestsManage)]
+    public async Task<IActionResult> DetachCustomer(Guid sessionId, CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        try
+        {
+            var result = await repository.DetachCustomerAsync(t, o, u, sessionId, ct);
+            return result.StatusCode == 204 ? NoContent() : Problem(statusCode: result.StatusCode, detail: result.Error);
+        }
+        catch (LiveDiningAccessException) { return Forbid(); }
+        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "Removing a customer needs the crm_customer_entry database migration."); }
+    }
+
+    /// <summary>The outlet's customer rule: off, optional or required_before_bill.</summary>
+    [HttpGet("customer-capture")] [RequirePermission(Permissions.TablesRead)]
+    public async Task<IActionResult> ReadCustomerCapture(CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        try { return Ok(new CustomerCaptureSetting(await repository.ReadCustomerCaptureAsync(t, o, u, ct))); }
+        catch (LiveDiningAccessException) { return Forbid(); }
+        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "Customer settings are unavailable."); }
+    }
+
+    [HttpPut("customer-capture")] [RequirePermission(Permissions.TenantManage)]
+    public async Task<IActionResult> SaveCustomerCapture(CustomerCaptureSetting request, CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        try
+        {
+            var result = await repository.SaveCustomerCaptureAsync(t, o, u, request.Mode ?? "", ct);
+            return result.StatusCode == 204 ? Ok(request) : Problem(statusCode: result.StatusCode, detail: result.Error);
+        }
+        catch (LiveDiningAccessException) { return Forbid(); }
+        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "This setting needs the crm_customer_entry database migration."); }
+    }
+
     // Takeaway: orders without a table, called out by a daily token. Off unless Takeaway:Enabled is true.
     private bool TakeawayEnabled => configuration.GetValue("Takeaway:Enabled", false);
     private IActionResult TakeawayDisabled() => Problem(statusCode: 404, detail: "Takeaway is not enabled for this restaurant.");
@@ -227,6 +265,7 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
     }
 }
 public sealed record ScopedOpeningRequest(Guid? OperationId, long? Version, int? GuestCount, DiningCustomerInput? Customer);
+public sealed record CustomerCaptureSetting(string? Mode);
 public sealed record TakeawayOpenRequest(Guid? OperationId, DiningCustomerInput? Customer = null);
 public sealed record LiveTableRequest(long? Version,int? GuestCount,DiningCustomerInput? Customer = null);
 

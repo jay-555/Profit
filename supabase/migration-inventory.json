@@ -103,6 +103,12 @@
       "files": ["item_cancellations.sql"],
       "requires": ["takeaway"],
       "runner": "scripts/rehearse-item-cancellations-ci.sh"
+    },
+    {
+      "id": "crm-customer-entry",
+      "files": ["crm_customer_entry.sql"],
+      "requires": ["item-cancellations"],
+      "runner": "scripts/rehearse-crm-customer-entry-ci.sh"
     }
   ],
   "excluded": [

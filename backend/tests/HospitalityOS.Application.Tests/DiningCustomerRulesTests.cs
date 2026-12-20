@@ -31,4 +31,15 @@ public sealed class DiningCustomerRulesTests
             DiningCustomerRules.Normalize(new("9000000001", " ")));
         Assert.Null(DiningCustomerRules.Normalize(new("9000000001", "Name\nInjected")));
     }
+
+    [Theory]
+    [InlineData("off", true)]
+    [InlineData("optional", true)]
+    [InlineData("required_before_bill", true)]
+    [InlineData("required", false)]
+    [InlineData("Optional", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void CustomerCaptureAcceptsOnlyTheThreeOutletRules(string? mode, bool valid)
+        => Assert.Equal(valid, CustomerCapture.IsValid(mode));
 }

@@ -6,6 +6,7 @@ import { BillingPreviewComponent } from './billing-preview.component';
 import { ReceiptPreferencesComponent } from './receipt-preferences.component';
 import { InvoiceNumberPreviewComponent } from './invoice-number-preview.component';
 import { OutletTaxPoliciesComponent } from './outlet-tax-policies.component';
+import { CustomerCaptureSettingComponent } from './customer-capture-setting.component';
 import { RouterLink } from '@angular/router';
 import { RestaurantSetup } from '../../core/models/restaurant-setup.models';
 import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
@@ -14,7 +15,7 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 @Component({
   selector: 'app-billing-setup',
   standalone: true,
-  imports: [RouterLink, PaymentPreferencesComponent, BillingPreviewComponent, ReceiptPreferencesComponent, InvoiceNumberPreviewComponent, OutletTaxPoliciesComponent],
+  imports: [RouterLink, PaymentPreferencesComponent, BillingPreviewComponent, ReceiptPreferencesComponent, InvoiceNumberPreviewComponent, OutletTaxPoliciesComponent, CustomerCaptureSettingComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './billing-setup.component.html'
 })

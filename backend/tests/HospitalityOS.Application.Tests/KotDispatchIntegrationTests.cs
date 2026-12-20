@@ -49,9 +49,9 @@ public sealed class KotDispatchIntegrationTests
             var customerId=(Guid)(await Sql("INSERT INTO public.restaurant_customers(tenant_id,phone,display_name) VALUES(@t,@p,'Local fixture customer') RETURNING id",("t",tenant),("p",customerPhone)))!;
             var foreignCustomerId=(Guid)(await Sql("INSERT INTO public.restaurant_customers(tenant_id,phone,display_name) VALUES(@t,@p,'Foreign fixture customer') RETURNING id",("t",foreignTenant),("p",customerPhone)))!;
             await Sql("INSERT INTO public.restaurant_customers(tenant_id,phone,display_name) VALUES(@t,@p,'Foreign only')",("t",foreignTenant),("p",foreignPhone));
-            Assert.Equal(new DiningCustomerMatch("Local fixture customer"),await dining.FindCustomerAsync(tenant,outlet,actor,customerPhone,ct));
-            Assert.Equal(new DiningCustomerMatch("Local fixture customer"),await dining.FindCustomerAsync(tenant,other,actor,customerPhone,ct));
-            Assert.Equal(new DiningCustomerMatch("Foreign fixture customer"),await dining.FindCustomerAsync(foreignTenant,foreignOutlet,foreignActor,customerPhone,ct));
+            Assert.Equal("Local fixture customer",(await dining.FindCustomerAsync(tenant,outlet,actor,customerPhone,ct))?.Name);
+            Assert.Equal("Local fixture customer",(await dining.FindCustomerAsync(tenant,other,actor,customerPhone,ct))?.Name);
+            Assert.Equal("Foreign fixture customer",(await dining.FindCustomerAsync(foreignTenant,foreignOutlet,foreignActor,customerPhone,ct))?.Name);
             Assert.Null(await dining.FindCustomerAsync(tenant,outlet,actor,foreignPhone,ct));
             await Assert.ThrowsAsync<LiveDiningAccessException>(()=>dining.FindCustomerAsync(tenant,outlet,foreignActor,customerPhone,ct));
             var input=new DiningCustomerInput(customerPhone,"Do not overwrite");
@@ -64,7 +64,7 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(PostgresErrorCodes.ForeignKeyViolation,outletFailure.SqlState);
             Assert.Equal(204,(await dining.AttachCustomerAsync(tenant,outlet,actor,session,input,ct)).StatusCode);
             Assert.Equal(customerId,await Sql("SELECT customer_id FROM public.dining_session_customers WHERE session_id=@s",("s",session)));
-            Assert.Equal(new DiningCustomerMatch("Local fixture customer"),await dining.FindCustomerAsync(tenant,outlet,actor,customerPhone,ct));
+            Assert.Equal("Local fixture customer",(await dining.FindCustomerAsync(tenant,outlet,actor,customerPhone,ct))?.Name);
             await Sql("INSERT INTO public.menu_categories(id,tenant_id,name,slug) VALUES(@c,@t,'KOT test',@slug)",("c",category),("t",tenant),("slug",category.ToString()));
             foreach(var (station,menu,name) in new[]{(stationA,menuA,"Hot"),(stationB,menuB,"Cold")}){
                 await Sql("INSERT INTO public.kitchen_stations(id,tenant_id,outlet_id,name) VALUES(@s,@t,@o,@n)",("s",station),("t",tenant),("o",outlet),("n",name));

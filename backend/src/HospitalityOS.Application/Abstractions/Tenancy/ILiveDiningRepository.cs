@@ -6,7 +6,8 @@ public sealed record TakeawayResult(int StatusCode, string? Error = null, Takeaw
 public sealed record LiveTableResult(int StatusCode, string? Error = null, ScopedOpeningReceipt? Receipt = null, bool Replayed = false);
 public sealed record ScopedOpeningReceipt(Guid OperationId, Guid TableId, Guid SessionId, long Version);
 public sealed record DiningCustomerInput(string? Phone, string? Name);
-public sealed record DiningCustomerMatch(string? Name);
+/// <summary>A known customer. Visits counts the table and takeaway sessions they were linked to in this restaurant.</summary>
+public sealed record DiningCustomerMatch(string? Name, int Visits = 0, DateTimeOffset? LastVisitAt = null);
 public sealed record SessionCustomerResult(bool SessionExists, DiningCustomerInput? Customer);
 public enum LiveTableAction { Open, Close, Ready }
 public interface ILiveDiningRepository
@@ -26,7 +27,16 @@ public interface ILiveDiningRepository
         => Task.FromException<SessionCustomerResult>(new LiveDiningAccessException());
     Task<SessionCustomerResult> ReadSessionCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)
         => Task.FromException<SessionCustomerResult>(new LiveDiningAccessException());
+    /// <summary>Links, or replaces, the customer of an open session. Refused once the session has a bill.</summary>
     Task<LiveTableResult> AttachCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, DiningCustomerInput customer, CancellationToken ct);
+    /// <summary>Removes the customer from an open session. Refused once the session has a bill.</summary>
+    Task<LiveTableResult> DetachCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)
+        => Task.FromException<LiveTableResult>(new LiveDiningUnavailableException());
+    /// <summary>The outlet's customer rule: one of <see cref="CustomerCapture"/>.</summary>
+    Task<string> ReadCustomerCaptureAsync(Guid tenant, Guid outlet, Guid actor, CancellationToken ct)
+        => Task.FromException<string>(new LiveDiningUnavailableException());
+    Task<LiveTableResult> SaveCustomerCaptureAsync(Guid tenant, Guid outlet, Guid actor, string mode, CancellationToken ct)
+        => Task.FromException<LiveTableResult>(new LiveDiningUnavailableException());
     // Takeaway defaults report the feature as unavailable so adapters without takeaway support fail closed.
     Task<TakeawayResult> OpenTakeawayAsync(Guid tenant, Guid outlet, Guid actor, Guid operationId, DiningCustomerInput? customer, CancellationToken ct)
         => Task.FromException<TakeawayResult>(new LiveDiningUnavailableException());
@@ -34,6 +44,14 @@ public interface ILiveDiningRepository
         => Task.FromException<IReadOnlyList<TakeawayDto>>(new LiveDiningUnavailableException());
     Task<TakeawayResult> CloseTakeawayAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)
         => Task.FromException<TakeawayResult>(new LiveDiningUnavailableException());
+}
+/// <summary>Per outlet: hide the Customer button, show it, or require a customer before the bill. Never blocks a KOT.</summary>
+public static class CustomerCapture
+{
+    public const string Off = "off";
+    public const string Optional = "optional";
+    public const string RequiredBeforeBill = "required_before_bill";
+    public static bool IsValid(string? mode) => mode is Off or Optional or RequiredBeforeBill;
 }
 public sealed class LiveDiningUnavailableException : Exception { }
 public sealed class LiveDiningAccessException : Exception { }
