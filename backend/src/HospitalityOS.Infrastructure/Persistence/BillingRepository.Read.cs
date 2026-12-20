@@ -27,10 +27,13 @@ public sealed partial class BillingRepository
             actor, at, invoice.SessionId, invoice.Coverage);
     }
 
-    public Task<BillingResult<HistoricalBillPage>> HistoryAsync(BillingScope scope,string? number,DateTimeOffset? from,DateTimeOffset? to,string? status,int offset,int limit,CancellationToken ct)
+    public Task<BillingResult<HistoricalBillPage>> HistoryAsync(BillingScope scope,string? number,DateTimeOffset? from,DateTimeOffset? to,string? status,int offset,int limit,CancellationToken ct,string? customerPhone=null)
     {
         number=string.IsNullOrWhiteSpace(number)?null:number.Trim();
         status=string.IsNullOrWhiteSpace(status)?null:status.Trim();
+        string? phone=null;
+        if(!string.IsNullOrWhiteSpace(customerPhone)&&(phone=DiningCustomerRules.NormalizePhone(customerPhone)) is null)
+            return Task.FromResult(new BillingResult<HistoricalBillPage>(BillingOutcome.Invalid,ErrorCode:"invalid_history_filter"));
         if(offset<0||offset>100000||limit is <1 or >100||number?.Length>100||
            (status is not null&&status is not ("issued" or "partially_paid" or "paid"))||
            (from.HasValue&&to.HasValue&&from.Value>=to.Value))
@@ -41,7 +44,9 @@ public sealed partial class BillingRepository
                     CASE WHEN EXISTS (SELECT FROM public.restaurant_bill_orders c
                         JOIN public.restaurant_orders x ON x.id=c.order_id
                         WHERE c.bill_id=b.id AND x.status<>'completed') THEN 'confirmed' ELSE 'completed' END),
-                    s.closed_at IS NOT NULL,b.session_id
+                    s.closed_at IS NOT NULL,b.session_id,
+                    -- Read through to_jsonb so history keeps working on a database without crm_customer_entry.sql.
+                    to_jsonb(b)->>'customer_name',right(to_jsonb(b)->>'customer_phone',4)
                 FROM public.restaurant_bills b
                 LEFT JOIN public.restaurant_orders o ON o.id=b.order_id AND o.tenant_id=b.tenant_id AND o.outlet_id=b.outlet_id
                 JOIN public.dining_sessions s ON s.id=COALESCE(b.session_id,o.session_id) AND s.tenant_id=b.tenant_id AND s.outlet_id=b.outlet_id
@@ -50,16 +55,19 @@ public sealed partial class BillingRepository
                   AND (@from IS NULL OR b.issued_at>=@from)
                   AND (@to IS NULL OR b.issued_at<@to)
                   AND (@status IS NULL OR b.status=@status)
+                  AND (@phone IS NULL OR to_jsonb(b)->>'customer_phone'=@phone)
                 ORDER BY b.issued_at DESC,b.id DESC LIMIT @limit OFFSET @offset
                 """);
             cmd.Parameters.AddWithValue("number",NpgsqlTypes.NpgsqlDbType.Text,(object?)number??DBNull.Value);
             cmd.Parameters.AddWithValue("from",NpgsqlTypes.NpgsqlDbType.TimestampTz,(object?)from?.ToUniversalTime()??DBNull.Value);
             cmd.Parameters.AddWithValue("to",NpgsqlTypes.NpgsqlDbType.TimestampTz,(object?)to?.ToUniversalTime()??DBNull.Value);
             cmd.Parameters.AddWithValue("status",NpgsqlTypes.NpgsqlDbType.Text,(object?)status??DBNull.Value);
+            cmd.Parameters.AddWithValue("phone",NpgsqlTypes.NpgsqlDbType.Text,(object?)phone??DBNull.Value);
             cmd.Parameters.AddWithValue("limit",limit+1);cmd.Parameters.AddWithValue("offset",offset);
             var rows=new List<HistoricalBill>();
             await using var rd=await cmd.ExecuteReaderAsync(ct);
-            while(await rd.ReadAsync(ct)) rows.Add(new(rd.GetGuid(0),rd.IsDBNull(1)?null:rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetString(4),rd.GetInt64(5),rd.GetFieldValue<DateTimeOffset>(6),rd.GetString(7),rd.GetBoolean(8),rd.IsDBNull(9)?null:rd.GetGuid(9)));
+            while(await rd.ReadAsync(ct)) rows.Add(new(rd.GetGuid(0),rd.IsDBNull(1)?null:rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetString(4),rd.GetInt64(5),rd.GetFieldValue<DateTimeOffset>(6),rd.GetString(7),rd.GetBoolean(8),rd.IsDBNull(9)?null:rd.GetGuid(9),
+                rd.IsDBNull(10)?null:rd.GetString(10),rd.IsDBNull(11)?null:"••••"+rd.GetString(11)));
             return new(BillingOutcome.Success,new(rows.Take(limit).ToArray(),offset,limit,rows.Count>limit));
         },ct);
     }

@@ -15,11 +15,11 @@ public sealed class CheckoutBillingController(IBillingRepository repository, ITe
 {
     [HttpGet("bills")]
     [ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
-    public async Task<IActionResult> History(CancellationToken ct,string? number=null,DateTimeOffset? from=null,DateTimeOffset? to=null,string? status=null,int offset=0,int limit=50)
+    public async Task<IActionResult> History(CancellationToken ct,string? number=null,DateTimeOffset? from=null,DateTimeOffset? to=null,string? status=null,int offset=0,int limit=50,string? phone=null)
     {
         if(tenant.TenantId is not Guid t||outlet.OutletId is not Guid o||user.UserId is not Guid u)return Forbid();
         if(!ReadsEnabled())return Problem(statusCode:503,detail:"Billing is disabled.");
-        return ReadResult(await repository.HistoryAsync(new(t,o,u),number,from,to,status,offset,limit,ct));
+        return ReadResult(await repository.HistoryAsync(new(t,o,u),number,from,to,status,offset,limit,ct,phone));
     }
 
     [HttpGet("orders/{orderId:guid}/bill")]

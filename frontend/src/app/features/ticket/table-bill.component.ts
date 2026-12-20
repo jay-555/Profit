@@ -28,6 +28,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
   stale_revision: 'The table changed while you were billing. Check the new total.',
   stale_request: 'The table changed while you were billing. Check the new total.',
   stale_preview: 'The table changed while you were billing. Check the new total.',
+  customer_required: 'This outlet needs a customer on every bill. Add one with the Customer button at the top of the ticket.',
 };
 
 /** The Bill step of the ticket: check the table, issue one bill for every KOT, take payment, then settle. */

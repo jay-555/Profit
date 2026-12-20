@@ -84,6 +84,8 @@ public sealed partial class BillingRepository : ISessionCheckout
             await using var readiness = Sql("SELECT public.bill_request_blocker(@session)");
             if (await readiness.ExecuteScalarAsync(ct) is string blocker)
                 return new(BillingOutcome.Conflict, ErrorCode: blocker);
+            if (await LiveDiningRepository.CustomerRequiredAsync(c, tx, scope.TenantId, scope.OutletId, session, ct))
+                return new(BillingOutcome.Conflict, ErrorCode: "customer_required");
 
             IReadOnlyList<DiningRound> rounds = [];
             CheckoutCalculation? checkout = null;

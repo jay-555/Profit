@@ -16,6 +16,10 @@
         <button type="button" class="tk-quiet" (click)="changeGuests(1)" [disabled]="guestCount()! >= (table()?.seats ?? 99)" aria-label="One more guest">+</button>
       </div>
     }
+    @if (canSeeCustomer() && store.ticket()?.sessionId && scope(); as s) {
+      <app-ticket-customer [scope]="s" [sessionId]="store.ticket()!.sessionId" [locked]="!store.ticket()!.sessionOpen || store.ticket()!.billIssued"
+        [canManage]="canManageCustomer()" (changed)="customerChanged($event)" />
+    }
     <button type="button" class="tk-quiet" (click)="reload()" [disabled]="store.loading() || menuLoading()">Refresh</button>
   </header>
 

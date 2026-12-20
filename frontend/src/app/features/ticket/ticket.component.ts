@@ -9,12 +9,13 @@ import { PermissionService } from '../../core/auth/permission.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { MenuCategory, MenuItem } from '../../core/models/menu.models';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
-import { LiveTable, LiveTablesService, TakeawaySession, validTakeaway } from '../../core/tenant/live-tables.service';
+import { DiningCustomer, LiveTable, LiveTablesService, TakeawaySession, validTakeaway } from '../../core/tenant/live-tables.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { SendQueueListComponent } from './send-queue-banner.component';
 import { SendQueue } from './send-queue';
 import { TableBillComponent } from './table-bill.component';
+import { TicketCustomerComponent } from './ticket-customer.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
 import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
@@ -45,7 +46,7 @@ interface Choice { dish: CustomDish; variantId: string | null; optionIds: string
 @Component({
   selector: 'app-ticket',
   standalone: true,
-  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, TableBillComponent, SendQueueListComponent],
+  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, TableBillComponent, SendQueueListComponent, TicketCustomerComponent],
   providers: [TicketStore, LiveTablesRealtimeService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './ticket.component.html',
@@ -85,6 +86,12 @@ export class TicketComponent {
   readonly canCancel = computed(() => this.permissions.hasPermission('orders:update') && !!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued);
   readonly canCancelAlone = computed(() => this.permissions.hasPermission('orders:cancel'));
   readonly canBill = computed(() => this.permissions.hasPermission('billing:read'));
+  readonly canSeeCustomer = computed(() => this.permissions.hasAllPermissions(['guests:read', 'tables:read']));
+  readonly canManageCustomer = computed(() => this.permissions.hasPermission('guests:manage'));
+  /** Keeps the takeaway heading in step with the customer chosen on the ticket. */
+  customerChanged(customer: DiningCustomer | null) {
+    this.takeaway.update(t => t && { ...t, customerName: customer?.name ?? null });
+  }
 
   readonly dishes = signal<CustomDish[]>([]);
   readonly categories = signal<{ id: string; name: string }[]>([]);
