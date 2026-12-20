@@ -6,9 +6,9 @@
 
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  background-color: #f8fafc;
-  color: #0f172a;
+  font-family: var(--font-sans, Inter, system-ui, sans-serif);
+  background-color: var(--bg-canvas, #F5F6F8);
+  color: var(--ink-primary, #101828);
 }
 
 .card {

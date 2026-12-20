@@ -88,7 +88,7 @@ describe('RestaurantShellComponent', () => {
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
     );
-    expect(labels).toEqual(['Dashboard', 'POS', 'Invoices', 'Shift close', 'Live Tables', 'Kitchen', 'Menu', 'Pantry', 'Setup', 'Roles & Permissions', 'Team']);
+    expect(labels).toEqual(['Today', 'Floor and tables', 'Take order', 'Kitchen', 'Bills', 'Shift close', 'Menu', 'Inventory', 'Team', 'Roles and permissions', 'Setup']);
     expect(fixture.nativeElement.querySelectorAll('a[href="/setup"]').length).toBe(1);
     const header = fixture.nativeElement.querySelector('.desk-header');
     expect(header.textContent).toContain('Amber House');
@@ -134,7 +134,7 @@ describe('RestaurantShellComponent', () => {
     const labels = [...fixture.nativeElement.querySelectorAll('nav .platform-link-label')].map(
       (node: Element) => node.textContent?.trim()
     );
-    expect(labels).toEqual(['Dashboard', 'Menu', 'Pantry']);
+    expect(labels).toEqual(['Today', 'Menu', 'Inventory']);
     expect(fixture.nativeElement.querySelector('a[href="/setup"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('a[href="/pos"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('a[href="/settings/roles"]')).toBeNull();
@@ -147,7 +147,7 @@ describe('RestaurantShellComponent', () => {
 
   it('shows only Live Tables and Menu for a waiter on desktop', () => {
     const fixture = render('waiter', 1440);
-    expect(navLabels(fixture)).toEqual(['Live Tables', 'Menu']);
+    expect(navLabels(fixture)).toEqual(['Floor and tables', 'Menu']);
     expect(fixture.nativeElement.querySelector('a[href="/waiter"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('.desk-header')?.textContent).toContain('Waiter');
   });
@@ -156,8 +156,8 @@ describe('RestaurantShellComponent', () => {
     const fixture = render('waiter', 360);
     fixture.nativeElement.querySelector('[aria-label="Open navigation"]').click();
     fixture.detectChanges();
-    expect(navLabels(fixture)).toEqual(['Live Tables', 'Menu']);
-    fixture.nativeElement.querySelector('[aria-label="Live Tables"]').click();
+    expect(navLabels(fixture)).toEqual(['Floor and tables', 'Menu']);
+    fixture.nativeElement.querySelector('[aria-label="Floor and tables"]').click();
     await fixture.whenStable();
     expect(fixture.componentInstance.navOpen()).toBeFalse();
     expect(TestBed.inject(Router).url).toBe('/live-tables');
@@ -173,12 +173,12 @@ describe('RestaurantShellComponent', () => {
     expect(navLabels(fixture)).toEqual([]);
     membership.update(m => ({...m,role:'cashier',permissions:[...ROLE_PERMISSIONS.cashier]}));
     fixture.detectChanges();
-    expect(navLabels(fixture)).toEqual(['Dashboard','POS','Invoices','Shift close','Live Tables','Menu']);
+    expect(navLabels(fixture)).toEqual(['Today','Floor and tables','Take order','Bills','Shift close','Menu']);
   });
 
   it('preserves manager navigation', () => {
     const fixture = render('manager', 1440);
-    expect(navLabels(fixture)).toEqual(['Dashboard','POS','Invoices','Shift close','Live Tables','Kitchen','Menu','Pantry']);
+    expect(navLabels(fixture)).toEqual(['Today','Floor and tables','Take order','Kitchen','Bills','Shift close','Menu','Inventory']);
   });
 
   it('starts as the icon rail below 1440px and the menu button expands it', () => {

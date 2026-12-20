@@ -54,10 +54,10 @@ export const ROLE_CATALOG = (Object.keys(ROLE_PERMISSIONS) as AppRole[]).map(id 
   changeDetection: ChangeDetectionStrategy.Eager,
   styles:[`
     .role-layout {display:grid;grid-template-columns:minmax(145px, 1fr) minmax(0, 3fr);gap:1.25rem}
-    .role-choice {display:block;width:100%;text-align:left;padding:.75rem;margin-bottom:.4rem;border:1px solid #DFD9CC;border-radius:8px;background:#FCFBF8;color:#191714;cursor:pointer}
-    .role-choice[aria-pressed=true] {background:#FBF0EA;border-color:#B84A1A}
-    .role-choice small {display:block;color:#726B60;margin-top:.25rem}
-    .permission-row {display:flex;flex-wrap:wrap;gap:.5rem;justify-content:space-between;padding:.5rem 0;border-bottom:1px solid #DFD9CC;overflow-wrap:anywhere}
+    .role-choice {display:block;width:100%;text-align:left;padding:.75rem;margin-bottom:.4rem;border:1px solid #E4E7EC;border-radius:8px;background:#FFFFFF;color:#101828;cursor:pointer}
+    .role-choice[aria-pressed=true] {background:var(--accent-tint);border-color:var(--accent-primary)}
+    .role-choice small {display:block;color:#5D6B7E;margin-top:.25rem}
+    .permission-row {display:flex;flex-wrap:wrap;gap:.5rem;justify-content:space-between;padding:.5rem 0;border-bottom:1px solid #E4E7EC;overflow-wrap:anywhere}
     @media(max-width:650px){.role-layout{grid-template-columns:1fr}}
   `]
 })

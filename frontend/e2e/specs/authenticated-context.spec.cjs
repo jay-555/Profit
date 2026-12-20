@@ -4,7 +4,7 @@ test('owner restores outlet selection across reload',async ({context,page})=>{
   const fixture=await installOwner(context,{preselect:false});
   await page.goto('/');
   await expect(page.getByRole('heading',{name:'Operations Overview'})).toBeVisible();
-  await expect(page.getByRole('link',{name:'Live Tables',exact:true})).toBeVisible();
+  await expect(page.getByRole('link',{name:'Floor and tables',exact:true})).toBeVisible();
   const selector=page.getByLabel('Active outlet');
   await expect(selector).toHaveValue(fixture.outlets[0].id);
   expect(fixture.requests.some(r=>r.path.endsWith('/dashboard/summary')&&r.headers['x-outlet-id']===fixture.outlets[0].id)).toBeTruthy();

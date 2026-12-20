@@ -28,7 +28,7 @@ test('POS creates and reopens server-backed draft with effective prices',async({
  const f=await installOrders(context);
  await page.setViewportSize({width:1440,height:900});
  await page.goto('/');
- await page.getByRole('link',{name:'POS',exact:true}).click();
+ await page.getByRole('link',{name:'Take order',exact:true}).click();
  await expect(page.getByRole('button',{name:/T1/}).first()).toBeVisible();
  await page.getByRole('button',{name:/T1/}).first().click();
  await expect(page).toHaveURL(/\/pos\/session\//);
@@ -238,7 +238,7 @@ test('POS gates checkout until served and retrieves issued bill on another termi
   await expect(other.getByRole('region',{name:'Invoice results'})).toContainText('Session closed');
   await other.getByLabel('Invoice number').fill('NOT-FOUND');
   await other.getByRole('button',{name:'Search invoices'}).click();
-  await expect(other.getByText('No invoices found for these filters.')).toBeVisible();
+  await expect(other.getByText('No invoices found',{exact:true})).toBeVisible();
   await other.getByLabel('Invoice number').fill('TEST/000000001');
   await other.getByLabel('From date (IST)').fill('2026-12-06');
   await other.getByLabel('To date (IST)').fill('2026-12-06');

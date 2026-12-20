@@ -7,7 +7,7 @@
 .round-list [aria-pressed=true]{border-inline-start-width:4px}
 .round-caption{margin-top:0}
 .waiter-workspace :is(#selected-round,#session-orders-panel h2,#pos-customization-title,#pos-menu-search){scroll-margin-top:90px}
-.waiter-workspace :focus-visible{outline:2px solid #8c3510;outline-offset:2px}
+.waiter-workspace :focus-visible{outline:2px solid #084D40;outline-offset:2px}
 @media(max-width:767px){
   .waiter-workspace .order-layout{grid-template-columns:minmax(0,1fr);gap:12px}
   .waiter-tools{position:sticky;top:0;z-index:3;display:grid;gap:4px}

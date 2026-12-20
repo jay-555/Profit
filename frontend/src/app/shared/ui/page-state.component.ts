@@ -11,7 +11,7 @@ import { Component, input, output, ChangeDetectionStrategy } from '@angular/core
  }
  </section>`,
  changeDetection: ChangeDetectionStrategy.Eager,
- styles:[`.skeleton{display:grid;gap:10px}.skeleton span{height:36px;border-radius:6px;background:var(--bg-muted,#ece7dc)}`]
+ styles:[`.skeleton{display:grid;gap:10px}.skeleton span{height:36px;border-radius:6px;background:var(--bg-muted,#F2F4F7)}`]
 })
 export class PageStateComponent {
  readonly kind = input.required<'loading'|'error'|'empty'>();

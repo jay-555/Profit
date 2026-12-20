@@ -3,45 +3,49 @@ html {
 }
 
 :root {
-  --font-display: "Newsreader", Georgia, "Times New Roman", serif;
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Space Grotesk", "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
 
-  --bg-canvas: #F5F2EB;
-  --bg-surface: #FCFBF8;
+  --bg-canvas: #F5F6F8;
+  --bg-surface: #FFFFFF;
   --bg-elevated: #FFFFFF;
-  --bg-muted: #ECE7DC;
+  --bg-muted: #F2F4F7;
 
-  --ink-primary: #191714;
-  --ink-secondary: #544E46;
-  --ink-muted: #726B60;
-  --ink-inverse: #FCFBF8;
+  --ink-primary: #101828;
+  --ink-secondary: #344054;
+  --ink-muted: #5D6B7E;
+  --ink-inverse: #FFFFFF;
 
-  --border-hairline: #DFD9CC;
-  --border-strong: #C5BDB0;
+  --border-hairline: #E4E7EC;
+  --border-strong: #D0D5DD;
 
-  --accent-primary: #B84A1A;
-  --accent-hover: #9B3C12;
-  --accent-tint: #FBF0EA;
-  --accent-ink: #8C3510;
+  --accent-primary: #0B6B58;
+  --accent-hover: #084D40;
+  --accent-tint: #E7F3EF;
+  --accent-ink: #084D40;
 
-  --status-success-ink: #14532D;
-  --status-success-bg: #ECFDF3;
-  --status-success-border: #BBF7D0;
-  --status-danger-ink: #991B1B;
-  --status-danger-bg: #FEF2F2;
-  --status-danger-border: #FECACA;
+  --status-success-ink: #084D40;
+  --status-success-bg: #E7F3EF;
+  --status-success-border: #A7D4C7;
+  --status-danger-ink: #912018;
+  --status-danger-bg: #FEF3F2;
+  --status-danger-border: #FECDCA;
+  --status-warning-ink: #7A2E0E;
+  --status-warning-bg: #FEF0C7;
+  --status-info-ink: #2D3282;
+  --status-info-bg: #E0EAFF;
 
   --sidebar-width: 244px;
   --sidebar-rail: 64px;
   --text-page-title: clamp(1.5rem, 2.2vw, 1.875rem);
-  --status-success-dot: #16A34A;
+  --status-success-dot: #12A37F;
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
   --radius-pill: 9999px;
 }
 
@@ -528,6 +532,26 @@ html {
   width: 100%;
 }
 
+.platform-nav-section {
+  padding: 14px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.platform-nav-section:first-child { padding-top: 4px; }
+
+.platform-shell.is-rail .platform-nav-section {
+  height: 1px;
+  margin: 8px 12px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--border-hairline);
+  color: transparent;
+}
+
 .platform-subnav {
   display: flex;
   flex-direction: column;
@@ -644,7 +668,7 @@ html {
   gap: 12px;
   padding: 0 20px;
   background: var(--bg-surface);
-  background: rgba(252, 251, 248, 0.94);
+  background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border-hairline);
 }
@@ -1671,29 +1695,28 @@ html {
 /* Shared restaurant and platform workspaces */
 @media screen {
   .restaurant-shell, .admin-console {
-    --bg-canvas:#f5f6f3;
+    --bg-canvas:#F5F6F8;
     --bg-surface:#fff;
-    --bg-muted:#eef1ed;
-    --border-hairline:#dfe5df;
-    --border-strong:#b8c3ba;
-    --ink-primary:#182c26;
-    --ink-secondary:#435851;
-    --ink-muted:#597068;
-    --accent-primary:#17644f;
-    --accent-hover:#104b3c;
-    --accent-ink:#125740;
-    --accent-tint:#e5f4ec;
+    --bg-muted:#F2F4F7;
+    --border-hairline:#E4E7EC;
+    --border-strong:#D0D5DD;
+    --ink-primary:#101828;
+    --ink-secondary:#344054;
+    --ink-muted:#5D6B7E;
+    --accent-primary:#0B6B58;
+    --accent-hover:#084D40;
+    --accent-ink:#084D40;
+    --accent-tint:#E7F3EF;
     --radius-md:10px;
     --radius-lg:16px;
-    --font-display:var(--font-sans);
     --desk-shadow:0 2px 4px #102a2005,0 6px 18px #102a2004;
     background:var(--bg-canvas);
     color:var(--ink-primary);
     font-variant-numeric:tabular-nums;
   }
   :is(.restaurant-shell,.admin-console) :is(.ops-title,.book-title) {
-    font:700 clamp(1.6rem,2.4vw,2.15rem)/1.2 var(--font-sans);
-    letter-spacing:-.035em;
+    font:600 clamp(1.6rem,2.4vw,2rem)/1.2 var(--font-display);
+    letter-spacing:-.01em;
   }
   :is(.restaurant-shell,.admin-console) :is(.ops-header,.book-page>.book-bar) {
     align-items:center;

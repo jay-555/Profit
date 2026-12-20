@@ -11,7 +11,7 @@ import { ToastHostComponent } from './shared/ui/toast-host.component';
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @if (loadingService.isLoading() && showPageProgress()) {
-      <div style="position: fixed; top: 0; left: 0; right: 0; height: 3px; background: #B84A1A; z-index: 1000;"></div>
+      <div style="position: fixed; top: 0; left: 0; right: 0; height: 3px; background: var(--accent-primary); z-index: 1000;"></div>
     }
     <router-outlet />
     <app-toast-host />

@@ -73,8 +73,8 @@ test('employee registration creates pending intent and cancels with audit histor
  expect(data.creates[0].operationId).toMatch(/^[0-9a-f-]{36}$/i);
  await expect(section.getByRole('button',{name:'Send invitation',exact:true})).toHaveCount(0);
  await section.locator('summary').click();
- page.once('dialog',d=>d.accept());
  await section.getByRole('button',{name:'Cancel invitation'}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Yes, cancel it'}).click();
  await expect(section.locator('article')).toContainText('cancelled');
  expect(data.actions).toEqual([{version:0}]);
  await section.getByRole('button',{name:'Invitation history'}).click();

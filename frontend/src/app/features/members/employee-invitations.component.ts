@@ -159,7 +159,7 @@ export class EmployeeInvitationsComponent {
  }
  async change(i:EmployeeInvitation,action:'cancel'|'expire'|'reconcile'|'retry'){
    const s=this.scope(),g=this.generation;if(!s||this.busy()||this.loading()||!this.options()?.intentEnabled)return;
-   const prompt=action==='cancel'?{title:'Cancel this invitation?',message:'The employee will not be able to accept it.',confirmLabel:'Cancel invitation',tone:'danger' as const}:action==='retry'?{title:'Prepare a retry?',message:'This prepares a retry of a failed delivery. No email is sent yet.',confirmLabel:'Prepare retry'}:{title:'Update invitation status?',confirmLabel:'Update'};
+   const prompt=action==='cancel'?{title:'Cancel this invitation?',message:'The employee will not be able to accept it.',confirmLabel:'Yes, cancel it',cancelLabel:'Keep it',tone:'danger' as const}:action==='retry'?{title:'Prepare a retry?',message:'This prepares a retry of a failed delivery. No email is sent yet.',confirmLabel:'Prepare retry'}:{title:'Update invitation status?',confirmLabel:'Update'};
    if(!(await this.confirmDialog.ask(prompt)))return;
    this.busy.set(true);this.error.set('');this.notice.set('');this.historyId.set(null);this.events.set([]);
    try{const result=await this.api.change(i.id,i.version,action);if(this.current(g,s)){this.invitations.update(rows=>rows.map(x=>x.id===result.id?result:x));this.notice.set('Invitation status updated.');}}
