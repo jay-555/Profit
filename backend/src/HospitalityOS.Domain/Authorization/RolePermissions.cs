@@ -20,6 +20,8 @@ public static class RolePermissions
                 Permissions.BookingsManage,
                 Permissions.GuestsRead,
                 Permissions.GuestsManage,
+                Permissions.CustomersRead,
+                Permissions.CustomersManage,
                 Permissions.MenuRead,
                 Permissions.MenuManage,
                 Permissions.MenuToggleAvailability,
@@ -44,6 +46,7 @@ public static class RolePermissions
                 Permissions.PropertiesRead,
                 Permissions.BookingsRead,
                 Permissions.GuestsRead,
+                Permissions.CustomersRead,
                 Permissions.MenuRead,
                 Permissions.InventoryRead,
                 Permissions.ReportsRead
@@ -53,6 +56,10 @@ public static class RolePermissions
                 Permissions.TenantRead,
                 Permissions.MembersRead,
                 Permissions.StaffRegister,
+                Permissions.GuestsRead,
+                Permissions.GuestsManage,
+                Permissions.CustomersRead,
+                Permissions.CustomersManage,
                 Permissions.MenuRead,
                 Permissions.TablesRead,
                 Permissions.TablesManage,
@@ -70,6 +77,8 @@ public static class RolePermissions
             [AppRoles.Cashier] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 Permissions.TenantRead,
+                Permissions.GuestsRead,
+                Permissions.GuestsManage,
                 Permissions.MenuRead,
                 Permissions.TablesRead,
                 Permissions.OrdersRead,
@@ -81,6 +90,8 @@ public static class RolePermissions
             [AppRoles.Waiter] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 Permissions.TenantRead,
+                Permissions.GuestsRead,
+                Permissions.GuestsManage,
                 Permissions.MenuRead,
                 Permissions.TablesRead,
                 Permissions.OrdersRead,

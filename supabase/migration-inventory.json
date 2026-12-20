@@ -109,6 +109,12 @@
       "files": ["crm_customer_entry.sql"],
       "requires": ["item-cancellations"],
       "runner": "scripts/rehearse-crm-customer-entry-ci.sh"
+    },
+    {
+      "id": "crm-customer-profiles",
+      "files": ["crm_customer_profiles.sql"],
+      "requires": ["crm-customer-entry"],
+      "runner": "scripts/rehearse-crm-customer-profiles-ci.sh"
     }
   ],
   "excluded": [

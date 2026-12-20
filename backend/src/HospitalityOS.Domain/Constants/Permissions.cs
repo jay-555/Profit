@@ -19,6 +19,10 @@ public static class Permissions
     public const string GuestsRead = "guests:read";
     public const string GuestsManage = "guests:manage";
 
+    // CRM: the Customers page (list, profile, history) and editing profiles. The ticket uses guests:read/guests:manage.
+    public const string CustomersRead = "customers:read";
+    public const string CustomersManage = "customers:manage";
+
     public const string MenuRead = "menu:read";
     public const string MenuManage = "menu:manage";
     public const string MenuToggleAvailability = "menu:toggle_availability";
@@ -103,6 +107,8 @@ public static class Permissions
         BookingsManage,
         GuestsRead,
         GuestsManage,
+        CustomersRead,
+        CustomersManage,
         MenuRead,
         MenuManage,
         MenuToggleAvailability,
