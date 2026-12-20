@@ -11,8 +11,14 @@ public sealed record TicketLine(Guid ItemId,Guid MenuItemId,Guid? VariantId,stri
 /// <summary>A dish (or part of its quantity) cancelled after the KOT was sent. <see cref="Outcome"/> is no_charge or charge.</summary>
 public sealed record TicketCancellation(Guid ItemId,string ItemName,int Quantity,string ReasonCode,string? Note,string Outcome,string KitchenStatus,DateTimeOffset At,Guid RequestedBy);
 
+/// <summary>
+/// Print history of one kitchen ticket. <see cref="Jobs"/> counts every slip queued for it, so anything above 1 means the slip was
+/// reprinted and the slip itself is marked REPRINT.
+/// </summary>
+public sealed record TicketPrint(Guid TicketId,int Jobs,string LastStatus,DateTimeOffset LastAt);
+
 /// <summary>One send. <see cref="KotNumber"/> counts sends on this table from 1.</summary>
-public sealed record TicketRound(Guid OrderId,int KotNumber,string Status,Guid SentBy,DateTimeOffset? SentAt,IReadOnlyList<TicketLine> Lines,IReadOnlyList<KotTicket> KitchenTickets,IReadOnlyList<TicketCancellation> Cancellations);
+public sealed record TicketRound(Guid OrderId,int KotNumber,string Status,Guid SentBy,DateTimeOffset? SentAt,IReadOnlyList<TicketLine> Lines,IReadOnlyList<KotTicket> KitchenTickets,IReadOnlyList<TicketCancellation> Cancellations,IReadOnlyList<TicketPrint> Prints);
 
 /// <summary>The table ticket: every sent round on a session, newest last. Old-screen drafts are counted but not listed.</summary>
 public sealed record DiningTicket(Guid SessionId,bool SessionOpen,bool BillIssued,long TicketVersion,decimal Subtotal,int UnsentDraftCount,IReadOnlyList<TicketRound> Rounds);
@@ -37,8 +43,12 @@ public sealed record CancelItemRequest(Guid OperationId,int Quantity,string Reas
 /// </summary>
 public sealed record CancelItemResult(int StatusCode,DiningTicket? Ticket=null,string? Error=null,string? Code=null,bool Replayed=false);
 
+public sealed record ReprintResult(int StatusCode,DiningTicket? Ticket=null,string? Error=null,string? Code=null,bool Replayed=false);
+
 public interface IDiningTicketRepository
 {
+    /// <summary>Queues another slip for a kitchen ticket. A retry with the same operation id queues nothing more.</summary>
+    Task<ReprintResult> ReprintAsync(Guid tenant,Guid outlet,Guid actor,Guid ticket,Guid operationId,CancellationToken ct);
     Task<CancelItemResult> CancelItemAsync(Guid tenant,Guid outlet,Guid actor,Guid item,CancelItemRequest request,CancellationToken ct);
     Task<SendRoundResult> SendRoundAsync(Guid tenant,Guid outlet,Guid actor,Guid session,SendRoundRequest request,CancellationToken ct);
     Task<TicketResult> TicketAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct);

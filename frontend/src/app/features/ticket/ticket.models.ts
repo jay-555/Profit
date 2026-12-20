@@ -26,6 +26,8 @@ export interface TicketCancellation {
   at: string;
   requestedBy: string;
 }
+/** Print history of one kitchen ticket. More than one job means it was reprinted. */
+export interface TicketPrint { ticketId: string; jobs: number; lastStatus: string; lastAt: string; }
 export interface TicketRound {
   orderId: string;
   kotNumber: number;
@@ -35,6 +37,7 @@ export interface TicketRound {
   lines: TicketLine[];
   kitchenTickets: TicketKitchenTicket[];
   cancellations: TicketCancellation[];
+  prints: TicketPrint[];
 }
 export interface DiningTicket {
   sessionId: string;

@@ -198,6 +198,23 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             }
         }
 
+        var prints=new Dictionary<Guid,List<TicketPrint>>();
+        await using(var cmd=Sql("""
+            SELECT t.order_id,j.ticket_id,count(*)::int,(array_agg(j.status ORDER BY j.created_at DESC,j.id))[1],max(j.created_at)
+            FROM public.restaurant_kot_print_jobs j
+            JOIN public.restaurant_kot_tickets t ON t.id=j.ticket_id AND t.tenant_id=j.tenant_id AND t.outlet_id=j.outlet_id
+            JOIN public.restaurant_orders o ON o.id=t.order_id AND o.tenant_id=t.tenant_id AND o.outlet_id=t.outlet_id
+            WHERE o.session_id=@session AND j.tenant_id=@tenant AND j.outlet_id=@outlet AND j.kind='kot'
+            GROUP BY t.order_id,j.ticket_id
+            """)){
+            await using var rd=await cmd.ExecuteReaderAsync(ct);
+            while(await rd.ReadAsync(ct)){
+                var orderId=rd.GetGuid(0);
+                if(!prints.TryGetValue(orderId,out var list)) prints[orderId]=list=[];
+                list.Add(new(rd.GetGuid(1),rd.GetInt32(2),rd.GetString(3),rd.GetFieldValue<DateTimeOffset>(4)));
+            }
+        }
+
         var result=new List<TicketRound>();
         decimal subtotal=0;
         long version=rounds.Count+drafts;
@@ -207,9 +224,9 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             var lines=details.Items.Select(i=>new TicketLine(i.Id,i.MenuItemId,i.VariantId,i.ItemName,i.VariantName,i.Quantity,i.Notes,
                 i.Modifiers.Select(m=>m.OptionName).ToArray(),i.Modifiers.Where(m=>m.ModifierOptionId.HasValue).Select(m=>m.ModifierOptionId!.Value).ToArray(),i.LineTotal,SendRoundRules.KitchenStatus(lineStatus.GetValueOrDefault(i.Id)))).ToArray();
             DateTimeOffset? sentAt=kitchen.Count>0?kitchen.Min(k=>k.CreatedAt):null;
-            result.Add(new(round.Id,index+1,round.Status,round.SentBy,sentAt,lines,kitchen.Select(k=>k.Ticket).ToArray(),cancelled.TryGetValue(round.Id,out var gone)?gone:[]));
+            result.Add(new(round.Id,index+1,round.Status,round.SentBy,sentAt,lines,kitchen.Select(k=>k.Ticket).ToArray(),cancelled.TryGetValue(round.Id,out var gone)?gone:[],prints.TryGetValue(round.Id,out var printed)?printed:[]));
             if(round.Status is "confirmed" or "completed") subtotal+=details.Subtotal;
-            version+=round.Version+kitchen.Sum(k=>k.Ticket.Version+1)+(cancelled.TryGetValue(round.Id,out var cancels)?cancels.Count:0);
+            version+=round.Version+kitchen.Sum(k=>k.Ticket.Version+1)+(cancelled.TryGetValue(round.Id,out var cancels)?cancels.Count:0)+(prints.TryGetValue(round.Id,out var jobs)?jobs.Sum(p=>p.Jobs):0);
         }
         return new(session,open,await BillIssued(c,tx,tenant,outlet,session,ct),version,subtotal,drafts,result);
     }

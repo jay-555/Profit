@@ -23,4 +23,8 @@ export class TicketService {
     return this.http.post<SendRoundResponse>(environment.apiBaseUrl + '/tenants/current/dining/order-items/' + encodeURIComponent(itemId) + '/cancel',
       body, { ...this.options(scope), observe: 'response' });
   }
+  reprint(scope: OrderScope, kitchenTicketId: string, operationId: string) {
+    return this.http.post<SendRoundResponse>(environment.apiBaseUrl + '/tenants/current/dining/kot-tickets/' + encodeURIComponent(kitchenTicketId) + '/reprint',
+      { operationId }, { ...this.options(scope), observe: 'response' });
+  }
 }

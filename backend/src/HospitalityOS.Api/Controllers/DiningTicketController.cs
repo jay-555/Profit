@@ -69,6 +69,19 @@ public sealed class DiningTicketController(IDiningTicketRepository repository,IT
         }catch(LiveDiningAccessException){return Forbid();}
     }
 
+    /// <summary>Queues another copy of a kitchen slip. The slip is marked REPRINT because it is not the first print job for that ticket.</summary>
+    [HttpPost("~/api/tenants/current/dining/kot-tickets/{ticketId:guid}/reprint")] [RequirePermission(Permissions.KotCreate)]
+    public async Task<IActionResult> Reprint(Guid ticketId,ReprintBody body,CancellationToken ct)
+    {
+        if(Scope() is not var (t,o,u)) return Forbid();
+        if(!OrdersEnabled() || !KotEnabled()) return Problem(statusCode:503,detail:"Kitchen tickets are not enabled.");
+        try{
+            var result=await repository.ReprintAsync(t,o,u,ticketId,body.OperationId,ct);
+            if(result.StatusCode is 200 or 201) return Ok(new SendRoundResponse(result.Replayed,result.Ticket!));
+            return Refusal(new SendRoundResult(result.StatusCode,Error:result.Error,Code:result.Code));
+        }catch(LiveDiningAccessException){return Forbid();}
+    }
+
     private ObjectResult Refusal(SendRoundResult result)
     {
         var problem=new ProblemDetails{Status=result.StatusCode,Detail=result.Error};
@@ -97,3 +110,4 @@ public sealed record SendRoundBody(Guid RoundId,SendRoundLineBody[]? Lines,decim
 public sealed record SendRoundResponse(bool Replayed,DiningTicket Ticket);
 
 public sealed record CancelItemBody(Guid OperationId,int Quantity,string? ReasonCode,string? Note,string? Outcome,string? ApproverEmployeeId,string? ApproverPin);
+public sealed record ReprintBody(Guid OperationId);

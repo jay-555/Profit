@@ -1747,6 +1747,9 @@ public sealed class OrderHttpAuthenticationTests
     private static string TicketRoute(Guid session)=>$"/api/tenants/current/dining/sessions/{session}";
     private sealed class RecordingTickets(Func<SendRoundRequest,SendRoundResult> send,Func<CancelItemRequest,CancelItemResult>? cancel=null) : IDiningTicketRepository
     {
+        public List<(Guid Ticket,Guid Operation)> Reprints { get; } = [];
+        public Task<ReprintResult> ReprintAsync(Guid tenant,Guid outlet,Guid actor,Guid ticket,Guid operationId,CancellationToken ct)
+        { Reprints.Add((ticket,operationId)); return Task.FromResult(new ReprintResult(201,EmptyTicket(Table))); }
         public List<(Guid Actor,Guid Item,CancelItemRequest Request)> Cancels { get; } = [];
         public Task<CancelItemResult> CancelItemAsync(Guid tenant,Guid outlet,Guid actor,Guid item,CancelItemRequest request,CancellationToken ct)
         { Cancels.Add((actor,item,request)); return Task.FromResult((cancel??(_=>throw new InvalidOperationException("Unexpected cancel")))(request)); }
@@ -1782,6 +1785,31 @@ public sealed class OrderHttpAuthenticationTests
     }
     private static object CancelBody(string outcome="no_charge",object? extra=null)=>new{operationId=Guid.NewGuid(),quantity=1,reasonCode="wrong_item",note=(string?)null,outcome,
         approverEmployeeId=extra is null?null:"EMP-1",approverPin=extra is null?null:"123456"};
+
+    [Fact]
+    public async Task ReprintPassesTheTicketAndOperationToTheRepository()
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory("owner",ordersEnabled:true,kotEnabled:true,tickets:tickets);
+        using var client=ScopedClient(factory);
+        var ticket=Guid.NewGuid();var operation=Guid.NewGuid();
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/kot-tickets/{ticket}/reprint",new{operationId=operation});
+        Assert.Equal(HttpStatusCode.OK,response.StatusCode);
+        Assert.Equal((ticket,operation),tickets.Reprints.Single());
+    }
+
+    [Theory]
+    [InlineData("viewer",true,403)]
+    [InlineData("owner",false,503)]
+    public async Task ReprintIsRefusedBeforeTheRepository(string role,bool kotEnabled,int expected)
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory(role,ordersEnabled:true,kotEnabled:kotEnabled,tickets:tickets);
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/kot-tickets/{Guid.NewGuid()}/reprint",new{operationId=Guid.NewGuid()});
+        Assert.Equal((HttpStatusCode)expected,response.StatusCode);
+        Assert.Empty(tickets.Reprints);
+    }
 
     [Fact]
     public async Task CancelItemPassesTheVerifiedApproverNotTheBodyToTheRepository()

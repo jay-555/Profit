@@ -11,7 +11,7 @@ const scope = { tenantId: 't', outletId: 'o', userId: 'u' };
 const dish = { id: 'd1', name: 'Dal', categoryId: 'c', price: 100, available: true, variants: [], groups: [] } as unknown as CustomDish;
 const ticket = (roundIds: string[] = []): DiningTicket => ({
   sessionId: 's', sessionOpen: true, billIssued: false, ticketVersion: roundIds.length, subtotal: roundIds.length * 100, unsentDraftCount: 0,
-  rounds: roundIds.map((id, i) => ({ orderId: id, kotNumber: i + 1, status: 'confirmed', sentBy: 'u', sentAt: null, lines: [], kitchenTickets: [], cancellations: [] })),
+  rounds: roundIds.map((id, i) => ({ orderId: id, kotNumber: i + 1, status: 'confirmed', sentBy: 'u', sentAt: null, lines: [], kitchenTickets: [], cancellations: [], prints: [] })),
 });
 const reply = (t: DiningTicket, status = 201): Observable<HttpResponse<SendRoundResponse>> =>
   of(new HttpResponse({ status, body: { replayed: status === 200, ticket: t } }));
@@ -163,6 +163,29 @@ describe('Table ticket store', () => {
       const result = await store.cancelItem('item-1', body);
       expect(result.status).toBe('unknown');
       expect((result as { message: string }).message).toContain('will not cancel twice');
+    });
+  });
+
+  describe('reprinting a kitchen slip', () => {
+    beforeEach(async () => { await store.open(scope, 's'); });
+    it('shows the refreshed ticket after a reprint', async () => {
+      api.reprint = jasmine.createSpy().and.returnValue(reply(ticket(['r'])));
+      expect(await store.reprint('kt1')).toBeTrue();
+      expect(store.ticket()?.rounds.length).toBe(1);
+    });
+    it('uses the same reprint id after a lost reply so it can never print twice', async () => {
+      api.reprint = jasmine.createSpy().and.returnValues(throwError(() => new HttpErrorResponse({ status: 0 })), reply(ticket(['r'])));
+      expect(await store.reprint('kt1')).toBeFalse();
+      expect(store.error()).toContain('will not print twice');
+      expect(await store.reprint('kt1')).toBeTrue();
+      const [first, second] = (api.reprint as jasmine.Spy).calls.allArgs();
+      expect(first[2]).toBe(second[2]);
+    });
+    it('uses a fresh reprint id for the next reprint once one succeeded', async () => {
+      api.reprint = jasmine.createSpy().and.returnValue(reply(ticket(['r'])));
+      await store.reprint('kt1'); await store.reprint('kt1');
+      const [first, second] = (api.reprint as jasmine.Spy).calls.allArgs();
+      expect(first[2]).not.toBe(second[2]);
     });
   });
 });

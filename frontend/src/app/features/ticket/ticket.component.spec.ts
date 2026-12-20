@@ -23,7 +23,7 @@ describe('Table ticket screen', () => {
   let http: HttpTestingController;
   const grants = signal<string[]>(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']);
 
-  const round = (status: string) => ({ orderId: 'r1', kotNumber: 1, status: 'confirmed', sentBy: 'u', sentAt: null, kitchenTickets: [],
+  const round = (status: string) => ({ orderId: 'r1', kotNumber: 1, status: 'confirmed', sentBy: 'u', sentAt: null, kitchenTickets: [{ id: 'kt1', stationId: 'st', stationName: 'Tandoor', status: 'queued', version: 0 }], prints: [{ ticketId: 'kt1', jobs: 1, lastStatus: 'queued', lastAt: '2026-12-20T10:00:00Z' }],
     lines: [{ itemId: 'it1', menuItemId: 'i1', variantId: null, itemName: 'Dal Tadka', variantName: null, quantity: 2, notes: null, modifiers: [], modifierOptionIds: [], lineTotal: 240, kitchenStatus: status }],
     cancellations: [{ itemId: 'it0', itemName: 'Masala Chaas', quantity: 1, reasonCode: 'changed_mind', note: null, outcome: 'no_charge', kitchenStatus: 'queued', at: '2026-12-20T10:00:00Z', requestedBy: 'u' }] });
 
@@ -107,6 +107,19 @@ describe('Table ticket screen', () => {
     expect(text()).toContain('Masala Chaas');
     expect(text()).toContain('Guest changed mind');
     expect(text()).toContain('not charged');
+  });
+  it('shows the print state and queues a reprint for staff who can send', async () => {
+    await open('queued');
+    expect(text()).toContain('Print queued');
+    button('Reprint')!.click();
+    const req = http.expectOne(r => r.url.endsWith('/dining/kot-tickets/kt1/reprint'));
+    expect(req.request.body.operationId).toBeTruthy();
+    req.flush({ replayed: false, ticket: { sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 3, subtotal: 0, unsentDraftCount: 0, rounds: [] } }, { status: 200, statusText: 'OK' });
+  });
+  it('hides Reprint from staff who cannot send to the kitchen', async () => {
+    grants.set(['orders:read', 'menu:read', 'tables:read']);
+    await open('queued');
+    expect(button('Reprint')).toBeUndefined();
   });
   it('lets a waiter cancel before cooking with just a reason and no manager approval', async () => {
     grants.set([...grants(), 'orders:update']);

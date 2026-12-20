@@ -149,6 +149,28 @@ export class TicketStore {
     }
   }
 
+  private readonly reprintIds = new Map<string, string>();
+  /**
+   * Queues another slip for a kitchen ticket. The reprint id is kept until the server answers, so tapping again after a lost
+   * reply never queues a second slip.
+   */
+  async reprint(kitchenTicketId: string): Promise<boolean> {
+    if (!this.scope) return false;
+    const operationId = this.reprintIds.get(kitchenTicketId) ?? newId();
+    this.reprintIds.set(kitchenTicketId, operationId);
+    try {
+      const res = await firstValueFrom(this.api.reprint(this.scope, kitchenTicketId, operationId));
+      this.reprintIds.delete(kitchenTicketId);
+      this.ticket.set(res.body!.ticket);
+      return true;
+    } catch (e) {
+      if (e instanceof HttpErrorResponse && e.status >= 400 && e.status < 500) this.reprintIds.delete(kitchenTicketId);
+      this.error.set(e instanceof HttpErrorResponse && e.status >= 400 && e.status < 500
+        ? describe(e) : 'No answer from the server. Tap Reprint again; it will not print twice.');
+      return false;
+    }
+  }
+
   private async post(roundId: string, print: boolean): Promise<SendOutcome> {
     const scope = this.scope!, session = this.session;
     this.sendState.set('sending'); this.error.set(''); this.refusal.set('');

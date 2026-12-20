@@ -17,7 +17,7 @@ import { ToastService } from '../../shared/ui/toast.service';
 import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
 import { EffectivePrices, browseMenu, browseWaiterMenu } from '../orders/order-menu';
 import { lineFor, lineTotal, needsChoice, newId, repeatRound } from './ticket-cart';
-import { CANCEL_REASONS, CancelReason, TicketLine } from './ticket.models';
+import { CANCEL_REASONS, CancelReason, TicketLine, TicketRound } from './ticket.models';
 import { TicketStore } from './ticket.store';
 
 /** Quick notes for the kitchen. One tap fills the note; staff can still type anything. */
@@ -235,6 +235,18 @@ export class TicketComponent {
     // A refusal created nothing, so the next try is a fresh cancel. After a lost reply the same id is kept so it can never double up.
     this.cancelDraft.update(x => x && { ...x, busy: false, error: result.message, unknown: result.status === 'unknown',
       operationId: result.status === 'unknown' ? x.operationId : newId(), pin: result.code.startsWith('approval') ? '' : x.pin });
+  }
+
+  // ---- reprinting ----
+  prints(round: TicketRound) { return round.prints.reduce((sum, p) => sum + p.jobs, 0); }
+  printLabel(round: TicketRound) {
+    const jobs = round.prints.length ? Math.max(...round.prints.map(p => p.jobs)) : 0;
+    return jobs === 0 ? '' : jobs === 1 ? 'Print queued' : `Printed ${jobs} times`;
+  }
+  async reprint(round: TicketRound) {
+    let ok = true;
+    for (const p of round.prints) ok = (await this.store.reprint(p.ticketId)) && ok;
+    if (ok) this.toast.success('Reprint queued.');
   }
 
   // ---- sending ----

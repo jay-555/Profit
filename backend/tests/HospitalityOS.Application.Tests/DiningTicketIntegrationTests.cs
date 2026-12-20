@@ -73,7 +73,21 @@ public sealed class DiningTicketIntegrationTests
             Assert.All(round.Lines,l=>Assert.Equal("queued",l.KitchenStatus));
             Assert.Equal("Less spicy",round.Lines.Single(l=>l.MenuItemId==naan).Notes);
             Assert.Equal(170m,sent.Ticket.Subtotal);
-            Assert.Equal(2L,await Count("SELECT count(*) FROM public.restaurant_kot_print_jobs WHERE outlet_id=@o AND status='queued'"));
+
+            // Reprint: another slip is queued for that kitchen ticket, once per reprint id.
+            var firstTicket=round.KitchenTickets[0];var secondTicket=round.KitchenTickets[1];
+            Assert.All(sent.Ticket.Rounds.Single().Prints,p=>Assert.Equal(1,p.Jobs));
+            var reprintId=Guid.NewGuid();
+            var again=await tickets.ReprintAsync(tenant,outlet,actor,firstTicket.Id,reprintId,ct);
+            Assert.Equal(201,again.StatusCode);
+            Assert.Equal(2,again.Ticket!.Rounds.Single().Prints.Single(p=>p.TicketId==firstTicket.Id).Jobs);
+            Assert.Equal(1,again.Ticket.Rounds.Single().Prints.Single(p=>p.TicketId==secondTicket.Id).Jobs);
+            var retried=await tickets.ReprintAsync(tenant,outlet,actor,firstTicket.Id,reprintId,ct);
+            Assert.Equal(200,retried.StatusCode);Assert.True(retried.Replayed);
+            Assert.Equal(2,retried.Ticket!.Rounds.Single().Prints.Single(p=>p.TicketId==firstTicket.Id).Jobs);
+            Assert.Equal("operation_conflict",(await tickets.ReprintAsync(tenant,outlet,actor,secondTicket.Id,reprintId,ct)).Code);
+            Assert.Equal("not_found",(await tickets.ReprintAsync(tenant,outlet,actor,Guid.NewGuid(),Guid.NewGuid(),ct)).Code);
+            Assert.Equal(3L,await Count("SELECT count(*) FROM public.restaurant_kot_print_jobs WHERE outlet_id=@o AND status='queued'"));
             Assert.Equal(2L,await Count("SELECT count(*) FROM public.restaurant_order_events WHERE outlet_id=@o"));
 
             // A retry after a dropped connection returns the same result and prints nothing new.
@@ -82,7 +96,7 @@ public sealed class DiningTicketIntegrationTests
             Assert.Equal(sent.Ticket.Rounds.Select(r=>r.OrderId),replay.Ticket!.Rounds.Select(r=>r.OrderId));
             Assert.Equal(1L,await Orders());
             Assert.Equal(2L,await Count("SELECT count(*) FROM public.restaurant_kot_tickets WHERE outlet_id=@o"));
-            Assert.Equal(2L,await Count("SELECT count(*) FROM public.restaurant_kot_print_jobs WHERE outlet_id=@o"));
+            Assert.Equal(3L,await Count("SELECT count(*) FROM public.restaurant_kot_print_jobs WHERE outlet_id=@o"));
 
             // The same round id with different items is not a retry.
             var changed=first with {Lines=[first.Lines[0] with {Quantity=3},first.Lines[1]]};

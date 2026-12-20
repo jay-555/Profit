@@ -86,7 +86,9 @@
           @if (!ticket.rounds.length) { <p class="tk-muted">Nothing sent yet.</p> }
           @for (r of ticket.rounds; track r.orderId) {
             <div class="tk-round">
-              <p class="tk-round-head">KOT #{{ r.kotNumber }} <span class="tk-muted">· {{ r.sentAt | date:'shortTime' }}</span></p>
+              <p class="tk-round-head">KOT #{{ r.kotNumber }} <span class="tk-muted">· {{ r.sentAt | date:'shortTime' }}@if (printLabel(r)) { · {{ printLabel(r) }} }</span>
+                @if (canSend() && r.prints.length && !store.locked()) { <button type="button" class="tk-quiet tk-reprint" (click)="reprint(r)" [attr.aria-label]="'Reprint KOT ' + r.kotNumber">Reprint</button> }
+              </p>
               <ul class="tk-sent-lines">
                 @for (l of r.lines; track l.itemId) {
                   <li>
