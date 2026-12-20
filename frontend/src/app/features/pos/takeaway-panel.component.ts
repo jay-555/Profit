@@ -64,10 +64,10 @@ type PanelState = 'loading' | 'ready' | 'off' | 'needs-setup' | 'error';
     .takeaway h3 span { padding:0 8px; border-radius:999px; background:var(--accent-tint); color:var(--accent-ink); font-size:.8rem; }
     .takeaway-customer summary { cursor:pointer; font-weight:600; color:var(--accent-ink); padding:4px 0; }
     .token-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr)); gap:10px; }
-    .token-card { display:grid; border:1px solid var(--border-hairline); border-top:4px solid #175CD3; border-radius:14px; background:var(--bg-surface); overflow:hidden; }
+    .token-card { display:grid; border:1px solid var(--border-hairline); border-top:4px solid var(--accent-primary); border-radius:14px; background:var(--bg-surface); overflow:hidden; }
     .token-open { display:grid; gap:2px; padding:12px 14px; color:var(--ink-primary); text-decoration:none; }
-    .token-open:hover { background:#EFF4FF; }
-    .token-label { font-size:.72rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:#175CD3; }
+    .token-open:hover { background:var(--status-info-bg); }
+    .token-label { font-size:.72rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--accent-primary); }
     .token-open strong { font-family:var(--font-display); font-size:2rem; line-height:1.1; }
     .token-open small { color:var(--ink-secondary); }
     .token-close { min-height:36px; border:0; border-top:1px solid var(--border-hairline); background:transparent; color:var(--ink-secondary); font:inherit; font-size:.8rem; cursor:pointer; }

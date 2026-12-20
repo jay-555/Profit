@@ -47,7 +47,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
     .cmp-outlet { color: var(--ink-secondary); font-size: .9rem; font-weight: 600; }
     .cmp-status { display: inline-flex; align-items: center; gap: .35rem; color: var(--ink-muted); font-size: .8rem; }
     .cmp-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-muted); }
-    .cmp-status[data-live=true]::before { background: var(--status-success-dot, #12805C); }
+    .cmp-status[data-live=true]::before { background: var(--status-success-dot, #1F9D55); }
     .cmp-detail { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .is-compact button { min-height: 38px; padding: 0 1rem; }
     button:hover { background: var(--accent-hover); }

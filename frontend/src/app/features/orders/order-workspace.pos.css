@@ -58,8 +58,8 @@
 .pos-workspace .order-panel > button:not(.order-choice) { margin-block:.5rem; }
 .pos-workspace .quantity-actions button:last-child {
   background:transparent;
-  color:#a73529;
-  border-color:#e9c8c4;
+  color:var(--status-danger-ink);
+  border-color:var(--status-danger-border);
 }
 .pos-workspace .order-panel button:disabled { cursor:default; opacity:.55; }
 .pos-workspace .order-panel button:not(:disabled):hover { filter:brightness(.95); }

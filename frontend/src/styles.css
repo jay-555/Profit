@@ -7,13 +7,13 @@
 body {
   margin: 0;
   font-family: var(--font-sans, Inter, system-ui, sans-serif);
-  background-color: var(--bg-canvas, #F5F6F8);
-  color: var(--ink-primary, #101828);
+  background-color: var(--bg-canvas, #F3F4F8);
+  color: var(--ink-primary, #171933);
 }
 
 .card {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--border-hairline);
   border-radius: 10px;
   padding: 1.5rem;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
@@ -36,14 +36,14 @@ body {
 
 .auth-header p {
   margin: 0.35rem 0 0;
-  color: #475569;
+  color: var(--ink-secondary);
   font-size: 0.875rem;
 }
 
 .auth-footer {
   margin-top: 1.25rem;
   padding-top: 1rem;
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--bg-muted);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -53,7 +53,7 @@ body {
 }
 
 .auth-footer a {
-  color: #2563eb;
+  color: var(--accent-primary);
   text-decoration: none;
   font-weight: 500;
 }
@@ -76,7 +76,7 @@ body {
 }
 
 .btn-primary {
-  background: #2563eb;
+  background: var(--accent-primary);
   color: #ffffff;
 }
 
@@ -87,12 +87,12 @@ body {
 
 .btn-secondary {
   background: #ffffff;
-  border-color: #cbd5e1;
-  color: #1e293b;
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
 }
 
 .btn-danger {
-  background: #dc2626;
+  background: var(--status-danger-dot);
   color: #ffffff;
 }
 
@@ -106,21 +106,21 @@ body {
 .form-field label {
   font-size: 0.875rem;
   font-weight: 500;
-  color: #1e293b;
+  color: var(--ink-primary);
 }
 
 .form-field input,
 .form-field select {
   padding: 0.55rem 0.75rem;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   font-size: 0.95rem;
 }
 
 .alert-error {
-  background: #fef2f2;
-  color: #991b1b;
-  border: 1px solid #fecaca;
+  background: var(--status-danger-bg);
+  color: var(--status-danger-ink);
+  border: 1px solid var(--status-danger-border);
   padding: 0.75rem 1rem;
   border-radius: 6px;
   margin-bottom: 1rem;
@@ -128,9 +128,9 @@ body {
 }
 
 .alert-info {
-  background: #eff6ff;
-  color: #1e40af;
-  border: 1px solid #bfdbfe;
+  background: var(--status-info-bg);
+  color: var(--accent-primary);
+  border: 1px solid var(--status-info-border);
   padding: 0.75rem 1rem;
   border-radius: 6px;
   margin-bottom: 1rem;

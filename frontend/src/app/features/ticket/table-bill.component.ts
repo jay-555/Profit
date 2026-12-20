@@ -89,11 +89,11 @@ export const BILL_BLOCKERS: Record<string, string> = {
     .tb-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
     .tb-lines li, .tb-totals div { display: flex; justify-content: space-between; gap: 12px; }
     .tb-totals { margin: 0; display: grid; gap: 4px; } .tb-totals dt, .tb-totals dd { margin: 0; }
-    .tb-grand { font-size: 1.15rem; font-weight: 700; border-top: 1px dashed #D0D5DD; padding-top: 8px; }
-    .tb-muted { color: var(--ink-secondary, #667085); margin: 0; } .tb-ok { color: #067647; font-weight: 600; margin: 0; }
-    .tb-note { background: #FEF0C7; border-radius: 10px; padding: 8px 10px; margin: 0; }
-    .tb-btn { min-height: 48px; border: 1px solid #D0D5DD; border-radius: 12px; background: #fff; font: inherit; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: inherit; padding: 0 16px; }
-    .tb-primary { background: var(--accent-primary, #0B6B58); color: #fff; border-color: transparent; } .tb-btn:disabled { opacity: .55; cursor: not-allowed; }
+    .tb-grand { font-size: 1.15rem; font-weight: 700; border-top: 1px dashed var(--border-strong); padding-top: 8px; }
+    .tb-muted { color: var(--ink-secondary, #5E6480); margin: 0; } .tb-ok { color: var(--status-success-ink); font-weight: 600; margin: 0; }
+    .tb-note { background: var(--status-warning-bg); border-radius: 10px; padding: 8px 10px; margin: 0; }
+    .tb-btn { min-height: 48px; border: 1px solid var(--border-strong); border-radius: 12px; background: #fff; font: inherit; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: inherit; padding: 0 16px; }
+    .tb-primary { background: var(--accent-primary, #3B3FB0); color: #fff; border-color: transparent; } .tb-btn:disabled { opacity: .55; cursor: not-allowed; }
   `],
 })
 export class TableBillComponent implements OnInit {

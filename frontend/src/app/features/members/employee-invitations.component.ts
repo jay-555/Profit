@@ -86,7 +86,7 @@ import { CreateEmployeeInvitation, EmployeeInvitation, EmployeeInvitationsServic
  .employee-form .employee-check{display:flex;align-items:center;gap:.5rem;min-height:44px}
  .employee-form .employee-check input{width:auto;min-height:auto}
  .employee-list{display:grid;gap:.5rem;margin-top:1rem}
- .employee-invite{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.75rem;border:1px solid var(--desk-border,#ded9cf);padding:.75rem;border-radius:.5rem;overflow-wrap:anywhere}
+ .employee-invite{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.75rem;border:1px solid var(--desk-border,#DFE2EC);padding:.75rem;border-radius:.5rem;overflow-wrap:anywhere}
  .employee-invite p{margin:.25rem 0}
  button{min-height:44px}
  @media(max-width:767px){.employee-form{grid-template-columns:minmax(0,1fr)}.employee-invite{align-items:flex-start}}

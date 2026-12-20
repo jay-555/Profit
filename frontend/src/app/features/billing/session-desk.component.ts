@@ -18,10 +18,10 @@ import {DeskScope,QueueRow,SessionPreview,operationKey,uuid,validRow,validPrevie
  header,.line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
  article{padding:14px;border:1px solid var(--border-hairline);border-radius:12px}
  h2,h3,p{margin:0}button,a{min-height:44px;display:inline-flex;align-items:center;justify-content:center;padding:0 14px;border-radius:9px}
- button{background:white;border:1px solid #a2aba9;color:#24453c;font-weight:600;cursor:pointer}
- button.primary{background:#174e41;color:white}button:disabled{opacity:.55;cursor:default}
- small{color:#53605c}strong{font-variant-numeric:tabular-nums}
- .summary{background:#edf6f1;color:#164b39;border-radius:10px;padding:12px}
+ button{background:white;border:1px solid var(--border-strong);color:var(--accent-ink);font-weight:600;cursor:pointer}
+ button.primary{background:var(--accent-primary);color:white}button:disabled{opacity:.55;cursor:default}
+ small{color:var(--ink-secondary)}strong{font-variant-numeric:tabular-nums}
+ .summary{background:var(--status-success-bg);color:var(--status-success-ink);border-radius:10px;padding:12px}
  @media(max-width:480px){button{width:100%}article{padding:10px}}
  `]
 })
