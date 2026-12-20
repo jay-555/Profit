@@ -5,6 +5,7 @@ import { CheckoutComponent } from './checkout.component';
 import { PermissionService } from '../../core/auth/permission.service';
 import { DiningCustomerComponent } from '../live-tables/dining-customer.component';
 import { KotDispatchComponent } from './kot-dispatch.component';
+import { ModalComponent } from '../../shared/ui/modal.component';
 import { DestroyRef, HostListener, ChangeDetectionStrategy } from '@angular/core';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { CurrencyPipe, DatePipe } from '@angular/common';
@@ -27,8 +28,8 @@ import { auditLabel, validAuditPage } from './order-audit';
 import { recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
 import { nextKitchenItems, RunningLine } from './running-bill';
 
-@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
-  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./order-workspace.pos.css','./waiter-rounds.css']})
+@Component({standalone:true,imports:[ModalComponent,RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
+  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./order-dish.css','./order-workspace.pos.css','./waiter-rounds.css']})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
   readonly realtime=inject(LiveTablesRealtimeService);
@@ -309,7 +310,7 @@ export class OrderWorkspaceComponent {
   readonly draftChoice=computed(()=>{const data=this.current(),ctx=this.context();return data&&ctx?waiterDraftChoice(data.page,ctx.session):{kind:'choose' as const};});
   readonly canStartCart=computed(()=>this.isWaiter&&!this.confirmationPending()&&!this.confirmationStorageFailed()&&!this.details()&&!!this.current()&&!this.remoteDirty()&&!this.workspaceLoading()&&!this.store.busy()&&!this.store.loading()&&!this.store.recoveryRequired()&&!this.pendingCreate()&&!this.storageError()&&this.permissions.hasAllPermissions(['orders:create','orders:update'])&&(this.draftChoice().kind==='resume'||!this.roundBlock()));
   readonly canAddDish=computed(()=>!this.unsaved()&&(this.canEdit()||this.canStartCart()));
-  async addDish(id:string){
+  async addDish(id:string,customise=false){
     const ctx=this.context(),catalog=this.current(),item=catalog?.menu.items.find(i=>i.id===id);
     if(!ctx||!item?.available||!this.canAddDish()||this.review())return;
     if(!this.canEdit()){
@@ -327,7 +328,7 @@ export class OrderWorkspaceComponent {
       }finally{this.initializingCart.set(false);}
     }
     if(this.destroyed||this.context()!==ctx||this.current()!==catalog||!this.canEdit())return;
-    if(item.requiresSelection){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});this.scrollToControl('#pos-customization-title');return;}
+    if(item.requiresSelection||customise){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});this.scrollToControl('#pos-customization-title');return;}
     await this.store.add(crypto.randomUUID(),id,1,null,null,[],this.isWaiter?item.price:undefined);
   }
   changeQuantity(line:OrderLine,delta:number){
