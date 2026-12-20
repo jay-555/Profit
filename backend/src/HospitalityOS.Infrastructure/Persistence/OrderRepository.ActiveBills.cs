@@ -67,7 +67,13 @@ public sealed partial class OrderRepository
                 ), display AS (
                     SELECT c.check_id,c.session_id,c.order_id,upper(left(replace(c.check_id::text,'-',''),12)) AS reference,
                            CASE WHEN @finance THEN b.bill_number END AS invoice_number,
-                           t.labels,g.display_name,g.phone,c.consolidated,
+                           COALESCE(t.labels, CASE WHEN COALESCE(to_jsonb(s)->>'kind','dine-in')='takeaway'
+                             THEN 'Takeaway '||COALESCE(to_jsonb(s)->>'pickup_token','') END) AS labels,
+                           g.display_name,g.phone,c.consolidated,
+                           COALESCE(to_jsonb(s)->>'kind','dine-in') AS kind,
+                           to_jsonb(s)->>'pickup_token' AS pickup_token,
+                           COALESCE(k.ready_count,0) AS ready_count,
+                           COALESCE(k.sent_count,0) AS sent_count,
                            CASE
                                WHEN b.status='paid' THEN 'paid'
                                WHEN b.status='partially_paid' THEN CASE WHEN @finance THEN 'partially-paid' ELSE 'billing' END
@@ -83,6 +89,7 @@ public sealed partial class OrderRepository
                            CASE WHEN b.id IS NULL THEN 'estimate' WHEN @finance THEN 'due' END AS amount_kind,
                            GREATEST(c.updated_at,b.issued_at,p.last_payment,k.updated_at) AS activity
                     FROM checks c JOIN estimates e ON e.check_id=c.check_id
+                    JOIN public.dining_sessions s ON s.id=c.session_id AND s.tenant_id=@tenant AND s.outlet_id=@outlet
                     LEFT JOIN public.restaurant_bills b ON b.tenant_id=@tenant AND b.outlet_id=@outlet
                         AND ((c.consolidated AND b.session_id=c.session_id) OR
                              (NOT c.consolidated AND b.order_id=c.order_id AND b.session_id IS NULL))
@@ -103,6 +110,8 @@ public sealed partial class OrderRepository
                         SELECT count(kt.id)>0 AS has_ticket,
                                bool_and(kt.status='served') AS all_served,
                                bool_and(kt.status IN ('ready','served')) AS all_ready,
+                               count(kt.id) FILTER (WHERE kt.status IN ('ready','served')) AS ready_count,
+                               count(kt.id) AS sent_count,
                                max(ke.updated_at) AS updated_at
                         FROM rounds r JOIN public.restaurant_kot_tickets kt ON kt.order_id=r.id
                             AND kt.tenant_id=@tenant AND kt.outlet_id=@outlet
@@ -116,13 +125,16 @@ public sealed partial class OrderRepository
                         AND NOT EXISTS (SELECT FROM public.session_settlements settled
                             WHERE settled.bill_id=b.id AND settled.tenant_id=@tenant AND settled.outlet_id=@outlet)
                 )
-                SELECT check_id,session_id,order_id,reference,invoice_number,labels,display_name,state,amount,amount_kind,activity,consolidated
+                SELECT check_id,session_id,order_id,reference,invoice_number,labels,display_name,state,amount,amount_kind,activity,consolidated,
+                       kind,ready_count,sent_count,pickup_token
                 FROM display
                 WHERE (NOT @due OR state IN ('payment-due','partially-paid'))
                   AND (@search='' OR strpos(lower(reference),lower(ltrim(@search,'#')))>0
                     OR strpos(check_id::text,lower(@search))>0 OR strpos(order_id::text,lower(@search))>0
                     OR strpos(lower(coalesce(invoice_number,'')),lower(@search))>0
                     OR strpos(lower(coalesce(labels,'')),lower(@search))>0
+                    OR strpos(lower(coalesce(pickup_token,'')),lower(@search))>0
+                    OR strpos(lower(kind),lower(@search))>0
                     OR strpos(lower(coalesce(display_name,'')),lower(@search))>0
                     OR (@phone<>'' AND strpos(coalesce(phone,''),@phone)>0))
                   AND (@before IS NULL OR (activity,check_id)<(@before,@before_id))
@@ -144,9 +156,13 @@ public sealed partial class OrderRepository
             while (await reader.ReadAsync(ct))
             {
                 string? Text(int column) => reader.IsDBNull(column) ? null : reader.GetString(column);
+                var kind = Text(12) is "takeaway" ? "takeaway" : "dine-in";
                 rows.Add(new(reader.GetGuid(0),reader.GetGuid(1),reader.GetGuid(2),reader.GetString(3),Text(4),
-                    Text(5),Text(6),"dine-in",reader.GetString(7),reader.IsDBNull(8)?null:reader.GetDecimal(8),
-                    Text(9),reader.GetFieldValue<DateTimeOffset>(10),reader.GetBoolean(11)));
+                    Text(5),Text(6),kind,reader.GetString(7),reader.IsDBNull(8)?null:reader.GetDecimal(8),
+                    Text(9),reader.GetFieldValue<DateTimeOffset>(10),reader.GetBoolean(11),
+                    reader.IsDBNull(13)?0:Convert.ToInt32(reader.GetValue(13)),
+                    reader.IsDBNull(14)?0:Convert.ToInt32(reader.GetValue(14)),
+                    Text(15)));
             }
             string? next = null;
             if (rows.Count > limit)

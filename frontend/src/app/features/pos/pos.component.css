@@ -1,6 +1,20 @@
 :host { display: block; min-width: 0; }
 .pos-header .book-actions { display: flex; flex-wrap: wrap; }
-.new-order-dialog { width: min(calc(100% - 24px), 420px); padding: 16px; color: var(--ink-primary); background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 14px; }
+.new-order {
+  width: 100%; min-height: 64px; margin: 0 0 16px; border: 0; border-radius: 14px;
+  background: var(--accent-primary); color: var(--ink-inverse, #fff);
+  font: 700 1.35rem var(--font-display, inherit); cursor: pointer;
+}
+.new-order:disabled { opacity: .55; cursor: default; }
+.new-order-dialog { width: min(calc(100% - 24px), 560px); padding: 16px; color: var(--ink-primary); background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 14px; }
+.order-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.order-types .order-type { margin-top: 0; text-align: center; }
+.wizard-tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); gap: 8px; margin: 10px 0; }
+.wizard-table { min-height: 56px; border: 1px solid var(--border-hairline); border-radius: 10px; background: var(--bg-surface); color: var(--ink-primary); font: inherit; }
+.wizard-table.occupied { background: var(--accent-tint); }
+.wizard-table[aria-pressed=true] { border-color: var(--accent-primary); box-shadow: 0 0 0 1px var(--accent-primary); }
+.wizard-table small { display: block; color: var(--ink-secondary); font-weight: 500; }
+.new-order-dialog .book-primary, .new-order-dialog > button { min-height: 44px; margin-top: 8px; }
 .new-order-dialog::backdrop { background: rgb(14 29 24 / 55%); }
 .new-order-heading { display: flex; justify-content: space-between; align-items: center; }
 .new-order-heading h2, .pos-context h2 { margin: 0; }

@@ -1,4 +1,8 @@
 .pos-dialog{box-sizing:border-box;width:min(100% - 28px,32rem);max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--border-hairline);border-radius:var(--radius-lg,16px);background:var(--bg-surface);color:var(--ink-primary);overscroll-behavior:contain}
+.pos-leave-dialog{position:fixed;inset:12vh 0 auto;margin:0 auto;padding:18px;display:grid;gap:12px;z-index:20;box-shadow:0 18px 40px rgb(16 28 24 / 18%)}
+.pos-leave-dialog h2,.pos-leave-dialog p{margin:0}
+.pos-leave-dialog .book-actions{display:flex;flex-wrap:wrap;gap:8px}
+.pos-leave-dialog button{min-height:44px}
 .pos-dialog::backdrop{background:rgb(16 28 24 / 54%)}
 .pos-dialog-header,.pos-dialog-footer{position:sticky;z-index:1;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;background:var(--bg-surface)}
 .pos-dialog-header{top:0;border-bottom:1px solid var(--border-hairline)}

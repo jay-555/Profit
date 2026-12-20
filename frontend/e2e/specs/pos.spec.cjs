@@ -40,14 +40,19 @@ test('POS creates and reopens server-backed draft with effective prices',async({
  await expect(panel.locator('.order-summary').filter({hasText:'Before taxes and discounts.'})).toContainText('₹125.00');
  await panel.getByRole('button',{name:'Increase Paneer'}).click();
  await expect(panel.locator('.order-summary').filter({hasText:'Before taxes and discounts.'})).toContainText('₹250.00');
- await page.getByRole('link',{name:'Back to active bills'}).click();
+ await page.getByRole('button',{name:'Back to active bills'}).click();
+ await expect(page.getByRole('heading',{name:'Leave without sending?'})).toBeVisible();
+ await page.getByRole('button',{name:'Keep editing'}).click();
+ await panel.getByRole('button',{name:'Review cart'}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Confirm order',exact:true}).click();
+ await page.getByRole('button',{name:'Back to active bills'}).click();
  await page.getByLabel('Find a bill').fill('no match');
  await expect(page.getByText('No active bills match this search.')).toBeVisible();
  await page.getByLabel('Find a bill').fill('T1');
  await expect(page.getByRole('region',{name:'Active bills'})).toContainText('₹250.00');
- await page.getByRole('link',{name:'Resume cart'}).click();
- await expect(panel.locator('.order-summary').filter({hasText:'Before taxes and discounts.'})).toContainText('₹250.00');
- expect(f.mutations.map(m=>m.action)).toEqual(['create','add','update']);
+ await page.getByRole('link',{name:'Open bill'}).click();
+ await expect(page.getByRole('complementary',{name:'Session orders'})).toContainText('₹250.00');
+ expect(f.mutations.map(m=>m.action)).toEqual(['create','add','update','confirm']);
  expect(f.mutations.every(m=>m.outlet===f.outlets[0].id)).toBeTruthy();
 });
 test('New order opens the seated dine-in workspace with no customer details',async({context,page})=>{
@@ -57,8 +62,8 @@ test('New order opens the seated dine-in workspace with no customer details',asy
  const selector=page.getByRole('dialog',{name:'New order'});
  await expect(selector.getByRole('button',{name:/Delivery/})).toBeDisabled();
  await selector.getByRole('button',{name:/Dine-in/}).click();
- await page.getByRole('button',{name:/T1/}).first().click();
- await page.getByRole('button',{name:'Seat guests',exact:true}).click();
+ await selector.getByRole('button',{name:/T1/}).first().click();
+ await selector.getByRole('button',{name:'Seat guests',exact:true}).click();
  await expect(page).toHaveURL(/\/pos\/session\//);
  await expect(page.getByRole('button',{name:'Add Paneer'})).toBeVisible();
  expect(f.createAttempts).toEqual([]);
@@ -365,4 +370,58 @@ test('POS workspace fits narrow phones and tablets without horizontal overflow',
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
  }
  expect(f.mutations.map(m=>m.action)).toEqual(['create','add']);
+});
+test('POS takeaway sale opens a counter visit and sends a kitchen round',async({context,page})=>{
+ const f=await installOrders(context,{available:true});
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'+ New Order'}).click();
+ const selector=page.getByRole('dialog',{name:'New order'});
+ await selector.getByRole('button',{name:/Takeaway/}).click();
+ await selector.getByRole('button',{name:'Open menu'}).click();
+ await expect(page).toHaveURL(/\/pos\/session\//);
+ await expect(page.getByText('Takeaway')).toBeVisible();
+ await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
+ await page.getByRole('button',{name:'Review cart'}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Confirm order',exact:true}).click();
+ await page.getByRole('button',{name:'Back to active bills'}).click();
+ await expect(page.getByRole('region',{name:'Active bills'})).toContainText('Takeaway P001');
+ expect(f.mutations.map(m=>m.action)).toEqual(['takeaway','create','add','confirm']);
+});
+test('occupied table in the new-order wizard adds items to the open bill',async({context,page})=>{
+ await installOrders(context);
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'+ New Order'}).click();
+ const selector=page.getByRole('dialog',{name:'New order'});
+ await selector.getByRole('button',{name:/Dine-in/}).click();
+ await selector.getByRole('button',{name:/T1/}).click();
+ await selector.getByRole('button',{name:'Add to bill'}).click();
+ await expect(page).toHaveURL(/\/pos\/session\//);
+ await expect(page.getByRole('button',{name:'Add Paneer'})).toBeVisible();
+});
+test('waiter without checkout grant cannot apply a POS coupon',async({context,page})=>{
+ await installOrders(context,{staff:{role:'waiter',permissions:['tenant:read','tables:read','orders:read','orders:create','orders:update','menu:read','kot:read']}});
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'Tables',exact:true}).click();
+ await page.getByRole('button',{name:/T1/}).first().click();
+ await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
+ await page.getByRole('complementary',{name:'Session orders'}).getByRole('button',{name:'Review cart'}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Confirm order',exact:true}).click();
+ await page.getByRole('button',{name:'Back to active bills'}).click();
+ await expect(page.getByText('Ask a manager to apply a discount.')).toBeVisible();
+});
+test('POS dine-in session billing requests a visit invoice after serve',async({context,page})=>{
+ const f=await installOrders(context,{sessionBilling:true});
+ await page.goto('/pos/session/'+f.session+'?outlet='+f.outlets[0].id+'&order=80000000-0000-0000-0000-000000000001&section=billing');
+ await expect(page.getByRole('region',{name:'Session checkout'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Preview bill',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Request bill'}).click();
+ await expect(page.getByRole('region',{name:'Session billing'})).toBeVisible();
+ await page.getByRole('button',{name:'Review invoice'}).click();
+ await expect(page.getByRole('button',{name:'Confirm and issue invoice'})).toBeVisible();
+ await expect(page.getByText('Invoice total')).toBeVisible();
+});
+test('takeaway start is denied without order create permission',async({context,page})=>{
+ await installOrders(context,{available:true,staff:{role:'cashier_demo',permissions:['tenant:read','tables:read','orders:read','menu:read']}});
+ await page.goto('/pos');
+ await expect(page.getByRole('button',{name:'+ New Order'})).toBeDisabled();
 });

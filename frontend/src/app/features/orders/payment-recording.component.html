@@ -92,7 +92,10 @@
         <p>Balance after payment <strong>{{ balanceAfter()! / 100 | currency:'INR' }}</strong></p>
       </div>
     }
-    @if (review()) {
+    @if (staleTotal()) {
+      <p role="alert">The bill total changed after this pay sheet opened. Accept the new total before recording payment.</p>
+      <button type="button" class="book-primary" (click)="acceptNewTotal()">Accept new total</button>
+    } @else if (review()) {
       <button data-payment-confirm class="book-primary" type="button" [disabled]="!valid() || disabled()" (click)="submit()">Confirm payment recording</button>
       <button type="button" (click)="backFromReview()">Edit payment</button>
     } @else {

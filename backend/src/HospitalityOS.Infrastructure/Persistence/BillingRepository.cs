@@ -57,6 +57,8 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
                 if(rd.GetInt64(0)!=request.ExpectedOrderVersion || rd.GetString(1)!="confirmed" || rd.GetString(2)!="INR" || !rd.GetBoolean(3))
                     return Fail(BillingOutcome.Conflict,"order_not_eligible");
             }
+            await using(var cmd=Sql("SELECT EXISTS(SELECT 1 FROM public.restaurant_orders draft JOIN public.restaurant_orders billed ON billed.session_id=draft.session_id AND billed.tenant_id=draft.tenant_id AND billed.outlet_id=draft.outlet_id WHERE billed.id=@order AND billed.tenant_id=@tenant AND billed.outlet_id=@outlet AND draft.status='draft')"))
+                if((bool)(await cmd.ExecuteScalarAsync(ct))!) return Fail(BillingOutcome.Conflict,"unsent_items");
             await using(var cmd=Sql("SELECT EXISTS(SELECT 1 FROM public.restaurant_bills WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet) OR NOT EXISTS(SELECT 1 FROM public.restaurant_kot_tickets WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet) OR EXISTS(SELECT 1 FROM public.restaurant_kot_tickets WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND status<>'served') OR EXISTS(SELECT 1 FROM public.restaurant_order_items i WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet AND NOT EXISTS(SELECT 1 FROM public.restaurant_kot_lines l WHERE l.order_item_id=i.id AND l.order_id=i.order_id AND l.tenant_id=i.tenant_id AND l.outlet_id=i.outlet_id))"))
                 if((bool)(await cmd.ExecuteScalarAsync(ct))!) return Fail(BillingOutcome.Conflict,"bill_or_kitchen_not_eligible");
             var (hasDbPolicies, approvedDbPolicies) = await LoadDbTaxPoliciesAsync(c, tx, scope.TenantId, scope.OutletId, ct);
@@ -88,17 +90,26 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
                     else linePolicy=parsed;
                     var modifiers=JsonSerializer.Deserialize<List<BillModifierSnapshot>>(rd.GetString(6))!;
                     snapshots.Add(id,(rd.GetString(1),rd.IsDBNull(2)?null:rd.GetString(2),modifiers));
-                    // Discounts remain disabled until an approved authorization/cap resolver exists.
-                    inputs.Add(new(new(id,Minor(rd.GetDecimal(4)),modifiers.Sum(x=>x.UnitMinor),rd.GetInt32(3),linePolicy),false));
+                    inputs.Add(new(new(id,Minor(rd.GetDecimal(4)),modifiers.Sum(x=>x.UnitMinor),rd.GetInt32(3),linePolicy),request.BillDiscount is not null));
                 }
             }
             if(inputs.Count is <1 or >1000 || requested.Keys.Any(x=>!snapshots.ContainsKey(x))) return Fail(BillingOutcome.Invalid,"invalid_lines");
-            if(requested.Count>0 || request.BillDiscount is not null) return Fail(BillingOutcome.Invalid,"discount_policy_unavailable");
-            var result=CheckoutCalculator.Calculate(inputs,null,0,PayableRounding.None);
+            if(requested.Count>0) return Fail(BillingOutcome.Invalid,"discount_policy_unavailable");
+            DiscountRule? billDiscount=null;
+            if(request.BillDiscount is { } requestedBill)
+            {
+                if(!Enum.IsDefined(requestedBill.Kind) || requestedBill.Value<=0 ||
+                   (requestedBill.Kind==DiscountKind.Percentage && requestedBill.Value>10000))
+                    return Fail(BillingOutcome.Invalid,"invalid_discount");
+                billDiscount=new(requestedBill.Kind,requestedBill.Value);
+            }
+            var result=CheckoutCalculator.Calculate(inputs,billDiscount,0,PayableRounding.None);
+            var discounts=result.Discounts.ToDictionary(x=>x.Id);
             var lines=result.Calculation.Lines.Select(x=>{
                 var input=inputs.Single(i=>i.Item.Id==x.Id);
                 var s=snapshots[x.Id];
-                return new BillLineSnapshot(x.Id,s.Name,s.Variant,input.Item.Quantity,input.Item.UnitMinor,input.Item.ModifierMinor,s.Modifiers,x.GrossMinor,0,0,false,x.ServiceMinor,x.TaxableMinor,x.Components.Sum(t=>t.AmountMinor),x.TotalMinor,x.Policy,x.Components);
+                var applied=discounts[x.Id];
+                return new BillLineSnapshot(x.Id,s.Name,s.Variant,input.Item.Quantity,input.Item.UnitMinor,input.Item.ModifierMinor,s.Modifiers,x.GrossMinor,applied.ItemMinor,applied.BillMinor,input.BillDiscountEligible,x.ServiceMinor,x.TaxableMinor,x.Components.Sum(t=>t.AmountMinor),x.TotalMinor,x.Policy,x.Components);
             }).ToArray();
             var totals=new BillTotals(result.EnteredSubtotalMinor,result.DiscountMinor,result.Calculation.ServiceMinor,result.Calculation.TaxableMinor,result.Calculation.TaxMinor,result.RoundingMinor,result.PayableMinor);
             var receipt=ReadReceiptPolicy(policySection);

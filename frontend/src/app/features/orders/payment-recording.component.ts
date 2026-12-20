@@ -142,7 +142,10 @@ export class PaymentRecordingComponent {
   readonly splitCount = signal(1);
   readonly shares = computed(() => equalShares(this.ledger()?.remainingMinor ?? 0, this.splitCount()));
   readonly counts = Array.from({length: 11}, (_, index) => index + 2);
-  readonly locked = computed(() => this.review() || this.busy() || this.disabled() || this.loading());
+  readonly locked = computed(() => this.review() || this.busy() || this.disabled() || this.loading() || this.staleTotal());
+  readonly staleTotal = signal(false);
+  private openedTotal: number | null = null;
+  private openedVersion: number | null = null;
   readonly balanceAfter = computed(() => {
     const amount = this.requestedAmountMinor();
     const ledger = this.ledger();
@@ -206,8 +209,18 @@ export class PaymentRecordingComponent {
     });
   }
 
+  acceptNewTotal() {
+    const ledger = this.ledger();
+    if (!ledger) return;
+    this.openedTotal = ledger.totalMinor;
+    this.openedVersion = ledger.version;
+    this.staleTotal.set(false);
+    this.review.set(false);
+    this.amountText.set(ledger.remainingMinor > 0 ? (ledger.remainingMinor / 100).toFixed(2) : '');
+  }
+
   beginReview() {
-    if (!this.valid() || this.busy() || this.disabled()) return;
+    if (!this.valid() || this.busy() || this.disabled() || this.staleTotal()) return;
     this.review.set(true);
     this.focusButton('[data-payment-confirm]');
   }
@@ -300,6 +313,9 @@ export class PaymentRecordingComponent {
       this.canCollect();
       untracked(() => {
         this.generation++;
+        this.openedTotal = null;
+        this.openedVersion = null;
+        this.staleTotal.set(false);
         this.ledger.set(null);
         this.preferences.set(null);
         this.method.set(null);
@@ -346,6 +362,17 @@ export class PaymentRecordingComponent {
       this.ledgerVersion.emit(l.version);
       const a = this.attempt();
       const recorded = a && l.payments.find(p => matches(p, a, id, actor));
+      if (this.openedTotal === null) {
+        this.openedTotal = l.totalMinor;
+        this.openedVersion = l.version;
+      } else if (recorded) {
+        this.openedTotal = l.totalMinor;
+        this.openedVersion = l.version;
+        this.staleTotal.set(false);
+      } else if (this.openedTotal !== l.totalMinor || this.openedVersion !== l.version) {
+        this.staleTotal.set(true);
+        this.review.set(false);
+      }
       if (recorded) {
         if (this.read(key)?.operationId === recorded.operationId) localStorage.removeItem(key);
         this.attempt.set(null);
@@ -411,7 +438,7 @@ export class PaymentRecordingComponent {
       }
       if (!a) {
         const l = this.ledger(), m = this.method(), amt = this.requestedAmountMinor();
-        if (!this.review() || !this.valid() || !l || !m || amt === null) return;
+        if (this.staleTotal() || !this.review() || !this.valid() || !l || !m || amt === null) return;
         a = {
           operationId: crypto.randomUUID(),
           expectedVersion: l.version,

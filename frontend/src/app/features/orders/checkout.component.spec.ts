@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { HttpClient } from '@angular/common/http';
 import { of, throwError } from 'rxjs';
+import { HttpErrorResponse } from '@angular/common/http';
 import { CheckoutComponent } from './checkout.component';
 import { BillReceiptComponent, validReceipt } from './bill-receipt.component';
 import { equalShares, Ledger, Payment, PaymentRecordingComponent, validLedger } from './payment-recording.component';
@@ -206,5 +207,65 @@ describe('Checkout and split payments', () => {
     expect(validReceipt({ ...receipt(), paidMinor: total }, id, total)).toBeFalse();
     const invalid = ledger.payments.map(p => ({...p, remainingMinor: 0}));
     expect(validLedger({...ledger, payments: invalid}, id, total)).toBeFalse();
+  });
+
+  it('requires accepting a new total when the pay sheet version changed elsewhere', async () => {
+    panel.selectShares(3);
+    panel.choose('upi');
+    panel.beginReview();
+    await panel.submit();
+    fixture.detectChanges();
+    ledger = { ...ledger, version: ledger.version + 1 };
+    await panel.refresh();
+    fixture.detectChanges();
+    expect(panel.staleTotal()).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('Accept new total');
+    panel.acceptNewTotal();
+    fixture.detectChanges();
+    expect(panel.staleTotal()).toBeFalse();
+  });
+});
+
+describe('Checkout stale preview', () => {
+  it('asks to accept the new total when the order version changes after preview', async () => {
+    const orderId = crypto.randomUUID();
+    const scope = { tenantId: 'brand', outletId: 'garden', userId: crypto.randomUUID() };
+    const totals = {
+      subtotalMinor: 10000, taxMinor: 0, taxableMinor: 10000, discountMinor: 0,
+      serviceMinor: 0, roundingMinor: 0, totalMinor: 10000
+    };
+    const lines = [{
+      orderItemId: crypto.randomUUID(), itemName: 'Lassi', variantName: null, quantity: 1,
+      unitMinor: 10000, grossMinor: 10000, itemDiscountMinor: 0, billDiscountMinor: 0, modifierMinor: 0,
+      serviceMinor: 0, taxableMinor: 10000, taxMinor: 0, totalMinor: 10000, taxComponents: [],
+      modifiers: [], policy: { priceMode: 0, treatment: 0 }
+    }];
+    const get = (url: string) => {
+      if (url.endsWith('/bill')) return throwError(() => new HttpErrorResponse({ status: 404 }));
+      throw Error('Unexpected request ' + url);
+    };
+    const post = jasmine.createSpy('post').and.callFake((url: string) => {
+      expect(url).toContain('/preview');
+      return of({ orderId, orderVersion: 1, currency: 'INR', previewFingerprint: 'a'.repeat(64), totals, lines });
+    });
+    TestBed.configureTestingModule({
+      imports: [CheckoutComponent], providers: [{ provide: HttpClient, useValue: { get, post } }]
+    });
+    const fixture = TestBed.createComponent(CheckoutComponent);
+    for (const [key, value] of Object.entries({
+      scope, orderId, version: 1, canCheckout: true, canCollect: true, posMode: true, canComplete: true, kitchenReady: true
+    })) fixture.componentRef.setInput(key, value);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    fixture.detectChanges();
+    await fixture.componentInstance.loadPreview();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Review bill issuance');
+    fixture.componentRef.setInput('version', 2);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Accept new total');
+    expect(fixture.nativeElement.textContent).not.toContain('Confirm bill issuance');
   });
 });

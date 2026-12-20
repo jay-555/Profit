@@ -16,7 +16,7 @@ public sealed partial class BillingRepository
         BillingResult<IssuedBill> Fail(BillingOutcome outcome,string code)=>new(outcome,ErrorCode:code);
         if(request.Preview is null || request.OperationId==Guid.Empty || request.Preview.OrderId==Guid.Empty ||
            request.Preview.ExpectedOrderVersion<0 || request.Preview.ItemDiscounts is null ||
-           request.Preview.ItemDiscounts.Count!=0 || request.Preview.BillDiscount is not null ||
+           request.Preview.ItemDiscounts.Count!=0 ||
            request.PreviewFingerprint is not {Length:64} || !request.PreviewFingerprint.All(c=>char.IsAsciiHexDigitLower(c)))
             return Fail(BillingOutcome.Invalid,"invalid_issue_request");
         var hash=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {scope,request}))).ToLowerInvariant();
