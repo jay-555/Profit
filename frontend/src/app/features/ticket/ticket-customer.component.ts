@@ -3,7 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { firstValueFrom, timeout } from 'rxjs';
 import { normalizeDiningCustomer } from '../../core/tenant/dining-customer-rules';
-import { CustomerCaptureMode, DiningCustomer, DiningCustomerMatch, DiningCustomerScope, LiveTablesService } from '../../core/tenant/live-tables.service';
+import { CustomerCaptureMode, DiningCustomer, DiningCustomerFlags, DiningCustomerMatch, DiningCustomerScope, DiningCustomerTag, LiveTablesService } from '../../core/tenant/live-tables.service';
 import { ModalComponent } from '../../shared/ui/modal.component';
 
 /** Last four digits only, so the number is not read out across the floor. */
@@ -19,6 +19,15 @@ export function customerError(e: unknown, fallback: string): string {
   if (e.status === 503) return 'Customer records are not set up on the server yet.';
   const detail = (e.error as { detail?: unknown } | null)?.detail;
   return (e.status === 400 || e.status === 404 || e.status === 409) && typeof detail === 'string' && detail ? detail : fallback;
+}
+
+const kinds = new Set(['general', 'vip', 'allergy']);
+/** Keeps only well-formed tags and a one-line allergy note, so a bad reply cannot break the ticket. */
+export function customerFlags(raw: DiningCustomerFlags | null | undefined): { tags: DiningCustomerTag[]; allergyNote: string | null } {
+  const tags = Array.isArray(raw?.tags)
+    ? raw!.tags.filter(t => !!t && typeof t.name === 'string' && !!t.name.trim() && kinds.has(t.kind)).slice(0, 10) : [];
+  const note = typeof raw?.allergyNote === 'string' ? raw.allergyNote.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+  return { tags, allergyNote: note || null };
 }
 
 type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match: DiningCustomerMatch } | { state: 'new' };
@@ -38,6 +47,8 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
         (click)="openSheet()" [attr.aria-label]="chipLabel()">
         @if (customer(); as c) {
           <span class="tc-name">{{ c.name || 'Customer' }}</span><span class="tc-phone">{{ masked(c.phone) }}</span>
+          @if (flags().allergyNote || hasAllergyTag()) { <span class="tc-tag" data-kind="allergy">Allergy</span> }
+          @for (t of chipTags(); track t.name) { <span class="tc-tag" [attr.data-kind]="t.kind">{{ t.name }}</span> }
         } @else {
           + Customer@if (mode() === 'required_before_bill') { <span class="tc-req">needed for bill</span> }
         }
@@ -50,7 +61,9 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
           <div class="tc-card" role="status">
             <strong>{{ customer()!.name || 'Name not saved' }}</strong>
             <span>{{ masked(customer()!.phone) }}</span>
+            @if (flags().tags.length) { <span class="tc-tags">@for (t of flags().tags; track t.name) { <span class="tc-tag" [attr.data-kind]="t.kind">{{ t.name }}</span> }</span> }
           </div>
+          @if (flags().allergyNote) { <p class="tc-allergy" role="note">Allergy: {{ flags().allergyNote }}</p> }
           @if (locked()) {
             <p class="tc-muted">The bill is issued, so the customer can no longer change.</p>
           }
@@ -71,7 +84,9 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
                   {{ foundMatch()?.visits ?? 0 }} {{ (foundMatch()?.visits ?? 0) === 1 ? 'visit' : 'visits' }}
                   @if (foundMatch()?.lastVisitAt) { · last {{ foundMatch()!.lastVisitAt | date: 'd MMM' }} }
                 </span>
+                @if (foundFlags().tags.length) { <span class="tc-tags">@for (t of foundFlags().tags; track t.name) { <span class="tc-tag" [attr.data-kind]="t.kind">{{ t.name }}</span> }</span> }
               </div>
+              @if (foundFlags().allergyNote) { <p class="tc-allergy" role="note">Allergy: {{ foundFlags().allergyNote }}</p> }
             }
             @case ('new') {
               <p class="tc-muted">New customer.</p>
@@ -117,6 +132,11 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
     .tc-field input { min-height: 44px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 10px; font: inherit; }
     .tc-card { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--border-hairline, #E3E5EE); border-radius: 10px; overflow-wrap: anywhere; }
     .tc-card span, .tc-muted { color: var(--ink-tertiary, #5E6480); font-size: .85rem; margin: 0; }
+    .tc-tag { font-size: .72rem; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--bg-muted); color: var(--ink-primary); }
+    .tc-tag[data-kind=vip] { background: var(--accent-tint); color: var(--accent-ink); }
+    .tc-tag[data-kind=allergy] { background: var(--status-warning-bg); color: var(--status-warning-ink); }
+    .tc-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+    .tc-allergy { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--status-warning-bg); color: var(--status-warning-ink); font-weight: 600; }
     .tc-error { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--status-danger-bg); color: var(--status-danger-ink); }
     .tc-actions { display: flex; gap: 8px; justify-content: flex-end; }
     .tc-actions button { min-height: 44px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; cursor: pointer; }
@@ -131,6 +151,9 @@ export class TicketCustomerComponent {
   readonly locked = input(false);
   readonly canManage = input(false);
   readonly changed = output<DiningCustomer | null>();
+  /** The linked customer's allergy note, whenever it is read or the customer changes. */
+  readonly allergy = output<string | null>();
+  readonly flags = signal(customerFlags(null));
 
   readonly mode = signal<CustomerCaptureMode | null>(null);
   readonly customer = signal<DiningCustomer | null>(null);
@@ -145,6 +168,10 @@ export class TicketCustomerComponent {
   readonly validPhone = computed(() => normalizeDiningCustomer(this.phone(), '')?.phone ?? null);
   readonly normalized = computed(() => normalizeDiningCustomer(this.phone(), this.lookup().state === 'new' ? this.name() : ''));
   readonly foundMatch = computed(() => { const l = this.lookup(); return l.state === 'found' ? l.match : null; });
+  readonly foundFlags = computed(() => customerFlags(this.foundMatch()));
+  readonly hasAllergyTag = computed(() => this.flags().tags.some(t => t.kind === 'allergy'));
+  /** The chip shows VIP tags by name; allergy shows as one badge and other tags stay in the sheet, so the header stays short. */
+  readonly chipTags = computed(() => this.flags().tags.filter(t => t.kind === 'vip').slice(0, 2));
   readonly needed = computed(() => this.mode() === 'required_before_bill' && !this.customer());
   readonly chipLabel = computed(() => {
     const c = this.customer();
@@ -174,11 +201,13 @@ export class TicketCustomerComponent {
       if (!this.alive || scope !== this.scope() || session !== this.sessionId()) return;
       this.mode.set(capture?.mode ?? 'optional');
       this.customer.set(current?.customer ?? null);
+      this.setFlags(current?.customer ? customerFlags(current) : customerFlags(null));
     } catch (e) {
       if (!this.alive) return;
       // 403: no customer access. 404: no open session. 503: older server. In each case the ticket works as before.
       this.mode.set(null);
       this.customer.set(null);
+      this.setFlags(customerFlags(null));
     }
   }
 
@@ -228,6 +257,7 @@ export class TicketCustomerComponent {
       await firstValueFrom(this.api.attachCustomer(this.scope(), this.sessionId(), customer).pipe(timeout(15000)));
       if (!this.alive) return;
       const saved = { phone: customer.phone, name: customer.name ?? this.foundMatch()?.name ?? null };
+      this.setFlags(this.foundFlags());
       this.customer.set(saved);
       this.changed.emit(saved);
       this.busy.set(false);
@@ -246,6 +276,7 @@ export class TicketCustomerComponent {
       await firstValueFrom(this.api.detachCustomer(this.scope(), this.sessionId()).pipe(timeout(15000)));
       if (!this.alive) return;
       this.customer.set(null);
+      this.setFlags(customerFlags(null));
       this.changed.emit(null);
       this.busy.set(false);
       this.closeSheet();
@@ -254,6 +285,11 @@ export class TicketCustomerComponent {
       this.busy.set(false);
       this.error.set(customerError(e, 'Could not remove the customer. Try again.'));
     }
+  }
+
+  private setFlags(flags: ReturnType<typeof customerFlags>) {
+    this.flags.set(flags);
+    this.allergy.emit(flags.allergyNote);
   }
 
   private resetEntry() {

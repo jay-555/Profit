@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { environment } from '../../../environments/environment';
-import { CustomersService, customerEditError, customerQuery, validCustomerBillPage, validCustomerPage } from './customers.service';
+import { CustomersService, customerEditError, customerQuery, customerTagName, validCustomerBillPage, validCustomerPage, validCustomerTags } from './customers.service';
 
 describe('Customer rules', () => {
   it('searches digits as a phone and other text as a name, like the server', () => {
@@ -15,7 +15,7 @@ describe('Customer rules', () => {
   });
 
   it('checks edits before they reach the server', () => {
-    const ok = { name: 'Asha', email: 'asha@example.com', birthday: '1990-02-28', anniversary: '' };
+    const ok = { name: 'Asha', email: 'asha@example.com', birthday: '1990-02-28', anniversary: '', notes: '', allergyNote: '' };
     expect(customerEditError(ok)).toBe('');
     expect(customerEditError({ ...ok, name: 'a'.repeat(121) })).toContain('120');
     expect(customerEditError({ ...ok, email: 'not an email' })).toContain('email');
@@ -23,6 +23,18 @@ describe('Customer rules', () => {
     expect(customerEditError({ ...ok, anniversary: '1899-12-31' })).toContain('Anniversary');
     const now = Date.parse('2026-12-20T12:00:00Z');
     expect(customerEditError({ ...ok, birthday: '2026-12-21' }, now)).toContain('Birthday');
+    expect(customerEditError({ ...ok, notes: 'a'.repeat(1001) })).toContain('Notes');
+    expect(customerEditError({ ...ok, allergyNote: 'Peanuts\nShellfish' })).toContain('allergy');
+    expect(customerEditError({ ...ok, notes: 'Line one\nLine two', allergyNote: 'Peanuts' })).toBe('');
+  });
+
+  it('cleans tag names and checks the tag list', () => {
+    expect(customerTagName('  Window   seat ')).toBe('Window seat');
+    expect(customerTagName('   ')).toBeNull();
+    expect(customerTagName('x'.repeat(41))).toBeNull();
+    const id = '11111111-1111-4111-8111-111111111111';
+    expect(validCustomerTags([{ id, name: 'VIP', kind: 'vip', customers: 2 }])).toBeTrue();
+    expect(validCustomerTags([{ id, name: 'VIP', kind: 'gold' as never, customers: 2 }])).toBeFalse();
   });
 
   it('rejects malformed pages', () => {
@@ -51,10 +63,27 @@ describe('CustomersService', () => {
   });
 
   it('sends blank fields as null with the version', () => {
-    void TestBed.inject(CustomersService).update(scope, 'c1', { name: ' Asha ', email: '', birthday: '', anniversary: '2020-01-01' }, 3);
+    void TestBed.inject(CustomersService).update(scope, 'c1', { name: ' Asha ', email: '', birthday: '', anniversary: '2020-01-01', notes: ' Window ', allergyNote: '' }, 3);
     const req = TestBed.inject(HttpTestingController).expectOne(base + '/c1');
     expect(req.request.method).toBe('PATCH');
-    expect(req.request.body).toEqual({ name: 'Asha', email: null, birthday: null, anniversary: '2020-01-01', version: 3 });
+    expect(req.request.body).toEqual({ name: 'Asha', email: null, birthday: null, anniversary: '2020-01-01', version: 3, notes: 'Window', allergyNote: null });
     req.flush({});
+  });
+
+  it('filters by tag and replaces tags with the version', () => {
+    const svc = TestBed.inject(CustomersService), http = TestBed.inject(HttpTestingController);
+    void svc.list(scope, '', 0, 25, 'tag-1');
+    const list = http.expectOne(r => r.url === base);
+    expect(list.request.params.get('tag')).toBe('tag-1');
+    list.flush({ customers: [], offset: 0, limit: 25, hasMore: false });
+    void svc.setTags(scope, 'c1', ['a', 'b'], 4);
+    const put = http.expectOne(base + '/c1/tags');
+    expect(put.request.method).toBe('PUT');
+    expect(put.request.body).toEqual({ tagIds: ['a', 'b'], version: 4 });
+    put.flush({});
+    void svc.createTag(scope, 'VIP', 'vip');
+    const post = http.expectOne(environment.apiBaseUrl + '/tenants/current/customer-tags');
+    expect(post.request.body).toEqual({ name: 'VIP', kind: 'vip' });
+    post.flush({});
   });
 });

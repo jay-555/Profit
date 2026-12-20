@@ -24,6 +24,13 @@ export const MAX_QUANTITY = 99;
 export const MAX_LINES = 50;
 export const MAX_NOTE = 500;
 export const MAX_ORDER_NOTE = 200;
+
+/** Puts the customer's allergy note first in the whole-order note, keeping what staff typed, within the note limit. */
+export function allergyOrderNote(current: string, allergy: string): string {
+  const flag = `ALLERGY: ${allergy.trim()}`;
+  const rest = current.trim();
+  return (rest ? `${flag}. ${rest}` : flag).slice(0, MAX_ORDER_NOTE);
+}
 /** Quick notes for the kitchen, offered in the Notes dialog. */
 export const NOTE_OPTIONS = ['No onion', 'No garlic', 'Less spicy', 'Extra spicy', 'Less oil', 'No sugar', 'Extra sauce', 'Serve first', 'Pack separately'] as const;
 

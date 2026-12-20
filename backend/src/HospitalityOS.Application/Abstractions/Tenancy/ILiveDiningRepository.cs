@@ -7,8 +7,19 @@ public sealed record LiveTableResult(int StatusCode, string? Error = null, Scope
 public sealed record ScopedOpeningReceipt(Guid OperationId, Guid TableId, Guid SessionId, long Version);
 public sealed record DiningCustomerInput(string? Phone, string? Name);
 /// <summary>A known customer. Visits counts the table and takeaway sessions they were linked to in this restaurant.</summary>
-public sealed record DiningCustomerMatch(string? Name, int Visits = 0, DateTimeOffset? LastVisitAt = null);
-public sealed record SessionCustomerResult(bool SessionExists, DiningCustomerInput? Customer);
+public sealed record DiningCustomerMatch(string? Name, int Visits = 0, DateTimeOffset? LastVisitAt = null,
+    IReadOnlyList<DiningCustomerTag>? Tags = null, string? AllergyNote = null);
+/// <summary>A customer's tag as the ticket shows it. Empty when the CRM tags update is not applied yet.</summary>
+public sealed record DiningCustomerTag(string Name, string Kind);
+public sealed record SessionCustomerResult(bool SessionExists, DiningCustomerInput? Customer,
+    IReadOnlyList<DiningCustomerTag>? Tags = null, string? AllergyNote = null)
+{
+    /// <summary>Two reads are equal when they show the same customer, tags and note, so tags compare by content.</summary>
+    public bool Equals(SessionCustomerResult? other) => other is not null && SessionExists == other.SessionExists
+        && Equals(Customer, other.Customer) && AllergyNote == other.AllergyNote
+        && (Tags ?? []).SequenceEqual(other.Tags ?? []);
+    public override int GetHashCode() => HashCode.Combine(SessionExists, Customer, AllergyNote, (Tags ?? []).Count);
+}
 public enum LiveTableAction { Open, Close, Ready }
 public interface ILiveDiningRepository
 {

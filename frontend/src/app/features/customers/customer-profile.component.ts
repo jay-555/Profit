@@ -9,8 +9,8 @@ import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import {
-  CustomerBillPage, CustomerEdit, CustomerProfile, CustomerScope, CustomersService,
-  customerEditError, customerEditFrom, validCustomerBillPage, validCustomerProfile
+  CUSTOMER_ALLERGY_MAX, CUSTOMER_NOTES_MAX, CUSTOMER_TAGS_PER_CUSTOMER, CustomerBillPage, CustomerEdit, CustomerProfile, CustomerScope,
+  CustomerTagRow, CustomersService, customerEditError, customerEditFrom, validCustomerBillPage, validCustomerProfile, validCustomerTags
 } from '../../core/tenant/customers.service';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { customerFailure } from './customers.component';
@@ -23,7 +23,7 @@ const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 
   standalone: true,
   imports: [RouterLink, CurrencyPipe, DatePipe, PageStateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styleUrl: './customers.component.css',
+  styleUrls: ['./customers.component.css', './customer-extras.css'],
   template: `
 <section class="ops-page customers-page">
   <a class="back-link" routerLink="/customers">← All customers</a>
@@ -41,6 +41,33 @@ const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 
     </div>
     @if (canManage() && !editing()) { <button type="button" (click)="startEdit()">Edit details</button> }
   </header>
+  @if (p.allergyNote) { <p class="allergy-note" role="note">Allergy: {{ p.allergyNote }}</p> }
+
+  <section class="book-card" aria-label="Tags and notes">
+    <div class="profile-head">
+      <h2>Tags and notes</h2>
+      @if (canManage() && !pickingTags() && allTags().length) { <button type="button" (click)="startTags()">Edit tags</button> }
+    </div>
+    @if (pickingTags()) {
+      <fieldset class="tag-picker" [disabled]="savingTags()">
+        <legend class="profile-note">Choose up to {{ tagLimit }} tags.</legend>
+        @for (t of allTags(); track t.id) {
+          <label><input type="checkbox" [checked]="picked().includes(t.id)" (change)="toggleTag(t.id, $any($event.target).checked)">
+            <span class="ctag" [attr.data-kind]="t.kind">{{ t.name }}</span></label>
+        }
+      </fieldset>
+      <div class="book-actions">
+        <button class="book-primary" type="button" [disabled]="savingTags()" (click)="saveTags()">{{ savingTags() ? 'Saving…' : 'Save tags' }}</button>
+        <button type="button" [disabled]="savingTags()" (click)="pickingTags.set(false)">Cancel</button>
+      </div>
+    } @else if (p.tags?.length) {
+      <span class="tag-list">@for (t of p.tags; track t.id) { <span class="ctag" [attr.data-kind]="t.kind">{{ t.name }}</span> }</span>
+    } @else {
+      <p class="profile-note">No tags.@if (canManage() && !allTags().length) { <a routerLink="/customers/tags">Create tags</a> to group customers. }</p>
+    }
+    @if (tagError()) { <p class="desk-alert is-error" role="alert">{{ tagError() }}</p> }
+    @if (p.notes) { <p class="notes-text">{{ p.notes }}</p> } @else { <p class="profile-note">No notes.</p> }
+  </section>
 
   @if (editing()) {
   <section class="book-card" aria-label="Edit customer">
@@ -50,6 +77,9 @@ const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 
       <label>Email<input class="desk-input" type="email" maxlength="254" [value]="form().email" (input)="edit('email', $any($event.target).value)" autocomplete="off"></label>
       <label>Birthday<input class="desk-input" type="date" min="1900-01-01" [max]="today" [value]="form().birthday" (input)="edit('birthday', $any($event.target).value)"></label>
       <label>Anniversary<input class="desk-input" type="date" min="1900-01-01" [max]="today" [value]="form().anniversary" (input)="edit('anniversary', $any($event.target).value)"></label>
+      <label class="wide">Allergy note<input class="desk-input" [attr.maxlength]="allergyMax" [value]="form().allergyNote" (input)="edit('allergyNote', $any($event.target).value)" autocomplete="off" placeholder="No peanuts or cashew"></label>
+      <label class="wide">Notes<textarea class="desk-input" [attr.maxlength]="notesMax" [value]="form().notes" (input)="edit('notes', $any($event.target).value)" placeholder="Prefers the window table"></textarea></label>
+      <p class="profile-note">The allergy note shows on the ticket and is offered as the note on the first kitchen order.</p>
       <p class="profile-note">The mobile number identifies the customer and cannot be changed.</p>
       <div class="book-actions">
         <button class="book-primary" type="submit" [disabled]="saving()">{{ saving() ? 'Saving…' : 'Save details' }}</button>
@@ -114,6 +144,14 @@ export class CustomerProfileComponent {
   readonly billLimit = 20;
   readonly today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
   readonly canManage = computed(() => this.permissions.hasPermission('customers:manage'));
+  readonly notesMax = CUSTOMER_NOTES_MAX;
+  readonly allergyMax = CUSTOMER_ALLERGY_MAX;
+  readonly tagLimit = CUSTOMER_TAGS_PER_CUSTOMER;
+  readonly allTags = signal<CustomerTagRow[]>([]);
+  readonly pickingTags = signal(false);
+  readonly picked = signal<string[]>([]);
+  readonly savingTags = signal(false);
+  readonly tagError = signal('');
   readonly canReadBills = computed(() => this.permissions.hasPermission('billing:read'));
   private readonly key = computed(() => {
     const t = this.tenant.activeTenantId(), o = this.outlets.selected(), u = this.auth.user()?.id, id = this.customerId();
@@ -127,7 +165,7 @@ export class CustomerProfileComponent {
   readonly billsLoading = signal(false);
   readonly billsError = signal('');
   readonly editing = signal(false);
-  readonly form = signal<CustomerEdit>({ name: '', email: '', birthday: '', anniversary: '' });
+  readonly form = signal<CustomerEdit>({ name: '', email: '', birthday: '', anniversary: '', notes: '', allergyNote: '' });
   readonly saving = signal(false);
   readonly saveError = signal('');
   readonly saved = signal(false);
@@ -139,8 +177,8 @@ export class CustomerProfileComponent {
       this.key();
       untracked(() => {
         this.profile.set(null); this.bills.set(null); this.error.set(''); this.billsError.set('');
-        this.editing.set(false); this.saved.set(false);
-        void this.loadProfile(); void this.loadBills(0);
+        this.editing.set(false); this.saved.set(false); this.pickingTags.set(false); this.tagError.set(''); this.allTags.set([]);
+        void this.loadProfile(); void this.loadBills(0); void this.loadTags();
       });
     });
     inject(DestroyRef).onDestroy(() => { this.generation++; this.billGeneration++; });
@@ -179,6 +217,50 @@ export class CustomerProfileComponent {
         this.saveError.set(typeof e.error?.detail === 'string' ? e.error.detail : 'Check the details and try again.');
       } else this.saveError.set(customerFailure(e, 'Customer'));
     } finally { this.saving.set(false); }
+  }
+
+  startTags() {
+    const p = this.profile();
+    if (!p) return;
+    this.picked.set((p.tags ?? []).map(t => t.id).filter(id => this.allTags().some(t => t.id === id)));
+    this.tagError.set(''); this.saved.set(false); this.pickingTags.set(true);
+  }
+  toggleTag(id: string, on: boolean) {
+    this.tagError.set('');
+    if (on && this.picked().length >= this.tagLimit) { this.tagError.set(`Choose up to ${this.tagLimit} tags.`); return; }
+    this.picked.update(ids => on ? [...new Set([...ids, id])] : ids.filter(x => x !== id));
+  }
+  async saveTags() {
+    const p = this.profile(), s = this.current();
+    if (!p || !s || this.savingTags()) return;
+    const seq = this.generation;
+    this.savingTags.set(true); this.tagError.set('');
+    try {
+      const updated = await this.service.setTags(s.scope, p.id, this.picked(), p.version);
+      if (seq !== this.generation) return;
+      if (!validCustomerProfile(updated, p.id)) throw Error('Invalid customer');
+      this.profile.set(updated); this.pickingTags.set(false); void this.loadTags();
+    } catch (e) {
+      if (seq !== this.generation) return;
+      if (e instanceof HttpErrorResponse && e.status === 409) {
+        this.tagError.set('Someone else changed this customer. The latest details are loaded; choose the tags again.');
+        this.pickingTags.set(false);
+        await this.loadProfile();
+      } else if (e instanceof HttpErrorResponse && e.status === 400) {
+        this.tagError.set(typeof e.error?.detail === 'string' ? e.error.detail : 'Check the tags and try again.');
+        void this.loadTags();
+      } else this.tagError.set(customerFailure(e, 'Tags'));
+    } finally { this.savingTags.set(false); }
+  }
+
+  /** The restaurant's tags, for the picker. Only people who can edit customers pick tags. */
+  private async loadTags() {
+    const s = this.current();
+    if (!s || !this.canManage()) return;
+    try {
+      const rows = await this.service.tags(s.scope);
+      if (this.current()?.id === s.id && validCustomerTags(rows)) this.allTags.set(rows);
+    } catch { /* tags stay read-only */ }
   }
 
   private current(): { scope: CustomerScope; id: string } | null {

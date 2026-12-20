@@ -36,3 +36,11 @@ button { min-height:44px; }
 .bill-status[data-status=paid] { color:var(--status-success-ink); background:var(--status-success-bg); }
 .bill-status[data-status=partially_paid] { color:var(--accent-ink); background:var(--accent-tint); }
 @media (max-width:640px) { .profile-form { grid-template-columns:minmax(0,1fr); } }
+.manage-tags { justify-self:end; color:var(--accent-ink); font-weight:600; text-underline-offset:4px; min-height:44px; display:inline-flex; align-items:center; }
+.tag-filter { display:grid; gap:.45rem; flex:0 1 14rem; font-size:.85rem; font-weight:600; }
+.tag-filter select { min-height:44px; font-size:1rem; }
+.tag-list { display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.3rem; }
+.ctag { display:inline-flex; align-items:center; gap:.3rem; font-size:.75rem; font-weight:600; padding:.15rem .55rem; border-radius:2rem; background:var(--bg-muted); color:var(--ink-primary); }
+.ctag[data-kind=vip] { background:var(--accent-tint); color:var(--accent-ink); }
+.ctag[data-kind=allergy] { background:var(--status-warning-bg); color:var(--status-warning-ink); }
+.allergy-note { margin:0; padding:.6rem .8rem; border-radius:10px; background:var(--status-warning-bg); color:var(--status-warning-ink); font-weight:600; }

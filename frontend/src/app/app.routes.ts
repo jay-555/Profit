@@ -134,6 +134,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/customers/customers.component').then(m => m.CustomersComponent)
       },
       {
+        path: 'customers/tags',
+        canActivate: [permissionGuard(DESK_ACCESS.customersManage)],
+        loadComponent: () => import('./features/customers/customer-tags.component').then(m => m.CustomerTagsComponent)
+      },
+      {
         path: 'customers/:customerId',
         canActivate: [permissionGuard(DESK_ACCESS.customers)],
         loadComponent: () => import('./features/customers/customer-profile.component').then(m => m.CustomerProfileComponent)
