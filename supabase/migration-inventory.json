@@ -90,6 +90,12 @@
       "files": ["service_corrections.sql"],
       "requires": ["session-billing"],
       "runner": "scripts/rehearse-service-corrections-ci.sh"
+    },
+    {
+      "id": "pos-takeaway",
+      "files": ["pos_takeaway_and_coupons.sql"],
+      "requires": ["service-corrections"],
+      "runner": "scripts/rehearse-pos-takeaway-ci.sh"
     }
   ],
   "excluded": [
