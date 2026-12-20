@@ -11,6 +11,8 @@ export const LIVE_TABLES_HUB_BUILDER = new InjectionToken<() => HubConnectionBui
 export class RealtimeAccess {
  readonly online=signal(false);
  readonly revision=signal(0);
+ /** Bumps on every kitchen change notification, resubscribe or offline poll, so app-wide watchers can react without opening a second hub connection. */
+ readonly kitchenEvents=signal(0);
 }
 
 @Injectable()
@@ -70,6 +72,7 @@ export class LiveTablesRealtimeService {
      invalidate();
      if(valid() && poll===undefined)poll=setInterval(()=>{
        if(!valid() || subscribed)return;
+       this.access.kitchenEvents.update(n=>n+1);
        for(const refresh of new Set([changed,ordersChanged,kitchenChanged,billingChanged]))refresh?.();
      },30000);
    };
@@ -83,14 +86,14 @@ export class LiveTablesRealtimeService {
        this.access.online.set(true);
        if(failures || this.state()==='reconnecting')this.access.revision.update(n=>n+1);
      }
-     if(valid()){subscribed=true;failures=0;this.lastError.set(null);this.state.set('subscribed');changed();queueOrders();queueKitchen();queueBilling();}
+     if(valid()){subscribed=true;failures=0;this.lastError.set(null);this.state.set('subscribed');this.access.kitchenEvents.update(n=>n+1);changed();queueOrders();queueKitchen();queueBilling();}
    };
    connection.on('AccessChanged',()=>{
      if(valid() && subscribed)this.access.revision.update(n=>n+1);
    });
    connection.on('FloorChanged',()=>{if(valid()&&subscribed)changed();});
    connection.on('OrdersChanged',queueOrders);
-   connection.on('KitchenChanged',queueKitchen);
+   connection.on('KitchenChanged',()=>{if(valid()&&subscribed)this.access.kitchenEvents.update(n=>n+1);queueKitchen();});
    connection.on('BillingChanged',queueBilling);
    connection.onreconnecting(()=>{disconnected();if(valid()){this.lastError.set('Live sync interrupted. Reconnecting...');this.state.set('reconnecting');}});
    connection.onreconnected(async()=>{

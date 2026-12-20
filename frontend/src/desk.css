@@ -1843,3 +1843,8 @@ html {
   }
 }
 
+
+/* Count of tickets waiting in the kitchen's Ready lane, shown on the Kitchen menu item. */
+.nav-pill { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: var(--accent-primary); color: #fff; font-size: .72rem; font-weight: 700; white-space: nowrap; }
+.platform-shell.is-rail .nav-pill { position: absolute; top: 2px; right: 2px; margin: 0; padding: 0 5px; font-size: .62rem; }
+.platform-shell.is-rail .platform-link:has(.nav-pill) { position: relative; }

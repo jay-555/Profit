@@ -19,8 +19,8 @@ export class ToastService {
     return this.show('success', message, 4000);
   }
 
-  info(message: string): number {
-    return this.show('info', message, 4000);
+  info(message: string, durationMs = 4000): number {
+    return this.show('info', message, durationMs);
   }
 
   error(message: string): number {

@@ -1,5 +1,6 @@
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { RealtimeAccess } from '../../core/tenant/live-tables-realtime.service';
+import { ReadyAlertsService } from '../../core/tenant/ready-alerts.service';
 import { effect, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { AppRole, ROLE_LABELS } from '../../core/models/rbac.models';
 import { DESK_ACCESS, POS_ACCESS } from '../../core/auth/desk-access';
@@ -81,7 +82,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             </a>
           }
           @if (!waiterNavigation() && permissionService.hasPermission(access.kitchen)) {
-            <a class="platform-link" routerLink="/kitchen" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Kitchen" data-tooltip="Kitchen" (click)="closeNav()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M18 3v18M18 3c-4 3-4 8 0 9"/></svg><span class="platform-link-label">Kitchen</span></a>
+            <a class="platform-link" routerLink="/kitchen" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Kitchen" data-tooltip="Kitchen" (click)="closeNav()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M18 3v18M18 3c-4 3-4 8 0 9"/></svg><span class="platform-link-label">Kitchen</span>@if (readyAlerts.readyCount(); as ready) {<span class="nav-pill" [attr.title]="ready + ' ready to serve'">{{ ready }}{{ readyAlerts.readyMore() ? '+' : '' }} ready</span>}</a>
           }
           @if (!waiterNavigation() && permissionService.hasPermission(access.billingHistory)) {
             <a class="platform-link" routerLink="/billing/history" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Bills" data-tooltip="Bills" (click)="closeNav()">
@@ -242,6 +243,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   private readonly authService = inject(AuthService);
   readonly tenantService = inject(TenantService);
   readonly permissionService = inject(PermissionService);
+  readonly readyAlerts = inject(ReadyAlertsService);
   readonly access = DESK_ACCESS;
   readonly posAccess = POS_ACCESS;
   // Role selects presentation only; each visible link still requires effective grants.

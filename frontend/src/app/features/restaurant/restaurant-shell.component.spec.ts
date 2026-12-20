@@ -7,12 +7,14 @@ import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { RestaurantShellComponent } from './restaurant-shell.component';
+import { ReadyAlertsService } from '../../core/tenant/ready-alerts.service';
 
 @Component({ standalone: true, changeDetection: ChangeDetectionStrategy.Eager, template: '' })
 class RouteStubComponent {}
 
 describe('RestaurantShellComponent', () => {
   const choiceKey = 'hospitality_os_sidebar_mode';
+  const readyCount = signal<number | null>(null);
 
   function setWidth(width: number): void {
     const getter = Object.getOwnPropertyDescriptor(window, 'innerWidth')?.get as jasmine.Spy | undefined;
@@ -33,6 +35,7 @@ describe('RestaurantShellComponent', () => {
     TestBed.configureTestingModule({
       imports: [RestaurantShellComponent],
       providers: [
+        { provide: ReadyAlertsService, useValue: { readyCount: readyCount, readyMore: signal(false) } },
         provideRouter([{ path: 'live-tables', component: RouteStubComponent }, { path: 'setup', component: RouteStubComponent }, { path: 'setup/general', component: RouteStubComponent }]),
         PermissionService,
         {
@@ -81,6 +84,17 @@ describe('RestaurantShellComponent', () => {
     const fixture = render('owner', 1440, {id:'main', name:'YatriDeskMain'});
     expect(fixture.nativeElement.querySelector('.outlet-prompt')).toBeNull();
     expect(fixture.nativeElement.querySelector('router-outlet')).not.toBeNull();
+  });
+
+  it('shows how many orders are ready to serve on the Kitchen link', () => {
+    readyCount.set(null);
+    const fixture = render('owner', 1440);
+    const kitchen = fixture.nativeElement.querySelector('a[aria-label="Kitchen"]') as HTMLElement;
+    expect(kitchen.querySelector('.nav-pill')).toBeNull();
+    readyCount.set(2);
+    fixture.detectChanges();
+    expect(kitchen.querySelector('.nav-pill')?.textContent?.trim()).toBe('2 ready');
+    readyCount.set(null);
   });
 
   it('shows the Roles & Permissions entry to an owner', () => {
