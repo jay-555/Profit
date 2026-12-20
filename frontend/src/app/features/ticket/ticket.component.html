@@ -67,28 +67,29 @@
         </div>
         @if (skipped().length) { <p class="tk-muted">Not available now: {{ skipped().join(', ') }}</p> }
         @if (!store.cart().lines.length) { <p class="tk-muted">Tap a dish to add it.</p> }
+        @if (store.cart().lines.length) {
+          <div class="tk-order-note">
+            <button type="button" class="tk-quiet tk-note-btn" [class.on]="hasNote(store.cart().orderNote)" [disabled]="store.locked()" (click)="openNote(null)">{{ hasNote(store.cart().orderNote) ? 'Edit order note' : 'Note for whole order' }}</button>
+            @if (hasNote(store.cart().orderNote)) { <span class="tk-note-text">{{ store.cart().orderNote }}</span> }
+          </div>
+        }
         <ul class="tk-lines">
           @for (l of store.cart().lines; track l.lineId) {
             <li class="tk-line">
+              <button type="button" class="tk-x" [disabled]="store.locked()" (click)="store.remove(l.lineId)" [attr.aria-label]="'Remove ' + l.name">✕</button>
               <div class="tk-line-main">
                 <strong>{{ l.name }}@if (l.variantName) { · {{ l.variantName }} }</strong>
                 @if (l.optionNames.length) { <span class="tk-muted">{{ l.optionNames.join(', ') }}</span> }
+                @if (hasNote(l.notes)) { <span class="tk-note-text">{{ l.notes }}</span> }
               </div>
               <div class="tk-stepper" role="group" [attr.aria-label]="'Quantity of ' + l.name">
-                <button type="button" [disabled]="store.locked()" (click)="step(l.lineId, l.quantity - 1)" [attr.aria-label]="l.quantity === 1 ? 'Remove ' + l.name : 'One less ' + l.name">{{ l.quantity === 1 ? '🗑' : '−' }}</button>
-                <output>{{ l.quantity }}</output>
-                <button type="button" [disabled]="store.locked()" (click)="step(l.lineId, l.quantity + 1)" [attr.aria-label]="'One more ' + l.name">+</button>
+                <button type="button" [disabled]="store.locked() || l.quantity === 1" (click)="step(l.lineId, l.quantity - 1)" [attr.aria-label]="'One less ' + l.name">−</button>
+                <input class="tk-qty" type="text" inputmode="numeric" maxlength="2" [value]="l.quantity" [disabled]="store.locked()"
+                  [attr.aria-label]="'Quantity of ' + l.name" (change)="typeQuantity(l.lineId, $any($event.target), l.quantity)" (focus)="$any($event.target).select()" />
+                <button type="button" [disabled]="store.locked() || l.quantity >= 99" (click)="step(l.lineId, l.quantity + 1)" [attr.aria-label]="'One more ' + l.name">+</button>
               </div>
               <span class="tk-money">{{ lineTotal(l) | currency:'INR':'symbol':'1.0-2' }}</span>
-              <div class="tk-notes">
-                <input type="text" maxlength="500" placeholder="Note for kitchen" [attr.aria-label]="'Note for ' + l.name"
-                  [value]="l.notes" [disabled]="store.locked()" (change)="store.setNote(l.lineId, $any($event.target).value)" />
-                <div class="tk-chips small">
-                  @for (chip of noteChips; track chip) {
-                    <button type="button" [class.on]="hasChip(l.notes, chip)" [disabled]="store.locked()" (click)="addNoteChip(l.lineId, l.notes, chip)">{{ chip }}</button>
-                  }
-                </div>
-              </div>
+              <button type="button" class="tk-quiet tk-note-btn" [class.on]="hasNote(l.notes)" [disabled]="store.locked()" (click)="openNote(l.lineId, l.name)">{{ hasNote(l.notes) ? 'Edit note' : 'Notes' }}</button>
             </li>
           }
         </ul>
@@ -209,6 +210,24 @@
     <button type="button" class="tk-primary" [disabled]="!cancelDraft() || cancelDraft()!.busy || !cancelValid(cancelDraft()!)" (click)="submitCancel()">
       {{ cancelDraft()?.unknown ? 'Check and retry' : cancelDraft()?.busy ? 'Cancelling…' : 'Cancel item' }}
     </button>
+  </div>
+</app-modal>
+
+<app-modal [open]="!!noteDraft()" [heading]="noteDraft()?.heading ?? ''" (closed)="noteDraft.set(null)">
+  @if (noteDraft(); as d) {
+    <label class="tk-group">Quick notes
+      <select (change)="pickNote($any($event.target).value); $any($event.target).value = ''">
+        <option value="">Choose a quick note…</option>
+        @for (o of noteOptions; track o) { <option [value]="o">{{ o }}</option> }
+      </select>
+    </label>
+    <label class="tk-group">{{ d.lineId === null ? 'Note for the kitchen (printed on every slip)' : 'Note for the kitchen' }}
+      <textarea rows="3" [attr.maxlength]="noteLimit()" [value]="d.text" (input)="noteText($any($event.target).value)"></textarea>
+    </label>
+  }
+  <div modal-actions>
+    <button type="button" class="tk-quiet" (click)="noteDraft.set(null)">Cancel</button>
+    <button type="button" class="tk-primary" (click)="saveNote()">Done</button>
   </div>
 </app-modal>
 

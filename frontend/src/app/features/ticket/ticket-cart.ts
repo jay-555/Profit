@@ -16,12 +16,16 @@ export interface CartLine {
   notes: string;
 }
 /** The unsent items for one table on one device. `roundId` is set once a send starts, and kept until the server confirms it. */
-export interface Cart { lines: CartLine[]; roundId: string | null; }
+/** `orderNote` is one note for the whole order, shown on every kitchen slip of the send. */
+export interface Cart { lines: CartLine[]; roundId: string | null; orderNote?: string; }
 
 export const emptyCart = (): Cart => ({ lines: [], roundId: null });
 export const MAX_QUANTITY = 99;
 export const MAX_LINES = 50;
 export const MAX_NOTE = 500;
+export const MAX_ORDER_NOTE = 200;
+/** Quick notes for the kitchen, offered in the Notes dialog. */
+export const NOTE_OPTIONS = ['No onion', 'No garlic', 'Less spicy', 'Extra spicy', 'Less oil', 'No sugar', 'Extra sauce', 'Serve first', 'Pack separately'] as const;
 
 export function newId(): string { return crypto.randomUUID(); }
 
@@ -49,6 +53,9 @@ export function changeQuantity(cart: Cart, lineId: string, quantity: number): Ca
 }
 export function setNotes(cart: Cart, lineId: string, notes: string): Cart {
   return { ...cart, lines: cart.lines.map(l => l.lineId === lineId ? { ...l, notes: notes.slice(0, MAX_NOTE) } : l) };
+}
+export function setOrderNote(cart: Cart, note: string): Cart {
+  return { ...cart, orderNote: note.slice(0, MAX_ORDER_NOTE) };
 }
 export function removeLine(cart: Cart, lineId: string): Cart {
   return { ...cart, lines: cart.lines.filter(l => l.lineId !== lineId) };
@@ -87,12 +94,20 @@ export function repeatRound(round: TicketRound | undefined, dishes: readonly Cus
   return { lines, skipped };
 }
 
+/** The kitchen has no separate field for the order note, so it is added to every line to print on each station's slip. */
+function lineNote(line: CartLine, orderNote: string): string | null {
+  const own = line.notes.trim();
+  const all = orderNote ? (own ? `${own} | ORDER: ${orderNote}` : `ORDER: ${orderNote}`) : own;
+  return all ? all.slice(0, MAX_NOTE) : null;
+}
+
 export function sendBody(cart: Cart, roundId: string, print: boolean): SendRoundBody {
+  const orderNote = (cart.orderNote ?? '').trim();
   return {
     roundId, print, expectedSubtotal: cartTotal(cart),
     lines: cart.lines.map(l => ({
       lineId: l.lineId, menuItemId: l.menuItemId, variantId: l.variantId, modifierOptionIds: l.optionIds,
-      quantity: l.quantity, notes: l.notes.trim() ? l.notes.trim() : null,
+      quantity: l.quantity, notes: lineNote(l, orderNote),
     })),
   };
 }
@@ -124,7 +139,8 @@ export function loadCartFromJson(raw: string | null): Cart {
     const parsed = JSON.parse(raw) as Cart;
     if (!Array.isArray(parsed.lines) || parsed.lines.length > MAX_LINES || !parsed.lines.every(isLine) ||
       (parsed.roundId !== null && typeof parsed.roundId !== 'string')) return emptyCart();
-    return { lines: parsed.lines, roundId: parsed.roundId };
+    const orderNote = typeof parsed.orderNote === 'string' ? parsed.orderNote.slice(0, MAX_ORDER_NOTE) : '';
+    return { lines: parsed.lines, roundId: parsed.roundId, orderNote };
   } catch { return emptyCart(); }
 }
 /** Returns the saved cart, or an empty one when nothing valid is saved. Damaged data is ignored, never trusted. */

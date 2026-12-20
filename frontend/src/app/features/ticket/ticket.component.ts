@@ -19,12 +19,10 @@ import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
 import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
 import { EffectivePrices, browseMenu, browseWaiterMenu } from '../orders/order-menu';
-import { lineFor, lineTotal, needsChoice, newId, repeatRound } from './ticket-cart';
+import { MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, lineFor, lineTotal, needsChoice, newId, repeatRound } from './ticket-cart';
 import { CANCEL_REASONS, CancelReason, TicketLine, TicketRound } from './ticket.models';
 import { TicketStore } from './ticket.store';
 
-/** Quick notes for the kitchen. One tap fills the note; staff can still type anything. */
-export const NOTE_CHIPS = ['No onion', 'Less spicy', 'Extra spicy', 'No sugar', 'Pack separately'] as const;
 
 const KITCHEN_LABEL: Record<string, string> = { not_sent: 'Not sent', queued: 'Sent to kitchen', preparing: 'Preparing', ready: 'Ready', served: 'Served' };
 
@@ -73,7 +71,9 @@ export class TicketComponent {
   /** Set when this screen was opened from a table that may still be free. */
   readonly tableId = computed(() => this.params().get('tableId') ?? '');
   readonly tableNotice = signal('');
-  readonly noteChips = NOTE_CHIPS;
+  readonly noteOptions = NOTE_OPTIONS;
+  /** The Notes dialog: `lineId` null means the note for the whole order. */
+  readonly noteDraft = signal<{ lineId: string | null; heading: string; text: string } | null>(null);
 
   readonly scope = computed(() => {
     const t = this.tenant.activeTenant(), o = this.outlets.selected(), u = this.auth.user();
@@ -171,7 +171,6 @@ export class TicketComponent {
       prices: this.http.get<EffectivePrices>(base + '/orders/effective-prices', { headers }),
       // The floor only names the table. If it cannot be read the menu and the ticket still work.
       floor: this.floor.get(scope.tenantId, scope.outletId).pipe(catchError(() => of(null as LiveTable[] | null))),
-      takeaways: this.floor.readTakeaways(scope).pipe(catchError(() => of([] as TakeawaySession[]))),
     }).subscribe({
       next: r => {
         try {
@@ -189,7 +188,13 @@ export class TicketComponent {
         if (!session && here?.status === 'occupied' && here.sessionId) void this.router.navigate(['/ticket/session', here.sessionId], { replaceUrl: true, queryParams: { outlet: scope.outletId } });
         else if (!session && here && here.status !== 'available') this.tableNotice.set('This table is being cleaned. Mark it ready from the floor before taking an order.');
         else this.tableNotice.set('');
-        this.takeaway.set((Array.isArray(r.takeaways) ? r.takeaways : []).find(t => validTakeaway(t) && t.sessionId === session) ?? null);
+        // A session that is not on a table may be a takeaway. Only then ask for takeaways, so outlets without takeaway never see a 404.
+        this.takeaway.set(null);
+        if (session && !this.table()) {
+          this.floor.readTakeaways(scope).pipe(catchError(() => of([] as TakeawaySession[]))).subscribe(list => {
+            if (this.session() === session) this.takeaway.set((Array.isArray(list) ? list : []).find(t => validTakeaway(t) && t.sessionId === session) ?? null);
+          });
+        }
         this.menuLoading.set(false);
       },
       error: (e: { status?: number; url?: string | null }) => {
@@ -237,11 +242,32 @@ export class TicketComponent {
 
   // ---- the new items ----
   step(lineId: string, quantity: number) { this.store.setQuantity(lineId, quantity); }
-  addNoteChip(lineId: string, current: string, chip: string) {
-    const parts = current.split(',').map(s => s.trim()).filter(Boolean);
-    this.store.setNote(lineId, parts.includes(chip) ? parts.filter(p => p !== chip).join(', ') : [...parts, chip].join(', '));
+  /** Typed quantity: a whole number from 1 to 99. Anything else puts the old number back. */
+  typeQuantity(lineId: string, input: HTMLInputElement, current: number) {
+    const n = Number(input.value.trim());
+    if (!Number.isInteger(n) || n < 1 || n > MAX_QUANTITY) { input.value = String(current); return; }
+    this.store.setQuantity(lineId, n);
   }
-  hasChip(current: string, chip: string) { return current.split(',').map(s => s.trim()).includes(chip); }
+  openNote(lineId: string | null, name = '') {
+    const text = lineId === null ? (this.store.cart().orderNote ?? '') : (this.store.cart().lines.find(l => l.lineId === lineId)?.notes ?? '');
+    this.noteDraft.set({ lineId, heading: lineId === null ? 'Note for the whole order' : `Note · ${name}`, text });
+  }
+  noteLimit() { return this.noteDraft()?.lineId === null ? MAX_ORDER_NOTE : MAX_NOTE; }
+  noteText(text: string) { this.noteDraft.update(d => d && { ...d, text: text.slice(0, this.noteLimit()) }); }
+  /** Picking a quick note adds it to what is typed; picking it again does nothing. */
+  pickNote(option: string) {
+    const d = this.noteDraft();
+    if (!d || !option) return;
+    const parts = d.text.split(',').map(s => s.trim()).filter(Boolean);
+    if (!parts.includes(option)) this.noteText([...parts, option].join(', '));
+  }
+  saveNote() {
+    const d = this.noteDraft();
+    if (!d) return;
+    if (d.lineId === null) this.store.setOrderNote(d.text.trim()); else this.store.setNote(d.lineId, d.text.trim());
+    this.noteDraft.set(null);
+  }
+  hasNote(text: string | undefined) { return !!text?.trim(); }
   repeatLast() {
     const result = repeatRound(this.lastRound(), this.dishes());
     this.store.addMany(result.lines);

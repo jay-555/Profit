@@ -21,7 +21,16 @@
 .tk-ticket h2 { margin: 0; font-size: 1rem; }
 .tk-section-head { display: flex; align-items: center; justify-content: space-between; }
 .tk-lines, .tk-sent-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.tk-line { display: grid; grid-template-columns: 1fr auto auto; gap: 6px 10px; align-items: center; }
+.tk-line { display: grid; grid-template-columns: auto 1fr auto auto; gap: 6px 10px; align-items: center; }
+.tk-x { width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted, #666); font: inherit; cursor: pointer; }
+.tk-x:hover:not(:disabled) { background: #FDECEC; color: #B3261E; }
+.tk-qty { width: 44px; height: 40px; text-align: center; border: 1px solid var(--border-strong); border-radius: 8px; font: inherit; font-variant-numeric: tabular-nums; }
+.tk-note-btn { grid-column: 2 / -1; justify-self: start; min-height: 30px; padding: 0 12px; border: 1px dashed var(--border-strong); border-radius: 999px; background: #fff; font: inherit; font-size: .8rem; cursor: pointer; }
+.tk-note-btn.on { border-style: solid; background: var(--accent-tint, #ECECFA); border-color: var(--accent-primary, #3B3FB0); }
+.tk-note-text { font-size: .8rem; color: var(--accent-ink, #2C2E80); overflow-wrap: anywhere; }
+.tk-order-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
+.tk-group select, .tk-group textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; font: inherit; }
+.tk-group select { min-height: 40px; }
 .tk-line-main { display: flex; flex-direction: column; }
 .tk-notes { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; }
 .tk-notes input, .tk-group input[type=text] { min-height: 40px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 8px; font: inherit; width: 100%; }

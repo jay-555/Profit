@@ -1,7 +1,7 @@
 import { CustomDish } from '../orders/order-customization';
 import {
   Cart, CartStorage, addLine, cartKey, cartTotal, changeQuantity, emptyCart, lineFor, loadCart, needsChoice, repeatRound, roundSent,
-  saveCart, sendBody, setNotes,
+  saveCart, loadCartFromJson, sendBody, setNotes, setOrderNote,
 } from './ticket-cart';
 import { DiningTicket, TicketRound } from './ticket.models';
 
@@ -59,6 +59,21 @@ describe('Table ticket cart', () => {
     expect(body.print).toBeTrue();
     expect(body.expectedSubtotal).toBe(400);
     expect(body.lines[0].notes).toBeNull();
+  });
+  it('adds the order note to every line, after the dish note', () => {
+    let cart: Cart = addLine(emptyCart(), lineFor(dish(), null, [], 1, 'No onion'));
+    cart = addLine(cart, lineFor(dish({ id: 'd2', name: 'Naan' }), null, []));
+    cart = setOrderNote(cart, ' Birthday ');
+    const notes = sendBody(cart, 'r', false).lines.map(l => l.notes);
+    expect(notes).toEqual(['No onion | ORDER: Birthday', 'ORDER: Birthday']);
+  });
+  it('caps the order note and keeps it through saving and loading, and old saved carts still load', () => {
+    const cart = setOrderNote(addLine(emptyCart(), lineFor(dish(), null, [])), 'x'.repeat(300));
+    expect(cart.orderNote!.length).toBe(200);
+    expect(loadCartFromJson(JSON.stringify(cart)).orderNote).toBe('x'.repeat(200));
+    const old = { lines: cart.lines, roundId: null };
+    expect(loadCartFromJson(JSON.stringify(old)).lines.length).toBe(1);
+    expect(loadCartFromJson(JSON.stringify(old)).orderNote).toBe('');
   });
   it('knows a round landed when the ticket already holds its id', () => {
     const ticket = { rounds: [{ orderId: 'r1' }] } as DiningTicket;
