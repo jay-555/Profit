@@ -14,3 +14,9 @@ button { min-height:44px; max-width:100%; white-space:normal; }
 section > button:not(.book-primary) { border:1px solid var(--border-strong); background:var(--bg-surface); border-radius:var(--radius-md); color:var(--ink-primary); margin-top:.5rem; }
 section > button:focus-visible, summary:focus-visible { outline:2px solid var(--accent-primary); outline-offset:2px; }
 .handoff { display:grid; gap:.35rem; padding:1rem; border-inline-start:4px solid currentColor; background:color-mix(in srgb,currentColor 6%,transparent); border-radius:.6rem; line-height:1.5; }
+.checkout-steps { display:flex; gap:.35rem; margin:0; padding:0; list-style:none; font-size:.78rem; font-weight:600; color:var(--ink-tertiary); }
+.checkout-steps li { flex:1; display:flex; align-items:center; gap:.35rem; padding:.4rem .5rem; border-radius:999px; background:var(--bg-muted); }
+.checkout-steps span { display:grid; place-items:center; width:18px; height:18px; border-radius:50%; background:var(--bg-surface); font-size:.7rem; }
+.checkout-steps [data-state=current] { color:#fff; background:var(--accent-primary); }
+.checkout-steps [data-state=current] span { color:var(--accent-primary); }
+.checkout-steps [data-state=done] { color:var(--accent-ink); background:var(--accent-tint); }

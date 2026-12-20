@@ -155,7 +155,8 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  await page.getByRole('region',{name:'Ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
  await page.goto(url);
  await panel.locator('button.order-choice').first().click();
- await checkout.getByRole('button',{name:'Preview bill',exact:true}).click();
+ await expect(checkout.getByRole('button',{name:'Preview bill',exact:true})).toHaveCount(0);
+ await expect(checkout.getByRole('list',{name:'Checkout steps'}).getByRole('listitem').first()).toHaveAttribute('aria-current','step');
  await expect(checkout).toContainText('CGST (2.5%)');
  await expect(checkout).toContainText('SGST (2.5%)');
  await expect(checkout).toContainText('₹131.26');
@@ -165,6 +166,7 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  await expect(checkout).toContainText('TEST/000000001');
  const payment=page.getByRole('region',{name:'Payment recording'});
  await expect(payment).toContainText('₹131.26');
+ await expect(checkout.getByRole('listitem').filter({hasText:'Payment'})).toHaveAttribute('aria-current','step');
  await expect(payment.getByRole('radio',{name:'Debit card'})).toHaveCount(0);
  await payment.getByRole('radio',{name:'Cash',exact:true}).check();
  await page.setViewportSize({width:360,height:800});
