@@ -22,8 +22,7 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
             await using var c = new NpgsqlConnection(connectionString);
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
-            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.BillingRead,ct);
-            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.BillingCheckout,ct);
+            await LiveDiningRepository.AuthorizeAll(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,[Permissions.BillingRead,Permissions.BillingCheckout],ct);
             var result=await CalculatePreviewAsync(c,tx,scope,request,_=>{},ct);
             await tx.CommitAsync(ct);
             return result;

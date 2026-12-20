@@ -103,7 +103,25 @@ export class TicketStore {
     if (this.sendState() === 'idle' && this.cart() !== next && this.refusal()) { this.error.set(''); this.refusal.set(''); }
     this.cart.set(next); if (this.scope) saveCart(this.storage, this.key(), next); }
 
-  async refresh(): Promise<void> {
+  private reloading: Promise<void> | null = null;
+  private reloadAgain = false;
+
+  /**
+   * Loads the ticket. Live updates often arrive in a burst (orders, kitchen, floor) right after a change, so calls made
+   * while a load is running share it and cause at most one more load afterwards; the returned promise settles after
+   * that last load, so callers always see the latest ticket.
+   */
+  refresh(): Promise<void> {
+    if (this.reloading) { this.reloadAgain = true; return this.reloading; }
+    const run = async () => {
+      try { do { this.reloadAgain = false; await this.load(); } while (this.reloadAgain); }
+      finally { this.reloading = null; }
+    };
+    this.reloading = run();
+    return this.reloading;
+  }
+
+  private async load(): Promise<void> {
     if (!this.scope || !this.session) return;
     const scope = this.scope, session = this.session;
     this.loading.set(true);

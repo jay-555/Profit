@@ -1,6 +1,6 @@
 import { HttpErrorResponse, HttpResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { Observable, of, throwError } from 'rxjs';
+import { Observable, Subject, of, throwError } from 'rxjs';
 import { CustomDish } from '../orders/order-customization';
 import { lineFor } from './ticket-cart';
 import { DiningTicket, SendRoundResponse } from './ticket.models';
@@ -32,6 +32,27 @@ describe('Table ticket store', () => {
     store = TestBed.inject(TicketStore);
   });
   const start = async () => { await store.open(scope, 's'); store.add(lineFor(dish, null, [])); };
+
+  it('shares a ticket load with live updates that arrive while it runs, then loads once more', async () => {
+    await store.open(scope, 's');
+    api.ticket.calls.reset();
+    const pending: Subject<DiningTicket>[] = [];
+    api.ticket.and.callFake(() => { const s = new Subject<DiningTicket>(); pending.push(s); return s; });
+    const burst = [store.refresh(), store.refresh(), store.refresh(), store.refresh()];
+    expect(api.ticket).toHaveBeenCalledTimes(1);
+    pending[0].next(ticket()); pending[0].complete();
+    await Promise.resolve(); await Promise.resolve();
+    expect(api.ticket).toHaveBeenCalledTimes(2);
+    pending[1].next(ticket(['r'])); pending[1].complete();
+    await Promise.all(burst);
+    // Every caller waited for the last load, so all of them see the newest ticket.
+    expect(store.ticket()?.rounds.length).toBe(1);
+    expect(api.ticket).toHaveBeenCalledTimes(2);
+    api.ticket.and.returnValue(of(ticket(['r', 'q'])));
+    await store.refresh();
+    expect(api.ticket).toHaveBeenCalledTimes(3);
+    expect(store.ticket()?.rounds.length).toBe(2);
+  });
 
   it('sends the items once, clears the cart and shows the new round', async () => {
     await start();

@@ -152,6 +152,16 @@ public sealed class DiningTicketIntegrationTests
             await Sql("UPDATE public.menu_items SET is_available=true WHERE id=@m",("m",chaas));
             Assert.Equal(3L,await Orders());
 
+            // All lines are saved in one round trip, but the answer is still the first problem in line order and nothing is saved.
+            var badOption=await Send(new(Guid.NewGuid(),[Line(naan,1),Line(dal,1,null,Guid.NewGuid())],null,false));
+            Assert.Equal("item_unavailable",badOption.Code);Assert.StartsWith("Invalid modifier selection.",badOption.Error);
+            await Sql("UPDATE public.menu_items SET is_available=false WHERE id=@m",("m",chaas));
+            Assert.StartsWith("Invalid modifier selection.",(await Send(new(Guid.NewGuid(),[Line(dal,1,null,Guid.NewGuid()),Line(chaas,1)],null,false))).Error);
+            Assert.StartsWith("Menu item or variant unavailable",(await Send(new(Guid.NewGuid(),[Line(chaas,1),Line(dal,1,null,butter)],null,false))).Error);
+            await Sql("UPDATE public.menu_items SET is_available=true WHERE id=@m",("m",chaas));
+            Assert.Equal(3L,await Orders());
+            Assert.Equal(0L,await Count("SELECT count(*) FROM public.restaurant_order_item_modifiers WHERE outlet_id=@o AND order_item_id NOT IN (SELECT id FROM public.restaurant_order_items)"));
+
             // A dish without an active kitchen station is refused and nothing is saved.
             Assert.Equal("no_station",(await Send(new(Guid.NewGuid(),[Line(orphan,1)],null,false))).Code);
             Assert.Equal(3L,await Orders());

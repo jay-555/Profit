@@ -84,13 +84,58 @@ public sealed partial class OrderRepository
     /// <summary>Snapshots one priced line and its modifiers from the current catalog. Returns an error message when the item, variant or selection is not orderable.</summary>
     private async Task<string?> InsertLineSnapshotAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,Guid item,Guid menuItem,Guid? variantId,int quantity,string? notes,Guid[] ids,CancellationToken ct)
     {
+        var (insertCommand,snapshotCommand)=LineSnapshotCommands(c,tx,tenant,outlet,order,item,menuItem,variantId,quantity,notes,ids);
+        await using var insert=insertCommand;
+        await using var snapshot=snapshotCommand;
+        if(await insert.ExecuteNonQueryAsync(ct)!=1) return UnavailableLine;
+        if((bool)(await snapshot.ExecuteScalarAsync(ct))! == false) return InvalidModifiers;
+        return null;
+    }
+
+    private const string UnavailableLine="Menu item or variant unavailable or invalid.";
+    private const string InvalidModifiers="Invalid modifier selection.";
+
+    /// <summary>
+    /// Snapshots several lines with one round trip: each line's insert and modifier snapshot go out in one batch, in line order.
+    /// The answer is the first problem in that order, as if the lines were saved one by one.
+    /// </summary>
+    private async Task<string?> InsertLineSnapshotsAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,IReadOnlyList<SendRoundLine> lines,CancellationToken ct)
+    {
+        await using var batch=new NpgsqlBatch(c,tx);
+        foreach(var line in lines){
+            var (insert,snapshot)=LineSnapshotCommands(c,tx,tenant,outlet,order,line.LineId,line.MenuItemId,line.VariantId,line.Quantity,line.Notes,line.ModifierOptionIds.ToArray());
+            foreach(var cmd in new[]{insert,snapshot}){
+                await using(cmd){
+                    var step=new NpgsqlBatchCommand(cmd.CommandText);
+                    foreach(NpgsqlParameter parameter in cmd.Parameters) step.Parameters.Add(parameter.Clone());
+                    batch.BatchCommands.Add(step);
+                }
+            }
+        }
+        // Read every result first so each insert's row count is known, then report the first problem in line order.
+        var snapshots=new List<bool>();
+        await using(var rd=await batch.ExecuteReaderAsync(ct)){
+            do{
+                if(rd.FieldCount>0) snapshots.Add(await rd.ReadAsync(ct) && rd.GetBoolean(0));
+            }while(await rd.NextResultAsync(ct));
+        }
+        if(snapshots.Count!=lines.Count) throw new InvalidOperationException("Line snapshot results missing.");
+        for(var i=0;i<lines.Count;i++){
+            if(batch.BatchCommands[2*i].RecordsAffected!=1) return UnavailableLine;
+            if(!snapshots[i]) return InvalidModifiers;
+        }
+        return null;
+    }
+
+    private (NpgsqlCommand Insert,NpgsqlCommand Snapshot) LineSnapshotCommands(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,Guid item,Guid menuItem,Guid? variantId,int quantity,string? notes,Guid[] ids)
+    {
         NpgsqlCommand Sql(string sql){
             var cmd=Scoped(c,tx,tenant,outlet,EffectiveSql(sql));
             cmd.Parameters.AddWithValue("order",order);cmd.Parameters.AddWithValue("item",item);
             return cmd;
         }
         // Variant price is absolute; base-item outlet overrides do not override variant prices.
-        await using var insert=Sql("""
+        var insert=Sql("""
             INSERT INTO public.restaurant_order_items(id,order_id,tenant_id,outlet_id,menu_item_id,variant_id,item_name,variant_name,tax_category,unit_price,quantity,notes)
             SELECT @item,@order,@tenant,@outlet,m.id,v.id,m.name,v.name,m.tax_category,CASE WHEN v.id IS NOT NULL THEN v.price ELSE coalesce(o.price_override,m.base_price) END,@quantity,@notes
             FROM public.menu_items m JOIN public.menu_categories k ON k.id=m.category_id AND k.tenant_id=m.tenant_id
@@ -107,9 +152,9 @@ public sealed partial class OrderRepository
         insert.Parameters.AddWithValue("variant",NpgsqlTypes.NpgsqlDbType.Uuid,(object?)variantId??DBNull.Value);
         insert.Parameters.AddWithValue("quantity",quantity);
         insert.Parameters.AddWithValue("notes",NpgsqlTypes.NpgsqlDbType.Text,(object?)notes??DBNull.Value);
-        if(await insert.ExecuteNonQueryAsync(ct)!=1) return "Menu item or variant unavailable or invalid.";
         // Validate group counts and selected options in the same statement that snapshots them.
-        await using var snapshot=Sql("""
+        // Modifiers are only saved for a line whose insert landed (in a batch the snapshot runs even when it did not).
+        var snapshot=Sql("""
             WITH groups AS (
                 SELECT id,name,min_selections,max_selections FROM public.modifier_groups
                 WHERE tenant_id=@tenant AND menu_item_id=@menu
@@ -125,14 +170,14 @@ public sealed partial class OrderRepository
             ), saved AS (
                 INSERT INTO public.restaurant_order_item_modifiers(order_item_id,tenant_id,outlet_id,modifier_option_id,group_name,option_name,unit_price)
                 SELECT @item,@tenant,@outlet,s.id,s.group_name,s.name,s.price FROM selected s CROSS JOIN valid WHERE valid.ok
+                  AND EXISTS(SELECT 1 FROM public.restaurant_order_items li WHERE li.id=@item AND li.order_id=@order AND li.tenant_id=@tenant AND li.outlet_id=@outlet)
                 RETURNING id
             )
             SELECT ok AND (SELECT count(*) FROM saved)=cardinality(@ids) FROM valid
             """);
         snapshot.Parameters.AddWithValue("menu",menuItem);
         snapshot.Parameters.AddWithValue("ids",ids);
-        if((bool)(await snapshot.ExecuteScalarAsync(ct))! == false) return "Invalid modifier selection.";
-        return null;
+        return (insert,snapshot);
     }
     private async Task<OrderDataResult> Data(Guid tenant,Guid outlet,Guid actor,bool write,Func<NpgsqlConnection,NpgsqlTransaction,Task<OrderDataResult>> work,CancellationToken ct){
         try{
@@ -140,7 +185,7 @@ public sealed partial class OrderRepository
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(write?System.Data.IsolationLevel.ReadCommitted:System.Data.IsolationLevel.RepeatableRead,ct);
             await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,write ? Permissions.OrdersUpdate : Permissions.OrdersRead,ct);
-            if(write){await CatalogTransactionLock.Acquire(c,tx,tenant,ct);await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);}
+            if(write) await CatalogTransactionLock.AcquireWithOutlet(c,tx,tenant,outlet,ct);
             var result=await work(c,tx);
             if(result.StatusCode==200) await tx.CommitAsync(ct);
             return result;
