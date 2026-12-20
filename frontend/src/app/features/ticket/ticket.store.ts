@@ -8,7 +8,7 @@ import { SendQueue } from './send-queue';
 import { CancelItemBody, DiningTicket, normaliseTicket } from './ticket.models';
 import {
   CART_STORAGE, Cart, CartLine, addLine, cartCount, cartKey, cartTotal, changeQuantity, emptyCart, loadCart, newId,
-  removeLine, roundSent, saveCart, sendBody, setNotes,
+  removeLine, roundSent, saveCart, sendBody, setNotes, setOrderNote,
 } from './ticket-cart';
 
 export { CART_STORAGE };
@@ -141,6 +141,7 @@ export class TicketStore {
   addMany(lines: CartLine[]): void { if (!this.locked()) this.setCart(lines.reduce(addLine, this.cart())); }
   setQuantity(lineId: string, quantity: number): void { if (!this.locked()) this.setCart(changeQuantity(this.cart(), lineId, quantity)); }
   setNote(lineId: string, notes: string): void { if (!this.locked()) this.setCart(setNotes(this.cart(), lineId, notes)); }
+  setOrderNote(note: string): void { if (!this.locked()) this.setCart(setOrderNote(this.cart(), note)); }
   remove(lineId: string): void { if (!this.locked()) this.setCart(removeLine(this.cart(), lineId)); }
   clear(): void { if (!this.locked()) this.setCart(emptyCart()); }
 

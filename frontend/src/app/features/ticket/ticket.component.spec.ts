@@ -22,6 +22,7 @@ describe('Table ticket screen', () => {
   let fixture: ComponentFixture<TicketComponent>;
   let http: HttpTestingController;
   let floorFails = false;
+  let takeawayReads = 0;
   const grants = signal<string[]>(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']);
 
   const round = (status: string) => ({ orderId: 'r1', kotNumber: 1, status: 'confirmed', sentBy: 'u', sentAt: null, kitchenTickets: [{ id: 'kt1', stationId: 'st', stationName: 'Tandoor', status: 'queued', version: 0 }], prints: [{ ticketId: 'kt1', jobs: 1, lastStatus: 'queued', lastAt: '2026-12-20T10:00:00Z' }],
@@ -38,7 +39,7 @@ describe('Table ticket screen', () => {
         { provide: TenantService, useValue: { activeTenant: () => ({ tenantId: 't' }) } },
         { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'o', tenantId: 't', isActive: true }) } },
         { provide: AuthService, useValue: { user: () => ({ id: 'u' }) } },
-        { provide: LiveTablesService, useValue: { get: () => floorFails ? throwError(() => ({ status: 503 })) : of([{ tableId: 'x', areaId: 'a', areaName: 'Patio', label: 'T4', seats: 4, status: 'occupied', version: 1, sessionId: 's1', guestCount: 3 }]), readTakeaways: () => of([]) } },
+        { provide: LiveTablesService, useValue: { get: () => floorFails ? throwError(() => ({ status: 503 })) : of([{ tableId: 'x', areaId: 'a', areaName: 'Patio', label: 'T4', seats: 4, status: 'occupied', version: 1, sessionId: 's1', guestCount: 3 }]), readTakeaways: () => { takeawayReads++; return of([]); } } },
         { provide: CART_STORAGE, useValue: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }],
     });
     TestBed.overrideProvider(LiveTablesRealtimeService, { useValue: { connect: () => () => {} } });
@@ -62,7 +63,7 @@ describe('Table ticket screen', () => {
   const text = () => (fixture.nativeElement as HTMLElement).textContent ?? '';
   const button = (label: string) => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button, a')).find(b => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
 
-  afterEach(() => { floorFails = false; grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']); });
+  afterEach(() => { floorFails = false; takeawayReads = 0; grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']); });
 
   it('says which menu call was refused when a login cannot read the menu', async () => {
     await open('', [], 403);
@@ -108,6 +109,67 @@ describe('Table ticket screen', () => {
     const req = http.expectOne(r => r.url.endsWith('/dining/sessions/s1/rounds'));
     expect(req.request.body.print).toBeTrue();
     expect(req.request.body.lines.length).toBe(1);
+    req.flush({ replayed: false, ticket: { sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 120, unsentDraftCount: 0, rounds: [] } }, { status: 201, statusText: 'Created' });
+  });
+  const addDal = () => { (fixture.nativeElement.querySelector('.tk-dish') as HTMLButtonElement).click(); fixture.detectChanges(); };
+  const q = <T extends Element>(sel: string) => (fixture.nativeElement as HTMLElement).querySelector(sel) as unknown as T;
+
+  it('does not ask for takeaway tokens when the ticket belongs to a table', async () => {
+    await open();
+    expect(takeawayReads).toBe(0);
+    expect(text()).toContain('T4');
+  });
+  it('removes an item with one tap on the cross, keeping minus and plus', async () => {
+    await open();
+    addDal();
+    expect(q<HTMLButtonElement>('button[aria-label="One less Dal Tadka"]')).toBeTruthy();
+    expect(q<HTMLButtonElement>('button[aria-label="One more Dal Tadka"]')).toBeTruthy();
+    q<HTMLButtonElement>('button.tk-x').click();
+    fixture.detectChanges();
+    expect(text()).toContain('Tap a dish to add it.');
+  });
+  it('lets staff type the quantity and puts the old number back when it is not a whole number from 1 to 99', async () => {
+    await open();
+    addDal();
+    const input = () => q<HTMLInputElement>('input.tk-qty');
+    input().value = '12'; input().dispatchEvent(new Event('change')); fixture.detectChanges();
+    expect(input().value).toBe('12');
+    expect(text()).toContain('1,440');
+    input().value = '0'; input().dispatchEvent(new Event('change')); fixture.detectChanges();
+    expect(input().value).toBe('12');
+    input().value = '2.5'; input().dispatchEvent(new Event('change')); fixture.detectChanges();
+    expect(input().value).toBe('12');
+    input().value = '120'; input().dispatchEvent(new Event('change')); fixture.detectChanges();
+    expect(input().value).toBe('12');
+  });
+  it('keeps the note box and chips off the row and opens a Notes dialog with a dropdown and free text', async () => {
+    await open();
+    addDal();
+    expect(q('.tk-line .tk-chips')).toBeNull();
+    expect(q('.tk-notes')).toBeNull();
+    const notes = Array.from(fixture.nativeElement.querySelectorAll('button.tk-note-icon') as NodeListOf<HTMLButtonElement>).find(b => b.getAttribute('aria-label') === 'Note for Dal Tadka')!;
+    notes.click(); fixture.detectChanges();
+    const select = q<HTMLSelectElement>('app-modal select');
+    expect(Array.from(select.options).map(o => o.text)).toContain('Less spicy');
+    select.value = 'Less spicy'; select.dispatchEvent(new Event('change')); fixture.detectChanges();
+    const area = q<HTMLTextAreaElement>('app-modal textarea');
+    expect(area.value).toBe('Less spicy');
+    area.value = 'Less spicy, table near window'; area.dispatchEvent(new Event('input')); fixture.detectChanges();
+    button('Done')!.click(); fixture.detectChanges();
+    expect(text()).toContain('Less spicy, table near window');
+    expect(q('.tk-line .tk-note-icon.on')).toBeTruthy();
+    expect(text()).not.toContain('Repeat last round');
+  });
+  it('sends one note per dish and one note for the whole order', async () => {
+    await open();
+    addDal();
+    const noteBtn = (label: string) => fixture.nativeElement.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement;
+    const write = (value: string) => { const a = q<HTMLTextAreaElement>('app-modal textarea'); a.value = value; a.dispatchEvent(new Event('input')); fixture.detectChanges(); button('Done')!.click(); fixture.detectChanges(); };
+    noteBtn('Note for Dal Tadka').click(); fixture.detectChanges(); write('No onion');
+    noteBtn('Note for the whole order').click(); fixture.detectChanges(); write('Birthday table');
+    button('KOT & Print')!.click();
+    const req = http.expectOne(r => r.url.endsWith('/dining/sessions/s1/rounds'));
+    expect(req.request.body.lines[0].notes).toBe('No onion | ORDER: Birthday table');
     req.flush({ replayed: false, ticket: { sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 120, unsentDraftCount: 0, rounds: [] } }, { status: 201, statusText: 'Created' });
   });
   it('hides send buttons from staff who cannot create orders and kitchen tickets', async () => {

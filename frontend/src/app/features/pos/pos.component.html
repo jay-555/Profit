@@ -1,79 +1,16 @@
 <section class="pos-page">
- <header class="pos-header"><div><p class="book-note">OPERATIONS · POS</p><h1 class="book-title">Point of Sale</h1></div><span class="demo-tag">{{serviceMode()==='takeaway'?'Takeaway workspace':'Dine-in workspace'}}</span></header>
- <p class="demo-banner" role="status">Select an active dining session to open the live menu and order workspace. Orders are saved to the server when the service is enabled.</p>
+ <header class="pos-header"><div><p class="book-note">OPERATIONS · POS</p><h1 class="book-title">Point of Sale</h1></div></header>
  @if(!allowed()){<p role="alert">POS access is unavailable.</p>}
  @else if(!scope()){<section class="book-card"><h2>{{outlets.loading()?'Loading outlet…':'Select an outlet'}}</h2><p>Choose an accessible outlet using the restaurant header.</p>@if(outlets.error()){<p role="alert">{{outlets.error()}}</p>}</section>}
  @else{
  <div class="pos-context book-card">
   <div><small>Active outlet</small><strong>{{outlets.selected()?.name}}</strong></div>
   <div class="mode" role="group" aria-label="Service mode">
-    <button type="button" [attr.aria-pressed]="serviceMode()==='dine-in'" (click)="serviceMode.set('dine-in')">Dine-in</button>
-    <button type="button" [attr.aria-pressed]="serviceMode()==='takeaway'" (click)="serviceMode.set('takeaway');reset()">Takeaway</button>
+    <button type="button" [attr.aria-pressed]="serviceMode()==='dine-in'" (click)="openFloor()">Dine-in</button>
+    <button type="button" [attr.aria-pressed]="serviceMode()==='takeaway'">Takeaway</button>
     <button type="button" disabled>Delivery</button>
   </div>
-  @if(serviceMode()==='takeaway'){
-    @if(diningScope();as ctx){@if(userId();as uid){<app-takeaway-panel [scope]="ctx" [userId]="uid" [canOpen]="canOpen()" [canCustomer]="canCustomer()" />}}
-  }@else if(serviceMode()==='dine-in'){
-    <div class="areas" role="group" aria-label="Dining areas">
-      <button type="button" [attr.aria-pressed]="!area()" [disabled]="opening()||!!floor()?.loading" (click)="area.set('')">All</button>
-      @for(a of areas(); track a.id){
-        <button type="button" [attr.aria-pressed]="area()===a.id" [disabled]="opening()||!!floor()?.loading" (click)="area.set(a.id)">{{a.name}}</button>
-      }
-    </div>
-    @if(floor()?.loading && !rows().length){<app-page-state kind="loading" heading="Loading dining tables…" />}
-    @else if(floor()?.error){<app-page-state kind="error" heading="Dining tables could not load" [detail]="floor()?.error ?? ''" actionLabel="Try again" (action)="refreshFloor()" />}
-    @else if(floor() && !rows().length){<app-page-state kind="empty" heading="No dining tables yet" detail="Add tables for this outlet in Setup to start taking dine-in orders." />}
-    @else if(rows().length){
-      <app-floor-filter [tables]="areaTables()" [disabled]="opening()||!!floor()?.loading"
-        [status]="status()" (statusChange)="status.set($event)"
-        [query]="query()" (queryChange)="query.set($event)" />
-      @if(!visibleTables().length){
-        <app-page-state kind="empty" heading="No matching tables" actionLabel="Clear filters" (action)="clearFilters()" />
-      } @else {
-        <div class="live-grid">
-          @for(t of visibleTables(); track t.tableId){
-            <div class="live-tile">
-            <button type="button" class="live-table" [attr.data-status]="t.status" [attr.aria-pressed]="table()===t.tableId"
-              [disabled]="t.status==='cleaning'||opening()||!!floor()?.loading" (click)="selectTable(t.tableId)">
-              <strong>{{t.label}}</strong>
-              <span>{{t.seats}} seats</span>
-              <span class="live-status">{{t.status}}</span>
-              @if(t.guestCount!==null){<span>{{t.guestCount}} session guests</span>}
-              <span class="table-action">{{t.status==='occupied'?'Resume order':'Seat guests'}}</span>
-            </button>
-            <button type="button" class="table-details" [disabled]="t.status==='cleaning'||opening()||!!floor()?.loading" (click)="showDetails(t.tableId)">Table details</button>
-            </div>
-          }
-        </div>
-      }
-    }
-  }
-  @if(serviceMode()==='dine-in'){
-  <button type="button" [disabled]="opening()||!!floor()?.loading" (click)="refreshFloor()">Refresh tables</button>
-  <button type="button" [disabled]="opening()" (click)="reset()">Clear selection</button>
-  }
+  @if(diningScope();as ctx){@if(userId();as uid){<app-takeaway-panel [scope]="ctx" [userId]="uid" [canOpen]="canOpen()" [canCustomer]="canCustomer()" />}}
  </div>
- @if(selectedTable();as t){
- <section class="book-card pos-session"><h2>{{t.label}} · {{t.status}}</h2>
- @if(t.status==='available'&&canOpen()){
- <p>Seat guests to start the order.</p>
- <label>Number of guests<input class="desk-input" type="number" min="1" [max]="t.seats" [value]="guests()" [disabled]="opening()" (input)="guests.set($any($event.target).valueAsNumber)"></label>
- @if(canCustomer()){ @if(diningScope();as ctx){<app-dining-customer [scope]="ctx" [autoLookup]="true" [contextKey]="(scope() ?? '') + ':' + t.tableId + ':' + t.version" [disabled]="opening()||!!floor()?.loading||!!floor()?.error" (customerChange)="customer.set($event)" (onboardingBlocked)="customerBlocked.set($event)" />}}
- <button class="book-primary" type="button" [disabled]="opening()||!!floor()?.loading||!!floor()?.error||(canCustomer()&&customerBlocked())||guests()<1||guests()>t.seats||guests()%1!==0" (click)="openSession()">Open dining session</button>
- }@else if(t.status==='occupied'&&session()){
- <p>{{t.guestCount}} session guests</p>
- @if(canReadCustomer()){
-   @if(sessionCustomer();as state){
-     @if(state.state==='loading'){<p role="status">Loading session customer…</p>}
-     @else if(state.state==='error'){<p role="alert">Session customer could not be verified.</p><button type="button" (click)="refreshSessionCustomer()">Retry customer details</button>}
-     @else if(state.customer;as linked){<section aria-label="Linked customer"><strong>Customer already linked</strong><p>{{linked.name||'Name not provided'}}</p><small>{{linked.phone}}</small><p>Additional orders reuse this customer.</p></section>}
-     @else if(canCustomer()){ @if(diningScope();as ctx){<app-dining-customer [scope]="ctx" [sessionId]="session()!" [autoLookup]="true" [contextKey]="sessionCustomerKey()" [disabled]="opening()||!!floor()?.loading||!!floor()?.error" (attached)="refreshSessionCustomer()" />}}
-   }
- }
- @if(diningScope();as ctx){<a [routerLink]="['/pos/session',session()]" [queryParams]="{outlet:ctx.outletId}">Resume order</a>}
- }@else{<p>Opening this table requires table management permission.</p>}
- </section>}
- @if(diningNotice()){<p role="status">{{diningNotice()}}</p>}
- @if(!session()&&serviceMode()==='dine-in'){<section class="book-card pos-session"><h2>Start or resume an order</h2><p>Select an occupied table or open an available table to continue to the live menu and cart.</p></section>}
  }
 </section>
