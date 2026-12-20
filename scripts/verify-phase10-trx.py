@@ -15,6 +15,7 @@ required = {
     "TokensReplayOrdersAndClosure",
     "TableTicketSendsRetriesAndRefusals",
     "SentItemsAreCancelledBillCorrectlyWithApproval",
+    "OneBillCoversEveryKotOnTheTableThenIsPaidAndSettled",
 }
 root = ET.parse(sys.argv[1]).getroot()
 rows = root.findall(".//{*}UnitTestResult")

@@ -146,12 +146,18 @@
               {{ store.sendState() === 'sending' ? 'Sending…' : 'KOT & Print' }}
             </button>
           }
-          @if (canBill()) { <a class="tk-bill" [routerLink]="billLink()" [queryParams]="{ outlet: scope()?.outletId, bill: 1 }">Bill</a> }
+          @if (canBill()) { <button type="button" class="tk-bill" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="billOpen.set(true)">Bill</button> }
         </div>
       </footer>
     </aside>
   </div>
 </section>
+
+<app-modal [open]="billOpen()" [heading]="'Bill · ' + title()" (closed)="billOpen.set(false)">
+  @if (billOpen() && scope(); as sc) {
+    <app-table-bill [scope]="sc" [session]="session()" [pendingItems]="store.cart().lines.length" (settled)="reload()" />
+  }
+</app-modal>
 
 <app-modal [open]="!!cancelDraft()" [heading]="'Cancel ' + (cancelDraft()?.line?.itemName ?? '')" (closed)="cancelDraft()?.busy ? null : cancelDraft.set(null)">
   @if (cancelDraft(); as d) {

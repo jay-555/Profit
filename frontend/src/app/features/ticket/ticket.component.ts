@@ -12,6 +12,7 @@ import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtim
 import { LiveTable, LiveTablesService, TakeawaySession, validTakeaway } from '../../core/tenant/live-tables.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
+import { TableBillComponent } from './table-bill.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
 import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
@@ -44,7 +45,7 @@ interface Choice { dish: CustomDish; variantId: string | null; optionIds: string
 @Component({
   selector: 'app-ticket',
   standalone: true,
-  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe],
+  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, TableBillComponent],
   providers: [TicketStore, LiveTablesRealtimeService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './ticket.component.html',
@@ -119,6 +120,7 @@ export class TicketComponent {
     if (t) return `${t.areaName}${t.guestCount ? ` · ${t.guestCount} guests` : ''}`;
     return k?.customerName ?? '';
   });
+  readonly billOpen = signal(false);
   readonly billLink = computed(() => ['/pos/session', this.session()]);
 
   readonly lineTotal = lineTotal;
