@@ -151,6 +151,18 @@ export class OrderWorkspaceComponent {
   beforeUnload(event:BeforeUnloadEvent){if(!this.canLeave()){event.preventDefault();event.returnValue='';}}
   discardEdits(){if(this.store.busy())return;this.noteDrafts.set({});this.customization.set(null);this.review.set(null);}
 
+  /** Order id waiting to be dispatched after a one-tap Send to kitchen confirms it. */
+  readonly sendAfterConfirm=signal<string|null>(null);
+  readonly canSendInOneTap=computed(()=>!this.isWaiter&&this.permissions.hasAllPermissions(['orders:update','kot:create']));
+  async sendToKitchen(){
+    const d=this.details();
+    if(!d||d.order.status!=='draft'||!d.items.length||!this.canSendInOneTap()||this.sendAfterConfirm())return;
+    this.beginReview('confirm');
+    if(!this.review())return;
+    this.sendAfterConfirm.set(d.order.id);
+    await this.submitReview();
+    if(this.details()?.order.id!==d.order.id||this.details()?.order.status!=='confirmed')this.sendAfterConfirm.set(null);
+  }
   beginReview(action:'confirm'|'cancel'){
     const d=this.details(),context=this.context();
     if((this.isWaiter&&this.remoteDirty())||this.unsaved()||!context||(action==='cancel'?!this.canCancel():!this.canEdit())||!d||(action==='confirm'&&!d.items.length))return;

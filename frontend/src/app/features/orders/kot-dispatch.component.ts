@@ -57,6 +57,9 @@ export class KotDispatchComponent {
   readonly waiterMode=input(false);
   readonly itemCount=input<number|null>(null);
   readonly subtotal=input<number|null>(null);
+  /** Set by the order workspace after a one-tap Send to kitchen: dispatch as soon as the confirmed order is ready. */
+  readonly autoSend=input(false);
+  readonly autoSendStarted=output<void>();
   readonly dispatched=output<void>();
   readonly busy=signal(false);
   readonly review=signal(false);
@@ -72,6 +75,10 @@ export class KotDispatchComponent {
     try{const raw=localStorage.getItem(key);if(raw){const a=JSON.parse(raw) as Attempt;if(!uuid.test(a.id)||!Number.isSafeInteger(a.version)||a.version<0||(a.tickets!==undefined&&!validTickets(a.tickets)))throw new Error('Invalid recovery');this.attempt.set(a);}}
     catch{this.storageFailed.set(true);this.error.set('Kitchen recovery storage unavailable or invalid. Dispatch blocked.');}
   });});}
+  private readonly autoSender=effect(()=>{
+    if(!this.autoSend()||this.busy()||this.disabled()||this.storageFailed()||this.alreadyDispatched()||this.attempt()?.tickets)return;
+    untracked(()=>{this.autoSendStarted.emit();this.review.set(true);void this.send();});
+  });
   async send(){
     if(this.busy()||this.disabled()||this.storageFailed()||(this.waiterMode()&&this.staleAttempt())||!this.review()||this.attempt()?.tickets||(this.alreadyDispatched()&&(this.waiterMode()||!this.attempt())))return;
     const key=this.key(),scope=this.scope(),orderId=this.orderId();
