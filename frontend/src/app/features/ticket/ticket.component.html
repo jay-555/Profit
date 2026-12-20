@@ -63,16 +63,13 @@
       <section aria-labelledby="tk-new">
         <div class="tk-section-head">
           <h2 id="tk-new">New</h2>
-          @if (canSend() && lastRound() && !store.locked()) { <button type="button" class="tk-quiet" (click)="repeatLast()">Repeat last round</button> }
+          @if (store.cart().lines.length) {
+            <button type="button" class="tk-quiet tk-note-icon" [class.on]="hasNote(store.cart().orderNote)" [disabled]="store.locked()" (click)="openNote(null)"
+              aria-label="Note for the whole order" title="Note for the whole order">📝</button>
+          }
         </div>
-        @if (skipped().length) { <p class="tk-muted">Not available now: {{ skipped().join(', ') }}</p> }
         @if (!store.cart().lines.length) { <p class="tk-muted">Tap a dish to add it.</p> }
-        @if (store.cart().lines.length) {
-          <div class="tk-order-note">
-            <button type="button" class="tk-quiet tk-note-btn" [class.on]="hasNote(store.cart().orderNote)" [disabled]="store.locked()" (click)="openNote(null)">{{ hasNote(store.cart().orderNote) ? 'Edit order note' : 'Note for whole order' }}</button>
-            @if (hasNote(store.cart().orderNote)) { <span class="tk-note-text">{{ store.cart().orderNote }}</span> }
-          </div>
-        }
+        @if (hasNote(store.cart().orderNote)) { <p class="tk-order-note"><span class="tk-muted">Whole order:</span> <span class="tk-note-text">{{ store.cart().orderNote }}</span></p> }
         <ul class="tk-lines">
           @for (l of store.cart().lines; track l.lineId) {
             <li class="tk-line">
@@ -89,7 +86,7 @@
                 <button type="button" [disabled]="store.locked() || l.quantity >= 99" (click)="step(l.lineId, l.quantity + 1)" [attr.aria-label]="'One more ' + l.name">+</button>
               </div>
               <span class="tk-money">{{ lineTotal(l) | currency:'INR':'symbol':'1.0-2' }}</span>
-              <button type="button" class="tk-quiet tk-note-btn" [class.on]="hasNote(l.notes)" [disabled]="store.locked()" (click)="openNote(l.lineId, l.name)">{{ hasNote(l.notes) ? 'Edit note' : 'Notes' }}</button>
+              <button type="button" class="tk-quiet tk-note-icon" [class.on]="hasNote(l.notes)" [disabled]="store.locked()" (click)="openNote(l.lineId, l.name)" [attr.aria-label]="'Note for ' + l.name" title="Note">📝</button>
             </li>
           }
         </ul>

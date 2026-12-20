@@ -19,7 +19,7 @@ import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
 import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
 import { EffectivePrices, browseMenu, browseWaiterMenu } from '../orders/order-menu';
-import { MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, lineFor, lineTotal, needsChoice, newId, repeatRound } from './ticket-cart';
+import { MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, lineFor, lineTotal, needsChoice, newId } from './ticket-cart';
 import { CANCEL_REASONS, CancelReason, TicketLine, TicketRound } from './ticket.models';
 import { TicketStore } from './ticket.store';
 
@@ -95,7 +95,6 @@ export class TicketComponent {
   readonly category = signal('');
   readonly search = signal('');
   readonly choice = signal<Choice | null>(null);
-  readonly skipped = signal<string[]>([]);
   readonly cancelDraft = signal<CancelDraft | null>(null);
   readonly cancelReasons = CANCEL_REASONS;
 
@@ -106,7 +105,6 @@ export class TicketComponent {
   readonly sentRounds = computed(() => (this.store.ticket()?.rounds ?? []).filter(r => r.status !== 'draft'));
   /** Older items left on this table by the previous screens that were never sent to the kitchen. */
   readonly olderRounds = computed(() => (this.store.ticket()?.rounds ?? []).filter(r => r.status === 'draft' && r.lines.length));
-  readonly lastRound = computed(() => this.sentRounds().at(-1));
   readonly sentSubtotal = computed(() => this.store.ticket()?.subtotal ?? 0);
   readonly olderSubtotal = computed(() => this.olderRounds().reduce((sum, r) => sum + r.lines.reduce((t, l) => t + l.lineTotal, 0), 0));
   readonly grandTotal = computed(() => this.sentSubtotal() + this.olderSubtotal() + this.store.total());
@@ -268,11 +266,6 @@ export class TicketComponent {
     this.noteDraft.set(null);
   }
   hasNote(text: string | undefined) { return !!text?.trim(); }
-  repeatLast() {
-    const result = repeatRound(this.lastRound(), this.dishes());
-    this.store.addMany(result.lines);
-    this.skipped.set(result.skipped);
-  }
 
   // ---- cancelling something already sent ----
   /** Cooking has started, so the guest may still be charged and a manager must approve. */
@@ -329,7 +322,6 @@ export class TicketComponent {
   }
   async retry() { this.afterSend(await this.store.retry(), true); }
   private afterSend(outcome: string, print: boolean) {
-    this.skipped.set([]);
     if (outcome === 'sent') this.toast.success(print ? 'Sent to kitchen. Print queued.' : 'Sent to kitchen.');
     if (outcome === 'queued') this.toast.success('No connection. Saved on this device; it will send by itself.');
     // A price change means the menu on screen is old, so reload it before the next try.

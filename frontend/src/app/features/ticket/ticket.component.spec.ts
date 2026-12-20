@@ -147,7 +147,7 @@ describe('Table ticket screen', () => {
     addDal();
     expect(q('.tk-line .tk-chips')).toBeNull();
     expect(q('.tk-notes')).toBeNull();
-    const notes = Array.from(fixture.nativeElement.querySelectorAll('button.tk-note-btn') as NodeListOf<HTMLButtonElement>).find(b => b.textContent?.trim() === 'Notes')!;
+    const notes = Array.from(fixture.nativeElement.querySelectorAll('button.tk-note-icon') as NodeListOf<HTMLButtonElement>).find(b => b.getAttribute('aria-label') === 'Note for Dal Tadka')!;
     notes.click(); fixture.detectChanges();
     const select = q<HTMLSelectElement>('app-modal select');
     expect(Array.from(select.options).map(o => o.text)).toContain('Less spicy');
@@ -157,15 +157,16 @@ describe('Table ticket screen', () => {
     area.value = 'Less spicy, table near window'; area.dispatchEvent(new Event('input')); fixture.detectChanges();
     button('Done')!.click(); fixture.detectChanges();
     expect(text()).toContain('Less spicy, table near window');
-    expect(text()).toContain('Edit note');
+    expect(q('.tk-line .tk-note-icon.on')).toBeTruthy();
+    expect(text()).not.toContain('Repeat last round');
   });
   it('sends one note per dish and one note for the whole order', async () => {
     await open();
     addDal();
-    const noteBtn = (label: string) => Array.from(fixture.nativeElement.querySelectorAll('button.tk-note-btn') as NodeListOf<HTMLButtonElement>).find(b => b.textContent?.trim() === label)!;
+    const noteBtn = (label: string) => fixture.nativeElement.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement;
     const write = (value: string) => { const a = q<HTMLTextAreaElement>('app-modal textarea'); a.value = value; a.dispatchEvent(new Event('input')); fixture.detectChanges(); button('Done')!.click(); fixture.detectChanges(); };
-    noteBtn('Notes').click(); fixture.detectChanges(); write('No onion');
-    noteBtn('Note for whole order').click(); fixture.detectChanges(); write('Birthday table');
+    noteBtn('Note for Dal Tadka').click(); fixture.detectChanges(); write('No onion');
+    noteBtn('Note for the whole order').click(); fixture.detectChanges(); write('Birthday table');
     button('KOT & Print')!.click();
     const req = http.expectOne(r => r.url.endsWith('/dining/sessions/s1/rounds'));
     expect(req.request.body.lines[0].notes).toBe('No onion | ORDER: Birthday table');
