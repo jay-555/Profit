@@ -80,7 +80,7 @@ interface LogRow { at: Date; text: string; ok: boolean; }
       }
     </section>
   `,
-  styles: [`.ps{max-width:42rem;margin:1rem auto;padding:0 1rem}.ps-list{padding-left:1.1rem}.ps-bad{color:#a12622}.ps-error{color:#a12622}.ps-actions{display:flex;gap:.5rem;margin:.5rem 0}.ps-tip{color:#555;font-size:.9rem}`],
+  styles: [`.ps{max-width:42rem;margin:1rem auto;padding:0 1rem}.ps-list{padding-left:1.1rem}.ps-bad{color:var(--status-danger-ink)}.ps-error{color:var(--status-danger-ink)}.ps-actions{display:flex;gap:.5rem;margin:.5rem 0}.ps-tip{color:#555;font-size:.9rem}`],
 })
 export class PrintStationComponent {
   private readonly http = inject(HttpClient);

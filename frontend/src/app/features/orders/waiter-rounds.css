@@ -3,19 +3,19 @@
 .waiter-workspace .book-primary{width:100%;white-space:normal}
 .round-list{max-height:14rem;overflow:auto;margin:12px 0;scroll-padding:4px}
 .round-list .order-choice{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
-.round-list .order-choice span,.round-caption{font-size:.85rem;font-variant-numeric:tabular-nums;color:#655644}
+.round-list .order-choice span,.round-caption{font-size:.85rem;font-variant-numeric:tabular-nums;color:var(--ink-secondary)}
 .round-list [aria-pressed=true]{border-inline-start-width:4px}
 .round-caption{margin-top:0}
 .waiter-workspace :is(#selected-round,#session-orders-panel h2,#pos-customization-title,#pos-menu-search){scroll-margin-top:90px}
-.waiter-workspace :focus-visible{outline:2px solid #084D40;outline-offset:2px}
+.waiter-workspace :focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
 @media(max-width:767px){
   .waiter-workspace .order-layout{grid-template-columns:minmax(0,1fr);gap:12px}
   .waiter-tools{position:sticky;top:0;z-index:3;display:grid;gap:4px}
   .waiter-tools.with-estimate ~ .order-layout :is(#selected-round,#session-orders-panel h2,#pos-customization-title,#pos-menu-search){scroll-margin-top:175px}
-  .round-nav{display:flex;gap:4px;padding:5px;border-radius:12px;background:#34271f;box-shadow:0 3px 10px #34271f24}
+  .round-nav{display:flex;gap:4px;padding:5px;border-radius:12px;background:var(--ink-primary);box-shadow:0 3px 10px #34271f24}
   .round-nav button{flex:1;min-width:0;min-height:44px;font:inherit;font-weight:600;font-size:.9rem;background:transparent;color:white;border:0;border-radius:8px;overflow-wrap:anywhere}
-  .round-nav button:last-child{background:#fff3e6;color:#71300f}
-  .round-nav button:focus-visible{outline:2px solid #e99765;outline-offset:0}
+  .round-nav button:last-child{background:var(--status-warning-bg);color:var(--status-warning-ink)}
+  .round-nav button:focus-visible{outline:2px solid var(--status-warning-border);outline-offset:0}
   .waiter-workspace .menu-grid{grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:8px}
   .waiter-workspace .dish{display:flex;flex-direction:column;padding:10px;min-width:0}
   .waiter-workspace .dish button{margin-top:auto;width:100%}

@@ -30,7 +30,7 @@ input[type=checkbox] { accent-color:var(--accent-primary); width:18px; height:18
 .identity span { flex:none; display:grid; place-items:center; width:36px; height:36px; background:var(--accent-tint); color:var(--accent-ink); border-radius:50%; font-weight:700; }
 .state { width:fit-content; border-radius:20px; margin-top:4px; padding:3px 9px; background:var(--bg-muted); font-weight:600; font-size:.8rem; gap:6px; }
 .state::before { content:""; height:7px; width:7px; border-radius:50%; background:currentColor; }
-.state.active { background:#e6f5eb; color:#206041; }
+.state.active { background:var(--status-success-bg); color:var(--status-success-ink); }
 .manage summary { min-height:44px; gap:.6rem; cursor:pointer; font-weight:600; color:var(--accent-ink); }
 .manage summary::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg); }
 .manage[open] summary::after { transform:rotate(225deg); }

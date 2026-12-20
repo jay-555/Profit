@@ -43,8 +43,8 @@ progress::-webkit-progress-value { background:var(--accent-primary); border-radi
 .pace .track div { height:.68rem; }
 .pace>span { min-width:4rem; }
 .tender+.tender { margin-top:.85rem; }
-.tender progress::-webkit-progress-value { background:#b26729; }
-.stock-warning span:last-child { color:#914713; font-weight:650; }
+.tender progress::-webkit-progress-value { background:var(--status-warning-dot); }
+.stock-warning span:last-child { color:var(--status-warning-ink); font-weight:650; }
 .setup-check summary { padding:.75rem 0; color:var(--accent-ink); cursor:pointer; font-weight:600; }
 @media (max-width:520px) {
  .overview .ops-kpi-label { font-size:.72rem; letter-spacing:0; }

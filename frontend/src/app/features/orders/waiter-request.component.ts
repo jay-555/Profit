@@ -26,7 +26,7 @@ import {operationKey,revision,uuid} from '../billing/session-billing';
  }
  @if(error()){<p role="alert">{{error()}}</p><button type="button" [disabled]="busy()" (click)="reload.update(increment)">Check request</button>}
  `,
- styles:[`:host{display:block;width:100%}div{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}button{min-height:44px;border:0;border-radius:9px;padding:0 16px;background:#77330f;color:white;font-weight:600}`]
+ styles:[`:host{display:block;width:100%}div{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}button{min-height:44px;border:0;border-radius:9px;padding:0 16px;background:var(--status-warning-dot);color:white;font-weight:600}`]
 })
 export class WaiterRequestComponent {
  readonly context=input.required<{scope:OrderScope;session:string}>();

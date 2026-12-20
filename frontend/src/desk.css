@@ -7,39 +7,57 @@ html {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
 
-  --bg-canvas: #F5F6F8;
+  /* Neutrals: a faint indigo cast so the ground sits with the brand. */
+  --bg-canvas: #F3F4F8;
   --bg-surface: #FFFFFF;
   --bg-elevated: #FFFFFF;
-  --bg-muted: #F2F4F7;
+  --bg-muted: #ECEEF4;
 
-  --ink-primary: #101828;
-  --ink-secondary: #344054;
-  --ink-muted: #5D6B7E;
+  --ink-primary: #171933;
+  --ink-secondary: #3A3F5C;
+  --ink-muted: #5E6480;
   --ink-inverse: #FFFFFF;
 
-  --border-hairline: #E4E7EC;
-  --border-strong: #D0D5DD;
+  --border-hairline: #DFE2EC;
+  --border-strong: #C5CAD9;
+  /* Edges of inputs and selects: 3:1 against white. */
+  --border-control: #878DA7;
 
-  --accent-primary: #0B6B58;
-  --accent-hover: #084D40;
-  --accent-tint: #E7F3EF;
-  --accent-ink: #084D40;
+  /* Brand indigo: only for things you can press, selected nav and links. */
+  --accent-primary: #3B3FB0;
+  --accent-hover: #2C2E80;
+  --accent-tint: #ECECFA;
+  --accent-ink: #2C2E80;
+  --accent-border: #C5C7EE;
 
-  --status-success-ink: #084D40;
-  --status-success-bg: #E7F3EF;
-  --status-success-border: #A7D4C7;
-  --status-danger-ink: #912018;
-  --status-danger-bg: #FEF3F2;
-  --status-danger-border: #FECDCA;
-  --status-warning-ink: #7A2E0E;
-  --status-warning-bg: #FEF0C7;
-  --status-info-ink: #2D3282;
-  --status-info-bg: #E0EAFF;
+  /* Service states. Haldi = in progress, green = ready or done, red = problem.
+     Text uses -ink on -bg; -dot is for dots, bars and tile edges only. */
+  --status-success-ink: #0F6B3E;
+  --status-success-bg: #E5F4EA;
+  --status-success-border: #A9D9B9;
+  --status-success-dot: #1F9D55;
+  --status-warning-ink: #7A4A00;
+  --status-warning-bg: #FDF0D2;
+  --status-warning-border: #F1CF85;
+  --status-warning-dot: #B97F00;
+  --status-danger-ink: #9B1C1C;
+  --status-danger-bg: #FDECEC;
+  --status-danger-border: #F5C2C2;
+  --status-danger-dot: #C4321F;
+  --status-info-ink: #2C2E80;
+  --status-info-bg: #ECECFA;
+  --status-info-border: #C5C7EE;
+  --status-neutral-ink: #4A4F66;
+  --status-neutral-bg: #ECEEF4;
+  --status-neutral-dot: #8A90A8;
+
+  /* Veg and non-veg marks only. Nothing else uses these two. */
+  --food-veg: #12813A;
+  --food-nonveg: #8B2E16;
 
   --sidebar-width: 244px;
   --sidebar-rail: 64px;
   --text-page-title: clamp(1.5rem, 2.2vw, 1.875rem);
-  --status-success-dot: #12A37F;
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
@@ -1679,9 +1697,9 @@ html {
 
 /* Keep action failures legible in narrow forms and at large text sizes. */
 .alert-error, .auth-page .auth-alert.is-error, .desk-alert.is-error {
-  background: var(--status-danger-bg, #fff1ee);
-  color: var(--status-danger-ink, #85281c);
-  border: 1px solid var(--status-danger-border, #eab5ac);
+  background: var(--status-danger-bg, #FDECEC);
+  color: var(--status-danger-ink, #9B1C1C);
+  border: 1px solid var(--status-danger-border, #F5C2C2);
   border-inline-start: 4px solid currentColor;
   border-radius: 10px;
   padding: .85rem 1rem;
@@ -1695,21 +1713,10 @@ html {
 /* Shared restaurant and platform workspaces */
 @media screen {
   .restaurant-shell, .admin-console {
-    --bg-canvas:#F5F6F8;
     --bg-surface:#fff;
-    --bg-muted:#F2F4F7;
-    --border-hairline:#E4E7EC;
-    --border-strong:#D0D5DD;
-    --ink-primary:#101828;
-    --ink-secondary:#344054;
-    --ink-muted:#5D6B7E;
-    --accent-primary:#0B6B58;
-    --accent-hover:#084D40;
-    --accent-ink:#084D40;
-    --accent-tint:#E7F3EF;
     --radius-md:10px;
     --radius-lg:16px;
-    --desk-shadow:0 2px 4px #102a2005,0 6px 18px #102a2004;
+    --desk-shadow:0 2px 4px #1719330a,0 6px 18px #17193308;
     background:var(--bg-canvas);
     color:var(--ink-primary);
     font-variant-numeric:tabular-nums;
@@ -1734,12 +1741,12 @@ html {
   .restaurant-shell .ops-panel-head { padding-block:1rem; }
   .restaurant-shell .ops-panel-sub { font-size:.84rem; line-height:1.55; }
   :is(.restaurant-shell,.admin-console) .desk-input {
-    border:1px solid var(--border-strong); background:var(--bg-surface);
+    border:1px solid var(--border-control); background:var(--bg-surface);
     color:var(--ink-primary); border-radius:10px; min-height:44px;
     padding:.65rem .8rem; max-width:100%;
   }
   :is(.restaurant-shell,.admin-console) :is(button,a,input,textarea,select,summary):focus-visible {
-    outline:3px solid #258366; outline-offset:3px;
+    outline:3px solid var(--accent-primary); outline-offset:3px;
   }
   :is(.restaurant-shell,.admin-console) :is(button,.book-primary,.book-actions a) {
     touch-action:manipulation;
@@ -1752,7 +1759,7 @@ html {
   }
   :is(.restaurant-shell,.admin-console) .platform-link { min-height:44px; border-radius:10px; }
   :is(.restaurant-shell,.admin-console) .book-table th { font-size:.75rem; background:var(--bg-muted); }
-  :is(.restaurant-shell,.admin-console) .book-table tbody tr:hover { background:#f6faf7; }
+  :is(.restaurant-shell,.admin-console) .book-table tbody tr:hover { background:#F6F6FD; }
   .admin-console .book-page { max-width:1300px; margin-inline:auto; gap:1.25rem; }
   .admin-console .stat-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1rem; }
   .admin-console .stat-grid:has(.stat:last-child:nth-child(3)) { grid-template-columns:repeat(3,minmax(0,1fr)); }
@@ -1766,7 +1773,7 @@ html {
   }
   .admin-console .stat { padding:1.2rem; min-width:0; }
   .admin-console .stat strong { font:700 2rem/1.4 var(--font-sans); letter-spacing:-.04em; }
-  .admin-console .stat:first-child { background:var(--accent-tint); border-color:#bedcca; }
+  .admin-console .stat:first-child { background:var(--accent-tint); border-color:var(--accent-border); }
   .admin-console .directory-controls { align-items:end; gap:1rem; display:flex; flex-wrap:wrap; }
   .admin-console .directory-controls label { display:grid; gap:.45rem; flex:1 1 10rem; min-width:0; }
   .admin-console .directory-controls .book-search { flex:3 1 18rem; order:-1; }
@@ -1808,7 +1815,7 @@ html {
     min-height:44px; min-width:44px; border-radius:10px; font:600 .9rem var(--font-sans); cursor:pointer;
   }
   .restaurant-shell .pos-workspace .dish button:enabled {
-    background:var(--accent-tint); border:1px solid #bbdcca; color:var(--accent-ink);
+    background:var(--accent-tint); border:1px solid var(--accent-border); color:var(--accent-ink);
   }
   .restaurant-shell .pos-workspace .dish button:enabled:hover {
     background:var(--accent-primary); color:white;

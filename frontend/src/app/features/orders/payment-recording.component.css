@@ -6,7 +6,7 @@ summary { padding-block:.8rem; cursor:pointer; font-weight:600; }
 article { margin-bottom:.6rem; font-size:.87rem; }
 .balance, .review { display:grid; gap:.3rem; border-radius:var(--radius-md); padding:.85rem; }
 .balance { color:var(--accent-ink); background:var(--accent-tint); }
-.settled { color:#225239; background:#e3f1e7; }
+.settled { color:var(--status-success-ink); background:var(--status-success-bg); }
 .balance strong { font-size:1.6rem; }
 .review { background:var(--bg-muted); }
 button, .desk-input { min-height:44px; width:100%; font:inherit; white-space:normal; }
