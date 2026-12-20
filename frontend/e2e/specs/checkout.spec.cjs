@@ -20,11 +20,11 @@ async function setup(context,page,options={}){
  await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
  await expect(dispatch).toContainText('Kitchen dispatch recorded');
  await page.goto('/kitchen');
- await page.getByRole('region',{name:'queued',exact:true}).getByRole('button',{name:'Start preparation'}).click();
- await page.getByRole('region',{name:'preparing',exact:true}).getByRole('button',{name:'Mark ready'}).click();
- await page.getByRole('region',{name:'ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
+ await page.getByRole('region',{name:'New',exact:true}).getByRole('button',{name:'Start cooking'}).click();
+ await page.getByRole('region',{name:'Cooking',exact:true}).getByRole('button',{name:'Mark ready'}).click();
+ await page.getByRole('region',{name:'Ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
  await page.getByRole('button',{name:'Show served history'}).click();
- await expect(page.getByRole('region',{name:'served',exact:true})).toContainText('Paneer');
+ await expect(page.getByRole('region',{name:'Served',exact:true})).toContainText('Paneer');
  await page.goto(orderUrl);
  await panel.locator('button.order-choice').first().click();
  await checkout.getByRole('button',{name:'Preview bill',exact:true}).click();

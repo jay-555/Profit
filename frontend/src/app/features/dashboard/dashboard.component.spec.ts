@@ -18,6 +18,7 @@ describe('DashboardComponent', () => {
     await TestBed.configureTestingModule({
       imports: [DashboardComponent],
       providers: [
+        provideRouter([]),
         { provide: TenantService, useValue: { activeTenant: () => null, activeTenantId: tenantId } },
         { provide: OutletSelectionService, useValue: { selected } },
       ]

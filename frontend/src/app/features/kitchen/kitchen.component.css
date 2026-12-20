@@ -5,9 +5,9 @@ select { width: 100%; font-size: 1rem; }
 button, select { min-height: 44px; }
 .lanes { display: grid; gap: 1rem; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .history { grid-template-columns: minmax(0, 36rem); }
-.lane { min-width: 0; overflow-wrap: anywhere; --lane-color: #996116; }
-[data-status=preparing] { --lane-color: #315877; }
-[data-status=ready] { --lane-color: #246341; }
+.lane { min-width: 0; overflow-wrap: anywhere; --lane-color: #175CD3; }
+[data-status=preparing] { --lane-color: #B54708; }
+[data-status=ready] { --lane-color: #0B6B58; }
 [data-status=served] { --lane-color: var(--ink-secondary); }
 h2 { text-transform: capitalize; border-bottom: 3px solid var(--lane-color); padding-bottom: .65rem; }
 h2 span { float: right; color: var(--lane-color); }
@@ -36,8 +36,10 @@ article button { width: 100%; margin-top: 1rem; }
 .history .lane { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,18rem),1fr)); gap:1rem; align-content:start; align-items:start; }
 .history .lane>h2,.history .lane>.book-actions { grid-column:1/-1; }
 .history article { margin:0; }
-.lane>h2 { background:color-mix(in srgb,var(--lane-color) 9%,white); color:var(--lane-color); padding:.9rem 1rem; border-radius:12px; border:0; }
-.lane article { border-top:4px solid var(--lane-color); }
+.lane>h2 { display:flex; align-items:center; gap:.5rem; background:color-mix(in srgb,var(--lane-color) 9%,white); color:var(--lane-color); padding:.9rem 1rem; border-radius:14px; border:0; font-family:var(--font-display); font-size:1.1rem; }
+.lane>h2::before { content:""; width:10px; height:10px; border-radius:50%; background:var(--lane-color); }
+.lane>h2 span { margin-left:auto; float:none; min-width:28px; text-align:center; padding:.1rem .5rem; border-radius:999px; background:var(--lane-color); color:#fff; font-size:.85rem; }
+.lane article { border-top:4px solid var(--lane-color); border-radius:14px; box-shadow:0 1px 3px rgba(16,24,40,.06); }
 .lane article .ops-panel-head,.lane article .ops-panel-body { padding:1rem; }
 .portion { color:var(--lane-color); font-variant-numeric:tabular-nums; }
 .dish strong { font-size:1.05rem; line-height:1.45; }

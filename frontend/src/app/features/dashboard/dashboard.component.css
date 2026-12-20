@@ -31,7 +31,7 @@
 
 .overview .ops-kpis { background:transparent; border:0; gap:clamp(.6rem,1.2vw,1rem); overflow:visible; }
 .overview .ops-kpi { border:1px solid var(--border-hairline); border-radius:16px; background:white; box-shadow:var(--desk-shadow); padding:clamp(.9rem,1.5vw,1.35rem); }
-.overview .ops-kpi:first-child { background:#164f40; color:white; border-color:#164f40; }
+.overview .ops-kpi:first-child { background:var(--accent-primary); color:white; border-color:var(--accent-primary); }
 .ops-kpi:first-child :is(.ops-kpi-value,.ops-kpi-label,.ops-kpi-meta) { color:inherit; }
 .overview .ops-kpi-value { letter-spacing:-.035em; font-family:var(--font-sans); font-weight:700; }
 .ops-kpi-meta { line-height:1.5; }
@@ -51,4 +51,5 @@ progress::-webkit-progress-value { background:var(--accent-primary); border-radi
  .overview .ops-kpi-value { font-size:1.16rem; }
  .pace { gap:.4rem; }
 }
+
 

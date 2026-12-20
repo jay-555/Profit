@@ -17,7 +17,7 @@ export function matchesTable(table: LiveTable, query: string): boolean {
       <div role="group" aria-label="Filter tables by status">
         @for (option of options(); track option.key) {
           <button type="button" [disabled]="disabled()" [attr.aria-pressed]="status() === option.key"
-            (click)="status.set(option.key)">
+            [attr.data-status]="option.key" (click)="status.set(option.key)">
             {{ option.label }} <strong>{{ option.count }}</strong>
           </button>
         }
@@ -41,7 +41,11 @@ export function matchesTable(table: LiveTable, query: string): boolean {
     }
     button[aria-pressed=true] { color: var(--accent-ink); border-color: var(--accent-primary); background: var(--accent-tint); }
     button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
-    strong { font-variant-numeric: tabular-nums; }
+    button[data-status]:not([data-status=all])::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--dot); flex: none; }
+    button[data-status=available] { --dot: #12805C; }
+    button[data-status=occupied] { --dot: #B54708; }
+    button[data-status=cleaning] { --dot: #5D6B7E; }
+    strong { font-variant-numeric: tabular-nums; margin-left: auto; }
     label { display: grid; gap: .35rem; font-size: .8rem; font-weight: 600; min-width: 0; }
     input { min-height: 44px; min-width: 0; width: 100%; font-size: 1rem; }
     @media (max-width: 760px) {

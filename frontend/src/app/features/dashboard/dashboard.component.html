@@ -1,5 +1,5 @@
 <main class="ops-page overview" [attr.aria-busy]="loading() || switching()">
-  <app-operations-header heading="Operations overview"
+  <app-operations-header heading="Today"
     [outlet]="selection()?.name || (owner() && !switching() ? 'All outlets' : 'This restaurant')"
     detail="Today in IST · Sales, service and kitchen activity"
     [action]="!switching() && canRead() && (owner() || selection()) ? (loading() ? 'Refreshing…' : 'Refresh') : ''"
@@ -7,6 +7,14 @@
 
 
 
+  @if (selection() && !switching()) {
+    <nav class="quick-actions" aria-label="Quick actions">
+      <a class="quick-action is-primary" routerLink="/pos"><span class="qa-icon" aria-hidden="true">+</span><span><strong>Take order</strong><small>Dine-in, takeaway or counter</small></span></a>
+      <a class="quick-action" routerLink="/live-tables"><span class="qa-icon" aria-hidden="true">▦</span><span><strong>Floor and tables</strong><small>{{ summary() ? summary()!.occupiedTables + ' of ' + summary()!.totalTables + ' tables in use' : 'See who is seated' }}</small></span></a>
+      <a class="quick-action" routerLink="/kitchen"><span class="qa-icon" aria-hidden="true">♨</span><span><strong>Kitchen</strong><small>{{ summary() ? summary()!.pendingKotCount + ' tickets open' : 'New, cooking and ready' }}</small></span></a>
+      <a class="quick-action" routerLink="/billing/history"><span class="qa-icon" aria-hidden="true">▤</span><span><strong>Bills</strong><small>{{ summary() ? summary()!.ticketCount + ' bills today' : 'Find and reprint bills' }}</small></span></a>
+    </nav>
+  }
   @if (switching() || loading()) {
     <p class="ops-panel ops-empty" role="status">Loading operations…</p>
   } @else if (!selection() && !owner()) {
@@ -19,10 +27,6 @@
       <p role="alert">{{ error() }}</p>
       <div class="book-actions">
         <button type="button" (click)="refresh()">Retry overview</button>
-        @if(owner() && selection()){
-          <a class="book-primary" routerLink="/pos">Open POS</a>
-          <a routerLink="/kitchen">Kitchen</a>
-        }
       </div>
     </section>
   } @else if (summary(); as s) {
@@ -90,7 +94,7 @@
               @if (selection()?.id === ticket.outletId) {
                 <a [routerLink]="['/pos/session', ticket.sessionId]">{{ ticket.tableLabel }}</a>
               } @else { <strong>{{ ticket.outletName }} · {{ ticket.tableLabel }}</strong> }
-              <p class="ops-panel-sub">{{ ticket.itemCount }} items · {{ ticket.status }} · Kitchen {{ ticket.kitchenStatus }}</p>
+              <p class="ops-panel-sub">{{ ticket.itemCount }} items · <app-status-badge [status]="ticket.status" /> · Kitchen <app-status-badge [status]="ticket.kitchenStatus" /></p>
             </div>
             <strong>{{ ticket.totalMinor / 100 | currency:'INR' }}</strong>
           </div>

@@ -9,6 +9,7 @@ import { environment } from '../../../environments/environment';
 import { PermissionService } from '../../core/auth/permission.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
+import { StatusBadgeComponent } from '../../shared/ui/status-badge.component';
 import { ReadinessSummaryComponent } from '../setup/readiness-summary.component';
 
 interface DashboardHourlyPoint {
@@ -64,9 +65,9 @@ const TENDER_LABELS: Record<string, string> = {
   selector: 'app-dashboard',
   standalone: true,
   providers: [LiveTablesRealtimeService],
-  imports: [OperationsHeaderComponent, CurrencyPipe, RouterLink, ReadinessSummaryComponent],
+  imports: [OperationsHeaderComponent, CurrencyPipe, RouterLink, ReadinessSummaryComponent, StatusBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styleUrl: './dashboard.component.css',
+  styleUrls: ['./dashboard.component.css', './dashboard-actions.css'],
   templateUrl: './dashboard.component.html'
 })
 export class DashboardComponent {

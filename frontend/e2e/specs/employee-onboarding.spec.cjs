@@ -112,7 +112,7 @@ test('recipient reviews and explicitly accepts without tenant header',async({con
  await page.getByRole('button',{name:'Accept invitation',exact:true}).click();
  await expect.poll(()=>data.accepts.length).toBe(1);
  expect(data.accepts).toEqual([{version:2}]);
- await expect(page.getByRole('heading',{name:'Operations Overview'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Today',exact:true})).toBeVisible();
 });
 test('wrong recipient cannot accept invitation',async({context,page})=>{
  const data=await setup(context,{wrongRecipient:true});

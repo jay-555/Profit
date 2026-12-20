@@ -116,11 +116,11 @@ test('POS dispatches once and displays current kitchen progress across terminals
   await f.attach(second);
   const kitchen=await second.newPage();
   await kitchen.goto('/kitchen');
-  await kitchen.getByRole('button',{name:'Start preparation'}).click();
-  await kitchen.getByRole('region',{name:'preparing',exact:true}).getByRole('button',{name:'Mark ready'}).click();
+  await kitchen.getByRole('button',{name:'Start cooking'}).click();
+  await kitchen.getByRole('region',{name:'Cooking',exact:true}).getByRole('button',{name:'Mark ready'}).click();
   await status.getByRole('button',{name:'Refresh kitchen status'}).click();
   await expect(status).toContainText('Hot kitchen · Ready');
-  await kitchen.getByRole('region',{name:'ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
+  await kitchen.getByRole('region',{name:'Ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
   await kitchen.goto(url);
   await kitchen.getByRole('complementary',{name:'Session orders'}).locator('button.order-choice').click();
   await expect(kitchen.getByRole('region',{name:'Order kitchen status'})).toContainText('1 of 1 tickets served');
@@ -150,9 +150,9 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  await expect(dispatch).toContainText('Kitchen dispatch recorded');
  const url=page.url();
  await page.goto('/kitchen');
- await page.getByRole('region',{name:'queued',exact:true}).getByRole('button',{name:'Start preparation'}).click();
- await page.getByRole('region',{name:'preparing',exact:true}).getByRole('button',{name:'Mark ready'}).click();
- await page.getByRole('region',{name:'ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
+ await page.getByRole('region',{name:'New',exact:true}).getByRole('button',{name:'Start cooking'}).click();
+ await page.getByRole('region',{name:'Cooking',exact:true}).getByRole('button',{name:'Mark ready'}).click();
+ await page.getByRole('region',{name:'Ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
  await page.goto(url);
  await panel.locator('button.order-choice').first().click();
  await checkout.getByRole('button',{name:'Preview bill',exact:true}).click();
