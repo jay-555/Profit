@@ -44,7 +44,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
         PermissionService,
         { provide: OrdersService, useValue: api },
         { provide: HttpClient, useValue: http },
-        { provide: LiveTablesService, useValue: { get: () => of([{ tableId: 'table-1', areaId: 'area-1', areaName: 'Floor', label: '1', seats: 4, status: 'occupied', version: 1, sessionId: 'session-1', guestCount: 2 }]) } },
+        { provide: LiveTablesService, useValue: { readTakeaways: () => of([]), get: () => of([{ tableId: 'table-1', areaId: 'area-1', areaName: 'Floor', label: '1', seats: 4, status: 'occupied', version: 1, sessionId: 'session-1', guestCount: 2 }]) } },
         { provide: AuthService, useValue: { user: () => ({ id: 'user-1' }) } },
         { provide: TenantService, useValue: { activeTenant: tenant, activeTenantId: () => tenant().tenantId } },
         { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'outlet-1', tenantId: 'tenant-1', isActive: true }), registerBlocker: () => () => undefined } },

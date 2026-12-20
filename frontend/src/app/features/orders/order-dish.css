@@ -20,3 +20,5 @@
 .custom-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 app-modal .custom-panel { border: 0; padding: 0; margin: 0; background: transparent; }
 app-modal .custom-panel fieldset { border-radius: 10px; padding: 10px 12px; }
+.takeaway-banner span { display:inline-block; margin-right:6px; padding:1px 8px; border-radius:999px; background:#EFF4FF; color:#175CD3; font-size:.75rem; font-weight:700; text-transform:uppercase; letter-spacing:.04em; }
+.takeaway-banner strong { font-family:var(--font-display); font-size:1.15rem; }

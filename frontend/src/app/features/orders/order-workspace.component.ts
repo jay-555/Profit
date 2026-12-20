@@ -19,7 +19,7 @@ import { MenuCategory, MenuItem } from '../../core/models/menu.models';
 import { OrderAuditPage, OrderPage, OrderLine, OrderHeader, SessionOrderSummary } from '../../core/models/order.models';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { OrdersService } from '../../core/tenant/orders.service';
-import { LiveTablesService, LiveTable } from '../../core/tenant/live-tables.service';
+import { LiveTablesService, LiveTable, TakeawaySession, validTakeaway } from '../../core/tenant/live-tables.service';
 import { OrderWorkspaceStore, orderError } from './order-workspace.store';
 import { CustomDish, validCustomization, estimatedTotal } from './order-customization';
 import { browseMenu, browseWaiterMenu, EffectivePrices } from './order-menu';
@@ -96,7 +96,11 @@ export class OrderWorkspaceComponent {
     const scope=this.store.scope(),session=this.session();
     return this.permissions.hasAllPermissions(['orders:read','menu:read','tables:read'])&&scope&&session&&this.query().get('outlet')===scope.outletId?{scope,session}:null;
   });
-  private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[]}|null>(null);
+  private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[];takeaway:TakeawaySession|null}|null>(null);
+  /** Remembers the takeaway token after its session closes, so the cashier sees a clear finish message. */
+  private readonly lastTakeaway=signal<TakeawaySession|null>(null);
+  readonly isTakeaway=computed(()=>!!this.current()?.takeaway||this.lastTakeaway()?.sessionId===this.session());
+  readonly takeawayDone=computed(()=>this.error().startsWith('Token ')&&this.lastTakeaway()?.sessionId===this.session());
   private readonly failure=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;message:string}|null>(null);
   private readonly reload=signal(0);
   readonly requestEnabled=computed(()=>(this.permissions.permissions() as readonly string[]).includes('dining:bill_request'));
@@ -428,15 +432,20 @@ export class OrderWorkspaceComponent {
         items:this.http.get<MenuItem[]>(base+'/items',{headers,params:{outletId:ctx.scope.outletId}}),
         prices:this.http.get<EffectivePrices>(environment.apiBaseUrl+'/tenants/current/orders/effective-prices',{headers}),
         page:this.api.list(ctx.scope,ctx.session,offset),
-        floor:this.floor.get(ctx.scope.tenantId,ctx.scope.outletId)
+        floor:this.floor.get(ctx.scope.tenantId,ctx.scope.outletId),
+        // Takeaway sessions have no table; a 404 (takeaway off) or older API simply means none.
+        takeaways:this.floor.readTakeaways({tenantId:ctx.scope.tenantId,outletId:ctx.scope.outletId}).pipe(catchError(()=>of([] as TakeawaySession[])))
       }).subscribe({next:r=>{
         if(this.context()!==ctx)return;
         this.workspaceLoading.set(false);
         const tables=r.floor.filter(t=>t.sessionId===ctx.session&&t.status==='occupied');
-        if(!tables.length){this.failure.set({context:ctx,message:'This dining session is no longer active in the selected outlet.'});return;}
+        const takeaway=tables.length?null:(Array.isArray(r.takeaways)?r.takeaways:[]).find(t=>validTakeaway(t)&&t.sessionId===ctx.session)??null;
+        const closedToken=this.lastTakeaway()?.sessionId===ctx.session?this.lastTakeaway()!.tokenNumber:null;
+        if(!tables.length&&!takeaway){this.failure.set({context:ctx,message:closedToken!==null?`Token ${closedToken} is complete and closed. Start the next takeaway from the POS.`:'This dining session is no longer active in the selected outlet.'});return;}
+        if(takeaway)this.lastTakeaway.set(takeaway);
         try{
           const menu=this.isWaiter?browseWaiterMenu(r.categories,r.items,ctx.scope,r.prices):browseMenu(r.categories,r.items,ctx.scope,r.prices);
-          this.result.set({context:ctx,menu,page:r.page,tables});
+          this.result.set({context:ctx,menu,page:r.page,tables,takeaway});
           if(resume)this.scrollToControl(resume,true);
         }catch{this.failure.set({context:ctx,message:'Menu pricing could not be verified. Refresh workspace before ordering.'});}
       },error:e=>{if(this.context()===ctx){this.workspaceLoading.set(false);this.failure.set({context:ctx,message:orderError(e)});}}});

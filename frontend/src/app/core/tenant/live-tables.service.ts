@@ -13,6 +13,13 @@ export interface LiveTable {
  tableId: string; areaId: string; areaName: string; label: string; seats: number;
  status: LiveTableStatus; version: number; sessionId: string | null; guestCount: number | null;
 }
+/** An open takeaway order: a dining session with no table, called out by its token number. */
+export interface TakeawaySession { sessionId:string; tokenNumber:number; serviceDate:string; openedAt:string; customerName:string|null; }
+export function validTakeaway(value:unknown):value is TakeawaySession{
+ const t=value as TakeawaySession;
+ return !!t&&typeof t.sessionId==='string'&&/^[0-9a-f-]{36}$/i.test(t.sessionId)&&Number.isInteger(t.tokenNumber)&&t.tokenNumber>=1&&t.tokenNumber<=9999&&
+  typeof t.serviceDate==='string'&&typeof t.openedAt==='string'&&(t.customerName===null||typeof t.customerName==='string');
+}
 @Injectable({providedIn:'root'})
 export class LiveTablesService {
  private readonly http = inject(HttpClient);
@@ -51,6 +58,15 @@ export class LiveTablesService {
  attachCustomer(scope: DiningCustomerScope, sessionId: string, customer: DiningCustomer) {
    return this.http.put<void>(environment.apiBaseUrl + '/tenants/current/live-tables/sessions/' + encodeURIComponent(sessionId) + '/customer',
      customer, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ readTakeaways(scope:DiningCustomerScope) {
+   return this.http.get<TakeawaySession[]>(environment.apiBaseUrl+'/tenants/current/live-tables/takeaways',{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ openTakeaway(scope:DiningCustomerScope,operationId:string,customer:DiningCustomer|null) {
+   return this.http.post<TakeawaySession>(environment.apiBaseUrl+'/tenants/current/live-tables/takeaways',{operationId,...(customer?{customer}:{})},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ closeTakeaway(scope:DiningCustomerScope,sessionId:string) {
+   return this.http.post<void>(environment.apiBaseUrl+'/tenants/current/live-tables/takeaways/'+encodeURIComponent(sessionId)+'/close',{},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
  }
  groupChange(tenantId:string,outletId:string,source:LiveTable,action:GroupAction,destination?:LiveTable) {
    const body=action==='release'?{version:source.version}:{sourceVersion:source.version,destinationTableId:destination?.tableId,destinationVersion:destination?.version};

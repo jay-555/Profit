@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked, DestroyRef } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { LiveTablesService, LiveTable, DiningCustomer, DiningCustomerScope } from '../../core/tenant/live-tables.service';
 import { DiningCustomerComponent } from '../live-tables/dining-customer.component';
@@ -10,8 +10,9 @@ import { POS_ACCESS } from '../../core/auth/desk-access';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
+import { TakeawayPanelComponent } from './takeaway-panel.component';
 
-@Component({selector:'app-pos',standalone:true,imports:[RouterLink,DiningCustomerComponent,FloorFilterComponent,PageStateComponent],templateUrl:'./pos.component.html',styleUrl:'./pos.component.css',changeDetection:ChangeDetectionStrategy.Eager})
+@Component({selector:'app-pos',standalone:true,imports:[RouterLink,DiningCustomerComponent,FloorFilterComponent,PageStateComponent,TakeawayPanelComponent],templateUrl:'./pos.component.html',styleUrl:'./pos.component.css',changeDetection:ChangeDetectionStrategy.Eager})
 export class PosComponent {
  readonly outlets=inject(OutletSelectionService);
  private readonly tenant=inject(TenantService);
@@ -26,6 +27,7 @@ export class PosComponent {
  private readonly router=inject(Router);
  readonly diningScope=computed<DiningCustomerScope|null>(()=>{const o=this.outlets.selected();const t=this.tenant.activeTenantId();return this.scope()&&o&&t?{tenantId:t,outletId:o.id}:null;});
  readonly canOpen=computed(()=>this.permissions.hasPermission('tables:manage'));
+ readonly userId=computed(()=>this.auth.user()?.id??null);
  readonly canReadCustomer=computed(()=>this.permissions.hasAllPermissions(['tables:read','guests:read']));
  readonly sessionCustomerState=signal<{key:string;state:'loading'|'ready'|'error';customer:DiningCustomer|null}|null>(null);
  private customerReadGeneration=0;
@@ -47,7 +49,7 @@ export class PosComponent {
  private readonly floorState=signal<{scope:string;rows:LiveTable[];loading:boolean;error:string}|null>(null);
  readonly floor=computed(()=>{const f=this.floorState();return f?.scope===this.scope()?f:null;});
  readonly rows=computed(()=>this.floor()?.rows??[]);
- readonly serviceMode=signal<'dine-in'|'takeaway'|'delivery'>('dine-in');
+ readonly serviceMode=signal<'dine-in'|'takeaway'|'delivery'>(inject(ActivatedRoute).snapshot.queryParamMap.get('mode')==='takeaway'?'takeaway':'dine-in');
  readonly area=signal('');
  readonly status=signal<FloorStatus>('all');
  readonly query=signal('');

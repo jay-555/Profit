@@ -1,7 +1,7 @@
 const {installOwner}=require('./owner.cjs');
 const base='/api/tenants/current';
 const session='50000000-0000-0000-0000-000000000002';
-async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false,loseBill=false,losePayment=false,staff={},available=false}={}){
+async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false,loseBill=false,losePayment=false,staff={},available=false,takeaway=false}={}){
  const tenantId='10000000-0000-0000-0000-000000000001';
  const category={id:'60000000-0000-0000-0000-000000000001',tenantId,name:'Mains',isActive:true,archivedAt:null,sortOrder:0};
  const dish={id:'70000000-0000-0000-0000-000000000001',tenantId,categoryId:category.id,name:'Paneer',description:null,dietaryType:'veg',basePrice:125,isAvailable:true,archivedAt:null,outletOverrides:[],variants:[],modifierGroups:[]};
@@ -24,7 +24,9 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  const mutations=[],events=[],createAttempts=[];
  const payments=[], requests=new Map();
  const paid=()=>payments.reduce((sum,p)=>sum+p.amountMinor,0);
- if(available) Object.assign(table,{sessionId:null,status:'available',guestCount:null});
+ if(available||takeaway) Object.assign(table,{sessionId:null,status:'available',guestCount:null});
+ // Takeaway mode: the fixture's single session is opened as takeaway token 1 instead of on table T1.
+ let takeawaySession=null;const takeawayOpenings=[],takeawayCloses=[];
  const audit=(eventType,reason=null)=>events.push({version:order.version,eventType,reason,actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'});
  const subtotal=()=>items.reduce((sum,i)=>sum+i.lineTotal,0);
  const details=()=>({order,items,subtotal:subtotal()});
@@ -65,7 +67,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     if(!bill||bill.status!=='paid'||ticket?.status!=='served')return send({detail:'Not settled'},409);
     if(order.status==='completed'&&order.version===b.expectedVersion+1)return send({orderId:order.id,billId,orderVersion:order.version,status:'completed'});
     if(order.status!=='confirmed'||order.version!==b.expectedVersion)return send({detail:'Stale order'},409);
-    order={...order,status:'completed',version:order.version+1};audit('completed');
+    order={...order,status:'completed',version:order.version+1};audit('completed');if(takeawaySession)takeawaySession.closed=true;
     return send({orderId:order.id,billId,orderVersion:order.version,status:'completed'});
    }
    if(method==='GET'&&order&&path===root+'/orders/'+order.id+'/bill')return bill?send(bill):send({detail:'Bill not found'},404);
@@ -120,6 +122,24 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     ticket={...ticket,status:next[1],version:ticket.version+1};return send(ticket);
    }
    return send({detail:'Unknown kitchen operation'},404);
+  }
+  if(path===base+'/live-tables/takeaways'||path.startsWith(base+'/live-tables/takeaways/')){
+   if(!takeaway)return send({detail:'Takeaway is not enabled for this restaurant.'},404);
+   if(method==='GET'&&path===base+'/live-tables/takeaways')return send(takeawaySession&&!takeawaySession.closed?[takeawaySession.dto]:[]);
+   if(method==='POST'&&path===base+'/live-tables/takeaways'){
+    if(!permissions.includes('tables:manage'))return send({},403);
+    const body=route.request().postDataJSON();takeawayOpenings.push(body);
+    if(takeawaySession&&takeawaySession.operationId===body.operationId)return send(takeawaySession.dto);
+    if(takeawaySession)return send({detail:'Fixture supports one takeaway'},409);
+    takeawaySession={operationId:body.operationId,closed:false,dto:{sessionId:session,tokenNumber:1,serviceDate:'2026-12-20',openedAt:'2026-12-20T10:00:00Z',customerName:body.customer?.name??null}};
+    return send(takeawaySession.dto);
+   }
+   if(method==='POST'&&path===base+'/live-tables/takeaways/'+session+'/close'){
+    takeawayCloses.push(session);
+    if(order&&order.status!=='completed'&&order.status!=='cancelled')return send({detail:'Finish or cancel the open orders before closing this takeaway.'},409);
+    if(takeawaySession)takeawaySession.closed=true;return send(null,204);
+   }
+   return send({detail:'Unknown takeaway route'},404);
   }
   if(method==='POST'&&path.startsWith(base+'/live-tables/'+table.tableId+'/')){
     if(!permissions.includes('tables:manage'))return send({},403);
@@ -183,7 +203,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  };
  const fixture=await installOwner(context,{...staff,scopedHandler});
  const attach=async(other,staff={})=>{const peer=await installOwner(other,{...staff,scopedHandler});return peer;};
- return {...fixture,attach,table,payments,closeSessionFixture:()=>{if(order?.status!=='completed')throw Error('Unresolved fixture order');Object.assign(table,{sessionId:null,status:'cleaning',guestCount:null});},session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
+ return {...fixture,attach,table,takeawayOpenings,takeawayCloses,payments,closeSessionFixture:()=>{if(order?.status!=='completed')throw Error('Unresolved fixture order');Object.assign(table,{sessionId:null,status:'cleaning',guestCount:null});},session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
 }
 module.exports={installOrders};
 

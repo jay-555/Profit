@@ -1,5 +1,5 @@
 <section class="pos-page">
- <header class="pos-header"><div><p class="book-note">OPERATIONS · POS</p><h1 class="book-title">Point of Sale</h1></div><span class="demo-tag">Dine-in workspace</span></header>
+ <header class="pos-header"><div><p class="book-note">OPERATIONS · POS</p><h1 class="book-title">Point of Sale</h1></div><span class="demo-tag">{{serviceMode()==='takeaway'?'Takeaway workspace':'Dine-in workspace'}}</span></header>
  <p class="demo-banner" role="status">Select an active dining session to open the live menu and order workspace. Orders are saved to the server when the service is enabled.</p>
  @if(!allowed()){<p role="alert">POS access is unavailable.</p>}
  @else if(!scope()){<section class="book-card"><h2>{{outlets.loading()?'Loading outlet…':'Select an outlet'}}</h2><p>Choose an accessible outlet using the restaurant header.</p>@if(outlets.error()){<p role="alert">{{outlets.error()}}</p>}</section>}
@@ -8,10 +8,12 @@
   <div><small>Active outlet</small><strong>{{outlets.selected()?.name}}</strong></div>
   <div class="mode" role="group" aria-label="Service mode">
     <button type="button" [attr.aria-pressed]="serviceMode()==='dine-in'" (click)="serviceMode.set('dine-in')">Dine-in</button>
-    <button type="button" disabled>Takeaway</button>
+    <button type="button" [attr.aria-pressed]="serviceMode()==='takeaway'" (click)="serviceMode.set('takeaway');reset()">Takeaway</button>
     <button type="button" disabled>Delivery</button>
   </div>
-  @if(serviceMode()==='dine-in'){
+  @if(serviceMode()==='takeaway'){
+    @if(diningScope();as ctx){@if(userId();as uid){<app-takeaway-panel [scope]="ctx" [userId]="uid" [canOpen]="canOpen()" [canCustomer]="canCustomer()" />}}
+  }@else if(serviceMode()==='dine-in'){
     <div class="areas" role="group" aria-label="Dining areas">
       <button type="button" [attr.aria-pressed]="!area()" [disabled]="opening()||!!floor()?.loading" (click)="area.set('')">All</button>
       @for(a of areas(); track a.id){
@@ -46,8 +48,10 @@
       }
     }
   }
+  @if(serviceMode()==='dine-in'){
   <button type="button" [disabled]="opening()||!!floor()?.loading" (click)="refreshFloor()">Refresh tables</button>
   <button type="button" [disabled]="opening()" (click)="reset()">Clear selection</button>
+  }
  </div>
  @if(selectedTable();as t){
  <section class="book-card pos-session"><h2>{{t.label}} · {{t.status}}</h2>
@@ -70,6 +74,6 @@
  }@else{<p>Opening this table requires table management permission.</p>}
  </section>}
  @if(diningNotice()){<p role="status">{{diningNotice()}}</p>}
- @if(!session()){<section class="book-card pos-session"><h2>Start or resume an order</h2><p>Select an occupied table or open an available table to continue to the live menu and cart.</p></section>}
+ @if(!session()&&serviceMode()==='dine-in'){<section class="book-card pos-session"><h2>Start or resume an order</h2><p>Select an occupied table or open an available table to continue to the live menu and cart.</p></section>}
  }
 </section>
