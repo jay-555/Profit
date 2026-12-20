@@ -24,6 +24,8 @@ const REFUSALS: Record<string, string> = {
   session_closed: 'This table is closed. Items cannot be added.',
   bill_issued: 'The bill is already printed. Ask a cashier to reopen the table to add items.',
   invalid_round: 'These items could not be sent. Check the list and try again.',
+  table_unavailable: 'This table is not free. If it is being cleaned, mark it ready from the floor first.',
+  table_not_found: 'This table was not found. Go back to the floor and pick it again.',
   round_conflict: 'This send clashed with an earlier one. The ticket was refreshed; check it and send again.',
 };
 
@@ -49,8 +51,11 @@ export class TicketStore {
   private readonly storage = inject(CART_STORAGE);
   private scope: (OrderScope & { userId: string }) | null = null;
   private session = '';
+  private table = '';
   private lastPrint = true;
 
+  /** Set when the first KOT on a free table opened it, so the screen can move to the running table. */
+  readonly startedSession = signal('');
   readonly cart = signal<Cart>(emptyCart());
   readonly ticket = signal<DiningTicket | null>(null);
   readonly sendState = signal<SendState>('idle');
@@ -65,7 +70,7 @@ export class TicketStore {
 
   /** Starts on a table: brings back any items saved on this device, then loads the ticket. */
   async open(scope: OrderScope & { userId: string }, session: string): Promise<void> {
-    this.scope = scope; this.session = session;
+    this.scope = scope; this.session = session; this.table = ''; this.startedSession.set('');
     this.sendState.set('idle'); this.error.set(''); this.refusal.set(''); this.ticket.set(null);
     const saved = loadCart(this.storage, this.key());
     this.cart.set(saved);
@@ -75,14 +80,24 @@ export class TicketStore {
     if (this.sendState() === 'unknown' && !this.cart().roundId) this.sendState.set('idle');
   }
 
-  private key(): string { const s = this.scope!; return cartKey(s.tenantId, s.outletId, s.userId, this.session); }
+  /** Starts on a table that may have no session yet: nothing exists on the server until the first KOT. */
+  async openTable(scope: OrderScope & { userId: string }, table: string): Promise<void> {
+    this.scope = scope; this.session = ''; this.table = table; this.startedSession.set('');
+    this.sendState.set('idle'); this.error.set(''); this.refusal.set(''); this.ticket.set(null);
+    const saved = loadCart(this.storage, this.key());
+    this.cart.set(saved);
+    // A saved round id means a first send may have been cut off. Sending it again to the table is safe: the server knows the round.
+    if (saved.roundId) this.sendState.set('unknown');
+  }
+
+  private key(): string { const s = this.scope!; return cartKey(s.tenantId, s.outletId, s.userId, this.session || 'table:' + this.table); }
   private setCart(next: Cart): void {
     // A refusal message belongs to the items that were refused; once staff change them it is out of date.
     if (this.sendState() === 'idle' && this.cart() !== next && this.refusal()) { this.error.set(''); this.refusal.set(''); }
     this.cart.set(next); if (this.scope) saveCart(this.storage, this.key(), next); }
 
   async refresh(): Promise<void> {
-    if (!this.scope) return;
+    if (!this.scope || !this.session) return;
     const scope = this.scope, session = this.session;
     this.loading.set(true);
     try {
@@ -117,6 +132,7 @@ export class TicketStore {
   async retry(): Promise<SendOutcome> {
     const roundId = this.cart().roundId;
     if (!this.scope || this.sendState() !== 'unknown' || !roundId) return 'ignored';
+    if (!this.session) return this.post(roundId, this.lastPrint);
     await this.refresh();
     if (this.sendState() === 'idle') return 'sent';
     return this.post(roundId, this.lastPrint);
@@ -147,6 +163,16 @@ export class TicketStore {
       }
       return { status: 'unknown', code: '', message: 'No answer from the server. The cancel may or may not have gone through. Tap Check and retry; it will not cancel twice.' };
     }
+  }
+
+  /** Changes the guest count of the running table. */
+  async setGuests(guests: number): Promise<boolean> {
+    if (!this.scope || !this.session) return false;
+    try {
+      const ticket = await firstValueFrom(this.api.setGuests(this.scope, this.session, guests));
+      this.ticket.set(normaliseTicket(ticket));
+      return true;
+    } catch (e) { this.error.set(describe(e)); return false; }
   }
 
   readonly sendingOlder = signal<string | null>(null);
@@ -189,17 +215,21 @@ export class TicketStore {
   }
 
   private async post(roundId: string, print: boolean): Promise<SendOutcome> {
-    const scope = this.scope!, session = this.session;
+    const scope = this.scope!, session = this.session, table = this.table;
     this.sendState.set('sending'); this.error.set(''); this.refusal.set('');
     try {
-      const res = await firstValueFrom(this.api.sendRound(scope, session, sendBody(this.cart(), roundId, print)));
-      if (this.session !== session) return 'ignored';
-      this.ticket.set(normaliseTicket(res.body!.ticket));
+      const body = sendBody(this.cart(), roundId, print);
+      const res = await firstValueFrom(session ? this.api.sendRound(scope, session, body) : this.api.sendRoundToTable(scope, table, body));
+      if (this.session !== session || this.table !== table) return 'ignored';
+      const ticket = normaliseTicket(res.body!.ticket);
+      this.ticket.set(ticket);
       this.setCart(emptyCart());
+      // The first KOT opened the table: from here on this screen belongs to the running table.
+      if (!session) { this.session = ticket.sessionId; this.startedSession.set(ticket.sessionId); }
       this.sendState.set('idle');
       return 'sent';
     } catch (e) {
-      if (this.session !== session) return 'ignored';
+      if (this.session !== session || this.table !== table) return 'ignored';
       const code = refusalCode(e);
       if (code) {
         this.refusal.set(code); this.error.set(REFUSALS[code] ?? describe(e));

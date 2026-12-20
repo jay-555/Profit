@@ -11,6 +11,16 @@
     <button type="button" class="tk-quiet" (click)="reload()" [disabled]="store.loading() || menuLoading()">Refresh</button>
   </header>
 
+  @if (tableNotice()) { <p class="tk-notice" role="alert">{{ tableNotice() }}</p> }
+  @if (canEditGuests() && guestCount() !== null) {
+    <div class="tk-guests" role="group" aria-label="Guests">
+      <span>Guests</span>
+      <button type="button" class="tk-quiet" (click)="changeGuests(-1)" [disabled]="guestCount()! <= 1" aria-label="One fewer guest">−</button>
+      <output>{{ guestCount() }}</output>
+      <button type="button" class="tk-quiet" (click)="changeGuests(1)" [disabled]="guestCount()! >= (table()?.seats ?? 99)" aria-label="One more guest">+</button>
+    </div>
+  }
+
   <div class="tk-body">
     <div class="tk-menu">
       <input class="tk-search" type="search" placeholder="Search dishes" aria-label="Search dishes"
@@ -141,8 +151,8 @@
         <div class="tk-total"><span>Total</span><strong>{{ grandTotal() | currency:'INR':'symbol':'1.2-2' }}</strong></div>
         <div class="tk-actions">
           @if (canSend()) {
-            <button type="button" [disabled]="!store.canSend()" (click)="send(false)">KOT</button>
-            <button type="button" class="tk-primary" [disabled]="!store.canSend()" (click)="send(true)">
+            <button type="button" [disabled]="!store.canSend() || !!tableNotice()" (click)="send(false)">KOT</button>
+            <button type="button" class="tk-primary" [disabled]="!store.canSend() || !!tableNotice()" (click)="send(true)">
               {{ store.sendState() === 'sending' ? 'Sending…' : 'KOT & Print' }}
             </button>
           }

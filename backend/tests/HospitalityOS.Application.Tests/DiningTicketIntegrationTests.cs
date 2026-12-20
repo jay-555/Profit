@@ -169,6 +169,30 @@ public sealed class DiningTicketIntegrationTests
             await Sql("DELETE FROM public.restaurant_order_events WHERE order_id=@id",("id",emptyRound));
             await Sql("DELETE FROM public.restaurant_orders WHERE id=@id",("id",emptyRound));
 
+            // First KOT on a free table opens it (1 guest) and sends in one step; a tableSecond device lands on the same session; a retry adds nothing.
+            var freeTable=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) SELECT @o,area_id,'F1',4 FROM public.dining_tables WHERE id=@t RETURNING id",("o",outlet),("t",table)))!;
+            var firstRound=new SendRoundRequest(Guid.NewGuid(),[Line(naan,1)],null,false);
+            var tableOpened=await tickets.OpenAndSendRoundAsync(tenant,outlet,actor,freeTable,firstRound,ct);
+            Assert.Equal(201,tableOpened.StatusCode);
+            var newSession=tableOpened.Ticket!.SessionId;
+            Assert.NotEqual(session,newSession);
+            Assert.Equal("occupied",(string)(await Sql("SELECT status FROM public.live_dining_tables WHERE table_id=@t",("t",freeTable)))!);
+            Assert.Equal(1,(int)(await Sql("SELECT guest_count FROM public.dining_sessions WHERE id=@s",("s",newSession)))!);
+            var tableRetried=await tickets.OpenAndSendRoundAsync(tenant,outlet,actor,freeTable,firstRound,ct);
+            Assert.Equal(200,tableRetried.StatusCode);Assert.True(tableRetried.Replayed);Assert.Equal(newSession,tableRetried.Ticket!.SessionId);
+            var tableSecond=await tickets.OpenAndSendRoundAsync(tenant,outlet,actor,freeTable,new(Guid.NewGuid(),[Line(naan,2)],null,false),ct);
+            Assert.Equal(201,tableSecond.StatusCode);Assert.Equal(newSession,tableSecond.Ticket!.SessionId);Assert.Equal(2,tableSecond.Ticket.Rounds.Count);
+            Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.dining_sessions WHERE table_id=@t",("t",freeTable)))!);
+            // Guests can be changed up to the seats; a table that is cleaning refuses the first KOT and opens nothing.
+            Assert.Equal(200,(await tickets.SetGuestsAsync(tenant,outlet,actor,newSession,3,ct)).StatusCode);
+            Assert.Equal(400,(await tickets.SetGuestsAsync(tenant,outlet,actor,newSession,9,ct)).StatusCode);
+            Assert.Equal(400,(await tickets.SetGuestsAsync(tenant,outlet,actor,newSession,0,ct)).StatusCode);
+            var cleaningTable=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) SELECT @o,area_id,'F2',4 FROM public.dining_tables WHERE id=@t RETURNING id",("o",outlet),("t",table)))!;
+            await Sql("INSERT INTO public.live_dining_tables(table_id,tenant_id,outlet_id,status) VALUES(@t,@tn,@o,'cleaning')",("t",cleaningTable),("tn",tenant),("o",outlet));
+            Assert.Equal("table_unavailable",(await tickets.OpenAndSendRoundAsync(tenant,outlet,actor,cleaningTable,new(Guid.NewGuid(),[Line(naan,1)],null,false),ct)).Code);
+            Assert.Equal(0L,(long)(await Sql("SELECT count(*) FROM public.dining_sessions WHERE table_id=@t",("t",cleaningTable)))!);
+            Assert.Equal("table_not_found",(await tickets.OpenAndSendRoundAsync(tenant,outlet,actor,Guid.NewGuid(),new(Guid.NewGuid(),[Line(naan,1)],null,false),ct)).Code);
+
             // Other outlets and strangers cannot read or send.
             Assert.Equal(404,(await tickets.TicketAsync(tenant,other,actor,session,ct)).StatusCode);
             Assert.Equal("session_closed",(await tickets.SendRoundAsync(tenant,other,actor,session,new(Guid.NewGuid(),[Line(naan,1)],null,false),ct)).Code);

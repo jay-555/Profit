@@ -161,6 +161,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
       },
       {
+        path: 'ticket/table/:tableId',
+        canActivate: [permissionGuard(DESK_ACCESS.orders, 'menu:read', DESK_ACCESS.liveTables), setupRequiredGuard],
+        loadComponent: () => import('./features/ticket/ticket.component').then(m => m.TicketComponent)
+      },
+      {
         path: 'ticket/session/:sessionId',
         canActivate: [permissionGuard(DESK_ACCESS.orders, 'menu:read', DESK_ACCESS.liveTables), setupRequiredGuard],
         loadComponent: () => import('./features/ticket/ticket.component').then(m => m.TicketComponent)

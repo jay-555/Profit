@@ -24,7 +24,7 @@ describe('Table ticket store', () => {
 
   beforeEach(() => {
     data = new Map();
-    api = jasmine.createSpyObj<TicketService>('TicketService', ['ticket', 'sendRound']);
+    api = jasmine.createSpyObj<TicketService>('TicketService', ['ticket', 'sendRound', 'sendRoundToTable', 'setGuests']);
     api.ticket.and.returnValue(of(ticket()));
     TestBed.configureTestingModule({ providers: [TicketStore, { provide: TicketService, useValue: api },
       { provide: CART_STORAGE, useValue: { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => data.set(k, v), removeItem: (k: string) => data.delete(k) } }] });
@@ -50,6 +50,51 @@ describe('Table ticket store', () => {
     expect(store.sendState()).toBe('idle');
     const r = store.ticket()!.rounds[0];
     expect([r.lines, r.cancellations, r.prints]).toEqual([[], [], []]);
+  });
+  it('opens a free table with the first KOT and keeps going on the new session', async () => {
+    await store.openTable(scope, 'tbl');
+    expect(api.ticket).not.toHaveBeenCalled();
+    expect(store.ticket()).toBeNull();
+    store.add(lineFor(dish, null, []));
+    expect(data.size).toBe(1);
+    api.sendRoundToTable.and.returnValue(reply({ ...ticket(['r']), sessionId: 'new-session' }));
+    expect(await store.send(false)).toBe('sent');
+    expect(api.sendRoundToTable.calls.mostRecent().args[1]).toBe('tbl');
+    expect(store.startedSession()).toBe('new-session');
+    expect(store.cart().lines).toEqual([]);
+    expect(data.size).toBe(0);
+    // Later sends go to the running table, not the free-table call.
+    store.add(lineFor(dish, null, []));
+    api.sendRound.and.returnValue(reply({ ...ticket(['r', 'r2']), sessionId: 'new-session' }));
+    expect(await store.send(true)).toBe('sent');
+    expect(api.sendRound.calls.mostRecent().args[1]).toBe('new-session');
+  });
+  it('resends a cut-off first KOT to the table with the same round id and nothing else', async () => {
+    await store.openTable(scope, 'tbl');
+    store.add(lineFor(dish, null, []));
+    api.sendRoundToTable.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    expect(await store.send(false)).toBe('unknown');
+    const first = api.sendRoundToTable.calls.mostRecent().args[2].roundId;
+    expect(store.locked()).toBeTrue();
+    api.sendRoundToTable.and.returnValue(reply({ ...ticket(['r']), sessionId: 's2' }, 200));
+    expect(await store.retry()).toBe('sent');
+    expect(api.sendRoundToTable.calls.mostRecent().args[2].roundId).toBe(first);
+    expect(store.startedSession()).toBe('s2');
+  });
+  it('keeps the items and explains when the table is not free', async () => {
+    await store.openTable(scope, 'tbl');
+    store.add(lineFor(dish, null, []));
+    api.sendRoundToTable.and.returnValue(refusal('table_unavailable'));
+    expect(await store.send(false)).toBe('refused');
+    expect(store.error()).toContain('not free');
+    expect(store.cart().lines.length).toBe(1);
+    expect(store.startedSession()).toBe('');
+  });
+  it('changes the guest count of the running table', async () => {
+    await store.open(scope, 's');
+    api.setGuests.and.returnValue(of({ ...ticket(), unsentDraftCount: 0 }));
+    expect(await store.setGuests(3)).toBeTrue();
+    expect(api.setGuests).toHaveBeenCalledWith(scope, 's', 3);
   });
   it('KOT sends without asking for a print', async () => {
     await start();

@@ -11,9 +11,17 @@ namespace HospitalityOS.Infrastructure.Persistence;
 /// </summary>
 public sealed partial class OrderRepository : IDiningTicketRepository
 {
-    public async Task<SendRoundResult> SendRoundAsync(Guid tenant,Guid outlet,Guid actor,Guid session,SendRoundRequest request,CancellationToken ct)
+    public Task<SendRoundResult> SendRoundAsync(Guid tenant,Guid outlet,Guid actor,Guid session,SendRoundRequest request,CancellationToken ct)
+        => SendCoreAsync(tenant,outlet,actor,session,null,request,ct);
+
+    /// <summary>Sends a round to a table. A free table is opened (1 guest) in the same transaction; a running table is reused.</summary>
+    public Task<SendRoundResult> OpenAndSendRoundAsync(Guid tenant,Guid outlet,Guid actor,Guid table,SendRoundRequest request,CancellationToken ct)
+        => SendCoreAsync(tenant,outlet,actor,Guid.Empty,table,request,ct);
+
+    private async Task<SendRoundResult> SendCoreAsync(Guid tenant,Guid outlet,Guid actor,Guid session,Guid? table,SendRoundRequest request,CancellationToken ct)
     {
-        if(session==Guid.Empty) return new(400,Error:"A dining session is required.",Code:"invalid_round");
+        if(table is null && session==Guid.Empty) return new(400,Error:"A dining session is required.",Code:"invalid_round");
+        if(table==Guid.Empty) return new(400,Error:"A table is required.",Code:"invalid_round");
         if(SendRoundRules.Problem(request) is { } problem) return new(400,Error:problem,Code:"invalid_round");
         var order=request.RoundId;
         try{
@@ -24,6 +32,20 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.KotCreate,ct);
             await CatalogTransactionLock.Acquire(c,tx,tenant,ct);
             await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);
+            if(table is not null){
+                // A retry of a round that already landed goes back to its own session, even if the table has been freed since.
+                await using(var prior=Scoped(c,tx,tenant,outlet,"SELECT session_id FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet")){
+                    prior.Parameters.AddWithValue("order",order);
+                    if(await prior.ExecuteScalarAsync(ct) is Guid landed) session=landed;
+                }
+            }
+            if(table is { } tableId && session==Guid.Empty){
+                await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.TablesRead,ct);
+                var consolidated=string.Equals(configuration[$"Billing:Policies:{tenant:D}:{outlet:D}:TableBillEnabled"],"true",StringComparison.OrdinalIgnoreCase);
+                var ensured=await LiveDiningRepository.EnsureTableSessionAsync(c,tx,tenant,outlet,actor,tableId,consolidated,ct);
+                if(ensured.Code is not null) return new(ensured.Code=="table_not_found"?404:409,Error:ensured.Error,Code:ensured.Code);
+                session=ensured.Session;
+            }
             NpgsqlCommand Sql(string sql){
                 var cmd=Scoped(c,tx,tenant,outlet,sql);
                 cmd.Parameters.AddWithValue("order",order);cmd.Parameters.AddWithValue("session",session);cmd.Parameters.AddWithValue("actor",actor);
@@ -139,6 +161,33 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             return new(201,view);
         }catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Order schema unavailable.");}
          catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:"Another send happened at the same moment. Check the table and send again.",Code:"round_conflict");}
+    }
+
+    /// <summary>Changes the guest count of a running table (1 up to the seats of its tables).</summary>
+    public async Task<TicketResult> SetGuestsAsync(Guid tenant,Guid outlet,Guid actor,Guid session,int guests,CancellationToken ct)
+    {
+        if(session==Guid.Empty || guests is < 1 or > 99) return new(400,Error:"Guests must be between 1 and 99.");
+        try{
+            await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
+            await c.OpenAsync(ct);
+            await using var tx=await c.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted,ct);
+            await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.OrdersCreate,ct);
+            await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);
+            await using(var cmd=Scoped(c,tx,tenant,outlet,"""
+                SELECT coalesce(sum(d.seats),0) FROM public.dining_session_table_assignments x JOIN public.dining_tables d ON d.id=x.table_id
+                WHERE x.session_id=@session AND x.tenant_id=@tenant AND x.outlet_id=@outlet AND x.released_at IS NULL
+                """)){
+                cmd.Parameters.AddWithValue("session",session);
+                if(Convert.ToInt64(await cmd.ExecuteScalarAsync(ct))<guests) return new(400,Error:"That is more guests than the table seats.");
+            }
+            await using(var update=Scoped(c,tx,tenant,outlet,"UPDATE public.dining_sessions SET guest_count=@guests WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL")){
+                update.Parameters.AddWithValue("session",session);update.Parameters.AddWithValue("guests",guests);
+                if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"This table is closed.");
+            }
+            var ticket=await ReadTicket(c,tx,tenant,outlet,session,ct);
+            await tx.CommitAsync(ct);
+            return ticket is null?new(404,Error:"Table not found."):new(200,ticket);
+        }catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Order schema unavailable.");}
     }
 
     public async Task<TicketResult> TicketAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct)

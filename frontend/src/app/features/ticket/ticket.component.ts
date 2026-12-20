@@ -2,7 +2,7 @@ import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { catchError, forkJoin, of } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { PermissionService } from '../../core/auth/permission.service';
@@ -54,6 +54,7 @@ interface Choice { dish: CustomDish; variantId: string | null; optionIds: string
 export class TicketComponent {
   readonly store = inject(TicketStore);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly http = inject(HttpClient);
   private readonly floor = inject(LiveTablesService);
   private readonly realtime = inject(LiveTablesRealtimeService);
@@ -66,6 +67,9 @@ export class TicketComponent {
 
   private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
   readonly session = computed(() => this.params().get('sessionId') ?? '');
+  /** Set when this screen was opened from a table that may still be free. */
+  readonly tableId = computed(() => this.params().get('tableId') ?? '');
+  readonly tableNotice = signal('');
   readonly noteChips = NOTE_CHIPS;
 
   readonly scope = computed(() => {
@@ -121,6 +125,14 @@ export class TicketComponent {
     return k?.customerName ?? '';
   });
   readonly billOpen = signal(false);
+  readonly guestCount = computed(() => this.table()?.guestCount ?? null);
+  readonly canEditGuests = computed(() => this.permissions.hasPermission('orders:create') && !!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued);
+  async changeGuests(delta: number) {
+    const next = (this.guestCount() ?? 1) + delta;
+    const seats = this.table()?.seats ?? 99;
+    if (next < 1 || next > seats) return;
+    if (await this.store.setGuests(next)) this.table.update(t => t && { ...t, guestCount: next });
+  }
   readonly billLink = computed(() => ['/pos/session', this.session()]);
 
   readonly lineTotal = lineTotal;
@@ -129,15 +141,20 @@ export class TicketComponent {
 
   constructor() {
     effect(() => {
-      const scope = this.scope(), session = this.session();
-      if (!scope || !session || !this.canSee()) return;
+      const scope = this.scope(), session = this.session(), tableId = this.tableId();
+      if (!scope || (!session && !tableId) || !this.canSee()) return;
       untracked(() => {
-        void this.store.open(scope, session);
+        if (session) void this.store.open(scope, session); else void this.store.openTable(scope, tableId);
         this.loadMenu(scope, session);
         const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, () => void this.store.refresh(),
           () => void this.store.refresh(), () => void this.store.refresh(), () => void this.store.refresh());
         this.destroyRef.onDestroy(stop);
       });
+    });
+    // The first KOT opened the table: move to the running table's own address so a refresh keeps working.
+    effect(() => {
+      const started = this.store.startedSession(), outlet = this.scope()?.outletId;
+      if (started) untracked(() => void this.router.navigate(['/ticket/session', started], { replaceUrl: true, queryParams: { outlet } }));
     });
   }
 
@@ -158,7 +175,14 @@ export class TicketComponent {
           this.dishes.set(menu.items);
           this.categories.set(menu.categories.map(c => ({ id: c.id, name: c.name })));
         } catch { this.menuError.set('Menu prices could not be checked. Reload to try again.'); }
-        this.table.set(r.floor.find(t => t.sessionId === session && t.status === 'occupied') ?? null);
+        const tableId = this.tableId();
+        this.table.set(session ? r.floor.find(t => t.sessionId === session && t.status === 'occupied') ?? null
+          : r.floor.find(t => t.tableId === tableId) ?? null);
+        const here = this.table();
+        // Another device may have opened this table already, or it may be waiting to be cleaned.
+        if (!session && here?.status === 'occupied' && here.sessionId) void this.router.navigate(['/ticket/session', here.sessionId], { replaceUrl: true, queryParams: { outlet: scope.outletId } });
+        else if (!session && here && here.status !== 'available') this.tableNotice.set('This table is being cleaned. Mark it ready from the floor before taking an order.');
+        else this.tableNotice.set('');
         this.takeaway.set((Array.isArray(r.takeaways) ? r.takeaways : []).find(t => validTakeaway(t) && t.sessionId === session) ?? null);
         this.menuLoading.set(false);
       },

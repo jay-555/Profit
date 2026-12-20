@@ -109,7 +109,15 @@
          @let quick = t.status==='occupied' && !!t.sessionId && permissions.hasAllPermissions(['orders:read','menu:read']);
          @let sum = t.sessionId ? summaryMap().get(t.sessionId) : undefined;
          <div class="live-tile" [attr.data-state]="t.status==='occupied' ? (sum ? tileState(sum) : 'empty') : t.status">
-         @if (quick) {
+         @let quickFree = t.status==='available' && !t.sessionId && permissions.hasAllPermissions(['orders:create','kot:create','menu:read','tables:read']);
+         @if (quickFree) {
+           <a class="live-table live-open" [attr.data-status]="t.status" [routerLink]="['/ticket/table', t.tableId]" [queryParams]="{outlet: scope()?.outlet}" [attr.aria-label]="'Start order on table ' + t.label">
+             <strong>{{ t.label }}</strong>
+             <span class="tile-state" data-state="available">Available</span>
+             <span class="tile-meta">{{ t.seats }} seats</span>
+           </a>
+           @if (permissions.hasPermission('tables:manage')) { <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label">Manage</button> }
+         } @else if (quick) {
            <a class="live-table live-open" [attr.data-status]="t.status" [routerLink]="['/ticket/session', t.sessionId]" [queryParams]="{outlet: scope()?.outlet}" [attr.aria-label]="'Open table ' + t.label">
              <strong>{{ t.label }}</strong>
              @if (sum) {

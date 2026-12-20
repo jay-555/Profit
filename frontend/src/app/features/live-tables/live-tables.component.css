@@ -49,3 +49,4 @@ a.live-open:focus-visible { outline: 3px solid #175CD3; outline-offset: 2px; }
 .tile-meta { font-size: .8rem; color: var(--ink-secondary); }
 .tile-manage { position: absolute; top: 6px; right: 6px; min-height: 28px; padding: 0 8px; border: 1px solid #D0D5DD; border-radius: 8px; background: rgb(255 255 255 / 85%); font: inherit; font-size: .75rem; cursor: pointer; }
 .tile-state[data-state="not_sent"] { background: #FDE2E2; color: #B42318; }
+.tile-state[data-state="available"] { background: #fff; color: #475467; border: 1px solid #D0D5DD; }

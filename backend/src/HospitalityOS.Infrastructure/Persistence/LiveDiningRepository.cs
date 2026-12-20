@@ -7,6 +7,47 @@ namespace HospitalityOS.Infrastructure.Persistence;
 public sealed partial class LiveDiningRepository(IConfiguration configuration) : ILiveDiningRepository
 {
     private NpgsqlConnection Connection() => new(configuration.GetConnectionString("DefaultConnection") ?? throw new InvalidOperationException("Missing database connection"));
+    /// <summary>
+    /// Finds the open session of a table, or opens one (1 guest) when the table is free. Used by the first KOT so the table opens and
+    /// the items are sent in one transaction. The caller holds the outlet lock; the table rows are locked here, so two devices
+    /// sending to the same free table end up on the same session.
+    /// </summary>
+    internal static async Task<(Guid Session,string? Code,string? Error)> EnsureTableSessionAsync(NpgsqlConnection c,NpgsqlTransaction tx,
+        Guid tenant,Guid outlet,Guid actor,Guid table,bool consolidated,CancellationToken ct)
+    {
+        await using(var lockTable=Command(c,tx,"SELECT d.seats FROM public.dining_tables d JOIN public.dining_areas a ON a.id=d.area_id AND a.outlet_id=d.outlet_id WHERE d.id=@table AND d.outlet_id=@outlet FOR UPDATE OF d",tenant,outlet,actor,table))
+            if(await lockTable.ExecuteScalarAsync(ct) is null) return (default,"table_not_found","Table not found.");
+        await using(var init=Command(c,tx,"INSERT INTO public.live_dining_tables(table_id,tenant_id,outlet_id) VALUES(@table,@tenant,@outlet) ON CONFLICT(table_id) DO NOTHING",tenant,outlet,actor,table))
+            await init.ExecuteNonQueryAsync(ct);
+        string status; Guid? current;
+        await using(var read=Command(c,tx,"""
+            SELECT l.status,
+                   (SELECT x.session_id FROM public.dining_session_table_assignments x
+                     WHERE x.table_id=l.table_id AND x.tenant_id=@tenant AND x.outlet_id=@outlet AND x.released_at IS NULL LIMIT 1)
+            FROM public.live_dining_tables l WHERE l.table_id=@table AND l.tenant_id=@tenant AND l.outlet_id=@outlet FOR UPDATE OF l
+            """,tenant,outlet,actor,table))
+        await using(var rd=await read.ExecuteReaderAsync(ct)){
+            if(!await rd.ReadAsync(ct)) return (default,"table_not_found","Table not found.");
+            status=rd.GetString(0); current=rd.IsDBNull(1)?null:rd.GetGuid(1);
+        }
+        if(current is { } existing) return (existing,null,null);
+        if(status!="available") return (default,"table_unavailable","This table is not free. Mark it ready first.");
+        await using var insert=Command(c,tx,consolidated
+            ? "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,billing_mode) VALUES(@tenant,@outlet,@table,1,@actor,'session') RETURNING id"
+            : "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tenant,@outlet,@table,1,@actor) RETURNING id",tenant,outlet,actor,table);
+        var session=(Guid)(await insert.ExecuteScalarAsync(ct))!;
+        await using(var assign=Command(c,tx,"INSERT INTO public.dining_session_table_assignments(session_id,table_id,tenant_id,outlet_id,assigned_by) VALUES(@session,@table,@tenant,@outlet,@actor)",tenant,outlet,actor,table)){
+            assign.Parameters.AddWithValue("session",session); await assign.ExecuteNonQueryAsync(ct);
+        }
+        await using(var update=Command(c,tx,"UPDATE public.live_dining_tables SET status='occupied',version=version+1,updated_at=now() WHERE table_id=@table AND tenant_id=@tenant AND outlet_id=@outlet",tenant,outlet,actor,table))
+            if(await update.ExecuteNonQueryAsync(ct)!=1) return (default,"round_conflict","The table changed while opening. Send again.");
+        return (session,null,null);
+    }
+
+    /// <summary>True when new tables for this outlet open in one-bill (session) billing mode.</summary>
+    internal bool TableBillOpening(Guid tenant,Guid outlet) =>
+        string.Equals(configuration[$"Billing:Policies:{tenant:D}:{outlet:D}:TableBillEnabled"],"true",StringComparison.OrdinalIgnoreCase);
+
     private static NpgsqlCommand Command(NpgsqlConnection c, NpgsqlTransaction tx, string sql, Guid tenant, Guid outlet, Guid actor, Guid table = default)
     {
         var cmd = new NpgsqlCommand(sql,c,tx);

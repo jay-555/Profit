@@ -46,6 +46,39 @@ public sealed class DiningTicketController(IDiningTicketRepository repository,IT
         }catch(LiveDiningAccessException){return Forbid();}
     }
 
+    /// <summary>First KOT on a table that may still be free: the table is opened and the items sent in one step.</summary>
+    [HttpPost("~/api/tenants/current/dining/tables/{tableId:guid}/rounds")] [RequirePermission(Permissions.OrdersCreate)] [RequirePermission(Permissions.KotCreate)] [RequirePermission(Permissions.TablesRead)]
+    public async Task<IActionResult> OpenAndSend(Guid tableId,SendRoundBody body,CancellationToken ct)
+    {
+        if(Scope() is not var (t,o,u)) return Forbid();
+        if(!OrdersEnabled() || !KotEnabled()) return Problem(statusCode:503,detail:"Sending to the kitchen is not enabled.");
+        var request=new SendRoundRequest(body.RoundId,
+            (body.Lines??[]).Select(l=>new SendRoundLine(l.LineId,l.MenuItemId,l.VariantId,l.ModifierOptionIds??[],l.Quantity,l.Notes)).ToArray(),
+            body.ExpectedSubtotal,body.Print);
+        try{
+            var result=await repository.OpenAndSendRoundAsync(t,o,u,tableId,request,ct);
+            if(result.StatusCode==201) await PublishAsync(t,o);
+            return result.StatusCode switch{
+                201 => StatusCode(201,new SendRoundResponse(false,result.Ticket!)),
+                200 => Ok(new SendRoundResponse(true,result.Ticket!)),
+                _ => Refusal(result)
+            };
+        }catch(LiveDiningAccessException){return Forbid();}
+    }
+
+    /// <summary>Changes how many guests are on the table.</summary>
+    [HttpPut("guests")] [RequirePermission(Permissions.OrdersCreate)]
+    public async Task<IActionResult> SetGuests(Guid sessionId,GuestsBody body,CancellationToken ct)
+    {
+        if(Scope() is not var (t,o,u)) return Forbid();
+        if(!OrdersEnabled()) return Problem(statusCode:503,detail:"Orders are not enabled.");
+        try{
+            var result=await repository.SetGuestsAsync(t,o,u,sessionId,body.Guests,ct);
+            if(result.StatusCode==200) await PublishAsync(t,o);
+            return result.StatusCode==200?Ok(result.Ticket):Problem(statusCode:result.StatusCode,detail:result.Error);
+        }catch(LiveDiningAccessException){return Forbid();}
+    }
+
     /// <summary>Sends an older not-yet-sent round on this table (made on the previous screens) to the kitchen.</summary>
     [HttpPost("rounds/{orderId:guid}/send")] [RequirePermission(Permissions.OrdersCreate)] [RequirePermission(Permissions.KotCreate)]
     public async Task<IActionResult> SendDraft(Guid sessionId,Guid orderId,SendDraftBody body,CancellationToken ct)
@@ -129,3 +162,4 @@ public sealed record SendRoundResponse(bool Replayed,DiningTicket Ticket);
 public sealed record CancelItemBody(Guid OperationId,int Quantity,string? ReasonCode,string? Note,string? Outcome,string? ApproverEmployeeId,string? ApproverPin);
 public sealed record ReprintBody(Guid OperationId);
 public sealed record SendDraftBody(bool Print=false);
+public sealed record GuestsBody(int Guests);

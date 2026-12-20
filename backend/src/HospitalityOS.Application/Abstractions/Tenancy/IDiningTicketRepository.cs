@@ -53,6 +53,9 @@ public interface IDiningTicketRepository
     Task<SendRoundResult> SendRoundAsync(Guid tenant,Guid outlet,Guid actor,Guid session,SendRoundRequest request,CancellationToken ct);
     /// <summary>Sends one older unsent round (a draft from the previous screens) to the kitchen.</summary>
     Task<SendRoundResult> SendDraftAsync(Guid tenant,Guid outlet,Guid actor,Guid session,Guid order,bool print,CancellationToken ct);
+    /// <summary>First KOT on a table: opens the table if it is free (1 guest) and sends the round in one transaction.</summary>
+    Task<SendRoundResult> OpenAndSendRoundAsync(Guid tenant,Guid outlet,Guid actor,Guid table,SendRoundRequest request,CancellationToken ct);
+    Task<TicketResult> SetGuestsAsync(Guid tenant,Guid outlet,Guid actor,Guid session,int guests,CancellationToken ct);
     Task<TicketResult> TicketAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct);
 }
 
