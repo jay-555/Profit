@@ -8,18 +8,18 @@
       <h1>{{ title() }}</h1>
       @if (subtitle()) { <span>{{ subtitle() }}</span> }
     </div>
+  @if (canEditGuests() && guestCount() !== null) {
+      <div class="tk-guests" role="group" aria-label="Guests">
+        <span>Guests</span>
+        <button type="button" class="tk-quiet" (click)="changeGuests(-1)" [disabled]="guestCount()! <= 1" aria-label="One fewer guest">−</button>
+        <output>{{ guestCount() }}</output>
+        <button type="button" class="tk-quiet" (click)="changeGuests(1)" [disabled]="guestCount()! >= (table()?.seats ?? 99)" aria-label="One more guest">+</button>
+      </div>
+    }
     <button type="button" class="tk-quiet" (click)="reload()" [disabled]="store.loading() || menuLoading()">Refresh</button>
   </header>
 
   @if (tableNotice()) { <p class="tk-notice" role="alert">{{ tableNotice() }}</p> }
-  @if (canEditGuests() && guestCount() !== null) {
-    <div class="tk-guests" role="group" aria-label="Guests">
-      <span>Guests</span>
-      <button type="button" class="tk-quiet" (click)="changeGuests(-1)" [disabled]="guestCount()! <= 1" aria-label="One fewer guest">−</button>
-      <output>{{ guestCount() }}</output>
-      <button type="button" class="tk-quiet" (click)="changeGuests(1)" [disabled]="guestCount()! >= (table()?.seats ?? 99)" aria-label="One more guest">+</button>
-    </div>
-  }
 
   <div class="tk-body">
     <div class="tk-menu">

@@ -1,5 +1,5 @@
 <div class="ops-page team">
-      <app-operations-header heading="Team" [outlet]="tenant.activeTenant()?.name || 'Restaurant team'"
+      <app-operations-header [compact]="true" heading="Team" [outlet]="tenant.activeTenant()?.name || 'Restaurant team'"
         detail="Manage staff, roles and outlet access."
         action="Refresh" [disabled]="loading() || saving() || !!editing()" (refresh)="loadMembers()" />
       <div class="toolbar">

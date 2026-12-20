@@ -1,8 +1,9 @@
 .area-filter { display: grid; gap: .35rem; font-size: .8rem; font-weight: 600; min-width: 0; }
 .area-filter select { min-height: 44px; font-size: 1rem; max-width: 100%; }
 .floor-area h2 { margin-bottom: .8rem; }
-.order-floor-summary { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: baseline; }
-.order-floor-summary small { flex-basis: 100%; color: var(--ink-secondary); }
+.floor-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem 1.25rem; padding: .5rem .85rem; border: 1px solid var(--border-hairline); border-radius: var(--radius-md); background: var(--bg-surface); }
+.floor-stats { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin: 0; font-size: .9rem; color: var(--ink-secondary); }
+.floor-stats strong { color: var(--ink-primary); font-variant-numeric: tabular-nums; }
 
 .live-drawer {
   position: fixed;
@@ -29,7 +30,7 @@
 .tile-state[data-state="bill_printed"] { background: #EFF4FF; color: #175CD3; }
 
 /* Colour key and coloured tiles: the state of every table can be read at a glance. */
-.floor-legend { display: flex; flex-wrap: wrap; gap: .4rem 1rem; list-style: none; margin: 0 0 .8rem; padding: 0; font-size: .85rem; }
+.floor-legend { display: flex; flex-wrap: wrap; gap: .3rem .9rem; list-style: none; margin: 0; padding: 0; font-size: .82rem; }
 .floor-legend li { display: inline-flex; align-items: center; gap: .35rem; }
 .floor-legend i { width: .8rem; height: .8rem; border-radius: 3px; border: 1px solid rgb(0 0 0 / 15%); background: #fff; }
 .floor-legend [data-key="running"] i { background: #CFE8DF; }

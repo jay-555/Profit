@@ -1,23 +1,23 @@
-.tk-page { display: flex; flex-direction: column; gap: 12px; padding: 12px; max-width: 1200px; margin: 0 auto; }
-.tk-head { display: flex; align-items: center; gap: 12px; }
-.tk-title { flex: 1; display: flex; flex-direction: column; }
-.tk-title h1 { margin: 0; font-size: 1.25rem; }
+.tk-page { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; max-width: 1200px; margin: 0 auto; }
+.tk-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tk-title { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .6rem; min-width: 0; }
+.tk-title h1 { margin: 0; font-size: 1.2rem; }
 .tk-title span, .tk-muted { color: var(--ink-tertiary, #5D6B7E); font-size: .85rem; }
-.tk-back { text-decoration: none; color: inherit; min-height: 44px; display: inline-flex; align-items: center; }
+.tk-back { text-decoration: none; color: inherit; min-height: 38px; display: inline-flex; align-items: center; }
 .tk-body { display: grid; grid-template-columns: 1fr; gap: 16px; align-items: start; }
 @media (min-width: 900px) { .tk-body { grid-template-columns: 1.4fr 1fr; } .tk-ticket { position: sticky; top: 12px; } }
 .tk-search { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #D0D5DD; border-radius: 10px; font: inherit; }
-.tk-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
-.tk-chips button { min-height: 36px; padding: 0 12px; border: 1px solid #D0D5DD; border-radius: 999px; background: #fff; font: inherit; cursor: pointer; }
+.tk-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; }
+.tk-chips button { min-height: 32px; padding: 0 12px; border: 1px solid #D0D5DD; border-radius: 999px; background: #fff; font: inherit; cursor: pointer; }
 .tk-chips button.on { background: var(--accent-tint, #E7F3EF); border-color: var(--accent-primary, #0B6B58); color: var(--accent-ink, #084D40); }
 .tk-chips.small button { min-height: 30px; font-size: .78rem; padding: 0 10px; }
 .tk-dishes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-.tk-dish { width: 100%; min-height: 64px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border: 1px solid #D0D5DD; border-radius: 12px; background: #fff; font: inherit; text-align: left; cursor: pointer; }
+.tk-dish { width: 100%; min-height: 58px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border: 1px solid #D0D5DD; border-radius: 12px; background: #fff; font: inherit; text-align: left; cursor: pointer; }
 .tk-dish:hover:not(:disabled) { border-color: var(--accent-primary, #0B6B58); }
 .tk-dish:disabled { opacity: .55; cursor: not-allowed; }
 .tk-dish-name { font-weight: 600; }
 .tk-dish-meta { font-size: .8rem; color: var(--ink-tertiary, #5D6B7E); }
-.tk-ticket { display: flex; flex-direction: column; gap: 14px; padding: 12px; border: 1px solid #D0D5DD; border-radius: 14px; background: #fff; }
+.tk-ticket { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; border: 1px solid #D0D5DD; border-radius: 14px; background: #fff; }
 .tk-ticket h2 { margin: 0; font-size: 1rem; }
 .tk-section-head { display: flex; align-items: center; justify-content: space-between; }
 .tk-lines, .tk-sent-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -53,5 +53,6 @@
 .tk-reprint { min-height: 32px; padding: 0 8px; margin-left: 4px; }
 .tk-round-head { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 
-.tk-guests { display: flex; align-items: center; gap: 8px; padding: 4px 16px; }
-.tk-guests button { min-height: 36px; min-width: 36px; }
+.tk-guests { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; color: var(--ink-secondary, #344054); }
+.tk-guests button { min-height: 34px; min-width: 34px; border: 1px solid #D0D5DD; border-radius: 8px; padding: 0; }
+.tk-guests output { min-width: 1.4rem; text-align: center; font-weight: 600; color: #101828; }

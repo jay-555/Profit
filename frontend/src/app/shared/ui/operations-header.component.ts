@@ -5,12 +5,21 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <header class="ops-header">
+    <header class="ops-header" [class.is-compact]="compact()">
       <div>
-        <p class="ops-kicker">{{ outlet() }}</p>
-        <h1 class="ops-title">{{ heading() }}</h1>
-        <p class="ops-sub">{{ detail() }}</p>
-        @if (status()) { <p class="ops-panel-sub" role="status">{{ status() }}</p> }
+        @if (compact()) {
+          <div class="cmp-row">
+            <h1 class="ops-title">{{ heading() }}</h1>
+            <span class="cmp-outlet">{{ outlet() }}</span>
+            @if (status()) { <span class="cmp-status" role="status" [attr.data-live]="status().startsWith('Live')">{{ status() }}</span> }
+          </div>
+          <p class="cmp-detail">{{ detail() }}</p>
+        } @else {
+          <p class="ops-kicker">{{ outlet() }}</p>
+          <h1 class="ops-title">{{ heading() }}</h1>
+          <p class="ops-sub">{{ detail() }}</p>
+          @if (status()) { <p class="ops-panel-sub" role="status">{{ status() }}</p> }
+        }
       </div>
       @if (action()) {
         <button type="button" [disabled]="disabled()" (click)="refresh.emit()">{{ action() }}</button>
@@ -31,6 +40,16 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
       font-weight: 600;
       cursor: pointer;
     }
+    /* Compact: title, outlet and live state share one line; the longer description stays for screen readers only. */
+    .is-compact { padding-bottom: 0 !important; gap: .5rem; align-items: center; }
+    .cmp-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .75rem; }
+    .is-compact .ops-title { font-size: 1.4rem !important; }
+    .cmp-outlet { color: var(--ink-secondary); font-size: .9rem; font-weight: 600; }
+    .cmp-status { display: inline-flex; align-items: center; gap: .35rem; color: var(--ink-muted); font-size: .8rem; }
+    .cmp-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-muted); }
+    .cmp-status[data-live=true]::before { background: var(--status-success-dot, #12805C); }
+    .cmp-detail { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .is-compact button { min-height: 38px; padding: 0 1rem; }
     button:hover { background: var(--accent-hover); }
     button:disabled { cursor: progress; opacity: .75; }
     button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
@@ -51,5 +70,7 @@ export class OperationsHeaderComponent {
   readonly status = input('');
   readonly action = input('');
   readonly disabled = input(false);
+  /** One-line header for busy working screens. */
+  readonly compact = input(false);
   readonly refresh = output<void>();
 }

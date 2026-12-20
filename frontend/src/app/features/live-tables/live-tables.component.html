@@ -1,5 +1,5 @@
 <section class="ops-page">
- <app-operations-header heading="Live tables" [outlet]="scope()?.name || 'Select an outlet'"
+ <app-operations-header heading="Live tables" [compact]="true" [outlet]="scope()?.name || 'Select an outlet'"
    detail="Select a table to view guests, orders and seating options."
    [status]="!scope() ? '' : realtime.state()==='subscribed' ? 'Live updates on' : realtime.state()==='connecting' ? 'Connecting…' : realtime.state()==='reconnecting' ? 'Reconnecting…' : 'Refreshing periodically'"
    [action]="scope() ? 'Refresh floor' : ''"
@@ -75,15 +75,27 @@
    }
  } @else {
 
+   <div class="floor-bar">
    @if(permissions.hasPermission('orders:read')) {
-   <div class="book-card order-floor-summary" role="status">
-     <strong>Outlet order summary · {{ sessionIds().length }} active sessions</strong>
-     @if(orderTotals(); as totals){<span>{{ totals.orders }} active orders · {{ totals.subtotal | currency:'INR':'symbol':'1.2-2' }} subtotal</span>}
+   <p class="floor-stats" role="status" title="All areas. Excludes tax, discounts and payments.">
+     <span><strong>{{ sessionIds().length }}</strong> open {{ sessionIds().length === 1 ? 'table' : 'tables' }}</span>
+     @if(orderTotals(); as totals){
+       <span><strong>{{ totals.orders }}</strong> active {{ totals.orders === 1 ? 'order' : 'orders' }}</span>
+       <span><strong>{{ totals.subtotal | currency:'INR':'symbol':'1.0-2' }}</strong> before tax</span>
+     }
      @else if(summaries()?.state==='unavailable'){<span>Order totals unavailable. Refresh floor to retry.</span>}
      @else {<span>Loading order totals…</span>}
-     <small>All areas · excludes tax, discounts and payments</small>
-   </div>
+   </p>
    }
+   <ul class="floor-legend" aria-label="Table colours">
+     <li data-key="available"><i></i>Available <strong>{{ legend().available }}</strong></li>
+     <li data-key="running"><i></i>Running <strong>{{ legend().running }}</strong></li>
+     @if (legend().not_sent) { <li data-key="not_sent"><i></i>Not sent <strong>{{ legend().not_sent }}</strong></li> }
+     <li data-key="food_ready"><i></i>Food ready <strong>{{ legend().food_ready }}</strong></li>
+     <li data-key="bill_printed"><i></i>Bill printed <strong>{{ legend().bill_printed }}</strong></li>
+     <li data-key="cleaning"><i></i>Cleaning <strong>{{ legend().cleaning }}</strong></li>
+   </ul>
+   </div>
    <app-floor-filter [tables]="areaRows()" [disabled]="!!(busy() || current()?.loading)"
      [status]="status()" (statusChange)="status.set($event); select(null)"
      [query]="query()" (queryChange)="query.set($event); select(null)">
@@ -96,14 +108,6 @@
      </label>
    </app-floor-filter>
    <app-send-queue-floor />
-   <ul class="floor-legend" aria-label="Table colours">
-     <li data-key="available"><i></i>Available <strong>{{ legend().available }}</strong></li>
-     <li data-key="running"><i></i>Running <strong>{{ legend().running }}</strong></li>
-     @if (legend().not_sent) { <li data-key="not_sent"><i></i>Not sent <strong>{{ legend().not_sent }}</strong></li> }
-     <li data-key="food_ready"><i></i>Food ready <strong>{{ legend().food_ready }}</strong></li>
-     <li data-key="bill_printed"><i></i>Bill printed <strong>{{ legend().bill_printed }}</strong></li>
-     <li data-key="cleaning"><i></i>Cleaning <strong>{{ legend().cleaning }}</strong></li>
-   </ul>
    @for (group of groups(); track group.id) {
      <section class="floor-area"><h2 class="ops-panel-title">{{ group.name }}</h2><div class="live-grid">
        @for (t of group.tables; track t.tableId) {

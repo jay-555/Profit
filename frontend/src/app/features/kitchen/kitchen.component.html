@@ -1,5 +1,5 @@
 <section class="ops-page kitchen-board">
-  <app-operations-header heading="Kitchen display" [outlet]="scope()?.name || 'Select an outlet'"
+  <app-operations-header [compact]="true" heading="Kitchen display" [outlet]="scope()?.name || 'Select an outlet'"
     [detail]="history() ? 'Served tickets by station' : permissions.hasPermission('kot:update_status')
       ? 'Start cooking, mark dishes ready and confirm service.' : 'View kitchen tickets by station.'"
     [status]="!scope() ? '' : realtime.state() === 'subscribed' ? 'Live updates on' : 'Checking for new tickets every 30 seconds'"

@@ -31,11 +31,11 @@ export function matchesTable(table: LiveTable, query: string): boolean {
     </div>
   `,
   styles: [`
-    .toolbar { display: flex; flex-wrap: wrap; gap: .85rem; align-items: end; }
-    [role=group] { display: flex; gap: .5rem; flex-wrap: wrap; flex: 1 1 auto; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: end; }
+    [role=group] { display: flex; gap: .4rem; flex-wrap: wrap; flex: 1 1 auto; }
     button {
       display: flex; align-items: center; justify-content: space-between; gap: .7rem;
-      min-height: 44px; padding: .55rem .8rem; color: var(--ink-secondary);
+      min-height: 40px; padding: .35rem .7rem; color: var(--ink-secondary);
       background: var(--bg-surface); border: 1px solid var(--border-strong);
       border-radius: var(--radius-md); font: inherit; font-size: .875rem; cursor: pointer;
     }
@@ -46,8 +46,8 @@ export function matchesTable(table: LiveTable, query: string): boolean {
     button[data-status=occupied] { --dot: #B54708; }
     button[data-status=cleaning] { --dot: #5D6B7E; }
     strong { font-variant-numeric: tabular-nums; margin-left: auto; }
-    label { display: grid; gap: .35rem; font-size: .8rem; font-weight: 600; min-width: 0; }
-    input { min-height: 44px; min-width: 0; width: 100%; font-size: 1rem; }
+    label { display: grid; gap: .2rem; font-size: .78rem; font-weight: 600; min-width: 0; }
+    input { min-height: 40px; min-width: 0; width: 100%; font-size: 1rem; }
     @media (max-width: 760px) {
       [role=group] { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); width: 100%; }
       label { flex: 1 1 10rem; }
