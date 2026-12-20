@@ -103,7 +103,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             await tx.CommitAsync(ct);
             return new(201,ticketView);
         }catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Order schema unavailable.");}
-         catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:"Another send happened at the same moment. Send again.",Code:"round_conflict");}
+         catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:$"Another send happened at the same moment. Send again. (database {e.SqlState} {e.ConstraintName ?? e.TableName})",Code:"round_conflict");}
     }
 
     /// <summary>Sends a table's older not-yet-sent items (made on the previous screens) to the kitchen in one step. Sending one that is already out answers 200 with the ticket.</summary>

@@ -68,6 +68,12 @@ public sealed class TableBillIntegrationTests
             var legacySession=(await dining.ReadAsync(tenant,outlet,owner,ct)).Single(x=>x.TableId==legacyTable).SessionId!.Value;
             Assert.Equal(BillingOutcome.NotFound,(await billing.CashierStatusAsync(scope,legacySession,ct)).Outcome);
 
+            // The first KOT on a free table opens it in session billing mode too, and that table can then be billed as one.
+            var quickTable=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'Q1',4) RETURNING id",("o",outlet),("a",area)))!;
+            var quick=await new OrderRepository(config).OpenAndSendRoundAsync(tenant,outlet,waiter,quickTable,new(Guid.NewGuid(),[new(Guid.NewGuid(),naan,null,[],1,null)],null,false),ct);
+            Assert.True(quick.StatusCode==201,$"open and send {quick.StatusCode} {quick.Code} {quick.Error}");
+            Assert.Equal("session",await Sql("SELECT billing_mode FROM public.dining_sessions WHERE id=@s",("s",quick.Ticket!.SessionId)));
+
             static SendRoundLine Line(Guid menu,int quantity)=>new(Guid.NewGuid(),menu,null,[],quantity,null);
             foreach(var lines in new[]{new[]{Line(naan,2),Line(dal,1)},new[]{Line(naan,4)}}){
                 Assert.Equal(201,(await tickets.SendRoundAsync(tenant,outlet,waiter,session,new(Guid.NewGuid(),lines,null,false),ct)).StatusCode);
