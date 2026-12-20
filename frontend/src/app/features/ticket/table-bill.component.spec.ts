@@ -27,17 +27,26 @@ describe('Table bill step', () => {
     fixture.componentRef.setInput('session', 's1');
     fixture.componentRef.setInput('pendingItems', pending);
     fixture.detectChanges();
-    const loading = fixture.componentInstance.load();
     await Promise.resolve();
-    return loading;
+    return fixture.componentInstance.ready;
   }
   afterEach(() => http.verify());
+
+  it('starts checking the table as soon as it is shown, and shows an error instead of waiting forever', async () => {
+    const done = open();
+    http.expectOne(url('/billing/sessions/s1/bill-request')).flush(null, { status: 503, statusText: 'Unavailable' });
+    await done; await settle();
+    expect(fixture.componentInstance.stage()).toBe('error');
+    expect(text()).toContain('not switched on');
+    expect(text()).not.toContain('Checking the table');
+    expect(button('Try again')).toBeTruthy();
+  });
 
   it('sends a table opened the old way to the classic checkout', async () => {
     const done = open();
     http.expectOne(url('/billing/sessions/s1/bill-request')).flush(null, { status: 404, statusText: 'Not Found' });
     await done; await settle();
-    expect(text()).toContain('billed one KOT at a time');
+    expect(text()).toContain('one KOT at a time');
     expect(text()).toContain('Open classic checkout');
   });
 

@@ -1,5 +1,5 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, output, signal } from '@angular/core';
 import { CurrencyPipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -40,7 +40,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
     @switch (stage()) {
       @case ('loading') { <p class="tb-muted" role="status">Checking the table…</p> }
       @case ('old') {
-        <p class="tb-note">This table was opened before one-bill checkout was switched on, so it is billed one KOT at a time.</p>
+        <p class="tb-note">One-bill checkout is not available for this table. It was opened before one-bill checkout was switched on, or the server has not been updated and restarted. Until then it is billed one KOT at a time.</p>
         <a class="tb-btn" [routerLink]="['/pos/session', session()]" [queryParams]="{ outlet: scope().outletId, bill: 1 }">Open classic checkout</a>
       }
       @case ('blocked') {
@@ -96,7 +96,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
     .tb-primary { background: var(--accent-primary, #0B6B58); color: #fff; border-color: transparent; } .tb-btn:disabled { opacity: .55; cursor: not-allowed; }
   `],
 })
-export class TableBillComponent {
+export class TableBillComponent implements OnInit {
   readonly scope = input.required<TableBillScope>();
   readonly session = input.required<string>();
   /** Items still waiting in the device cart, which the bill would not include. */
@@ -109,6 +109,10 @@ export class TableBillComponent {
   private readonly base = environment.apiBaseUrl + '/tenants/current/billing/';
   private alive = true;
   constructor() { inject(DestroyRef).onDestroy(() => { this.alive = false; }); }
+
+  /** Resolves when the first check of the table has finished. */
+  ready: Promise<void> = Promise.resolve();
+  ngOnInit() { this.ready = this.load(); }
 
   readonly stage = signal<BillStage>('loading');
   readonly message = signal('');
