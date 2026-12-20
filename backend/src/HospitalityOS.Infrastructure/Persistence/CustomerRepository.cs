@@ -69,7 +69,7 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
                            array_agg(t.kind ORDER BY lower(t.name)) AS tag_kinds
                     FROM public.customer_tag_links l JOIN public.customer_tags t ON t.id = l.tag_id AND t.tenant_id = l.tenant_id
                     WHERE l.tenant_id = rc.tenant_id AND l.customer_id = rc.id) g
-                WHERE rc.tenant_id = @tenant
+                WHERE rc.tenant_id = @tenant AND rc.erased_at IS NULL
                   AND (@tag IS NULL OR EXISTS (SELECT 1 FROM public.customer_tag_links f
                                                WHERE f.tenant_id = rc.tenant_id AND f.customer_id = rc.id AND f.tag_id = @tag))
                   AND (@digits IS NULL OR strpos(rc.phone, @digits) > 0)
@@ -99,7 +99,8 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
         CustomerProfile profile;
         await using (var cmd = Command(c, tx, """
             SELECT rc.id, rc.phone, rc.display_name, rc.email, rc.birthday, rc.anniversary, rc.created_at, rc.version,
-                   v.visits, v.first_visit, v.last_visit, s.bills, s.spend, rc.notes, rc.allergy_note, g.tag_ids, g.tag_names, g.tag_kinds
+                   v.visits, v.first_visit, v.last_visit, s.bills, s.spend, rc.notes, rc.allergy_note, g.tag_ids, g.tag_names, g.tag_kinds,
+                   rc.marketing_consent, rc.consent_at, rc.consent_source, rc.erased_at
             FROM public.restaurant_customers rc
             CROSS JOIN LATERAL (
                 SELECT count(*)::int AS visits, min(sc.linked_at) AS first_visit, max(sc.linked_at) AS last_visit
@@ -120,12 +121,14 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
             if (!await rd.ReadAsync(ct)) return new(404, Error: "Customer not found.");
             var bills = rd.GetInt32(11);
             var spend = rd.GetInt64(12);
-            profile = new(rd.GetGuid(0), rd.GetString(1), rd.IsDBNull(2) ? null : rd.GetString(2), rd.IsDBNull(3) ? null : rd.GetString(3),
+            profile = new(rd.GetGuid(0), rd.IsDBNull(1) ? null : rd.GetString(1), rd.IsDBNull(2) ? null : rd.GetString(2), rd.IsDBNull(3) ? null : rd.GetString(3),
                 rd.IsDBNull(4) ? null : rd.GetFieldValue<DateOnly>(4), rd.IsDBNull(5) ? null : rd.GetFieldValue<DateOnly>(5),
                 rd.GetFieldValue<DateTimeOffset>(6), rd.GetInt64(7), rd.GetInt32(8), bills, spend,
                 bills == 0 ? 0 : (long)Math.Round(spend / (decimal)bills, MidpointRounding.AwayFromZero),
                 rd.IsDBNull(9) ? null : rd.GetFieldValue<DateTimeOffset>(9), rd.IsDBNull(10) ? null : rd.GetFieldValue<DateTimeOffset>(10), [],
-                rd.IsDBNull(13) ? null : rd.GetString(13), rd.IsDBNull(14) ? null : rd.GetString(14), ReadTags(rd, 15));
+                rd.IsDBNull(13) ? null : rd.GetString(13), rd.IsDBNull(14) ? null : rd.GetString(14), ReadTags(rd, 15),
+                rd.GetBoolean(18), rd.IsDBNull(19) ? null : rd.GetFieldValue<DateTimeOffset>(19), rd.IsDBNull(20) ? null : rd.GetString(20),
+                rd.IsDBNull(21) ? null : rd.GetFieldValue<DateTimeOffset>(21));
         }
         var dishes = new List<CustomerDish>();
         await using (var cmd = Command(c, tx, """
@@ -179,7 +182,7 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
                 UPDATE public.restaurant_customers
                 SET display_name = @name, email = @email, birthday = @birthday, anniversary = @anniversary,
                     notes = @notes, allergy_note = @allergy, version = version + 1, updated_at = now()
-                WHERE tenant_id = @tenant AND id = @customer AND version = @version
+                WHERE tenant_id = @tenant AND id = @customer AND version = @version AND erased_at IS NULL
                 """, tenant))
             {
                 cmd.Parameters.AddWithValue("customer", customer);
@@ -193,7 +196,8 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
                 if (await cmd.ExecuteNonQueryAsync(ct) == 0)
                 {
                     var current = await ReadProfileAsync(c, tx, tenant, customer, ct);
-                    return current.StatusCode == 404 ? current : new(409, Error: "Someone else changed this customer. Reload and try again.");
+                    return current.StatusCode == 404 ? current : new(409, Error: current.Data?.ErasedAt is not null
+                        ? Erased : "Someone else changed this customer. Reload and try again.");
                 }
             }
             return await ReadProfileAsync(c, tx, tenant, customer, ct);
@@ -208,13 +212,7 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
             return Task.FromResult(new CustomerResult<CustomerProfile>(400, Error: $"Choose up to {CustomerRules.MaxTagsPerCustomer} tags."));
         return RunAsync<CustomerProfile>(tenant, outlet, actor, Permissions.CustomersManage, true, async (c, tx) =>
         {
-            await using (var lockRow = Command(c, tx, "SELECT version FROM public.restaurant_customers WHERE tenant_id = @tenant AND id = @customer FOR UPDATE", tenant))
-            {
-                lockRow.Parameters.AddWithValue("customer", customer);
-                var current = await lockRow.ExecuteScalarAsync(ct);
-                if (current is null) return new(404, Error: "Customer not found.");
-                if ((long)current != version) return new(409, Error: "Someone else changed this customer. Reload and try again.");
-            }
+            if (await LockCustomerAsync(c, tx, tenant, customer, version, ct) is { } refused) return refused;
             await using (var known = Command(c, tx, "SELECT count(*)::int FROM public.customer_tags WHERE tenant_id = @tenant AND id = ANY(@ids)", tenant))
             {
                 known.Parameters.AddWithValue("ids", ids);
@@ -302,4 +300,152 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
             cmd.Parameters.AddWithValue("tag", tag);
             return await cmd.ExecuteNonQueryAsync(ct) == 0 ? new(404, Error: "Tag not found.") : new(200, true);
         }, ct);
+
+    private const string Erased = "This customer was erased, so their details can no longer change.";
+
+    /// <summary>Locks the customer row and refuses a missing, erased or changed customer.</summary>
+    private static async Task<CustomerResult<CustomerProfile>?> LockCustomerAsync(NpgsqlConnection c, NpgsqlTransaction tx, Guid tenant, Guid customer,
+        long? version, CancellationToken ct)
+    {
+        await using var cmd = Command(c, tx, "SELECT version, erased_at IS NOT NULL FROM public.restaurant_customers WHERE tenant_id = @tenant AND id = @customer FOR UPDATE", tenant);
+        cmd.Parameters.AddWithValue("customer", customer);
+        await using var rd = await cmd.ExecuteReaderAsync(ct);
+        if (!await rd.ReadAsync(ct)) return new(404, Error: "Customer not found.");
+        if (rd.GetBoolean(1)) return new(409, Error: Erased);
+        if (version is long expected && rd.GetInt64(0) != expected) return new(409, Error: "Someone else changed this customer. Reload and try again.");
+        return null;
+    }
+
+    /// <summary>
+    /// Writes a consent change and logs it. A choice that is already recorded changes nothing. Used by the profile and
+    /// by the ticket, which has no version to check.
+    /// </summary>
+    internal static async Task<CustomerResult<CustomerProfile>?> WriteConsentAsync(NpgsqlConnection c, NpgsqlTransaction tx, Guid tenant, Guid customer,
+        Guid actor, bool consent, string source, long? version, CancellationToken ct)
+    {
+        if (await LockCustomerAsync(c, tx, tenant, customer, version, ct) is { } refused) return refused;
+        await using var cmd = Command(c, tx, """
+            WITH changed AS (
+                UPDATE public.restaurant_customers
+                SET marketing_consent = @consent, consent_at = now(), consent_source = @source, consent_by = @actor,
+                    version = version + 1, updated_at = now()
+                WHERE tenant_id = @tenant AND id = @customer AND marketing_consent IS DISTINCT FROM @consent
+                RETURNING id)
+            INSERT INTO public.customer_data_events (tenant_id, customer_id, action, actor, detail)
+            SELECT @tenant, id, CASE WHEN @consent THEN 'consent_given' ELSE 'consent_withdrawn' END, @actor, jsonb_build_object('source', @source)
+            FROM changed
+            """, tenant);
+        cmd.Parameters.AddWithValue("customer", customer);
+        cmd.Parameters.AddWithValue("consent", consent);
+        cmd.Parameters.AddWithValue("source", source);
+        cmd.Parameters.AddWithValue("actor", actor);
+        await cmd.ExecuteNonQueryAsync(ct);
+        return null;
+    }
+
+    public Task<CustomerResult<CustomerProfile>> SetConsentAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerConsentUpdate update, CancellationToken ct)
+    {
+        if (update.Consent is not bool consent || update.Version is not long version || version < 0)
+            return Task.FromResult(new CustomerResult<CustomerProfile>(400, Error: "Choose whether the customer agrees, then try again."));
+        return RunAsync<CustomerProfile>(tenant, outlet, actor, Permissions.CustomersManage, true, async (c, tx) =>
+            await WriteConsentAsync(c, tx, tenant, customer, actor, consent, "profile", version, ct)
+                ?? await ReadProfileAsync(c, tx, tenant, customer, ct), ct);
+    }
+
+    public Task<CustomerResult<IReadOnlyList<CustomerExportRow>>> ExportAsync(Guid tenant, Guid outlet, Guid actor, bool consentedOnly, CancellationToken ct)
+        => RunAsync<IReadOnlyList<CustomerExportRow>>(tenant, outlet, actor, Permissions.CustomersExport, true, async (c, tx) =>
+        {
+            var rows = new List<CustomerExportRow>();
+            await using (var cmd = Command(c, tx, """
+                SELECT rc.display_name, rc.phone, rc.email, rc.birthday, rc.anniversary, v.visits, s.spend, v.last_visit,
+                       COALESCE(g.names, ''), rc.marketing_consent, rc.consent_at, rc.created_at
+                FROM public.restaurant_customers rc
+                CROSS JOIN LATERAL (
+                    SELECT count(*)::int AS visits, max(sc.linked_at) AS last_visit FROM public.dining_session_customers sc
+                    WHERE sc.tenant_id = rc.tenant_id AND sc.customer_id = rc.id) v
+                CROSS JOIN LATERAL (
+                    SELECT COALESCE(sum(b.total_minor), 0)::bigint AS spend FROM public.restaurant_bills b
+                    WHERE b.tenant_id = rc.tenant_id AND b.customer_id = rc.id) s
+                CROSS JOIN LATERAL (
+                    SELECT string_agg(t.name, '; ' ORDER BY lower(t.name)) AS names
+                    FROM public.customer_tag_links l JOIN public.customer_tags t ON t.id = l.tag_id AND t.tenant_id = l.tenant_id
+                    WHERE l.tenant_id = rc.tenant_id AND l.customer_id = rc.id) g
+                WHERE rc.tenant_id = @tenant AND rc.erased_at IS NULL AND (NOT @consented OR rc.marketing_consent)
+                ORDER BY rc.created_at, rc.id
+                LIMIT @max
+                """, tenant))
+            {
+                cmd.Parameters.AddWithValue("consented", consentedOnly);
+                cmd.Parameters.AddWithValue("max", CustomerCsv.MaxRows + 1);
+                await using var rd = await cmd.ExecuteReaderAsync(ct);
+                while (await rd.ReadAsync(ct))
+                    rows.Add(new(rd.IsDBNull(0) ? null : rd.GetString(0), rd.GetString(1), rd.IsDBNull(2) ? null : rd.GetString(2),
+                        rd.IsDBNull(3) ? null : rd.GetFieldValue<DateOnly>(3), rd.IsDBNull(4) ? null : rd.GetFieldValue<DateOnly>(4),
+                        rd.GetInt32(5), rd.GetInt64(6), rd.IsDBNull(7) ? null : rd.GetFieldValue<DateTimeOffset>(7), rd.GetString(8),
+                        rd.GetBoolean(9), rd.IsDBNull(10) ? null : rd.GetFieldValue<DateTimeOffset>(10), rd.GetFieldValue<DateTimeOffset>(11)));
+            }
+            if (rows.Count > CustomerCsv.MaxRows)
+                return new(413, Error: $"More than {CustomerCsv.MaxRows:N0} customers. Export only those who agreed to offers, or ask support for a full export.");
+            await using (var log = Command(c, tx, """
+                INSERT INTO public.customer_data_events (tenant_id, action, actor, detail)
+                VALUES (@tenant, 'exported', @actor, jsonb_build_object('rows', @rows, 'consentedOnly', @consented))
+                """, tenant))
+            {
+                log.Parameters.AddWithValue("actor", actor);
+                log.Parameters.AddWithValue("rows", rows.Count);
+                log.Parameters.AddWithValue("consented", consentedOnly);
+                await log.ExecuteNonQueryAsync(ct);
+            }
+            return new(200, rows);
+        }, ct);
+
+    public Task<CustomerResult<CustomerProfile>> EraseAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerEraseRequest request, CancellationToken ct)
+    {
+        if (request.Version is not long version || version < 0)
+            return Task.FromResult(new CustomerResult<CustomerProfile>(400, Error: "Reload the customer and try again."));
+        return RunAsync<CustomerProfile>(tenant, outlet, actor, Permissions.CustomersErase, true, async (c, tx) =>
+        {
+            if (await LockCustomerAsync(c, tx, tenant, customer, version, ct) is { } refused) return refused;
+            await using (var open = Command(c, tx, """
+                SELECT EXISTS (SELECT 1 FROM public.dining_session_customers sc
+                               JOIN public.dining_sessions s ON s.id = sc.session_id AND s.tenant_id = sc.tenant_id
+                               WHERE sc.tenant_id = @tenant AND sc.customer_id = @customer AND s.closed_at IS NULL)
+                """, tenant))
+            {
+                open.Parameters.AddWithValue("customer", customer);
+                if ((bool)(await open.ExecuteScalarAsync(ct))!)
+                    return new(409, Error: "This customer is on an open table or takeaway order. Remove them there, or close it, then erase.");
+            }
+            await using (var erase = Command(c, tx, """
+                WITH person AS (
+                    SELECT phone FROM public.restaurant_customers WHERE tenant_id = @tenant AND id = @customer),
+                bills AS (
+                    UPDATE public.restaurant_bills b
+                    SET customer_phone_hash = encode(sha256(convert_to(b.tenant_id::text || ':' || p.phone, 'UTF8')), 'hex'),
+                        customer_phone = NULL, customer_name = NULL
+                    FROM person p
+                    WHERE b.tenant_id = @tenant AND b.customer_id = @customer
+                    RETURNING b.id),
+                untagged AS (
+                    DELETE FROM public.customer_tag_links WHERE tenant_id = @tenant AND customer_id = @customer RETURNING tag_id),
+                blanked AS (
+                    UPDATE public.restaurant_customers
+                    SET phone = NULL, display_name = NULL, email = NULL, birthday = NULL, anniversary = NULL, notes = NULL,
+                        allergy_note = NULL, marketing_consent = false, consent_at = NULL, consent_source = NULL, consent_by = NULL,
+                        erased_at = now(), version = version + 1, updated_at = now()
+                    WHERE tenant_id = @tenant AND id = @customer
+                    RETURNING id)
+                INSERT INTO public.customer_data_events (tenant_id, customer_id, action, actor, detail)
+                SELECT @tenant, id, 'erased', @actor,
+                       jsonb_build_object('bills', (SELECT count(*) FROM bills), 'tags', (SELECT count(*) FROM untagged))
+                FROM blanked
+                """, tenant))
+            {
+                erase.Parameters.AddWithValue("customer", customer);
+                erase.Parameters.AddWithValue("actor", actor);
+                await erase.ExecuteNonQueryAsync(ct);
+            }
+            return await ReadProfileAsync(c, tx, tenant, customer, ct);
+        }, ct);
+    }
 }

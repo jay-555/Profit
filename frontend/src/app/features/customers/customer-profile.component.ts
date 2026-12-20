@@ -10,7 +10,7 @@ import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import {
   CUSTOMER_ALLERGY_MAX, CUSTOMER_NOTES_MAX, CUSTOMER_TAGS_PER_CUSTOMER, CustomerBillPage, CustomerEdit, CustomerProfile, CustomerScope,
-  CustomerTagRow, CustomersService, customerEditError, customerEditFrom, validCustomerBillPage, validCustomerProfile, validCustomerTags
+  CustomerTagRow, CustomersService, ERASE_CONFIRMATION, customerEditError, customerEditFrom, validCustomerBillPage, validCustomerProfile, validCustomerTags
 } from '../../core/tenant/customers.service';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { customerFailure } from './customers.component';
@@ -31,6 +31,12 @@ const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 
   @else if (error() && !profile()) { <app-page-state kind="error" heading="Customer could not load" [detail]="error()" actionLabel="Try again" (action)="reload()" /> }
   @else if (!profile()) { <app-page-state kind="loading" heading="Loading customer…" /> }
   @else if (profile(); as p) {
+  @if (p.erasedAt) {
+  <header class="book-card">
+    <h1>Erased customer</h1>
+    <p class="profile-meta">Personal details were erased on {{ p.erasedAt | date:'dd MMM yyyy, h:mm a':'+0530' }} IST. Visits and bills stay, without the name or number.</p>
+  </header>
+  } @else {
   <header class="book-card profile-head">
     <div>
       <h1>{{ p.name || 'Unnamed guest' }}</h1>
@@ -68,6 +74,23 @@ const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 
     @if (tagError()) { <p class="desk-alert is-error" role="alert">{{ tagError() }}</p> }
     @if (p.notes) { <p class="notes-text">{{ p.notes }}</p> } @else { <p class="profile-note">No notes.</p> }
   </section>
+
+  <section class="book-card" aria-label="Marketing consent">
+    <div class="profile-head">
+      <div>
+        <h2>Offers by SMS or WhatsApp</h2>
+        <p class="profile-meta">
+          {{ p.marketingConsent ? 'Agreed to receive offers' : 'Has not agreed to offers' }}@if (p.consentAt) { · updated {{ p.consentAt | date:'dd MMM yyyy':'+0530' }} {{ p.consentSource === 'ticket' ? 'on the ticket' : 'on this page' }} }
+        </p>
+      </div>
+      @if (canManage()) {
+        <button type="button" [disabled]="savingConsent()" (click)="setConsent(!p.marketingConsent)">
+          {{ savingConsent() ? 'Saving…' : p.marketingConsent ? 'Record withdrawal' : 'Record agreement' }}</button>
+      }
+    </div>
+    @if (consentError()) { <p class="desk-alert is-error" role="alert">{{ consentError() }}</p> }
+  </section>
+  }
 
   @if (editing()) {
   <section class="book-card" aria-label="Edit customer">
@@ -107,6 +130,23 @@ const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 
     } @else { <p class="profile-note">Dishes appear once this customer has a bill.</p> }
   </section>
 
+  @if (canErase() && !p.erasedAt) {
+  <section class="book-card erase-card" aria-label="Erase customer">
+    <h2>Erase customer</h2>
+    <p class="profile-note">Use this when the customer asks you to delete their data. Their name, number, email, dates, notes, tags and consent are removed for good. Bills and visit counts stay, with the number replaced by a code that cannot be read back.</p>
+    @if (!confirmingErase()) { <div class="book-actions"><button type="button" class="danger" (click)="startErase()">Erase this customer…</button></div> }
+    @else {
+      <label class="erase-confirm">Type {{ eraseWord }} to confirm
+        <input class="desk-input" autocomplete="off" [value]="eraseText()" (input)="eraseText.set($any($event.target).value)" [disabled]="erasing()"></label>
+      <div class="book-actions">
+        <button type="button" class="danger" [disabled]="erasing() || eraseText().trim() !== eraseWord" (click)="erase()">{{ erasing() ? 'Erasing…' : 'Erase for good' }}</button>
+        <button type="button" [disabled]="erasing()" (click)="confirmingErase.set(false)">Cancel</button>
+      </div>
+    }
+    @if (eraseError()) { <p class="desk-alert is-error" role="alert">{{ eraseError() }}</p> }
+  </section>
+  }
+
   <section class="book-card" aria-label="Bills">
     <h2>Bills</h2>
     @if (billsError()) { <p class="desk-alert is-error" role="alert">{{ billsError() }}</p> }
@@ -143,7 +183,15 @@ export class CustomerProfileComponent {
   private readonly customerId = toSignal(inject(ActivatedRoute).paramMap.pipe(map(p => p.get('customerId') ?? '')), { initialValue: '' });
   readonly billLimit = 20;
   readonly today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
-  readonly canManage = computed(() => this.permissions.hasPermission('customers:manage'));
+  readonly canManage = computed(() => this.permissions.hasPermission('customers:manage') && !this.profile()?.erasedAt);
+  readonly canErase = computed(() => this.permissions.hasPermission('customers:erase'));
+  readonly eraseWord = ERASE_CONFIRMATION;
+  readonly savingConsent = signal(false);
+  readonly consentError = signal('');
+  readonly confirmingErase = signal(false);
+  readonly eraseText = signal('');
+  readonly erasing = signal(false);
+  readonly eraseError = signal('');
   readonly notesMax = CUSTOMER_NOTES_MAX;
   readonly allergyMax = CUSTOMER_ALLERGY_MAX;
   readonly tagLimit = CUSTOMER_TAGS_PER_CUSTOMER;
@@ -251,6 +299,46 @@ export class CustomerProfileComponent {
         void this.loadTags();
       } else this.tagError.set(customerFailure(e, 'Tags'));
     } finally { this.savingTags.set(false); }
+  }
+
+  async setConsent(consent: boolean) {
+    const p = this.profile(), s = this.current();
+    if (!p || !s || this.savingConsent()) return;
+    const seq = this.generation;
+    this.savingConsent.set(true); this.consentError.set('');
+    try {
+      const updated = await this.service.setConsent(s.scope, p.id, consent, p.version);
+      if (seq !== this.generation) return;
+      if (!validCustomerProfile(updated, p.id)) throw Error('Invalid customer');
+      this.profile.set(updated);
+    } catch (e) {
+      if (seq !== this.generation) return;
+      if (e instanceof HttpErrorResponse && e.status === 409) {
+        this.consentError.set('Someone else changed this customer. The latest details are loaded; check and try again.');
+        await this.loadProfile();
+      } else this.consentError.set(customerFailure(e, 'Consent'));
+    } finally { this.savingConsent.set(false); }
+  }
+
+  startErase() { this.eraseText.set(''); this.eraseError.set(''); this.confirmingErase.set(true); }
+
+  async erase() {
+    const p = this.profile(), s = this.current();
+    if (!p || !s || this.erasing() || this.eraseText().trim() !== ERASE_CONFIRMATION) return;
+    const seq = this.generation;
+    this.erasing.set(true); this.eraseError.set('');
+    try {
+      const updated = await this.service.erase(s.scope, p.id, p.version);
+      if (seq !== this.generation) return;
+      if (!validCustomerProfile(updated, p.id)) throw Error('Invalid customer');
+      this.profile.set(updated); this.confirmingErase.set(false); this.editing.set(false); this.pickingTags.set(false);
+    } catch (e) {
+      if (seq !== this.generation) return;
+      if (e instanceof HttpErrorResponse && e.status === 409) {
+        this.eraseError.set(typeof e.error?.detail === 'string' ? e.error.detail : 'Someone else changed this customer. Reload and try again.');
+        await this.loadProfile();
+      } else this.eraseError.set(customerFailure(e, 'Erase'));
+    } finally { this.erasing.set(false); }
   }
 
   /** The restaurant's tags, for the picker. Only people who can edit customers pick tags. */

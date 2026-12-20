@@ -25,7 +25,7 @@ export function customerFailure(e: unknown, subject: string): string {
   standalone: true,
   imports: [RouterLink, CurrencyPipe, DatePipe, PageStateComponent, OperationsHeaderComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styleUrl: './customers.component.css',
+  styleUrls: ['./customers.component.css', './customer-extras.css'],
   template: `
 <section class="ops-page customers-page">
   <app-operations-header heading="Customers" [outlet]="scope() ? 'All outlets' : 'Select an outlet'"
@@ -34,7 +34,16 @@ export function customerFailure(e: unknown, subject: string): string {
   @if (!allowed()) { <p class="desk-alert is-error" role="alert">Customer access is unavailable.</p> }
   @else if (!scope()) { <section class="book-card"><h2>Select an outlet</h2><p>Choose an accessible outlet in the restaurant header.</p></section> }
   @else {
-  @if (canManage()) { <a class="manage-tags" routerLink="/customers/tags">Manage tags</a> }
+  @if (canManage() || canExport()) {
+    <div class="list-tools">
+      @if (canExport()) {
+        <label class="opt-in"><input type="checkbox" [checked]="exportOptedIn()" (change)="exportOptedIn.set($any($event.target).checked)"> Only customers who agreed to offers</label>
+        <button type="button" [disabled]="exporting()" (click)="exportList()">{{ exporting() ? 'Preparing…' : 'Export CSV' }}</button>
+      }
+      @if (canManage()) { <a class="manage-tags" routerLink="/customers/tags">Manage tags</a> }
+    </div>
+    @if (exportNote()) { <p class="desk-alert" [class.is-error]="exportFailed()" role="status">{{ exportNote() }}</p> }
+  }
   <section class="book-card">
     <form class="customer-search" role="search" (submit)="$event.preventDefault(); search()">
       <label>Search by mobile or name
@@ -99,6 +108,11 @@ export class CustomersComponent {
   readonly maxQuery = CUSTOMER_QUERY_MAX;
   readonly allowed = computed(() => this.permissions.hasPermission('customers:read'));
   readonly canManage = computed(() => this.permissions.hasPermission('customers:manage'));
+  readonly canExport = computed(() => this.permissions.hasPermission('customers:export'));
+  readonly exportOptedIn = signal(false);
+  readonly exporting = signal(false);
+  readonly exportNote = signal('');
+  readonly exportFailed = signal(false);
   readonly tags = signal<CustomerTagRow[]>([]);
   readonly tag = signal('');
   readonly scope = computed(() => {
@@ -154,6 +168,26 @@ export class CustomersComponent {
     } finally {
       if (seq === this.generation) this.loading.set(false);
     }
+  }
+
+  /** Downloads the CSV. It holds full phone numbers, so the server logs who exported it and how many rows. */
+  async exportList() {
+    const key = this.scope();
+    if (!key || this.exporting()) return;
+    const [tenantId, outletId] = JSON.parse(key) as string[];
+    this.exporting.set(true); this.exportNote.set(''); this.exportFailed.set(false);
+    try {
+      const { blob, name } = await this.service.exportCsv({ tenantId, outletId }, this.exportOptedIn());
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.exportNote.set(`Downloaded ${name}. It has full mobile numbers, so share it carefully.`);
+    } catch (e) {
+      this.exportFailed.set(true);
+      this.exportNote.set(e instanceof HttpErrorResponse && e.status === 413
+        ? 'Too many customers for one file. Export only those who agreed to offers.' : customerFailure(e, 'Export'));
+    } finally { this.exporting.set(false); }
   }
 
   /** The tag filter is optional: without tags (or before the tags update) the page works as before. */

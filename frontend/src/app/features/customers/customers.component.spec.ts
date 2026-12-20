@@ -208,3 +208,66 @@ describe('Customer tags and notes', () => {
     expect(fixture.nativeElement.textContent).toContain('Confirm delete');
   });
 });
+
+describe('Customer consent, export and erasure', () => {
+  afterEach(() => TestBed.resetTestingModule());
+  const noBills = () => jasmine.createSpy('bills').and.resolveTo({ bills: [], offset: 0, limit: 20, hasMore: false });
+
+  it('records consent with the version', async () => {
+    const setConsent = jasmine.createSpy('setConsent').and.resolveTo(profile({ version: 2, marketingConsent: true, consentAt: '2026-12-20T10:00:00Z', consentSource: 'profile' }));
+    setup(['customers:read', 'customers:manage'], { profile: jasmine.createSpy('profile').and.resolveTo(profile()), bills: noBills(), setConsent, tags: jasmine.createSpy('tags').and.resolveTo([]) });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    expect(fixture.nativeElement.textContent).toContain('Has not agreed to offers');
+    await fixture.componentInstance.setConsent(true);
+    fixture.detectChanges();
+    expect(setConsent).toHaveBeenCalledWith({ tenantId: 'tenant-1', outletId: outletA }, id, true, 1);
+    expect(fixture.nativeElement.textContent).toContain('Agreed to receive offers');
+  });
+
+  it('erases only after the confirmation word, then shows the erased state', async () => {
+    const erase = jasmine.createSpy('erase').and.resolveTo(profile({ version: 2, phone: null, name: null, erasedAt: '2026-12-20T10:00:00Z' }));
+    setup(['customers:read', 'customers:manage', 'customers:erase'], { profile: jasmine.createSpy('profile').and.resolveTo(profile()), bills: noBills(), erase, tags: jasmine.createSpy('tags').and.resolveTo([]) });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    const c = fixture.componentInstance;
+    c.startErase();
+    c.eraseText.set('erase');
+    await c.erase();
+    expect(erase).not.toHaveBeenCalled();
+    c.eraseText.set('ERASE');
+    await c.erase();
+    fixture.detectChanges();
+    expect(erase).toHaveBeenCalledWith({ tenantId: 'tenant-1', outletId: outletA }, id, 1);
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Erased customer');
+    expect(text).not.toContain('Edit details');
+    expect(text).not.toContain('Erase this customer');
+    expect(c.canManage()).toBeFalse();
+  });
+
+  it('hides erase and export without the owner permissions', async () => {
+    setup(['customers:read', 'customers:manage'], { profile: jasmine.createSpy('profile').and.resolveTo(profile()), bills: noBills(), tags: jasmine.createSpy('tags').and.resolveTo([]),
+      list: jasmine.createSpy('list').and.resolveTo({ customers: [], offset: 0, limit: 25, hasMore: false }) });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    expect(fixture.nativeElement.textContent).not.toContain('Erase customer');
+    const list = TestBed.createComponent(CustomersComponent);
+    await settle(list);
+    expect(list.nativeElement.textContent).not.toContain('Export CSV');
+  });
+
+  it('exports the CSV for owners', async () => {
+    const exportCsv = jasmine.createSpy('exportCsv').and.resolveTo({ blob: new Blob(['x']), name: 'customers-2026-12-20-opted-in.csv' });
+    setup(['customers:read', 'customers:export'], { exportCsv, list: jasmine.createSpy('list').and.resolveTo({ customers: [], offset: 0, limit: 25, hasMore: false }) });
+    const fixture = TestBed.createComponent(CustomersComponent);
+    await settle(fixture);
+    expect(fixture.nativeElement.textContent).toContain('Export CSV');
+    spyOn(HTMLAnchorElement.prototype, 'click');
+    fixture.componentInstance.exportOptedIn.set(true);
+    await fixture.componentInstance.exportList();
+    expect(exportCsv).toHaveBeenCalledWith({ tenantId: 'tenant-1', outletId: outletA }, true);
+    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled();
+    expect(fixture.componentInstance.exportNote()).toContain('customers-2026-12-20-opted-in.csv');
+  });
+});

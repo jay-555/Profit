@@ -22,11 +22,14 @@ export const CUSTOMER_ALLERGY_MAX = 200;
 export interface CustomerPage { customers: CustomerListItem[]; offset: number; limit: number; hasMore: boolean }
 export interface CustomerDish { name: string; quantity: number }
 export interface CustomerProfile {
-  id: string; phone: string; name: string | null; email: string | null; birthday: string | null; anniversary: string | null;
+  id: string; phone: string | null; name: string | null; email: string | null; birthday: string | null; anniversary: string | null;
   createdAt: string; version: number; visits: number; bills: number; spendMinor: number; averageBillMinor: number;
   firstVisitAt: string | null; lastVisitAt: string | null; topDishes: CustomerDish[];
   notes?: string | null; allergyNote?: string | null; tags?: CustomerTag[] | null;
+  marketingConsent?: boolean; consentAt?: string | null; consentSource?: 'ticket' | 'profile' | null; erasedAt?: string | null;
 }
+/** The word staff type to confirm an erasure. */
+export const ERASE_CONFIRMATION = 'ERASE';
 export interface CustomerBill { billId: string; billNumber: string; outletId: string; outletName: string; issuedAt: string; totalMinor: number; status: string }
 export interface CustomerBillPage { bills: CustomerBill[]; offset: number; limit: number; hasMore: boolean }
 export interface CustomerEdit { name: string; email: string; birthday: string; anniversary: string; notes: string; allergyNote: string }
@@ -93,7 +96,7 @@ export function validCustomerPage(p: CustomerPage, offset: number, limit: number
       (c.tags === undefined || (Array.isArray(c.tags) && c.tags.every(validTag))));
 }
 export function validCustomerProfile(p: CustomerProfile, id: string): boolean {
-  return !!p && p.id === id && typeof p.phone === 'string' && count(p.version) && count(p.visits) && count(p.bills) &&
+  return !!p && p.id === id && (typeof p.phone === 'string' || (p.phone === null && !!p.erasedAt)) && count(p.version) && count(p.visits) && count(p.bills) &&
     count(p.spendMinor) && count(p.averageBillMinor) && time(p.firstVisitAt) && time(p.lastVisitAt) && Array.isArray(p.topDishes) &&
     (p.tags == null || (Array.isArray(p.tags) && p.tags.every(validTag)));
 }
@@ -132,6 +135,18 @@ export class CustomersService {
   }
   setTags(s: CustomerScope, id: string, tagIds: string[], version: number): Promise<CustomerProfile> {
     return firstValueFrom(this.http.put<CustomerProfile>(`${this.base}/${id}/tags`, { tagIds, version }, { headers: this.headers(s) }).pipe(timeout(15000)));
+  }
+  setConsent(s: CustomerScope, id: string, consent: boolean, version: number): Promise<CustomerProfile> {
+    return firstValueFrom(this.http.put<CustomerProfile>(`${this.base}/${id}/consent`, { consent, version }, { headers: this.headers(s) }).pipe(timeout(15000)));
+  }
+  erase(s: CustomerScope, id: string, version: number): Promise<CustomerProfile> {
+    return firstValueFrom(this.http.post<CustomerProfile>(`${this.base}/${id}/erase`, { version }, { headers: this.headers(s) }).pipe(timeout(15000)));
+  }
+  /** The CSV file, named by IST date. The server logs every export. */
+  async exportCsv(s: CustomerScope, consentedOnly: boolean, now = Date.now()): Promise<{ blob: Blob; name: string }> {
+    const params = consentedOnly ? new HttpParams().set('consented', true) : undefined;
+    const blob = await firstValueFrom(this.http.get(`${this.base}/export.csv`, { params, headers: this.headers(s), responseType: 'blob' }).pipe(timeout(60000)));
+    return { blob, name: `customers-${istToday(now)}${consentedOnly ? '-opted-in' : ''}.csv` };
   }
   tags(s: CustomerScope): Promise<CustomerTagRow[]> {
     return firstValueFrom(this.http.get<CustomerTagRow[]>(this.tagBase, { headers: this.headers(s) }).pipe(timeout(15000)));
