@@ -70,6 +70,24 @@ describe('CustomersService', () => {
     req.flush({});
   });
 
+  it('records consent, erases with the version, and names the export by IST date', async () => {
+    const svc = TestBed.inject(CustomersService), http = TestBed.inject(HttpTestingController);
+    void svc.setConsent(scope, 'c1', true, 2);
+    const put = http.expectOne(base + '/c1/consent');
+    expect(put.request.body).toEqual({ consent: true, version: 2 });
+    put.flush({});
+    void svc.erase(scope, 'c1', 3);
+    const post = http.expectOne(base + '/c1/erase');
+    expect(post.request.method).toBe('POST');
+    expect(post.request.body).toEqual({ version: 3 });
+    post.flush({});
+    const file = svc.exportCsv(scope, true, Date.parse('2026-12-20T20:00:00Z'));
+    const get = http.expectOne(r => r.url === base + '/export.csv');
+    expect(get.request.params.get('consented')).toBe('true');
+    get.flush(new Blob(['a,b']));
+    expect((await file).name).toBe('customers-2026-12-21-opted-in.csv');
+  });
+
   it('filters by tag and replaces tags with the version', () => {
     const svc = TestBed.inject(CustomersService), http = TestBed.inject(HttpTestingController);
     void svc.list(scope, '', 0, 25, 'tag-1');

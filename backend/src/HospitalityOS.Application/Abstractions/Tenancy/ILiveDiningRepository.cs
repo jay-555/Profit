@@ -12,11 +12,11 @@ public sealed record DiningCustomerMatch(string? Name, int Visits = 0, DateTimeO
 /// <summary>A customer's tag as the ticket shows it. Empty when the CRM tags update is not applied yet.</summary>
 public sealed record DiningCustomerTag(string Name, string Kind);
 public sealed record SessionCustomerResult(bool SessionExists, DiningCustomerInput? Customer,
-    IReadOnlyList<DiningCustomerTag>? Tags = null, string? AllergyNote = null)
+    IReadOnlyList<DiningCustomerTag>? Tags = null, string? AllergyNote = null, bool? MarketingConsent = null)
 {
     /// <summary>Two reads are equal when they show the same customer, tags and note, so tags compare by content.</summary>
     public bool Equals(SessionCustomerResult? other) => other is not null && SessionExists == other.SessionExists
-        && Equals(Customer, other.Customer) && AllergyNote == other.AllergyNote
+        && Equals(Customer, other.Customer) && AllergyNote == other.AllergyNote && MarketingConsent == other.MarketingConsent
         && (Tags ?? []).SequenceEqual(other.Tags ?? []);
     public override int GetHashCode() => HashCode.Combine(SessionExists, Customer, AllergyNote, (Tags ?? []).Count);
 }
@@ -34,6 +34,9 @@ public interface ILiveDiningRepository
     Task<DiningCustomerMatch?> FindScopedCustomerAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct)
         => Task.FromException<DiningCustomerMatch?>(new LiveDiningAccessException());
     Task<DiningCustomerMatch?> FindCustomerAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct);
+    /// <summary>Records the linked customer's marketing consent from the ticket.</summary>
+    Task<LiveTableResult> SetSessionCustomerConsentAsync(Guid tenant, Guid outlet, Guid actor, Guid session, bool consent, CancellationToken ct)
+        => Task.FromException<LiveTableResult>(new LiveDiningUnavailableException());
     Task<SessionCustomerResult> ReadScopedSessionCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)
         => Task.FromException<SessionCustomerResult>(new LiveDiningAccessException());
     Task<SessionCustomerResult> ReadSessionCustomerAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)

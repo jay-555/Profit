@@ -14,10 +14,16 @@ public sealed record CustomerDish(string Name, int Quantity);
 /// One customer across the restaurant. Visits count the table and takeaway sessions they were linked to; spend and
 /// bills come from the copy of the customer kept on each issued bill.
 /// </summary>
-public sealed record CustomerProfile(Guid Id, string Phone, string? Name, string? Email, DateOnly? Birthday, DateOnly? Anniversary,
+public sealed record CustomerProfile(Guid Id, string? Phone, string? Name, string? Email, DateOnly? Birthday, DateOnly? Anniversary,
     DateTimeOffset CreatedAt, long Version, int Visits, int Bills, long SpendMinor, long AverageBillMinor,
     DateTimeOffset? FirstVisitAt, DateTimeOffset? LastVisitAt, IReadOnlyList<CustomerDish> TopDishes,
-    string? Notes = null, string? AllergyNote = null, IReadOnlyList<CustomerTag>? Tags = null);
+    string? Notes = null, string? AllergyNote = null, IReadOnlyList<CustomerTag>? Tags = null,
+    bool MarketingConsent = false, DateTimeOffset? ConsentAt = null, string? ConsentSource = null, DateTimeOffset? ErasedAt = null);
+public sealed record CustomerConsentUpdate(bool? Consent, long? Version);
+public sealed record CustomerEraseRequest(long? Version);
+/// <summary>One row of the CSV export, with the full phone. Erased customers are never exported.</summary>
+public sealed record CustomerExportRow(string? Name, string Phone, string? Email, DateOnly? Birthday, DateOnly? Anniversary, int Visits,
+    long SpendMinor, DateTimeOffset? LastVisitAt, string Tags, bool MarketingConsent, DateTimeOffset? ConsentAt, DateTimeOffset CreatedAt);
 public sealed record CustomerBill(Guid BillId, string BillNumber, Guid OutletId, string OutletName, DateTimeOffset IssuedAt, long TotalMinor, string Status);
 public sealed record CustomerBillPage(IReadOnlyList<CustomerBill> Bills, int Offset, int Limit, bool HasMore);
 /// <summary>
@@ -39,6 +45,46 @@ public interface ICustomerRepository
     Task<CustomerResult<CustomerTagRow>> CreateTagAsync(Guid tenant, Guid outlet, Guid actor, CustomerTagInput input, CancellationToken ct);
     Task<CustomerResult<CustomerTagRow>> UpdateTagAsync(Guid tenant, Guid outlet, Guid actor, Guid tag, CustomerTagInput input, CancellationToken ct);
     Task<CustomerResult<bool>> DeleteTagAsync(Guid tenant, Guid outlet, Guid actor, Guid tag, CancellationToken ct);
+    Task<CustomerResult<CustomerProfile>> SetConsentAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerConsentUpdate update, CancellationToken ct);
+    Task<CustomerResult<IReadOnlyList<CustomerExportRow>>> ExportAsync(Guid tenant, Guid outlet, Guid actor, bool consentedOnly, CancellationToken ct);
+    Task<CustomerResult<CustomerProfile>> EraseAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerEraseRequest request, CancellationToken ct);
+}
+
+/// <summary>The customer list as CSV for spreadsheets: UTF-8 with a BOM, IST times, and cells that cannot run as formulas.</summary>
+public static class CustomerCsv
+{
+    public const int MaxRows = 50000;
+    private static readonly TimeSpan Ist = TimeSpan.FromHours(5.5);
+
+    public static string Write(IEnumerable<CustomerExportRow> rows)
+    {
+        var csv = new System.Text.StringBuilder("\uFEFF");
+        Line(csv, ["Name", "Mobile", "Email", "Birthday", "Anniversary", "Visits", "Total spend (INR)", "Last visit (IST)", "Tags",
+            "Marketing consent", "Consent updated (IST)", "Customer since (IST)"]);
+        foreach (var r in rows)
+            Line(csv, [r.Name, r.Phone, r.Email, r.Birthday?.ToString("yyyy-MM-dd"), r.Anniversary?.ToString("yyyy-MM-dd"),
+                r.Visits.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                (r.SpendMinor / 100m).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture),
+                Time(r.LastVisitAt), r.Tags, r.MarketingConsent ? "Yes" : "No", Time(r.ConsentAt), Time(r.CreatedAt)]);
+        return csv.ToString();
+    }
+
+    private static string Time(DateTimeOffset? at) => at?.ToOffset(Ist).ToString("yyyy-MM-dd HH:mm") ?? "";
+
+    private static void Line(System.Text.StringBuilder csv, IEnumerable<string?> cells)
+    {
+        csv.AppendJoin(',', cells.Select(Cell));
+        csv.Append("\r\n");
+    }
+
+    /// <summary>Quotes when needed, and stops a spreadsheet from reading a name or note as a formula.</summary>
+    public static string Cell(string? value)
+    {
+        var text = value ?? "";
+        var phone = text.Length > 1 && text[0] == '+' && text.Skip(1).All(char.IsAsciiDigit);
+        if (!phone && text.Length > 0 && text[0] is '=' or '+' or '-' or '@' or '\t' or '\r') text = "'" + text;
+        return text.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + text.Replace("\"", "\"\"") + "\"" : text;
+    }
 }
 
 public static class CustomerRules

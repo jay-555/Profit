@@ -22,6 +22,10 @@ public static class Permissions
     // CRM: the Customers page (list, profile, history) and editing profiles. The ticket uses guests:read/guests:manage.
     public const string CustomersRead = "customers:read";
     public const string CustomersManage = "customers:manage";
+    /// <summary>Download the customer list as CSV. Owner only by default; every export is logged.</summary>
+    public const string CustomersExport = "customers:export";
+    /// <summary>Erase a customer's personal data on request. Owner only by default; logged.</summary>
+    public const string CustomersErase = "customers:erase";
 
     public const string MenuRead = "menu:read";
     public const string MenuManage = "menu:manage";
@@ -109,6 +113,8 @@ public static class Permissions
         GuestsManage,
         CustomersRead,
         CustomersManage,
+        CustomersExport,
+        CustomersErase,
         MenuRead,
         MenuManage,
         MenuToggleAvailability,

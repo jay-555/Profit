@@ -52,6 +52,24 @@ public sealed class CustomersController(ICustomerRepository repository, ITenantC
         return result is OkObjectResult ? NoContent() : result;
     }
 
+    [HttpPut("{id:guid}/consent")] [RequirePermission(Permissions.CustomersManage)]
+    public Task<IActionResult> SetConsent(Guid id, CustomerConsentUpdate request, CancellationToken ct)
+        => Run((t, o, u) => repository.SetConsentAsync(t, o, u, id, request, ct));
+
+    [HttpPost("{id:guid}/erase")] [RequirePermission(Permissions.CustomersErase)]
+    public Task<IActionResult> Erase(Guid id, CustomerEraseRequest request, CancellationToken ct)
+        => Run((t, o, u) => repository.EraseAsync(t, o, u, id, request, ct));
+
+    /// <summary>The customer list as a CSV download. Every export is logged with who ran it and how many rows it held.</summary>
+    [HttpGet("export.csv")] [RequirePermission(Permissions.CustomersExport)]
+    public async Task<IActionResult> Export(CancellationToken ct, bool consented = false)
+    {
+        var result = await Run((t, o, u) => repository.ExportAsync(t, o, u, consented, ct));
+        if (result is not OkObjectResult { Value: IReadOnlyList<CustomerExportRow> rows }) return result;
+        var name = $"customers-{DateTime.UtcNow.AddHours(5.5):yyyy-MM-dd}{(consented ? "-opted-in" : "")}.csv";
+        return File(System.Text.Encoding.UTF8.GetBytes(CustomerCsv.Write(rows)), "text/csv; charset=utf-8", name);
+    }
+
     private async Task<IActionResult> Run<T>(Func<Guid, Guid, Guid, Task<CustomerResult<T>>> work)
     {
         if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
@@ -62,6 +80,6 @@ public sealed class CustomersController(ICustomerRepository repository, ITenantC
             return result.StatusCode == 200 ? Ok(result.Data) : Problem(statusCode: result.StatusCode, detail: result.Error);
         }
         catch (LiveDiningAccessException) { return Forbid(); }
-        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "The Customers page needs the latest CRM database update (crm_customer_profiles.sql, then crm_customer_tags.sql)."); }
+        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "The Customers page needs the latest CRM database update (crm_customer_profiles.sql, crm_customer_tags.sql, then crm_customer_consent.sql)."); }
     }
 }

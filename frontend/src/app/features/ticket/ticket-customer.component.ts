@@ -23,11 +23,11 @@ export function customerError(e: unknown, fallback: string): string {
 
 const kinds = new Set(['general', 'vip', 'allergy']);
 /** Keeps only well-formed tags and a one-line allergy note, so a bad reply cannot break the ticket. */
-export function customerFlags(raw: DiningCustomerFlags | null | undefined): { tags: DiningCustomerTag[]; allergyNote: string | null } {
+export function customerFlags(raw: DiningCustomerFlags | null | undefined): { tags: DiningCustomerTag[]; allergyNote: string | null; consent: boolean | null } {
   const tags = Array.isArray(raw?.tags)
     ? raw!.tags.filter(t => !!t && typeof t.name === 'string' && !!t.name.trim() && kinds.has(t.kind)).slice(0, 10) : [];
   const note = typeof raw?.allergyNote === 'string' ? raw.allergyNote.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
-  return { tags, allergyNote: note || null };
+  return { tags, allergyNote: note || null, consent: typeof raw?.marketingConsent === 'boolean' ? raw.marketingConsent : null };
 }
 
 type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match: DiningCustomerMatch } | { state: 'new' };
@@ -64,6 +64,10 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
             @if (flags().tags.length) { <span class="tc-tags">@for (t of flags().tags; track t.name) { <span class="tc-tag" [attr.data-kind]="t.kind">{{ t.name }}</span> }</span> }
           </div>
           @if (flags().allergyNote) { <p class="tc-allergy" role="note">Allergy: {{ flags().allergyNote }}</p> }
+          @if (canManage() && flags().consent !== null) {
+            <label class="tc-consent"><input type="checkbox" [checked]="flags().consent" [disabled]="consentBusy()" (change)="setConsent($any($event.target).checked)">
+              Customer agrees to receive offers by SMS or WhatsApp</label>
+          }
           @if (locked()) {
             <p class="tc-muted">The bill is issued, so the customer can no longer change.</p>
           }
@@ -137,6 +141,8 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
     .tc-tag[data-kind=allergy] { background: var(--status-warning-bg); color: var(--status-warning-ink); }
     .tc-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
     .tc-allergy { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--status-warning-bg); color: var(--status-warning-ink); font-weight: 600; }
+    .tc-consent { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: .9rem; }
+    .tc-consent input { width: 20px; height: 20px; }
     .tc-error { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--status-danger-bg); color: var(--status-danger-ink); }
     .tc-actions { display: flex; gap: 8px; justify-content: flex-end; }
     .tc-actions button { min-height: 44px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; cursor: pointer; }
@@ -163,6 +169,7 @@ export class TicketCustomerComponent {
   readonly name = signal('');
   readonly lookup = signal<Lookup>({ state: 'idle' });
   readonly busy = signal(false);
+  readonly consentBusy = signal(false);
   readonly error = signal('');
 
   readonly validPhone = computed(() => normalizeDiningCustomer(this.phone(), '')?.phone ?? null);
@@ -262,6 +269,7 @@ export class TicketCustomerComponent {
       this.changed.emit(saved);
       this.busy.set(false);
       this.closeSheet();
+      void this.refreshFlags(saved.phone);
     } catch (e) {
       if (!this.alive) return;
       this.busy.set(false);
@@ -285,6 +293,28 @@ export class TicketCustomerComponent {
       this.busy.set(false);
       this.error.set(customerError(e, 'Could not remove the customer. Try again.'));
     }
+  }
+
+  /** Records the customer's answer right away; the server logs who recorded it. */
+  async setConsent(consent: boolean) {
+    if (this.consentBusy()) return;
+    this.consentBusy.set(true); this.error.set('');
+    try {
+      await firstValueFrom(this.api.setCustomerConsent(this.scope(), this.sessionId(), consent).pipe(timeout(15000)));
+      if (this.alive) this.flags.update(f => ({ ...f, consent }));
+    } catch (e) {
+      if (this.alive) this.error.set(customerError(e, 'Could not save the customer\'s answer. Try again.'));
+    } finally { if (this.alive) this.consentBusy.set(false); }
+  }
+
+  /** Reads the linked customer's tags, allergy note and consent after a link, if they are still the one on the table. */
+  private async refreshFlags(phone: string) {
+    const scope = this.scope(), session = this.sessionId();
+    try {
+      const current = await firstValueFrom(this.api.readSessionCustomer(scope, session).pipe(timeout(15000)));
+      if (this.alive && scope === this.scope() && session === this.sessionId() && current?.customer?.phone === phone && this.customer()?.phone === phone)
+        this.setFlags(customerFlags(current));
+    } catch { /* the chip keeps what the lookup showed */ }
   }
 
   private setFlags(flags: ReturnType<typeof customerFlags>) {

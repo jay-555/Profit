@@ -88,6 +88,54 @@ public sealed partial class LiveDiningRepository
         }
     }
 
+    /// <summary>The marketing consent, or null before crm_customer_consent.sql is applied (the ticket then hides the box).</summary>
+    private static async Task<bool?> ReadConsentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid tenant, string phone, CancellationToken ct)
+    {
+        try
+        {
+            await using var command = new NpgsqlCommand(
+                "SELECT marketing_consent FROM public.restaurant_customers WHERE tenant_id = @tenant AND phone = @phone", connection, transaction);
+            command.Parameters.AddWithValue("tenant", tenant);
+            command.Parameters.AddWithValue("phone", phone);
+            return await command.ExecuteScalarAsync(ct) as bool?;
+        }
+        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn
+                                              or PostgresErrorCodes.InFailedSqlTransaction)
+        {
+            return null;
+        }
+    }
+
+    public async Task<LiveTableResult> SetSessionCustomerConsentAsync(Guid tenant, Guid outlet, Guid actor, Guid session, bool consent, CancellationToken ct)
+    {
+        try
+        {
+            await using var connection = Connection();
+            await connection.OpenAsync(ct);
+            await using var transaction = await connection.BeginTransactionAsync(ct);
+            await Authorize(connection, transaction, tenant, outlet, actor, Permissions.GuestsManage, ct);
+            Guid customer;
+            await using (var find = Command(connection, transaction, """
+                SELECT sc.customer_id FROM public.dining_sessions s
+                JOIN public.dining_session_customers sc ON sc.session_id = s.id AND sc.tenant_id = s.tenant_id AND sc.outlet_id = s.outlet_id
+                WHERE s.id = @session AND s.tenant_id = @tenant AND s.outlet_id = @outlet AND s.closed_at IS NULL
+                """, tenant, outlet, actor))
+            {
+                find.Parameters.AddWithValue("session", session);
+                if (await find.ExecuteScalarAsync(ct) is not Guid found) return new(404, "Add a customer to this table first.");
+                customer = found;
+            }
+            if (await CustomerRepository.WriteConsentAsync(connection, transaction, tenant, customer, actor, consent, "ticket", null, ct) is { } refused)
+                return new(refused.StatusCode, refused.Error);
+            await transaction.CommitAsync(ct);
+            return new(204);
+        }
+        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn)
+        {
+            throw new LiveDiningUnavailableException();
+        }
+    }
+
     public Task<SessionCustomerResult> ReadSessionCustomerAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct)
         => ReadSessionCustomerCoreAsync(tenant,outlet,actor,session,false,ct);
 
@@ -117,7 +165,8 @@ public sealed partial class LiveDiningRepository
             var customer=new DiningCustomerInput(reader.GetString(0),reader.IsDBNull(1)?null:reader.GetString(1));
             await reader.DisposeAsync();
             var (tags,allergy)=await ReadCustomerFlagsAsync(connection,transaction,tenant,customer.Phone!,ct);
-            return new(true,customer,tags,allergy);
+            var consent=await ReadConsentAsync(connection,transaction,tenant,customer.Phone!,ct);
+            return new(true,customer,tags,allergy,consent);
         }
         catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){throw new LiveDiningUnavailableException();}
     }

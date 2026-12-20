@@ -69,10 +69,12 @@ public sealed class CustomerRulesTests
         Assert.True(type.GetCustomAttribute<RequireOutletAttribute>()?.AllowAssigned);
         var actions = type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any()).ToArray();
-        Assert.Equal(9, actions.Length);
+        Assert.Equal(12, actions.Length);
         string[] reads = [nameof(CustomersController.List), nameof(CustomersController.Profile), nameof(CustomersController.Bills), nameof(CustomersController.Tags)];
         Assert.All(actions, action => Assert.Equal(
-            reads.Contains(action.Name) ? Permissions.CustomersRead : Permissions.CustomersManage,
+            action.Name == nameof(CustomersController.Export) ? Permissions.CustomersExport
+            : action.Name == nameof(CustomersController.Erase) ? Permissions.CustomersErase
+            : reads.Contains(action.Name) ? Permissions.CustomersRead : Permissions.CustomersManage,
             Assert.Single(action.GetCustomAttributes<RequirePermissionAttribute>()).Policy));
     }
 
@@ -123,5 +125,29 @@ public sealed class CustomerRulesTests
             Assert.False(RolePermissions.HasPermission(role, Permissions.CustomersRead));
         }
         Assert.False(RolePermissions.HasPermission(AppRoles.KitchenStaff, Permissions.GuestsRead));
+        // Export and erase stay with the owner, as in crm_customer_consent.sql.
+        Assert.True(RolePermissions.HasPermission(AppRoles.Owner, Permissions.CustomersExport));
+        Assert.True(RolePermissions.HasPermission(AppRoles.Owner, Permissions.CustomersErase));
+        foreach (var role in new[] { AppRoles.Admin, AppRoles.Manager, AppRoles.Cashier, AppRoles.Waiter, AppRoles.Viewer })
+        {
+            Assert.False(RolePermissions.HasPermission(role, Permissions.CustomersExport));
+            Assert.False(RolePermissions.HasPermission(role, Permissions.CustomersErase));
+        }
+    }
+
+    [Fact]
+    public void CsvKeepsPhonesAndStopsFormulas()
+    {
+        Assert.Equal("+919876543210", CustomerCsv.Cell("+919876543210"));
+        Assert.Equal("'=HYPERLINK(1)", CustomerCsv.Cell("=HYPERLINK(1)"));
+        Assert.Equal("'+SUM(A1)", CustomerCsv.Cell("+SUM(A1)"));
+        Assert.Equal("'@x", CustomerCsv.Cell("@x"));
+        Assert.Equal("\"Shah, Meera\"", CustomerCsv.Cell("Shah, Meera"));
+        Assert.Equal("\"Say \"\"hi\"\"\"", CustomerCsv.Cell("Say \"hi\""));
+        Assert.Equal("", CustomerCsv.Cell(null));
+        var csv = CustomerCsv.Write([new("Meera", "+919876543210", null, new DateOnly(1990, 5, 4), null, 2, 123450,
+            new DateTimeOffset(2026, 12, 20, 18, 45, 0, TimeSpan.Zero), "VIP; Regular", true, null, new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero))]);
+        Assert.StartsWith("\uFEFFName,Mobile,", csv);
+        Assert.Contains("\r\nMeera,+919876543210,,1990-05-04,,2,1234.50,2026-12-21 00:15,VIP; Regular,Yes,,2026-01-01 05:30\r\n", csv);
     }
 }

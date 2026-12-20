@@ -129,7 +129,7 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         try
         {
             var result=await repository.ReadSessionCustomerAsync(t,o,u,sessionId,ct);
-            return result.SessionExists?Ok(new{customer=result.Customer,tags=result.Tags??[],allergyNote=result.AllergyNote}):NotFound();
+            return result.SessionExists?Ok(new{customer=result.Customer,tags=result.Tags??[],allergyNote=result.AllergyNote,marketingConsent=result.MarketingConsent}):NotFound();
         }
         catch(LiveDiningAccessException){return Forbid();}
         catch(LiveDiningUnavailableException){return Problem(statusCode:503,detail:"Customer records are unavailable.");}
@@ -164,6 +164,22 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         catch (LiveDiningAccessException) { return Forbid(); }
         catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "Customer records are unavailable."); }
     }
+
+    [HttpPut("sessions/{sessionId:guid}/customer/consent")] [RequirePermission(Permissions.GuestsManage)]
+    public async Task<IActionResult> SetCustomerConsent(Guid sessionId, CustomerConsentInput request, CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if (request.Consent is not bool consent) return Problem(statusCode: 400, detail: "Choose whether the customer agrees.");
+        try
+        {
+            var result = await repository.SetSessionCustomerConsentAsync(t, o, u, sessionId, consent, ct);
+            return result.StatusCode == 204 ? NoContent() : Problem(statusCode: result.StatusCode, detail: result.Error);
+        }
+        catch (LiveDiningAccessException) { return Forbid(); }
+        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "Marketing consent needs the crm_customer_consent database update."); }
+    }
+
+    public sealed record CustomerConsentInput(bool? Consent);
 
     [HttpDelete("sessions/{sessionId:guid}/customer")] [RequirePermission(Permissions.GuestsManage)]
     public async Task<IActionResult> DetachCustomer(Guid sessionId, CancellationToken ct)

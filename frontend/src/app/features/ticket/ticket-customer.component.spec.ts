@@ -24,6 +24,8 @@ class FakeLiveTables {
     this.attached.push(customer); return of(undefined);
   }
   detachCustomer() { this.detached++; return of(undefined); }
+  consents: boolean[] = [];
+  setCustomerConsent(_: unknown, __: string, consent: boolean) { this.consents.push(consent); return of(undefined); }
 }
 
 describe('Ticket customer button', () => {
@@ -69,10 +71,29 @@ describe('Ticket customer button', () => {
     expect(text()).toContain('Corporate');
   }));
 
+  it('records the customer\'s consent from the sheet when the server supports it', fakeAsync(() => {
+    api.current = { phone: '+919876543210', name: 'Ravi' };
+    api.flags = { marketingConsent: false };
+    show();
+    chip()!.click(); fixture.detectChanges();
+    const box = host().querySelector<HTMLInputElement>('.tc-consent input')!;
+    expect(box.checked).toBeFalse();
+    box.checked = true; box.dispatchEvent(new Event('change')); flushMicrotasks(); fixture.detectChanges();
+    expect(api.consents).toEqual([true]);
+    expect(fixture.componentInstance.flags().consent).toBeTrue();
+  }));
+
+  it('hides the consent box on servers without consent', fakeAsync(() => {
+    api.current = { phone: '+919876543210', name: 'Ravi' };
+    show();
+    chip()!.click(); fixture.detectChanges();
+    expect(host().querySelector('.tc-consent')).toBeNull();
+  }));
+
   it('drops malformed tags and flattens the allergy note', () => {
     expect(customerFlags({ tags: [{ name: 'VIP', kind: 'vip' }, { name: '', kind: 'vip' }, { name: 'x', kind: 'gold' as never }], allergyNote: ' Nuts\n and  shellfish ' }))
-      .toEqual({ tags: [{ name: 'VIP', kind: 'vip' }], allergyNote: 'Nuts and shellfish' });
-    expect(customerFlags(null)).toEqual({ tags: [], allergyNote: null });
+      .toEqual({ tags: [{ name: 'VIP', kind: 'vip' }], allergyNote: 'Nuts and shellfish', consent: null });
+    expect(customerFlags(null)).toEqual({ tags: [], allergyNote: null, consent: null });
   });
 
   it('offers + Customer when the table has none', fakeAsync(() => {

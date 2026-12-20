@@ -121,6 +121,12 @@
       "files": ["crm_customer_tags.sql"],
       "requires": ["crm-customer-profiles"],
       "runner": "scripts/rehearse-crm-customer-tags-ci.sh"
+    },
+    {
+      "id": "crm-customer-consent",
+      "files": ["crm_customer_consent.sql"],
+      "requires": ["crm-customer-tags"],
+      "runner": "scripts/rehearse-crm-customer-consent-ci.sh"
     }
   ],
   "excluded": [
