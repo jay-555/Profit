@@ -29,8 +29,8 @@
         </button>
       </div>
     </div>
-    @if (error()) { <p role="alert" class="desk-alert is-error">{{ error() }}</p> }
-    @else if (loading() && !rows().length) { <p role="status">Loading kitchen tickets…</p> }
+    @if (error()) { <app-page-state kind="error" heading="Kitchen tickets could not load" [detail]="error()" actionLabel="Try again" (action)="refresh()" /> }
+    @else if (loading() && !rows().length) { <app-page-state kind="loading" heading="Loading kitchen tickets…" /> }
     @else {
       <div class="lanes" [class.history]="history() || !!focusLane()" [attr.aria-busy]="loading()">
         @for (lane of displayedLanes(); track lane) {

@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { extractApiErrorInfo, extractApiErrorMessage } from './error.interceptor';
+import { apiFailureReason, extractApiErrorInfo, extractApiErrorMessage } from './error.interceptor';
 import { orderError } from '../../features/orders/order-workspace.store';
 
 describe('API error messages', () => {
@@ -69,5 +69,10 @@ describe('API error messages', () => {
   it('accepts a single string validation field message', () => {
     const error = new HttpErrorResponse({status:400,error:{errors:{Key:'Invalid role key.'}}});
     expect(extractApiErrorInfo(error).fieldErrors['Key']).toEqual(['Invalid role key.']);
+  });
+  it('prefixes the server reason for HTTP failures only', () => {
+    const http = new HttpErrorResponse({status:403,error:{detail:'Choose an assigned outlet'}});
+    expect(apiFailureReason(http)).toBe('Choose an assigned outlet. ');
+    expect(apiFailureReason(new Error('Invalid invoice'))).toBe('');
   });
 });

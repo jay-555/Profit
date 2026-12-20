@@ -1,3 +1,4 @@
+import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorInfo } from '../../core/http/error.interceptor';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
@@ -17,7 +18,7 @@ type Detail={ticket:KitchenTicket;orderId:string;sessionId:string;lines:Line[]};
 type Page={tickets:KitchenTicket[];hasMore:boolean;offset:number;limit:number};
 @Component({
  standalone: true,
- imports: [OperationsHeaderComponent, KotReprintComponent],
+ imports: [OperationsHeaderComponent, KotReprintComponent, PageStateComponent],
  providers: [LiveTablesRealtimeService],
  templateUrl: './kitchen.component.html',
  styleUrl: './kitchen.component.css',

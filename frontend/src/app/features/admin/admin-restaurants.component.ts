@@ -1,3 +1,4 @@
+import { ConfirmService } from '../../shared/ui/confirm.service';
 import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -153,6 +154,7 @@ import { RestaurantSummary } from '../../core/models/admin.models';
   `
 })
 export class AdminRestaurantsComponent implements OnInit {
+  private readonly confirmDialog = inject(ConfirmService);
   private readonly adminService = inject(AdminRestaurantsService);
   private readonly authService = inject(AuthService);
 
@@ -245,9 +247,12 @@ export class AdminRestaurantsComponent implements OnInit {
 
   async toggleStatus(item: RestaurantSummary): Promise<void> {
     if (item.isActive) {
-      const confirmed = window.confirm(
-        `Deactivate "${item.name}"? Members will lose access until reactivated.`
-      );
+      const confirmed = await this.confirmDialog.ask({
+        title: `Deactivate "${item.name}"?`,
+        message: 'Members will lose access until it is reactivated.',
+        confirmLabel: 'Deactivate',
+        tone: 'danger'
+      });
       if (!confirmed) {
         return;
       }

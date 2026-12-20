@@ -1,3 +1,5 @@
+import { PageStateComponent } from '../../shared/ui/page-state.component';
+import { StatusBadgeComponent } from '../../shared/ui/status-badge.component';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
@@ -47,7 +49,7 @@ export function validHistoryPage(p:HistoricalPage,offset:number,limit:number):bo
  return !!p&&p.offset===offset&&p.limit===limit&&typeof p.hasMore==='boolean'&&Array.isArray(p.bills)&&p.bills.length<=limit&&(!p.hasMore||p.bills.length===limit)&&new Set(p.bills.map(b=>b?.id)).size===p.bills.length&&p.bills.every(b=>!!b&&uuid.test(b.id)&&(b.orderId===null?uuid.test(b.sessionId??''):uuid.test(b.orderId)&&!b.sessionId)&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&b.currency==='INR'&&statuses.includes(b.status)&&Number.isSafeInteger(b.totalMinor)&&b.totalMinor>=0&&b.totalMinor<=100000000000&&Number.isFinite(Date.parse(b.issuedAt))&&['confirmed','completed'].includes(b.orderStatus)&&typeof b.sessionClosed==='boolean');
 }
 export const SESSION_DESK_READY:boolean=false;
-@Component({standalone:true,providers:[LiveTablesRealtimeService],imports:[OperationsHeaderComponent,SessionDeskComponent,CurrencyPipe,DatePipe,RouterLink],templateUrl:'./invoice-history.component.html',styleUrl:'./invoice-history.component.css',changeDetection:ChangeDetectionStrategy.Eager})
+@Component({standalone:true,providers:[LiveTablesRealtimeService],imports:[PageStateComponent,StatusBadgeComponent,OperationsHeaderComponent,SessionDeskComponent,CurrencyPipe,DatePipe,RouterLink],templateUrl:'./invoice-history.component.html',styleUrl:'./invoice-history.component.css',changeDetection:ChangeDetectionStrategy.Eager})
 export class InvoiceHistoryComponent{
  private readonly http=inject(HttpClient);private readonly tenant=inject(TenantService);private readonly auth=inject(AuthService);private readonly permissions=inject(PermissionService);
  readonly outlets=inject(OutletSelectionService);

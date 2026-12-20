@@ -1,17 +1,21 @@
 import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { Router, RouterOutlet } from '@angular/router';
 import { LoadingService } from './core/http/loading.service';
+import { ConfirmDialogComponent } from './shared/ui/confirm-dialog.component';
+import { ToastHostComponent } from './shared/ui/toast-host.component';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [RouterOutlet],
+  imports: [RouterOutlet, ToastHostComponent, ConfirmDialogComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @if (loadingService.isLoading() && showPageProgress()) {
       <div style="position: fixed; top: 0; left: 0; right: 0; height: 3px; background: #B84A1A; z-index: 1000;"></div>
     }
     <router-outlet />
+    <app-toast-host />
+    <app-confirm-dialog />
   `
 })
 export class AppComponent {

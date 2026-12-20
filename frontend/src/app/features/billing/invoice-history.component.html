@@ -22,11 +22,12 @@
  </form>@if(filterError()){<p class="desk-alert is-error" role="alert">{{filterError()}}</p>}</section>
  <section class="book-card" aria-label="Invoice results">
  <div class="results-header"><h2>Invoice results</h2>@if(page();as result){<span class="book-note">{{result.bills.length}} on this page</span>}</div>
- @if(current()?.error){<p class="desk-alert is-error" role="alert">{{current()?.error}}</p>}
- @if(current()?.loading && !page()){<p role="status">Loading invoices…</p>}
+ @if(current()?.error && !page()){<app-page-state kind="error" heading="Invoices could not load" [detail]="current()?.error ?? ''" actionLabel="Try again" (action)="refresh()" />}
+ @else if(current()?.error){<p class="desk-alert is-error" role="alert">{{current()?.error}}</p>}
+ @if(current()?.loading && !page()){<app-page-state kind="loading" heading="Loading invoices…" />}
  @else if(page();as p){
- @for(b of p.bills;track b.id){<article class="invoice-row invoice-result"><div><a [routerLink]="['/billing/history',b.id]" [queryParams]="{outlet:outlets.selected()?.id}">{{b.billNumber}}</a><small>{{b.issuedAt | date:'dd MMM yyyy, h:mm a':'+0530'}} IST</small></div><div><strong>{{b.totalMinor/100 | currency:'INR'}}</strong><small class="bill-status" [attr.data-status]="b.status">{{b.status==='partially_paid'?'Partially paid':b.status==='paid'?'Paid':'Issued'}}</small></div><div><small>{{b.sessionId?'Session orders':'Order'}}: {{b.orderStatus}}</small><small>{{b.sessionClosed?'Session closed':'Session active'}}</small></div></article>}
- @empty{<p role="status">No invoices found for these filters.</p>}
+ @for(b of p.bills;track b.id){<article class="invoice-row invoice-result"><div><a [routerLink]="['/billing/history',b.id]" [queryParams]="{outlet:outlets.selected()?.id}">{{b.billNumber}}</a><small>{{b.issuedAt | date:'dd MMM yyyy, h:mm a':'+0530'}} IST</small></div><div><strong>{{b.totalMinor/100 | currency:'INR'}}</strong><app-status-badge class="bill-status" [attr.data-status]="b.status" [status]="b.status" [label]="b.status==='partially_paid'?'Partially paid':b.status==='paid'?'Paid':'Issued'" /></div><div><small>{{b.sessionId?'Session orders':'Order'}}: {{b.orderStatus}}</small><small>{{b.sessionClosed?'Session closed':'Session active'}}</small></div></article>}
+ @empty{<app-page-state kind="empty" heading="No invoices found" detail="Try a different date range, status or invoice number." />}
  <div class="book-actions pagination"><button type="button" [disabled]="p.offset===0" (click)="move(-1)">Previous page</button><span>Page {{p.offset/limit+1}}</span><button type="button" [disabled]="!p.hasMore" (click)="move(1)">Next page</button></div>
  }
  </section>

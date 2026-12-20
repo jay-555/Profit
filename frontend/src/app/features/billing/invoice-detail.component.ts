@@ -1,3 +1,4 @@
+import { apiFailureReason } from '../../core/http/error.interceptor';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { BillTotalsComponent } from './bill-totals.component';
 import { Component, ChangeDetectionStrategy, computed, effect, inject, signal, untracked } from '@angular/core';
@@ -50,6 +51,6 @@ export class InvoiceDetailComponent {
    try{const l=await firstValueFrom(this.http.get<Ledger>(url+'/payments',options).pipe(timeout(15000)));if(!validLedger(l,id,bill.totals.totalMinor)||l.version!==bill.version||l.status!==bill.status)throw Error('Payment state changed');ledger=l;}
    catch{ledgerError='Payment history could not be verified. Refresh the invoice before relying on its payment status.';}
    if(live())this.state.set({key,bill,ledger,error:'',ledgerError,loading:false});
-  }catch{if(live())this.state.set({key,bill:null,ledger:null,error:'Invoice unavailable in the selected outlet.',ledgerError:'',loading:false});}
+  }catch(e){if(live())this.state.set({key,bill:null,ledger:null,error:apiFailureReason(e)+'Invoice unavailable in the selected outlet.',ledgerError:'',loading:false});}
  }
 }

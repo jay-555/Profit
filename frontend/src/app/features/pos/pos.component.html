@@ -18,9 +18,9 @@
         <button type="button" [attr.aria-pressed]="area()===a.id" [disabled]="opening()||!!floor()?.loading" (click)="area.set(a.id)">{{a.name}}</button>
       }
     </div>
-    @if(floor()?.loading && !rows().length){<p role="status">Loading dining tables…</p>}
-    @else if(floor()?.error){<p role="alert">{{floor()?.error}}</p>}
-    @else if(floor() && !rows().length){<p role="status">No dining tables configured for this outlet.</p>}
+    @if(floor()?.loading && !rows().length){<app-page-state kind="loading" heading="Loading dining tables…" />}
+    @else if(floor()?.error){<app-page-state kind="error" heading="Dining tables could not load" [detail]="floor()?.error ?? ''" actionLabel="Try again" (action)="refreshFloor()" />}
+    @else if(floor() && !rows().length){<app-page-state kind="empty" heading="No dining tables yet" detail="Add tables for this outlet in Setup to start taking dine-in orders." />}
     @else if(rows().length){
       <app-floor-filter [tables]="areaTables()" [disabled]="opening()||!!floor()?.loading"
         [status]="status()" (statusChange)="status.set($event)"

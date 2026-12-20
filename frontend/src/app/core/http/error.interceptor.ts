@@ -157,6 +157,16 @@ export function extractApiErrorMessage(error: unknown): string {
 }
 
 /**
+ * The server's own reason for an HTTP failure, with a trailing space, or '' for
+ * non-HTTP errors (validation, storage). Use it to prefix a screen's fallback text.
+ */
+export function apiFailureReason(error: unknown): string {
+  if (!(error instanceof HttpErrorResponse)) return '';
+  const message = extractApiErrorInfo(error).message.trim();
+  return message ? (/[.!?]$/.test(message) ? message : message + '.') + ' ' : '';
+}
+
+/**
  * Tracks global loading state for API requests and handles 403 unauthorized responses.
  */
 export const errorInterceptor: HttpInterceptorFn = (req, next) => {

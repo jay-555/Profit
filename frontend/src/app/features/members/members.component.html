@@ -80,7 +80,7 @@
           <select id="team-status" class="desk-input" [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event)"><option value="all">All</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
         </div>
         @if (loading()) {
-          <p>Loading members...</p>
+          <app-page-state kind="loading" heading="Loading team members…" />
         } @else {
           <div class="book-table-wrap"><table class="book-table">
             <thead>

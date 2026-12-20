@@ -51,7 +51,7 @@
   </div>
 
   @if (store.loading()) {
-    <div class="book-empty">Reading the pantry...</div>
+    <app-page-state kind="loading" heading="Loading the pantry…" />
   } @else {
     @if (activeTab() === 'supply' && store.selectedOutletId()) {
       <app-supply />
