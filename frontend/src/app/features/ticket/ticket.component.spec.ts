@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
@@ -21,6 +21,7 @@ const item = (id: string, name: string, extra = {}) => ({ id, tenantId: 't', cat
 describe('Table ticket screen', () => {
   let fixture: ComponentFixture<TicketComponent>;
   let http: HttpTestingController;
+  let floorFails = false;
   const grants = signal<string[]>(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']);
 
   const round = (status: string) => ({ orderId: 'r1', kotNumber: 1, status: 'confirmed', sentBy: 'u', sentAt: null, kitchenTickets: [{ id: 'kt1', stationId: 'st', stationName: 'Tandoor', status: 'queued', version: 0 }], prints: [{ ticketId: 'kt1', jobs: 1, lastStatus: 'queued', lastAt: '2026-12-20T10:00:00Z' }],
@@ -37,7 +38,7 @@ describe('Table ticket screen', () => {
         { provide: TenantService, useValue: { activeTenant: () => ({ tenantId: 't' }) } },
         { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'o', tenantId: 't', isActive: true }) } },
         { provide: AuthService, useValue: { user: () => ({ id: 'u' }) } },
-        { provide: LiveTablesService, useValue: { get: () => of([{ tableId: 'x', areaId: 'a', areaName: 'Patio', label: 'T4', seats: 4, status: 'occupied', version: 1, sessionId: 's1', guestCount: 3 }]), readTakeaways: () => of([]) } },
+        { provide: LiveTablesService, useValue: { get: () => floorFails ? throwError(() => ({ status: 503 })) : of([{ tableId: 'x', areaId: 'a', areaName: 'Patio', label: 'T4', seats: 4, status: 'occupied', version: 1, sessionId: 's1', guestCount: 3 }]), readTakeaways: () => of([]) } },
         { provide: CART_STORAGE, useValue: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }],
     });
     TestBed.overrideProvider(LiveTablesRealtimeService, { useValue: { connect: () => () => {} } });
@@ -61,13 +62,20 @@ describe('Table ticket screen', () => {
   const text = () => (fixture.nativeElement as HTMLElement).textContent ?? '';
   const button = (label: string) => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button, a')).find(b => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
 
-  afterEach(() => { grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']); });
+  afterEach(() => { floorFails = false; grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']); });
 
   it('says which menu call was refused when a login cannot read the menu', async () => {
     await open('', [], 403);
     expect(text()).toContain('The menu could not be loaded');
     expect(text()).toContain('403 menu/categories');
     expect(text()).toContain('not allowed');
+  });
+
+  it('still shows the menu when the table list cannot be read', async () => {
+    floorFails = true;
+    await open();
+    expect(text()).toContain('Dal Tadka');
+    expect(text()).not.toContain('could not be loaded');
   });
 
   it('shows the table, the menu and the two send buttons, with KOT & Print as the main one', async () => {

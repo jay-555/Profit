@@ -166,7 +166,8 @@ export class TicketComponent {
       categories: this.http.get<MenuCategory[]>(base + '/menu/categories', { headers }),
       items: this.http.get<MenuItem[]>(base + '/menu/items', { headers, params: { outletId: scope.outletId } }),
       prices: this.http.get<EffectivePrices>(base + '/orders/effective-prices', { headers }),
-      floor: this.floor.get(scope.tenantId, scope.outletId),
+      // The floor only names the table. If it cannot be read the menu and the ticket still work.
+      floor: this.floor.get(scope.tenantId, scope.outletId).pipe(catchError(() => of(null as LiveTable[] | null))),
       takeaways: this.floor.readTakeaways(scope).pipe(catchError(() => of([] as TakeawaySession[]))),
     }).subscribe({
       next: r => {
@@ -176,8 +177,9 @@ export class TicketComponent {
           this.categories.set(menu.categories.map(c => ({ id: c.id, name: c.name })));
         } catch { this.menuError.set('Menu prices could not be checked. Reload to try again.'); }
         const tableId = this.tableId();
-        this.table.set(session ? r.floor.find(t => t.sessionId === session && t.status === 'occupied') ?? null
-          : r.floor.find(t => t.tableId === tableId) ?? null);
+        const floor = r.floor ?? [];
+        this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? null
+          : floor.find(t => t.tableId === tableId) ?? null);
         const here = this.table();
         // Another device may have opened this table already, or it may be waiting to be cleaned.
         if (!session && here?.status === 'occupied' && here.sessionId) void this.router.navigate(['/ticket/session', here.sessionId], { replaceUrl: true, queryParams: { outlet: scope.outletId } });
