@@ -4,6 +4,7 @@ import { platformAdminGuard } from './core/admin/platform-admin.guard';
 import { authGuard } from './core/auth/auth.guard';
 import { guestGuard } from './core/auth/guest.guard';
 import { permissionGuard, tenantPermissionGuard } from './core/auth/permission.guard';
+import { ticketFirstGuard } from './features/ticket/ticket-redirect.guard';
 import { waiterWorkspaceGuard } from './core/auth/waiter-workspace.guard';
 import { setupRequiredGuard } from './core/tenant/setup.guard';
 import { tenantGuard } from './core/tenant/tenant.guard';
@@ -142,7 +143,7 @@ export const routes: Routes = [
       {
         path: 'waiter/session/:sessionId',
         data: { pos: false, waiter: true },
-        canActivate: [waiterWorkspaceGuard],
+        canActivate: [ticketFirstGuard, waiterWorkspaceGuard],
         runGuardsAndResolvers: 'always',
         canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
         loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
@@ -156,7 +157,7 @@ export const routes: Routes = [
         path: 'pos/session/:sessionId',
         data: { pos: true },
         canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
-        canActivate: [permissionGuard(...POS_ACCESS), setupRequiredGuard],
+        canActivate: [ticketFirstGuard, permissionGuard(...POS_ACCESS), setupRequiredGuard],
         loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
       },
       {
@@ -167,7 +168,7 @@ export const routes: Routes = [
       {
         path: 'orders/session/:sessionId',
         canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
-        canActivate: [permissionGuard(DESK_ACCESS.orders, 'menu:read', DESK_ACCESS.liveTables), setupRequiredGuard],
+        canActivate: [ticketFirstGuard, permissionGuard(DESK_ACCESS.orders, 'menu:read', DESK_ACCESS.liveTables), setupRequiredGuard],
         loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
       },
       {

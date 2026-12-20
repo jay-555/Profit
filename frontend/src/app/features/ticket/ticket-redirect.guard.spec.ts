@@ -1,0 +1,21 @@
+import { TestBed } from '@angular/core/testing';
+import { ActivatedRouteSnapshot, Router, UrlTree, convertToParamMap } from '@angular/router';
+import { ticketFirstGuard } from './ticket-redirect.guard';
+
+describe('Ticket-first redirect', () => {
+  const route = (query: Record<string, string>, session: string | null = 's1') =>
+    ({ paramMap: convertToParamMap(session ? { sessionId: session } : {}), queryParamMap: convertToParamMap(query) }) as ActivatedRouteSnapshot;
+  const run = (r: ActivatedRouteSnapshot) => TestBed.runInInjectionContext(() => ticketFirstGuard(r, {} as never));
+  const router = () => TestBed.inject(Router);
+
+  it('sends an old order link to the table ticket and keeps the outlet', () => {
+    const result = run(route({ outlet: 'o1' })) as UrlTree;
+    expect(router().serializeUrl(result)).toBe('/ticket/session/s1?outlet=o1');
+  });
+  it('lets the Bill button open the old checkout screen', () => {
+    expect(run(route({ outlet: 'o1', bill: '1' }))).toBeTrue();
+  });
+  it('does not loop on a link with no table', () => {
+    expect(run(route({}, null))).toBeTrue();
+  });
+});

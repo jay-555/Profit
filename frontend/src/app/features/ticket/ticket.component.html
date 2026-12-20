@@ -119,7 +119,7 @@
               {{ store.sendState() === 'sending' ? 'Sending…' : 'KOT & Print' }}
             </button>
           }
-          @if (canBill()) { <a class="tk-bill" [routerLink]="billLink()" [queryParams]="{ outlet: scope()?.outletId }">Bill</a> }
+          @if (canBill()) { <a class="tk-bill" [routerLink]="billLink()" [queryParams]="{ outlet: scope()?.outletId, bill: 1 }">Bill</a> }
         </div>
       </footer>
     </aside>
