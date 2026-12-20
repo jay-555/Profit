@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { environment } from '../../../environments/environment';
+import { firstValueFrom } from 'rxjs';
 export type LiveTableStatus = 'available' | 'occupied' | 'cleaning';
 export type LiveTableAction = 'open' | 'close' | 'ready';
 export type GroupAction = 'merge' | 'transfer' | 'release';
@@ -18,7 +19,7 @@ export interface ScopedOpeningReceipt { operationId:string; tableId:string; sess
 
 export interface LiveTable {
  tableId: string; areaId: string; areaName: string; label: string; seats: number;
- status: LiveTableStatus; version: number; sessionId: string | null; guestCount: number | null;
+ status: LiveTableStatus; version: number; sessionId: string | null; guestCount: number | null; orderSeatingEnabled?: boolean;
 }
 /** An open takeaway order: a dining session with no table, called out by its token number. */
 export interface TakeawaySession { sessionId:string; tokenNumber:number; serviceDate:string; openedAt:string; customerName:string|null; }
@@ -30,6 +31,30 @@ export function validTakeaway(value:unknown):value is TakeawaySession{
 @Injectable({providedIn:'root'})
 export class LiveTablesService {
  private readonly http = inject(HttpClient);
+ private pendingOrderSeating?: { scope: string; tableId: string; version: number; operationId: string; guestCount: number; customer: DiningCustomer | null };
+
+ async seatForOrder(scope: DiningCustomerScope, actorId: string, table: LiveTable, guestCount: number, customer: DiningCustomer | null): Promise<string> {
+   const key = JSON.stringify([scope.tenantId, scope.outletId, actorId]);
+   const pending = this.pendingOrderSeating;
+   const request = pending?.scope === key && pending.tableId === table.tableId && pending.version === table.version
+     ? pending
+     : { scope: key, tableId: table.tableId, version: table.version, operationId: crypto.randomUUID(), guestCount, customer };
+   this.pendingOrderSeating = request;
+   if (request.guestCount !== guestCount || request.customer?.phone !== customer?.phone || request.customer?.name !== customer?.name) {
+     throw new Error('Retry with the original guest details or refresh the table before seating again.');
+   }
+   const receipt = await firstValueFrom(this.http.post<ScopedOpeningReceipt>(
+     environment.apiBaseUrl + '/tenants/current/live-tables/' + encodeURIComponent(table.tableId) + '/open-order',
+     { operationId: request.operationId, version: request.version, guestCount, customer },
+     { headers: {'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId} }
+   ));
+   if (receipt?.operationId !== request.operationId || receipt.tableId !== table.tableId ||
+       receipt.version !== table.version + 1 || !receipt.sessionId) {
+     throw new Error('The seating receipt could not be verified. Refresh the table before retrying.');
+   }
+   if (this.pendingOrderSeating === request) this.pendingOrderSeating = undefined;
+   return receipt.sessionId;
+ }
  get(tenantId: string, outletId: string) {
    return this.http.get<LiveTable[]>(environment.apiBaseUrl + '/tenants/current/live-tables',
      {headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});

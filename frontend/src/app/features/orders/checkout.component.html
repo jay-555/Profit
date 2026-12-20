@@ -34,9 +34,10 @@
 <app-bill-totals [totals]="data.totals" [preview]="!bill()" />
 </section>
 }
+@if(preview()?.totals?.discountMinor){<p role="status">Bill discount {{preview()!.totals.discountMinor/100 | currency:'INR'}} is included in this preview.</p>}
 @if (!bill() && !attempt() && preview()) {
-
-@if(review()){<p class="desk-alert is-info">Issue this bill? The invoice number and financial snapshot will be recorded.</p><div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || !mayPreview() || preview()?.orderVersion!==version()" (click)="issue()">Confirm bill issuance</button><button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button></div>}
+@if(stalePreview()){<p role="alert">The bill total changed after this preview opened. Accept the new total before issuing.</p><div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled()" (click)="loadPreview()">Accept new total</button></div>}
+@else if(review()){<p class="desk-alert is-info">Issue this bill? The invoice number and financial snapshot will be recorded.</p><div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || !mayPreview() || preview()?.orderVersion!==version()" (click)="issue()">Confirm bill issuance</button><button type="button" [disabled]="busy()" (click)="review.set(false)">Back</button></div>}
 @else{<div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || disabled() || blocked() || !mayPreview() || preview()?.orderVersion!==version()" (click)="review.set(true)">Review bill issuance</button><button type="button" [disabled]="busy() || disabled()" (click)="loadPreview()">Refresh bill preview</button></div>}
 }
 @if(bill();as issued){
@@ -46,7 +47,7 @@
   <span>Close the table when all orders are complete, or keep it open for another order.</span>
   <a class="book-primary" routerLink="/live-tables" [queryParams]="{session:tableSession(),outlet:scope().outletId}">Manage this table</a>
 } @else {
-  <span>The table stays open until a team member with table access closes it.</span>
+  <span>{{tableSession()?'The table stays open until a team member with table access closes it.':'This takeaway sale is complete. No table close is required.'}}</span>
 }</div>}
 @if(posMode()&&!completed()&&!canComplete()&&issued.status==='paid'&&ledger()?.status==='paid'){
   <p class="desk-alert is-info" role="status">Payment recorded. Ask the restaurant owner or a teammate with order completion access to complete this order before closing the table.</p>

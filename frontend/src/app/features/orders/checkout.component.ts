@@ -24,7 +24,8 @@ function validLines(lines:BillLine[],t:Totals):boolean {
 }
 interface AuditEvent {version:number;eventType:string;actorId:string;occurredAt:string;}
 interface AuditPage {events:AuditEvent[];offset:number;limit:number;hasMore:boolean;}
-interface Attempt { operationId:string; preview:{orderId:string;expectedOrderVersion:number;itemDiscounts:never[];billDiscount:null};previewFingerprint:string;billId?:string; }
+interface BillDiscount { kind: 0 | 1; value: number; }
+interface Attempt { operationId:string; preview:{orderId:string;expectedOrderVersion:number;itemDiscounts:never[];billDiscount:BillDiscount|null};previewFingerprint:string;billId?:string; }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hash=/^[0-9a-f]{64}$/;
 @Component({
@@ -72,16 +73,26 @@ export class CheckoutComponent {
  private autoPreviewKey='';
  readonly audit=signal<AuditPage|null>(null);readonly auditBusy=signal(false);readonly auditError=signal('');
  readonly review=signal(false);readonly preview=signal<Preview|null>(null);readonly bill=signal<Bill|null>(null);readonly attempt=signal<Attempt|null>(null);
+ readonly stalePreview=computed(()=>{const p=this.preview();return !!p&&p.orderVersion!==this.version();});
  priceMode(mode:number|string){return mode===1||String(mode).toLowerCase()==='inclusive'?'GST inclusive':'GST exclusive';}
  private readonly http=inject(HttpClient);
  private readonly key=computed(()=>{const s=this.scope();return ['hos_bill_v1',s.userId,s.tenantId,s.outletId,this.orderId()].join(':');});
  private readonly base=environment.apiBaseUrl+'/tenants/current/billing';
  private headers(){const s=this.scope();return {'X-Tenant-Id':s.tenantId,'X-Outlet-Id':s.outletId};}
- private request(){return {orderId:this.orderId(),expectedOrderVersion:this.version(),itemDiscounts:[] as never[],billDiscount:null};}
+ private request(){return {orderId:this.orderId(),expectedOrderVersion:this.version(),itemDiscounts:[] as never[],billDiscount:this.savedDiscount()};}
+ private savedDiscount(): BillDiscount | null {
+  try {
+   const raw = sessionStorage.getItem(`hos_coupon_v1:${this.scope().tenantId}:${this.scope().outletId}:${this.orderId()}`);
+   if (!raw) return null;
+   const offer = JSON.parse(raw) as { kind?: string; value?: number; minSubtotalMinor?: number };
+   if ((offer.kind !== 'fixed' && offer.kind !== 'percentage') || !Number.isSafeInteger(offer.value) || offer.value! <= 0) return null;
+   return { kind: offer.kind === 'fixed' ? 0 : 1, value: offer.value! };
+  } catch { return null; }
+ }
  private read(key:string):Attempt|null {
   const raw=localStorage.getItem(key);if(!raw)return null;
   const a=JSON.parse(raw) as Attempt;
-  if(!uuid.test(a.operationId)||!hash.test(a.previewFingerprint)||a.preview?.orderId!==this.orderId()||!Number.isSafeInteger(a.preview.expectedOrderVersion)||a.preview.expectedOrderVersion<0||!Array.isArray(a.preview.itemDiscounts)||a.preview.itemDiscounts.length||a.preview.billDiscount!==null||(a.billId!==undefined&&!uuid.test(a.billId)))throw Error('Invalid recovery');
+  if(!uuid.test(a.operationId)||!hash.test(a.previewFingerprint)||a.preview?.orderId!==this.orderId()||!Number.isSafeInteger(a.preview.expectedOrderVersion)||a.preview.expectedOrderVersion<0||!Array.isArray(a.preview.itemDiscounts)||a.preview.itemDiscounts.length||(a.preview.billDiscount!==null&&(!a.preview.billDiscount||!Number.isSafeInteger(a.preview.billDiscount.value)))||(a.billId!==undefined&&!uuid.test(a.billId)))throw Error('Invalid recovery');
   return a;
  }
  constructor(){

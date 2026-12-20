@@ -1,0 +1,216 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { of, throwError } from 'rxjs';
+import { ActiveBillPage } from '../../core/models/order.models';
+import { OrdersService } from '../../core/tenant/orders.service';
+import { LiveTablesService } from '../../core/tenant/live-tables.service';
+import { PermissionService } from '../../core/auth/permission.service';
+import { ActiveBillsComponent } from './active-bills.component';
+
+describe('Active bills', () => {
+  const scope = { tenantId: 'brand', outletId: 'north' };
+  const page: ActiveBillPage = {
+    rows: [{
+      id: 'check-1', sessionId: 'session-1', orderId: 'order-1', orderNumber: 'A1B2C3D4E5F6',
+      invoiceNumber: null, tables: 'T07', customerName: 'Kavya', type: 'dine-in',
+      status: 'draft', amount: 295, amountKind: 'estimate', updatedAt: '2026-12-19T10:00:00Z', consolidated: true
+    }],
+    nextCursor: null
+  };
+  let fixture: ComponentFixture<ActiveBillsComponent>;
+  let api: jasmine.SpyObj<OrdersService>;
+
+  const render = async () => {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+  };
+
+  beforeEach(async () => {
+    api = jasmine.createSpyObj('OrdersService', ['activeBills', 'list', 'details', 'events', 'coupon', 'mergeTakeaway', 'kitchenTickets', 'serveTicket']);
+    api.activeBills.and.returnValue(of(page));
+    api.list.and.returnValue(of({ orders: [{ id: 'order-1', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 }], offset: 0, limit: 50, hasMore: false }));
+    api.details.and.returnValue(of({ order: { id: 'order-1', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 }, items: [{ id: 'line-1', menuItemId: 'dish', variantId: null, itemName: 'Paneer', variantName: null, taxCategory: 'standard', unitPrice: 125, quantity: 1, notes: null, modifiers: [], lineTotal: 125 }], subtotal: 125 }));
+    api.events.and.returnValue(of({ events: [], offset: 0, limit: 50, hasMore: false }));
+    api.kitchenTickets.and.returnValue(of([]));
+    await TestBed.configureTestingModule({
+      imports: [ActiveBillsComponent],
+      providers: [
+        provideRouter([]),
+        { provide: OrdersService, useValue: api },
+        { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: { name: 'Kavya', phone: '98765 11234' } }) } },
+        { provide: PermissionService, useValue: { hasPermission: () => true, hasAllPermissions: () => true } }
+      ]
+    }).compileComponents();
+    fixture = TestBed.createComponent(ActiveBillsComponent);
+    fixture.componentRef.setInput('scope', scope);
+    fixture.componentRef.setInput('canReadBilling', true);
+    fixture.componentRef.setInput('canFindCustomers', true);
+    await render();
+  });
+
+  it('lists an open dine-in draft with resume cart', async () => {
+    await render();
+    expect(fixture.nativeElement.textContent).toContain('#A1B2C3D4E5F6');
+    expect(fixture.nativeElement.textContent).toContain('T07');
+    expect(fixture.nativeElement.textContent).toContain('Draft');
+    expect(fixture.nativeElement.textContent).toContain('Resume cart');
+    expect(api.activeBills).toHaveBeenCalledWith(scope, '', false, null);
+  });
+
+  it('searches by table and shows an empty match', async () => {
+    api.activeBills.and.returnValue(of({ rows: [], nextCursor: null }));
+    fixture.componentInstance.search('no match');
+    await render();
+    await new Promise(resolve => setTimeout(resolve, 220));
+    await render();
+    expect(fixture.nativeElement.textContent).toContain('No active bills match this search.');
+    expect(api.activeBills).toHaveBeenCalledWith(scope, 'no match', false, null);
+  });
+
+  it('shows a retry message when the list cannot be loaded', async () => {
+    api.activeBills.and.returnValue(throwError(() => new Error('unavailable')));
+    fixture.componentInstance.refresh();
+    await render();
+    expect(fixture.nativeElement.textContent).toContain('Active bills could not be loaded.');
+  });
+
+  it('filters payment-due bills for staff who can read billing', async () => {
+    api.activeBills.and.returnValue(of({
+      rows: [{ ...page.rows[0], status: 'payment-due', amount: 781, amountKind: 'due', invoiceNumber: 'INV-0186' }],
+      nextCursor: null
+    }));
+    fixture.componentInstance.filter(true);
+    await render();
+    expect(fixture.nativeElement.textContent).toContain('Payment due');
+    expect(fixture.nativeElement.textContent).toContain('Continue payment');
+    expect(api.activeBills).toHaveBeenCalledWith(scope, '', true, null);
+  });
+
+  it('filters takeaway bills and shows the selected bill panel', async () => {
+    api.activeBills.and.returnValue(of({
+      rows: [
+        page.rows[0],
+        { ...page.rows[0], id: 'check-2', sessionId: 'session-2', orderId: 'order-2', orderNumber: 'TAKEAWAY01', tables: 'Takeaway P001', type: 'takeaway', customerName: null }
+      ],
+      nextCursor: null
+    }));
+    fixture.componentInstance.refresh();
+    await render();
+    fixture.componentInstance.filterType('takeaway');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Takeaway P001');
+    expect(fixture.nativeElement.textContent).not.toContain('T07');
+    expect(fixture.nativeElement.textContent).toContain('Add items to this bill');
+    expect(fixture.nativeElement.textContent).toContain('Walk-in');
+  });
+
+  it('blocks settle while unsent items remain', async () => {
+    await fixture.componentInstance.select(page.rows[0]);
+    await render();
+    await fixture.componentInstance.openSection('billing');
+    expect(fixture.componentInstance.panelError()).toContain('Send or discard unsent items');
+  });
+
+  it('rejects a coupon below the bill minimum', async () => {
+    api.coupon.and.returnValue(of({ code: 'SAVE10', kind: 'percentage', value: 1000, minSubtotalMinor: 50000 }));
+    await fixture.componentInstance.select(page.rows[0]);
+    await render();
+    fixture.componentInstance.toggleTool('coupon');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Coupon code');
+    fixture.componentInstance.coupon.set('SAVE10');
+    await fixture.componentInstance.applyCoupon();
+    expect(fixture.componentInstance.couponNotice()).toContain('below the coupon minimum');
+  });
+
+  it('hides manager controls when table access is missing', async () => {
+    TestBed.resetTestingModule();
+    api = jasmine.createSpyObj('OrdersService', ['activeBills', 'list', 'details', 'events', 'coupon', 'mergeTakeaway', 'kitchenTickets', 'serveTicket']);
+    api.activeBills.and.returnValue(of(page));
+    api.list.and.returnValue(of({ orders: [{ id: 'order-1', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 }], offset: 0, limit: 50, hasMore: false }));
+    api.details.and.returnValue(of({ order: { id: 'order-1', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 }, items: [], subtotal: 0 }));
+    api.events.and.returnValue(of({ events: [], offset: 0, limit: 50, hasMore: false }));
+    api.kitchenTickets.and.returnValue(of([]));
+    await TestBed.configureTestingModule({
+      imports: [ActiveBillsComponent],
+      providers: [
+        provideRouter([]),
+        { provide: OrdersService, useValue: api },
+        { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: { name: 'Kavya', phone: '98765 11234' } }) } },
+        { provide: PermissionService, useValue: { hasPermission: (key: string) => key !== 'tables:manage' && key !== 'billing:checkout', hasAllPermissions: () => false } }
+      ]
+    }).compileComponents();
+    fixture = TestBed.createComponent(ActiveBillsComponent);
+    fixture.componentRef.setInput('scope', scope);
+    fixture.componentRef.setInput('canManageTables', false);
+    await render();
+    expect(fixture.nativeElement.textContent).toContain('Ask a manager to apply a discount.');
+    expect(fixture.nativeElement.textContent).toContain('Ask a manager to move, merge, or void this bill.');
+  });
+
+  it('shows the selected bill as a KOT panel with prices and ready count', async () => {
+    api.activeBills.and.returnValue(of({
+      rows: [{ ...page.rows[0], status: 'served', readyCount: 3, sentCount: 3, amount: 650, amountKind: 'estimate' }],
+      nextCursor: null
+    }));
+    api.list.and.returnValue(of({ orders: [{ id: 'order-1', sessionId: 'session-1', status: 'confirmed', currency: 'INR', version: 2 }], offset: 0, limit: 50, hasMore: false }));
+    api.details.and.returnValue(of({
+      order: { id: 'order-1', sessionId: 'session-1', status: 'confirmed', currency: 'INR', version: 2 },
+      items: [
+        { id: 'line-1', menuItemId: 'dish', variantId: null, itemName: 'Paneer Tikka', variantName: 'Full', taxCategory: 'standard', unitPrice: 260, quantity: 1, notes: null, modifiers: [], lineTotal: 260 },
+        { id: 'line-2', menuItemId: 'naan', variantId: null, itemName: 'Butter Naan', variantName: null, taxCategory: 'standard', unitPrice: 55, quantity: 2, notes: null, modifiers: [], lineTotal: 110 },
+        { id: 'line-3', menuItemId: 'curry', variantId: null, itemName: 'Butter Chicken', variantName: 'Half', taxCategory: 'standard', unitPrice: 280, quantity: 1, notes: null, modifiers: [], lineTotal: 280 }
+      ],
+      subtotal: 650
+    }));
+    api.kitchenTickets.and.returnValue(of([{ id: 'ticket-1', stationId: 'station-1', stationName: 'Tandoor', status: 'served', version: 3 }]));
+    fixture.componentRef.setInput('canManageTables', true);
+    fixture.componentInstance.refresh();
+    await render();
+    await fixture.componentInstance.loadPanel();
+    await render();
+    const panel = fixture.nativeElement.querySelector('.bill-panel') as HTMLElement;
+    expect(panel.textContent).toContain('#A1B2C3D4E5F6 · Table T07');
+    expect(panel.textContent).toContain('Kavya · 98765 11234');
+    expect(panel.textContent).toContain('Served');
+    expect(panel.textContent).toContain('3/3 ready');
+    expect(panel.textContent).toContain('KOT 1');
+    expect(panel.textContent).toContain('1 × Paneer Tikka (Full)');
+    expect(panel.textContent).toContain('2 × Butter Naan');
+    expect(panel.textContent).toContain('Subtotal');
+    expect(panel.textContent).toContain('Cancel');
+    expect(panel.textContent).toContain('Move table');
+    expect(panel.textContent).not.toContain('Choose a table');
+    expect(panel.querySelectorAll('.bill-line').length).toBe(3);
+  });
+
+  it('shows a draft line as not sent and hides cancel without permission', async () => {
+    TestBed.resetTestingModule();
+    api = jasmine.createSpyObj('OrdersService', ['activeBills', 'list', 'details', 'events', 'coupon', 'mergeTakeaway', 'kitchenTickets', 'serveTicket']);
+    api.activeBills.and.returnValue(of(page));
+    api.list.and.returnValue(of({ orders: [{ id: 'order-1', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 }], offset: 0, limit: 50, hasMore: false }));
+    api.details.and.returnValue(of({ order: { id: 'order-1', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 }, items: [{ id: 'line-1', menuItemId: 'dish', variantId: null, itemName: 'Paneer', variantName: null, taxCategory: 'standard', unitPrice: 125, quantity: 1, notes: null, modifiers: [], lineTotal: 125 }], subtotal: 125 }));
+    api.events.and.returnValue(of({ events: [], offset: 0, limit: 50, hasMore: false }));
+    api.kitchenTickets.and.returnValue(of([]));
+    await TestBed.configureTestingModule({
+      imports: [ActiveBillsComponent],
+      providers: [
+        provideRouter([]),
+        { provide: OrdersService, useValue: api },
+        { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: null }) } },
+        { provide: PermissionService, useValue: { hasPermission: (key: string) => key !== 'orders:cancel', hasAllPermissions: () => true } }
+      ]
+    }).compileComponents();
+    fixture = TestBed.createComponent(ActiveBillsComponent);
+    fixture.componentRef.setInput('scope', scope);
+    fixture.componentRef.setInput('canFindCustomers', true);
+    await render();
+    await fixture.componentInstance.loadPanel();
+    await render();
+    const panel = fixture.nativeElement.querySelector('.bill-panel') as HTMLElement;
+    expect(panel.textContent).toContain('Not sent');
+    expect(panel.textContent).toContain('1 × Paneer');
+    expect(panel.querySelector('.bill-cancel')).toBeNull();
+  });
+});

@@ -1,7 +1,7 @@
 <section class="book-card" aria-label="Session billing" [attr.aria-busy]="busy()">
  <header><h2>Session billing</h2>
  @if(selected()){<button [disabled]="busy()" (click)="back()">Back to requests</button>}
- @else{<button [disabled]="busy()||offline()" (click)="load(offset())">{{rows()?'Refresh requests':'View bill requests'}}</button>}
+ @else{<button [disabled]="busy()||offline()" (click)="load(offset())">{{rows()?'Refresh requests':autoLoad()?'Reload bill request':'View bill requests'}}</button>}
  </header>
  @if(message()){<p role="alert">{{message()}}</p>}
  @if(busy()){<p role="status">Verifying session?</p>}
@@ -43,7 +43,7 @@
      @case('issued'){<button [disabled]="busy()" (click)="open(row)">{{row.settled?'View settled session':'Open invoice and payment'}}</button>}
     }
    </article>
-  }@empty{<p>No requests on this page.</p>}
+  }@empty{<p>{{sessionId()?'No bill request is open for this visit yet.':'No requests on this page.'}}</p>}
   <header>
    @if(offset()>0){<button [disabled]="busy()" (click)="load(offset()-20)">Previous</button>}
    @if(entries.length===20){<button [disabled]="busy()" (click)="load(offset()+20)">Next</button>}

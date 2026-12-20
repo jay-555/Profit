@@ -15,7 +15,7 @@ import { KitchenTicket, validTickets } from '../orders/kot-dispatch.component';
 type Status='queued'|'preparing'|'ready'|'served';
 export const KITCHEN_LANE_LABELS:Record<Status,string>={queued:'New',preparing:'Cooking',ready:'Ready',served:'Served'};
 type Line={id:string;itemName:string;variantName:string|null;quantity:number;notes:string|null;modifiers:{groupName:string;optionName:string}[]};
-type Detail={ticket:KitchenTicket;orderId:string;sessionId:string;lines:Line[]};
+type Detail={ticket:KitchenTicket;orderId:string;sessionId:string;lines:Line[];placeLabel?:string|null};
 type Page={tickets:KitchenTicket[];hasMore:boolean;offset:number;limit:number};
 @Component({
  standalone: true,

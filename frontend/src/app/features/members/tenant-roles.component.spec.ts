@@ -4,7 +4,7 @@ import { provideRouter } from '@angular/router';
 import { PermissionService } from '../../core/auth/permission.service';
 import { ROLE_PERMISSIONS } from '../../core/models/rbac.models';
 import { TenantService } from '../../core/tenant/tenant.service';
-import { TenantRolesService, roleKey } from '../../core/tenant/tenant-roles.service';
+import { TenantRole, TenantRolesService, roleKey } from '../../core/tenant/tenant-roles.service';
 import { TenantRolesComponent } from './tenant-roles.component';
 
 describe('Tenant role creation', () => {
@@ -39,5 +39,73 @@ describe('Tenant role creation', () => {
     await component.save(component.editor()!);
     expect(save).not.toHaveBeenCalled();
     expect(component.error()).toContain('Role key must start with a letter');
+  });
+});
+
+describe('Tenant role editing', () => {
+  const tenant = signal({ tenantId: 'tenant-1', role: 'owner', permissions: ROLE_PERMISSIONS.owner });
+  const tenantId = signal('tenant-1');
+  const revision = signal(0);
+  const admin: TenantRole = { id: 'role-admin', key: 'admin', label: 'Admin', isSystem: true, permissionKeys: ['tenant:read', 'members:read'], revision: 1 };
+  const owner: TenantRole = { id: 'role-owner', key: 'owner', label: 'Owner', isSystem: true, permissionKeys: ['tenant:read', 'members:manage', 'roles:manage'], revision: 1 };
+
+  async function render(save = jasmine.createSpy('save').and.resolveTo(undefined)) {
+    const list = jasmine.createSpy('list').and.resolveTo({
+      roles: [admin, owner],
+      permissions: ['tenant:read', 'members:read', 'members:manage', 'roles:manage']
+    });
+    await TestBed.configureTestingModule({
+      imports: [TenantRolesComponent],
+      providers: [
+        provideRouter([]),
+        PermissionService,
+        { provide: TenantService, useValue: { activeTenantId: () => tenantId(), activeTenant: tenant, accessRevision: revision } },
+        { provide: TenantRolesService, useValue: { list, save, delete: () => Promise.resolve() } }
+      ]
+    }).compileComponents();
+    const fixture = TestBed.createComponent(TenantRolesComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return { fixture, list, save };
+  }
+
+  afterEach(() => {
+    tenant.set({ tenantId: 'tenant-1', role: 'owner', permissions: ROLE_PERMISSIONS.owner });
+    tenantId.set('tenant-1');
+    revision.set(0);
+    TestBed.resetTestingModule();
+  });
+
+  it('lets an owner grant Manage members on the seeded Admin role', async () => {
+    const { fixture, save } = await render();
+    const page = fixture.componentInstance;
+    page.select(admin);
+    fixture.detectChanges();
+    expect(page.editable()).toBeTrue();
+    const manage = [...fixture.nativeElement.querySelectorAll('label.grant')].find(label => label.textContent.includes('Manage members')) as HTMLLabelElement;
+    expect(manage.querySelector('input')?.disabled).toBeFalse();
+    page.toggle('members:manage', true);
+    await page.save(page.editor()!);
+    expect(save).toHaveBeenCalledWith(admin, 'admin', 'Admin', ['tenant:read', 'members:read', 'members:manage']);
+  });
+
+  it('keeps the owner role protected', async () => {
+    const { fixture } = await render();
+    fixture.componentInstance.select(owner);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.editable()).toBeFalse();
+    expect(fixture.nativeElement.textContent).not.toContain('Save role');
+    expect(fixture.nativeElement.textContent).not.toContain('Delete role');
+  });
+
+  it('does not reload roles when the same tenant membership is refreshed', async () => {
+    const { fixture, list } = await render();
+    expect(list).toHaveBeenCalledTimes(1);
+    tenant.set({ tenantId: 'tenant-1', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(fixture.nativeElement.textContent).not.toContain('Loading roles');
   });
 });

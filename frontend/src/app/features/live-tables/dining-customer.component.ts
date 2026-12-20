@@ -7,8 +7,8 @@ import { DiningCustomer, DiningCustomerScope, LiveTablesService } from '../../co
 @Component({
   selector:'app-dining-customer', standalone:true,
   template:`
-    <fieldset class="customer-details desk-form">
-      <legend>{{requiredCustomer()?'Customer details (mobile required)':'Customer details (optional)'}}</legend>
+    <fieldset class="customer-details desk-form" [class.inline-customer]="hideLegend()" [attr.aria-label]="hideLegend()?'Optional customer details':null">
+      @if(!hideLegend()){<legend>{{requiredCustomer()?'Customer details (mobile required)':'Customer details (optional)'}}</legend>}
       <label>Phone number
         <input class="desk-input" type="tel" inputmode="tel" autocomplete="off" maxlength="40"
           [required]="requiredCustomer()" placeholder="10-digit mobile or international number" [value]="phone()" [disabled]="attaching() || (!autoLookup() && busy()) || disabled()"
@@ -39,7 +39,7 @@ import { DiningCustomer, DiningCustomerScope, LiveTablesService } from '../../co
       @if(error()){<p class="desk-alert is-error" role="alert">{{error()}}</p>}
     </fieldset>
   `,
-  styles:['.customer-details{min-inline-size:0;margin:0;padding:12px;border:1px solid var(--border-hairline);border-radius:var(--radius-md)} .customer-match{display:grid;gap:4px;padding:10px;border:1px solid var(--border-hairline);border-radius:var(--radius-md);overflow-wrap:anywhere} .customer-details input,.customer-details button{min-height:44px;max-width:100%}']
+  styles:['.customer-details{min-inline-size:0;margin:0;padding:12px;border:1px solid var(--border-hairline);border-radius:var(--radius-md)} .customer-details.inline-customer{border:0;padding:0} .customer-match{display:grid;gap:4px;padding:10px;border:1px solid var(--border-hairline);border-radius:var(--radius-md);overflow-wrap:anywhere} .customer-details input,.customer-details button{min-height:44px;max-width:100%}']
 })
 export class DiningCustomerComponent {
   private readonly api=inject(LiveTablesService);
@@ -49,11 +49,13 @@ export class DiningCustomerComponent {
   // Future waiter integration selects the narrow endpoint explicitly; default legacy.
   readonly scopedLookup=input(false);
   readonly requiredCustomer=input(false);
+  readonly hideLegend=input(false);
   readonly contextKey=input('');
   readonly disabled=input(false);
   readonly customerChange=output<DiningCustomer|null>();
   readonly onboardingBlocked=output<boolean>();
   readonly attached=output<void>();
+  readonly phoneChange=output<string>();
   readonly phone=signal('');
   readonly name=signal('');
   readonly match=signal<'existing'|'new'|null>(null);
@@ -95,7 +97,7 @@ export class DiningCustomerComponent {
   }
   changePhone(value:string):void {
     if(this.disabled()||this.attaching()||this.destroyed)return;
-    this.reset();this.phone.set(value);this.customerChange.emit(null);this.publishBlocked();
+    this.reset();this.phone.set(value);this.customerChange.emit(null);this.phoneChange.emit(value);this.publishBlocked();
     if(this.autoLookup()&&this.validPhone()){
       const generation=this.generation,key=this.key();
       this.waiting.set(true);

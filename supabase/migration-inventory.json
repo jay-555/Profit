@@ -82,7 +82,7 @@
     },
     {
       "id": "session-billing",
-      "files": ["session_billing.sql"],
+      "files": ["session_billing.sql", "order_first_item_receipts.sql", "order_round_dispatch_receipts.sql"],
       "requires": ["payment"],
       "runner": "scripts/rehearse-phase11-ci.sh"
     },
@@ -127,6 +127,12 @@
       "files": ["crm_customer_consent.sql"],
       "requires": ["crm-customer-tags"],
       "runner": "scripts/rehearse-crm-customer-consent-ci.sh"
+    },
+    {
+      "id": "pos-coupons",
+      "files": ["pos_coupons_and_order_type.sql"],
+      "requires": ["crm-customer-consent"],
+      "runner": "scripts/rehearse-pos-coupons-ci.sh"
     }
   ],
   "excluded": [

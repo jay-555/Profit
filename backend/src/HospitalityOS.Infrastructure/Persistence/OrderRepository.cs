@@ -61,6 +61,7 @@ public sealed partial class OrderRepository(IConfiguration configuration) : IOrd
                 if (conflict is not null) return conflict;
                 await using var insert=Sql("INSERT INTO public.restaurant_orders(id,tenant_id,outlet_id,session_id,created_by) VALUES(@order,@tenant,@outlet,@session,@actor)");
                 insert.Parameters.AddWithValue("session",sessionId);await insert.ExecuteNonQueryAsync(ct);
+                await SetOrderTypeAsync(Sql, sessionId, ct);
             } else {
                 if(current!.Version!=version) return new(409,Error:"Order version conflict.");
                 // Confirmed cancellation requires coordinated downstream compensation.

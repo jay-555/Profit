@@ -2,21 +2,22 @@ import { WaiterPayableComponent } from './waiter-payable.component';
 import { WAITER_WORKSPACE_READY } from '../../core/auth/waiter-workspace.guard';
 import { OrderKitchenStatusComponent } from './order-kitchen-status.component';
 import { CheckoutComponent } from './checkout.component';
+import { PosSessionBillingComponent } from '../pos/pos-session-billing.component';
 import { PermissionService } from '../../core/auth/permission.service';
 import { DiningCustomerComponent } from '../live-tables/dining-customer.component';
 import { KotDispatchComponent } from './kot-dispatch.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
 import { DestroyRef, HostListener, ChangeDetectionStrategy } from '@angular/core';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
-import { CurrencyPipe, DatePipe } from '@angular/common';
-import { HttpClient } from '@angular/common/http';
-import { Component, ElementRef, computed, effect, inject, signal, untracked } from '@angular/core';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { CurrencyPipe, DatePipe, NgTemplateOutlet } from '@angular/common';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Component, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { forkJoin, catchError, of } from 'rxjs';
+import { forkJoin, catchError, of, firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { MenuCategory, MenuItem } from '../../core/models/menu.models';
-import { OrderAuditPage, OrderPage, OrderLine, OrderHeader, SessionOrderSummary } from '../../core/models/order.models';
+import { FirstOrderItem, OrderAuditPage, OrderPage, OrderLine, OrderHeader, SessionOrderSummary } from '../../core/models/order.models';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { LiveTablesService, LiveTable, TakeawaySession, validTakeaway } from '../../core/tenant/live-tables.service';
@@ -25,11 +26,10 @@ import { CustomDish, validCustomization, estimatedTotal } from './order-customiz
 import { browseMenu, browseWaiterMenu, EffectivePrices } from './order-menu';
 import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
-import { recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
-import { nextKitchenItems, RunningLine } from './running-bill';
+import { ConfirmationAttempt, recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
 
-@Component({standalone:true,imports:[ModalComponent,RouterLink,CurrencyPipe,DatePipe,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
-  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./order-dish.css','./order-workspace.pos.css','./waiter-rounds.css']})
+@Component({standalone:true,imports:[ModalComponent,RouterLink,CurrencyPipe,DatePipe,NgTemplateOutlet,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent,PosSessionBillingComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
+  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./order-dish.css','./order-workspace.pos.css','./order-workspace.pos-dialog.css','./waiter-rounds.css']})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
   readonly realtime=inject(LiveTablesRealtimeService);
@@ -51,13 +51,35 @@ export class OrderWorkspaceComponent {
   readonly isWaiter=this.route.snapshot.data['waiter']===true;
   readonly customerConfirmed=signal(false);
   readonly confirmationStorageFailed=signal(false);
-  private readonly confirmationAttempt=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;id:string;version:number}|null>(null);
+  private readonly confirmationAttempt=signal<(ConfirmationAttempt & {context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>})|null>(null);
   readonly confirmationPending=computed(()=>this.confirmationAttempt()?.context===this.context()?this.confirmationAttempt():null);
+  readonly sendingRound=signal(false);
   readonly initializingCart=signal(false);
   private destroyed=false;
   readonly cartExpanded=signal(false);
+  readonly posSection=signal<'customer'|'menu'|'cart'|'billing'>('customer');
+  readonly customerExpanded=signal(true);
+  readonly posCustomerAttached=signal(false);
   readonly cartCount=computed(()=>this.details()?.items.reduce((sum,line)=>sum+line.quantity,0)??0);
+  readonly draftItemCount=computed(()=>this.details()?.order.status==='draft'?this.cartCount():0);
+  readonly draftSubtotal=computed(()=>this.details()?.order.status==='draft'?this.details()?.subtotal??0:0);
+  readonly menuLineByItem=computed(()=>{
+    const lines=new Map<string,OrderLine>();
+    const draft=this.details();
+    if(draft?.order.status==='draft'){
+      for(const line of draft.items){
+        if(!line.variantId&&!line.modifiers.length&&!line.notes&&!lines.has(line.menuItemId))lines.set(line.menuItemId,line);
+      }
+    }
+    return lines;
+  });
+  readonly canShowCustomer=computed(()=>this.permissions.hasAllPermissions(['guests:read','guests:manage']));
+  readonly billingOrder=computed(()=>this.orders().find(order=>order.status==='confirmed'||order.status==='completed'));
   private readonly host:ElementRef<HTMLElement>=inject(ElementRef);
+  private readonly itemDialog=viewChild<ElementRef<HTMLDialogElement>>('posItemDialog');
+  private readonly reviewDialog=viewChild<ElementRef<HTMLDialogElement>>('posReviewDialog');
+  private itemTrigger?:HTMLElement;
+  private reviewTrigger?:HTMLElement;
   private cartFrame:number|undefined;
   private pendingJump?:string;
   jumpToWaiterSection(section:'menu'|'rounds'|'order'){
@@ -73,23 +95,61 @@ export class OrderWorkspaceComponent {
       const root:HTMLElement=this.host.nativeElement;
       this.pendingJump=undefined;
       if(restore && root.ownerDocument.activeElement!==root.ownerDocument.body)return;
-      const toggle=root.querySelector<HTMLElement>('.pos-cart-toggle');
-      if(!this.isWaiter&&(!toggle||!toggle.getClientRects().length))return;
       const target=root.querySelector<HTMLElement>(selector);
       if(!target?.getClientRects().length)return;
       target.focus({preventScroll:true});target.scrollIntoView({block:'start',behavior:'auto'});
     });
   }
-  toggleCart(){
-    const next=!this.cartExpanded();this.cartExpanded.set(next);
-    this.scrollToControl(next?'#session-orders-panel h2':'.pos-cart-toggle');
+  async goToPosSection(section:'customer'|'menu'|'cart'|'billing', chooseOrder=true){
+    this.posSection.set(section);
+    this.cartExpanded.set(section==='cart');
+    if(section==='customer')this.customerExpanded.set(true);
+    if(chooseOrder&&!this.unsaved()&&!this.confirmationPending()&&!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()){
+      const choice=this.draftChoice(),selected=this.details()?.order;
+      const target=section==='cart'&&choice.kind==='resume' ? choice.id
+        : section==='billing'&&selected?.status!=='confirmed'&&selected?.status!=='completed' ? this.billingOrder()?.id : undefined;
+      const ctx=this.context();
+      if(target&&target!==selected?.id&&ctx){
+        this.clearKitchenStatus();
+        await this.store.open(target,ctx.session);
+        if(this.destroyed||this.context()!==ctx||this.posSection()!==section)return;
+      }
+    }
+    this.scrollToControl(section==='customer'?'#pos-customer-heading':section==='menu'?'#pos-menu-search'
+      :section==='cart'?'#session-orders-panel h2':'#pos-billing-heading');
   }
-  browseCartMenu(){this.cartExpanded.set(false);this.scrollToControl('#pos-menu-search');}
-  closeCustomization(){const editing=!!this.customization()?.lineId;this.customization.set(null);if(editing&&this.isPos){this.cartExpanded.set(true);this.scrollToControl('#session-orders-panel h2');}else this.scrollToControl('#pos-menu-search');}
+  browseCartMenu(){this.customerExpanded.set(false);void this.goToPosSection('menu');}
+  closeCustomization(){
+    if(this.store.busy()||this.initializingCart()||this.pendingFirstItem())return;
+    this.customization.set(null);
+    if(this.isPos)this.restorePosFocus(this.itemTrigger);
+    else this.scrollToControl('#pos-menu-search');
+  }
+  dismissPosDialog(event:Event,dialog:'item'|'review'){
+    event.preventDefault();
+    if(dialog==='item')this.closeCustomization();
+    else this.closeReview();
+  }
+  closeReview(){
+    if(this.store.busy()||this.sendingRound())return;
+    this.review.set(null);
+    this.leaveAfterSend.set(false);
+    if(this.isPos)this.restorePosFocus(this.reviewTrigger);
+  }
+  private restorePosFocus(trigger?:HTMLElement){
+    if(trigger)requestAnimationFrame(()=>{
+      if(!this.destroyed&&trigger.isConnected)trigger.focus({preventScroll:true});
+    });
+  }
+  private syncDialog(dialog:HTMLDialogElement|undefined,visible:boolean){
+    if(!dialog?.isConnected||dialog.open===visible)return;
+    if(visible)dialog.showModal();else dialog.close();
+  }
 
   private readonly params=toSignal(this.route.paramMap,{initialValue:this.route.snapshot.paramMap});
   private readonly query=toSignal(this.route.queryParamMap,{initialValue:this.route.snapshot.queryParamMap});
   private readonly api=inject(OrdersService);
+  private readonly router=inject(Router);
   private readonly floor=inject(LiveTablesService);
   private readonly http=inject(HttpClient);
   readonly session=computed(()=>this.params().get('sessionId')??'');
@@ -97,11 +157,13 @@ export class OrderWorkspaceComponent {
     const scope=this.store.scope(),session=this.session();
     return this.permissions.hasAllPermissions(['orders:read','menu:read','tables:read'])&&scope&&session&&this.query().get('outlet')===scope.outletId?{scope,session}:null;
   });
-  private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[];takeaway:TakeawaySession|null}|null>(null);
+  private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[];takeaway:TakeawaySession|null;visitKind:'dine-in'|'takeaway';pickupToken:string|null}|null>(null);
   /** Remembers the takeaway token after its session closes, so the cashier sees a clear finish message. */
   private readonly lastTakeaway=signal<TakeawaySession|null>(null);
-  readonly isTakeaway=computed(()=>!!this.current()?.takeaway||this.lastTakeaway()?.sessionId===this.session());
+  readonly isTakeaway=computed(()=>!!this.current()?.takeaway||this.current()?.visitKind==='takeaway'||this.lastTakeaway()?.sessionId===this.session());
   readonly takeawayDone=computed(()=>this.error().startsWith('Token ')&&this.lastTakeaway()?.sessionId===this.session());
+  readonly leavePrompt=signal(false);
+  private readonly leaveAfterSend=signal(false);
   private readonly failure=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;message:string}|null>(null);
   private readonly reload=signal(0);
   readonly requestEnabled=computed(()=>(this.permissions.permissions() as readonly string[]).includes('dining:bill_request'));
@@ -135,6 +197,16 @@ export class OrderWorkspaceComponent {
   retryAudit(){const key=this.auditKey();if(key)this.auditRequest.set({key,offset:this.auditOffset(),retry:(this.auditRequest()?.retry??0)+1});}
   private readonly attempt=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;id:string}|null>(null);
   readonly pendingCreate=computed(()=>{const a=this.attempt();return a&&a.context===this.context()?a:null;});
+  private readonly firstItemAttempt=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>; request:FirstOrderItem}|null>(null);
+  readonly pendingFirstItem=computed(()=>{const attempt=this.firstItemAttempt();return attempt?.context===this.context()?attempt:null;});
+  readonly atomicEntry=computed(()=>this.current()?.page.billingMode==='session');
+  readonly sessionBilling=computed(()=>this.atomicEntry()&&this.current()?.visitKind!=='takeaway');
+  readonly billingDesk=computed(()=>{
+    const scope=this.store.scope();
+    return scope?{tenantId:scope.tenantId,outletId:scope.outletId,userId:scope.userId}:null;
+  });
+  readonly unifiedDispatch=computed(()=>this.current()?.page.unifiedDispatch===true);
+  readonly canSendRound=computed(()=>!this.unifiedDispatch()||this.permissions.hasPermission('kot:create'));
   readonly storageError=signal('');
   readonly review=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;id:string;version:number;action:'confirm'|'cancel'}|null>(null);
   readonly reason=signal('');
@@ -142,7 +214,7 @@ export class OrderWorkspaceComponent {
   readonly preset=signal('');
   readonly acknowledged=signal(false);
   readonly finalReason=computed(()=>cancellationReason(this.preset(),this.reason()));
-  readonly validReview=computed(()=>{const r=this.review(),d=this.details();return !!r&&!!d&&r.context===this.context()&&r.id===d.order.id&&r.version===d.order.version&&(r.action==='confirm'?this.canEdit()&&d.items.length>0&&(!this.isWaiter||(this.customerConfirmed()&&!this.remoteDirty())):this.canCancel()&&!!this.finalReason()&&this.acknowledged());});
+  readonly validReview=computed(()=>{const r=this.review(),d=this.details();return !!r&&!!d&&r.context===this.context()&&r.id===d.order.id&&r.version===d.order.version&&(r.action==='confirm'?this.canEdit()&&this.canSendRound()&&d.items.length>0&&(!this.isWaiter||(this.customerConfirmed()&&!this.remoteDirty())):this.canCancel()&&!!this.finalReason()&&this.acknowledged());});
   readonly feedback=signal('');
   private key(ctx:NonNullable<ReturnType<typeof this.context>>){return recoveryKey(ctx.scope,ctx.session);}
   private clearAttempt(ctx:NonNullable<ReturnType<typeof this.context>>,id:string){
@@ -150,11 +222,57 @@ export class OrderWorkspaceComponent {
     catch{this.storageError.set('Could not clear recovery record. Reopen the same draft before creating another.');return;}
     this.attempt.set(null);
   }
-  readonly unsaved=computed(()=>this.initializingCart()||this.notesEditing()||!!this.customization()||!!this.review());
+  readonly unsaved=computed(()=>this.initializingCart()||this.sendingRound()||!!this.pendingFirstItem()||this.notesEditing()||!!this.customization()||!!this.review());
   canLeave(){return !this.store.busy()&&!this.unsaved();}
   @HostListener('window:beforeunload',['$event'])
   beforeUnload(event:BeforeUnloadEvent){if(!this.canLeave()){event.preventDefault();event.returnValue='';}}
   discardEdits(){if(this.store.busy())return;this.noteDrafts.set({});this.customization.set(null);this.review.set(null);}
+  readonly hasUnsentDraft=computed(()=>this.details()?.order.status==='draft'&&(this.details()?.items.length??0)>0);
+  leavePos(){
+    if(!this.isPos)return;
+    if(this.hasUnsentDraft()||this.unsaved()){this.leavePrompt.set(true);return;}
+    void this.routerNavigatePos();
+  }
+  keepEditing(){this.leavePrompt.set(false);}
+  async sendAndLeave(){
+    this.leavePrompt.set(false);
+    if(!this.hasUnsentDraft()){await this.routerNavigatePos();return;}
+    this.leaveAfterSend.set(true);
+    this.beginReview('confirm');
+  }
+  async discardAndLeave(){
+    const d=this.details();
+    this.leavePrompt.set(false);
+    if(d?.order.status==='draft'&&this.canCancel()){
+      await this.store.cancel('Left without sending');
+      if(this.details()?.order.status==='draft'||this.store.recoveryRequired())return;
+    }
+    await this.routerNavigatePos();
+  }
+  private async finishLeaveAfterSend(){
+    if(!this.leaveAfterSend()||this.hasUnsentDraft()||this.store.recoveryRequired())return;
+    this.leaveAfterSend.set(false);
+    await this.routerNavigatePos();
+  }
+  private async routerNavigatePos(){
+    const outlet=this.query().get('outlet');
+    await this.router.navigate(['/pos'], outlet?{queryParams:{outlet}}:{});
+  }
+  async repeatLastRound(){
+    const ctx=this.context();
+    const last= [...this.orders()].reverse().find(order=>order.status==='confirmed');
+    if(!ctx||!last||this.unsaved()||this.store.busy())return;
+    if(this.details()?.order.status!=='draft'){
+      if(this.roundBlock())return;
+      await this.createDraft(true);
+    }
+    if(this.details()?.order.status!=='draft')return;
+    const previous=await firstValueFrom(this.api.details(ctx.scope,last.id));
+    for(const line of previous.items){
+      await this.store.add(crypto.randomUUID(),line.menuItemId,line.quantity,line.notes,line.variantId,line.modifiers.map(mod=>mod.modifierOptionId).filter((id):id is string=>!!id),line.lineTotal/line.quantity);
+    }
+    this.feedback.set('Last round copied into the current cart.');
+  }
 
   /** Order id waiting to be dispatched after a one-tap Send to kitchen confirms it. */
   readonly sendAfterConfirm=signal<string|null>(null);
@@ -168,10 +286,11 @@ export class OrderWorkspaceComponent {
     await this.submitReview();
     if(this.details()?.order.id!==d.order.id||this.details()?.order.status!=='confirmed')this.sendAfterConfirm.set(null);
   }
-  beginReview(action:'confirm'|'cancel'){
+  beginReview(action:'confirm'|'cancel',trigger?:EventTarget|null){
     const d=this.details(),context=this.context();
-    if((this.isWaiter&&this.remoteDirty())||this.unsaved()||!context||(action==='cancel'?!this.canCancel():!this.canEdit())||!d||(action==='confirm'&&!d.items.length))return;
+    if((this.isWaiter&&this.remoteDirty())||this.unsaved()||!context||(action==='cancel'?!this.canCancel():!this.canEdit()||!this.canSendRound())||!d||(action==='confirm'&&!d.items.length))return;
     this.customization.set(null);this.reason.set('');this.preset.set('');this.acknowledged.set(false);this.customerConfirmed.set(false);this.feedback.set('');
+    if(this.isPos&&trigger instanceof HTMLElement)this.reviewTrigger=trigger;
     this.review.set({context,id:d.order.id,version:d.order.version,action});
   }
   async submitReview(){
@@ -180,10 +299,18 @@ export class OrderWorkspaceComponent {
     const reason=this.finalReason();
     if(review.action==='cancel'&&!reason)return;
     if(review.action==='confirm'&&!d.items.length)return;
-    if(review.action==='confirm'&&this.isWaiter){
-      try{sessionStorage.setItem(confirmationKey(ctx.scope,ctx.session),JSON.stringify({id:review.id,version:review.version}));}
+    if(review.action==='confirm'&&(this.isWaiter||this.unifiedDispatch())){
+      const attempt: ConfirmationAttempt = {id:review.id,version:review.version};
+      if(this.unifiedDispatch()) attempt.send={operationId:crypto.randomUUID(),version:review.version,
+        expectedSubtotal:d.subtotal,customerAcknowledged:this.isWaiter&&this.customerConfirmed()};
+      try{sessionStorage.setItem(confirmationKey(ctx.scope,ctx.session),JSON.stringify(attempt));}
       catch{this.confirmationStorageFailed.set(true);this.feedback.set('Confirmation recovery storage unavailable. No confirmation sent.');return;}
-      this.confirmationAttempt.set({context:ctx,id:review.id,version:review.version});
+      this.confirmationAttempt.set({context:ctx,...attempt});
+      if(attempt.send){
+        this.review.set(null);this.customerConfirmed.set(false);
+        await this.retryRoundSend();
+        return;
+      }
     }
     this.review.set(null);this.customerConfirmed.set(false);
     if(review.action==='confirm'){
@@ -193,13 +320,45 @@ export class OrderWorkspaceComponent {
     if(this.context()===ctx&&this.details()?.order.id===review.id&&this.details()?.order.status===expected&&!this.store.recoveryRequired()){
       if(this.isWaiter&&!this.clearConfirmation(ctx))return;
       this.feedback.set(this.isWaiter&&expected==='confirmed'?'Order confirmed. Kitchen dispatch is a separate action.':'Order '+expected+'.');
+      if(expected==='confirmed')await this.finishLeaveAfterSend();
     }
+  }
+  async retryRoundSend(){
+    const attempt=this.confirmationPending();
+    if(!attempt?.send||this.sendingRound()||this.store.busy()||this.store.loading())return;
+    const {context,id,send}=attempt;
+    this.sendingRound.set(true);
+    this.feedback.set('');
+    try{
+      const receipt=await firstValueFrom(this.api.sendRound(context.scope,id,send).pipe(timeout(15000)));
+      if(receipt?.orderId!==id||receipt.version!==send.version+1||!Array.isArray(receipt.ticketIds)||
+        !receipt.ticketIds.length||receipt.ticketIds.some(ticket=>typeof ticket!=='string'||!ticket)||
+        new Set(receipt.ticketIds).size!==receipt.ticketIds.length)throw new Error('Invalid kitchen send receipt');
+      if(this.destroyed||this.context()!==context||!this.clearConfirmation(context))return;
+      await this.store.open(id,context.session);
+      if(this.destroyed||this.context()!==context)return;
+      this.kitchenChecked.set(false);this.kitchenRevision.update(n=>n+1);
+      this.remoteDirty.set(false);this.reload.update(n=>n+1);
+      this.feedback.set('Round sent to kitchen.');
+      await this.finishLeaveAfterSend();
+    }catch(error){
+      if(this.destroyed||this.context()!==context)return;
+      if(error instanceof HttpErrorResponse&&[400,404,409].includes(error.status)){
+        if(!this.clearConfirmation(context))return;
+        await this.store.open(id,context.session);
+        if(this.destroyed||this.context()!==context)return;
+        this.reload.update(n=>n+1);
+        this.feedback.set(orderError(error));
+      }else{
+        this.feedback.set('Kitchen send could not be verified. Retry the same send to check the result.');
+      }
+    }finally{this.sendingRound.set(false);}
   }
   readonly permissions = inject(PermissionService);
   readonly canEdit=computed(()=>this.permissions.hasPermission('orders:update')&&this.draftActionAvailable());
   readonly canCancel = computed(() => !this.isWaiter && this.permissions.hasPermission('orders:cancel') && this.draftActionAvailable());
   private draftActionAvailable(): boolean {
-    return !this.confirmationStorageFailed() && !this.confirmationPending() && (!this.isWaiter||!this.remoteDirty()) && !!this.current() && !!this.details() && !this.workspaceLoading() && this.store.editable() && !this.pendingCreate();
+    return !this.confirmationStorageFailed() && !this.confirmationPending() && !this.pendingFirstItem() && (!this.isWaiter||!this.remoteDirty()) && !!this.current() && !!this.details() && !this.workspaceLoading() && this.store.editable() && !this.pendingCreate();
   }
   private readonly pageOffset=signal(0);
   readonly offset=this.pageOffset.asReadonly();
@@ -215,14 +374,6 @@ export class OrderWorkspaceComponent {
     return [...merged.values()];
   });
   private readonly tracksRounds=this.isWaiter||this.isPos;
-  readonly roundLines=computed((): RunningLine[] | null => {
-    const order=this.details();
-    if(!order)return [];
-    const sent=order.order.status!=='draft'&&this.kitchenRecorded();
-    const lines=order.items.map(item=>({orderItemId:item.id,orderId:order.order.id,name:item.itemName,quantity:item.quantity,total:item.lineTotal,sent}));
-    return nextKitchenItems(lines)===null?null:lines;
-  });
-  readonly unsentCount=computed(()=>this.roundLines()?.filter(line=>!line.sent).length??0);
   readonly additionalRound=computed(()=>this.tracksRounds&&
     ((this.summary()?.confirmedCount??0)>0||this.orders().some(o=>o.status==='confirmed')));
   readonly roundBlock=computed(()=>{
@@ -248,7 +399,8 @@ export class OrderWorkspaceComponent {
   async createDraft(fromCart=false){
     if(this.tracksRounds&&!this.pendingCreate()&&this.roundBlock())return;
     if(this.confirmationPending()||this.confirmationStorageFailed()||!this.permissions.hasPermission('orders:create') || (!fromCart&&this.unsaved()))return;
-    this.customization.set(null);this.review.set(null);
+    if(!fromCart)this.customization.set(null);
+    this.review.set(null);
     const ctx=this.context();
     if(!ctx||!this.current()||this.store.busy()||this.store.loading()||this.store.recoveryRequired()&&!this.pendingCreate())return;
     let a:{context:typeof ctx;id:string};
@@ -273,6 +425,7 @@ export class OrderWorkspaceComponent {
     catch{this.confirmationStorageFailed.set(true);this.feedback.set('Cannot clear confirmation recovery. Reload and verify before continuing.');return false;}
   }
   async recover(){
+    if(this.confirmationPending()?.send){await this.retryRoundSend();return;}
     if(this.unsaved())return;
     this.customization.set(null);
     const ctx=this.context();
@@ -291,14 +444,17 @@ export class OrderWorkspaceComponent {
     }
     if(this.context()===ctx&&pending&&pending.id===this.details()?.order.id&&!this.store.recoveryRequired())this.clearAttempt(ctx,pending.id);
   }
-  readonly customization=signal<{item:CustomDish;context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;orderId:string;version:number;lineId?:string;originalTotal?:number}|null>(null);
+  readonly customization=signal<{item:CustomDish;context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;orderId?:string;version?:number;lineId?:string;originalTotal?:number}|null>(null);
   readonly variant=signal<string|null>(null);
   readonly options=signal<string[]>([]);
   readonly customQuantity=signal(1);
   readonly customNotes=signal('');
   readonly customValid=computed(()=>{
     const c=this.customization(),d=this.details();
-    return !!c&&this.canEdit()&&c.context===this.context()&&c.orderId===d?.order.id&&c.version===d.order.version&&this.current()?.menu.items.includes(c.item)===true&&validCustomization(c.item,this.variant(),this.options(),this.customQuantity(),this.customNotes());
+    return !!c&&c.context===this.context()&&this.current()?.menu.items.includes(c.item)===true&&
+      (c.orderId ? this.canEdit()&&c.orderId===d?.order.id&&c.version===d?.order.version :
+        this.atomicEntry()?this.canStartAtomic():this.isPos&&!this.initializingCart()&&this.canStartCart())&&
+      validCustomization(c.item,this.variant(),this.options(),this.customQuantity(),this.customNotes());
   });
   readonly estimate=computed(()=>{const c=this.customization();return c?estimatedTotal(c.item,this.variant(),this.options(),this.customQuantity()):0;});
   groupCount(id:string){return this.customization()?.item.groups.find(g=>g.id===id)?.options.filter(o=>this.options().includes(o.id)).length??0;}
@@ -307,46 +463,122 @@ export class OrderWorkspaceComponent {
     if(!g)return;
     this.options.update(ids=>!checked?ids.filter(x=>x!==id):ids.includes(id)||ids.length>=100||ids.filter(x=>g.options.some(o=>o.id===x)).length>=g.maxSelections?ids:[...ids,id]);
   }
-  editCustomization(line:OrderLine){
+  editCustomization(line:OrderLine,trigger?:EventTarget|null){
     const context=this.context(),d=this.details(),item=this.current()?.menu.items.find(i=>i.id===line.menuItemId);
     if(this.unsaved()||!context||!d||!this.canEdit()||!d.items.includes(line)||!item?.available)return;
     this.review.set(null);
     this.variant.set(item.variants.some(v=>v.id===line.variantId&&v.isAvailable)?line.variantId:null);
     this.options.set(line.modifiers.flatMap(m=>m.modifierOptionId&&item.groups.some(g=>g.options.some(o=>o.id===m.modifierOptionId&&o.isAvailable))?[m.modifierOptionId]:[]));
     this.customQuantity.set(line.quantity);this.customNotes.set(line.notes??'');
+    if(this.isPos&&trigger instanceof HTMLElement)this.itemTrigger=trigger;
     this.customization.set({item,context,orderId:d.order.id,version:d.order.version,lineId:line.id,originalTotal:line.lineTotal});
-    this.scrollToControl('#pos-customization-title');
+    if(!this.isPos)this.scrollToControl('#pos-customization-title');
   }
   async submitCustomization(){
-    const c=this.customization();if(!c||!this.customValid())return;
+    let c=this.customization();if(!c||!this.customValid())return;
+    if (!c.orderId && this.atomicEntry()) {
+      await this.startFirstItem(c.item, this.customQuantity(), this.customNotes().trim() || null,
+        this.variant(), [...this.options()], this.estimate());
+      return;
+    }
+    if(!c.orderId){
+      const catalog=this.current();
+      if(!catalog||!await this.prepareCart(catalog)||this.customization()!==c)return;
+      const draft=this.details()?.order;
+      if(!draft)return;
+      c={...c,orderId:draft.id,version:draft.version};
+      this.customization.set(c);
+    }
     const id=c.lineId??crypto.randomUUID();
-    if(c.lineId)await this.store.customize(id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()],this.isWaiter?this.estimate():undefined);
-    else await this.store.add(id,c.item.id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()],this.isWaiter?this.estimate():undefined);
-    if(this.customization()===c&&!this.store.recoveryRequired()&&(this.details()?.order.version??-1)>c.version&&this.details()?.items.some(i=>i.id===id))this.closeCustomization();
+    const reviewedTotal=this.isWaiter||this.isPos?this.estimate():undefined;
+    if(c.lineId)await this.store.customize(id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()],reviewedTotal);
+    else await this.store.add(id,c.item.id,this.customQuantity(),this.customNotes().trim()||null,this.variant(),[...this.options()],reviewedTotal);
+    if(this.customization()===c&&!this.store.recoveryRequired()&&(this.details()?.order.version??-1)>(c.version??-1)&&this.details()?.items.some(i=>i.id===id))this.closeCustomization();
+  }
+  private readonly canStartAtomic=computed(()=>this.atomicEntry()&&!this.initializingCart()&&!this.pendingFirstItem()&&
+    !this.remoteDirty()&&!this.workspaceLoading()&&!this.store.busy()&&!this.store.loading()&&!this.store.recoveryRequired()&&
+    !this.pendingCreate()&&!this.confirmationPending()&&!this.confirmationStorageFailed()&&!this.storageError()&&
+    this.details()?.order.status!=='draft'&&this.permissions.hasPermission('orders:update'));
+
+  private async startFirstItem(item: CustomDish, quantity: number, notes: string | null, variantId: string | null,
+    modifierOptionIds: string[], expectedLineTotal: number) {
+    const context=this.context();
+    if(!context || !this.canStartAtomic()) return;
+    this.firstItemAttempt.set({context,request:{operationId:crypto.randomUUID(),itemId:crypto.randomUUID(),menuItemId:item.id,
+      quantity,notes,variantId,modifierOptionIds,expectedLineTotal}});
+    await this.retryFirstItem();
+  }
+
+  async retryFirstItem() {
+    const attempt=this.pendingFirstItem();
+    if(!attempt || this.initializingCart() || this.store.busy() || this.store.loading()) return;
+    this.initializingCart.set(true);
+    this.feedback.set('');
+    const {context,request}=attempt;
+    try {
+      const receipt=await firstValueFrom(this.api.addFirstItem(context.scope,context.session,request));
+      if(!receipt?.orderId || receipt.itemId!==request.itemId || !Number.isSafeInteger(receipt.version) || receipt.version<1)
+        throw new Error('Unexpected first item receipt');
+      if(this.destroyed||this.context()!==context) return;
+      this.firstItemAttempt.set(null);
+      this.customization.set(null);
+      await this.store.open(receipt.orderId,context.session);
+      if(this.context()===context) { this.remoteDirty.set(false); this.reload.update(n=>n+1); }
+    } catch(error) {
+      if(this.destroyed||this.context()!==context) return;
+      if(error instanceof HttpErrorResponse && [400,409].includes(error.status)) {
+        this.firstItemAttempt.set(null);
+        this.feedback.set(orderError(error));
+      } else {
+        this.feedback.set('The first item could not be verified. Retry the same item before continuing.');
+      }
+    } finally { this.initializingCart.set(false); }
   }
   readonly draftChoice=computed(()=>{const data=this.current(),ctx=this.context();return data&&ctx?waiterDraftChoice(data.page,ctx.session):{kind:'choose' as const};});
-  readonly canStartCart=computed(()=>this.isWaiter&&!this.confirmationPending()&&!this.confirmationStorageFailed()&&!this.details()&&!!this.current()&&!this.remoteDirty()&&!this.workspaceLoading()&&!this.store.busy()&&!this.store.loading()&&!this.store.recoveryRequired()&&!this.pendingCreate()&&!this.storageError()&&this.permissions.hasAllPermissions(['orders:create','orders:update'])&&(this.draftChoice().kind==='resume'||!this.roundBlock()));
-  readonly canAddDish=computed(()=>!this.unsaved()&&(this.canEdit()||this.canStartCart()));
-  async addDish(id:string,customise=false){
+  readonly canStartCart=computed(()=>(this.isWaiter&&!this.details()||this.isPos&&this.details()?.order.status!=='draft')&&
+    !this.confirmationPending()&&!this.confirmationStorageFailed()&&!!this.current()&&!this.remoteDirty()&&!this.workspaceLoading()&&
+    !this.store.busy()&&!this.store.loading()&&!this.store.recoveryRequired()&&!this.pendingCreate()&&!this.storageError()&&
+    this.permissions.hasPermission('orders:update')&&(this.draftChoice().kind==='resume'||
+      (this.permissions.hasPermission('orders:create')&&this.draftChoice().kind==='create'&&!this.roundBlock())));
+  readonly canAddDish=computed(()=>!this.unsaved()&&(this.canEdit()||(this.atomicEntry()?this.canStartAtomic():this.canStartCart())));
+  private async prepareCart(catalog:NonNullable<ReturnType<typeof this.current>>){
+    if(this.canEdit())return true;
+    const ctx=this.context();
+    if(!ctx||!this.canStartCart())return false;
+    this.initializingCart.set(true);
+    try{
+      const choice=this.draftChoice();
+      if(choice.kind==='resume'&&choice.id){this.clearKitchenStatus();await this.store.open(choice.id,ctx.session);}
+      else if(choice.kind==='create')await this.createDraft(true);
+      if(!this.destroyed&&this.context()===ctx&&this.current()===catalog&&this.canEdit())return true;
+      if(!this.destroyed&&this.context()===ctx&&!this.store.error())this.feedback.set('Review the recovered cart and select the dish again.');
+      return false;
+    }finally{this.initializingCart.set(false);}
+  }
+
+  async addDish(id:string,customise=false,trigger?:EventTarget|null){
     const ctx=this.context(),catalog=this.current(),item=catalog?.menu.items.find(i=>i.id===id);
-    if(!ctx||!item?.available||!this.canAddDish()||this.review())return;
-    if(!this.canEdit()){
-      if(!this.canStartCart())return;
-      this.initializingCart.set(true);
-      try{
-        const choice=this.draftChoice();
-        if(choice.kind==='resume'&&choice.id)await this.store.open(choice.id,ctx.session);
-        else if(choice.kind==='create')await this.createDraft(true);
-        // Never carry an implicit click across scope changes, refresh or ambiguous writes.
-        if(this.destroyed||this.context()!==ctx||this.current()!==catalog||!this.canEdit()){
-          if(!this.destroyed&&this.context()===ctx&&!this.store.error())this.feedback.set('Review the recovered cart and select the dish again.');
-          return;
-        }
-      }finally{this.initializingCart.set(false);}
+    if(!ctx||!catalog||!item?.available||!this.canAddDish()||this.review())return;
+    if((this.isPos||this.atomicEntry())&&(item.requiresSelection||customise)){
+      const draft=this.canEdit()?this.details()?.order:undefined;
+      if(this.isPos&&trigger instanceof HTMLElement)this.itemTrigger=trigger;
+      this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');
+      this.customization.set({item,context:ctx,orderId:draft?.id,version:draft?.version});
+      if(!this.isPos)this.scrollToControl('#pos-customization-title');
+      return;
     }
+    if(this.atomicEntry()&&!this.canEdit()){
+      await this.startFirstItem(item,1,null,null,[],item.price);
+      return;
+    }
+    if(!await this.prepareCart(catalog))return;
     if(this.destroyed||this.context()!==ctx||this.current()!==catalog||!this.canEdit())return;
     if(item.requiresSelection||customise){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});this.scrollToControl('#pos-customization-title');return;}
-    await this.store.add(crypto.randomUUID(),id,1,null,null,[],this.isWaiter?item.price:undefined);
+    await this.store.add(crypto.randomUUID(),id,1,null,null,[],this.isWaiter||this.isPos?item.price:undefined);
+  }
+  decreaseFromMenu(line:OrderLine){
+    if(line.quantity===1)this.removeLine(line);
+    else this.changeQuantity(line,-1);
   }
   changeQuantity(line:OrderLine,delta:number){
     if(this.notesEditing()||!this.canEdit()||this.review()||!this.details()?.items.includes(line))return;
@@ -366,6 +598,21 @@ export class OrderWorkspaceComponent {
     if(!this.unsaved()&&this.canEdit()&&!this.review()&&this.details()?.items.includes(line))void this.store.remove(line.id);
   }
   constructor(){
+    effect(()=>this.syncDialog(this.itemDialog()?.nativeElement,!!this.customization()));
+    effect(()=>this.syncDialog(this.reviewDialog()?.nativeElement,!!this.review()));
+    effect(()=>{
+      const ctx=this.context(), params=this.query();
+      const orderId=params.get('order'), section=params.get('section');
+      if(!ctx||!this.isPos||!orderId||!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(orderId))return;
+      untracked(()=>void this.openBillLink(ctx,orderId,section));
+    });
+    effect(()=>{
+      const ctx=this.context(),choice=this.draftChoice(),selected=this.details()?.order;
+      if(!this.isPos||!ctx||this.query().get('order')||selected?.sessionId===ctx.session)return;
+      if(choice.kind!=='resume'||!choice.id||this.store.busy()||this.store.loading()||this.unsaved()||this.pendingCreate()||this.confirmationPending())return;
+      const id=choice.id;
+      untracked(()=>void this.store.open(id,ctx.session));
+    });
     const unblock=inject(OutletSelectionService).registerBlocker(()=>this.unsaved());
     inject(DestroyRef).onDestroy(()=>{this.destroyed=true;unblock();if(this.cartFrame!==undefined)cancelAnimationFrame(this.cartFrame);});
     effect(cleanup=>{
@@ -398,9 +645,9 @@ export class OrderWorkspaceComponent {
     });
     effect(()=>{
       const ctx=this.context();
-      untracked(()=>{this.cartExpanded.set(false);this.pageOffset.set(0);this.known.set(null);this.summaryResult.set(null);this.category.set('');this.search.set('');
+      untracked(()=>{this.cartExpanded.set(false);this.customerExpanded.set(true);this.posCustomerAttached.set(false);this.posSection.set(this.canShowCustomer()?'customer':'menu');this.pageOffset.set(0);this.known.set(null);this.summaryResult.set(null);this.category.set('');this.search.set('');
         this.customization.set(null);this.review.set(null);this.customerConfirmed.set(false);this.confirmationAttempt.set(null);this.confirmationStorageFailed.set(false);this.feedback.set('');this.attempt.set(null);this.storageError.set('');
-        if(ctx&&this.isWaiter)try{const a=readConfirmation(sessionStorage,confirmationKey(ctx.scope,ctx.session));if(a)this.confirmationAttempt.set({context:ctx,...a});}
+        if(ctx)try{const a=readConfirmation(sessionStorage,confirmationKey(ctx.scope,ctx.session));if(a)this.confirmationAttempt.set({context:ctx,...a});}
         catch{this.confirmationStorageFailed.set(true);this.feedback.set('Confirmation recovery invalid. Ordering blocked until verified.');}
         if(ctx)try{const id=readRecovery(sessionStorage,this.key(ctx));if(id)this.attempt.set({context:ctx,id});}
         catch{this.storageError.set('Draft recovery storage is unavailable.');}
@@ -438,26 +685,41 @@ export class OrderWorkspaceComponent {
         page:this.api.list(ctx.scope,ctx.session,offset),
         floor:this.floor.get(ctx.scope.tenantId,ctx.scope.outletId),
         // Takeaway sessions have no table; a 404 (takeaway off) or older API simply means none.
-        takeaways:this.floor.readTakeaways({tenantId:ctx.scope.tenantId,outletId:ctx.scope.outletId}).pipe(catchError(()=>of([] as TakeawaySession[])))
+        takeaways:this.floor.readTakeaways({tenantId:ctx.scope.tenantId,outletId:ctx.scope.outletId}).pipe(catchError(()=>of([] as TakeawaySession[]))),
+        visit:this.api.visit(ctx.scope,ctx.session).pipe(catchError(()=>of(null)))
       }).subscribe({next:r=>{
         if(this.context()!==ctx)return;
         this.workspaceLoading.set(false);
+        const visit=r.visit;
         const tables=r.floor.filter(t=>t.sessionId===ctx.session&&t.status==='occupied');
-        const takeaway=tables.length?null:(Array.isArray(r.takeaways)?r.takeaways:[]).find(t=>validTakeaway(t)&&t.sessionId===ctx.session)??null;
+        const listed=tables.length?null:(Array.isArray(r.takeaways)?r.takeaways:[]).find(t=>validTakeaway(t)&&t.sessionId===ctx.session)??null;
+        const visitTakeaway=!tables.length&&visit?.kind==='takeaway';
         const closedToken=this.lastTakeaway()?.sessionId===ctx.session?this.lastTakeaway()!.tokenNumber:null;
-        if(!tables.length&&!takeaway){this.failure.set({context:ctx,message:closedToken!==null?`Token ${closedToken} is complete and closed. Start the next takeaway from the POS.`:'This dining session is no longer active in the selected outlet.'});return;}
-        if(takeaway)this.lastTakeaway.set(takeaway);
+        if(!tables.length&&!listed&&!visitTakeaway){this.result.set(null);this.failure.set({context:ctx,message:closedToken!==null?`Token ${closedToken} is complete and closed. Start the next takeaway from the POS.`:'This dining session is no longer active in the selected outlet.'});return;}
+        if(listed)this.lastTakeaway.set(listed);
+        const token=listed?String(listed.tokenNumber):visit?.pickupToken??null;
         try{
           const menu=this.isWaiter?browseWaiterMenu(r.categories,r.items,ctx.scope,r.prices):browseMenu(r.categories,r.items,ctx.scope,r.prices);
           this.failure.set(null);this.shownOffset=offset;
-          this.result.set({context:ctx,menu,page:r.page,tables,takeaway});
+          // Takeaway has no table; a counter placeholder keeps the table-based panels working.
+          this.result.set({context:ctx,menu,page:r.page,tables:tables.length?tables:[{tableId:'takeaway',areaId:'counter',areaName:'Counter',label:token?('Token '+token):'Takeaway',seats:1,status:'occupied',version:1,sessionId:ctx.session,guestCount:visit?.guestCount??1}],takeaway:listed,visitKind:tables.length?'dine-in':'takeaway',pickupToken:token});
           if(resume)this.scrollToControl(resume,true);
-        }catch{this.failure.set({context:ctx,message:'Menu pricing could not be verified. Refresh workspace before ordering.'});}
+        }catch{this.result.set(null);this.failure.set({context:ctx,message:'Menu pricing could not be verified. Refresh workspace before ordering.'});}
       },error:e=>{if(this.context()===ctx){this.workspaceLoading.set(false);this.failure.set({context:ctx,message:orderError(e)});}}});
       cleanup(()=>sub.unsubscribe());
     });
   }
+  private async openBillLink(ctx:NonNullable<ReturnType<typeof this.context>>,orderId:string,section:string|null){
+    if(this.confirmationPending()||this.pendingCreate()||this.unsaved())return;
+    this.clearKitchenStatus();
+    await this.store.open(orderId,ctx.session);
+    if(this.destroyed||this.context()!==ctx||this.details()?.order.id!==orderId)return;
+    await this.goToPosSection(section==='billing'&&this.permissions.hasPermission('billing:read')?'billing':'cart',false);
+  }
   changePage(delta:number){if(this.unsaved()||this.store.busy()||this.store.loading()||this.pendingCreate()||!this.current())return;if(delta>0&&!this.current()?.page.hasMore)return;this.customization.set(null);this.review.set(null);this.pageOffset.update(n=>Math.max(0,n+delta*50));}
   refresh(){if(!this.unsaved()&&!this.store.busy()&&!this.store.loading()){this.noteDrafts.set({});this.remoteDirty.set(false);this.workspaceLoading.set(true);this.known.set(null);this.pageOffset.set(0);this.customization.set(null);this.review.set(null);this.feedback.set('');this.reload.update(n=>n+1);if(this.details())void this.store.refresh();}}
-  selectOrder(id:string){if(this.unsaved()||this.store.busy()||this.store.loading())return;this.kitchenChecked.set(false);this.kitchenRecorded.set(false);this.kitchenServed.set(false);this.noteDrafts.set({});this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.confirmationPending()&&!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session())){const ctx=this.context();void this.store.open(id,this.session()).then(()=>{if(!this.destroyed&&ctx===this.context()&&this.details()?.order.id===id)this.jumpToWaiterSection('order');});}}
+  private clearKitchenStatus(){
+    this.kitchenChecked.set(false);this.kitchenRecorded.set(false);this.kitchenServed.set(false);
+  }
+  selectOrder(id:string){if(this.unsaved()||this.store.busy()||this.store.loading())return;this.clearKitchenStatus();this.noteDrafts.set({});this.customization.set(null);this.review.set(null);this.feedback.set('');if(!this.confirmationPending()&&!this.pendingCreate()&&!this.store.busy()&&!this.store.loading()&&this.orders().some(o=>o.id===id&&o.sessionId===this.session())){const ctx=this.context();void this.store.open(id,this.session()).then(()=>{if(!this.destroyed&&ctx===this.context()&&this.details()?.order.id===id)this.jumpToWaiterSection('order');});}}
 }

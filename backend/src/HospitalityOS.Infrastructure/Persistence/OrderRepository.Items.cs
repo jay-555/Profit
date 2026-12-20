@@ -9,12 +9,22 @@ public sealed partial class OrderRepository
     {
         if(offset<0 || limit is <1 or >100 || session==Guid.Empty) return Task.FromResult(new OrderDataResult(400,Error:"Invalid paging or session."));
         return Data(tenant,outlet,actor,false,async (c,tx)=>{
+            string? billingMode = null;
+            var atomicEntry = configuration.GetValue<bool>("Orders:AtomicFirstItemEnabled");
+            var unifiedDispatch = UnifiedDispatchEnabled;
+            if (session is Guid sessionId)
+            {
+                await using var mode = Scoped(c,tx,tenant,outlet,"SELECT to_jsonb(s)->>'billing_mode' FROM public.dining_sessions s WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet AND s.closed_at IS NULL");
+                mode.Parameters.AddWithValue("session", sessionId);
+                billingMode = await mode.ExecuteScalarAsync(ct) as string;
+            }
             await using var cmd=Scoped(c,tx,tenant,outlet,"SELECT id,session_id,status,currency,version FROM public.restaurant_orders WHERE tenant_id=@tenant AND outlet_id=@outlet"+(session.HasValue?" AND session_id=@session":"")+" ORDER BY created_at DESC,id DESC LIMIT @limit OFFSET @offset");
             if(session.HasValue) cmd.Parameters.AddWithValue("session",session.Value);
             cmd.Parameters.AddWithValue("limit",limit+1);cmd.Parameters.AddWithValue("offset",offset);
             var rows=new List<OrderHeader>();
             await using(var rd=await cmd.ExecuteReaderAsync(ct)) while(await rd.ReadAsync(ct)) rows.Add(Header(rd));
-            return new(200,new OrderPage(rows.Take(limit).ToArray(),offset,limit,rows.Count>limit));
+            return new(200,new OrderPage(rows.Take(limit).ToArray(),offset,limit,rows.Count>limit,
+                atomicEntry ? billingMode : null, unifiedDispatch && billingMode == "session",billingMode == "session"));
         },ct);
     }
     public Task<OrderDataResult> DetailsAsync(Guid tenant,Guid outlet,Guid actor,Guid order,CancellationToken ct)
@@ -29,57 +39,70 @@ public sealed partial class OrderRepository
             (action!=OrderItemAction.Remove && !OrderItemRules.Valid(quantity,notes)) ||
             (action==OrderItemAction.Add && (menuItem is null || menuItem==Guid.Empty)))
             return Task.FromResult(new OrderDataResult(400,Error:"Invalid item request."));
-        return Data(tenant,outlet,actor,true,async(c,tx)=>{
-            var header=await LoadHeader(c,tx,tenant,outlet,order,true,ct);
-            if(header is null) return new(404);
-            if(header.Status!="draft" || header.Version!=version) return new(409,Error:"Order changed or is not a draft.");
-            NpgsqlCommand Sql(string sql){
-                var cmd=Scoped(c,tx,tenant,outlet,EffectiveSql(sql));
-                cmd.Parameters.AddWithValue("order",order);cmd.Parameters.AddWithValue("item",item);
-                return cmd;
+        return Data(tenant,outlet,actor,true,(c,tx)=>ChangeItemInTransactionAsync(c,tx,tenant,outlet,actor,order,item,menuItem,version,quantity,notes,action,ct,variantId,ids,expectedLineTotal),ct);
+    }
+
+    private async Task<OrderDataResult> ChangeItemInTransactionAsync(
+        NpgsqlConnection c, NpgsqlTransaction tx, Guid tenant, Guid outlet, Guid actor,
+        Guid order, Guid item, Guid? menuItem, long version, int quantity, string? notes,
+        OrderItemAction action, CancellationToken ct, Guid? variantId, Guid[] ids, decimal? expectedLineTotal)
+    {
+        var header=await LoadHeader(c,tx,tenant,outlet,order,true,ct);
+        if(header is null) return new(404);
+        if(header.Status!="draft" || header.Version!=version) return new(409,Error:"Order changed or is not a draft.");
+        NpgsqlCommand Sql(string sql){
+            var cmd=Scoped(c,tx,tenant,outlet,EffectiveSql(sql));
+            cmd.Parameters.AddWithValue("order",order);cmd.Parameters.AddWithValue("item",item);
+            return cmd;
+        }
+        await using(var active=Sql("SELECT 1 FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL FOR UPDATE")){
+            active.Parameters.AddWithValue("session",header.SessionId);
+            if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"Dining session is closed.");
+        }
+        if(action==OrderItemAction.Customize){
+            await using var existing=Sql("SELECT menu_item_id FROM public.restaurant_order_items WHERE id=@item AND order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet FOR UPDATE");
+            if(await existing.ExecuteScalarAsync(ct) is not Guid originalMenu) return new(404,Error:"Editable order item not found.");
+            menuItem=originalMenu;
+            await using var children=Sql("DELETE FROM public.restaurant_order_item_modifiers WHERE order_item_id=@item AND tenant_id=@tenant AND outlet_id=@outlet");
+            await children.ExecuteNonQueryAsync(ct);
+            await using var old=Sql("DELETE FROM public.restaurant_order_items WHERE id=@item AND order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet");
+            if(await old.ExecuteNonQueryAsync(ct)!=1)return new(409,Error:"Order item changed.");
+        }
+        if(action==OrderItemAction.Add || action==OrderItemAction.Customize){
+            if(await InsertLineSnapshotAsync(c,tx,tenant,outlet,order,item,menuItem!.Value,variantId,quantity,notes,ids,ct) is { } snapshotError) return new(409,Error:snapshotError);
+            if(expectedLineTotal.HasValue){
+                await using var total=Sql("SELECT i.quantity*(i.unit_price+coalesce((SELECT sum(m.unit_price) FROM public.restaurant_order_item_modifiers m WHERE m.order_item_id=i.id AND m.tenant_id=i.tenant_id AND m.outlet_id=i.outlet_id),0)) FROM public.restaurant_order_items i WHERE i.id=@item AND i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet");
+                if(await total.ExecuteScalarAsync(ct) is not decimal actual||actual!=expectedLineTotal.Value)return new(409,Error:"Menu price changed. Refresh workspace and review the current price before adding or customizing items.");
             }
-            await using(var active=Sql("SELECT 1 FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL FOR UPDATE")){
-                active.Parameters.AddWithValue("session",header.SessionId);
-                if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"Dining session is closed.");
-            }
-            if(action==OrderItemAction.Customize){
-                await using var existing=Sql("SELECT menu_item_id FROM public.restaurant_order_items WHERE id=@item AND order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet FOR UPDATE");
-                if(await existing.ExecuteScalarAsync(ct) is not Guid originalMenu) return new(404,Error:"Editable order item not found.");
-                menuItem=originalMenu;
-                await using var children=Sql("DELETE FROM public.restaurant_order_item_modifiers WHERE order_item_id=@item AND tenant_id=@tenant AND outlet_id=@outlet");
+        } else {
+            // Quantity and notes retain snapshots; removal deletes scoped child snapshots first.
+            if(action==OrderItemAction.Remove){
+                await using var children=Sql("DELETE FROM public.restaurant_order_item_modifiers m USING public.restaurant_order_items i WHERE m.order_item_id=i.id AND m.tenant_id=i.tenant_id AND m.outlet_id=i.outlet_id AND i.id=@item AND i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet");
                 await children.ExecuteNonQueryAsync(ct);
-                await using var old=Sql("DELETE FROM public.restaurant_order_items WHERE id=@item AND order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet");
-                if(await old.ExecuteNonQueryAsync(ct)!=1)return new(409,Error:"Order item changed.");
             }
-            if(action==OrderItemAction.Add || action==OrderItemAction.Customize){
-                if(await InsertLineSnapshotAsync(c,tx,tenant,outlet,order,item,menuItem!.Value,variantId,quantity,notes,ids,ct) is { } snapshotError) return new(409,Error:snapshotError);
-                if(expectedLineTotal.HasValue){
-                    await using var total=Sql("SELECT i.quantity*(i.unit_price+coalesce((SELECT sum(m.unit_price) FROM public.restaurant_order_item_modifiers m WHERE m.order_item_id=i.id AND m.tenant_id=i.tenant_id AND m.outlet_id=i.outlet_id),0)) FROM public.restaurant_order_items i WHERE i.id=@item AND i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet");
-                    if(await total.ExecuteScalarAsync(ct) is not decimal actual||actual!=expectedLineTotal.Value)return new(409,Error:"Menu price changed. Refresh workspace and review the current price before adding or customizing items.");
-                }
-            } else {
-                // Quantity and notes retain snapshots; removal deletes scoped child snapshots first.
-                if(action==OrderItemAction.Remove){
-                    await using var children=Sql("DELETE FROM public.restaurant_order_item_modifiers m USING public.restaurant_order_items i WHERE m.order_item_id=i.id AND m.tenant_id=i.tenant_id AND m.outlet_id=i.outlet_id AND i.id=@item AND i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet");
-                    await children.ExecuteNonQueryAsync(ct);
-                }
-                var predicate=" WHERE id=@item AND order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet";
-                await using var change=Sql((action==OrderItemAction.Remove?"DELETE FROM public.restaurant_order_items":"UPDATE public.restaurant_order_items SET quantity=@quantity,notes=@notes")+predicate);
-                if(action==OrderItemAction.Update){
-                    change.Parameters.AddWithValue("quantity",quantity);
-                    change.Parameters.AddWithValue("notes",NpgsqlTypes.NpgsqlDbType.Text,(object?)notes??DBNull.Value);
-                }
-                if(await change.ExecuteNonQueryAsync(ct)!=1) return new(404,Error:"Editable order item not found.");
+            var predicate=" WHERE id=@item AND order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet";
+            await using var change=Sql((action==OrderItemAction.Remove?"DELETE FROM public.restaurant_order_items":"UPDATE public.restaurant_order_items SET quantity=@quantity,notes=@notes")+predicate);
+            if(action==OrderItemAction.Update){
+                change.Parameters.AddWithValue("quantity",quantity);
+                change.Parameters.AddWithValue("notes",NpgsqlTypes.NpgsqlDbType.Text,(object?)notes??DBNull.Value);
             }
-            await using(var update=Sql("UPDATE public.restaurant_orders SET version=version+1,updated_at=now() WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND version=@version AND status='draft'")){
-                update.Parameters.AddWithValue("version",version);
-                if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"Version conflict.");
-            }
-            await using(var evt=Sql("INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id) VALUES(@order,@tenant,@outlet,@version,'edited',@actor)")){
-                evt.Parameters.AddWithValue("version",version+1);evt.Parameters.AddWithValue("actor",actor);await evt.ExecuteNonQueryAsync(ct);
-            }
-            return new(200,await Details(c,tx,tenant,outlet,header with {Version=version+1},ct));
-        },ct);
+            if(await change.ExecuteNonQueryAsync(ct)!=1) return new(404,Error:"Editable order item not found.");
+        }
+        // A transaction can start before the draft exists and then wait for the outlet lock.
+        await using(var update=Sql("""
+            WITH changed AS (
+                UPDATE public.restaurant_orders SET version=version+1,updated_at=GREATEST(updated_at,clock_timestamp())
+                WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND version=@version AND status='draft'
+                RETURNING version,updated_at
+            )
+            INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id,occurred_at)
+            SELECT @order,@tenant,@outlet,version,'edited',@actor,updated_at FROM changed
+            """)){
+            update.Parameters.AddWithValue("version",version);
+            update.Parameters.AddWithValue("actor",actor);
+            if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"Version conflict.");
+        }
+        return new(200,await Details(c,tx,tenant,outlet,header with {Version=version+1},ct));
     }
     /// <summary>Snapshots one priced line and its modifiers from the current catalog. Returns an error message when the item, variant or selection is not orderable.</summary>
     private async Task<string?> InsertLineSnapshotAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,Guid item,Guid menuItem,Guid? variantId,int quantity,string? notes,Guid[] ids,CancellationToken ct)
@@ -189,7 +212,7 @@ public sealed partial class OrderRepository
             var result=await work(c,tx);
             if(result.StatusCode==200) await tx.CommitAsync(ct);
             return result;
-        }catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Order schema unavailable.");}
+        }catch(PostgresException e) when(e.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn){return new(503,Error:"Order schema unavailable.");}
          catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:"Concurrent order conflict.");}
     }
     private static NpgsqlCommand Scoped(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,string sql){

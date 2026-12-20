@@ -25,6 +25,27 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
           catch(LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
     }
     [HttpPost("{id:guid}/open")] [RequirePermission(Permissions.TablesManage)] public Task<IActionResult> Open(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Open,ct);
+    [HttpPost("{id:guid}/open-order")]
+    [RequirePermission(Permissions.TablesManage)]
+    [RequirePermission(Permissions.TablesRead)]
+    [RequirePermission(Permissions.OrdersRead)]
+    [RequirePermission(Permissions.MenuRead)]
+    public async Task<IActionResult> OpenOrder(Guid id, ScopedOpeningRequest request, CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if (id == Guid.Empty || request.OperationId is not Guid operation || operation == Guid.Empty ||
+            request.Version is not long version || version < 0 || request.GuestCount is not int guests || guests is < 1 or > 99)
+            return Problem(statusCode: 400, detail: "Valid table, operation ID, version and guest count are required.");
+
+        try
+        {
+            var result = await repository.OpenOrderSessionAsync(t, o, u, id, version, guests, request.Customer, operation, ct);
+            return await OpeningResponse(result, t, o);
+        }
+        catch (LiveDiningAccessException) { return Forbid(); }
+        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "Consolidated order seating is unavailable."); }
+    }
+
     [HttpPost("{id:guid}/open-scoped")] [Authorize(Policy="WtrScopedSessionOpen")]
     public async Task<IActionResult> OpenScoped(Guid id, ScopedOpeningRequest request, CancellationToken ct)
     {
@@ -35,17 +56,22 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         try
         {
             var result = await repository.OpenScopedSessionAsync(t,o,u,id,version,request.GuestCount,customer,ct,operation);
-            if (result.StatusCode == 200 && result.Receipt is { } receipt)
-            {
-                if (!result.Replayed) await notifier.AfterCommitAsync(t,o);
-                Response.Headers.CacheControl = "no-store";
-                return Ok(receipt);
-            }
-            if (result.StatusCode is >= 200 and < 300) return Problem(statusCode:503,detail:"Opening receipt unavailable.");
-            return Problem(statusCode:result.StatusCode,detail:result.Error);
+            return await OpeningResponse(result, t, o);
         }
         catch (LiveDiningAccessException) { return Forbid(); }
         catch (LiveDiningUnavailableException) { return Problem(statusCode:503,detail:"Live dining schema is not available."); }
+    }
+
+    private async Task<IActionResult> OpeningResponse(LiveTableResult result, Guid tenantId, Guid outletId)
+    {
+        if (result.StatusCode == 200 && result.Receipt is { } receipt)
+        {
+            if (!result.Replayed) await notifier.AfterCommitAsync(tenantId, outletId);
+            Response.Headers.CacheControl = "no-store";
+            return Ok(receipt);
+        }
+        if (result.StatusCode is >= 200 and < 300) return Problem(statusCode: 503, detail: "Opening receipt unavailable.");
+        return Problem(statusCode: result.StatusCode, detail: result.Error);
     }
     [HttpPost("{id:guid}/close")] [RequirePermission(Permissions.TablesManage)] public Task<IActionResult> Close(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Close,ct);
     [HttpPost("{id:guid}/ready")] [RequirePermission(Permissions.TablesManage)] public Task<IActionResult> Ready(Guid id,LiveTableRequest request,CancellationToken ct)=>Change(id,request,LiveTableAction.Ready,ct);

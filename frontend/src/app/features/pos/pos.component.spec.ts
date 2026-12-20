@@ -53,4 +53,15 @@ describe('Point of Sale', () => {
     dineIn.click();
     expect(router.navigateByUrl).toHaveBeenCalledWith('/live-tables', { replaceUrl: true });
   });
+
+  it('shows the active bills list when Active bills is tapped', () => {
+    create();
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('app-active-bills')).toBeNull();
+    const bills = Array.from(host.querySelectorAll('.mode button')).find(b => b.textContent?.trim() === 'Active bills') as HTMLButtonElement;
+    bills.click();
+    fixture.detectChanges();
+    expect(host.querySelector('app-active-bills')).not.toBeNull();
+    expect(host.querySelector('app-takeaway-panel')).toBeNull();
+  });
 });

@@ -8,9 +8,27 @@ public sealed partial class OrderRepository
     private static async Task<OrderResult?> CheckNewRoundAsync(
         Func<string, NpgsqlCommand> sql, Guid sessionId, bool requireNoDraft, CancellationToken ct)
     {
-        // A waiter cannot opt out by dropping the browser flag. Legacy POS callers
-        // retain independent drafts unless they explicitly request waiter behavior.
-        if (!requireNoDraft)
+        await using var mode = sql("""
+            SELECT COALESCE(to_jsonb(s)->>'billing_mode','legacy')
+            FROM public.dining_sessions s
+            WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet
+            """);
+        mode.Parameters.AddWithValue("session", sessionId);
+        var consolidated = (await mode.ExecuteScalarAsync(ct)) as string == "session";
+
+        if (consolidated)
+        {
+            await using var issued = sql("""
+                SELECT EXISTS (SELECT FROM public.restaurant_bills b
+                 WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.session_id=@session)
+                """);
+            issued.Parameters.AddWithValue("session", sessionId);
+            if (await issued.ExecuteScalarAsync(ct) is true)
+                return new(409, Error: "Session already invoiced.", ConflictCode: "session_billed");
+        }
+
+        // Consolidated visits and waiters use the same rule even when callers omit the UI flag.
+        if (!consolidated && !requireNoDraft)
         {
             await using var role = sql("""
                 SELECT m.role='waiter' OR r.role_key='waiter'

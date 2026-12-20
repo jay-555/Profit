@@ -154,7 +154,7 @@ test('remote order updates preserve unsaved notes and reject stale saves',async(
  await lineA.getByRole('button',{name:'Increase Paneer'}).click();
  await expect(lineA).toContainText('₹250.00');
  notify();
- await expect(second.getByText(/Updates waiting until current editing or saving finishes/)).toBeVisible();
+ await expect(second.getByText(/Updates are waiting for the current edit to finish/)).toBeVisible();
  await expect(notes).toHaveValue('Local unsaved note');
  await expect(lineB).toContainText('₹125.00');
  await b.getByRole('button',{name:'Save notes'}).click();
@@ -179,5 +179,72 @@ test('remote order updates preserve unsaved notes and reject stale saves',async(
  notify();
  await expect(a.getByLabel('Cooking instructions (save before leaving)')).toHaveValue('Reviewed note');
  expect(subscriptions.every(args=>args[0]===f.tenantId&&args[1]===f.outlets[0].id)).toBeTruthy();
+ } finally { await secondContext.close(); }
+});
+
+test('live order updates keep the workspace mounted',async({context,page,browser})=>{
+ test.setTimeout(60000);
+ const f=await installOrders(context);
+ const peers=new Map();
+ async function installHub(ctx){
+ await ctx.route('**/hubs/live-tables/negotiate*',route=>route.fulfill({json:{
+  negotiateVersion:1,connectionId:'fixture',connectionToken:'fixture',availableTransports:[{transport:'WebSockets',transferFormats:['Text']}]
+ }}));
+ await ctx.routeWebSocket('**/hubs/live-tables*',ws=>{
+  const peer={ws,subscribed:false};
+  peers.set(ws,peer);
+  ws.onClose(()=>peers.delete(ws));
+  ws.onMessage(raw=>{
+   for(const frame of String(raw).split(sep).filter(Boolean)){
+    const m=JSON.parse(frame);
+    if(m.protocol==='json'){ws.send('{}'+sep);continue;}
+    if(m.type===6)continue;
+    if(m.type===1&&m.target==='Subscribe'){
+     peer.subscribed=true;
+     ws.send(JSON.stringify({type:3,invocationId:m.invocationId,result:true})+sep);
+    }
+   }
+  });
+ });
+ }
+ await installHub(context);
+ const notify=()=>{for(const p of peers.values())if(p.subscribed)p.ws.send(JSON.stringify({type:1,target:'OrdersChanged',arguments:[]})+sep);};
+ async function open(p){
+  await p.goto('/live-tables');
+  await p.locator('button.live-table').filter({hasText:'T1'}).first().click();
+  await p.getByRole('link',{name:'Open orders'}).click();
+  await expect(p.getByRole('heading',{name:'Order workspace'})).toBeVisible();
+  return p.getByRole('complementary',{name:'Session orders'});
+ }
+ const a=await open(page);
+ await expect(page.getByText(/^Live connection: subscribed\./)).toBeVisible();
+ await expect.poll(()=>f.requests.filter(r=>r.path.endsWith('/orders/session/'+f.session)).length).toBeGreaterThanOrEqual(2);
+ await expect(a.getByRole('button',{name:'New draft order'})).toBeEnabled();
+ await a.getByRole('button',{name:'New draft order'}).click();
+ await page.getByRole('button',{name:'Add Paneer'}).click();
+ const lineA=a.locator('.order-line').filter({has:page.getByRole('button',{name:'Increase Paneer'})});
+ await expect(lineA).toContainText('₹125.00');
+ const secondContext=await browser.newContext({baseURL:'http://127.0.0.1:4200',serviceWorkers:'block'});
+ try {
+ await f.attach(secondContext);
+ await installHub(secondContext);
+ const second=await secondContext.newPage();
+ const b=await open(second);
+ await expect(second.getByText(/^Live connection: subscribed\./)).toBeVisible();
+ await b.locator('button.order-choice').click();
+ const lineB=b.locator('.order-line').filter({has:second.getByRole('button',{name:'Increase Paneer'})});
+ await expect(lineB).toContainText('₹125.00');
+ await expect.poll(()=>[...peers.values()].filter(p=>p.subscribed).length).toBe(2);
+ const menu=second.locator('#pos-menu-search');
+ await expect(menu).toBeVisible();
+ await expect(second.getByText('Loading session and menu…')).toHaveCount(0);
+ const menuHandle=await menu.elementHandle();
+ await lineA.getByRole('button',{name:'Increase Paneer'}).click();
+ await expect(lineA).toContainText('₹250.00');
+ notify();
+ await expect(lineB).toContainText('₹250.00');
+ await expect(second.getByText('Loading session and menu…')).toHaveCount(0);
+ await expect(menu).toBeVisible();
+ expect(await menuHandle.evaluate(el=>el.isConnected)).toBeTruthy();
  } finally { await secondContext.close(); }
 });

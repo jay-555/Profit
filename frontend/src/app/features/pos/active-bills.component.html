@@ -1,0 +1,163 @@
+<section class="pos-home">
+  <section class="book-card active-bills" aria-labelledby="active-bills-heading">
+    <div class="active-bills-heading">
+      <h2 id="active-bills-heading">Active bills</h2>
+      <button type="button" (click)="refresh()">Refresh bills</button>
+    </div>
+    <label>
+      Find a bill
+      <input class="desk-input" type="search" maxlength="100" [value]="query()"
+        [placeholder]="canFindCustomers()?'Table, order number, name or phone':'Table or order number'"
+        (input)="search($any($event.target).value)" />
+    </label>
+    <div class="bill-filters" role="group" aria-label="Order type">
+      <button type="button" [attr.aria-pressed]="typeFilter()==='all'" (click)="filterType('all')">All</button>
+      <button type="button" [attr.aria-pressed]="typeFilter()==='dine-in'" (click)="filterType('dine-in')">Dine-in</button>
+      <button type="button" [attr.aria-pressed]="typeFilter()==='takeaway'" (click)="filterType('takeaway')">Takeaway</button>
+    </div>
+    @if(canReadBilling()){
+      <div class="bill-filters" role="group" aria-label="Bill status">
+        <button type="button" [attr.aria-pressed]="!paymentDue()" (click)="filter(false)">All active</button>
+        <button type="button" [attr.aria-pressed]="paymentDue()" (click)="filter(true)">Payment due</button>
+      </div>
+    }
+    @let result=current();
+    @if(result?.failed){<p role="alert">Active bills could not be loaded. Refresh bills to try again.</p>}
+    @else if(!result?.page){<p role="status">Loading active bills…</p>}
+    @else {
+      <ul class="bill-list">
+        @for(row of visibleRows();track row.id){
+          <li class="active-bill" [class.selected]="selected()?.id===row.id" [attr.data-type]="row.type">
+            <button type="button" class="bill-select" (click)="select(row)">
+              <strong>#{{row.orderNumber}} · {{place(row)}}</strong>
+              <small>{{row.type==='takeaway'?'Takeaway':'Dine-in'}} @if(row.customerName){ · {{row.customerName}} }</small>
+              @if(row.invoiceNumber){<small>Invoice {{row.invoiceNumber}}</small>}
+              @if(row.sentCount){<small>{{row.readyCount || 0}}/{{row.sentCount}} ready</small>}
+            </button>
+            <span class="bill-state" [attr.data-due]="paymentAction(row)">{{label(row.status)}}</span>
+            <div>
+              @if(row.amount!==null){<strong>{{row.amount | currency:'INR'}}</strong><small>{{row.amountKind==='due'?'Balance due':'Estimate before tax'}}</small>}
+            </div>
+            <a [routerLink]="['/pos/session',row.sessionId]"
+              [queryParams]="{outlet:scope().outletId, order:row.orderId, section:paymentAction(row)?'billing':'cart'}">
+              {{paymentAction(row)?'Continue payment':row.status==='draft'?'Resume cart':'Open bill'}}
+            </a>
+          </li>
+        } @empty {
+          <li>{{query() || paymentDue() || typeFilter()!=='all' ? 'No active bills match this search.' : 'There are no active bills for this outlet.'}}</li>
+        }
+      </ul>
+      @if(canGoBack() || result!.page!.nextCursor){
+        <div class="bill-filters" aria-label="Active bill pages">
+          <button type="button" [disabled]="!canGoBack()" (click)="previous()">Previous</button>
+          <button type="button" [disabled]="!result!.page!.nextCursor" (click)="next()">Next</button>
+        </div>
+      }
+    }
+    <p class="book-note"><a routerLink="/reports/shift-close">Shift close and settled bills</a> · <a routerLink="/billing/history">Invoice history</a></p>
+  </section>
+  <aside class="bill-panel" aria-label="Selected bill">
+    @if(selected(); as row){
+      <h2>#{{row.orderNumber}} · {{panelPlace(row)}}</h2>
+      <p class="bill-guest">{{guestLine(row)}}</p>
+      <p class="bill-meta">
+        <span class="bill-pill" [attr.data-tone]="tone(row.status)">{{label(row.status)}}</span>
+        @if(row.sentCount){<span>{{row.readyCount || 0}}/{{row.sentCount}} ready</span>}
+        @if(row.invoiceNumber){<span>Invoice {{row.invoiceNumber}}</span>}
+      </p>
+      @if(panelBusy()){<p role="status">Loading bill details…</p>}
+      @if(panelError()){<p role="alert">{{panelError()}}</p>}
+      @for(round of rounds(); track round.order.id; let i = $index){
+        <section class="kot-round">
+          <h3>{{roundLabel(round, i)}}</h3>
+          @for(line of round.details?.items ?? []; track line.id){
+            <div class="bill-line">
+              <span>
+                {{line.quantity}} × {{line.itemName}}@if(line.variantName){ ({{line.variantName}})}
+                <span class="bill-pill" [attr.data-tone]="lineTone(round)">{{lineStatus(round)}}</span>
+              </span>
+              <span class="bill-line-side">
+                <span>{{line.lineTotal | currency:'INR'}}</span>
+                @if(canCancelLine(round)){
+                  <button type="button" class="bill-cancel" (click)="cancelLine(round)">Cancel</button>
+                }
+              </span>
+            </div>
+          }
+        </section>
+      }
+      <div class="bill-totals">
+        <div><span>Subtotal</span><span>{{panelSubtotal() | currency:'INR'}}</span></div>
+        @if(row.amount!==null){
+          <div class="bill-total"><span>{{row.amountKind==='due'?'Due':'Estimate'}}</span><span>{{row.amount | currency:'INR'}}</span></div>
+        }
+      </div>
+      <div class="bill-links">
+        @if(canEditCustomer()){
+          <button type="button" class="bill-link" (click)="openCustomer()">{{row.customerName || customerPhone() ? 'Edit customer' : 'Add customer'}}</button>
+        }
+        @if(row.type==='dine-in' && canManageTables()){
+          <button type="button" class="bill-link" (click)="toggleTool('move')">Move table</button>
+        }
+        @if(canManageTables() && mergeTargets().length){
+          <button type="button" class="bill-link" (click)="toggleTool('merge')">Merge</button>
+        }
+        @if(canCheckoutBill()){
+          <button type="button" class="bill-link" (click)="toggleTool('coupon')">Coupon</button>
+        }
+        @if(canServe()){
+          @for(ticket of tickets(); track ticket.id){
+            @if(ticket.status==='ready'){
+              <button type="button" class="bill-link" (click)="markServed(ticket)">Mark {{ticket.stationName}} served</button>
+            }
+          }
+        }
+        @if(row.invoiceNumber){
+          <button type="button" class="bill-link" (click)="openSection('billing')">Open corrections</button>
+        }
+      </div>
+      @if(panelTool()==='move' && row.type==='dine-in' && canManageTables()){
+        <label class="bill-link-field">Move to free table
+          <select class="desk-input" (change)="moveSelected($any($event.target).value)">
+            <option value="">Choose a table</option>
+            @for(table of freeTables(); track table.tableId){<option [value]="table.tableId">{{table.label}}</option>}
+          </select>
+        </label>
+      }
+      @if(panelTool()==='merge' && canManageTables() && mergeTargets().length){
+        <label class="bill-link-field">Merge into
+          <select class="desk-input" (change)="mergeSelected($any($event.target).value)">
+            <option value="">Choose a bill</option>
+            @for(target of mergeTargets(); track target.id){<option [value]="target.sessionId">#{{target.orderNumber}} · {{place(target)}}</option>}
+          </select>
+        </label>
+      }
+      @if(panelTool()==='coupon' && canCheckoutBill()){
+        <label class="bill-coupon">Coupon code
+          <input class="desk-input" maxlength="32" [value]="coupon()" (input)="coupon.set($any($event.target).value)" />
+        </label>
+        <button type="button" class="bill-link" (click)="applyCoupon()">Apply coupon</button>
+      }
+      @if(couponNotice()){<p role="status">{{couponNotice()}}</p>}
+      @if(!canCheckoutBill()){
+        <p class="book-note">Ask a manager to apply a discount.</p>
+      }
+      @if(!canManageTables()){<p class="book-note">Ask a manager to move, merge, or void this bill.</p>}
+      @if(row.invoiceNumber){<p class="book-note">Issued bills stay frozen. Use billing corrections to void or refund.</p>}
+      @if(hasDraft()){<p class="book-note">Send unsent items before settling.</p>}
+      <button type="button" class="bill-action bill-action-primary" (click)="openSection('cart')">Add items to this bill</button>
+      <button type="button" class="bill-action" (click)="openSection('billing')">{{row.invoiceNumber?'Reprint bill':'Print bill'}}</button>
+      <button type="button" class="bill-action" [disabled]="hasDraft()" (click)="openSection('billing')">
+        Settle@if(row.amount!==null){ · {{row.amount | currency:'INR'}}}
+      </button>
+      @if(audit().length){
+        <section class="bill-activity" aria-label="Bill activity">
+          <h3>Bill activity</h3>
+          @for(event of audit(); track $index){<p>{{event}}</p>}
+        </section>
+      }
+    } @else {
+      <p class="bill-empty">Select a bill to see its items, or start a new order.</p>
+    }
+  </aside>
+</section>

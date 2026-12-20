@@ -7,12 +7,13 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { TakeawayPanelComponent } from './takeaway-panel.component';
+import { ActiveBillsComponent } from './active-bills.component';
 
 /**
- * Point of Sale. Dine-in tables are taken on the Live tables floor, the same screen for everyone, so this page now
- * serves takeaway and sends dine-in staff to the floor.
+ * Point of Sale. Dine-in tables are taken on the Live tables floor, the same screen for everyone, so this page
+ * serves takeaway, lists the outlet's active bills, and sends dine-in staff to the floor.
  */
-@Component({ selector: 'app-pos', standalone: true, imports: [TakeawayPanelComponent], templateUrl: './pos.component.html', styleUrl: './pos.component.css', changeDetection: ChangeDetectionStrategy.OnPush })
+@Component({ selector: 'app-pos', standalone: true, imports: [TakeawayPanelComponent, ActiveBillsComponent], templateUrl: './pos.component.html', styleUrl: './pos.component.css', changeDetection: ChangeDetectionStrategy.OnPush })
 export class PosComponent {
   readonly outlets = inject(OutletSelectionService);
   private readonly tenant = inject(TenantService);
@@ -32,10 +33,16 @@ export class PosComponent {
   readonly canOpen = computed(() => this.permissions.hasPermission('tables:manage'));
   readonly canCustomer = computed(() => this.permissions.hasAllPermissions(['guests:read', 'guests:manage']));
   readonly userId = computed(() => this.auth.user()?.id ?? null);
-  readonly serviceMode = signal<'dine-in' | 'takeaway'>(inject(ActivatedRoute).snapshot.queryParamMap.get('mode') === 'takeaway' ? 'takeaway' : 'dine-in');
+  readonly canReadBilling = computed(() => this.permissions.hasPermission('billing:read'));
+  readonly canReadCustomer = computed(() => this.permissions.hasAllPermissions(['tables:read', 'guests:read']));
+  readonly serviceMode = signal<'dine-in' | 'takeaway' | 'bills'>(modeFrom(inject(ActivatedRoute).snapshot.queryParamMap.get('mode')));
 
   constructor() { if (this.serviceMode() === 'dine-in') this.openFloor(); }
 
   /** Dine-in is the Live tables floor: tap a table to land on its ticket. */
   openFloor(): void { void this.router.navigateByUrl('/live-tables', { replaceUrl: true }); }
+}
+
+function modeFrom(mode: string | null): 'dine-in' | 'takeaway' | 'bills' {
+  return mode === 'takeaway' || mode === 'bills' ? mode : 'dine-in';
 }

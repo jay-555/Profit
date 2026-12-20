@@ -4,6 +4,27 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { LiveTablesService } from './live-tables.service';
 
 describe('Scoped opening HTTP contract',()=>{
+  it('reuses the desk seating operation after an uncertain response', async () => {
+    TestBed.configureTestingModule({providers:[provideHttpClient(),provideHttpClientTesting()]});
+    const service = TestBed.inject(LiveTablesService);
+    const http = TestBed.inject(HttpTestingController);
+    const scope = {tenantId:'tenant',outletId:'outlet'};
+    const table = {tableId:'table',areaId:'area',areaName:'Floor',label:'T1',seats:4,status:'available' as const,version:3,sessionId:null,guestCount:null};
+    const first = service.seatForOrder(scope,'actor',table,2,null);
+    const initial = http.expectOne(r=>r.url.endsWith('/live-tables/table/open-order'));
+    initial.error(new ProgressEvent('network error'));
+    await expectAsync(first).toBeRejected();
+
+    const retried = service.seatForOrder(scope,'actor',table,2,null);
+    const replay = http.expectOne(r=>r.url.endsWith('/live-tables/table/open-order'));
+    expect(replay.request.body).toEqual(initial.request.body);
+    expect(replay.request.headers.get('X-Tenant-Id')).toBe('tenant');
+    expect(replay.request.headers.get('X-Outlet-Id')).toBe('outlet');
+    replay.flush({operationId:initial.request.body.operationId,tableId:'table',sessionId:'session',version:4});
+    await expectAsync(retried).toBeResolvedTo('session');
+    http.verify();
+  });
+
   it('uses the scoped route with explicit tenant/outlet and no legacy fallback',()=>{
     TestBed.configureTestingModule({providers:[provideHttpClient(),provideHttpClientTesting()]});
     const service=TestBed.inject(LiveTablesService), http=TestBed.inject(HttpTestingController);

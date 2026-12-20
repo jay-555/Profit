@@ -90,6 +90,9 @@ public sealed partial class BillingRepository
             await using (var cmd = Sql("SELECT 1 FROM public.dining_sessions WHERE " + scoped + " AND id=@session AND closed_at IS NULL FOR UPDATE", ("session", session)))
                 if (await cmd.ExecuteScalarAsync(ct) is null) return Fail(BillingOutcome.Conflict, "order_not_eligible");
 
+            await using (var cmd = Sql("SELECT EXISTS(SELECT 1 FROM public.restaurant_orders WHERE " + scoped + " AND session_id=@session AND status='draft')", ("session", session)))
+                if (await cmd.ExecuteScalarAsync(ct) is true) return Fail(BillingOutcome.Conflict, "unsent_items");
+
             await using (var cmd = Sql("""
                 SELECT EXISTS(SELECT 1 FROM public.restaurant_kot_tickets WHERE tenant_id=@tenant AND outlet_id=@outlet AND order_id=@order)
                 AND NOT EXISTS(SELECT 1 FROM public.restaurant_kot_tickets WHERE tenant_id=@tenant AND outlet_id=@outlet AND order_id=@order AND status<>'served')

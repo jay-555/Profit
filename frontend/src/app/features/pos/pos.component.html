@@ -7,10 +7,16 @@
   <div><small>Active outlet</small><strong>{{outlets.selected()?.name}}</strong></div>
   <div class="mode" role="group" aria-label="Service mode">
     <button type="button" [attr.aria-pressed]="serviceMode()==='dine-in'" (click)="openFloor()">Dine-in</button>
-    <button type="button" [attr.aria-pressed]="serviceMode()==='takeaway'">Takeaway</button>
+    <button type="button" [attr.aria-pressed]="serviceMode()==='takeaway'" (click)="serviceMode.set('takeaway')">Takeaway</button>
+    <button type="button" [attr.aria-pressed]="serviceMode()==='bills'" (click)="serviceMode.set('bills')">Active bills</button>
     <button type="button" disabled>Delivery</button>
   </div>
-  @if(diningScope();as ctx){@if(userId();as uid){<app-takeaway-panel [scope]="ctx" [userId]="uid" [canOpen]="canOpen()" [canCustomer]="canCustomer()" />}}
+  @if(diningScope();as ctx){
+    @if(serviceMode()==='bills'){
+      <app-active-bills [scope]="ctx" [canReadBilling]="canReadBilling()" [canFindCustomers]="canReadCustomer()"
+        [canManageTables]="canOpen()" [canCheckout]="canReadBilling()" />
+    }@else{@if(userId();as uid){<app-takeaway-panel [scope]="ctx" [userId]="uid" [canOpen]="canOpen()" [canCustomer]="canCustomer()" />}}
+  }
  </div>
  }
 </section>

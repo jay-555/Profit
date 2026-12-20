@@ -1,7 +1,7 @@
 const {installOwner}=require('./owner.cjs');
 const base='/api/tenants/current';
 const session='50000000-0000-0000-0000-000000000002';
-async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false,loseBill=false,losePayment=false,staff={},available=false,takeaway=false}={}){
+async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false,loseBill=false,losePayment=false,staff={},available=false,takeaway=false,sessionBilling=false}={}){
  const tenantId='10000000-0000-0000-0000-000000000001';
  const category={id:'60000000-0000-0000-0000-000000000001',tenantId,name:'Mains',isActive:true,archivedAt:null,sortOrder:0};
  const dish={id:'70000000-0000-0000-0000-000000000001',tenantId,categoryId:category.id,name:'Paneer',description:null,dietaryType:'veg',basePrice:125,isAvailable:true,archivedAt:null,outletOverrides:[],variants:[],modifierGroups:[]};
@@ -18,6 +18,8 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
   return {id,menuItemId:dish.id,variantId:variant.id,itemName:dish.name,variantName:variant.name,taxCategory:'standard',unitPrice:175,quantity:body.quantity,notes:body.notes,modifiers:[{id:selected.id,modifierOptionId:selected.id,groupName:group.name,optionName:selected.id===option.id?option.name:alternate.name,unitPrice:selected.price}],lineTotal:(175+selected.price)*body.quantity};
  };
  const table={tableId:'40000000-0000-0000-0000-000000000001',areaId:'main',areaName:'Main',label:'T1',seats:4,status:'occupied',version:1,sessionId:session,guestCount:2};
+ const posTakeawaySession='50000000-0000-0000-0000-000000000099';
+ let posTakeaway=null;
  let order=null,items=[],ticket=null,dispatch=null;
  const dispatchAttempts=[],kitchenActions=[],billAttempts=[],billPreviews=[],paymentAttempts=[],settlementAttempts=[]; let bill=null,issuedRequest=null,hidePaymentOnce=false;
  const ticketId='81000000-0000-0000-0000-000000000001',stationId='82000000-0000-0000-0000-000000000001';
@@ -27,6 +29,14 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  if(available||takeaway) Object.assign(table,{sessionId:null,status:'available',guestCount:null});
  // Takeaway mode: the fixture's single session is opened as takeaway token 1 instead of on table T1.
  let takeawaySession=null;const takeawayOpenings=[],takeawayCloses=[];
+ if(available) Object.assign(table,{sessionId:null,status:'available',guestCount:null});
+ let sessionRequest=null;
+ const sessionRevision='A'.repeat(64);
+ if(sessionBilling){
+  order={id:'80000000-0000-0000-0000-000000000001',sessionId:session,status:'confirmed',currency:'INR',version:2};
+  items=[{id:'90000000-0000-0000-0000-000000000001',menuItemId:dish.id,variantId:null,itemName:dish.name,variantName:null,taxCategory:'standard',unitPrice:dish.basePrice,quantity:1,notes:null,modifiers:[],lineTotal:dish.basePrice}];
+  ticket={id:ticketId,stationId,stationName:'Hot kitchen',status:'served',version:3};
+ }
  const audit=(eventType,reason=null)=>events.push({version:order.version,eventType,reason,actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'});
  const subtotal=()=>items.reduce((sum,i)=>sum+i.lineTotal,0);
  const details=()=>({order,items,subtotal:subtotal()});
@@ -93,6 +103,24 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
    if(method==='GET'&&bill&&path===root+'/bills/'+billId+'/receipt')return send({bill:{...bill,issuedAt:'2026-12-06T10:00:00Z'},sellerLegalName:'Fixture Restaurant',sellerAddress:'Fixture address',gstin:'FIXTUREGSTIN',paperWidth:58,footer:'Thank you',showPayment:true,paidMinor:paid(),remainingMinor:bill.totals.totalMinor-paid(),payments});
    if(method==='GET'&&bill&&path===root+'/bills/'+billId)return send(bill);
    if(method==='GET'&&bill&&path===root+'/bills/'+billId+'/events')return send({events:[{version:0,eventType:'issued',actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'}],offset:0,limit:50,hasMore:false});
+   if(sessionBilling&&method==='GET'&&path===root+'/bill-requests'){
+    const wanted=url.searchParams.get('sessionId');
+    const row=sessionRequest&&(!wanted||wanted===session)?[{request:{requestId:sessionRequest,sessionId:session,revision:sessionRevision,requestedAt:'2026-12-06T10:00:00Z',status:'ready'},tableLabels:['T1'],blocker:null,billId:null,settled:false}]:[];
+    return send({items:row,offset:0,limit:20});
+   }
+   if(sessionBilling&&method==='GET'&&path===root+'/sessions/'+session+'/estimate')
+    return send({sessionId:session,currency:'INR',issued:false,asOf:new Date().toISOString(),revision:sessionRevision,calculationVersion:'checkout-discounts-v1',draftSubtotalMinor:0,confirmedPayableMinor:13125});
+   if(sessionBilling&&method==='POST'&&path===root+'/sessions/'+session+'/bill-request'){
+    const body=route.request().postDataJSON();
+    if(body.expectedRevision!==sessionRevision||!body.operationId)return send({detail:'Stale revision'},409);
+    sessionRequest=sessionRequest??'a1000000-0000-4000-8000-000000000001';
+    return send({requestId:sessionRequest,sessionId:session,revision:sessionRevision,requestedAt:'2026-12-06T10:00:00Z',status:'ready'});
+   }
+   if(sessionBilling&&method==='POST'&&path===root+'/sessions/'+session+'/preview'){
+    const body=route.request().postDataJSON();
+    if(!sessionRequest||body.requestId!==sessionRequest||body.expectedRevision!==sessionRevision)return send({detail:'Stale request'},409);
+    return send({sessionId:session,requestId:sessionRequest,revision:sessionRevision,currency:'INR',previewFingerprint:'b'.repeat(64),totals:{totalMinor:13125,taxableMinor:12500,taxMinor:625,roundingMinor:0},lines:[{orderId:order.id,line:{orderItemId:items[0].id,itemName:items[0].itemName,quantity:1,totalMinor:13125}}],coverage:[{orderId:order.id,version:order.version}]});
+   }
    return send({detail:'Unknown billing operation'},404);
   }
   if(path.startsWith(base+'/kot/')){
@@ -155,21 +183,48 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     return send(null);
    }
   if(method==='GET'){
+   if(path===base+'/orders/active-bills'){
+    const query=(url.searchParams.get('query')??'').toLowerCase().replace(/^#/,'');
+    const reference=order?.id.replaceAll('-','').slice(0,12).toUpperCase();
+    const takeawayOpen=order&&order.sessionId===posTakeawaySession&&items.length&&order.status!=='cancelled';
+    const matching=order&&items.length&&order.status!=='cancelled'&&[reference,takeawayOpen?'Takeaway P001':table.label]
+      .some(value=>value?.toLowerCase().includes(query));
+    return send({rows:matching?[{id:order.id,sessionId:order.sessionId,orderId:order.id,orderNumber:reference,
+      invoiceNumber:null,tables:takeawayOpen?'Takeaway P001':table.label,customerName:null,type:takeawayOpen?'takeaway':'dine-in',status:order.status==='draft'?'draft':'in-kitchen',
+      amount:subtotal(),amountKind:'estimate',updatedAt:'2026-12-06T10:00:00Z',consolidated:false,readyCount:0,sentCount:ticket?1:0,pickupToken:takeawayOpen?'P001':null}]:[],nextCursor:null});
+   }
    if(path===base+'/live-tables')return send([table]);
+   if(path===base+'/orders/session/'+session+'/visit')return send({sessionId:session,kind:'dine-in',pickupToken:null,guestCount:table.guestCount??2,tables:[{areaName:table.areaName,label:table.label,guestCount:table.guestCount??2}]});
+   if(path===base+'/orders/session/'+posTakeawaySession+'/visit')return send({sessionId:posTakeawaySession,kind:'takeaway',pickupToken:'P001',guestCount:1,tables:[]});
+   if(path===base+'/orders/session/'+posTakeawaySession)return send({orders:order&&order.sessionId===posTakeawaySession?[order]:[],offset:0,limit:50,hasMore:false});
+   if(path===base+'/orders/active-bills/open-by-phone')return send({match:null});
+   if(path.startsWith(base+'/orders/coupons/'))return send({detail:'Coupon code was not found for this outlet.'},404);
    if(path===base+'/menu/categories')return send([category]);
    if(path===base+'/menu/items')return send([dish]);
    if(path===base+'/orders/effective-prices')return send(prices);
-   if(path===base+'/orders/session/'+session)return send({orders:order?[order]:[],offset:0,limit:50,hasMore:false});
+   if(path===base+'/orders/session/'+session)return send({orders:order&&order.sessionId===session?[order]:[],offset:0,limit:50,hasMore:false,billingMode:sessionBilling?'session':null});
    if(order&&path===base+'/orders/'+order.id)return send(details());
    if(order&&path===base+'/orders/'+order.id+'/events')return send({events,offset:0,limit:50,hasMore:false});
   }
-  if(method==='POST'&&path===base+'/orders/session-summaries')return send([{sessionId:session,currency:'INR',draftCount:order?.status==='draft'?1:0,confirmedCount:order?.status==='confirmed'?1:0,cancelledCount:order?.status==='cancelled'?1:0,completedCount:order?.status==='completed'?1:0,draftSubtotal:order?.status==='draft'?subtotal():0,confirmedSubtotal:order?.status==='confirmed'?subtotal():0}]);
+  if(method==='POST'&&path===base+'/orders/session-summaries'){
+   const requested=route.request().postDataJSON().sessionIds?.[0]??session;
+   const match=order&&order.sessionId===requested;
+   return send([{sessionId:requested,currency:'INR',draftCount:match&&order.status==='draft'?1:0,confirmedCount:match&&order.status==='confirmed'?1:0,cancelledCount:match&&order.status==='cancelled'?1:0,completedCount:match&&order.status==='completed'?1:0,draftSubtotal:match&&order.status==='draft'?subtotal():0,confirmedSubtotal:match&&order.status==='confirmed'?subtotal():0}]);
+  }
+  if(method==='POST'&&path===base+'/orders/takeaway'){
+   if(!permissions.includes('orders:create'))return send({detail:'Forbidden'},403);
+   const body=route.request().postDataJSON();
+   posTakeaway={operationId:body.operationId,sessionId:posTakeawaySession,pickupToken:'P001'};
+   mutations.push({action:'takeaway',body,outlet:headers['x-outlet-id']});
+   return send(posTakeaway,200);
+  }
   if(method==='POST'&&path===base+'/orders'){
    const body=route.request().postDataJSON();
    createAttempts.push(body.orderId);
-   if(order&&order.id===body.orderId&&body.sessionId===session)return send(order,200);
-   if(order||body.sessionId!==session||!body.orderId)return send({detail:'Invalid create'},409);
-   order={id:body.orderId,sessionId:session,status:'draft',currency:'INR',version:0};
+   const visit=body.sessionId===posTakeawaySession?posTakeawaySession:session;
+   if(order&&order.id===body.orderId&&body.sessionId===visit)return send(order,200);
+   if(order||(body.sessionId!==session&&body.sessionId!==posTakeawaySession)||!body.orderId)return send({detail:'Invalid create'},409);
+   order={id:body.orderId,sessionId:visit,status:'draft',currency:'INR',version:0};
    audit('created');mutations.push({action:'create',body,outlet:headers['x-outlet-id']});if(loseCreate){loseCreate=false;await route.abort();return true;}return send(order,201);
   }
   if(order&&method==='POST'&&['confirm','cancel'].some(a=>path===base+'/orders/'+order.id+'/'+a)){

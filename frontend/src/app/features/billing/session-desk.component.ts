@@ -1,4 +1,4 @@
-import {Component,computed,inject,input,signal,HostListener,DestroyRef} from '@angular/core';
+import {Component,computed,effect,inject,input,signal,untracked,HostListener,DestroyRef} from '@angular/core';
 import {HttpClient,HttpErrorResponse} from '@angular/common/http';
 import {CurrencyPipe,DatePipe} from '@angular/common';
 import {RouterLink} from '@angular/router';
@@ -27,6 +27,8 @@ import {DeskScope,QueueRow,SessionPreview,operationKey,uuid,validRow,validPrevie
 })
 export class SessionDeskComponent {
  readonly scope=input.required<DeskScope>();
+ readonly sessionId=input<string>();
+ readonly autoLoad=input(false);
  private readonly permissions=inject(PermissionService);
  readonly collect=computed(()=>this.permissions.hasPermission('payments:collect'));
  readonly settleAllowed=computed(()=>this.collect()&&(this.permissions.permissions() as readonly string[]).includes('billing:settle'));
@@ -38,7 +40,13 @@ export class SessionDeskComponent {
  readonly ledger=signal<Ledger|null>(null);readonly busy=signal(false);readonly message=signal('');
  readonly offline=signal(!navigator.onLine);
  private generation=0;
- constructor(){inject(DestroyRef).onDestroy(()=>this.generation++);}
+ constructor(){
+  inject(DestroyRef).onDestroy(()=>this.generation++);
+  effect(()=>{
+   const session=this.sessionId();
+   if(this.autoLoad()&&session)untracked(()=>void this.load(0));
+  });
+ }
  private get options(){const s=this.scope();return {headers:{'X-Tenant-Id':s.tenantId,'X-Outlet-Id':s.outletId}};}
  private get<T>(path:string){return firstValueFrom(this.http.get<T>(this.base+path,this.options).pipe(timeout(15000)));}
  private post<T>(r:QueueRow,action:string,body:unknown){
@@ -66,9 +74,12 @@ export class SessionDeskComponent {
  }
  load(offset=0){return this.run(async live=>{
   this.reset();this.rows.set(null);
-  const page=await this.get<{items:QueueRow[];offset:number;limit:number}>('bill-requests?limit=20&offset='+offset);
+  const sessionId=this.sessionId();
+  const filter=sessionId?'&sessionId='+encodeURIComponent(sessionId):'';
+  const page=await this.get<{items:QueueRow[];offset:number;limit:number}>('bill-requests?limit=20&offset='+offset+filter);
   if(!live())return;
-  if(page.offset!==offset||page.limit!==20||!Array.isArray(page.items)||page.items.length>20||!page.items.every(validRow))throw Error();
+  if(page.offset!==offset||page.limit!==20||!Array.isArray(page.items)||page.items.length>20||
+    !page.items.every(row=>validRow(row)&&(!sessionId||row.request.sessionId===sessionId)))throw Error();
   this.offset.set(offset);this.rows.set(page.items);
  });}
  review(row:QueueRow){return this.run(async live=>{

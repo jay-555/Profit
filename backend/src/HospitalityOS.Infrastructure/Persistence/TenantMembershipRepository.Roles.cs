@@ -47,7 +47,8 @@ public sealed partial class TenantMembershipRepository : ITenantRoleRepository
         var existing = id is Guid roleId ? await GetRoleAsync(connection, transaction, tenantId, roleId, ct) : null;
         if (existing is not null)
         {
-            EnsureEditable(existing, actor.Permissions);
+            TenantRoleProtection.EnsureCanEdit(existing);
+            EnsureDelegable(actor.Permissions, existing.PermissionKeys);
             if (existing.Revision != revision)
                 throw new RoleMutationException(409, "This role has changed. Reload it and try again.");
         }
@@ -83,7 +84,8 @@ public sealed partial class TenantMembershipRepository : ITenantRoleRepository
         await using var transaction = await connection.BeginTransactionAsync(ct);
         var actor = await LockRoleMutationAsync(connection, transaction, tenantId, actorId, ct);
         var role = await GetRoleAsync(connection, transaction, tenantId, id, ct);
-        EnsureEditable(role, actor.Permissions);
+        TenantRoleProtection.EnsureCanDelete(role);
+        EnsureDelegable(actor.Permissions, role.PermissionKeys);
 
         await using var command = new NpgsqlCommand("""
             DELETE FROM public.tenant_roles r WHERE r.tenant_id = @tenant AND r.id = @id
@@ -187,13 +189,6 @@ public sealed partial class TenantMembershipRepository : ITenantRoleRepository
     private static TenantRole ReadRole(NpgsqlDataReader reader) => new(
         reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetBoolean(3),
         reader.GetFieldValue<string[]>(4), reader.GetInt64(5));
-
-    private static void EnsureEditable(TenantRole role, string[] actorGrants)
-    {
-        if (role.IsSystem)
-            throw new RoleMutationException(403, "Seeded roles are protected.");
-        EnsureDelegable(actorGrants, role.PermissionKeys);
-    }
 
     private static void EnsureDelegable(string[] actorGrants, IEnumerable<string> grants)
     {

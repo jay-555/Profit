@@ -9,6 +9,14 @@ public sealed class CheckoutCalculatorTests
         new(new GstInputLine(new Guid(id,0,0,new byte[8]),amount,0,1,new(GstTreatment.Exempt,GstPriceMode.Exclusive,0,0,0)),eligible,discount);
 
     [Fact]
+    public void BillDiscountPreview_Applies_Outlet_Percentage()
+    {
+        var result=CheckoutCalculator.Calculate(new[]{Line(1,10000)},new(DiscountKind.Percentage,1000),0,PayableRounding.None);
+        Assert.Equal(1000L,result.DiscountMinor);
+        Assert.Equal(9000L,result.PayableMinor);
+    }
+
+    [Fact]
     public void ItemDiscountPrecedesEligibleCappedBillDiscount()
     {
         var r=CheckoutCalculator.Calculate(new[]{Line(1,10000,true,new(DiscountKind.Percentage,1000)),Line(2,10000,false)},new(DiscountKind.Percentage,2000,1000),0,PayableRounding.None);
