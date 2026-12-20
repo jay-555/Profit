@@ -22,6 +22,34 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
     public Task<IActionResult> ActiveBills(CancellationToken ct, [FromQuery] string? query = null,
         [FromQuery] bool paymentDue = false, [FromQuery] string? cursor = null, [FromQuery] int limit = 30)
         => RunData((t,o,u)=>repository.ActiveBillsAsync(t,o,u,query,paymentDue,cursor,limit,ct));
+    [HttpGet("active-bills/open-by-phone")]
+    [RequirePermission(Permissions.OrdersRead)]
+    [RequirePermission(Permissions.TablesRead)]
+    [RequirePermission(Permissions.GuestsRead)]
+    public Task<IActionResult> OpenBillByPhone(CancellationToken ct, [FromQuery] string? phone = null)
+        => RunData((t,o,u)=>repository.OpenBillByPhoneAsync(t,o,u,phone??"",ct));
+    [HttpGet("session/{sessionId:guid}/visit")]
+    [RequirePermission(Permissions.OrdersRead)]
+    [RequirePermission(Permissions.TablesRead)]
+    public Task<IActionResult> Visit(Guid sessionId, CancellationToken ct)
+        => RunData((t,o,u)=>repository.VisitContextAsync(t,o,u,sessionId,ct));
+    [HttpPost("takeaway")]
+    [RequirePermission(Permissions.OrdersCreate)]
+    [RequirePermission(Permissions.OrdersRead)]
+    [RequirePermission(Permissions.OrdersUpdate)]
+    [RequirePermission(Permissions.MenuRead)]
+    [RequirePermission(Permissions.TablesRead)]
+    public Task<IActionResult> OpenTakeaway(TakeawayOpenRequest request, CancellationToken ct)
+        => RunData((t,o,u)=>repository.OpenTakeawayAsync(t,o,u,request,ct), OrderNotificationMutation.Create);
+    [HttpPost("takeaway/merge")]
+    [RequirePermission(Permissions.OrdersUpdate)]
+    [RequirePermission(Permissions.TablesManage)]
+    public Task<IActionResult> MergeTakeaway(TakeawayMergeRequest request, CancellationToken ct)
+        => RunData((t,o,u)=>repository.MergeTakeawayAsync(t,o,u,request,ct), OrderNotificationMutation.Update);
+    [HttpGet("coupons/{code}")]
+    [RequirePermission(Permissions.BillingCheckout)]
+    public Task<IActionResult> Coupon(string code, CancellationToken ct)
+        => RunData((t,o,u)=>repository.ResolveCouponAsync(t,o,u,code,ct));
     [HttpGet("{id:guid}/events")] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> Events(Guid id,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)
         => RunData((t,o,u)=>repository.EventsAsync(t,o,u,id,offset,limit,ct));
     [HttpGet("session/{sessionId:guid}")] [RequirePermission(Permissions.OrdersRead)] public Task<IActionResult> Session(Guid sessionId,CancellationToken ct,[FromQuery]int offset=0,[FromQuery]int limit=50)

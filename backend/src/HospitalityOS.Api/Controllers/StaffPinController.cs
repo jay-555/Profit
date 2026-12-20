@@ -33,7 +33,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     [HttpGet,Authorize(Policy=PolicyNames.RequireTenant),RequirePermission(Permissions.MembersManage)]
     public async Task<IActionResult> Directory(CancellationToken ct)
     {
-        if(tenant.MembershipRole!="owner" || tenant.TenantId is not Guid tid)return Forbid();
+        if(tenant.TenantId is not Guid tid)return Forbid();
         await using var c=await db.OpenConnectionAsync(ct);
         await using var cmd=new NpgsqlCommand("""
             SELECT p.member_id,p.employee_id,pr.full_name,p.contact_email,m.role,p.temporary,m.is_active
@@ -52,13 +52,15 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     [HttpPost,Authorize(Policy=PolicyNames.RequireTenant),RequirePermission(Permissions.MembersManage)]
     public async Task<IActionResult> Save(Provision input,CancellationToken ct)
     {
-        if(tenant.MembershipRole!="owner" || tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
+        if(tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
+        if(input.MemberId is null && (string.IsNullOrWhiteSpace(input.Name) || input.Role is not ("waiter" or "cashier" or "manager" or "kitchen_staff" or "accountant")))
+            return Problem(statusCode:400,detail:"Enter a name and choose a staff role.");
         await using var c=await db.OpenConnectionAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
         await using var cmd=new NpgsqlCommand("",c,tx);
         cmd.Parameters.AddWithValue("t",tid);
         cmd.Parameters.AddWithValue("actor",uid);
-        cmd.CommandText="SELECT id FROM public.tenant_members WHERE tenant_id=@t AND user_id=@actor AND role='owner' AND is_active FOR SHARE";
+        cmd.CommandText="SELECT id FROM public.tenant_members WHERE tenant_id=@t AND user_id=@actor AND is_active FOR SHARE";
         if(await cmd.ExecuteScalarAsync(ct) is not Guid)return Forbid();
         var code=Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
         cmd.Parameters.AddWithValue("pair",Digest(code));
@@ -77,8 +79,6 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         }
         else
         {
-            if(string.IsNullOrWhiteSpace(input.Name) || input.Role is not ("waiter" or "cashier" or "manager" or "kitchen_staff" or "accountant"))
-                return Problem(statusCode:400,detail:"Enter a name and choose a staff role.");
             cmd.Parameters.AddWithValue("role",input.Role);
             cmd.Parameters.AddWithValue("outlet",input.OutletId);
             cmd.CommandText="""

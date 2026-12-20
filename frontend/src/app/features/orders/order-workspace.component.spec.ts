@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed, discardPeriodicTasks, fakeAsync, tick } from
 import { By } from '@angular/platform-browser';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, throwError } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { Permission, ROLE_PERMISSIONS } from '../../core/models/rbac.models';
@@ -18,24 +18,36 @@ import { OrderWorkspaceStore } from './order-workspace.store';
 describe('OrderWorkspaceComponent checkout gate', () => {
   const permissions = signal<readonly Permission[]>(['billing:read', 'orders:read', 'menu:read', 'tables:read', 'tenant:read']);
   const tenant = signal({ tenantId: 'tenant-1', role: 'cashier', permissions: permissions() });
+  const floor = jasmine.createSpyObj<LiveTablesService>('LiveTablesService', ['get']);
 
   const routeData:{pos:boolean;waiter?:boolean}={pos:false};
+  const realtime={
+    state:()=>'subscribed' as const,
+    invalidate:()=>{},
+    connect:(_tenant:string,_outlet:string,_user:string,changed:()=>void)=>{
+      realtime.invalidate=changed;
+      return ()=>undefined;
+    }
+  };
   beforeEach(async () => {
     routeData.waiter=false;
     routeData.pos=false;
+    realtime.invalidate=()=>{};
     const paramMap = convertToParamMap({ sessionId: 'session-1' });
     const queryParamMap = convertToParamMap({ outlet: 'outlet-1' });
     const order = { id: 'order-1', sessionId: 'session-1', status: 'confirmed' as const, currency: 'INR', version: 1 };
-    const api = jasmine.createSpyObj<OrdersService>('OrdersService', ['list', 'details', 'events', 'sessionSummaries','create','sendRound','addFirstItem']);
+    const api = jasmine.createSpyObj<OrdersService>('OrdersService', ['list', 'details', 'events', 'sessionSummaries','create','sendRound','addFirstItem','visit','add']);
     api.list.and.returnValue(of({ orders: [order], offset: 0, limit: 50, hasMore: false }));
     api.details.and.returnValue(of({ order, items: [], subtotal: 0 }));
     api.events.and.returnValue(of({ events: [], offset: 0, limit: 50, hasMore: false }));
     api.sessionSummaries.and.returnValue(of([]));
+    api.visit.and.returnValue(of({ sessionId: 'session-1', kind: 'dine-in', pickupToken: null, guestCount: 2, tables: [{ areaName: 'Floor', label: '1', guestCount: 2 }] }));
     const http = jasmine.createSpyObj<HttpClient>('HttpClient', ['get']);
     (http.get as unknown as jasmine.Spy).and.callFake((url: string) => of(String(url).includes('effective-prices') ? { variants: [], options: [] } : []));
+    floor.get.and.returnValue(of([{ tableId: 'table-1', areaId: 'area-1', areaName: 'Floor', label: '1', seats: 4, status: 'occupied', version: 1, sessionId: 'session-1', guestCount: 2 }]));
 
     TestBed.overrideComponent(OrderWorkspaceComponent, {
-      set: { providers: [OrderWorkspaceStore, { provide: LiveTablesRealtimeService, useValue: { state: () => 'subscribed', connect: () => () => undefined } }] }
+      set: { providers: [OrderWorkspaceStore, { provide: LiveTablesRealtimeService, useValue: realtime }] }
     });
     await TestBed.configureTestingModule({
       imports: [OrderWorkspaceComponent],
@@ -44,7 +56,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
         PermissionService,
         { provide: OrdersService, useValue: api },
         { provide: HttpClient, useValue: http },
-        { provide: LiveTablesService, useValue: { get: () => of([{ tableId: 'table-1', areaId: 'area-1', areaName: 'Floor', label: '1', seats: 4, status: 'occupied', version: 1, sessionId: 'session-1', guestCount: 2 }]) } },
+        { provide: LiveTablesService, useValue: floor },
         { provide: AuthService, useValue: { user: () => ({ id: 'user-1' }) } },
         { provide: TenantService, useValue: { activeTenant: tenant, activeTenantId: () => tenant().tenantId } },
         { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'outlet-1', tenantId: 'tenant-1', isActive: true }), registerBlocker: () => () => undefined } },
@@ -114,6 +126,125 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     expect(find('app-checkout')).toBe(checkout);
     expect(component.search()).toBe('Paneer');
     expect(requests.calls.count()).toBe(prior + 3);
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
+  it('does not reload a subscribed workspace after 30 seconds', fakeAsync(() => {
+    permissions.set(ROLE_PERMISSIONS.cashier);
+    const fixture=openConfirmedOrder();
+    const api=TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    const prior=api.list.calls.count();
+    const menu=fixture.nativeElement.querySelector('#pos-menu-search');
+    expect(menu).toBeTruthy();
+    tick(30000);
+    fixture.detectChanges();
+    expect(api.list.calls.count()).toBe(prior);
+    expect(fixture.nativeElement.querySelector('#pos-menu-search')).toBe(menu);
+    expect(fixture.nativeElement.textContent).not.toContain('Loading session and menu');
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
+  it('refreshes quantities from a live order update without unmounting the menu', fakeAsync(() => {
+    permissions.set(ROLE_PERMISSIONS.cashier);
+    tenant.set({ tenantId: 'tenant-1', role: 'cashier', permissions: permissions() });
+    const api=TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    const order={ id:'order-1', sessionId:'session-1', status:'draft' as const, currency:'INR', version:1 };
+    const line={ id:'line-1', menuItemId:'paneer', variantId:null, itemName:'Paneer', variantName:null,
+      taxCategory:'standard', unitPrice:125, quantity:1, notes:null, modifiers:[], lineTotal:125 };
+    api.list.and.returnValue(of({ orders:[order], offset:0, limit:50, hasMore:false }));
+    api.details.and.returnValue(of({ order, items:[line], subtotal:125 }));
+    const fixture=TestBed.createComponent(OrderWorkspaceComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    fixture.componentInstance.selectOrder(order.id);
+    tick();
+    fixture.detectChanges();
+    const menu=fixture.nativeElement.querySelector('#pos-menu-search');
+    expect(menu).toBeTruthy();
+    expect(fixture.componentInstance.details()?.items[0].quantity).toBe(1);
+    const updated={ ...order, version:2 };
+    api.list.and.returnValue(of({ orders:[updated], offset:0, limit:50, hasMore:false }));
+    api.details.and.returnValue(of({ order:updated, items:[{ ...line, quantity:2, lineTotal:250 }], subtotal:250 }));
+    realtime.invalidate();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#pos-menu-search')).toBe(menu);
+    expect(fixture.nativeElement.textContent).not.toContain('Loading session and menu');
+    tick();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#pos-menu-search')).toBe(menu);
+    expect(fixture.componentInstance.details()?.items[0].quantity).toBe(2);
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
+  it('delays a live refresh until unsaved notes are discarded', fakeAsync(() => {
+    permissions.set(ROLE_PERMISSIONS.waiter);
+    tenant.set({ tenantId: 'tenant-1', role: 'waiter', permissions: permissions() });
+    const api=TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    const order={ id:'order-1', sessionId:'session-1', status:'draft' as const, currency:'INR', version:1 };
+    const line={ id:'line-1', menuItemId:'paneer', variantId:null, itemName:'Paneer', variantName:null,
+      taxCategory:'standard', unitPrice:125, quantity:1, notes:null, modifiers:[], lineTotal:125 };
+    api.list.and.returnValue(of({ orders:[order], offset:0, limit:50, hasMore:false }));
+    api.details.and.returnValue(of({ order, items:[line], subtotal:125 }));
+    const fixture=TestBed.createComponent(OrderWorkspaceComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    const component=fixture.componentInstance;
+    component.selectOrder(order.id);
+    tick();
+    fixture.detectChanges();
+    component.editNote(component.details()!.items[0],'Hold the chilli');
+    fixture.detectChanges();
+    const prior=api.list.calls.count();
+    realtime.invalidate();
+    fixture.detectChanges();
+    expect(component.remoteDirty()).toBeTrue();
+    expect(component.notesEditing()).toBeTrue();
+    expect(api.list.calls.count()).toBe(prior);
+    expect(fixture.nativeElement.textContent).toContain('Updates are waiting for the current edit to finish.');
+    component.discardEdits();
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    expect(component.remoteDirty()).toBeFalse();
+    expect(api.list.calls.count()).toBeGreaterThan(prior);
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
+  it('shows the loading state on the first workspace read', fakeAsync(() => {
+    permissions.set(ROLE_PERMISSIONS.cashier);
+    tenant.set({ tenantId: 'tenant-1', role: 'cashier', permissions: permissions() });
+    const http=TestBed.inject(HttpClient);
+    (http.get as unknown as jasmine.Spy).and.returnValue(NEVER);
+    const api=TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    api.list.and.returnValue(NEVER);
+    const fixture=TestBed.createComponent(OrderWorkspaceComponent);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Loading session and menu');
+    expect(fixture.nativeElement.querySelector('#pos-menu-search')).toBeNull();
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
+  it('keeps the last workspace when a background refresh fails', fakeAsync(() => {
+    permissions.set(ROLE_PERMISSIONS.cashier);
+    const fixture=openConfirmedOrder();
+    const menu=fixture.nativeElement.querySelector('#pos-menu-search');
+    expect(menu).toBeTruthy();
+    const api=TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    api.list.and.returnValue(throwError(() => new HttpErrorResponse({ status:0 })));
+    realtime.invalidate();
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#pos-menu-search')).toBe(menu);
+    expect(fixture.nativeElement.textContent).toContain('Unable to reach the server');
+    expect(fixture.nativeElement.textContent).not.toContain('Loading session and menu');
     fixture.destroy();
     discardPeriodicTasks();
   }));
@@ -253,6 +384,27 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     discardPeriodicTasks();
   }));
 
+  it('uses session billing on POS for a consolidated dine-in visit', fakeAsync(() => {
+    routeData.pos = true;
+    permissions.set(ROLE_PERMISSIONS.owner);
+    tenant.set({ tenantId: 'tenant-1', role: 'owner', permissions: permissions() });
+    const api = TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    const order = { id: 'order-1', sessionId: 'session-1', status: 'confirmed' as const, currency: 'INR', version: 2 };
+    api.list.and.returnValue(of({ orders: [order], offset: 0, limit: 50, hasMore: false, billingMode: 'session' }));
+    api.details.and.returnValue(of({ order, items: [{ id: 'line-1', menuItemId: 'paneer', variantId: null, itemName: 'Paneer', variantName: null, taxCategory: 'standard', unitPrice: 125, quantity: 1, notes: null, modifiers: [], lineTotal: 125 }], subtotal: 125 }));
+    const http = TestBed.inject(HttpClient);
+    (http.get as unknown as jasmine.Spy).and.callFake((url: string) => {
+      if (String(url).includes('bill-requests')) return of({ items: [], offset: 0, limit: 20 });
+      if (String(url).includes('/estimate')) return of({ sessionId: 'session-1', revision: 'A'.repeat(64), confirmedPayableMinor: 13126 });
+      return of(String(url).includes('effective-prices') ? { variants: [], options: [] } : []);
+    });
+    const fixture = openConfirmedOrder();
+    expect(fixture.debugElement.query(By.css('app-pos-session-billing'))).not.toBeNull();
+    expect(fixture.debugElement.query(By.css('app-checkout'))).toBeNull();
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
   it('starts a session cart with the first valid dish and no empty draft', fakeAsync(() => {
     routeData.pos = true;
     permissions.set(ROLE_PERMISSIONS.owner);
@@ -378,6 +530,90 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     fixture.detectChanges();
     expect(api.details).not.toHaveBeenCalled();
     expect(fixture.componentInstance.details()).toBeNull();
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
+  it('asks to send, discard, or keep editing when POS leaves with unsent items', fakeAsync(() => {
+    routeData.pos = true;
+    permissions.set(ROLE_PERMISSIONS.owner);
+    tenant.set({ tenantId: 'tenant-1', role: 'owner', permissions: permissions() });
+    const api = TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    const draft = { id: 'order-draft', sessionId: 'session-1', status: 'draft' as const, currency: 'INR', version: 1 };
+    api.list.and.returnValue(of({ orders: [draft], offset: 0, limit: 50, hasMore: false }));
+    api.details.and.returnValue(of({
+      order: draft,
+      items: [{ id: 'line-1', menuItemId: 'paneer', variantId: null, itemName: 'Paneer', variantName: null,
+        taxCategory: 'standard', unitPrice: 100, quantity: 1, notes: null, modifiers: [], lineTotal: 100 }],
+      subtotal: 100
+    }));
+    const fixture = TestBed.createComponent(OrderWorkspaceComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    fixture.componentInstance.leavePos();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.leavePrompt()).toBeTrue();
+    expect(fixture.nativeElement.querySelector('.pos-leave-dialog button.book-primary').textContent).toContain('Send to kitchen');
+    expect(fixture.nativeElement.textContent).toContain('Keep editing');
+    fixture.componentInstance.keepEditing();
+    expect(fixture.componentInstance.leavePrompt()).toBeFalse();
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
+  it('shows takeaway pickup details when the visit has no table', fakeAsync(() => {
+    routeData.pos = true;
+    permissions.set(ROLE_PERMISSIONS.owner);
+    tenant.set({ tenantId: 'tenant-1', role: 'owner', permissions: permissions() });
+    const api = TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    api.visit.and.returnValue(of({
+      sessionId: 'session-1', kind: 'takeaway', pickupToken: 'P001', guestCount: 1, tables: []
+    }));
+    api.list.and.returnValue(of({ orders: [], offset: 0, limit: 50, hasMore: false }));
+    floor.get.and.returnValue(of([]));
+    const fixture = TestBed.createComponent(OrderWorkspaceComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Takeaway');
+    expect(fixture.nativeElement.textContent).toContain('Pickup P001');
+    fixture.destroy();
+    discardPeriodicTasks();
+  }));
+
+  it('copies the last sent round into the current draft', fakeAsync(() => {
+    routeData.pos = true;
+    permissions.set(ROLE_PERMISSIONS.owner);
+    tenant.set({ tenantId: 'tenant-1', role: 'owner', permissions: permissions() });
+    const api = TestBed.inject(OrdersService) as jasmine.SpyObj<OrdersService>;
+    const sent = { id: 'order-sent', sessionId: 'session-1', status: 'confirmed' as const, currency: 'INR', version: 2 };
+    const draft = { id: 'order-draft', sessionId: 'session-1', status: 'draft' as const, currency: 'INR', version: 1 };
+    const line = { id: 'line-1', menuItemId: 'paneer', variantId: null, itemName: 'Paneer', variantName: null,
+      taxCategory: 'standard', unitPrice: 100, quantity: 2, notes: 'less spicy', modifiers: [], lineTotal: 200 };
+    api.list.and.returnValue(of({ orders: [sent, draft], offset: 0, limit: 50, hasMore: false }));
+    api.details.and.callFake((_scope, id: string) => of({
+      order: id === draft.id ? draft : sent,
+      items: id === draft.id ? [] : [line],
+      subtotal: id === draft.id ? 0 : 200
+    }));
+    api.add.and.returnValue(of({
+      order: { ...draft, version: 2 },
+      items: [{ ...line, id: 'line-2' }],
+      subtotal: 200
+    }));
+    const fixture = TestBed.createComponent(OrderWorkspaceComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.detectChanges();
+    fixture.componentInstance.selectOrder(draft.id);
+    tick();
+    fixture.detectChanges();
+    void fixture.componentInstance.repeatLastRound();
+    tick();
+    fixture.detectChanges();
+    expect(api.add).toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).toContain('Last round copied into the current cart.');
     fixture.destroy();
     discardPeriodicTasks();
   }));

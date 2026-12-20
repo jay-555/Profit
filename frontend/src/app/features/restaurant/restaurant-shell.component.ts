@@ -235,6 +235,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly accessReady = signal(true);
   private checking = false;
   private destroyed = false;
+  private liveWasOnline = false;
   private readonly liveAccess=inject(RealtimeAccess);
   private readonly authService = inject(AuthService);
   readonly tenantService = inject(TenantService);
@@ -251,7 +252,8 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
 
   constructor() {
     effect(cleanup=>{
-      if(this.liveAccess.online())return;
+      if(this.liveAccess.online()){this.liveWasOnline=true;return;}
+      if(!this.liveWasOnline)return;
       const timer=setInterval(()=>void this.refreshAccess(),60000);
       cleanup(()=>clearInterval(timer));
     });

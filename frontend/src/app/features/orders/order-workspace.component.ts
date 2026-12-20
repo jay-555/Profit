@@ -2,6 +2,7 @@ import { WaiterPayableComponent } from './waiter-payable.component';
 import { WAITER_WORKSPACE_READY } from '../../core/auth/waiter-workspace.guard';
 import { OrderKitchenStatusComponent } from './order-kitchen-status.component';
 import { CheckoutComponent } from './checkout.component';
+import { PosSessionBillingComponent } from '../pos/pos-session-billing.component';
 import { PermissionService } from '../../core/auth/permission.service';
 import { DiningCustomerComponent } from '../live-tables/dining-customer.component';
 import { KotDispatchComponent } from './kot-dispatch.component';
@@ -10,7 +11,7 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { CurrencyPipe, DatePipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Component, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { forkJoin, catchError, of, firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
@@ -26,7 +27,7 @@ import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
 import { ConfirmationAttempt, recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
 
-@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,NgTemplateOutlet,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
+@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,NgTemplateOutlet,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent,PosSessionBillingComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
   templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./order-workspace.pos.css','./order-workspace.pos-dialog.css','./waiter-rounds.css']})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
@@ -130,6 +131,7 @@ export class OrderWorkspaceComponent {
   closeReview(){
     if(this.store.busy()||this.sendingRound())return;
     this.review.set(null);
+    this.leaveAfterSend.set(false);
     if(this.isPos)this.restorePosFocus(this.reviewTrigger);
   }
   private restorePosFocus(trigger?:HTMLElement){
@@ -145,6 +147,7 @@ export class OrderWorkspaceComponent {
   private readonly params=toSignal(this.route.paramMap,{initialValue:this.route.snapshot.paramMap});
   private readonly query=toSignal(this.route.queryParamMap,{initialValue:this.route.snapshot.queryParamMap});
   private readonly api=inject(OrdersService);
+  private readonly router=inject(Router);
   private readonly floor=inject(LiveTablesService);
   private readonly http=inject(HttpClient);
   readonly session=computed(()=>this.params().get('sessionId')??'');
@@ -152,7 +155,9 @@ export class OrderWorkspaceComponent {
     const scope=this.store.scope(),session=this.session();
     return this.permissions.hasAllPermissions(['orders:read','menu:read','tables:read'])&&scope&&session&&this.query().get('outlet')===scope.outletId?{scope,session}:null;
   });
-  private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[]}|null>(null);
+  private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[];visitKind:'dine-in'|'takeaway';pickupToken:string|null}|null>(null);
+  readonly leavePrompt=signal(false);
+  private readonly leaveAfterSend=signal(false);
   private readonly failure=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;message:string}|null>(null);
   private readonly reload=signal(0);
   readonly requestEnabled=computed(()=>(this.permissions.permissions() as readonly string[]).includes('dining:bill_request'));
@@ -189,6 +194,11 @@ export class OrderWorkspaceComponent {
   private readonly firstItemAttempt=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>; request:FirstOrderItem}|null>(null);
   readonly pendingFirstItem=computed(()=>{const attempt=this.firstItemAttempt();return attempt?.context===this.context()?attempt:null;});
   readonly atomicEntry=computed(()=>this.current()?.page.billingMode==='session');
+  readonly sessionBilling=computed(()=>this.atomicEntry()&&this.current()?.visitKind!=='takeaway');
+  readonly billingDesk=computed(()=>{
+    const scope=this.store.scope();
+    return scope?{tenantId:scope.tenantId,outletId:scope.outletId,userId:scope.userId}:null;
+  });
   readonly unifiedDispatch=computed(()=>this.current()?.page.unifiedDispatch===true);
   readonly canSendRound=computed(()=>!this.unifiedDispatch()||this.permissions.hasPermission('kot:create'));
   readonly storageError=signal('');
@@ -211,6 +221,52 @@ export class OrderWorkspaceComponent {
   @HostListener('window:beforeunload',['$event'])
   beforeUnload(event:BeforeUnloadEvent){if(!this.canLeave()){event.preventDefault();event.returnValue='';}}
   discardEdits(){if(this.store.busy())return;this.noteDrafts.set({});this.customization.set(null);this.review.set(null);}
+  readonly hasUnsentDraft=computed(()=>this.details()?.order.status==='draft'&&(this.details()?.items.length??0)>0);
+  leavePos(){
+    if(!this.isPos)return;
+    if(this.hasUnsentDraft()||this.unsaved()){this.leavePrompt.set(true);return;}
+    void this.routerNavigatePos();
+  }
+  keepEditing(){this.leavePrompt.set(false);}
+  async sendAndLeave(){
+    this.leavePrompt.set(false);
+    if(!this.hasUnsentDraft()){await this.routerNavigatePos();return;}
+    this.leaveAfterSend.set(true);
+    this.beginReview('confirm');
+  }
+  async discardAndLeave(){
+    const d=this.details();
+    this.leavePrompt.set(false);
+    if(d?.order.status==='draft'&&this.canCancel()){
+      await this.store.cancel('Left without sending');
+      if(this.details()?.order.status==='draft'||this.store.recoveryRequired())return;
+    }
+    await this.routerNavigatePos();
+  }
+  private async finishLeaveAfterSend(){
+    if(!this.leaveAfterSend()||this.hasUnsentDraft()||this.store.recoveryRequired())return;
+    this.leaveAfterSend.set(false);
+    await this.routerNavigatePos();
+  }
+  private async routerNavigatePos(){
+    const outlet=this.query().get('outlet');
+    await this.router.navigate(['/pos'], outlet?{queryParams:{outlet}}:{});
+  }
+  async repeatLastRound(){
+    const ctx=this.context();
+    const last= [...this.orders()].reverse().find(order=>order.status==='confirmed');
+    if(!ctx||!last||this.unsaved()||this.store.busy())return;
+    if(this.details()?.order.status!=='draft'){
+      if(this.roundBlock())return;
+      await this.createDraft(true);
+    }
+    if(this.details()?.order.status!=='draft')return;
+    const previous=await firstValueFrom(this.api.details(ctx.scope,last.id));
+    for(const line of previous.items){
+      await this.store.add(crypto.randomUUID(),line.menuItemId,line.quantity,line.notes,line.variantId,line.modifiers.map(mod=>mod.modifierOptionId).filter((id):id is string=>!!id),line.lineTotal/line.quantity);
+    }
+    this.feedback.set('Last round copied into the current cart.');
+  }
 
   beginReview(action:'confirm'|'cancel',trigger?:EventTarget|null){
     const d=this.details(),context=this.context();
@@ -246,6 +302,7 @@ export class OrderWorkspaceComponent {
     if(this.context()===ctx&&this.details()?.order.id===review.id&&this.details()?.order.status===expected&&!this.store.recoveryRequired()){
       if(this.isWaiter&&!this.clearConfirmation(ctx))return;
       this.feedback.set(this.isWaiter&&expected==='confirmed'?'Order confirmed. Kitchen dispatch is a separate action.':'Order '+expected+'.');
+      if(expected==='confirmed')await this.finishLeaveAfterSend();
     }
   }
   async retryRoundSend(){
@@ -265,6 +322,7 @@ export class OrderWorkspaceComponent {
       this.kitchenChecked.set(false);this.kitchenRevision.update(n=>n+1);
       this.remoteDirty.set(false);this.reload.update(n=>n+1);
       this.feedback.set('Round sent to kitchen.');
+      await this.finishLeaveAfterSend();
     }catch(error){
       if(this.destroyed||this.context()!==context)return;
       if(error instanceof HttpErrorResponse&&[400,404,409].includes(error.status)){
@@ -546,8 +604,7 @@ export class OrderWorkspaceComponent {
       const invalidate=()=>{if(this.context()===ctx){this.remoteDirty.set(true);if(this.isWaiter)this.customerConfirmed.set(false);}};
       const kitchenChanged=()=>{if(this.context()===ctx){this.kitchenChecked.set(false);this.kitchenRevision.update(n=>n+1);}};
       const stop=this.realtime.connect(ctx.scope.tenantId,ctx.scope.outletId,ctx.scope.userId,invalidate,invalidate,kitchenChanged);
-      const timer=setInterval(()=>{invalidate();kitchenChanged();},30000);
-      cleanup(()=>{clearInterval(timer);stop();});
+      cleanup(()=>stop());
     });
     effect(()=>{
       const ctx=this.context(),dirty=this.remoteDirty(),blocked=this.initializingCart()||this.store.busy()||this.store.loading()||this.workspaceLoading()||!!this.review()||!!this.customization()||this.notesEditing()||!!this.pendingCreate()||this.store.recoveryRequired();
@@ -586,7 +643,7 @@ export class OrderWorkspaceComponent {
     });
     effect(cleanup=>{
       const ctx=this.context();this.reload();const offset=this.pageOffset();
-      // A subscription refresh removes the workspace while the scoped reads run.
+      // Keep the current workspace mounted during a same-context refresh.
       // Resume only the same visit's shortcut, without stealing focus from another control.
       const resume=untracked(()=>{
         if(!this.isWaiter||!ctx||this.current()?.context!==ctx)return;
@@ -595,7 +652,11 @@ export class OrderWorkspaceComponent {
         return this.pendingJump??['#pos-menu-search','#session-orders-panel h2','#selected-round']
           .find(selector=>root.querySelector(selector)===active);
       });
-      untracked(()=>{this.result.set(null);this.failure.set(null);this.workspaceLoading.set(!!ctx);});
+      const keep=untracked(()=>this.current());
+      untracked(()=>{
+        if(!keep){this.result.set(null);this.failure.set(null);}
+        this.workspaceLoading.set(!!ctx);
+      });
       if(!ctx)return;
       const headers={'X-Tenant-Id':ctx.scope.tenantId,'X-Outlet-Id':ctx.scope.outletId};
       const base=environment.apiBaseUrl+'/tenants/current/menu';
@@ -604,17 +665,21 @@ export class OrderWorkspaceComponent {
         items:this.http.get<MenuItem[]>(base+'/items',{headers,params:{outletId:ctx.scope.outletId}}),
         prices:this.http.get<EffectivePrices>(environment.apiBaseUrl+'/tenants/current/orders/effective-prices',{headers}),
         page:this.api.list(ctx.scope,ctx.session,offset),
-        floor:this.floor.get(ctx.scope.tenantId,ctx.scope.outletId)
+        floor:this.floor.get(ctx.scope.tenantId,ctx.scope.outletId),
+        visit:this.api.visit(ctx.scope,ctx.session).pipe(catchError(()=>of(null)))
       }).subscribe({next:r=>{
         if(this.context()!==ctx)return;
         this.workspaceLoading.set(false);
+        const visit=r.visit;
         const tables=r.floor.filter(t=>t.sessionId===ctx.session&&t.status==='occupied');
-        if(!tables.length){this.failure.set({context:ctx,message:'This dining session is no longer active in the selected outlet.'});return;}
+        const takeaway=visit?.kind==='takeaway';
+        if(!tables.length&&!takeaway){this.result.set(null);this.failure.set({context:ctx,message:'This dining session is no longer active in the selected outlet.'});return;}
         try{
           const menu=this.isWaiter?browseWaiterMenu(r.categories,r.items,ctx.scope,r.prices):browseMenu(r.categories,r.items,ctx.scope,r.prices);
-          this.result.set({context:ctx,menu,page:r.page,tables});
+          this.failure.set(null);
+          this.result.set({context:ctx,menu,page:r.page,tables:tables.length?tables:[{tableId:'takeaway',areaId:'counter',areaName:'Counter',label:visit?.pickupToken?('Pickup '+visit.pickupToken):'Takeaway',seats:1,status:'occupied',version:1,sessionId:ctx.session,guestCount:visit?.guestCount??1}],visitKind:takeaway?'takeaway':'dine-in',pickupToken:visit?.pickupToken??null});
           if(resume)this.scrollToControl(resume,true);
-        }catch{this.failure.set({context:ctx,message:'Menu pricing could not be verified. Refresh workspace before ordering.'});}
+        }catch{this.result.set(null);this.failure.set({context:ctx,message:'Menu pricing could not be verified. Refresh workspace before ordering.'});}
       },error:e=>{if(this.context()===ctx){this.workspaceLoading.set(false);this.failure.set({context:ctx,message:orderError(e)});}}});
       cleanup(()=>sub.unsubscribe());
     });

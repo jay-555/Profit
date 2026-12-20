@@ -51,4 +51,19 @@ describe('OrdersService',()=>{
     api.confirm(scope,'order',4).subscribe();
     const pos=http.expectOne(url+'/order/confirm');expect(pos.request.body).toEqual({version:4});pos.flush({});
   });
+  it('opens a takeaway sale and looks up an open bill by phone',()=>{
+    api.openTakeaway(scope,'op-1',null).subscribe();
+    const takeaway=http.expectOne(url+'/takeaway');
+    expect(takeaway.request.method).toBe('POST');
+    expect(takeaway.request.body).toEqual({operationId:'op-1',customer:null});
+    takeaway.flush({operationId:'op-1',sessionId:'session',pickupToken:'P001'});
+    api.openBillByPhone(scope,'+919999999999').subscribe();
+    const phone=http.expectOne(r=>r.url===url+'/active-bills/open-by-phone');
+    expect(phone.request.params.get('phone')).toBe('+919999999999');
+    phone.flush({match:null});
+    api.visit(scope,'session').subscribe();
+    http.expectOne(url+'/session/session/visit').flush({sessionId:'session',kind:'takeaway',pickupToken:'P001',guestCount:1,tables:[]});
+    api.coupon(scope,'SAVE10').subscribe();
+    http.expectOne(url+'/coupons/SAVE10').flush({code:'SAVE10',kind:'percentage',value:1000,minSubtotalMinor:0});
+  });
 });

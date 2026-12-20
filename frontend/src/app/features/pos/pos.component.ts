@@ -13,6 +13,9 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { ActiveBillsComponent } from './active-bills.component';
+import { OrdersService } from '../../core/tenant/orders.service';
+import { OpenBillMatch } from '../../core/models/order.models';
+import { normalizeDiningCustomer } from '../../core/tenant/dining-customer-rules';
 
 @Component({selector:'app-pos',standalone:true,imports:[RouterLink,DiningCustomerComponent,FloorFilterComponent,PageStateComponent,ActiveBillsComponent],templateUrl:'./pos.component.html',styleUrl:'./pos.component.css',changeDetection:ChangeDetectionStrategy.Eager})
 export class PosComponent {
@@ -26,9 +29,11 @@ export class PosComponent {
    return this.allowed()&&outlet?.isActive&&outlet.tenantId===tenant&&user?JSON.stringify([tenant,outlet.id,user,this.tenant.accessRevision?.()??0,this.outlets.selectionRevision?.()??0]):null;
  });
  private readonly api=inject(LiveTablesService);
+ private readonly orders=inject(OrdersService);
  private readonly router=inject(Router);
  readonly diningScope=computed<DiningCustomerScope|null>(()=>{const o=this.outlets.selected();const t=this.tenant.activeTenantId();return this.scope()&&o&&t?{tenantId:t,outletId:o.id}:null;});
  readonly canOpen=computed(()=>this.permissions.hasPermission('tables:manage'));
+ readonly canTakeaway=computed(()=>this.permissions.hasAllPermissions(['orders:create','orders:update','menu:read']));
  readonly canReadBilling=computed(()=>this.permissions.hasPermission('billing:read'));
  readonly canReadCustomer=computed(()=>this.permissions.hasAllPermissions(['tables:read','guests:read']));
  readonly sessionCustomerState=signal<{key:string;state:'loading'|'ready'|'error';customer:DiningCustomer|null}|null>(null);
@@ -70,15 +75,19 @@ export class PosComponent {
  readonly customerBlocked=signal(false);
  readonly opening=signal(false);
  readonly diningNotice=signal('');
+ readonly wizard=signal<'choose'|'dine-in'|'takeaway'>('choose');
+ readonly openBill=signal<OpenBillMatch|null>(null);
+ readonly wizardNotice=signal('');
  private generation=0;
+ private phoneGeneration=0;
  private destroyed=false;
  readonly table=signal('');
  constructor(){
-   effect(()=>{this.scope();untracked(()=>{this.view.set('bills');this.reset();this.clearFilters();this.floorState.set(null);this.diningNotice.set('');});});
-   effect(()=>{const scope=this.scope(),view=this.view();if(scope&&view!=='bills')untracked(()=>void this.refreshFloor());});
+   effect(()=>{this.scope();untracked(()=>{this.view.set('bills');this.reset();this.clearFilters();this.floorState.set(null);this.diningNotice.set('');this.closeWizard();});});
+   effect(()=>{const scope=this.scope(),view=this.view(),wizard=this.wizard();if(scope&&(view!=='bills'||wizard==='dine-in'))untracked(()=>void this.refreshFloor());});
    effect(()=>{this.sessionCustomerKey();untracked(()=>void this.refreshSessionCustomer());});
    const release=this.outlets.registerBlocker(()=>this.opening());
-   inject(DestroyRef).onDestroy(()=>{this.destroyed=true;this.generation++;this.customerReadGeneration++;release();});
+   inject(DestroyRef).onDestroy(()=>{this.destroyed=true;this.generation++;this.customerReadGeneration++;this.phoneGeneration++;release();});
  }
  reset(){if(this.opening())return;this.customer.set(null);this.customerBlocked.set(false);this.guests.set(1);this.table.set('');}
  clearFilters(){this.query.set('');this.area.set('');this.status.set('all');}
@@ -87,10 +96,89 @@ export class PosComponent {
    this.reset();this.clearFilters();
    this.view.set(view);
  }
- chooseDineIn(dialog:HTMLDialogElement){
+ openNewOrder(dialog:HTMLDialogElement){
+   if(!this.canOpen()&&!this.canTakeaway())return;
+   this.closeWizard();
+   dialog.showModal();
+ }
+ closeWizard(){
+   this.wizard.set('choose');
+   this.openBill.set(null);
+   this.wizardNotice.set('');
+   this.reset();
+ }
+ chooseDineIn(dialog?:HTMLDialogElement){
    if(!this.canOpen())return;
+   this.wizard.set('dine-in');
+   this.wizardNotice.set('');
+   this.table.set('');
+   if(dialog&&!dialog.open)dialog.showModal();
+ }
+ chooseTakeaway(){
+   if(!this.canTakeaway())return;
+   this.wizard.set('takeaway');
+   this.wizardNotice.set('');
+   this.table.set('');
+ }
+ pickWizardTable(tableId:string){
+   const row=this.rows().find(t=>t.tableId===tableId);
+   if(!row||row.status==='cleaning'||this.opening())return;
+   this.table.set(tableId);
+   this.guests.set(1);
+   this.wizardNotice.set('');
+ }
+ async addToOccupiedBill(dialog:HTMLDialogElement){
+   const table=this.selectedTable(),outlet=this.outlets.selected()?.id;
+   if(!table?.sessionId||table.status!=='occupied'||!outlet)return;
    dialog.close();
-   this.showView('seat');
+   this.closeWizard();
+   await this.router.navigate(['/pos/session',table.sessionId],{queryParams:{outlet}});
+ }
+ async addToMatchedBill(dialog:HTMLDialogElement){
+   const match=this.openBill(),outlet=this.outlets.selected()?.id;
+   if(!match||!outlet)return;
+   dialog.close();
+   this.closeWizard();
+   await this.router.navigate(['/pos/session',match.sessionId],{queryParams:{outlet,order:match.orderId,section:'cart'}});
+ }
+ async lookupOpenBill(phone:string){
+   const ctx=this.diningScope(),normalized=normalizeDiningCustomer(phone,'')?.phone;
+   const seq=++this.phoneGeneration;
+   this.openBill.set(null);
+   if(!ctx||!normalized||!this.canReadCustomer())return;
+   try{
+     const result=await firstValueFrom(this.orders.openBillByPhone({tenantId:ctx.tenantId,outletId:ctx.outletId},normalized));
+     if(this.destroyed||seq!==this.phoneGeneration)return;
+     this.openBill.set(result?.match??null);
+   }catch{
+     if(!this.destroyed&&seq===this.phoneGeneration)this.openBill.set(null);
+   }
+ }
+ async startTakeaway(dialog:HTMLDialogElement){
+   const ctx=this.diningScope(),scope=this.scope();
+   if(!ctx||!scope||!this.canTakeaway()||this.opening()||(this.canCustomer()&&this.customerBlocked()))return;
+   this.opening.set(true);this.wizardNotice.set('');
+   try{
+     const receipt=await firstValueFrom(this.orders.openTakeaway(
+       {tenantId:ctx.tenantId,outletId:ctx.outletId},crypto.randomUUID(),this.canCustomer()?this.customer():null));
+     if(this.scope()!==scope||this.destroyed)return;
+     if(!receipt?.sessionId||!receipt.pickupToken)throw new Error('Takeaway receipt could not be verified.');
+     dialog.close();
+     this.closeWizard();
+     await this.router.navigate(['/pos/session',receipt.sessionId],{queryParams:{outlet:ctx.outletId}});
+   }catch(error){
+     if(this.scope()===scope&&!this.destroyed){
+       const detail=error instanceof HttpErrorResponse?extractApiErrorInfo(error).message:'';
+       this.wizardNotice.set(detail||'Takeaway could not be started. Refresh and retry.');
+     }
+   }finally{if(!this.destroyed)this.opening.set(false);}
+ }
+ async seatFromWizard(dialog:HTMLDialogElement){
+   await this.openSession();
+   if(!this.diningNotice()&&this.view()==='bills'){
+     dialog.close();
+     this.closeWizard();
+   }
  }
  private matchesArea(table:LiveTable){return !this.area()||table.areaId===this.area()||table.areaName===this.area();}
  selectTable(value:string){
@@ -132,7 +220,7 @@ export class PosComponent {
        }
      } else {
        await firstValueFrom(this.api.change(ctx.tenantId,ctx.outletId,t.tableId,'open',t.version,guests,customer));
-       if(this.scope()===scope && !this.destroyed && this.view()==='seat'){
+       if(this.scope()===scope && !this.destroyed && (this.view()==='seat'||this.wizard()==='dine-in')){
          await this.refreshFloor();
          const seated=this.rows().find(row=>row.tableId===t.tableId && row.status==='occupied');
          if(seated?.sessionId && this.scope()===scope && !this.destroyed){
@@ -147,6 +235,7 @@ export class PosComponent {
      if(this.scope()===scope&&!this.destroyed){
        const detail=error instanceof HttpErrorResponse?extractApiErrorInfo(error).message:'';
        this.diningNotice.set(detail||'Session opening could not be confirmed. Review refreshed table state before retrying.');
+       this.wizardNotice.set(this.diningNotice());
      }
    }
    finally{this.opening.set(false);if(this.scope()===scope&&!this.destroyed){if(!t.orderSeatingEnabled)this.customer.set(null);await this.refreshFloor();}else if(!this.destroyed){this.reset();void this.refreshFloor();}}

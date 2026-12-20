@@ -101,6 +101,7 @@ public sealed partial class OrderRepository
                     """);
                 create.Parameters.AddWithValue("order", orderId);
                 await create.ExecuteNonQueryAsync(ct);
+                await SetOrderTypeAsync(SessionSql, session, ct);
             }
 
             var result = await ChangeItemInTransactionAsync(connection, tx, tenant, outlet, actor, orderId,

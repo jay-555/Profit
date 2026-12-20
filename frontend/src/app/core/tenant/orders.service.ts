@@ -1,8 +1,9 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { environment } from '../../../environments/environment';
-import { ActiveBillPage } from '../models/order.models';
+import { ActiveBillPage, CouponOffer, OpenBillMatch, TakeawayOpenReceipt, VisitContext } from '../models/order.models';
 import { OrderAuditPage, SessionOrderSummary, CustomizeOrderItem, AddOrderItem, OrderDetails, OrderHeader, OrderPage, OrderScope, UpdateOrderItem, FirstOrderItem, FirstOrderItemReceipt, OrderRoundReceipt, SendOrderRound } from '../models/order.models';
+import { DiningCustomer } from './live-tables.service';
 
 @Injectable({providedIn:'root'})
 export class OrdersService {
@@ -22,6 +23,23 @@ export class OrdersService {
       params: {query,paymentDue,...(cursor ? {cursor} : {})}
     });
   }
+  openBillByPhone(scope: OrderScope, phone: string) {
+    return this.http.get<{match: OpenBillMatch | null}>(this.url+'/active-bills/open-by-phone',{
+      ...this.options(scope), params: {phone}
+    });
+  }
+  visit(scope: OrderScope, sessionId: string) {
+    return this.http.get<VisitContext>(this.url+'/session/'+encodeURIComponent(sessionId)+'/visit', this.options(scope));
+  }
+  openTakeaway(scope: OrderScope, operationId: string, customer: DiningCustomer | null) {
+    return this.http.post<TakeawayOpenReceipt>(this.url+'/takeaway', {operationId, customer}, this.options(scope));
+  }
+  mergeTakeaway(scope: OrderScope, sourceSessionId: string, targetSessionId: string) {
+    return this.http.post<{sourceSessionId: string; targetSessionId: string}>(this.url+'/takeaway/merge', {sourceSessionId, targetSessionId}, this.options(scope));
+  }
+  coupon(scope: OrderScope, code: string) {
+    return this.http.get<CouponOffer>(this.url+'/coupons/'+encodeURIComponent(code), this.options(scope));
+  }
   sessionSummaries(scope:OrderScope,sessionIds:string[]) {
     return this.http.post<SessionOrderSummary[]>(this.url+'/session-summaries',{sessionIds},this.options(scope));
   }
@@ -30,6 +48,9 @@ export class OrdersService {
   }
   kitchenTickets(scope:OrderScope,id:string) {
     return this.http.get<unknown>(environment.apiBaseUrl+'/tenants/current/kot/orders/'+encodeURIComponent(id)+'/tickets',this.options(scope));
+  }
+  serveTicket(scope:OrderScope,ticketId:string,version:number) {
+    return this.http.post(environment.apiBaseUrl+'/tenants/current/kot/tickets/'+encodeURIComponent(ticketId)+'/serve',{version},this.options(scope));
   }
   details(scope:OrderScope,id:string) { return this.http.get<OrderDetails>(this.order(id),this.options(scope)); }
   create(scope:OrderScope,orderId:string,sessionId:string,requireNoDraft=false) {

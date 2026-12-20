@@ -1,4 +1,4 @@
-import {Component,computed,inject,input,signal,HostListener,DestroyRef} from '@angular/core';
+import {Component,computed,effect,inject,input,signal,untracked,HostListener,DestroyRef} from '@angular/core';
 import {HttpClient,HttpErrorResponse} from '@angular/common/http';
 import {CurrencyPipe,DatePipe} from '@angular/common';
 import {RouterLink} from '@angular/router';
@@ -28,6 +28,7 @@ import {DeskScope,QueueRow,SessionPreview,operationKey,uuid,validRow,validPrevie
 export class SessionDeskComponent {
  readonly scope=input.required<DeskScope>();
  readonly sessionId=input<string>();
+ readonly autoLoad=input(false);
  private readonly permissions=inject(PermissionService);
  readonly collect=computed(()=>this.permissions.hasPermission('payments:collect'));
  readonly settleAllowed=computed(()=>this.collect()&&(this.permissions.permissions() as readonly string[]).includes('billing:settle'));
@@ -39,7 +40,13 @@ export class SessionDeskComponent {
  readonly ledger=signal<Ledger|null>(null);readonly busy=signal(false);readonly message=signal('');
  readonly offline=signal(!navigator.onLine);
  private generation=0;
- constructor(){inject(DestroyRef).onDestroy(()=>this.generation++);}
+ constructor(){
+  inject(DestroyRef).onDestroy(()=>this.generation++);
+  effect(()=>{
+   const session=this.sessionId();
+   if(this.autoLoad()&&session)untracked(()=>void this.load(0));
+  });
+ }
  private get options(){const s=this.scope();return {headers:{'X-Tenant-Id':s.tenantId,'X-Outlet-Id':s.outletId}};}
  private get<T>(path:string){return firstValueFrom(this.http.get<T>(this.base+path,this.options).pipe(timeout(15000)));}
  private post<T>(r:QueueRow,action:string,body:unknown){

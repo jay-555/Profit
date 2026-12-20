@@ -42,8 +42,11 @@ describe('Dine-in POS', () => {
     api.get.and.returnValue(of([available, occupied, cleaning]));
     api.change.and.returnValue(of(undefined));
     api.seatForOrder.and.resolveTo('seated-session');
-    orders = jasmine.createSpyObj('OrdersService', ['activeBills']);
+    orders = jasmine.createSpyObj('OrdersService', ['activeBills', 'openBillByPhone', 'openTakeaway', 'list', 'details', 'events', 'visit']);
     orders.activeBills.and.returnValue(of({ rows: [], nextCursor: null }));
+    orders.openBillByPhone.and.returnValue(of({ match: null }));
+    orders.list.and.returnValue(of({ orders: [], offset: 0, limit: 50, hasMore: false }));
+    orders.visit.and.returnValue(of({ sessionId: 'order-session', kind: 'dine-in', pickupToken: null, guestCount: 2, tables: [] }));
     TestBed.configureTestingModule({
       imports: [PosComponent],
       providers: [
@@ -74,7 +77,7 @@ describe('Dine-in POS', () => {
     expect(fixture.nativeElement.textContent).toContain('There are no active bills for this outlet.');
     const dialog = fixture.nativeElement.querySelector('dialog.new-order-dialog') as HTMLDialogElement;
     spyOn(dialog, 'showModal').and.callFake(() => dialog.setAttribute('open', ''));
-    fixture.nativeElement.querySelector('.book-primary').click();
+    fixture.nativeElement.querySelector('.new-order').click();
     fixture.detectChanges();
     expect(dialog.open).toBeTrue();
     expect(dialog.textContent).toContain('Takeaway');
@@ -82,8 +85,49 @@ describe('Dine-in POS', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(pos.view()).toBe('seat');
-    expect(fixture.nativeElement.textContent).toContain('Choose a table');
+    expect(pos.wizard()).toBe('dine-in');
+    expect(dialog.textContent).toContain('Choose a table');
+  });
+
+  it('adds items to an occupied table from the new-order wizard', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigate').and.resolveTo(true);
+    const dialog = fixture.nativeElement.querySelector('dialog.new-order-dialog') as HTMLDialogElement;
+    spyOn(dialog, 'showModal').and.callFake(() => dialog.setAttribute('open', ''));
+    spyOn(dialog, 'close').and.callFake(() => dialog.removeAttribute('open'));
+    pos.openNewOrder(dialog);
+    pos.chooseDineIn();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    pos.pickWizardTable('b');
+    fixture.detectChanges();
+    expect(dialog.textContent).toContain('Add to bill');
+    await pos.addToOccupiedBill(dialog);
+    expect(router.navigate).toHaveBeenCalledWith(['/pos/session', 'order-session'], { queryParams: { outlet: 'north' } });
+  });
+
+  it('offers to add to an open bill when the phone already has one', async () => {
+    orders.openBillByPhone.and.returnValue(of({
+      match: { sessionId: 'matched-session', orderId: 'matched-order', orderNumber: 'MATCHED01', type: 'dine-in', tables: 'Table 2', customerName: 'Kavya' }
+    }));
+    pos.chooseTakeaway();
+    await pos.lookupOpenBill('9999999999');
+    fixture.detectChanges();
+    expect(pos.openBill()?.orderNumber).toBe('MATCHED01');
+    expect(orders.openBillByPhone).toHaveBeenCalled();
+  });
+
+  it('starts a takeaway sale and opens the workspace', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigate').and.resolveTo(true);
+    orders.openTakeaway.and.returnValue(of({ operationId: 'op', sessionId: 'takeaway-session', pickupToken: 'P001' }));
+    const dialog = fixture.nativeElement.querySelector('dialog.new-order-dialog') as HTMLDialogElement;
+    spyOn(dialog, 'close').and.callFake(() => dialog.removeAttribute('open'));
+    pos.chooseTakeaway();
+    await pos.startTakeaway(dialog);
+    expect(orders.openTakeaway).toHaveBeenCalled();
+    expect(router.navigate).toHaveBeenCalledWith(['/pos/session', 'takeaway-session'], { queryParams: { outlet: 'north' } });
   });
 
   it('uses area tabs to show only that area’s tables', async () => {
@@ -141,15 +185,15 @@ describe('Dine-in POS', () => {
     await openTables();
     (cards()[1].parentElement?.querySelector('.table-details') as HTMLButtonElement).click();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('a').textContent).toContain('Resume order');
-    expect(fixture.nativeElement.querySelector('a').getAttribute('href'))
+    expect(fixture.nativeElement.querySelector('a[href*="/pos/session/"]').textContent).toContain('Resume order');
+    expect(fixture.nativeElement.querySelector('a[href*="/pos/session/"]').getAttribute('href'))
       .toContain('/pos/session/order-session?outlet=north');
     selected.set({ ...outlet, id: 'south', name: 'South' });
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
     expect(pos.view()).toBe('bills');
-    expect(fixture.nativeElement.querySelector('a')).toBeNull();
+    expect(fixture.nativeElement.querySelector('a[href*="/pos/session/"]')).toBeNull();
     await openTables();
     expect(api.get).toHaveBeenCalledWith('brand', 'south');
   });

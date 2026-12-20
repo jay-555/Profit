@@ -155,7 +155,7 @@ public sealed partial class OrderRepository
             var result=await work(c,tx);
             if(result.StatusCode==200) await tx.CommitAsync(ct);
             return result;
-        }catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Order schema unavailable.");}
+        }catch(PostgresException e) when(e.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn){return new(503,Error:"Order schema unavailable.");}
          catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:"Concurrent order conflict.");}
     }
     private static NpgsqlCommand Scoped(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,string sql){

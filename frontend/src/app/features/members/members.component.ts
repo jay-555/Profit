@@ -2,7 +2,7 @@ import { StaffPinComponent } from './staff-pin.component';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { EmployeeDetailsComponent } from './employee-details.component';
 import { EmployeeInvitationsComponent } from './employee-invitations.component';
-import { Component, untracked, computed, inject, signal, DestroyRef, effect, ChangeDetectionStrategy } from '@angular/core';
+import { Component, untracked, computed, inject, signal, DestroyRef, effect, ChangeDetectionStrategy, viewChild } from '@angular/core';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { FormsModule } from '@angular/forms';
@@ -23,6 +23,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 export class MembersComponent {
   private readonly membersService = inject(TenantMembersService);
   readonly permissionService = inject(PermissionService);
+  readonly pins=viewChild(StaffPinComponent);
 
   readonly tenant = inject(TenantService);
   private readonly auth = inject(AuthService);
@@ -72,8 +73,8 @@ export class MembersComponent {
   );
   constructor() {
     effect(() => {
-      this.tenant.activeTenantId(); this.auth.user()?.id;
-      const canManage = this.permissionService.hasTenantPermission('members:manage');
+      this.tenant.activeTenantId(); this.tenant.accessRevision?.(); this.auth.user()?.id;
+      const canManage = untracked(() => this.permissionService.hasTenantPermission('members:manage'));
       const request = ++this.rolesRequest;
       this.tenantRevision++;
       this.panel.set('directory');
@@ -87,7 +88,7 @@ export class MembersComponent {
       this.search.set('');
       this.statusFilter.set('all');
       this.roleFilter.set('');
-      if (this.tenant.activeTenantId() && this.auth.user()?.id && this.permissionService.hasTenantPermission('members:read')) untracked(() => void this.loadMembers());
+      if (this.tenant.activeTenantId() && this.auth.user()?.id && untracked(() => this.permissionService.hasTenantPermission('members:read'))) untracked(() => void this.loadMembers());
       this.assignableRoles.set([]);
       this.newMemberRole = '';
       this.closeAssignments();

@@ -5,21 +5,66 @@
      <div class="book-actions">
        @if(view()==='bills'){<button type="button" (click)="showView('tables')">Tables</button>}
        @else {<button type="button" [disabled]="opening()" (click)="showView('bills')">Back to active bills</button>}
-       <button type="button" class="book-primary" [disabled]="!canOpen() || opening()" (click)="newOrderDialog.showModal()">+ New order</button>
      </div>
-   }
+    }
  </header>
- <dialog #newOrderDialog class="new-order-dialog" aria-labelledby="new-order-title">
-   <div class="new-order-heading"><h2 id="new-order-title">New order</h2><button type="button" aria-label="Close new order" (click)="newOrderDialog.close()">×</button></div>
-   <button class="order-type" type="button" [disabled]="!canOpen()" (click)="chooseDineIn(newOrderDialog)"><strong>Dine-in</strong><span>Choose a table</span></button>
-   <button class="order-type" type="button" disabled><strong>Takeaway</strong><span>Pickup workflow pending</span></button>
-   <button class="order-type" type="button" disabled><strong>Delivery</strong><span>Coming later</span></button>
- </dialog>
  @if(!allowed()){<p role="alert">POS access is unavailable.</p>}
  @else if(!scope()){<section class="book-card"><h2>{{outlets.loading()?'Loading outlet…':'Select an outlet'}}</h2><p>Choose an accessible outlet using the restaurant header.</p>@if(outlets.error()){<p role="alert">{{outlets.error()}}</p>}</section>}
  @else if(view()==='bills'){
+   <button type="button" class="new-order" [disabled]="(!canOpen() && !canTakeaway()) || opening()" (click)="openNewOrder(newOrderDialog)">+ New Order</button>
+   <dialog #newOrderDialog class="new-order-dialog" aria-labelledby="new-order-title" (close)="closeWizard()">
+     <div class="new-order-heading"><h2 id="new-order-title">New order</h2><button type="button" aria-label="Close new order" (click)="newOrderDialog.close()">×</button></div>
+     @if(wizard()==='choose'){
+       <div class="order-types">
+         <button class="order-type" type="button" [disabled]="!canOpen()" (click)="chooseDineIn()"><strong>Dine-in</strong><span>Choose a table</span></button>
+         <button class="order-type" type="button" [disabled]="!canTakeaway()" (click)="chooseTakeaway()"><strong>Takeaway</strong><span>Counter pickup</span></button>
+         <button class="order-type" type="button" disabled><strong>Delivery</strong><span>Coming soon</span></button>
+       </div>
+     } @else if(wizard()==='dine-in'){
+       <p class="book-note">Choose a table. An occupied table adds items to the open bill.</p>
+       @if(floor()?.loading && !rows().length){<p role="status">Loading dining tables…</p>}
+       @else if(floor()?.error){<p role="alert">{{floor()?.error}}</p>}
+       @else {
+         <div class="wizard-tables" role="group" aria-label="Dining tables">
+           @for(t of rows(); track t.tableId){
+             <button type="button" class="wizard-table" [class.occupied]="t.status==='occupied'" [attr.aria-pressed]="table()===t.tableId"
+               [disabled]="t.status==='cleaning'||opening()" (click)="pickWizardTable(t.tableId)">
+               <strong>{{t.label}}</strong>
+               <small>{{t.status==='occupied'?'Open bill':t.status==='cleaning'?'Cleaning':t.seats+' seats'}}</small>
+             </button>
+           }
+         </div>
+       }
+       @if(selectedTable(); as t){
+         @if(t.status==='occupied'){
+           <p>{{t.label}} already has an open bill.</p>
+           <button type="button" class="book-primary" [disabled]="opening()" (click)="addToOccupiedBill(newOrderDialog)">Add to bill</button>
+         } @else if(t.status==='available'){
+           <label>Number of guests<input class="desk-input" type="number" min="1" [max]="t.seats" [value]="guests()" [disabled]="opening()" (input)="guests.set($any($event.target).valueAsNumber)"></label>
+           @if(canCustomer()){ @if(diningScope();as ctx){<app-dining-customer [scope]="ctx" [autoLookup]="true" [contextKey]="(scope() ?? '') + ':' + t.tableId + ':' + t.version" [disabled]="opening()" (customerChange)="customer.set($event)" (onboardingBlocked)="customerBlocked.set($event)" (phoneChange)="lookupOpenBill($event)" />}}
+           @if(openBill(); as match){
+             <p role="status">{{match.customerName || 'This customer'}} has an open bill #{{match.orderNumber}}.</p>
+             <button type="button" (click)="addToMatchedBill(newOrderDialog)">Add to that bill</button>
+           }
+           <button class="book-primary" type="button" [disabled]="opening()||!!floor()?.loading||!!floor()?.error||(canCustomer()&&customerBlocked())||guests()<1||guests()>t.seats||guests()%1!==0" (click)="seatFromWizard(newOrderDialog)">Seat guests</button>
+         }
+       }
+       <button type="button" (click)="wizard.set('choose')">Back</button>
+     } @else {
+       <p class="book-note">Takeaway does not need a table. Customer details are optional.</p>
+       @if(canCustomer()){ @if(diningScope();as ctx){<app-dining-customer [scope]="ctx" [autoLookup]="true" [contextKey]="(scope() ?? '') + ':takeaway'" [disabled]="opening()" (customerChange)="customer.set($event)" (onboardingBlocked)="customerBlocked.set($event)" (phoneChange)="lookupOpenBill($event)" />}}
+       @if(openBill(); as match){
+         <p role="status">{{match.customerName || 'This customer'}} has an open bill #{{match.orderNumber}}.</p>
+         <button type="button" (click)="addToMatchedBill(newOrderDialog)">Add to that bill</button>
+       }
+       <button class="book-primary" type="button" [disabled]="opening()||(canCustomer()&&customerBlocked())" (click)="startTakeaway(newOrderDialog)">Open menu</button>
+       <button type="button" (click)="wizard.set('choose')">Back</button>
+     }
+     @if(wizardNotice()){<p role="alert">{{wizardNotice()}}</p>}
+   </dialog>
    @if(diningScope();as ctx){
-     <app-active-bills [scope]="ctx" [canReadBilling]="canReadBilling()" [canFindCustomers]="canReadCustomer()" />
+     <app-active-bills [scope]="ctx" [canReadBilling]="canReadBilling()" [canFindCustomers]="canReadCustomer()"
+       [canManageTables]="canOpen()" [canCheckout]="canReadBilling()" />
    }
  }@else{
  <div class="pos-context book-card">

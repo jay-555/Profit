@@ -55,6 +55,7 @@ export class DiningCustomerComponent {
   readonly customerChange=output<DiningCustomer|null>();
   readonly onboardingBlocked=output<boolean>();
   readonly attached=output<void>();
+  readonly phoneChange=output<string>();
   readonly phone=signal('');
   readonly name=signal('');
   readonly match=signal<'existing'|'new'|null>(null);
@@ -96,7 +97,7 @@ export class DiningCustomerComponent {
   }
   changePhone(value:string):void {
     if(this.disabled()||this.attaching()||this.destroyed)return;
-    this.reset();this.phone.set(value);this.customerChange.emit(null);this.publishBlocked();
+    this.reset();this.phone.set(value);this.customerChange.emit(null);this.phoneChange.emit(value);this.publishBlocked();
     if(this.autoLookup()&&this.validPhone()){
       const generation=this.generation,key=this.key();
       this.waiting.set(true);

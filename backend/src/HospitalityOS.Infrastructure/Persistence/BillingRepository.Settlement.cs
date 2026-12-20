@@ -92,6 +92,9 @@ public sealed partial class BillingRepository
             await using (var cmd = Sql("SELECT 1 FROM public.dining_sessions WHERE " + scoped + " AND id=@session AND closed_at IS NULL FOR UPDATE", ("session", session)))
                 if (await cmd.ExecuteScalarAsync(ct) is null) return Fail(BillingOutcome.Conflict, "order_not_eligible");
 
+            await using (var cmd = Sql("SELECT EXISTS(SELECT 1 FROM public.restaurant_orders WHERE " + scoped + " AND session_id=@session AND status='draft')", ("session", session)))
+                if (await cmd.ExecuteScalarAsync(ct) is true) return Fail(BillingOutcome.Conflict, "unsent_items");
+
             await using (var cmd = Sql("""
                 SELECT EXISTS(SELECT 1 FROM public.restaurant_kot_tickets WHERE tenant_id=@tenant AND outlet_id=@outlet AND order_id=@order)
                 AND NOT EXISTS(SELECT 1 FROM public.restaurant_kot_tickets WHERE tenant_id=@tenant AND outlet_id=@outlet AND order_id=@order AND status<>'served')
@@ -106,6 +109,19 @@ public sealed partial class BillingRepository
                 await cmd.ExecuteNonQueryAsync(ct);
 
             await DeductBomInventoryAsync(c, tx, scope.TenantId, scope.OutletId, orderId, scope.ActorId, ct);
+
+            await using (var closeTakeaway = Sql("""
+                UPDATE public.dining_sessions s
+                SET closed_at=now(), closed_by=@actor
+                WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet AND s.closed_at IS NULL
+                  AND COALESCE(to_jsonb(s)->>'kind','dine-in')='takeaway'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM public.restaurant_orders o
+                    WHERE o.session_id=s.id AND o.tenant_id=s.tenant_id AND o.outlet_id=s.outlet_id
+                      AND o.status IN ('draft','confirmed')
+                  )
+                """, ("session", session)))
+                await closeTakeaway.ExecuteNonQueryAsync(ct);
 
             await tx.CommitAsync(ct);
             return new(BillingOutcome.Success, new(orderId, bill, version + 1, "completed"));

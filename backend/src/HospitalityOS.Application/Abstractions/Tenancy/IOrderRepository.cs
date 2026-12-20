@@ -20,8 +20,15 @@ public sealed record SendOrderRound(Guid OperationId, long? Version, decimal? Ex
 public sealed record OrderRoundReceipt(Guid OrderId, long Version, IReadOnlyList<Guid> TicketIds);
 public sealed record ActiveBillRow(Guid Id, Guid SessionId, Guid OrderId, string OrderNumber, string? InvoiceNumber,
     string? Tables, string? CustomerName, string Type, string Status, decimal? Amount, string? AmountKind, DateTimeOffset UpdatedAt,
-    bool Consolidated);
+    bool Consolidated, int ReadyCount = 0, int SentCount = 0, string? PickupToken = null);
 public sealed record ActiveBillPage(IReadOnlyList<ActiveBillRow> Rows, string? NextCursor);
+public sealed record OpenBillMatch(Guid SessionId, Guid OrderId, string OrderNumber, string Type, string? Tables, string? CustomerName);
+public sealed record VisitContext(Guid SessionId, string Kind, string? PickupToken, int GuestCount, IReadOnlyList<VisitTable> Tables);
+public sealed record VisitTable(string AreaName, string Label, int GuestCount);
+public sealed record TakeawayOpenRequest(Guid OperationId, DiningCustomerInput? Customer);
+public sealed record TakeawayOpenReceipt(Guid OperationId, Guid SessionId, string PickupToken);
+public sealed record TakeawayMergeRequest(Guid SourceSessionId, Guid TargetSessionId);
+public sealed record CouponOffer(string Code, string Kind, long Value, long MinSubtotalMinor);
 public enum OrderItemAction { Add, Update, Remove, Customize }
 public static class OrderItemRules
 {
@@ -35,6 +42,16 @@ public interface IOrderRepository
 {
     Task<OrderDataResult> ActiveBillsAsync(Guid tenant, Guid outlet, Guid actor, string? query, bool paymentDue,
         string? cursor, int limit, CancellationToken ct)
+        => Task.FromException<OrderDataResult>(new LiveDiningAccessException());
+    Task<OrderDataResult> OpenBillByPhoneAsync(Guid tenant, Guid outlet, Guid actor, string phone, CancellationToken ct)
+        => Task.FromException<OrderDataResult>(new LiveDiningAccessException());
+    Task<OrderDataResult> VisitContextAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)
+        => Task.FromException<OrderDataResult>(new LiveDiningAccessException());
+    Task<OrderDataResult> OpenTakeawayAsync(Guid tenant, Guid outlet, Guid actor, TakeawayOpenRequest request, CancellationToken ct)
+        => Task.FromException<OrderDataResult>(new LiveDiningAccessException());
+    Task<OrderDataResult> MergeTakeawayAsync(Guid tenant, Guid outlet, Guid actor, TakeawayMergeRequest request, CancellationToken ct)
+        => Task.FromException<OrderDataResult>(new LiveDiningAccessException());
+    Task<OrderDataResult> ResolveCouponAsync(Guid tenant, Guid outlet, Guid actor, string code, CancellationToken ct)
         => Task.FromException<OrderDataResult>(new LiveDiningAccessException());
     Task<OrderDataResult> SendRoundAsync(Guid tenant, Guid outlet, Guid actor, Guid order, SendOrderRound request, CancellationToken ct)
         => Task.FromException<OrderDataResult>(new LiveDiningAccessException());

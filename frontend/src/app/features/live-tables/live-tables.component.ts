@@ -288,8 +288,7 @@ export class LiveTablesComponent {
        if(!this.destroyed&&this.scope()===s){this.queueWaiterRefresh();this.pendingRefresh.set(true);}
      },()=>{if(!this.destroyed&&this.scope()===s){if(this.waiterPresentation)this.queueWaiterRefresh();else this.pendingSummary.set(true);}},
      ()=>{if(!this.destroyed&&this.scope()===s)this.queueWaiterRefresh();});
-     const timer=setInterval(()=>{if(this.scope()===s){this.queueWaiterRefresh();this.pendingRefresh.set(true);}},30000);
-     onCleanup(()=>{stop();clearInterval(timer);this.pendingRefresh.set(false);this.pendingSummary.set(false);});
+     onCleanup(()=>{stop();this.pendingRefresh.set(false);this.pendingSummary.set(false);});
    });
    effect(()=>{
      if(!this.waiterPresentation)return;

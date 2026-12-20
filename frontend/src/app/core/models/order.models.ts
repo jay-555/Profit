@@ -14,8 +14,22 @@ export interface ActiveBill {
   amountKind: 'estimate' | 'due' | null;
   updatedAt: string;
   consolidated: boolean;
+  readyCount?: number;
+  sentCount?: number;
+  pickupToken?: string | null;
 }
 export interface ActiveBillPage { rows: ActiveBill[]; nextCursor: string | null; }
+export interface OpenBillMatch {
+  sessionId: string; orderId: string; orderNumber: string;
+  type: 'dine-in' | 'takeaway'; tables: string | null; customerName: string | null;
+}
+export interface VisitTable { areaName: string; label: string; guestCount: number; }
+export interface VisitContext {
+  sessionId: string; kind: 'dine-in' | 'takeaway'; pickupToken: string | null;
+  guestCount: number; tables: VisitTable[];
+}
+export interface TakeawayOpenReceipt { operationId: string; sessionId: string; pickupToken: string; }
+export interface CouponOffer { code: string; kind: 'fixed' | 'percentage'; value: number; minSubtotalMinor: number; }
 export interface OrderHeader { id: string; sessionId: string; status: OrderStatus; currency: string; version: number; }
 export interface OrderModifier { id: string; groupName: string; optionName: string; unitPrice: number; modifierOptionId?: string | null; }
 export interface OrderLine { id: string; menuItemId: string; variantId: string | null; itemName: string; variantName: string | null; taxCategory: string; unitPrice: number; quantity: number; notes: string | null; modifiers: OrderModifier[]; lineTotal: number; }

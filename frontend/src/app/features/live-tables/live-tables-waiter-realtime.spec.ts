@@ -1,5 +1,5 @@
 import { signal } from '@angular/core';
-import { TestBed, fakeAsync, flushMicrotasks, discardPeriodicTasks } from '@angular/core/testing';
+import { TestBed, fakeAsync, flushMicrotasks, discardPeriodicTasks, tick } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter } from '@angular/router';
 import { of, Subject } from 'rxjs';
 import { WaiterSessionOpening } from '../waiter/waiter-session-opening';
@@ -65,6 +65,19 @@ describe('Waiter floor realtime integration',()=>{
    t.grants.set(['tables:read','menu:read']);t.revision.update(n=>n+1);settle(fixture);
    pending.next(initial);pending.complete();settle(fixture);
    expect(c.waiterSession()).toBeNull();expect(c.waiterActiveSummary()).toBeNull();
+   fixture.destroy();discardPeriodicTasks();
+ }));
+ it('does not reload a subscribed waiter floor after 30 seconds',fakeAsync(()=>{
+   const t=setup();const fixture=TestBed.createComponent(LiveTablesComponent);settle(fixture);select(fixture);
+   const c=fixture.componentInstance;
+   const priorFloor=t.api.get.calls.count(),priorOrders=t.orders.list.calls.count();
+   tick(30000);settle(fixture);
+   expect(t.api.get.calls.count()).toBe(priorFloor);
+   expect(t.orders.list.calls.count()).toBe(priorOrders);
+   t.setPage({...initial,orders:[...initial.orders,{...initial.orders[0],id:'60000000-0000-0000-0000-000000000002'}]},200);
+   t.changeOrders();expect(c.waiterSession()).toBeNull();settle(fixture);
+   expect(c.waiterSession()?.page.orders.length).toBe(2);
+   expect(t.orders.list.calls.count()).toBeGreaterThan(priorOrders);
    fixture.destroy();discardPeriodicTasks();
  }));
 });

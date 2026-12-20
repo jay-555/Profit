@@ -1,4 +1,6 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { environment } from '../../../environments/environment';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
@@ -11,26 +13,40 @@ import { MembersComponent } from './members.component';
 
 describe('MembersComponent assignable roles', () => {
   const tenant = signal({ tenantId: 'tenant-1', role: 'owner', permissions: ROLE_PERMISSIONS.owner });
+  const tenantId = signal('tenant-1');
+  const revision = signal(0);
 
-  async function render(assignable: jasmine.Spy): Promise<ComponentFixture<MembersComponent>> {
+  async function render(assignable: jasmine.Spy, getMembers = jasmine.createSpy('getMembers').and.resolveTo([])): Promise<ComponentFixture<MembersComponent>> {
     await TestBed.configureTestingModule({
       imports: [MembersComponent],
       providers: [
         provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
         PermissionService,
-        { provide: TenantService, useValue: { activeTenantId: () => tenant().tenantId, activeTenant: tenant } },
+        { provide: TenantService, useValue: { activeTenantId: () => tenantId(), activeTenant: tenant, accessRevision: revision } },
         { provide: AuthService, useValue: { user: () => ({ id: 'user-1' }) } },
-        { provide: TenantMembersService, useValue: { getMembers: () => Promise.resolve([]), getAssignableRoles: assignable } }
+        { provide: TenantMembersService, useValue: { getMembers, getAssignableRoles: assignable, availableOutlets: () => Promise.resolve([]) } }
       ]
     }).compileComponents();
     const fixture = TestBed.createComponent(MembersComponent);
     fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    for (const request of http.match(environment.apiBaseUrl + '/staff-pin')) request.flush([]);
+    for (const request of http.match(environment.apiBaseUrl + '/tenants/current/members/invitations/options')) {
+      request.flush({ intentEnabled: false, deliveryEnabled: false, roles: [] });
+    }
     await fixture.whenStable();
     fixture.detectChanges();
     return fixture;
   }
 
-  afterEach(() => TestBed.resetTestingModule());
+  afterEach(() => {
+    tenant.set({ tenantId: 'tenant-1', role: 'owner', permissions: ROLE_PERMISSIONS.owner });
+    tenantId.set('tenant-1');
+    revision.set(0);
+    TestBed.resetTestingModule();
+  });
 
   it('does not advertise unverified roles when the role list is not available', async () => {
     const fixture = await render(jasmine.createSpy().and.rejectWith(new HttpErrorResponse({ status: 404 })));
@@ -48,5 +64,31 @@ describe('MembersComponent assignable roles', () => {
     expect(labels).toContain('Staff');
     expect(labels).not.toContain('Manager');
     expect(labels).not.toContain('Chef');
+  });
+
+  it('shows Register user and Staff PIN to a member manager and hides them from a viewer', async () => {
+    tenant.set({ tenantId: 'tenant-1', role: 'admin', permissions: ROLE_PERMISSIONS.admin });
+    tenantId.set('tenant-1');
+    const fixture = await render(jasmine.createSpy().and.resolveTo([{ id: 'waiter', label: 'Waiter' }]));
+    expect(fixture.nativeElement.textContent).toContain('Register user');
+    expect(fixture.nativeElement.textContent).toContain('Staff PIN');
+    fixture.destroy();
+    TestBed.resetTestingModule();
+    tenant.set({ tenantId: 'tenant-1', role: 'viewer', permissions: ROLE_PERMISSIONS.viewer });
+    tenantId.set('tenant-1');
+    const denied = await render(jasmine.createSpy().and.resolveTo([]));
+    expect(denied.nativeElement.textContent).not.toContain('Register user');
+    expect(denied.nativeElement.textContent).not.toContain('Staff PIN');
+  });
+
+  it('does not reload the team list when the same tenant membership is refreshed', async () => {
+    const getMembers = jasmine.createSpy('getMembers').and.resolveTo([]);
+    const fixture = await render(jasmine.createSpy().and.resolveTo([{ id: 'waiter', label: 'Waiter' }]), getMembers);
+    expect(getMembers).toHaveBeenCalledTimes(1);
+    tenant.set({ tenantId: 'tenant-1', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(getMembers).toHaveBeenCalledTimes(1);
+    expect(fixture.nativeElement.textContent).not.toContain('Loading members');
   });
 });
