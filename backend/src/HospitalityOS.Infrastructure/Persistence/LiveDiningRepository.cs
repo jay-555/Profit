@@ -32,6 +32,31 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
         }
         if(current is { } existing) return (existing,null,null);
         if(status!="available") return (default,"table_unavailable","This table is not free. Mark it ready first.");
+        // Older data can leave an open session on a table the floor shows as free (its seat assignment was released).
+        // A session that holds orders is taken back so nothing is lost; an empty one is closed so the table can open cleanly.
+        Guid? orphan; bool orphanHasOrders;
+        await using(var find=Command(c,tx,"""
+            SELECT s.id,EXISTS(SELECT 1 FROM public.restaurant_orders o WHERE o.session_id=s.id AND o.status<>'cancelled')
+            FROM public.dining_sessions s
+            WHERE s.table_id=@table AND s.tenant_id=@tenant AND s.outlet_id=@outlet AND s.closed_at IS NULL AND s.service_mode='dine_in'
+            ORDER BY s.opened_at LIMIT 1 FOR UPDATE OF s
+            """,tenant,outlet,actor,table))
+        await using(var rd=await find.ExecuteReaderAsync(ct)){
+            orphan=null;orphanHasOrders=false;
+            if(await rd.ReadAsync(ct)){orphan=rd.GetGuid(0);orphanHasOrders=rd.GetBoolean(1);}
+        }
+        if(orphan is { } stale){
+            if(orphanHasOrders){
+                await using(var assign=Command(c,tx,"INSERT INTO public.dining_session_table_assignments(session_id,table_id,tenant_id,outlet_id,assigned_by) VALUES(@session,@table,@tenant,@outlet,@actor)",tenant,outlet,actor,table)){
+                    assign.Parameters.AddWithValue("session",stale); await assign.ExecuteNonQueryAsync(ct);
+                }
+                await using(var occupy=Command(c,tx,"UPDATE public.live_dining_tables SET status='occupied',version=version+1,updated_at=now() WHERE table_id=@table AND tenant_id=@tenant AND outlet_id=@outlet",tenant,outlet,actor,table))
+                    await occupy.ExecuteNonQueryAsync(ct);
+                return (stale,null,null);
+            }
+            await using var close=Command(c,tx,"UPDATE public.dining_sessions SET closed_at=now(),closed_by=@actor WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL",tenant,outlet,actor,table);
+            close.Parameters.AddWithValue("session",stale); await close.ExecuteNonQueryAsync(ct);
+        }
         await using var insert=Command(c,tx,consolidated
             ? "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,billing_mode) VALUES(@tenant,@outlet,@table,1,@actor,'session') RETURNING id"
             : "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tenant,@outlet,@table,1,@actor) RETURNING id",tenant,outlet,actor,table);

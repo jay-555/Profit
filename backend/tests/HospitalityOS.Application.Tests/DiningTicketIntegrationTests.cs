@@ -191,6 +191,19 @@ public sealed class DiningTicketIntegrationTests
             await Sql("INSERT INTO public.live_dining_tables(table_id,tenant_id,outlet_id,status) VALUES(@t,@tn,@o,'cleaning')",("t",cleaningTable),("tn",tenant),("o",outlet));
             Assert.Equal("table_unavailable",(await tickets.OpenAndSendRoundAsync(tenant,outlet,actor,cleaningTable,new(Guid.NewGuid(),[Line(naan,1)],null,false),ct)).Code);
             Assert.Equal(0L,(long)(await Sql("SELECT count(*) FROM public.dining_sessions WHERE table_id=@t",("t",cleaningTable)))!);
+            // Old data: an open session on a table shown as free. With orders it is taken back; empty, it is closed and a fresh one opens.
+            var orphanFull=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) SELECT @o,area_id,'F3',4 FROM public.dining_tables WHERE id=@t RETURNING id",("o",outlet),("t",table)))!;
+            await Sql("INSERT INTO public.live_dining_tables(table_id,tenant_id,outlet_id) VALUES(@t,@tn,@o)",("t",orphanFull),("tn",tenant),("o",outlet));
+            var orphanFullSession=(Guid)(await Sql("INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tn,@o,@t,2,@a) RETURNING id",("tn",tenant),("o",outlet),("t",orphanFull),("a",actor)))!;
+            await Sql("INSERT INTO public.restaurant_orders(tenant_id,outlet_id,session_id,status,version,created_by) VALUES(@tn,@o,@s,'confirmed',1,@a)",("tn",tenant),("o",outlet),("s",orphanFullSession),("a",actor));
+            var adopted=await tickets.OpenAndSendRoundAsync(tenant,outlet,actor,orphanFull,new(Guid.NewGuid(),[Line(naan,1)],null,false),ct);
+            Assert.Equal(201,adopted.StatusCode);Assert.Equal(orphanFullSession,adopted.Ticket!.SessionId);
+            var orphanEmpty=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) SELECT @o,area_id,'F4',4 FROM public.dining_tables WHERE id=@t RETURNING id",("o",outlet),("t",table)))!;
+            await Sql("INSERT INTO public.live_dining_tables(table_id,tenant_id,outlet_id) VALUES(@t,@tn,@o)",("t",orphanEmpty),("tn",tenant),("o",outlet));
+            var orphanEmptySession=(Guid)(await Sql("INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tn,@o,@t,2,@a) RETURNING id",("tn",tenant),("o",outlet),("t",orphanEmpty),("a",actor)))!;
+            var fresh=await tickets.OpenAndSendRoundAsync(tenant,outlet,actor,orphanEmpty,new(Guid.NewGuid(),[Line(naan,1)],null,false),ct);
+            Assert.Equal(201,fresh.StatusCode);Assert.NotEqual(orphanEmptySession,fresh.Ticket!.SessionId);
+            Assert.NotNull(await Sql("SELECT closed_at FROM public.dining_sessions WHERE id=@s",("s",orphanEmptySession)) is DBNull?null:"closed");
             Assert.Equal("table_not_found",(await tickets.OpenAndSendRoundAsync(tenant,outlet,actor,Guid.NewGuid(),new(Guid.NewGuid(),[Line(naan,1)],null,false),ct)).Code);
 
             // Other outlets and strangers cannot read or send.
