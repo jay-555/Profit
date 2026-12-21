@@ -40,19 +40,18 @@ test('takeaway: token, kitchen, bill, payment and close',async({context,page})=>
  await page.getByRole('region',{name:'Ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
  await page.goto(url);
  await page.getByRole('region',{name:'Order actions'}).getByRole('button',{name:'Billing'}).click();
- const checkout=page.getByRole('region',{name:'Checkout workspace'});
- await expect(checkout).toContainText('₹131.26');
- await checkout.getByRole('button',{name:'Review bill issuance'}).click();
- await checkout.getByRole('button',{name:'Confirm bill issuance'}).click();
- await expect(checkout).toContainText('TEST/000000001');
+ const bill=page.getByRole('region',{name:'Bill and settle'});
+ await expect(bill).toContainText('₹131.26');
+ await bill.getByRole('button',{name:'Issue without printing'}).click();
+ await expect(bill).toContainText('TEST/000000001');
+ // UPI still goes through the full payment panel; cash is the fast path.
+ await bill.getByRole('button',{name:'Other payment method (UPI, card)'}).click();
  const payment=page.getByRole('region',{name:'Payment recording'});
  await payment.getByRole('radio',{name:'UPI',exact:true}).check();
  await payment.getByRole('button',{name:'Review payment'}).click();
  await payment.getByRole('button',{name:'Confirm payment recording'}).click();
- await expect(payment).toContainText('Paid in full');
- const settlement=page.getByRole('region',{name:'Order settlement'});
- await settlement.getByRole('button',{name:'Review order completion'}).click();
- await settlement.getByRole('button',{name:'Confirm order completion'}).click();
+ await expect(bill).toContainText('Paid in full');
+ await bill.getByRole('button',{name:/^Complete order/}).click();
  // Completing the last order closes the takeaway, so the token leaves the list.
  await expect(page.getByRole('status').filter({hasText:'Token 1 is complete and closed.'})).toBeVisible();
  expect(f.settlementAttempts).toHaveLength(1);

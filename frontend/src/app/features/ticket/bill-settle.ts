@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { Injectable, computed, signal } from '@angular/core';
 import type { Receipt } from '../orders/bill-receipt.component';
 import { writeReceipt } from '../orders/receipt-print';
 
@@ -85,4 +85,94 @@ export class ReceiptPrinter {
     target.window.focus(); target.window.print();
   }
   close(target: PrintTarget | null): void { try { target?.window.close(); } catch { /* already closed */ } }
+}
+
+// ---- cash taking, shared by the table and takeaway Bill & Settle screens ----
+
+/** A cash payment sent (or about to be sent). Same shape and storage key as the payment panel, so either can finish it. */
+export interface CashAttempt { operationId: string; expectedVersion: number; method: 'cash'; amountMinor: number; cashTenderedMinor: number; }
+/** What the cash desk needs from a bill's payment ledger. */
+export interface CashLedger { billId: string; status: string; version: number; totalMinor: number; paidMinor: number; remainingMinor: number; payments: { operationId: string }[]; }
+export type CashOutcome =
+  | { kind: 'recorded'; ledger: CashLedger; changeMinor: number | null }
+  | { kind: 'refused' } | { kind: 'unknown' } | { kind: 'storage' } | { kind: 'invalid' };
+
+const PRINT_PREF = 'hos_print_on_settle_v1';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const minorAmount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 100000000000;
+export function validCashAttempt(a: CashAttempt | null): a is CashAttempt {
+  return !!a && UUID.test(a.operationId) && Number.isSafeInteger(a.expectedVersion) && a.expectedVersion >= 0 && a.method === 'cash'
+    && minorAmount(a.amountMinor) && a.amountMinor > 0 && minorAmount(a.cashTenderedMinor) && a.cashTenderedMinor >= a.amountMinor;
+}
+export function validCashLedger(l: CashLedger | null, billId: string): l is CashLedger {
+  return !!l && l.billId === billId && minorAmount(l.totalMinor) && minorAmount(l.paidMinor) && minorAmount(l.remainingMinor)
+    && Number.isSafeInteger(l.version) && Array.isArray(l.payments);
+}
+/** A 4xx answer means the server looked at the payment and refused it, so nothing was recorded. */
+function refusedStatus(e: unknown): boolean {
+  const status = (e as { status?: unknown } | null)?.status;
+  return typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+/** The storage key the payment panel uses for a payment in progress. */
+export function cashAttemptKey(scope: { userId: string; tenantId: string; outletId: string }, billId: string) {
+  return ['hos_payment_v1', scope.userId, scope.tenantId, scope.outletId, billId].join(':');
+}
+
+/**
+ * What the cashier has typed and what the bill still owes, plus the one way cash is recorded: save the attempt, send it,
+ * then read the ledger to see whether it landed. A missing answer keeps the attempt so the next tap sends the same one.
+ */
+export class CashDesk {
+  readonly ledger = signal<CashLedger | null>(null);
+  readonly tender = signal('');
+  readonly recovery = signal<CashAttempt | null>(null);
+  readonly printOnSettle = signal(CashDesk.readPrintPref());
+
+  readonly dueMinor = computed(() => this.ledger()?.remainingMinor ?? 0);
+  readonly tenderText = computed(() => { const a = this.recovery(); return a ? (a.cashTenderedMinor / 100).toFixed(2) : this.tender(); });
+  readonly tenderedMinor = computed(() => this.recovery()?.cashTenderedMinor ?? rupeesToMinor(this.tender()));
+  readonly changeMinor = computed(() => { const t = this.tenderedMinor(), d = this.dueMinor(); return t !== null && d > 0 && t >= d ? t - d : null; });
+  readonly shortMinor = computed(() => { const t = this.tenderedMinor(), d = this.dueMinor(); return t !== null && d > 0 && t < d ? d - t : null; });
+  readonly noteOptions = computed(() => { const d = this.dueMinor(); return d > 0 ? [d, ...quickNotes(d)] : []; });
+  /** Enough cash typed to settle, or nothing left to collect. */
+  readonly covered = computed(() => { const l = this.ledger(); return !!l && (l.remainingMinor === 0 ? l.status === 'paid' : this.changeMinor() !== null); });
+
+  setTender(amountMinor: number) { this.tender.set((amountMinor / 100).toFixed(amountMinor % 100 ? 2 : 0)); }
+  setPrintOnSettle(on: boolean) {
+    this.printOnSettle.set(on);
+    try { localStorage.setItem(PRINT_PREF, on ? '1' : '0'); } catch { /* the choice only lasts for this screen */ }
+  }
+  private static readPrintPref() { try { return localStorage.getItem(PRINT_PREF) !== '0'; } catch { return true; } }
+
+  /** Shows a payment this device started but never saw confirmed, or forgets it once the ledger holds it. */
+  restore(key: string, ledger: CashLedger) {
+    let a: CashAttempt | null = null;
+    try { a = JSON.parse(localStorage.getItem(key) ?? 'null') as CashAttempt | null; } catch { a = null; }
+    if (!validCashAttempt(a)) { this.recovery.set(null); return; }
+    if (ledger.payments?.some(p => p.operationId === a!.operationId)) { this.forget(key); return; }
+    this.recovery.set(a);
+  }
+  private forget(key: string) { try { localStorage.removeItem(key); } catch { /* checked again on the next open */ } this.recovery.set(null); }
+
+  /** Records the cash for the whole balance. `read` failing is left to the caller: the attempt stays saved. */
+  async record(key: string, send: (a: CashAttempt) => Promise<unknown>, read: () => Promise<CashLedger>): Promise<CashOutcome> {
+    const current = this.ledger();
+    if (!current || current.remainingMinor <= 0) return { kind: 'invalid' };
+    const attempt: CashAttempt = this.recovery() ?? { operationId: crypto.randomUUID(), expectedVersion: current.version, method: 'cash',
+      amountMinor: current.remainingMinor, cashTenderedMinor: this.tenderedMinor() ?? -1 };
+    if (!validCashAttempt(attempt)) return { kind: 'invalid' };
+    try { localStorage.setItem(key, JSON.stringify(attempt)); } catch { return { kind: 'storage' }; }
+    this.recovery.set(attempt);
+    try { await send(attempt); }
+    catch (e) {
+      if (refusedStatus(e)) { this.forget(key); return { kind: 'refused' }; }
+      // No clear answer: the ledger says whether it landed.
+    }
+    const ledger = await read();
+    if (!validCashLedger(ledger, current.billId)) throw new Error('ledger');
+    this.ledger.set(ledger);
+    if (!ledger.payments.some(p => p.operationId === attempt.operationId)) return { kind: 'unknown' };
+    this.forget(key); this.tender.set('');
+    return { kind: 'recorded', ledger, changeMinor: attempt.cashTenderedMinor - attempt.amountMinor };
+  }
 }

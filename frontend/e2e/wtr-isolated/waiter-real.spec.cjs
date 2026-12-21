@@ -458,21 +458,21 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(pos.getByRole('heading',{name:'Current order · confirmed'})).toBeVisible();
   await expect(pos.getByRole('region',{name:'Order kitchen status'})).toContainText('2 of 2 tickets served');
   await pos.getByRole('region',{name:'Order actions'}).getByRole('button',{name:'Billing'}).click();
-  const checkout=pos.getByRole('region',{name:'Checkout workspace'});
-  await expect(checkout.getByRole('button',{name:'Preview bill',exact:true})).toHaveCount(0);
+  const checkout=pos.getByRole('region',{name:'Bill and settle'});
   const preview=await status(await previewResponse,200);
   expect(preview.totals.totalMinor).toBe(40950);
   expect(preview.totals.totalMinor).toBe(unservedEstimate.confirmedPayableMinor);
-  await checkout.getByRole('button',{name:'Review bill issuance'}).click();
   const issued=pos.waitForResponse(res=>res.url().endsWith('/billing/bills')&&res.request().method()==='POST',{timeout:12000});
-  await checkout.getByRole('button',{name:'Confirm bill issuance'}).click();
+  await checkout.getByRole('button',{name:'Issue without printing'}).click();
   expect((await status(await issued,201)).totals.totalMinor).toBe(40950);
-  await expect(checkout.getByRole('status').filter({hasText:'Issued'})).toBeVisible();
+  await expect(checkout).toContainText('Bill printed');
   const bill=await status(await p.context.request.get(billing+'/orders/'+confirmedId+'/bill',{headers:p.headers}),200);
   expect(bill.totals.totalMinor).toBe(40950);
   expect((await status(await startRound(w,randomUUID()),409)).code).toBe('session_billed');
   expect((await readEstimate()).status()).toBe(409);
   expect((await w.context.request.get(billing+'/bills/'+bill.id,{headers:w.headers})).status()).toBe(403);
+  // Record the payment without completing the order: the full payment panel stays behind Other payment method.
+  await checkout.getByRole('button',{name:'Other payment method (UPI, card)'}).click();
   const payment=checkout.getByRole('region',{name:'Payment recording'});
   await payment.getByLabel('Cash',{exact:true}).check();
   await payment.getByRole('button',{name:'Exact cash'}).click();
@@ -480,7 +480,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const recorded=pos.waitForResponse(res=>res.url().endsWith('/payments')&&res.request().method()==='POST',{timeout:12000});
   await payment.getByRole('button',{name:'Confirm payment recording'}).click();
   await status(await recorded,201);
-  await expect(checkout.locator('.balance')).toContainText('Paid in full');
+  await expect(checkout).toContainText('Paid in full');
   const ledger=await status(await p.context.request.get(billing+'/bills/'+bill.id+'/payments',{headers:p.headers}),200);
   expect(ledger.paidMinor).toBe(40950);expect(ledger.remainingMinor).toBe(0);expect(ledger.payments).toHaveLength(1);
   expect((await w.context.request.post(billing+'/bills/'+bill.id+'/payments',{headers:w.headers,data:{operationId:randomUUID(),expectedVersion:ledger.version,method:'cash',amountMinor:40950,cashTenderedMinor:40950}})).status()).toBe(403);
