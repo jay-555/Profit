@@ -31,6 +31,14 @@ export interface BillPreview {
 export type BillStage = 'loading' | 'blocked' | 'review' | 'pay' | 'paid' | 'old' | 'error';
 
 /** Words for the reasons the server will not make a table bill yet. */
+/** Why the server refused a one-step settle. Nothing was recorded in each case. */
+export const SETTLE_REFUSALS: Record<string, string> = {
+  customer_required_for_due: 'A due needs a customer on this table. Add one with the Customer button at the top of the ticket, then settle again.',
+  dues_disabled: 'Dues are switched off for this restaurant. Take the full amount in cash, or ask the owner to allow dues.',
+  tips_dues_unavailable: 'Tips and dues need a database update first. Remove the tip or choose Cash, then settle.',
+  not_fully_paid: 'This does not cover the bill. Check the cash and the due amount.',
+};
+
 export const BILL_BLOCKERS: Record<string, string> = {
   draft: 'Some items on this table were not sent to the kitchen yet. Send them or remove them first.',
   empty: 'There is nothing to bill on this table yet.',
@@ -112,7 +120,8 @@ export const BILL_BLOCKERS: Record<string, string> = {
                     [canCollect]="canCollect()" [disabled]="busy()" (ledgerChanged)="otherLedger($event)" />
                   <button type="button" class="tb-link" data-action="cash-pay" (click)="otherPay.set(false)">Back to cash</button>
                 } @else {
-                  <app-cash-panel [desk]="cash" [busy]="busy()" [canCollect]="canCollect()" [ready]="canSettleNow()" [message]="message()" (settle)="settleCash()" />
+                  <app-cash-panel [desk]="cash" [busy]="busy()" [canCollect]="canCollect()" [ready]="canSettleNow()" [message]="message()"
+                    [dues]="duesAllowed()" [tips]="tipsAllowed()" (settle)="settleCash()" />
                   @if (dueMinor() && canCollect()) { <button type="button" class="tb-link" data-action="other-pay" [disabled]="busy() || !!recovery()" (click)="otherPay.set(true)">Other payment method (UPI, card)</button> }
                 }
                 @if (receiptNote()) { <p class="tb-muted" role="status">{{ receiptNote() }}</p> }
@@ -122,6 +131,8 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 <div class="tb-paid" role="status">
                   <strong>Paid @if (paidTotal() !== null) { {{ paidTotal()! / 100 | currency:'INR' }} }</strong>
                   @if (lastChange() !== null) { <span>Change {{ lastChange()! / 100 | currency:'INR' }}</span> }
+                  @if (lastTip()) { <span>Tip {{ lastTip() / 100 | currency:'INR' }}</span> }
+                  @if (lastDue()) { <span class="tb-owed">Due {{ lastDue() / 100 | currency:'INR' }} from the customer</span> }
                   @if (view()?.billNumber; as no) { <span>Bill {{ no }}</span> }
                 </div>
                 @if (freeNote()) { <p class="tb-muted" role="status">{{ freeNote() }}</p> }
@@ -147,6 +158,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
     .tb-due { display: grid; gap: 2px; } .tb-due span { color: var(--ink-secondary, #5E6480); } .tb-due strong { font-size: 2rem; font-variant-numeric: tabular-nums; }
     .tb-paid { display: grid; gap: 4px; background: var(--status-success-bg, #DDF5E4); color: var(--status-success-ink, #1B7A3D); border-radius: 12px; padding: 12px; }
     .tb-paid strong { font-size: 1.4rem; }
+    .tb-owed { color: var(--status-warning-ink, #8A5A00); font-weight: 700; }
     @media (pointer: coarse) { kbd { display: none; } }
     kbd { font: inherit; font-size: .72rem; opacity: .75; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 6px; }
     .tb-muted { color: var(--ink-secondary, #5E6480); margin: 0; }
@@ -206,6 +218,8 @@ export class TableBillComponent implements OnInit {
   readonly receiptNote = signal('');
   readonly freeNote = signal('');
   readonly lastChange = signal<number | null>(null);
+  readonly lastTip = signal(0);
+  readonly lastDue = signal(0);
   readonly paidTotal = signal<number | null>(null);
   readonly canCollect = computed(() => this.permissions.hasPermission('payments:collect'));
   readonly canSettle = computed(() => this.canCollect() && (this.permissions.permissions() as readonly string[]).includes('billing:settle'));
@@ -221,6 +235,10 @@ export class TableBillComponent implements OnInit {
     return !!r && (!r.configured || (r.cashierDiscountLimitBps > 0 && r.cashierDiscountCapMinor !== 0));
   });
 
+  /** Tips and dues go with the one-step settle, so they need settle rights and an API that has it. */
+  readonly tipsAllowed = computed(() => this.canSettle() && !this.oneStepMissing());
+  readonly duesAllowed = computed(() => this.tipsAllowed() && this.rules()?.duesEnabled === true);
+
   readonly canSettleNow = computed(() => {
     const l = this.ledger();
     if (this.stage() !== 'pay' || this.busy() || !l || !this.canCollect() || !this.cash.covered()) return false;
@@ -229,7 +247,9 @@ export class TableBillComponent implements OnInit {
 
   // Retry ids are kept until the server answers, so tapping again never asks for or issues two bills.
   /** Set when the API has no one-step cash settle yet; cash then goes in two calls as before. */
-  private oneStepMissing = false;
+  private readonly oneStepMissing = signal(false);
+  /** The reason code of the last refused one-step settle, for a precise message. */
+  private refusal: string | null = null;
   private requestId: string | null = null; private requestOp = crypto.randomUUID(); private issueOp = crypto.randomUUID(); private settleOp = crypto.randomUUID();
 
   private get options() { const s = this.scope(); return { headers: { 'X-Tenant-Id': s.tenantId, 'X-Outlet-Id': s.outletId } }; }
@@ -294,7 +314,7 @@ export class TableBillComponent implements OnInit {
     if (!this.alive) return;
     this.billId.set(billId); this.ledger.set(ledger as CashLedger); this.cash.restore(cashAttemptKey(this.scope(), billId), ledger as CashLedger);
     this.stage.set('pay'); this.focus('[data-tender]');
-    void this.loadDetails(billId);
+    void this.loadDetails(billId); void this.loadRules();
   }
 
   /** The issued bill's lines and number, from its receipt. Not needed to take cash, so a failure only leaves a note. */
@@ -436,27 +456,36 @@ export class TableBillComponent implements OnInit {
         // One step: the server records the cash and settles together, so a dropped connection never leaves the bill paid but open.
         // A payment this device started the old way (no settle id) is finished the old way.
         const pending = this.recovery();
-        const oneStep = this.canSettle() && !this.oneStepMissing && (!pending || !!pending.settleOperationId);
+        const oneStep = this.canSettle() && !this.oneStepMissing() && (!pending || !!pending.settleOperationId);
+        const extras = this.cash.mode() === 'due' || !!this.cash.tipMinor();
+        this.refusal = null;
         const together = (a: CashAttempt) => firstValueFrom(this.http.post(this.url('settle-cash'), {
           billId, expectedBillVersion: a.expectedVersion, paymentOperationId: a.operationId,
           amountMinor: a.amountMinor, cashTenderedMinor: a.cashTenderedMinor, settleOperationId: a.settleOperationId,
+          tipMinor: a.tipMinor ?? 0, dueMinor: a.dueMinor ?? 0, dueOperationId: a.dueOperationId ?? null,
         }, this.options).pipe(timeout(20000))).catch((e: unknown) => {
           // An API without the one-step call answers 404 or 405: nothing was recorded, so fall back to two calls.
-          if (e instanceof HttpErrorResponse && (e.status === 404 || e.status === 405)) this.oneStepMissing = true;
+          if (e instanceof HttpErrorResponse && (e.status === 404 || e.status === 405)) this.oneStepMissing.set(true);
+          const code = e instanceof HttpErrorResponse ? (e.error as { code?: unknown } | null)?.code : null;
+          this.refusal = typeof code === 'string' ? code : null;
           throw e;
         });
-        let outcome = oneStep ? await this.cash.record(key, together, read, crypto.randomUUID()) : await this.cash.record(key, pay, read);
-        if (oneStep && outcome.kind === 'refused' && this.oneStepMissing) outcome = await this.cash.record(key, pay, read);
+        let outcome = oneStep ? await this.cash.record(key, together, read, crypto.randomUUID()) : extras ? { kind: 'invalid' as const } : await this.cash.record(key, pay, read);
+        if (oneStep && outcome.kind === 'refused' && this.oneStepMissing()) outcome = extras ? { kind: 'invalid' as const } : await this.cash.record(key, pay, read);
         else if (oneStep && outcome.kind === 'recorded') settledWithCash = true;
         if (!this.alive) return;
         if (outcome.kind !== 'recorded') {
           this.printer.close(target);
-          if (outcome.kind === 'refused') { this.message.set('The server did not record this payment. Check the amount and try again.'); await this.reloadLedger(billId); }
+          if (outcome.kind === 'refused') { this.message.set(SETTLE_REFUSALS[this.refusal ?? ''] ?? 'The server did not record this payment. Check the amount and try again.'); await this.reloadLedger(billId); }
           else if (outcome.kind === 'unknown') this.message.set('No answer from the server. Tap Settle again to finish this same payment; it will not be recorded twice. Do not collect cash again.');
           else if (outcome.kind === 'storage') this.message.set('This device cannot save the payment safely, so nothing was sent. Free some browser storage and try again.');
+          else this.message.set(extras && (this.oneStepMissing() || !this.canSettle())
+            ? 'Tips and dues need settle rights and the updated server. Remove the tip or choose Cash, then settle.'
+            : 'Check the amounts and try again.');
           return;
         }
         current = outcome.ledger; change = outcome.changeMinor;
+        this.lastTip.set(outcome.tipMinor ?? 0); this.lastDue.set(outcome.dueMinor ?? 0);
       }
       paid = true;
       if (!settledWithCash) {

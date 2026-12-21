@@ -27,6 +27,21 @@ describe('Bill rules settings', () => {
     expect(el.textContent).toContain('Bill rules saved.');
   });
 
+  it('lets the owner switch dues off once the database has them, and hides the switch before', async () => {
+    const { fixture, api, el } = setup(['tenant:manage'], { ...saved, duesEnabled: true });
+    await ready(fixture);
+    const box = el.querySelector('[data-rule="dues"]') as HTMLInputElement;
+    expect(box.checked).toBeTrue();
+    box.checked = false; box.dispatchEvent(new Event('change')); fixture.detectChanges();
+    (el.querySelector('[data-action="save-rules"]') as HTMLButtonElement).click();
+    await ready(fixture);
+    expect(api.save).toHaveBeenCalledWith({ roundToRupee: true, cashierDiscountLimitBps: 0, cashierDiscountCapMinor: null, duesEnabled: false });
+    TestBed.resetTestingModule();
+    const older = setup(['tenant:manage'], { ...saved, duesEnabled: null });
+    await ready(older.fixture);
+    expect(older.el.querySelector('[data-rule="dues"]')).toBeNull();
+  });
+
   it('is read-only for staff who are not the owner', async () => {
     const { fixture, el } = setup(['billing:read']);
     await ready(fixture);

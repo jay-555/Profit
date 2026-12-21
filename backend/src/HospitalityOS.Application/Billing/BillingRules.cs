@@ -4,7 +4,9 @@ namespace HospitalityOS.Application.Billing;
 /// Restaurant-wide bill rules set by the owner. Legacy databases without the rules columns get
 /// <see cref="Legacy"/>: no round-off and no discount limit, which is how billing behaved before.
 /// </summary>
-public sealed record BillingRules(bool RoundToRupee, int CashierDiscountLimitBps, long? CashierDiscountCapMinor, bool Configured = true)
+/// <remarks>DuesEnabled is null until the tips and dues update is applied; dues are then unavailable.</remarks>
+public sealed record BillingRules(bool RoundToRupee, int CashierDiscountLimitBps, long? CashierDiscountCapMinor, bool Configured = true,
+    bool? DuesEnabled = null)
 {
     public static readonly BillingRules Legacy = new(false, 10000, null, false);
 

@@ -1,6 +1,6 @@
 import type { Receipt } from './bill-receipt.component';
 
-const METHODS = ['Cash', 'UPI', 'Debit card', 'Credit card'];
+const METHODS = ['Cash', 'UPI', 'Debit card', 'Credit card', 'Due'];
 
 /** The receipt's words for a bill status. */
 export function receiptStatus(status: string): string {
@@ -34,10 +34,11 @@ export function writeReceipt(doc: Window, r: Receipt, width: number, statusLabel
   for (const [name, value] of [['Subtotal', t.subtotalMinor], ['Discount', t.discountMinor], ['Service charge', t.serviceMinor],
     ['Taxable', t.taxableMinor], ['GST', t.taxMinor], ['Round-off', t.roundingMinor], ['Total', t.totalMinor],
     ['Paid', r.paidMinor], ['Balance', r.remainingMinor]] as [string, number][]) line(name + ': ' + fmt(value));
+  if (r.dueMinor) line('Due (to pay later): ' + fmt(r.dueMinor));
   line('Status: ' + statusLabel);
   if (r.showPayment) for (const p of r.payments) {
     line(METHODS[p.method] + ': ' + fmt(p.amountMinor));
-    if (p.cashTenderedMinor !== null) { line('Cash received: ' + fmt(p.cashTenderedMinor)); line('Change: ' + fmt(p.changeMinor)); }
+    if (p.cashTenderedMinor !== null) { line('Cash received: ' + fmt(p.cashTenderedMinor)); if (p.tipMinor) line('Tip: ' + fmt(p.tipMinor)); line('Change: ' + fmt(p.changeMinor)); }
   }
   line(r.footer);
 }

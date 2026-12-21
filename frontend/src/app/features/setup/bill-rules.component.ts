@@ -3,10 +3,10 @@ import { PermissionService } from '../../core/auth/permission.service';
 import { BillRules, BillRulesService } from '../../core/tenant/bill-rules.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 
-interface Draft { roundToRupee: boolean; percent: string; cap: string; }
+interface Draft { roundToRupee: boolean; percent: string; cap: string; dues?: boolean | null; }
 
 function toDraft(r: BillRules): Draft {
-  return { roundToRupee: r.roundToRupee, percent: String(r.cashierDiscountLimitBps / 100), cap: r.cashierDiscountCapMinor === null ? '' : String(r.cashierDiscountCapMinor / 100) };
+  return { roundToRupee: r.roundToRupee, percent: String(r.cashierDiscountLimitBps / 100), cap: r.cashierDiscountCapMinor === null ? '' : String(r.cashierDiscountCapMinor / 100), dues: typeof r.duesEnabled === 'boolean' ? r.duesEnabled : null };
 }
 
 /** Reads the form into rules the API accepts, or the reason it cannot. */
@@ -19,7 +19,8 @@ export function readRules(d: Draft): Omit<BillRules, 'configured'> | string {
     if (!/^\d{1,9}(\.\d{1,2})?$/.test(d.cap.trim())) return 'Enter the rupee cap as an amount, such as 200, or leave it empty.';
     cap = Math.round(Number(d.cap.trim()) * 100);
   }
-  return { roundToRupee: d.roundToRupee, cashierDiscountLimitBps: bps, cashierDiscountCapMinor: cap };
+  // Dues are sent only when the server knows them, so an older database still saves the other rules.
+  return { roundToRupee: d.roundToRupee, cashierDiscountLimitBps: bps, cashierDiscountCapMinor: cap, ...(d.dues === null || d.dues === undefined ? {} : { duesEnabled: d.dues }) };
 }
 
 /**
@@ -53,6 +54,13 @@ export function readRules(d: Draft): Omit<BillRules, 'configured'> | string {
             <input class="desk-input" data-rule="cap" inputmode="decimal" placeholder="No rupee cap" [value]="d.cap" [disabled]="!canEdit() || saving()" (input)="edit({ cap: $any($event.target).value })" />
           </label>
           <p class="book-note">Set 0 to stop cashiers giving discounts by hand. Your coupons still work for everyone, and you (and roles with discount rights) have no limit.</p>
+          @if (d.dues !== null && d.dues !== undefined) {
+            <label class="desk-checkbox">
+              <input type="checkbox" data-rule="dues" [checked]="d.dues" [disabled]="!canEdit() || saving()" (change)="edit({ dues: $any($event.target).checked })" />
+              <strong>Allow dues (credit) on bills</strong>
+              <span class="book-note">A cashier can settle a bill with part or all of it left due against the table's customer. Collect it later from Billing, Dues.</span>
+            </label>
+          }
           @if (problem(); as p) { <p role="alert">{{ p }}</p> }
           @if (canEdit()) {
             <div class="book-actions">
@@ -82,7 +90,7 @@ export class BillRulesComponent implements OnInit {
     const s = this.saved(), d = this.draft();
     if (!s || !d) return false;
     const a = toDraft(s);
-    return a.roundToRupee !== d.roundToRupee || Number(a.percent) !== Number(d.percent) || a.cap.trim() !== d.cap.trim();
+    return a.roundToRupee !== d.roundToRupee || Number(a.percent) !== Number(d.percent) || a.cap.trim() !== d.cap.trim() || (a.dues ?? null) !== (d.dues ?? null);
   });
 
   ngOnInit(): void { void this.load(); }

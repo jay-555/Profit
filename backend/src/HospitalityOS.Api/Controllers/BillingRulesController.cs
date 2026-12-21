@@ -31,7 +31,7 @@ public sealed class BillingRulesController(IBillingRulesRepository repository, I
         if (tenantContext.TenantId is not Guid tenantId || user.UserId is not Guid actor) return Forbid();
         if (request.RoundToRupee is not bool round || request.CashierDiscountLimitBps is not int bps)
             return Problem(statusCode: 400, detail: "Provide round-off and the cashier discount limit.");
-        var rules = new BillingRules(round, bps, request.CashierDiscountCapMinor);
+        var rules = new BillingRules(round, bps, request.CashierDiscountCapMinor, DuesEnabled: request.DuesEnabled);
         if (!rules.Valid)
             return Problem(statusCode: 400, detail: "The discount limit must be 0% to 100%, and the rupee cap 0 or more.");
         try
@@ -45,8 +45,8 @@ public sealed class BillingRulesController(IBillingRulesRepository repository, I
     }
 
     private static BillingRulesResponse Response(BillingRules rules) =>
-        new(rules.RoundToRupee, rules.CashierDiscountLimitBps, rules.CashierDiscountCapMinor, rules.Configured);
+        new(rules.RoundToRupee, rules.CashierDiscountLimitBps, rules.CashierDiscountCapMinor, rules.Configured, rules.DuesEnabled);
 }
 
-public sealed record BillingRulesRequest(bool? RoundToRupee, int? CashierDiscountLimitBps, long? CashierDiscountCapMinor);
-public sealed record BillingRulesResponse(bool RoundToRupee, int CashierDiscountLimitBps, long? CashierDiscountCapMinor, bool Configured);
+public sealed record BillingRulesRequest(bool? RoundToRupee, int? CashierDiscountLimitBps, long? CashierDiscountCapMinor, bool? DuesEnabled = null);
+public sealed record BillingRulesResponse(bool RoundToRupee, int CashierDiscountLimitBps, long? CashierDiscountCapMinor, bool Configured, bool? DuesEnabled);

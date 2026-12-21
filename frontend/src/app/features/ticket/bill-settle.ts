@@ -107,20 +107,36 @@ export class ReceiptPrinter {
 /** A cash payment sent (or about to be sent). Same shape and storage key as the payment panel, so either can finish it. */
 export interface CashAttempt { operationId: string; expectedVersion: number; method: 'cash'; amountMinor: number; cashTenderedMinor: number;
   /** Set when the cash is sent with the settle in one step; kept so a retry settles with the same id. */
-  settleOperationId?: string; }
+  settleOperationId?: string;
+  /** Change the guest left as a tip (one-step settle only). */
+  tipMinor?: number;
+  /** Part of the bill left due against the table's customer (one-step settle only). With no cash, amountMinor is 0. */
+  dueMinor?: number;
+  /** The due's own retry id when there is cash too; with no cash the due uses operationId. */
+  dueOperationId?: string; }
+/** Cash takes the whole bill; Due leaves what the cash does not cover owing by the customer. */
+export type PayMode = 'cash' | 'due';
 /** What the cash desk needs from a bill's payment ledger. */
 export interface CashLedger { billId: string; status: string; version: number; totalMinor: number; paidMinor: number; remainingMinor: number; payments: { operationId: string }[]; }
 export type CashOutcome =
-  | { kind: 'recorded'; ledger: CashLedger; changeMinor: number | null }
+  | { kind: 'recorded'; ledger: CashLedger; changeMinor: number | null; tipMinor?: number; dueMinor?: number }
   | { kind: 'refused' } | { kind: 'unknown' } | { kind: 'storage' } | { kind: 'invalid' };
 
 const PRINT_PREF = 'hos_print_on_settle_v1';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const minorAmount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 100000000000;
 export function validCashAttempt(a: CashAttempt | null): a is CashAttempt {
-  return !!a && UUID.test(a.operationId) && Number.isSafeInteger(a.expectedVersion) && a.expectedVersion >= 0 && a.method === 'cash'
-    && minorAmount(a.amountMinor) && a.amountMinor > 0 && minorAmount(a.cashTenderedMinor) && a.cashTenderedMinor >= a.amountMinor
-    && (a.settleOperationId === undefined || (UUID.test(a.settleOperationId) && a.settleOperationId !== a.operationId));
+  if (!a || !UUID.test(a.operationId) || !Number.isSafeInteger(a.expectedVersion) || a.expectedVersion < 0 || a.method !== 'cash'
+    || !minorAmount(a.amountMinor) || !minorAmount(a.cashTenderedMinor)) return false;
+  if (a.settleOperationId !== undefined && (!UUID.test(a.settleOperationId) || a.settleOperationId === a.operationId)) return false;
+  const tip = a.tipMinor ?? 0, due = a.dueMinor ?? 0;
+  if (!minorAmount(tip) || !minorAmount(due)) return false;
+  // Tips and dues only travel with the one-step settle.
+  if ((tip > 0 || due > 0) && a.settleOperationId === undefined) return false;
+  if (a.amountMinor === 0) return due > 0 && tip === 0 && a.cashTenderedMinor === 0 && a.dueOperationId === undefined;
+  if (a.cashTenderedMinor < a.amountMinor + tip) return false;
+  if (due === 0) return a.dueOperationId === undefined;
+  return !!a.dueOperationId && UUID.test(a.dueOperationId) && a.dueOperationId !== a.operationId && a.dueOperationId !== a.settleOperationId;
 }
 export function validCashLedger(l: CashLedger | null, billId: string): l is CashLedger {
   return !!l && l.billId === billId && minorAmount(l.totalMinor) && minorAmount(l.paidMinor) && minorAmount(l.remainingMinor)
@@ -145,17 +161,57 @@ export class CashDesk {
   readonly tender = signal('');
   readonly recovery = signal<CashAttempt | null>(null);
   readonly printOnSettle = signal(CashDesk.readPrintPref());
+  /** Cash for the whole bill, or Due for what the cash does not cover. */
+  readonly mode = signal<PayMode>('cash');
+  /** Rupees of the change the guest left as a tip. */
+  readonly tip = signal('');
 
   readonly dueMinor = computed(() => this.ledger()?.remainingMinor ?? 0);
   readonly tenderText = computed(() => { const a = this.recovery(); return a ? (a.cashTenderedMinor / 100).toFixed(2) : this.tender(); });
   readonly tenderedMinor = computed(() => this.recovery()?.cashTenderedMinor ?? rupeesToMinor(this.tender()));
-  readonly changeMinor = computed(() => { const t = this.tenderedMinor(), d = this.dueMinor(); return t !== null && d > 0 && t >= d ? t - d : null; });
-  readonly shortMinor = computed(() => { const t = this.tenderedMinor(), d = this.dueMinor(); return t !== null && d > 0 && t < d ? d - t : null; });
+  readonly tipText = computed(() => { const a = this.recovery(); return a ? ((a.tipMinor ?? 0) ? ((a.tipMinor ?? 0) / 100).toFixed(2) : '') : this.tip(); });
+  /** The tip in paise: 0 when empty, null when what was typed is not an amount. */
+  readonly tipMinor = computed(() => { const a = this.recovery(); if (a) return a.tipMinor ?? 0; const t = this.tip().trim(); return t ? rupeesToMinor(t) : 0; });
+  readonly changeMinor = computed(() => {
+    const a = this.recovery();
+    if (a) return a.cashTenderedMinor - a.amountMinor - (a.tipMinor ?? 0);
+    if (this.mode() === 'due') return null;
+    const t = this.tenderedMinor(), d = this.dueMinor(), tip = this.tipMinor();
+    return t !== null && tip !== null && d > 0 && t >= d + tip ? t - d - tip : null;
+  });
+  readonly shortMinor = computed(() => {
+    if (this.mode() === 'due' || this.recovery()) return null;
+    const t = this.tenderedMinor(), d = this.dueMinor(), tip = this.tipMinor() ?? 0;
+    return t !== null && d > 0 && t < d + tip ? d + tip - t : null;
+  });
+  /** In Due mode: the cash paid now (empty means none) and what is left owing. Null when the cash is not a valid part. */
+  readonly cashNowMinor = computed(() => { const t = this.tender().trim(); return t ? rupeesToMinor(t) : 0; });
+  readonly owedMinor = computed(() => {
+    const a = this.recovery();
+    if (a) return a.dueMinor ?? 0;
+    if (this.mode() !== 'due') return 0;
+    const now = this.cashNowMinor(), d = this.dueMinor();
+    return now !== null && d > 0 && now < d ? d - now : null;
+  });
   readonly noteOptions = computed(() => { const d = this.dueMinor(); return d > 0 ? [d, ...quickNotes(d)] : []; });
-  /** Enough cash typed to settle, or nothing left to collect. */
-  readonly covered = computed(() => { const l = this.ledger(); return !!l && (l.remainingMinor === 0 ? l.status === 'paid' : this.changeMinor() !== null); });
+  /** Enough cash typed to settle (or, in Due mode, a valid part with the rest owing), or nothing left to collect. */
+  readonly covered = computed(() => {
+    const l = this.ledger();
+    if (!l) return false;
+    if (l.remainingMinor === 0) return l.status === 'paid';
+    if (this.recovery()) return true;
+    if (this.mode() === 'due') return (this.owedMinor() ?? 0) > 0;
+    return this.changeMinor() !== null;
+  });
 
   setTender(amountMinor: number) { this.tender.set((amountMinor / 100).toFixed(amountMinor % 100 ? 2 : 0)); }
+  setMode(mode: PayMode) { if (this.recovery()) return; this.mode.set(mode); this.tender.set(''); this.tip.set(''); }
+  /** The whole change becomes the tip. */
+  keepChangeAsTip() {
+    const t = this.tenderedMinor(), d = this.dueMinor();
+    if (this.recovery() || this.mode() !== 'cash' || t === null || t <= d) return;
+    const tip = t - d; this.tip.set((tip / 100).toFixed(tip % 100 ? 2 : 0));
+  }
   setPrintOnSettle(on: boolean) {
     this.printOnSettle.set(on);
     try { localStorage.setItem(PRINT_PREF, on ? '1' : '0'); } catch { /* the choice only lasts for this screen */ }
@@ -179,8 +235,7 @@ export class CashDesk {
   async record(key: string, send: (a: CashAttempt) => Promise<unknown>, read: () => Promise<CashLedger>, settleOperationId?: string): Promise<CashOutcome> {
     const current = this.ledger();
     if (!current || current.remainingMinor <= 0) return { kind: 'invalid' };
-    const attempt: CashAttempt = this.recovery() ?? { operationId: crypto.randomUUID(), expectedVersion: current.version, method: 'cash',
-      amountMinor: current.remainingMinor, cashTenderedMinor: this.tenderedMinor() ?? -1, ...(settleOperationId ? { settleOperationId } : {}) };
+    const attempt: CashAttempt = this.recovery() ?? this.newAttempt(current, settleOperationId);
     if (!validCashAttempt(attempt)) return { kind: 'invalid' };
     try { localStorage.setItem(key, JSON.stringify(attempt)); } catch { return { kind: 'storage' }; }
     this.recovery.set(attempt);
@@ -193,7 +248,19 @@ export class CashDesk {
     if (!validCashLedger(ledger, current.billId)) throw new Error('ledger');
     this.ledger.set(ledger);
     if (!ledger.payments.some(p => p.operationId === attempt.operationId)) return { kind: 'unknown' };
-    this.forget(key); this.tender.set('');
-    return { kind: 'recorded', ledger, changeMinor: attempt.cashTenderedMinor - attempt.amountMinor };
+    this.forget(key); this.tender.set(''); this.tip.set(''); this.mode.set('cash');
+    return { kind: 'recorded', ledger, changeMinor: attempt.amountMinor ? attempt.cashTenderedMinor - attempt.amountMinor - (attempt.tipMinor ?? 0) : null,
+      tipMinor: attempt.tipMinor ?? 0, dueMinor: attempt.dueMinor ?? 0 };
+  }
+
+  /** What the cashier typed, as an attempt. Tips and dues are only added for the one-step settle. */
+  private newAttempt(current: CashLedger, settleOperationId?: string): CashAttempt {
+    const base = { operationId: crypto.randomUUID(), expectedVersion: current.version, method: 'cash' as const, ...(settleOperationId ? { settleOperationId } : {}) };
+    if (this.mode() === 'due') {
+      const owed = this.owedMinor() ?? -1, now = this.cashNowMinor() ?? -1;
+      return { ...base, amountMinor: now, cashTenderedMinor: now, dueMinor: owed, ...(now > 0 ? { dueOperationId: crypto.randomUUID() } : {}) };
+    }
+    const tip = this.tipMinor() ?? -1;
+    return { ...base, amountMinor: current.remainingMinor, cashTenderedMinor: this.tenderedMinor() ?? -1, ...(tip ? { tipMinor: tip } : {}) };
   }
 }

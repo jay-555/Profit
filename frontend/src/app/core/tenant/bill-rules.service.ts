@@ -10,6 +10,8 @@ export interface BillRules {
   cashierDiscountCapMinor: number | null;
   /** False until the bill rules SQL update is applied; bills then keep today's behaviour. */
   configured: boolean;
+  /** Whether a bill may be settled with part left due against the customer. Null until the tips and dues update is applied. */
+  duesEnabled?: boolean | null;
 }
 
 @Injectable({ providedIn: 'root' })

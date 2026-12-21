@@ -10,16 +10,17 @@ public sealed partial class BillingRepository
     // to_jsonb reads the columns by name, so a database without the bill rules update answers with today's behaviour
     // instead of failing the bill.
     public const string RulesSql = """
-        SELECT j->'bill_round_to_rupee', j->'cashier_discount_limit_bps', j->'cashier_discount_cap_minor'
+        SELECT j->'bill_round_to_rupee', j->'cashier_discount_limit_bps', j->'cashier_discount_cap_minor', j->'bill_dues_enabled'
         FROM public.tenants t CROSS JOIN LATERAL to_jsonb(t) j WHERE t.id=@tenant
         """;
 
     public static BillingRules ReadRules(NpgsqlDataReader reader)
     {
-        if (reader.IsDBNull(0) || reader.IsDBNull(1)) return BillingRules.Legacy;
+        bool? dues = reader.FieldCount > 3 && !reader.IsDBNull(3) ? reader.GetString(3) == "true" : null;
+        if (reader.IsDBNull(0) || reader.IsDBNull(1)) return BillingRules.Legacy with { DuesEnabled = dues };
         var cap = reader.IsDBNull(2) ? null : reader.GetString(2);
         var rules = new BillingRules(reader.GetString(0) == "true", int.Parse(reader.GetString(1)),
-            cap is null or "null" ? null : long.Parse(cap));
+            cap is null or "null" ? null : long.Parse(cap), DuesEnabled: dues);
         return rules.Valid ? rules : throw new InvalidOperationException("Invalid bill rules.");
     }
 

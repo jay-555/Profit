@@ -9,13 +9,13 @@ import { OrderScope } from '../../core/models/order.models';
 import { writeReceipt } from './receipt-print';
 
 export interface ReceiptLine {orderItemId:string;itemName:string;variantName:string|null;quantity:number;unitMinor:number;modifierMinor:number;modifiers:{groupName:string;optionName:string;unitMinor:number}[];grossMinor:number;taxableMinor:number;taxMinor:number;totalMinor:number;taxComponents:{code:string;rateBps:number;amountMinor:number}[];}
-export interface Receipt {sellerLegalName:string;sellerAddress:string;gstin:string;paperWidth:number;footer:string;showPayment:boolean;paidMinor:number;remainingMinor:number;payments:{id:string;method:number;amountMinor:number;cashTenderedMinor:number|null;changeMinor:number}[];bill:{id:string;sessionId?:string|null;billNumber:string;issuedAt:string;currency:string;status:string;totals:{subtotalMinor:number;discountMinor:number;serviceMinor:number;taxableMinor:number;taxMinor:number;roundingMinor:number;totalMinor:number};lines:ReceiptLine[]};}
+export interface Receipt {sellerLegalName:string;sellerAddress:string;gstin:string;paperWidth:number;footer:string;showPayment:boolean;paidMinor:number;remainingMinor:number;payments:{id:string;method:number;amountMinor:number;cashTenderedMinor:number|null;changeMinor:number;tipMinor?:number}[];dueMinor?:number;bill:{id:string;sessionId?:string|null;billNumber:string;issuedAt:string;currency:string;status:string;totals:{subtotalMinor:number;discountMinor:number;serviceMinor:number;taxableMinor:number;taxMinor:number;roundingMinor:number;totalMinor:number};lines:ReceiptLine[]};}
 const money=(n:number)=>Number.isSafeInteger(n)&&n>=0&&n<=100000000000;
 export function validReceipt(r:Receipt,id:string,total:number):boolean{
  return !!r&&!!r.bill&&r.bill.id===id&&r.bill.currency==='INR'&&['issued','partially_paid','paid'].includes(r.bill.status)&&typeof r.bill.billNumber==='string'&&!!r.bill.billNumber.trim()&&Number.isFinite(Date.parse(r.bill.issuedAt))&&[r.sellerLegalName,r.sellerAddress,r.gstin].every(s=>typeof s==='string'&&!!s.trim())&&[58,80].includes(r.paperWidth)&&typeof r.footer==='string'&&r.footer.length<=200&&typeof r.showPayment==='boolean'&&validTotals(r.bill.totals)&&r.bill.totals.totalMinor===total&&money(total)&&money(r.paidMinor)&&money(r.remainingMinor)&&r.paidMinor+r.remainingMinor===total&&((r.bill.status==='paid'&&r.remainingMinor===0)||(r.bill.status==='issued'&&r.paidMinor===0)||(r.bill.status==='partially_paid'&&r.paidMinor>0&&r.remainingMinor>0))&&Array.isArray(r.bill.lines)&&r.bill.lines.length>0&&r.bill.lines.length<=1000&&r.bill.lines.every(l=>!!l&&typeof l.itemName==='string'&&Number.isInteger(l.quantity)&&l.quantity>0&&money(l.unitMinor)&&money(l.totalMinor)&&money(l.taxableMinor)&&money(l.taxMinor)&&l.totalMinor===l.taxableMinor+l.taxMinor&&Array.isArray(l.modifiers)&&Array.isArray(l.taxComponents)&&l.taxComponents.every(t=>['CGST','SGST','IGST'].includes(t.code)&&money(t.amountMinor)&&Number.isInteger(t.rateBps)))&&
    r.bill.lines.reduce((sum,line)=>sum+line.totalMinor,0)+r.bill.totals.roundingMinor===total&&
-   Array.isArray(r.payments)&&new Set(r.payments.map(p=>p.id)).size===r.payments.length&&r.payments.every(p=>Number.isInteger(p.method)&&p.method>=0&&p.method<4&&money(p.amountMinor)&&money(p.changeMinor)&&p.amountMinor>0&&(p.method===0
-     ? money(p.cashTenderedMinor!)&&p.cashTenderedMinor===p.amountMinor+p.changeMinor
+   Array.isArray(r.payments)&&new Set(r.payments.map(p=>p.id)).size===r.payments.length&&r.payments.every(p=>Number.isInteger(p.method)&&p.method>=0&&p.method<5&&money(p.amountMinor)&&money(p.changeMinor)&&money(p.tipMinor??0)&&p.amountMinor>0&&(p.method===0
+     ? money(p.cashTenderedMinor!)&&p.cashTenderedMinor===p.amountMinor+p.changeMinor+(p.tipMinor??0)
      : p.cashTenderedMinor===null&&p.changeMinor===0))&&(!r.showPayment?r.payments.length===0:r.payments.reduce((n,p)=>n+p.amountMinor,0)===r.paidMinor);
 }
 @Component({selector:'app-bill-receipt',standalone:true,imports:[CurrencyPipe,DatePipe],changeDetection:ChangeDetectionStrategy.Eager,templateUrl:'./bill-receipt.component.html',styleUrl:'./bill-receipt.component.css'})
@@ -26,7 +26,7 @@ export class BillReceiptComponent{
  readonly statusLabel = computed(() => this.billStatus() === 'partially_paid' ? 'Partially paid' :
    this.billStatus() === 'paid' ? 'Paid' : 'Issued');
  readonly receipt=signal<Receipt|null>(null);readonly width=signal(80);readonly busy=signal(false);readonly error=signal('');
- readonly methods=['Cash','UPI','Debit card','Credit card'];
+ readonly methods=['Cash','UPI','Debit card','Credit card','Due'];
  private readonly http=inject(HttpClient);private generation=0;
  private readonly key=computed(()=>{const s=this.scope();return [s.userId,s.tenantId,s.outletId,this.billId(),this.billStatus(),this.paymentVersion(),this.paidMinor()].join(':');});
  constructor(){effect(cleanup=>{this.key();this.totalMinor();untracked(()=>{this.generation++;this.receipt.set(null);this.busy.set(false);this.error.set('');});cleanup(()=>{this.generation++;});});}

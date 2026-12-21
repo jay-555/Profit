@@ -59,7 +59,8 @@ const TENDER_LABELS: Record<string, string> = {
   cash: 'Cash',
   upi: 'UPI',
   debit_card: 'Debit card',
-  credit_card: 'Credit card'
+  credit_card: 'Credit card',
+  due: 'Due (credit)'
 };
 
 @Component({
