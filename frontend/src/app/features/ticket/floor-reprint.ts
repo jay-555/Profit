@@ -9,7 +9,7 @@ export type ReprintOutcome = 'printed' | 'blocked' | 'no_bill' | 'failed';
 /** Words for the floor after a reprint from a table tile. */
 export const REPRINT_MESSAGE: Record<ReprintOutcome, string> = {
   printed: 'Bill sent to the printer.',
-  blocked: 'Pop-ups are blocked, so nothing printed. Allow pop-ups for this site and tap Reprint again.',
+  blocked: 'Printing could not start on this device, so nothing printed. Tap Reprint again.',
   no_bill: 'This table has no printed bill yet. Open it and tap Print bill.',
   failed: 'The bill could not be printed. Open the table and use Print bill again.',
 };

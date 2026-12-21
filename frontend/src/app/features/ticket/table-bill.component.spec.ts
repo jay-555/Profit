@@ -200,24 +200,23 @@ describe('Table bill step', () => {
       expect(action('settle')!.disabled).toBeTrue();
     });
 
-    it('records the cash, closes the bill, prints and frees the table in one tap', async () => {
+    it('records the cash and closes the bill in one server call, then prints and frees the table', async () => {
       await openIssued('t1');
       await type('1300');
       action('settle')!.click();
       await settle();
       expect(printer.open).toHaveBeenCalled();
-      const pay = http.expectOne(isPost('/bills/b9/payments'));
-      expect(pay.request.body).toEqual(jasmine.objectContaining({ method: 'cash', amountMinor: 124000, cashTenderedMinor: 130000, expectedVersion: 1 }));
-      const op = pay.request.body.operationId;
-      expect(JSON.parse(localStorage.getItem('hos_payment_v1:u:t:o:b9')!).operationId).toBe(op);
+      const pay = http.expectOne(isPost('/sessions/s1/settle-cash'));
+      expect(pay.request.body).toEqual(jasmine.objectContaining({ billId: 'b9', expectedBillVersion: 1, amountMinor: 124000, cashTenderedMinor: 130000 }));
+      const op = pay.request.body.paymentOperationId, settleOp = pay.request.body.settleOperationId;
+      expect(settleOp).toMatch(/^[0-9a-f-]{36}$/); expect(settleOp).not.toBe(op);
+      const saved = JSON.parse(localStorage.getItem('hos_payment_v1:u:t:o:b9')!);
+      expect([saved.operationId, saved.settleOperationId]).toEqual([op, settleOp]);
       pay.flush({});
       await settle();
       http.expectOne(isGet('/bills/b9/payments')).flush(ledger({ status: 'paid', version: 2, paidMinor: 124000, remainingMinor: 0, payments: [{ operationId: op }] }));
       await settle();
-      const close = http.expectOne(isPost('/sessions/s1/settle'));
-      expect(close.request.body).toEqual(jasmine.objectContaining({ billId: 'b9', expectedBillVersion: 2 }));
-      close.flush({});
-      await settle();
+      http.expectNone(isPost('/sessions/s1/settle'));
       expect(fixture.componentInstance.stage()).toBe('paid');
       expect(localStorage.getItem('hos_payment_v1:u:t:o:b9')).toBeNull();
       expect(text()).toContain('Change ₹60.00');
@@ -234,14 +233,36 @@ describe('Table bill step', () => {
       expect(text()).toContain('Table freed');
     });
 
-    it('keeps the same payment when the server does not answer, and finishes it on the next tap', async () => {
+    it('falls back to recording cash and settling in two calls on an API without the one-step call', async () => {
       await openIssued();
       fixture.componentInstance.setPrintOnSettle(false);
       await type('1240');
       action('settle')!.click();
       await settle();
-      const first = http.expectOne(isPost('/bills/b9/payments'));
-      const op = first.request.body.operationId;
+      http.expectOne(isPost('/sessions/s1/settle-cash')).flush(null, { status: 404, statusText: 'Not Found' });
+      await settle();
+      const pay = http.expectOne(isPost('/bills/b9/payments'));
+      expect(pay.request.body.settleOperationId).toBeUndefined();
+      const op = pay.request.body.operationId;
+      pay.flush({});
+      await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({ status: 'paid', version: 2, paidMinor: 124000, remainingMinor: 0, payments: [{ operationId: op }] }));
+      await settle();
+      const close = http.expectOne(isPost('/sessions/s1/settle'));
+      expect(close.request.body).toEqual(jasmine.objectContaining({ billId: 'b9', expectedBillVersion: 2 }));
+      close.flush({});
+      await settle();
+      expect(fixture.componentInstance.stage()).toBe('paid');
+    });
+
+    it('keeps the same payment and settle ids when the server does not answer, and finishes them on the next tap', async () => {
+      await openIssued();
+      fixture.componentInstance.setPrintOnSettle(false);
+      await type('1240');
+      action('settle')!.click();
+      await settle();
+      const first = http.expectOne(isPost('/sessions/s1/settle-cash'));
+      const { paymentOperationId: op, settleOperationId: settleOp } = first.request.body;
       first.error(new ProgressEvent('error'));
       await settle();
       http.expectOne(isGet('/bills/b9/payments')).flush(ledger());
@@ -250,7 +271,8 @@ describe('Table bill step', () => {
       expect(fixture.componentInstance.recovery()?.operationId).toBe(op);
       action('settle')!.click();
       await settle();
-      expect(http.expectOne(isPost('/bills/b9/payments')).request.body.operationId).toBe(op);
+      const again = http.expectOne(isPost('/sessions/s1/settle-cash')).request.body;
+      expect([again.paymentOperationId, again.settleOperationId]).toEqual([op, settleOp]);
       http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
       await settle();
       http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
@@ -262,13 +284,25 @@ describe('Table bill step', () => {
       await type('1240');
       action('settle')!.click();
       await settle();
-      http.expectOne(isPost('/bills/b9/payments')).flush({ title: 'bad' }, { status: 400, statusText: 'Bad Request' });
+      http.expectOne(isPost('/sessions/s1/settle-cash')).flush({ code: 'settlement_not_verified' }, { status: 409, statusText: 'Conflict' });
       await settle();
       http.expectOne(isGet('/bills/b9/payments')).flush(ledger());
       await settle();
       expect(text()).toContain('did not record this payment');
       expect(localStorage.getItem('hos_payment_v1:u:t:o:b9')).toBeNull();
       expect(fixture.componentInstance.recovery()).toBeNull();
+    });
+
+    it('finishes a cash payment started the old way with the old two calls', async () => {
+      localStorage.setItem('hos_payment_v1:u:t:o:b9', JSON.stringify({ operationId: '11111111-2222-4333-8444-555555555555', expectedVersion: 1, method: 'cash', amountMinor: 124000, cashTenderedMinor: 150000 }));
+      await openIssued();
+      fixture.componentInstance.setPrintOnSettle(false);
+      action('settle')!.click();
+      await settle();
+      expect(http.expectOne(isPost('/bills/b9/payments')).request.body.operationId).toBe('11111111-2222-4333-8444-555555555555');
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+      await settle();
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
     });
 
     it('on reopening, offers to finish a cash payment this device started', async () => {
@@ -303,7 +337,7 @@ describe('Table bill step', () => {
       expect(fixture.componentInstance.changeMinor()).toBe(0);
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F8' }));
       await settle();
-      expect(http.expectOne(isPost('/bills/b9/payments')).request.body.cashTenderedMinor).toBe(124000);
+      expect(http.expectOne(isPost('/sessions/s1/settle-cash')).request.body.cashTenderedMinor).toBe(124000);
       http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
       await settle();
       http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));

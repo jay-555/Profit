@@ -172,14 +172,19 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  await expect(checkout).toContainText('SGST 2.5%');
  await expect(checkout).toContainText('₹131.26');
  expect(f.billAttempts).toHaveLength(0);
- // Print bill issues and prints in one tap; the print window opens inside the tap.
- const popup=page.waitForEvent('popup');
+ // Print bill issues and prints in one tap, from a hidden frame on the page (no pop-up window).
+ await page.evaluate(()=>{
+  window.__receipts=[];
+  new MutationObserver(list=>list.forEach(m=>m.addedNodes.forEach(n=>{
+   if(n instanceof HTMLIFrameElement&&n.hasAttribute('data-receipt-frame'))n.contentWindow.print=function(){window.__receipts.push(this.document.body.textContent);};
+  }))).observe(document.body,{childList:true});
+ });
+ let popups=0;page.on('popup',()=>popups++);
  await checkout.getByRole('button',{name:/^Print bill/}).click();
- const receiptWindow=await popup;
  await expect(checkout).toContainText('TEST/000000001');
- await expect(receiptWindow.locator('body')).toContainText('Fixture Restaurant');
- await expect(receiptWindow.locator('body')).toContainText('TEST/000000001');
- await receiptWindow.close();
+ await expect.poll(()=>page.evaluate(()=>window.__receipts.join('|'))).toContain('Fixture Restaurant');
+ expect(await page.evaluate(()=>window.__receipts.join('|'))).toContain('TEST/000000001');
+ expect(popups).toBe(0);
  expect(f.billAttempts).toHaveLength(1);
  await expect(checkout).toContainText('To collect');
  await checkout.getByLabel('Print receipt').uncheck();
