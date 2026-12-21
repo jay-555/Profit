@@ -2,6 +2,7 @@ import { WaiterPayableComponent } from './waiter-payable.component';
 import { WAITER_WORKSPACE_READY } from '../../core/auth/waiter-workspace.guard';
 import { OrderKitchenStatusComponent } from './order-kitchen-status.component';
 import { CheckoutComponent } from './checkout.component';
+import { OrderBillComponent } from './order-bill.component';
 import { PosSessionBillingComponent } from '../pos/pos-session-billing.component';
 import { PermissionService } from '../../core/auth/permission.service';
 import { DiningCustomerComponent } from '../live-tables/dining-customer.component';
@@ -28,7 +29,7 @@ import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
 import { ConfirmationAttempt, recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
 
-@Component({standalone:true,imports:[ModalComponent,RouterLink,CurrencyPipe,DatePipe,NgTemplateOutlet,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent,PosSessionBillingComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
+@Component({standalone:true,imports:[ModalComponent,RouterLink,CurrencyPipe,DatePipe,NgTemplateOutlet,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent, OrderBillComponent,OrderKitchenStatusComponent,WaiterPayableComponent,PosSessionBillingComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
   templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./order-dish.css','./order-workspace.pos.css','./order-workspace.pos-dialog.css','./waiter-rounds.css']})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);

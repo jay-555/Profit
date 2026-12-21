@@ -505,7 +505,9 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     void fixture.componentInstance.goToPosSection('billing');
     tick();
     fixture.detectChanges();
-    const checkout = fixture.debugElement.query(By.css('app-checkout'));
+    // POS bills on the Bill & Settle screen; the classic checkout stays for the back office.
+    expect(fixture.debugElement.query(By.css('app-checkout'))).toBeNull();
+    const checkout = fixture.debugElement.query(By.css('app-order-bill'));
     expect(checkout).not.toBeNull();
     expect(checkout.componentInstance.orderId()).toBe(older.id);
     expect(fixture.componentInstance.details()?.order.id).toBe(older.id);
