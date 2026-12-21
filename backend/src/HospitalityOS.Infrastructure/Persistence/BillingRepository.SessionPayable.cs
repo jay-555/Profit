@@ -66,13 +66,14 @@ public sealed partial class BillingRepository : ISessionPayableRepository
 
     private async Task<BillingResult<SessionEstimate>> ReadEstimateAsync(NpgsqlConnection c,
         NpgsqlTransaction tx, BillingScope scope, Guid sessionId, CancellationToken ct,
-        Action<IReadOnlyList<DiningRound>, CheckoutCalculation?>? capture = null)
+        Action<IReadOnlyList<DiningRound>, CheckoutCalculation?, BillingRules>? capture = null)
     {
         await using var cmd = new NpgsqlCommand(EstimateSql, c, tx);
         cmd.Parameters.AddWithValue("tenant", scope.TenantId);
         cmd.Parameters.AddWithValue("outlet", scope.OutletId);
         cmd.Parameters.AddWithValue("session", sessionId);
         var policy = configuration.GetSection($"Billing:Policies:{scope.TenantId:D}:{scope.OutletId:D}");
+        var rules = await LoadRulesAsync(c, tx, scope.TenantId, ct);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return new(BillingOutcome.NotFound);
         if (!reader.GetBoolean(1) || reader.GetBoolean(2)) return new(BillingOutcome.Conflict);
@@ -103,8 +104,8 @@ public sealed partial class BillingRepository : ISessionPayableRepository
         } while (await reader.ReadAsync(ct));
 
         if (rounds.Sum(r => r.Items.Count) != expectedLines) return new(BillingOutcome.Unavailable);
-        var (estimate, checkout) = SessionPayableCalculator.Snapshot(sessionId, asOf, true, false, expected, rounds);
-        capture?.Invoke(rounds, checkout);
+        var (estimate, checkout) = SessionPayableCalculator.Snapshot(sessionId, asOf, true, false, expected, rounds, rules.Rounding);
+        capture?.Invoke(rounds, checkout, rules);
         return new(BillingOutcome.Success, estimate);
     }
 }

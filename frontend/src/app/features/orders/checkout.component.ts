@@ -25,7 +25,7 @@ export function validLines(lines:BillLine[],t:Totals):boolean {
 interface AuditEvent {version:number;eventType:string;actorId:string;occurredAt:string;}
 interface AuditPage {events:AuditEvent[];offset:number;limit:number;hasMore:boolean;}
 export interface BillDiscount { kind: 0 | 1; value: number; }
-export interface Attempt { operationId:string; preview:{orderId:string;expectedOrderVersion:number;itemDiscounts:never[];billDiscount:BillDiscount|null};previewFingerprint:string;billId?:string; }
+export interface Attempt { operationId:string; preview:{orderId:string;expectedOrderVersion:number;itemDiscounts:never[];billDiscount:BillDiscount|null;couponCode?:string};previewFingerprint:string;billId?:string; }
 /** A coupon the POS saved for this order, sent as the bill discount. */
 export function savedBillDiscount(scope:{tenantId:string;outletId:string},orderId:string): BillDiscount | null {
  try {
@@ -35,6 +35,19 @@ export function savedBillDiscount(scope:{tenantId:string;outletId:string},orderI
   if ((offer.kind !== 'fixed' && offer.kind !== 'percentage') || !Number.isSafeInteger(offer.value) || offer.value! <= 0) return null;
   return { kind: offer.kind === 'fixed' ? 0 : 1, value: offer.value! };
  } catch { return null; }
+}
+/** The code of the coupon the POS saved for this order, so the server can tell an owner's offer from a manual discount. */
+export function savedCouponCode(scope:{tenantId:string;outletId:string},orderId:string): string | null {
+ try {
+  const raw = sessionStorage.getItem(`hos_coupon_v1:${scope.tenantId}:${scope.outletId}:${orderId}`);
+  const code = raw ? (JSON.parse(raw) as { code?: unknown }).code : null;
+  return typeof code === 'string' && /^[A-Za-z0-9_-]{2,32}$/.test(code.trim()) ? code.trim() : null;
+ } catch { return null; }
+}
+/** The bill discount and, for an owner's coupon, its code, as the preview request sends them. */
+export function savedDiscountRequest(scope:{tenantId:string;outletId:string},orderId:string): {billDiscount:BillDiscount|null;couponCode?:string} {
+ const billDiscount = savedBillDiscount(scope, orderId), code = billDiscount ? savedCouponCode(scope, orderId) : null;
+ return code ? { billDiscount, couponCode: code } : { billDiscount };
 }
 export const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const hash=/^[0-9a-f]{64}$/;
@@ -89,8 +102,7 @@ export class CheckoutComponent {
  private readonly key=computed(()=>{const s=this.scope();return ['hos_bill_v1',s.userId,s.tenantId,s.outletId,this.orderId()].join(':');});
  private readonly base=environment.apiBaseUrl+'/tenants/current/billing';
  private headers(){const s=this.scope();return {'X-Tenant-Id':s.tenantId,'X-Outlet-Id':s.outletId};}
- private request(){return {orderId:this.orderId(),expectedOrderVersion:this.version(),itemDiscounts:[] as never[],billDiscount:this.savedDiscount()};}
- private savedDiscount(): BillDiscount | null { return savedBillDiscount(this.scope(), this.orderId()); }
+ private request(){return {orderId:this.orderId(),expectedOrderVersion:this.version(),itemDiscounts:[] as never[],...savedDiscountRequest(this.scope(),this.orderId())};}
  private read(key:string):Attempt|null {
   const raw=localStorage.getItem(key);if(!raw)return null;
   const a=JSON.parse(raw) as Attempt;

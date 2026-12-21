@@ -105,6 +105,7 @@ public sealed class CheckoutBillingController(IBillingRepository repository, ITe
         {
             "order_not_found" => ("Order not found", "The order could not be found in the selected outlet."),
             "bill_not_found" => ("Bill not found", "The requested bill could not be found in the selected outlet."),
+            "discount_over_limit" => ("Discount above your limit", "This discount is more than the owner allows a cashier to give. Remove the coupon, or ask the owner or someone with discount rights to bill this order."),
             "order_not_eligible" => ("Order not ready for billing", "The order changed, is not confirmed, or its dining session is closed. Refresh and retry."),
             "bill_or_kitchen_not_eligible" => ("Kitchen or billing state conflict", "All order items must be dispatched and served in the kitchen before billing, and no bill may already exist."),
             "tax_policy_unavailable" => ("Billing tax policy missing", "GST and pricing policies are not configured for this outlet or item tax category."),

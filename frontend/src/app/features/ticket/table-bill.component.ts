@@ -11,6 +11,8 @@ import { Ledger, PaymentRecordingComponent } from '../orders/payment-recording.c
 import { BillView, CashDesk, CashLedger, PrintTarget, ReceiptPrinter, billView, cashAttemptKey, validCashLedger } from './bill-settle';
 import { CashPanelComponent } from './cash-panel.component';
 import { BillSheetComponent } from './bill-sheet.component';
+import { BillRules, BillRulesService } from '../../core/tenant/bill-rules.service';
+import { BillDiscountComponent, TableDiscount } from './bill-discount.component';
 
 export interface TableBillScope { tenantId: string; outletId: string; userId: string; }
 interface Estimate { revision: string; confirmedPayableMinor: number | null; draftSubtotalMinor: number; }
@@ -49,7 +51,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
 @Component({
   selector: 'app-table-bill',
   standalone: true,
-  imports: [CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, PaymentRecordingComponent],
+  imports: [CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, PaymentRecordingComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
@@ -91,7 +93,12 @@ export const BILL_BLOCKERS: Record<string, string> = {
               @case ('review') {
                 @if (preview(); as p) {
                   <div class="tb-due"><span>Bill total</span><strong>{{ p.totals.totalMinor / 100 | currency:'INR' }}</strong></div>
+                  @if (p.totals.roundingMinor) { <span class="tb-muted">Includes round-off of {{ p.totals.roundingMinor / 100 | currency:'INR' }}</span> }
                   @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
+                  @if (canDiscount()) {
+                    <app-bill-discount [current]="discount()" [rules]="rules()" [unlimited]="unlimitedDiscount()" [busy]="busy()"
+                      [message]="discountNote()" (changed)="applyDiscount($event)" />
+                  }
                   <p class="tb-muted">After you print the bill, items can no longer be added or cancelled on this table.</p>
                   <button type="button" class="tb-btn tb-primary" data-action="print-bill" [disabled]="busy()" (click)="printBill(true)">
                     {{ busy() ? 'Printing…' : 'Print bill' }} <kbd>F7</kbd>
@@ -166,6 +173,7 @@ export class TableBillComponent implements OnInit {
   private readonly permissions = inject(PermissionService);
   private readonly tables = inject(LiveTablesService);
   private readonly printer = inject(ReceiptPrinter);
+  private readonly billRules = inject(BillRulesService);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly base = environment.apiBaseUrl + '/tenants/current/billing/';
   private alive = true;
@@ -201,6 +209,17 @@ export class TableBillComponent implements OnInit {
   readonly paidTotal = signal<number | null>(null);
   readonly canCollect = computed(() => this.permissions.hasPermission('payments:collect'));
   readonly canSettle = computed(() => this.canCollect() && (this.permissions.permissions() as readonly string[]).includes('billing:settle'));
+  /** The discount on the bill being reviewed; sent again with Print bill so the issued bill matches what was shown. */
+  readonly discount = signal<TableDiscount | null>(null);
+  readonly discountNote = signal('');
+  readonly rules = signal<BillRules | null>(null);
+  readonly unlimitedDiscount = computed(() => { const p = this.permissions.permissions() as readonly string[]; return p.includes('tenant:manage') || p.includes('discounts:apply'); });
+  /** The box is shown to anyone who may give a discount: everyone without a limit, and cashiers whose owner set one. */
+  readonly canDiscount = computed(() => {
+    const r = this.rules();
+    if (this.unlimitedDiscount()) return true;
+    return !!r && (!r.configured || (r.cashierDiscountLimitBps > 0 && r.cashierDiscountCapMinor !== 0));
+  });
 
   readonly canSettleNow = computed(() => {
     const l = this.ledger();
@@ -299,6 +318,8 @@ export class TableBillComponent implements OnInit {
       const receipt = await this.post<Receipt0>('bill-request', { operationId: this.requestOp, expectedRevision: estimate.revision });
       this.requestId = receipt.requestId;
       if (receipt.status === 'waiting') { this.message.set(BILL_BLOCKERS['unserved']); this.stage.set('blocked'); return; }
+      this.discount.set(null); this.discountNote.set('');
+      void this.loadRules();
       const preview = await this.post<BillPreview>('preview', { requestId: receipt.requestId, expectedRevision: estimate.revision });
       if (!this.alive) return;
       this.preview.set(preview); this.view.set(billView(preview.lines.map(l => l.line), preview.totals));
@@ -311,6 +332,35 @@ export class TableBillComponent implements OnInit {
     } finally { if (this.alive) this.busy.set(false); }
   }
 
+  /** The owner's limit, shown next to the discount box. The server enforces it either way, so a failure only hides the box for cashiers. */
+  private async loadRules() {
+    if (this.rules()) return;
+    try {
+      const r = await this.billRules.get();
+      if (this.alive && r && typeof r.cashierDiscountLimitBps === 'number') this.rules.set(r);
+    } catch { /* cashiers then see no discount box; owners still do */ }
+  }
+
+  /** Previews the same bill again with the new discount (or none). The bill is not issued until Print bill. */
+  async applyDiscount(next: TableDiscount | null) {
+    const estimate = this.estimate();
+    if (this.stage() !== 'review' || !estimate || !this.requestId || this.busy()) return;
+    this.busy.set(true); this.discountNote.set(''); this.message.set('');
+    try {
+      const preview = await this.post<BillPreview>('preview', { requestId: this.requestId, expectedRevision: estimate.revision, discount: next });
+      if (!this.alive) return;
+      this.discount.set(next); this.issueOp = crypto.randomUUID();
+      this.preview.set(preview); this.view.set(billView(preview.lines.map(l => l.line), preview.totals));
+    } catch (e) {
+      if (!this.alive) return;
+      const code = e instanceof HttpErrorResponse ? (e.error as { code?: unknown } | null)?.code : null;
+      if (code === 'discount_over_limit') this.discountNote.set('This discount is above your limit. Ask the owner, or someone with discount rights, to give it.');
+      else if (e instanceof HttpErrorResponse && e.status === 400) this.discountNote.set('This discount cannot be applied. It may be larger than the bill.');
+      else if (e instanceof HttpErrorResponse && e.status === 409) { this.message.set(this.fail(e, 'The table changed. Check it again.')); this.preview.set(null); this.view.set(null); this.stage.set('blocked'); }
+      else this.discountNote.set(this.fail(e, 'Could not apply the discount. Try again.'));
+    } finally { if (this.alive) this.busy.set(false); }
+  }
+
   // ---- Print bill ----
   /** Issues the bill and, when asked, prints it in the same tap. The print window opens first so the browser allows it. */
   async printBill(print: boolean) {
@@ -319,7 +369,7 @@ export class TableBillComponent implements OnInit {
     const target = print ? this.printer.open() : null;
     this.busy.set(true); this.message.set(''); this.receiptNote.set('');
     try {
-      const bill = await this.post<BillPreview & { billId: string }>('issue', { requestId: this.requestId, operationId: this.issueOp, previewFingerprint: preview.previewFingerprint });
+      const bill = await this.post<BillPreview & { billId: string }>('issue', { requestId: this.requestId, operationId: this.issueOp, previewFingerprint: preview.previewFingerprint, discount: this.discount() });
       if (!this.alive) return;
       this.billId.set(bill.billId);
       this.view.set(billView((bill.lines ?? []).map(l => l.line), bill.totals ?? preview.totals, bill.billNumber ?? null, bill.issuedAt ?? null));

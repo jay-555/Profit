@@ -19,7 +19,8 @@
     "20261211000001_outlet_scoped_roles_and_tax_policies.sql",
     "20261217000001_cashier_paid_settlement.sql",
     "20261218000001_staff_pin.sql",
-    "20261220000001_manager_staff_register.sql"
+    "20261220000001_manager_staff_register.sql",
+    "20261221000001_bill_rules.sql"
   ],
   "stages": [
     {
