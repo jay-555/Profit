@@ -512,7 +512,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   if(!await panel.getByText('Less sugar',{exact:false}).first().isVisible())await panel.getByRole('button',{name:'Next orders'}).click();
   await expect(panel).toContainText('Browser kitchen · preparing',{timeout:60000});
   expect((await w.context.request.post(live+'/'+table+'/close',{headers:w.headers,data:{version:1}})).status()).toBe(403);
-  expect((await w.context.request.get(live+'/sessions/'+session+'/customer',{headers:w.headers})).status()).toBe(403);
+  // CRM gives the system waiter role guests:read, so the legacy customer read is allowed for the assigned outlet.
+  expect((await w.context.request.get(live+'/sessions/'+session+'/customer',{headers:w.headers})).status()).toBe(200);
   expect((await w.context.request.get(live,{headers:{...w.headers,'X-Outlet-Id':other}})).status()).toBe(403);
   // Revoke actual assigned outlet, then prove server denial and stale UI removal.
   execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',"DELETE FROM public.staff_outlet_assignments WHERE member_id='73000000-0000-0000-0000-000000000001' AND outlet_id='74000000-0000-0000-0000-000000000001'"]);
