@@ -173,9 +173,10 @@
   </div>
 </section>
 
-<app-modal [open]="billOpen()" [heading]="'Bill · ' + title()" (closed)="billOpen.set(false)">
+<app-modal [open]="billOpen()" [heading]="'Bill · ' + title() + (subtitle() ? ' · ' + subtitle() : '')" size="wide" (closed)="billOpen.set(false)">
   @if (billOpen() && scope(); as sc) {
-    <app-table-bill [scope]="sc" [session]="session()" [pendingItems]="store.cart().lines.length" (settled)="reload()" />
+    <app-table-bill [scope]="sc" [session]="session()" [pendingItems]="store.cart().lines.length"
+      [tableId]="table()?.tableId ?? null" [takeaway]="!table() && !!takeaway()" (settled)="reload()" />
   }
 </app-modal>
 
