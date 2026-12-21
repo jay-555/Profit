@@ -4,6 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TableBillComponent } from './table-bill.component';
+import { ReceiptPrinter } from './bill-settle';
 
 const scope = { tenantId: 't', outletId: 'o', userId: 'u' };
 const url = (tail: string) => (r: { url: string }) => r.url.endsWith(tail);
@@ -15,22 +16,30 @@ describe('Table bill step', () => {
   const button = (label: string) => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button, a')).find(b => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
   const settle = async () => { await new Promise(r => setTimeout(r, 0)); fixture.detectChanges(); };
 
-  async function open(pending = 0) {
+  let printer: { open: jasmine.Spy; print: jasmine.Spy; close: jasmine.Spy };
+  let perms: string[];
+
+  async function open(pending = 0, inputs: { tableId?: string } = {}) {
+    printer = { open: jasmine.createSpy('open').and.returnValue({ window: {} }), print: jasmine.createSpy('print'), close: jasmine.createSpy('close') };
+    perms ??= ['payments:collect', 'billing:settle', 'tables:manage'];
     TestBed.configureTestingModule({
       imports: [TableBillComponent],
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
-        { provide: PermissionService, useValue: { hasPermission: () => true, permissions: () => ['payments:collect', 'billing:settle'] } }],
+        { provide: ReceiptPrinter, useValue: printer },
+        { provide: PermissionService, useValue: { hasPermission: (p: string) => perms.includes(p), permissions: () => perms } }],
     });
     http = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(TableBillComponent);
     fixture.componentRef.setInput('scope', scope);
     fixture.componentRef.setInput('session', 's1');
     fixture.componentRef.setInput('pendingItems', pending);
+    if (inputs.tableId) fixture.componentRef.setInput('tableId', inputs.tableId);
     fixture.detectChanges();
     await Promise.resolve();
     return fixture.componentInstance.ready;
   }
-  afterEach(() => http.verify());
+  afterEach(() => { http.verify(); perms = undefined as unknown as string[]; localStorage.clear(); });
+  const action = (name: string) => (fixture.nativeElement as HTMLElement).querySelector(`[data-action="${name}"]`) as HTMLButtonElement | null;
 
   it('starts checking the table as soon as it is shown, and shows an error instead of waiting forever', async () => {
     const done = open();
@@ -84,9 +93,11 @@ describe('Table bill step', () => {
       totals: { totalMinor: 108150, taxableMinor: 103000, taxMinor: 5150, roundingMinor: 0 },
       lines: [{ orderId: 'a', line: { orderItemId: 'i1', itemName: 'Dal Makhani', quantity: 1, totalMinor: 24000 } }] });
     await done; await settle();
-    expect(text()).toContain('1 × Dal Makhani');
+    expect(text()).toContain('Dal Makhani');
+    expect(text()).toContain('1 ×');
     expect(text()).toContain('can no longer be added or cancelled');
-    button('Issue bill')!.click();
+    action('print-bill')!.click();
+    expect(printer.open).toHaveBeenCalled();
     await settle();
     const issue = http.expectOne(url('/issue'));
     expect(issue.request.body).toEqual(jasmine.objectContaining({ requestId: 'rq1', previewFingerprint: 'fp' }));
@@ -95,7 +106,10 @@ describe('Table bill step', () => {
     expect(fixture.componentInstance.stage()).toBe('pay');
     expect(fixture.componentInstance.billId()).toBe('b1');
     http.match(r => r.url.includes('/bills/b1/')).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+    await settle();
     http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+    await settle();
+    expect(printer.close).toHaveBeenCalled();
   });
 
   it('says why when the outlet needs a customer on the bill, and checks again after one is added', async () => {
@@ -141,5 +155,155 @@ describe('Table bill step', () => {
     await done; await settle();
     expect(fixture.componentInstance.stage()).toBe('pay');
     http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+  });
+
+  describe('Bill & Settle cash panel', () => {
+    const ledger = (over: object = {}) => ({ billId: 'b9', currency: 'INR', status: 'issued', version: 1, totalMinor: 124000, paidMinor: 0, remainingMinor: 124000, payments: [] as object[], ...over });
+    const isPost = (tail: string) => (r: { method: string; url: string }) => r.method === 'POST' && r.url.endsWith(tail);
+    const isGet = (tail: string) => (r: { method: string; url: string }) => r.method === 'GET' && r.url.endsWith(tail);
+    const type = async (value: string) => {
+      const input = (fixture.nativeElement as HTMLElement).querySelector('[data-tender]') as HTMLInputElement;
+      input.value = value; input.dispatchEvent(new Event('input')); await settle();
+    };
+
+    async function openIssued(tableId?: string) {
+      const done = open(0, { tableId });
+      http.expectOne(isGet('/bill-request')).flush({ status: 'issued', revision: 'R', billId: 'b9' });
+      await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger());
+      await done; await settle();
+      http.expectOne(isGet('/bills/b9/receipt')).flush(null, { status: 503, statusText: 'x' });
+      await settle();
+    }
+
+    it('shows the amount to collect, quick note amounts, and the change to return', async () => {
+      await openIssued();
+      expect(text()).toContain('To collect');
+      const notes = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-note]')).map(b => b.textContent?.replace(/\s+/g, ' ').trim());
+      expect(notes[0]).toContain('Exact');
+      expect(notes.slice(1).join(' ')).toContain('1,250');
+      expect(notes.slice(1).join(' ')).toContain('1,300');
+      await type('1300');
+      expect(text()).toContain('Change to return');
+      expect(text()).toContain('₹60.00');
+      expect(action('settle')!.disabled).toBeFalse();
+      expect(action('settle')!.textContent).toContain('Settle ₹1,240.00');
+    });
+
+    it('will not settle when the cash handed over is short', async () => {
+      await openIssued();
+      await type('1000');
+      expect(text()).toContain('Short by');
+      expect(action('settle')!.disabled).toBeTrue();
+    });
+
+    it('records the cash, closes the bill, prints and frees the table in one tap', async () => {
+      await openIssued('t1');
+      await type('1300');
+      action('settle')!.click();
+      await settle();
+      expect(printer.open).toHaveBeenCalled();
+      const pay = http.expectOne(isPost('/bills/b9/payments'));
+      expect(pay.request.body).toEqual(jasmine.objectContaining({ method: 'cash', amountMinor: 124000, cashTenderedMinor: 130000, expectedVersion: 1 }));
+      const op = pay.request.body.operationId;
+      expect(JSON.parse(localStorage.getItem('hos_payment_v1:u:t:o:b9')!).operationId).toBe(op);
+      pay.flush({});
+      await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({ status: 'paid', version: 2, paidMinor: 124000, remainingMinor: 0, payments: [{ operationId: op }] }));
+      await settle();
+      const close = http.expectOne(isPost('/sessions/s1/settle'));
+      expect(close.request.body).toEqual(jasmine.objectContaining({ billId: 'b9', expectedBillVersion: 2 }));
+      close.flush({});
+      await settle();
+      expect(fixture.componentInstance.stage()).toBe('paid');
+      expect(localStorage.getItem('hos_payment_v1:u:t:o:b9')).toBeNull();
+      expect(text()).toContain('Change ₹60.00');
+      http.expectOne(isGet('/bills/b9/receipt')).flush(null, { status: 503, statusText: 'x' });
+      await settle();
+      expect(printer.close).toHaveBeenCalled();
+      expect(text()).toContain('tap Reprint');
+      http.expectOne(isGet('/live-tables/t1')).flush({ tableId: 't1', status: 'occupied', sessionId: 's1', version: 7 });
+      await settle();
+      const free = http.expectOne(isPost('/live-tables/t1/close'));
+      expect(free.request.body).toEqual({ version: 7 });
+      free.flush(null);
+      await settle();
+      expect(text()).toContain('Table freed');
+    });
+
+    it('keeps the same payment when the server does not answer, and finishes it on the next tap', async () => {
+      await openIssued();
+      fixture.componentInstance.setPrintOnSettle(false);
+      await type('1240');
+      action('settle')!.click();
+      await settle();
+      const first = http.expectOne(isPost('/bills/b9/payments'));
+      const op = first.request.body.operationId;
+      first.error(new ProgressEvent('error'));
+      await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger());
+      await settle();
+      expect(text()).toContain('it will not be recorded twice');
+      expect(fixture.componentInstance.recovery()?.operationId).toBe(op);
+      action('settle')!.click();
+      await settle();
+      expect(http.expectOne(isPost('/bills/b9/payments')).request.body.operationId).toBe(op);
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+      await settle();
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+    });
+
+    it('forgets a payment the server refused and asks to check the amount', async () => {
+      await openIssued();
+      fixture.componentInstance.setPrintOnSettle(false);
+      await type('1240');
+      action('settle')!.click();
+      await settle();
+      http.expectOne(isPost('/bills/b9/payments')).flush({ title: 'bad' }, { status: 400, statusText: 'Bad Request' });
+      await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger());
+      await settle();
+      expect(text()).toContain('did not record this payment');
+      expect(localStorage.getItem('hos_payment_v1:u:t:o:b9')).toBeNull();
+      expect(fixture.componentInstance.recovery()).toBeNull();
+    });
+
+    it('on reopening, offers to finish a cash payment this device started', async () => {
+      localStorage.setItem('hos_payment_v1:u:t:o:b9', JSON.stringify({ operationId: '11111111-2222-4333-8444-555555555555', expectedVersion: 1, method: 'cash', amountMinor: 124000, cashTenderedMinor: 150000 }));
+      await openIssued();
+      expect(text()).toContain('may not have reached the server');
+      expect(text()).toContain('₹260.00');
+    });
+
+    it('records cash but leaves closing to a manager when the role cannot settle', async () => {
+      perms = ['payments:collect'];
+      await openIssued();
+      fixture.componentInstance.setPrintOnSettle(false);
+      await type('1240');
+      action('settle')!.click();
+      await settle();
+      const pay = http.expectOne(isPost('/bills/b9/payments'));
+      const op = pay.request.body.operationId;
+      pay.flush({});
+      await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({ status: 'paid', version: 2, paidMinor: 124000, remainingMinor: 0, payments: [{ operationId: op }] }));
+      await settle();
+      http.expectNone(isPost('/sessions/s1/settle'));
+      expect(text()).toContain('Someone with settle rights');
+    });
+
+    it('settles from the keyboard with F8 and picks a quick amount with Alt+1', async () => {
+      await openIssued();
+      fixture.componentInstance.setPrintOnSettle(false);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', altKey: true }));
+      await settle();
+      expect(fixture.componentInstance.changeMinor()).toBe(0);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F8' }));
+      await settle();
+      expect(http.expectOne(isPost('/bills/b9/payments')).request.body.cashTenderedMinor).toBe(124000);
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+      await settle();
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+    });
   });
 });
