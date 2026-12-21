@@ -135,6 +135,59 @@ public sealed class TableBillIntegrationTests
             Assert.Equal(settledCash.Data.Payment.Id,replay.Data!.Payment.Id);
             Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=@b",("b",billId)))!);
             Assert.Equal(0L,(long)(await Sql("SELECT count(*) FROM public.restaurant_orders WHERE session_id=@s AND status<>'completed'",("s",session)))!);
+
+            // Tips and dues: the quick table pays part in cash (leaving a tip) and leaves the rest due against its customer.
+            var quickSession=quick.Ticket!.SessionId;
+            foreach(var kitchenTicket in (await tickets.TicketAsync(tenant,outlet,owner,quickSession,ct)).Ticket!.Rounds.SelectMany(r=>r.KitchenTickets)){
+                var version=kitchenTicket.Version;
+                foreach(var step in new[]{"start","ready","serve"})
+                    Assert.Equal(200,(await kot.TransitionAsync(tenant,outlet,owner,kitchenTicket.Id,version++,step,ct)).StatusCode);
+            }
+            var quickEstimate=Assert.IsType<SessionEstimate>((await billing.CashierEstimateAsync(cashierScope,quickSession,ct)).Data);
+            var quickAsk=Assert.IsType<BillRequestReceipt>((await billing.CashierRequestAsync(cashierScope,quickSession,new(Guid.NewGuid(),quickEstimate.Revision),ct)).Data);
+            var quickPreview=Assert.IsType<SessionInvoice>((await billing.PreviewSessionAsync(scope,quickSession,new(quickAsk.RequestId,quickEstimate.Revision),ct)).Data);
+            var quickBill=(await billing.IssueSessionAsync(scope,quickSession,new(quickAsk.RequestId,Guid.NewGuid(),quickPreview.PreviewFingerprint),ct)).Data!.BillId!.Value;
+            var quickTotal=quickPreview.Totals.TotalMinor;
+            Assert.True(quickTotal>2000,$"quick total {quickTotal}");
+            var cashPart=quickTotal-2000;
+            var mixed=new SessionCashSettleRequest(quickBill,0,Guid.NewGuid(),cashPart,cashPart+1500,Guid.NewGuid(),TipMinor:500,DueMinor:2000,DueOperationId:Guid.NewGuid());
+            // A due needs a customer on the table; without one nothing is kept.
+            var noCustomer=await billing.SettleCashAsync(cashierScope,quickSession,mixed,ct);
+            Assert.Equal(("customer_required_for_due",BillingOutcome.Conflict),(noCustomer.ErrorCode,noCustomer.Outcome));
+            Assert.Equal(0L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=@b",("b",quickBill)))!);
+            var customer=(Guid)(await Sql("INSERT INTO public.restaurant_customers(tenant_id,phone,display_name) VALUES(@t,@p,'Due fixture') RETURNING id",
+                ("t",tenant),("p","+9198"+Random.Shared.Next(10000000,99999999))))!;
+            await Sql("INSERT INTO public.dining_session_customers(session_id,outlet_id,tenant_id,customer_id,linked_by) VALUES(@s,@o,@t,@c,@u)",
+                ("s",quickSession),("o",outlet),("t",tenant),("c",customer),("u",owner));
+            var settledDue=await billing.SettleCashAsync(cashierScope,quickSession,mixed,ct);
+            Assert.True(settledDue.Outcome==BillingOutcome.Success,$"settle with due {settledDue.Outcome} {settledDue.ErrorCode}");
+            Assert.Equal((cashPart,500L,1000L),(settledDue.Data!.Payment.AmountMinor,settledDue.Data.Payment.TipMinor,settledDue.Data.Payment.ChangeMinor));
+            Assert.Equal((PaymentMethod.Due,2000L,0L),(settledDue.Data.Due!.Method,settledDue.Data.Due.AmountMinor,settledDue.Data.Due.RemainingMinor));
+            Assert.Equal(customer,await Sql("SELECT due_customer_id FROM public.restaurant_bill_payments WHERE bill_id=@b AND method='due'",("b",quickBill)));
+            Assert.Equal(500L,(long)(await Sql("SELECT tip_minor FROM public.restaurant_bill_payments WHERE bill_id=@b AND method='cash'",("b",quickBill)))!);
+            var mixedReplay=await billing.SettleCashAsync(cashierScope,quickSession,mixed,ct);
+            Assert.Equal((BillingOutcome.Success,settledDue.Data.Due.Id),(mixedReplay.Outcome,mixedReplay.Data!.Due!.Id));
+            Assert.Equal(2L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=@b",("b",quickBill)))!);
+            var quickReceipt=Assert.IsType<BillReceipt>((await billing.ReceiptAsync(scope,quickBill,ct)).Data);
+            Assert.Equal(2000L,quickReceipt.DueMinor);
+
+            // The due shows in the outlet's dues list and is collected in parts, never more than is owed.
+            IDuesRepository dues=billing;
+            var open=Assert.IsType<DueList>((await dues.ListAsync(cashierScope,false,ct)).Data);
+            var entry=Assert.Single(open.Dues,d=>d.BillId==quickBill);
+            Assert.Equal((2000L,0L,2000L,"Due fixture"),(entry.DueMinor,entry.CollectedMinor,entry.OutstandingMinor,entry.CustomerName));
+            Assert.Equal(("more_than_due",BillingOutcome.Conflict),await Collect(new(Guid.NewGuid(),2500,2500)));
+            Assert.Equal(BillingOutcome.Forbidden,(await dues.CollectAsync(scope with {ActorId=waiter},entry.PaymentId,new(Guid.NewGuid(),100,100),ct)).Outcome);
+            var part=new DueCollectRequest(Guid.NewGuid(),1500,2000);
+            var first=await dues.CollectAsync(cashierScope,entry.PaymentId,part,ct);
+            Assert.Equal((BillingOutcome.Created,500L,500L),(first.Outcome,first.Data!.ChangeMinor,first.Data.OutstandingMinor));
+            var again=await dues.CollectAsync(cashierScope,entry.PaymentId,part,ct);
+            Assert.Equal((BillingOutcome.Success,first.Data.Id),(again.Outcome,again.Data!.Id));
+            var rest=await dues.CollectAsync(cashierScope,entry.PaymentId,new(Guid.NewGuid(),500,500),ct);
+            Assert.Equal((BillingOutcome.Created,0L),(rest.Outcome,rest.Data!.OutstandingMinor));
+            Assert.DoesNotContain(Assert.IsType<DueList>((await dues.ListAsync(cashierScope,false,ct)).Data).Dues,d=>d.BillId==quickBill);
+            Assert.Contains(Assert.IsType<DueList>((await dues.ListAsync(cashierScope,true,ct)).Data).Dues,d=>d.BillId==quickBill&&d.OutstandingMinor==0);
+            async Task<(string?,BillingOutcome)> Collect(DueCollectRequest r){var x=await dues.CollectAsync(cashierScope,entry.PaymentId,r,ct);return (x.ErrorCode,x.Outcome);}
         }finally{
             await using var cleanup=db.CreateCommand();
             cleanup.CommandText="""

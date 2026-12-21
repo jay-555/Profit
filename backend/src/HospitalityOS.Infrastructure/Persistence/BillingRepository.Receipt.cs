@@ -140,7 +140,7 @@ public sealed partial class BillingRepository
             await using(var rd=await cmd.ExecuteReaderAsync(ct))while(await rd.ReadAsync(ct))payments.Add(ReadPayment(rd));
             var paid=payments.Sum(p=>p.AmountMinor);var total=bill.Totals.TotalMinor;
             if(!PaymentCalculator.ValidLedger(total,bill.Status,bill.Version,payments))return new(BillingOutcome.Unavailable,ErrorCode:"payment_record_unavailable");
-            return new(BillingOutcome.Success,new(bill,seller.SellerLegalName,seller.SellerAddress,seller.Gstin,seller.PaperWidth,seller.Footer,seller.ShowPayment,paid,total-paid,seller.ShowPayment?payments.ToArray():Array.Empty<RecordedPayment>()));
+            return new(BillingOutcome.Success,new(bill,seller.SellerLegalName,seller.SellerAddress,seller.Gstin,seller.PaperWidth,seller.Footer,seller.ShowPayment,paid,total-paid,seller.ShowPayment?payments.ToArray():Array.Empty<RecordedPayment>(),payments.Where(p=>p.Method==PaymentMethod.Due).Sum(p=>p.AmountMinor)));
         },ct);
 
     // Must be invoked inside the issuance transaction after authorization and outlet locking.

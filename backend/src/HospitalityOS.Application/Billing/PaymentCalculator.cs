@@ -1,7 +1,8 @@
 namespace HospitalityOS.Application.Billing;
 
-public enum PaymentMethod { Cash, Upi, DebitCard, CreditCard }
-public sealed record PaymentPreferences(bool Cash, bool Upi, bool DebitCard, bool CreditCard);
+/// <summary>Due (appended last, so stored numbers keep their meaning) is the part of a bill left owing by the table's customer.</summary>
+public enum PaymentMethod { Cash, Upi, DebitCard, CreditCard, Due }
+public sealed record PaymentPreferences(bool Cash, bool Upi, bool DebitCard, bool CreditCard, bool Due = false);
 public sealed record PaymentAmounts(long AmountMinor, long? CashTenderedMinor, long ChangeMinor, long RemainingMinor);
 
 public static class PaymentCalculator
@@ -27,17 +28,21 @@ public static class PaymentCalculator
     }
 
     public static PaymentAmounts CalculateSession(long totalMinor, long paidMinor, PaymentMethod method,
-        long amountMinor, long? cashTenderedMinor, PaymentPreferences preferences)
+        long amountMinor, long? cashTenderedMinor, PaymentPreferences preferences, long tipMinor = 0)
     {
         if (totalMinor <= 0 || totalMinor > BillingCalculator.MaximumMinor || paidMinor < 0 ||
             paidMinor >= totalMinor || amountMinor <= 0 || amountMinor > totalMinor - paidMinor)
             throw new ArgumentException("Payment must be positive and within the outstanding balance.");
-        var tender = Calculate(amountMinor, 0, method, amountMinor, cashTenderedMinor, preferences);
+        var tender = Calculate(amountMinor, 0, method, amountMinor, cashTenderedMinor, preferences, tipMinor);
         return tender with { RemainingMinor = totalMinor - paidMinor - amountMinor };
     }
 
+    /// <summary>
+    /// A cash payment may keep part of the change as a tip: the cash received must cover amount + tip, and the change
+    /// returned is what is left. The tip is never part of the amount, so the bill's ledger is unchanged by it.
+    /// </summary>
     public static PaymentAmounts Calculate(long totalMinor, long paidMinor, PaymentMethod method,
-        long amountMinor, long? cashTenderedMinor, PaymentPreferences preferences)
+        long amountMinor, long? cashTenderedMinor, PaymentPreferences preferences, long tipMinor = 0)
     {
         ArgumentNullException.ThrowIfNull(preferences);
         const long max = BillingCalculator.MaximumMinor;
@@ -54,16 +59,19 @@ public static class PaymentCalculator
             PaymentMethod.Upi => preferences.Upi,
             PaymentMethod.DebitCard => preferences.DebitCard,
             PaymentMethod.CreditCard => preferences.CreditCard,
+            PaymentMethod.Due => preferences.Due,
             _ => false
         };
         if (!enabled) throw new ArgumentException("Payment method is invalid or disabled.");
 
         var remaining = checked(outstanding - amountMinor);
+        if (tipMinor < 0 || tipMinor > max || (tipMinor > 0 && method != PaymentMethod.Cash))
+            throw new ArgumentException("Only a cash payment can keep a tip, and the tip cannot be negative.");
         if (method == PaymentMethod.Cash)
         {
-            if (cashTenderedMinor is not long tender || tender < amountMinor || tender > max)
-                throw new ArgumentException("Cash tender must cover the payment amount and remain within bounds.");
-            return new(amountMinor, tender, tender - amountMinor, remaining);
+            if (cashTenderedMinor is not long tender || tender > max || tender < checked(amountMinor + tipMinor))
+                throw new ArgumentException("Cash tender must cover the payment amount and tip and remain within bounds.");
+            return new(amountMinor, tender, tender - amountMinor - tipMinor, remaining);
         }
 
         if (cashTenderedMinor is not null) throw new ArgumentException("Noncash payment cannot include cash tender.");

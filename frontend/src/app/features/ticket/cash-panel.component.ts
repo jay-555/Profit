@@ -17,30 +17,63 @@ import { CashDesk } from './bill-settle';
       <div class="cp-due"><span>{{ desk().dueMinor() ? 'To collect' : 'Paid in full' }}</span><strong>{{ (desk().dueMinor() || l.totalMinor) / 100 | currency:'INR' }}</strong></div>
       @if (desk().dueMinor()) {
         @if (desk().recovery(); as a) {
-          <p class="cp-note" role="alert">A cash payment of {{ a.amountMinor / 100 | currency:'INR' }} (received {{ a.cashTenderedMinor / 100 | currency:'INR' }}) was started and may not have reached the server. Tap Settle to finish it; it will not be recorded twice. Do not collect cash again.</p>
+          <p class="cp-note" role="alert">A payment was started and may not have reached the server:
+            @if (a.amountMinor) { cash {{ a.amountMinor / 100 | currency:'INR' }} (received {{ a.cashTenderedMinor / 100 | currency:'INR' }}) }
+            @if (a.tipMinor) { with a tip of {{ a.tipMinor / 100 | currency:'INR' }} }
+            @if (a.dueMinor) { {{ a.amountMinor ? 'and' : '' }} {{ a.dueMinor / 100 | currency:'INR' }} left due }.
+            Tap Settle to finish it; it will not be recorded twice. Do not collect cash again.</p>
         }
-        <label class="cp-tender">Cash received (₹)
-          <input data-tender inputmode="decimal" autocomplete="off" [value]="desk().tenderText()" [disabled]="locked()"
-            (input)="desk().tender.set($any($event.target).value)" (keydown.enter)="$event.preventDefault(); settle.emit()" />
-        </label>
-        <div class="cp-notes" role="group" aria-label="Quick cash amounts">
-          @for (amount of desk().noteOptions(); track amount; let i = $index) {
-            <button type="button" [attr.data-note]="i" [disabled]="locked()" (click)="pick(amount)">
-              {{ i === 0 ? 'Exact' : (amount / 100 | currency:'INR':'symbol':'1.0-0') }} <kbd>Alt+{{ i + 1 }}</kbd>
-            </button>
+        @if (dues() && !desk().recovery()) {
+          <div class="cp-modes" role="radiogroup" aria-label="Payment type">
+            <button type="button" role="radio" data-mode="cash" [attr.aria-checked]="desk().mode() === 'cash'" [disabled]="locked()" (click)="mode('cash')">Cash</button>
+            <button type="button" role="radio" data-mode="due" [attr.aria-checked]="desk().mode() === 'due'" [disabled]="locked()" (click)="mode('due')">Due</button>
+          </div>
+        }
+        @if (desk().mode() === 'due' && !desk().recovery()) {
+          <label class="cp-tender">Cash paid now (₹)
+            <input data-tender inputmode="decimal" autocomplete="off" placeholder="0" [value]="desk().tender()" [disabled]="locked()"
+              (input)="desk().tender.set($any($event.target).value)" (keydown.enter)="$event.preventDefault(); settle.emit()" />
+          </label>
+          @if (desk().owedMinor(); as owed) {
+            <p class="cp-owed" role="status">Due from the customer <strong>{{ owed / 100 | currency:'INR' }}</strong></p>
+            <p class="cp-muted">Kept against the customer on this table. Collect it later from Billing, Dues.</p>
+          } @else {
+            <p class="cp-short" role="alert">Cash paid now must be less than {{ desk().dueMinor() / 100 | currency:'INR' }}. To take it all in cash, choose Cash.</p>
           }
-        </div>
-        @if (desk().changeMinor() !== null) {
-          <p class="cp-change" role="status">Change to return <strong>{{ desk().changeMinor()! / 100 | currency:'INR' }}</strong></p>
-        } @else if (desk().shortMinor() !== null) {
-          <p class="cp-short" role="alert">Short by <strong>{{ desk().shortMinor()! / 100 | currency:'INR' }}</strong></p>
+        } @else {
+          <label class="cp-tender">Cash received (₹)
+            <input data-tender inputmode="decimal" autocomplete="off" [value]="desk().tenderText()" [disabled]="locked()"
+              (input)="desk().tender.set($any($event.target).value)" (keydown.enter)="$event.preventDefault(); settle.emit()" />
+          </label>
+          <div class="cp-notes" role="group" aria-label="Quick cash amounts">
+            @for (amount of desk().noteOptions(); track amount; let i = $index) {
+              <button type="button" [attr.data-note]="i" [disabled]="locked()" (click)="pick(amount)">
+                {{ i === 0 ? 'Exact' : (amount / 100 | currency:'INR':'symbol':'1.0-0') }} <kbd>Alt+{{ i + 1 }}</kbd>
+              </button>
+            }
+          </div>
+          @if (tips() && (desk().tipText() || ((desk().tenderedMinor() ?? 0) > desk().dueMinor()))) {
+            <div class="cp-tip">
+              <label>Tip (₹)
+                <input data-tip inputmode="decimal" autocomplete="off" placeholder="0" [value]="desk().tipText()" [disabled]="locked()"
+                  (input)="desk().tip.set($any($event.target).value)" (keydown.enter)="$event.preventDefault(); settle.emit()" />
+              </label>
+              @if (!desk().recovery()) { <button type="button" data-action="keep-change" [disabled]="locked()" (click)="desk().keepChangeAsTip()">Keep change as tip</button> }
+            </div>
+            @if (desk().tipMinor() === null) { <p class="cp-short" role="alert">Enter the tip as an amount, such as 20.</p> }
+          }
+          @if (desk().changeMinor() !== null) {
+            <p class="cp-change" role="status">Change to return <strong>{{ desk().changeMinor()! / 100 | currency:'INR' }}</strong></p>
+          } @else if (desk().shortMinor() !== null) {
+            <p class="cp-short" role="alert">Short by <strong>{{ desk().shortMinor()! / 100 | currency:'INR' }}</strong>@if (desk().tipMinor()) { (bill plus tip)}</p>
+          }
         }
       }
       @if (message()) { <p class="cp-note" role="alert">{{ message() }}</p> }
       @if (!canCollect()) { <p class="cp-note">Your role can view this bill but cannot take cash.</p> }
       <label class="cp-check"><input type="checkbox" [checked]="desk().printOnSettle()" (change)="desk().setPrintOnSettle($any($event.target).checked)" /> Print receipt</label>
       <button type="button" class="cp-primary" data-action="settle" [disabled]="!ready()" (click)="settle.emit()">
-        @if (busy()) { Settling… } @else if (desk().dueMinor()) { {{ verb() }} {{ desk().dueMinor() / 100 | currency:'INR' }} } @else { {{ closeLabel() }} }
+        @if (busy()) { Settling… } @else if (desk().dueMinor() && desk().owedMinor()) { {{ verb() }}, {{ desk().owedMinor()! / 100 | currency:'INR' }} due } @else if (desk().dueMinor()) { {{ verb() }} {{ desk().dueMinor() / 100 | currency:'INR' }} } @else { {{ closeLabel() }} }
         <kbd>F8</kbd>
       </button>
     } @else { <p class="cp-muted" role="status">Checking payments…</p> }
@@ -55,6 +88,14 @@ import { CashDesk } from './bill-settle';
     .cp-change { margin: 0; color: var(--status-success-ink, #1B7A3D); font-size: 1.1rem; } .cp-change strong { font-size: 1.6rem; display: block; }
     .cp-short { margin: 0; color: var(--status-danger-ink, #B42318); font-size: 1.1rem; }
     .cp-check { display: flex; gap: 8px; align-items: center; }
+    .cp-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .cp-modes button { min-height: 44px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    .cp-modes button[aria-checked='true'] { background: var(--accent-primary, #3B3FB0); color: #fff; border-color: transparent; }
+    .cp-tip { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+    .cp-tip label { display: grid; gap: 4px; font-weight: 600; flex: 1 1 120px; }
+    .cp-tip input { box-sizing: border-box; width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 10px; min-height: 44px; }
+    .cp-tip button { min-height: 44px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; cursor: pointer; }
+    .cp-owed { margin: 0; color: var(--status-warning-ink, #8A5A00); font-size: 1.1rem; } .cp-owed strong { font-size: 1.6rem; display: block; }
     .cp-note { background: var(--status-warning-bg); border-radius: 10px; padding: 8px 10px; margin: 0; } .cp-muted { color: var(--ink-secondary, #5E6480); margin: 0; }
     .cp-primary { min-height: 56px; border: 0; border-radius: 12px; background: var(--accent-primary, #3B3FB0); color: #fff; font: inherit; font-size: 1.1rem; font-weight: 600; cursor: pointer; }
     .cp-primary:disabled, .cp-notes button:disabled { opacity: .55; cursor: not-allowed; }
@@ -71,10 +112,16 @@ export class CashPanelComponent {
   readonly message = input('');
   readonly verb = input('Settle');
   readonly closeLabel = input('Close bill');
+  /** Show Cash / Due (owner allows dues and this cashier can settle). */
+  readonly dues = input(false);
+  /** Show the tip box (needs the one-step settle). */
+  readonly tips = input(false);
   readonly settle = output<void>();
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   locked() { return this.busy() || !!this.desk().recovery() || !this.canCollect(); }
+
+  mode(m: 'cash' | 'due') { if (this.locked()) return; this.desk().setMode(m); this.focusTender(); }
 
   pick(amountMinor: number) {
     if (this.locked()) return;
@@ -88,7 +135,7 @@ export class CashPanelComponent {
 
   onKey(e: KeyboardEvent) {
     if (e.key === 'F8') { e.preventDefault(); this.settle.emit(); }
-    else if (e.altKey && /^[1-9]$/.test(e.key)) {
+    else if (e.altKey && /^[1-9]$/.test(e.key) && this.desk().mode() === 'cash') {
       const amount = this.desk().noteOptions()[Number(e.key) - 1];
       if (amount !== undefined) { e.preventDefault(); this.pick(amount); }
     }

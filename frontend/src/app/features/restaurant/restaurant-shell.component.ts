@@ -89,6 +89,9 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             <a class="platform-link" routerLink="/billing/history" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Bills" data-tooltip="Bills" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM8 8h8M8 12h8M8 16h4"/></svg>            <span class="platform-link-label">Bills</span>
             </a>
+            <a class="platform-link" routerLink="/billing/dues" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Dues" data-tooltip="Dues" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="platform-link-label">Dues</span>
+            </a>
             <a class="platform-link" routerLink="/reports/shift-close" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Shift close" data-tooltip="Shift close" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg><span class="platform-link-label">Shift close</span>
             </a>

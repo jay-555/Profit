@@ -124,6 +124,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/billing/invoice-history.component').then(m => m.InvoiceHistoryComponent)
       },
       {
+        path: 'billing/dues',
+        canActivate: [permissionGuard(DESK_ACCESS.billingHistory)],
+        loadComponent: () => import('./features/billing/dues.component').then(m => m.DuesComponent)
+      },
+      {
         path: 'billing/history/:billId',
         canActivate: [permissionGuard(DESK_ACCESS.billingHistory)],
         loadComponent: () => import('./features/billing/invoice-detail.component').then(m => m.InvoiceDetailComponent)

@@ -134,6 +134,12 @@
       "files": ["pos_coupons_and_order_type.sql"],
       "requires": ["crm-customer-consent"],
       "runner": "scripts/rehearse-pos-coupons-ci.sh"
+    },
+    {
+      "id": "bill-tips-dues",
+      "files": ["bill_tips_and_dues.sql"],
+      "requires": ["pos-coupons"],
+      "runner": "scripts/rehearse-bill-tips-dues-ci.sh"
     }
   ],
   "excluded": [

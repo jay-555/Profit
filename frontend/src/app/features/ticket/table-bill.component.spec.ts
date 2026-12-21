@@ -344,6 +344,103 @@ describe('Table bill step', () => {
     });
   });
 
+  describe('tips and dues', () => {
+    const ledger = (over: object = {}) => ({ billId: 'b9', currency: 'INR', status: 'issued', version: 1, totalMinor: 124000, paidMinor: 0, remainingMinor: 124000, payments: [] as object[], ...over });
+    const isPost = (tail: string) => (r: { method: string; url: string }) => r.method === 'POST' && r.url.endsWith(tail);
+    const isGet = (tail: string) => (r: { method: string; url: string }) => r.method === 'GET' && r.url.endsWith(tail);
+    const el = <T extends HTMLElement>(sel: string) => (fixture.nativeElement as HTMLElement).querySelector(sel) as T | null;
+    const typeIn = async (sel: string, value: string) => { const i = el<HTMLInputElement>(sel)!; i.value = value; i.dispatchEvent(new Event('input')); await settle(); };
+    const withDues = (duesEnabled: boolean | null) => ({ roundToRupee: true, cashierDiscountLimitBps: 0, cashierDiscountCapMinor: null, configured: true, duesEnabled });
+    async function openIssued() {
+      const done = open();
+      http.expectOne(isGet('/bill-request')).flush({ status: 'issued', revision: 'R', billId: 'b9' });
+      await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger());
+      await done; await settle();
+      http.expectOne(isGet('/bills/b9/receipt')).flush(null, { status: 503, statusText: 'x' });
+      await settle(); await settle();
+      fixture.componentInstance.setPrintOnSettle(false);
+    }
+
+    it('keeps the change as a tip and sends it with the one-step settle', async () => {
+      await openIssued();
+      expect(el('[data-tip]')).toBeNull();
+      await typeIn('[data-tender]', '1300');
+      expect(el('[data-tip]')).not.toBeNull();
+      action('keep-change')!.click(); await settle();
+      expect(text()).toContain('Change to return');
+      expect(text()).toContain('₹0.00');
+      await typeIn('[data-tip]', '40');
+      expect(text()).toContain('₹20.00');
+      action('settle')!.click(); await settle();
+      const pay = http.expectOne(isPost('/sessions/s1/settle-cash'));
+      expect(pay.request.body).toEqual(jasmine.objectContaining({ amountMinor: 124000, cashTenderedMinor: 130000, tipMinor: 4000, dueMinor: 0, dueOperationId: null }));
+      expect(JSON.parse(localStorage.getItem('hos_payment_v1:u:t:o:b9')!).tipMinor).toBe(4000);
+      pay.flush({}); await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({ status: 'paid', version: 2, paidMinor: 124000, remainingMinor: 0, payments: [{ operationId: pay.request.body.paymentOperationId }] }));
+      await settle();
+      expect(text()).toContain('Tip ₹40.00');
+      expect(text()).toContain('Change ₹20.00');
+    });
+
+    it('will not settle when the cash does not cover the bill and the tip', async () => {
+      await openIssued();
+      await typeIn('[data-tender]', '1250');
+      await typeIn('[data-tip]', '20');
+      expect(text()).toContain('Short by');
+      expect(action('settle')!.disabled).toBeTrue();
+    });
+
+    it('leaves what the cash does not cover due against the customer', async () => {
+      rules = withDues(true);
+      await openIssued();
+      el<HTMLButtonElement>('[data-mode="due"]')!.click(); await settle();
+      await typeIn('[data-tender]', '1000');
+      expect(text()).toContain('Due from the customer');
+      expect(text()).toContain('₹240.00');
+      expect(action('settle')!.textContent).toContain('₹240.00 due');
+      action('settle')!.click(); await settle();
+      const pay = http.expectOne(isPost('/sessions/s1/settle-cash'));
+      const body = pay.request.body;
+      expect(body).toEqual(jasmine.objectContaining({ amountMinor: 100000, cashTenderedMinor: 100000, dueMinor: 24000, tipMinor: 0 }));
+      expect(body.dueOperationId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(new Set([body.paymentOperationId, body.settleOperationId, body.dueOperationId]).size).toBe(3);
+      pay.flush({}); await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({ status: 'paid', version: 3, paidMinor: 124000, remainingMinor: 0, payments: [{ operationId: body.paymentOperationId }, { operationId: body.dueOperationId }] }));
+      await settle();
+      expect(fixture.componentInstance.stage()).toBe('paid');
+      expect(text()).toContain('Due ₹240.00 from the customer');
+    });
+
+    it('puts the whole bill on due, and says so when the table has no customer', async () => {
+      rules = withDues(true);
+      await openIssued();
+      el<HTMLButtonElement>('[data-mode="due"]')!.click(); await settle();
+      expect(action('settle')!.textContent).toContain('₹1,240.00 due');
+      action('settle')!.click(); await settle();
+      const pay = http.expectOne(isPost('/sessions/s1/settle-cash'));
+      expect(pay.request.body).toEqual(jasmine.objectContaining({ amountMinor: 0, cashTenderedMinor: 0, dueMinor: 124000, dueOperationId: null }));
+      pay.flush({ code: 'customer_required_for_due' }, { status: 409, statusText: 'Conflict' }); await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger()); await settle();
+      expect(text()).toContain('A due needs a customer on this table');
+      expect(localStorage.getItem('hos_payment_v1:u:t:o:b9')).toBeNull();
+    });
+
+    it('offers Due only when the owner allows dues and the role can settle', async () => {
+      rules = withDues(false);
+      await openIssued();
+      expect(el('[data-mode="due"]')).toBeNull();
+    });
+
+    it('offers no Due to a role that cannot settle', async () => {
+      rules = withDues(true);
+      perms = ['payments:collect'];
+      await openIssued();
+      expect(el('[data-mode="due"]')).toBeNull();
+      expect(el('[data-tip]')).toBeNull();
+    });
+  });
+
   describe('discount', () => {
     const totals = (total: number, discount = 0) => ({ totalMinor: total, taxableMinor: total, taxMinor: 0, roundingMinor: 0, subtotalMinor: 100000, discountMinor: discount });
     const lines = [{ orderId: 'a', line: { orderItemId: 'i1', itemName: 'Dal Makhani', quantity: 1, totalMinor: 100000 } }];
