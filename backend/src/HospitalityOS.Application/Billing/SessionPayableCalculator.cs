@@ -22,7 +22,8 @@ public static class SessionPayableCalculator
         Snapshot(sessionId, asOf, active, hasInvoice, expectedOrders, rounds).Estimate;
 
     public static (SessionEstimate Estimate, CheckoutCalculation? Checkout) Snapshot(Guid sessionId,
-        DateTimeOffset asOf, bool active, bool hasInvoice, int expectedOrders, IReadOnlyList<DiningRound> rounds)
+        DateTimeOffset asOf, bool active, bool hasInvoice, int expectedOrders, IReadOnlyList<DiningRound> rounds,
+        PayableRounding rounding = PayableRounding.None)
     {
         ArgumentNullException.ThrowIfNull(rounds);
         if (!active || hasInvoice || sessionId == Guid.Empty || asOf == default || expectedOrders != rounds.Count)
@@ -54,7 +55,7 @@ public static class SessionPayableCalculator
 
         var subtotal = drafts.Count == 0 ? 0L : BillingCalculator.Calculate(drafts, 0, 0).SubtotalMinor;
         // Apply the same checkout policy once across all confirmed lines, including unserved rounds.
-        var checkout = confirmed.Count == 0 ? null : CheckoutCalculator.Calculate(confirmed, null, 0, PayableRounding.None);
+        var checkout = confirmed.Count == 0 ? null : CheckoutCalculator.Calculate(confirmed, null, 0, rounding);
         var revision = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             sessionId, CheckoutCalculator.CalculationVersion,
@@ -64,5 +65,17 @@ public static class SessionPayableCalculator
             })
         }));
         return (new(sessionId, asOf, Convert.ToHexString(revision), CheckoutCalculator.CalculationVersion, subtotal, checkout?.PayableMinor), checkout);
+    }
+
+    /// <summary>
+    /// The bill for the confirmed rounds of a snapshot that <see cref="Snapshot"/> already accepted, with an optional
+    /// bill discount spread over every confirmed line.
+    /// </summary>
+    public static CheckoutCalculation Checkout(IReadOnlyList<DiningRound> rounds, DiscountRule? discount, PayableRounding rounding)
+    {
+        ArgumentNullException.ThrowIfNull(rounds);
+        var lines = rounds.Where(r => r.Status == "confirmed")
+            .SelectMany(r => r.Items.Select(item => new CheckoutLine(item, discount is not null))).ToArray();
+        return CheckoutCalculator.Calculate(lines, discount, 0, rounding);
     }
 }

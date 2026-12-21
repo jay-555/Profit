@@ -102,7 +102,10 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
                     return Fail(BillingOutcome.Invalid,"invalid_discount");
                 billDiscount=new(requestedBill.Kind,requestedBill.Value);
             }
-            var result=CheckoutCalculator.Calculate(inputs,billDiscount,0,PayableRounding.None);
+            var rules=await LoadRulesAsync(c,tx,scope.TenantId,ct);
+            var result=CheckoutCalculator.Calculate(inputs,billDiscount,0,rules.Rounding);
+            if(await DiscountBlockerAsync(c,tx,scope,rules,billDiscount,result,request.CouponCode,ct) is { } blocked)
+                return Fail(BillingOutcome.Conflict,blocked);
             var discounts=result.Discounts.ToDictionary(x=>x.Id);
             var lines=result.Calculation.Lines.Select(x=>{
                 var input=inputs.Single(i=>i.Item.Id==x.Id);

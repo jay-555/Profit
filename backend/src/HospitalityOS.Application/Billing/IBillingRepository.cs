@@ -5,7 +5,7 @@ public sealed record BillingScope(Guid TenantId, Guid OutletId, Guid ActorId);
 public sealed record RequestedDiscount(DiscountKind Kind, long Value);
 public sealed record RequestedItemDiscount(Guid OrderItemId, RequestedDiscount Discount);
 public sealed record BillPreviewRequest(Guid OrderId, long ExpectedOrderVersion,
-    IReadOnlyList<RequestedItemDiscount> ItemDiscounts, RequestedDiscount? BillDiscount);
+    IReadOnlyList<RequestedItemDiscount> ItemDiscounts, RequestedDiscount? BillDiscount, string? CouponCode = null);
 public sealed record BillIssueRequest(BillPreviewRequest Preview, Guid OperationId, string PreviewFingerprint);
 public sealed record BillTotals(long SubtotalMinor, long DiscountMinor, long ServiceMinor,
     long TaxableMinor, long TaxMinor, long RoundingMinor, long TotalMinor);

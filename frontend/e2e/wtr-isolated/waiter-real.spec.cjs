@@ -269,8 +269,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const estimateResponse=await readEstimate();
   expect(estimateResponse.headers()['cache-control']).toContain('no-store');
   const unservedEstimate=await status(estimateResponse,200);
-  expect(unservedEstimate).toMatchObject({draftSubtotalMinor:0,confirmedPayableMinor:40950});
-  await expect(estimatePanel).toContainText('₹409.50');
+  expect(unservedEstimate).toMatchObject({draftSubtotalMinor:0,confirmedPayableMinor:41000});
+  await expect(estimatePanel).toContainText('₹410.00');
   await expect(estimatePanel).toContainText('₹0.00');
   expect(unservedEstimate.revision).not.toBe(draftEstimate.revision);
   expect((await status(await readEstimate(),200)).revision).toBe(unservedEstimate.revision);
@@ -303,14 +303,14 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
       version:round.version,quantity:2,notes:'Less sugar',expectedLineTotal:200}
   }),200);
   const mixed=await status(await readEstimate(),200);
-  expect(mixed).toMatchObject({draftSubtotalMinor:20000,confirmedPayableMinor:40950});
+  expect(mixed).toMatchObject({draftSubtotalMinor:20000,confirmedPayableMinor:41000});
   await status(await actorForRound.context.request.post(orders+'/'+populated+'/confirm',{
     headers:actorForRound.headers,data:{version:1,expectedSubtotal:200,customerAcknowledged:true}
   }),200);
   const combined=await status(await readEstimate(),200);
-  expect(combined).toMatchObject({draftSubtotalMinor:0,confirmedPayableMinor:61950});
+  expect(combined).toMatchObject({draftSubtotalMinor:0,confirmedPayableMinor:62000});
   expect(combined.revision).not.toBe(mixed.revision);
-  await expect(estimatePanel).toContainText('₹619.50',{timeout:10000});
+  await expect(estimatePanel).toContainText('₹620.00',{timeout:10000});
   const audit=await status(await p.context.request.get(orders+'/'+confirmedId+'/events',{headers:p.headers}),200);
   expect(audit.events.some(e=>e.eventType==='confirmed'&&e.reason==='customer_acknowledged'&&e.version===waiterOrder.order.version)).toBe(true);
   const teaLine=waiterOrder.items.find(i=>i.itemName==='Browser Tea');expect(teaLine.quantity).toBe(2);expect(teaLine.notes).toBe('Waiter browser note');
@@ -373,7 +373,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect((await detailFor(teaTicket)).lines).toEqual(teaDetail.lines);
   expect((await detailFor(coffeeTicket)).lines).toEqual(coffeeDetail.lines);
   const ticket=dispatch[0].id;
-  expect(await status(await readEstimate(),200)).toMatchObject({confirmedPayableMinor:61950,revision:combined.revision});
+  expect(await status(await readEstimate(),200)).toMatchObject({confirmedPayableMinor:62000,revision:combined.revision});
   // Financial regression through real POS browser and actual bill/payment endpoints.
   console.log('[WTR acceptance] POS financial regression');
   const billing='/api/tenants/current/billing';
@@ -397,13 +397,13 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
    const desk=pos.getByRole('region',{name:'Session billing'});
    await desk.getByRole('button',{name:'View bill requests'}).click();
    await desk.getByRole('button',{name:'Review invoice'}).click();
-   await expect(desk).toContainText('619.50');
+   await expect(desk).toContainText('620.00');
    const issued=pos.waitForResponse(r=>r.url().endsWith(path+'/issue')&&r.request().method()==='POST');
    await desk.getByRole('button',{name:'Confirm and issue invoice'}).click();
    const response=await issued;
    expect(response.status()).toBe(201);
    const invoice=await response.json(),issue=response.request().postDataJSON();
-   expect(invoice.totals.totalMinor).toBe(61950);
+   expect(invoice.totals.totalMinor).toBe(62000);
    expect(invoice.coverage).toHaveLength(2);
    expect((await status(await post(p,path+'/issue',issue),200)).billId).toBe(invoice.billId);
    expect((await post(p,path+'/issue',{...issue,operationId:randomUUID()})).status()).toBe(409);
@@ -420,8 +420,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
    expect(await race[0].json()).toEqual(await race[1].json());
    const settle={billId:invoice.billId,expectedBillVersion:1,operationId:randomUUID()};
    expect((await post(p,path+'/settle',settle)).status()).toBe(409);
-   const upi={operationId:randomUUID(),expectedVersion:1,method:'upi',amountMinor:41950};
-   expect((await post(p,payments,{...upi,amountMinor:41951})).status()).toBe(400);
+   const upi={operationId:randomUUID(),expectedVersion:1,method:'upi',amountMinor:42000};
+   expect((await post(p,payments,{...upi,amountMinor:42001})).status()).toBe(400);
    expect((await status(await post(p,payments,upi),201)).remainingMinor).toBe(0);
    await pos.reload();
    await desk.getByRole('button',{name:'View bill requests'}).click();
@@ -460,14 +460,14 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await pos.getByRole('region',{name:'Order actions'}).getByRole('button',{name:'Billing'}).click();
   const checkout=pos.getByRole('region',{name:'Bill and settle'});
   const preview=await status(await previewResponse,200);
-  expect(preview.totals.totalMinor).toBe(40950);
+  expect(preview.totals.totalMinor).toBe(41000);
   expect(preview.totals.totalMinor).toBe(unservedEstimate.confirmedPayableMinor);
   const issued=pos.waitForResponse(res=>res.url().endsWith('/billing/bills')&&res.request().method()==='POST',{timeout:12000});
   await checkout.getByRole('button',{name:'Issue without printing'}).click();
-  expect((await status(await issued,201)).totals.totalMinor).toBe(40950);
+  expect((await status(await issued,201)).totals.totalMinor).toBe(41000);
   await expect(checkout).toContainText('Bill printed');
   const bill=await status(await p.context.request.get(billing+'/orders/'+confirmedId+'/bill',{headers:p.headers}),200);
-  expect(bill.totals.totalMinor).toBe(40950);
+  expect(bill.totals.totalMinor).toBe(41000);
   expect((await status(await startRound(w,randomUUID()),409)).code).toBe('session_billed');
   expect((await readEstimate()).status()).toBe(409);
   expect((await w.context.request.get(billing+'/bills/'+bill.id,{headers:w.headers})).status()).toBe(403);
@@ -482,8 +482,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await status(await recorded,201);
   await expect(checkout).toContainText('Paid in full');
   const ledger=await status(await p.context.request.get(billing+'/bills/'+bill.id+'/payments',{headers:p.headers}),200);
-  expect(ledger.paidMinor).toBe(40950);expect(ledger.remainingMinor).toBe(0);expect(ledger.payments).toHaveLength(1);
-  expect((await w.context.request.post(billing+'/bills/'+bill.id+'/payments',{headers:w.headers,data:{operationId:randomUUID(),expectedVersion:ledger.version,method:'cash',amountMinor:40950,cashTenderedMinor:40950}})).status()).toBe(403);
+  expect(ledger.paidMinor).toBe(41000);expect(ledger.remainingMinor).toBe(0);expect(ledger.payments).toHaveLength(1);
+  expect((await w.context.request.post(billing+'/bills/'+bill.id+'/payments',{headers:w.headers,data:{operationId:randomUUID(),expectedVersion:ledger.version,method:'cash',amountMinor:41000,cashTenderedMinor:41000}})).status()).toBe(403);
   // Leave order confirmed for WTR-2 occupied-session preview regression.
   await page.goto('/waiter');
   // Use the real POS-authorized API to populate enough rounds for two pages.

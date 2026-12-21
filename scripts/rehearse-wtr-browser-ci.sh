@@ -95,7 +95,7 @@ DO $$
 DECLARE visit uuid; invoice uuid;
 BEGIN
  SELECT session_id INTO STRICT visit FROM public.waiter_opening_operations WHERE tenant_id='71000000-0000-0000-0000-000000000001';
- SELECT id INTO STRICT invoice FROM public.restaurant_bills WHERE session_id=visit AND status='paid' AND total_minor=61950;
+ SELECT id INTO STRICT invoice FROM public.restaurant_bills WHERE session_id=visit AND status='paid' AND total_minor=62000;
  IF NOT public.session_ready_to_close(visit)
  OR (SELECT count(*) FROM public.restaurant_bill_orders WHERE bill_id=invoice)<>2
  OR (SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=invoice)<>2

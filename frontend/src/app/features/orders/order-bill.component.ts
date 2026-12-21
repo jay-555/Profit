@@ -13,7 +13,7 @@ import { CashPanelComponent } from '../ticket/cash-panel.component';
 import { BillCorrectionComponent } from './bill-correction.component';
 import { Receipt, validReceipt } from './bill-receipt.component';
 import { Ledger, PaymentRecordingComponent } from './payment-recording.component';
-import { Attempt, Bill, Preview, hash, savedBillDiscount, uuid, validLines } from './checkout.component';
+import { Attempt, Bill, Preview, hash, savedDiscountRequest, uuid, validLines } from './checkout.component';
 
 export type OrderBillStage = 'loading' | 'waiting' | 'review' | 'recover' | 'pay' | 'done' | 'error';
 
@@ -198,7 +198,7 @@ export class OrderBillComponent {
   private headers() { const s = this.scope(); return { 'X-Tenant-Id': s.tenantId, 'X-Outlet-Id': s.outletId }; }
   private get<T>(url: string) { return firstValueFrom(this.http.get<T>(this.base + url, { headers: this.headers() }).pipe(timeout(15000))); }
   private post<T>(url: string, body: unknown) { return firstValueFrom(this.http.post<T>(this.base + url, body, { headers: this.headers() }).pipe(timeout(15000))); }
-  private request() { return { orderId: this.orderId(), expectedOrderVersion: this.version(), itemDiscounts: [] as never[], billDiscount: savedBillDiscount(this.scope(), this.orderId()) }; }
+  private request() { return { orderId: this.orderId(), expectedOrderVersion: this.version(), itemDiscounts: [] as never[], ...savedDiscountRequest(this.scope(), this.orderId()) }; }
   private reason(e: unknown, fallback: string) {
     const info = extractApiErrorInfo(e);
     return info.status === 0 ? fallback : e instanceof HttpErrorResponse ? info.message : fallback;

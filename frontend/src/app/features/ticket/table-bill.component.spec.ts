@@ -5,6 +5,7 @@ import { provideRouter } from '@angular/router';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TableBillComponent } from './table-bill.component';
 import { ReceiptPrinter } from './bill-settle';
+import { BillRules, BillRulesService } from '../../core/tenant/bill-rules.service';
 
 const scope = { tenantId: 't', outletId: 'o', userId: 'u' };
 const url = (tail: string) => (r: { url: string }) => r.url.endsWith(tail);
@@ -18,6 +19,7 @@ describe('Table bill step', () => {
 
   let printer: { open: jasmine.Spy; print: jasmine.Spy; close: jasmine.Spy };
   let perms: string[];
+  let rules: BillRules | null;
 
   async function open(pending = 0, inputs: { tableId?: string } = {}) {
     printer = { open: jasmine.createSpy('open').and.returnValue({ window: {} }), print: jasmine.createSpy('print'), close: jasmine.createSpy('close') };
@@ -26,6 +28,7 @@ describe('Table bill step', () => {
       imports: [TableBillComponent],
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: ReceiptPrinter, useValue: printer },
+        { provide: BillRulesService, useValue: { get: () => rules ? Promise.resolve(rules) : Promise.reject(new Error('off')) } },
         { provide: PermissionService, useValue: { hasPermission: (p: string) => perms.includes(p), permissions: () => perms } }],
     });
     http = TestBed.inject(HttpTestingController);
@@ -38,7 +41,7 @@ describe('Table bill step', () => {
     await Promise.resolve();
     return fixture.componentInstance.ready;
   }
-  afterEach(() => { http.verify(); perms = undefined as unknown as string[]; localStorage.clear(); });
+  afterEach(() => { http.verify(); perms = undefined as unknown as string[]; rules = null; localStorage.clear(); });
   const action = (name: string) => (fixture.nativeElement as HTMLElement).querySelector(`[data-action="${name}"]`) as HTMLButtonElement | null;
 
   it('starts checking the table as soon as it is shown, and shows an error instead of waiting forever', async () => {
@@ -304,6 +307,82 @@ describe('Table bill step', () => {
       http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
       await settle();
       http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+    });
+  });
+
+  describe('discount', () => {
+    const totals = (total: number, discount = 0) => ({ totalMinor: total, taxableMinor: total, taxMinor: 0, roundingMinor: 0, subtotalMinor: 100000, discountMinor: discount });
+    const lines = [{ orderId: 'a', line: { orderItemId: 'i1', itemName: 'Dal Makhani', quantity: 1, totalMinor: 100000 } }];
+    async function toReview() {
+      const done = open();
+      http.expectOne(url('/bill-request')).flush({ status: 'none', revision: null, billId: null });
+      await settle();
+      http.expectOne(url('/estimate')).flush({ revision: 'REV', confirmedPayableMinor: 100000, draftSubtotalMinor: 0 });
+      await settle();
+      http.expectOne(r => r.method === 'POST' && r.url.endsWith('/bill-request')).flush({ requestId: 'rq1', status: 'ready' });
+      await settle();
+      http.expectOne(url('/preview')).flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp', totals: totals(100000), lines });
+      await done; await settle(); await settle();
+    }
+    const el = <T extends HTMLElement>(sel: string) => (fixture.nativeElement as HTMLElement).querySelector(sel) as T | null;
+    function type(sel: string, value: string) { const i = el<HTMLInputElement>(sel)!; i.value = value; i.dispatchEvent(new Event('input')); fixture.detectChanges(); }
+
+    it('lets the owner give a percentage discount, previews it, and issues the bill with the same discount', async () => {
+      perms = ['payments:collect', 'billing:settle', 'tenant:manage'];
+      rules = { roundToRupee: true, cashierDiscountLimitBps: 0, cashierDiscountCapMinor: null, configured: true };
+      await toReview();
+      expect(text()).toContain('Add discount');
+      expect(text()).not.toContain('Your limit');
+      type('[data-discount="amount"]', '10');
+      type('[data-discount="reason"]', 'Regular guest');
+      action('apply-discount')!.click();
+      const preview = http.expectOne(url('/preview'));
+      expect(preview.request.body).toEqual({ requestId: 'rq1', expectedRevision: 'REV', discount: { kind: 1, value: 1000, reason: 'Regular guest' } });
+      preview.flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp2', totals: totals(90000, 10000), lines });
+      await settle();
+      expect(text()).toContain('Discount applied');
+      expect(text()).toContain('900.00');
+      action('issue-only')!.click();
+      const issue = http.expectOne(url('/issue'));
+      expect(issue.request.body).toEqual(jasmine.objectContaining({ previewFingerprint: 'fp2', discount: { kind: 1, value: 1000, reason: 'Regular guest' } }));
+      issue.flush({ billId: 'b1', totals: totals(90000, 10000), lines, requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp2' });
+      await settle();
+      http.expectOne(url('/bills/b1/payments')).flush({ billId: 'b1', version: 0, status: 'issued', totalMinor: 90000, paidMinor: 0, remainingMinor: 90000, payments: [] });
+      await settle();
+    });
+
+    it('shows a cashier their limit and says so when the server refuses a larger discount', async () => {
+      perms = ['payments:collect', 'billing:settle'];
+      rules = { roundToRupee: true, cashierDiscountLimitBps: 500, cashierDiscountCapMinor: 20000, configured: true };
+      await toReview();
+      expect(text()).toContain('Your limit: up to 5%, at most ₹200 per bill.');
+      el<HTMLButtonElement>('[role="radio"][aria-checked="false"]')!.click(); fixture.detectChanges();
+      type('[data-discount="amount"]', '300');
+      action('apply-discount')!.click();
+      const preview = http.expectOne(url('/preview'));
+      expect(preview.request.body.discount).toEqual({ kind: 0, value: 30000, reason: null });
+      preview.flush({ code: 'discount_over_limit' }, { status: 409, statusText: 'Conflict' });
+      await settle();
+      expect(text()).toContain('above your limit');
+      expect(fixture.componentInstance.stage()).toBe('review');
+      expect(fixture.componentInstance.discount()).toBeNull();
+      expect(action('print-bill')).toBeTruthy();
+    });
+
+    it('hides the discount box from cashiers when the owner allows no manual discounts', async () => {
+      perms = ['payments:collect', 'billing:settle'];
+      rules = { roundToRupee: true, cashierDiscountLimitBps: 0, cashierDiscountCapMinor: null, configured: true };
+      await toReview();
+      expect(el('app-bill-discount')).toBeNull();
+    });
+
+    it('checks the typed discount before asking the server', async () => {
+      perms = ['payments:collect', 'billing:settle', 'discounts:apply'];
+      await toReview();
+      type('[data-discount="amount"]', '150');
+      action('apply-discount')!.click(); fixture.detectChanges();
+      expect(text()).toContain('between 0.01 and 100');
+      http.expectNone(url('/preview'));
     });
   });
 });

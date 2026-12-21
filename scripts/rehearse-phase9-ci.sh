@@ -39,6 +39,7 @@ p -f supabase/tests/restaurant_roles_activation_gate.sql
 p -c 'GRANT SELECT ON public.inventory_items TO authenticated'
 p -f supabase/tests/tenant_role_permissions_gate.sql
 p -f supabase/tests/manager_staff_register_gate.sql
+p -f supabase/tests/bill_rules_gate.sql
 bash scripts/rehearse-populated-dining-ci.sh
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

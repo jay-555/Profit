@@ -12,15 +12,17 @@ public sealed partial class BillingRepository : ISessionCheckout
 {
     public Task<BillingResult<SessionInvoice>> PreviewSessionAsync(BillingScope scope, Guid session,
         SessionPreviewRequest request, CancellationToken ct) =>
-        CheckoutSessionAsync(scope, session, request.RequestId, request.ExpectedRevision, null, ct);
+        CheckoutSessionAsync(scope, session, request.RequestId, request.ExpectedRevision, null, request.Discount, ct);
 
     public Task<BillingResult<SessionInvoice>> IssueSessionAsync(BillingScope scope, Guid session,
         SessionIssueRequest request, CancellationToken ct) =>
-        CheckoutSessionAsync(scope, session, request.RequestId, null, request, ct);
+        CheckoutSessionAsync(scope, session, request.RequestId, null, request, request.Discount, ct);
 
     private Task<BillingResult<SessionInvoice>> CheckoutSessionAsync(BillingScope scope, Guid session,
-        Guid requestId, string? expected, SessionIssueRequest? issue, CancellationToken ct)
+        Guid requestId, string? expected, SessionIssueRequest? issue, SessionDiscount? discount, CancellationToken ct)
     {
+        if (discount is not null && ToRule(discount) is null)
+            return Task.FromResult(new BillingResult<SessionInvoice>(BillingOutcome.Invalid, ErrorCode: "invalid_discount"));
         if (session == Guid.Empty || requestId == Guid.Empty ||
             (issue is null ? expected is not { Length: 64 } || !expected.All(char.IsAsciiHexDigitUpper)
                 : issue.OperationId == Guid.Empty || issue.PreviewFingerprint is not { Length: 64 }
@@ -89,16 +91,26 @@ public sealed partial class BillingRepository : ISessionCheckout
 
             IReadOnlyList<DiningRound> rounds = [];
             CheckoutCalculation? checkout = null;
-            var estimate = await ReadEstimateAsync(c, tx, scope, session, ct, (r, result) => (rounds, checkout) = (r, result));
+            var rules = BillingRules.Legacy;
+            var estimate = await ReadEstimateAsync(c, tx, scope, session, ct,
+                (r, result, read) => (rounds, checkout, rules) = (r, result, read));
             if (estimate.Data is null) return new(estimate.Outcome, ErrorCode: "estimate_unavailable");
             if (checkout is null || estimate.Data.Revision != revision)
                 return new(BillingOutcome.Conflict, ErrorCode: "stale_revision");
+            var rule = discount is null ? null : ToRule(discount);
+            if (rule is not null)
+            {
+                try { checkout = SessionPayableCalculator.Checkout(rounds, rule, rules.Rounding); }
+                catch (ArgumentException) { return new(BillingOutcome.Invalid, ErrorCode: "invalid_discount"); }
+                if (await DiscountBlockerAsync(c, tx, scope, rules, rule, checkout, null, ct) is { } blocked)
+                    return new(BillingOutcome.Conflict, ErrorCode: blocked);
+            }
 
             // ReadEstimate rejects previously covered rounds. The blocker checked all locked tickets.
             var coverage = InvoiceCoveragePolicy.Resolve(SessionBillingMode.Consolidated, session, true, null,
                 rounds.Count, rounds.Select(r => new InvoiceRound(session, r.OrderId, r.Version, r.Status, false, true)).ToArray());
             if (coverage.Data is null) return new(coverage.Outcome, ErrorCode: coverage.ErrorCode);
-            var lines = await SessionLinesAsync(tx, scope, session, rounds, checkout, ct);
+            var lines = await SessionLinesAsync(tx, scope, session, rounds, checkout, rule is not null, ct);
             var totals = new BillTotals(checkout.EnteredSubtotalMinor, checkout.DiscountMinor,
                 checkout.Calculation.ServiceMinor, checkout.Calculation.TaxableMinor, checkout.Calculation.TaxMinor,
                 checkout.RoundingMinor, checkout.PayableMinor);
@@ -108,7 +120,7 @@ public sealed partial class BillingRepository : ISessionCheckout
                 await preferences.ExecuteNonQueryAsync(ct);
             var receipt = await CaptureReceiptLayoutAsync(c, tx, scope.TenantId, seller, ct);
             var draft = new SessionInvoice(session, requestId, revision, "INR", CheckoutCalculator.CalculationVersion,
-                coverage.Data, lines, totals, "");
+                coverage.Data, lines, totals, "", Discount: rule is null ? null : discount! with { Reason = discount!.Reason?.Trim() });
             var preview = draft with { PreviewFingerprint = Digest(new { scope, mode = "session", ready = true, draft, receipt }) };
             if (issue is null) return new(BillingOutcome.Success, preview);
             if (issue.PreviewFingerprint != preview.PreviewFingerprint)
@@ -143,7 +155,7 @@ public sealed partial class BillingRepository : ISessionCheckout
     }
 
     private static async Task<SessionBillLine[]> SessionLinesAsync(NpgsqlTransaction tx, BillingScope scope,
-        Guid session, IReadOnlyList<DiningRound> rounds, CheckoutCalculation checkout, CancellationToken ct)
+        Guid session, IReadOnlyList<DiningRound> rounds, CheckoutCalculation checkout, bool discounted, CancellationToken ct)
     {
         await using var cmd = ScopedCommand(tx, scope, """
             SELECT i.id,i.order_id,i.item_name,i.variant_name,
@@ -157,6 +169,7 @@ public sealed partial class BillingRepository : ISessionCheckout
         cmd.Parameters.AddWithValue("session", session);
         var items = rounds.SelectMany(r => r.Items.Select(item => (r.OrderId, Item: item))).ToDictionary(x => x.Item.Id);
         var calculated = checkout.Calculation.Lines.ToDictionary(x => x.Id);
+        var discounts = checkout.Discounts.ToDictionary(x => x.Id);
         var result = new List<SessionBillLine>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
@@ -168,10 +181,17 @@ public sealed partial class BillingRepository : ISessionCheckout
                 throw new InvalidOperationException("Order item snapshot changed.");
             var item = source.Item;
             result.Add(new(source.OrderId, new(id, reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3),
-                item.Quantity, item.UnitMinor, item.ModifierMinor, modifiers, x.GrossMinor, 0, 0, false,
+                item.Quantity, item.UnitMinor, item.ModifierMinor, modifiers, x.GrossMinor,
+                discounts[id].ItemMinor, discounts[id].BillMinor, discounted,
                 x.ServiceMinor, x.TaxableMinor, x.Components.Sum(t => t.AmountMinor), x.TotalMinor, x.Policy, x.Components)));
         }
         if (calculated.Count != 0) throw new InvalidOperationException("Incomplete invoice.");
         return result.ToArray();
     }
+
+    /// <summary>A typed table discount as a calculator rule, or null when it is not a usable discount.</summary>
+    private static DiscountRule? ToRule(SessionDiscount discount) =>
+        Enum.IsDefined(discount.Kind) && discount.Value > 0 && discount.Reason is null or { Length: <= 120 }
+        && (discount.Kind == DiscountKind.Fixed ? discount.Value <= BillingCalculator.MaximumMinor : discount.Value <= 10000)
+            ? new(discount.Kind, discount.Value) : null;
 }
