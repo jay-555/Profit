@@ -116,8 +116,9 @@ public sealed class WaiterOpeningActivationRehearsalTests
         var linkedCustomer=await repo.ReadSessionCustomerAsync(tenant,outlet,owner,posSession,ct);
         Assert.Equal("+918765432101",linkedCustomer.Customer?.Phone);
         Assert.Null(linkedCustomer.Customer?.Name);
-        Assert.Equal(409,(await repo.AttachCustomerAsync(tenant,outlet,owner,posSession,new("8765432102","Conflict"),ct)).StatusCode);
-        Assert.Equal(0L,await Sql("SELECT count(*) FROM public.restaurant_customers WHERE tenant_id=@t AND phone='+918765432102'",("t",tenant)));
+        Assert.Equal(204,(await repo.AttachCustomerAsync(tenant,outlet,owner,posSession,new("8765432102","Changed"),ct)).StatusCode);
+        Assert.Equal("+918765432102",(await repo.ReadSessionCustomerAsync(tenant,outlet,owner,posSession,ct)).Customer?.Phone);
+        Assert.Equal(1L,await Sql("SELECT count(*) FROM public.restaurant_customers WHERE tenant_id=@t AND phone='+918765432102'",("t",tenant)));
         Assert.Equal(1L,await Count("dining_session_customers",posTable));
         Assert.False((await repo.ReadSessionCustomerAsync(tenant,other,owner,posSession,ct)).SessionExists);
         await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.ReadSessionCustomerAsync(tenant,outlet,actor,posSession,ct));

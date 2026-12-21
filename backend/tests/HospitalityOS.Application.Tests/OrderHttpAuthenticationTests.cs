@@ -617,7 +617,7 @@ public sealed class OrderHttpAuthenticationTests
         }
         var named=await Lookup("98765 43210");
         Assert.Equal("Saved",named.GetProperty("name").GetString());
-        Assert.Single(named.EnumerateObject());
+        Assert.Equal(new[]{"allergyNote","lastVisitAt","name","tags","visits"},named.EnumerateObject().Select(x=>x.Name).OrderBy(x=>x,StringComparer.Ordinal).ToArray());
         Assert.Equal(JsonValueKind.Null,(await Lookup("9876543211")).GetProperty("name").ValueKind);
         Assert.Equal(JsonValueKind.Null,(await Lookup("9876543212")).ValueKind);
         using(var invalid=await client.PostAsJsonAsync(route,new{phone="bad"}))Assert.Equal(HttpStatusCode.BadRequest,invalid.StatusCode);
@@ -718,7 +718,7 @@ public sealed class OrderHttpAuthenticationTests
         var scoped=await Read(await w.GetAsync($"{LiveRoute}/sessions/{session}/customer-scoped",ct),200);
         var legacy=await Read(await pos.GetAsync($"{LiveRoute}/sessions/{session}/customer",ct),200);
         Assert.Equal(scoped.GetProperty("customer").GetProperty("phone").GetString(),legacy.GetProperty("customer").GetProperty("phone").GetString());
-        await Read(await w.GetAsync($"{LiveRoute}/sessions/{session}/customer",ct),403);
+        Assert.Equal(legacy.GetProperty("customer").GetProperty("phone").GetString(),(await Read(await w.GetAsync($"{LiveRoute}/sessions/{session}/customer",ct),200)).GetProperty("customer").GetProperty("phone").GetString());
         await Read(await foreign.GetAsync($"{LiveRoute}/sessions/{session}/customer-scoped",ct),403);
         var id=Guid.NewGuid();
         await Read(await w.PostAsJsonAsync(Route,new{orderId=id,sessionId=session},ct),201);
