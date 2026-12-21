@@ -68,15 +68,14 @@ describe('Table bill step', () => {
     http.expectNone(url('/estimate'));
   });
 
-  it('reviews, issues one bill and moves on to payment', async () => {
+  it('goes straight to the itemised bill, issues one bill and moves on to payment', async () => {
     const done = open();
     http.expectOne(url('/bill-request')).flush({ status: 'none', revision: null, billId: null });
     await settle();
     http.expectOne(url('/estimate')).flush({ revision: 'REV', confirmedPayableMinor: 108150, draftSubtotalMinor: 0 });
-    await done; await settle();
-    expect(button('Review bill')).toBeTruthy();
-    button('Review bill')!.click();
     await settle();
+    expect(text()).toContain('Preparing the bill');
+    expect(button('Review bill')).toBeUndefined();
     const request = http.expectOne(r => r.method === 'POST' && r.url.endsWith('/bill-request'));
     expect(request.request.body.expectedRevision).toBe('REV');
     request.flush({ requestId: 'rq1', status: 'ready' });
@@ -84,8 +83,9 @@ describe('Table bill step', () => {
     http.expectOne(url('/preview')).flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp',
       totals: { totalMinor: 108150, taxableMinor: 103000, taxMinor: 5150, roundingMinor: 0 },
       lines: [{ orderId: 'a', line: { orderItemId: 'i1', itemName: 'Dal Makhani', quantity: 1, totalMinor: 24000 } }] });
-    await settle();
+    await done; await settle();
     expect(text()).toContain('1 × Dal Makhani');
+    expect(text()).toContain('can no longer be added or cancelled');
     button('Issue bill')!.click();
     await settle();
     const issue = http.expectOne(url('/issue'));
@@ -95,6 +95,40 @@ describe('Table bill step', () => {
     expect(fixture.componentInstance.stage()).toBe('pay');
     expect(fixture.componentInstance.billId()).toBe('b1');
     http.match(r => r.url.includes('/bills/b1/')).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+    http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+  });
+
+  it('says why when the outlet needs a customer on the bill, and checks again after one is added', async () => {
+    const done = open();
+    http.expectOne(url('/bill-request')).flush({ status: 'none', revision: null, billId: null });
+    await settle();
+    http.expectOne(url('/estimate')).flush({ revision: 'REV', confirmedPayableMinor: 5000, draftSubtotalMinor: 0 });
+    await settle();
+    http.expectOne(r => r.method === 'POST' && r.url.endsWith('/bill-request')).flush({ code: 'customer_required' }, { status: 409, statusText: 'Conflict' });
+    await done; await settle();
+    expect(fixture.componentInstance.stage()).toBe('blocked');
+    expect(text()).toContain('needs a customer on every bill');
+    http.expectNone(url('/preview'));
+    button('Check again')!.click();
+    await settle();
+    expect(http.expectOne(r => r.method === 'GET' && r.url.endsWith('/bill-request'))).toBeTruthy();
+    http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+  });
+
+  it('offers to try again when the bill could not be prepared', async () => {
+    const done = open();
+    http.expectOne(url('/bill-request')).flush({ status: 'none', revision: null, billId: null });
+    await settle();
+    http.expectOne(url('/estimate')).flush({ revision: 'REV', confirmedPayableMinor: 5000, draftSubtotalMinor: 0 });
+    await settle();
+    http.expectOne(r => r.method === 'POST' && r.url.endsWith('/bill-request')).flush({ requestId: 'rq1', status: 'ready' });
+    await settle();
+    http.expectOne(url('/preview')).flush(null, { status: 500, statusText: 'Server Error' });
+    await done; await settle();
+    expect(text()).toContain('Could not prepare the bill');
+    button('Try again')!.click();
+    await settle();
+    expect(http.expectOne(r => r.method === 'POST' && r.url.endsWith('/bill-request')).request.body.expectedRevision).toBe('REV');
     http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
   });
 

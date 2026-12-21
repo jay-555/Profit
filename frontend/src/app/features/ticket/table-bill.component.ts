@@ -63,9 +63,11 @@ export const BILL_BLOCKERS: Record<string, string> = {
           <p class="tb-muted">After you issue the bill, items can no longer be added or cancelled on this table.</p>
           <button type="button" class="tb-btn tb-primary" [disabled]="busy()" (click)="issue()">{{ busy() ? 'Issuing…' : 'Issue bill' }}</button>
         } @else {
-          <p class="tb-muted">Total to review: {{ (estimate()?.confirmedPayableMinor ?? 0) / 100 | currency:'INR' }}</p>
-          @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
-          <button type="button" class="tb-btn tb-primary" [disabled]="busy()" (click)="review()">{{ busy() ? 'Checking…' : 'Review bill' }}</button>
+          @if (busy() || !message()) { <p class="tb-muted" role="status">Preparing the bill…</p> }
+          @else {
+            <p class="tb-note" role="alert">{{ message() }}</p>
+            <button type="button" class="tb-btn tb-primary" (click)="review()">Try again</button>
+          }
         }
       }
       @case ('pay') {
@@ -143,8 +145,13 @@ export class TableBillComponent implements OnInit {
     return fallback;
   }
 
-  /** Reads where this table is in the billing steps and shows the matching one. */
+  /** Reads where this table is in the billing steps and shows the matching one. A table that is ready goes straight to the itemised bill. */
   async load() {
+    await this.check();
+    if (this.alive && this.stage() === 'review' && !this.preview()) await this.review();
+  }
+
+  private async check() {
     if (this.busy()) return;
     this.busy.set(true); this.message.set(''); this.preview.set(null);
     if (this.stage() !== 'blocked' && this.stage() !== 'error') this.stage.set('loading');
