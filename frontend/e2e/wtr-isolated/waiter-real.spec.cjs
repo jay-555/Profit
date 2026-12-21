@@ -74,11 +74,12 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await page.getByRole('button',{name:'Close session details'}).click();
   const pos=await p.context.newPage();
   await pos.goto('/live-tables');
-  await expect(pos.locator('button.live-table').filter({hasText:'WTR-01'})).toHaveAttribute('data-status','occupied');
+  await expect(pos.locator('.live-grid .live-table').filter({hasText:'WTR-01'})).toHaveAttribute('data-status','occupied');
   const legacy=await status(await p.context.request.get(live+'/sessions/'+session+'/customer',{headers:p.headers}),200);
   expect(legacy.customer.phone).toBe('+919876543210');
   // Actual waiter ordering UI, before the large-session pagination fixture.
-  await page.goto('/waiter/session/'+session+'?outlet='+outlet);
+  // The classic waiter and POS order screens open only with bill=1; other links land on the ticket.
+  await page.goto('/waiter/session/'+session+'?outlet='+outlet+'&bill=1');
   await expect(page.getByRole('heading',{name:'Waiter order',exact:true})).toBeVisible();
   const shortcuts=page.getByRole('navigation',{name:'Waiter shortcuts'});
   await expect(shortcuts).toBeVisible();
@@ -438,7 +439,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   }
 
   expect((await w.context.request.post(billing+'/preview',{headers:w.headers,data:{orderId:confirmedId,expectedOrderVersion:waiterOrder.order.version,itemDiscounts:[],billDiscount:null}})).status()).toBe(403);
-  await pos.goto('/pos/session/'+session+'?outlet='+outlet);
+  await pos.goto('/pos/session/'+session+'?outlet='+outlet+'&bill=1');
   await expect(pos.getByRole('heading',{name:'Point of Sale'})).toBeVisible();
   const history=pos.locator('details.pos-round-history');
   if(!await history.isVisible()){
