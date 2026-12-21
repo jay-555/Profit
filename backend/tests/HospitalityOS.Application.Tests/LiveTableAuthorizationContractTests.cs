@@ -18,7 +18,7 @@ public class LiveTableAuthorizationContractTests
         Assert.True(type.GetCustomAttribute<RequireOutletAttribute>()?.AllowAssigned);
         var actions = type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(method => method.GetCustomAttributes<HttpMethodAttribute>().Any()).ToArray();
-        Assert.Equal(15, actions.Length);
+        Assert.Equal(22, actions.Length);
         Assert.All(actions, action =>
         {
             if (action.Name == nameof(LiveTablesController.OpenOrder))
@@ -58,9 +58,11 @@ public class LiveTableAuthorizationContractTests
             }
             var expected = action.Name switch
             {
-                nameof(LiveTablesController.Get) or nameof(LiveTablesController.GetOne) => Permissions.TablesRead,
+                nameof(LiveTablesController.Get) or nameof(LiveTablesController.GetOne) or nameof(LiveTablesController.ReadTakeaways) => Permissions.TablesRead,
                 nameof(LiveTablesController.FindCustomer) => Permissions.GuestsRead,
-                nameof(LiveTablesController.AttachCustomer) => Permissions.GuestsManage,
+                nameof(LiveTablesController.AttachCustomer) or nameof(LiveTablesController.DetachCustomer) or nameof(LiveTablesController.SetCustomerConsent) => Permissions.GuestsManage,
+                nameof(LiveTablesController.ReadCustomerCapture) => Permissions.TablesRead,
+                nameof(LiveTablesController.SaveCustomerCapture) => Permissions.TenantManage,
                 _ => Permissions.TablesManage
             };
             Assert.Equal(expected, action.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
@@ -74,6 +76,8 @@ public class LiveTableAuthorizationContractTests
     [InlineData("Transfer","{id:guid}/transfer")]
     [InlineData("Merge","{id:guid}/merge")]
     [InlineData("Release","{id:guid}/release")]
+    [InlineData("OpenTakeaway","takeaways")]
+    [InlineData("CloseTakeaway","takeaways/{sessionId:guid}/close")]
     public void MutationRoutesRetainControllerAuthorization(string method,string route)
     {
         var action=typeof(LiveTablesController).GetMethod(method)!;
@@ -87,5 +91,19 @@ public class LiveTableAuthorizationContractTests
     {
         Assert.NotNull(typeof(LiveTablesHub).GetCustomAttribute<AuthorizeAttribute>());
         Assert.Null(typeof(LiveTablesHub).GetCustomAttribute<AllowAnonymousAttribute>());
+    }
+}
+
+public class TakeawayFeatureGateTests
+{
+    [Fact]
+    public async Task TakeawayEndpointsAreOffUntilEnabled()
+    {
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
+        var controller = new LiveTablesController(null!, null!, null!, null!, null!, config);
+        static int? Status(Microsoft.AspNetCore.Mvc.IActionResult result) => (result as Microsoft.AspNetCore.Mvc.ObjectResult)?.StatusCode;
+        Assert.Equal(404, Status(await controller.ReadTakeaways(CancellationToken.None)));
+        Assert.Equal(404, Status(await controller.OpenTakeaway(new(Guid.NewGuid()), CancellationToken.None)));
+        Assert.Equal(404, Status(await controller.CloseTakeaway(Guid.NewGuid(), CancellationToken.None)));
     }
 }

@@ -1,3 +1,4 @@
+import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import {
   Component,
@@ -30,7 +31,7 @@ import {
 @Component({
   selector: 'app-inventory',
   standalone: true,
-  imports: [FormsModule, DatePipe, DecimalPipe, SupplyComponent, OperationsHeaderComponent],
+  imports: [FormsModule, DatePipe, DecimalPipe, SupplyComponent, OperationsHeaderComponent, PageStateComponent],
   templateUrl: './inventory.component.html',
   styleUrl: './inventory.component.css'
 })

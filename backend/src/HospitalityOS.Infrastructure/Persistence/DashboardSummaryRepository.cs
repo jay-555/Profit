@@ -187,7 +187,7 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
             await using (var cmd = Cmd($"""
                 SELECT COUNT(*)::int
                 FROM public.restaurant_kot_tickets
-                WHERE {scopeFilter} AND status IN ('pending', 'preparing', 'ready')
+                WHERE {scopeFilter} AND status IN ('queued', 'preparing', 'ready')
                 """))
             {
                 pendingKotCount = (int)(await cmd.ExecuteScalarAsync(ct) ?? 0);
@@ -197,31 +197,37 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
                 (
                     SELECT COALESCE(SUM((oi.unit_price * oi.quantity * 100)::bigint), 0)::bigint
                     FROM public.restaurant_order_items oi
-                    WHERE oi.order_id = o.id
+                    WHERE oi.order_id = o.id AND oi.voided_at IS NULL
                 )
                 """;
+            bool takeawayReady;
+            await using (var probe = Cmd("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='dining_sessions' AND column_name='service_mode')"))
+                takeawayReady = await probe.ExecuteScalarAsync(ct) is true;
+            // Takeaway orders have no table; show their token instead so they still appear in open orders.
+            var placeLabel = takeawayReady ? "COALESCE(dt.label, 'Token ' || ds.token_number::text)" : "dt.label";
+            var tableJoin = takeawayReady ? "LEFT JOIN" : "JOIN";
             var ticketTotal = billingReady ? $"COALESCE(b.total_minor, {estimatedTotal})" : estimatedTotal;
             var billJoin = billingReady
                 ? "LEFT JOIN public.restaurant_bills b ON b.order_id = o.id AND b.tenant_id = o.tenant_id AND b.outlet_id = o.outlet_id"
                 : "";
             await using (var cmd = Cmd($"""
-                SELECT o.id, o.session_id, o.outlet_id, outl.name, COALESCE(dt.label, CASE WHEN COALESCE(to_jsonb(ds)->>'kind','dine-in')='takeaway' THEN 'Takeaway '||COALESCE(to_jsonb(ds)->>'pickup_token','') ELSE 'Table' END), o.status,
+                SELECT o.id, o.session_id, o.outlet_id, outl.name, {placeLabel}, o.status,
                        COALESCE((
                            SELECT CASE
                                WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'preparing') THEN 'preparing'
-                               WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'pending') THEN 'pending'
+                               WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'queued') THEN 'queued'
                                WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'ready') THEN 'ready'
                                WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'served') THEN 'served'
                                ELSE 'none'
                            END
                        ), 'none') AS kot_status,
                        {ticketTotal} AS est_total_minor,
-                       (SELECT COALESCE(SUM(oi.quantity), 0)::int FROM public.restaurant_order_items oi WHERE oi.order_id = o.id) AS item_count,
+                       (SELECT COALESCE(SUM(oi.quantity), 0)::int FROM public.restaurant_order_items oi WHERE oi.order_id = o.id AND oi.voided_at IS NULL) AS item_count,
                        o.created_at
                 FROM public.restaurant_orders o
                 JOIN public.outlets outl ON outl.id = o.outlet_id AND outl.tenant_id = o.tenant_id
                 JOIN public.dining_sessions ds ON ds.id = o.session_id AND ds.tenant_id = o.tenant_id AND ds.outlet_id = o.outlet_id
-                LEFT JOIN public.dining_tables dt ON dt.id = ds.table_id AND dt.outlet_id = ds.outlet_id
+                {tableJoin} public.dining_tables dt ON dt.id = ds.table_id AND dt.outlet_id = ds.outlet_id
                 {billJoin}
                 WHERE o.tenant_id = @tenant
                   AND (@outlet IS NULL OR o.outlet_id = @outlet)

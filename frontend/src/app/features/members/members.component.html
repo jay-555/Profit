@@ -1,5 +1,5 @@
 <div class="ops-page team">
-      <app-operations-header heading="Team" [outlet]="tenant.activeTenant()?.name || 'Restaurant team'"
+      <app-operations-header [compact]="true" heading="Team" [outlet]="tenant.activeTenant()?.name || 'Restaurant team'"
         detail="Manage staff, roles and outlet access."
         action="Refresh" [disabled]="loading() || saving() || !!editing()" (refresh)="loadMembers()" />
       <div class="toolbar">
@@ -12,8 +12,8 @@
           }
         </div>
         <strong>{{ activeCount() }} active · {{ members().length - activeCount() }} inactive</strong>
-        @if (permissionService.hasTenantPermission('members:manage')) {
-          <button type="button" class="book-primary" [disabled]="saving() || !!editing()" (click)="pins()?.openRegister()">Register user</button>
+        @if (canRegister()) {
+          <button type="button" class="book-primary" [disabled]="saving() || !!editing()" (click)="pins()?.openRegister()">Register New Member</button>
         }
         <div class="book-actions">
           @if (permissionService.hasTenantPermission('roles:read')) {
@@ -28,10 +28,12 @@
         <div role="alert" class="alert-error">{{ errorMessage() }}</div>
       }
 
-      @if (permissionService.hasTenantPermission('members:manage')) {
+      @if (canRegister()) {
         @for(id of [tenant.activeTenantId()];track id){
-          <app-staff-pin [roles]="assignableRoles()" [directory]="panel()==='pin'" (changed)="loadMembers()"/>
+          <app-staff-pin [canManage]="permissionService.hasTenantPermission('members:manage')" [directory]="panel()==='pin'" (changed)="loadMembers()"/>
         }
+      }
+      @if (permissionService.hasTenantPermission('members:manage')) {
         <app-employee-invitations [hidden]="panel()!=='invite'"/>
         <section class="book-card" [hidden]="panel()!=='existing'">
           <h2>Link an existing account</h2>
@@ -79,11 +81,11 @@
           <select id="team-status" class="desk-input" [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event)"><option value="all">All</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
         </div>
         @if (loading()) {
-          <p>Loading members...</p>
+          <app-page-state kind="loading" heading="Loading team members…" />
         } @else {
           <div class="book-table-wrap"><table class="book-table">
             <thead>
-              <tr style="text-align: left; border-bottom: 1px solid #e2e8f0;">
+              <tr style="text-align: left; border-bottom: 1px solid var(--border-hairline);">
                 <th style="padding: 0.5rem;">Email</th>
                 <th style="padding: 0.5rem;">Role</th>
                 <th style="padding: 0.5rem;">Status</th>

@@ -50,4 +50,5 @@
   @if (setup(); as config) { <app-billing-preview [scheme]="config.gstScheme" [outletId]="outletId()" /> }
   @if (setup(); as config) { <app-invoice-number-preview [prefix]="config.invoicePrefix" [outletId]="outletId()" /> }
   @if (setup(); as config) { <app-receipt-preferences [setup]="config" /> }
+  @if (outletId()) { <app-customer-capture-setting [outletId]="outletId()" /> }
 </div>

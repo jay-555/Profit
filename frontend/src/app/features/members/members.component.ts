@@ -1,3 +1,6 @@
+import { ToastService } from '../../shared/ui/toast.service';
+import { PageStateComponent } from '../../shared/ui/page-state.component';
+import { ConfirmService } from '../../shared/ui/confirm.service';
 import { StaffPinComponent } from './staff-pin.component';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { EmployeeDetailsComponent } from './employee-details.component';
@@ -9,21 +12,27 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
-import { TenantMember } from '../../core/models/rbac.models';
+import { AppRole, ROLE_LABELS, TenantMember } from '../../core/models/rbac.models';
 import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 
 @Component({
   selector: 'app-members',
   standalone: true,
-  imports: [StaffPinComponent, OperationsHeaderComponent, FormsModule, RouterLink, EmployeeInvitationsComponent, EmployeeDetailsComponent],
+  imports: [PageStateComponent, StaffPinComponent, OperationsHeaderComponent, FormsModule, RouterLink, EmployeeInvitationsComponent, EmployeeDetailsComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './members.component.css',
   templateUrl: './members.component.html'
 })
 export class MembersComponent {
+  private readonly confirmDialog = inject(ConfirmService);
+  private readonly toast = inject(ToastService);
   private readonly membersService = inject(TenantMembersService);
   readonly permissionService = inject(PermissionService);
   readonly pins=viewChild(StaffPinComponent);
+  /** Owners and admins (members:manage) or managers (staff:register) can register PIN staff. */
+  canRegister(): boolean {
+    return this.permissionService.hasTenantPermission('members:manage') || this.permissionService.hasTenantPermission('staff:register');
+  }
 
   readonly tenant = inject(TenantService);
   private readonly auth = inject(AuthService);
@@ -176,7 +185,7 @@ export class MembersComponent {
   private rolesRequest = 0;
 
   roleLabel(key: string): string {
-    return this.assignableRoles().find(role => role.id === key)?.label ?? key;
+    return this.assignableRoles().find(role => role.id === key)?.label ?? ROLE_LABELS[key as AppRole] ?? key;
   }
 
   isOwnMembership(member: TenantMember): boolean {
@@ -267,7 +276,7 @@ export class MembersComponent {
     if (this.saving() || this.editing() || !this.permissionService.isTenantOwner() || member.role === 'owner') return;
     const active = !member.isActive;
     const message = active ? 'Reactivate this member and restore eligible outlet assignments?' : 'Deactivate this member? Their restaurant access will be blocked, but outlet assignments will be retained.';
-    if (!window.confirm(message)) return;
+    if (!(await this.confirmDialog.ask({ title: active ? 'Reactivate member?' : 'Deactivate member?', message, confirmLabel: active ? 'Reactivate' : 'Deactivate', tone: active ? 'default' : 'danger' }))) return;
     const tenantId = this.tenant.activeTenantId();
     const userId = this.auth.user()?.id;
     const revision = this.tenantRevision;
@@ -278,7 +287,10 @@ export class MembersComponent {
     try {
       const updated = await this.membersService.updateMember(member.memberId, {isActive: active});
       if (revision === this.tenantRevision && tenantId === this.tenant.activeTenantId() && userId === this.auth.user()?.id)
+      {
         this.members.update(list => list.map(m => m.memberId === member.memberId ? updated : m));
+        this.toast.success(active ? 'Member reactivated.' : 'Member deactivated. Their outlet assignments are kept.');
+      }
     } catch (error) {
       if (revision === this.tenantRevision && tenantId === this.tenant.activeTenantId() && userId === this.auth.user()?.id)
         this.errorMessage.set('Could not change staff status. ' + extractApiErrorMessage(error));
@@ -287,7 +299,7 @@ export class MembersComponent {
 
   async removeMember(member: TenantMember): Promise<void> {
     if (this.saving() || this.editing()) return;
-    if (!window.confirm('Permanently remove this restaurant membership? Outlet assignments will also be removed. Use Deactivate to retain assignments.')) return;
+    if (!(await this.confirmDialog.ask({ title: 'Remove member permanently?', message: 'Outlet assignments will also be removed. Use Deactivate to keep them.', confirmLabel: 'Remove', tone: 'danger' }))) return;
     const revision = this.tenantRevision;
     if (this.loading() || !this.permissionService.hasTenantPermission('members:manage')) return;
     this.saved.set('');
@@ -297,6 +309,7 @@ export class MembersComponent {
       await this.membersService.removeMember(member.memberId);
       if (revision !== this.tenantRevision) return;
       this.members.update((list) => list.filter((m) => m.memberId !== member.memberId));
+      this.toast.success('Member removed from the restaurant.');
     } catch (error) {
       if (revision === this.tenantRevision) this.errorMessage.set('Could not remove this person. ' + extractApiErrorMessage(error));
     } finally {

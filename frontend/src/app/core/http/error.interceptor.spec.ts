@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { extractApiErrorInfo, extractApiErrorMessage } from './error.interceptor';
+import { apiFailureReason, extractApiErrorInfo, extractApiErrorMessage } from './error.interceptor';
 import { orderError } from '../../features/orders/order-workspace.store';
 
 describe('API error messages', () => {
@@ -13,13 +13,18 @@ describe('API error messages', () => {
     expect(extractApiErrorInfo(error).traceId).toBe('trace-123');
   });
 
+  it('explains a switched-off feature in plain words', () => {
+    const info = extractApiErrorInfo(new HttpErrorResponse({ status: 503, error: { detail: 'Orders are not enabled.' } }));
+    expect(info.message).toBe('Ordering is switched off on the server. An admin needs to turn it on in the API settings and restart the API.');
+  });
+
   it('preserves safe 503 operational details', () => {
     const error = new HttpErrorResponse({
       status: 503,
-      error: { detail: 'Orders are not enabled.', errorCode: 'orders_disabled' }
+      error: { detail: 'Table maintenance is running.', errorCode: 'orders_disabled' }
     });
     const info = extractApiErrorInfo(error);
-    expect(info.message).toBe('Orders are not enabled.');
+    expect(info.message).toBe('Table maintenance is running.');
     expect(info.code).toBe('orders_disabled');
   });
 
@@ -69,5 +74,10 @@ describe('API error messages', () => {
   it('accepts a single string validation field message', () => {
     const error = new HttpErrorResponse({status:400,error:{errors:{Key:'Invalid role key.'}}});
     expect(extractApiErrorInfo(error).fieldErrors['Key']).toEqual(['Invalid role key.']);
+  });
+  it('prefixes the server reason for HTTP failures only', () => {
+    const http = new HttpErrorResponse({status:403,error:{detail:'Choose an assigned outlet'}});
+    expect(apiFailureReason(http)).toBe('Choose an assigned outlet. ');
+    expect(apiFailureReason(new Error('Invalid invoice'))).toBe('');
   });
 });

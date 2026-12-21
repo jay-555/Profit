@@ -38,43 +38,7 @@ public sealed partial class OrderRepository
         // Base and variant items. Reject changed prices/tax classification rather than silently repricing.
         // One statement snapshot for all catalog checks. Data acquires the tenant catalog lock;
         // writers bypassing that lock are not coordinated.
-        await using(var validate=Sql("""
-            SELECT EXISTS(
-                SELECT 1 FROM public.restaurant_order_items i
-                LEFT JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id
-                LEFT JOIN public.menu_categories k ON k.id=m.category_id AND k.tenant_id=m.tenant_id
-                LEFT JOIN public.outlet_menu_items o ON o.menu_item_id=m.id AND o.tenant_id=i.tenant_id AND o.outlet_id=i.outlet_id
-                LEFT JOIN public.menu_item_variants v ON v.id=i.variant_id AND v.menu_item_id=m.id AND v.tenant_id=m.tenant_id
-                WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet
-                  AND (
-                    m.id IS NULL OR k.id IS NULL OR m.archived_at IS NOT NULL OR NOT m.is_available
-                    OR k.archived_at IS NOT NULL OR NOT k.is_active
-                    OR NOT coalesce(o.is_enabled,true) OR NOT coalesce(o.is_available,true)
-                    OR i.unit_price IS DISTINCT FROM (CASE WHEN i.variant_id IS NOT NULL THEN v.price ELSE coalesce(o.price_override,m.base_price) END)
-                    OR i.tax_category IS DISTINCT FROM m.tax_category
-                    OR i.item_name IS DISTINCT FROM m.name
-                    OR (i.variant_id IS NOT NULL AND i.variant_name IS DISTINCT FROM v.name)
-                    OR (i.variant_id IS NOT NULL AND (v.id IS NULL OR NOT v.is_available))
-                    OR EXISTS(
-                        SELECT 1 FROM public.restaurant_order_item_modifiers s
-                        LEFT JOIN public.modifier_options x ON x.id=s.modifier_option_id AND x.tenant_id=i.tenant_id
-                        LEFT JOIN public.modifier_groups g ON g.id=x.modifier_group_id AND g.tenant_id=i.tenant_id AND g.menu_item_id=i.menu_item_id
-                        WHERE s.order_item_id=i.id AND s.tenant_id=i.tenant_id AND s.outlet_id=i.outlet_id
-                          AND (g.id IS NULL OR x.id IS NULL OR NOT x.is_available OR s.unit_price IS DISTINCT FROM x.price OR s.option_name IS DISTINCT FROM x.name OR s.group_name IS DISTINCT FROM g.name)
-                    )
-                    OR (i.variant_id IS NULL AND EXISTS(SELECT 1 FROM public.menu_item_variants x WHERE x.menu_item_id=m.id AND x.tenant_id=m.tenant_id))
-                    OR EXISTS(
-                        SELECT 1 FROM public.modifier_groups g WHERE g.menu_item_id=m.id AND g.tenant_id=i.tenant_id
-                          AND (SELECT count(*) FROM public.restaurant_order_item_modifiers s
-                               JOIN public.modifier_options x ON x.id=s.modifier_option_id AND x.tenant_id=i.tenant_id AND x.modifier_group_id=g.id
-                               WHERE s.order_item_id=i.id AND s.tenant_id=i.tenant_id AND s.outlet_id=i.outlet_id)
-                              NOT BETWEEN g.min_selections AND g.max_selections
-                    )
-                  )
-            )
-            """)){
-            if((bool)(await validate.ExecuteScalarAsync(ct))!) return new(409,Error:"Menu availability, price, tax category or required selections changed. Review and re-add affected items.");
-        }
+        if(await DraftCatalogChanged(c,tx,tenant,outlet,order,ct)) return new(409,Error:"Menu availability, price, tax category or required selections changed. Review and re-add affected items.");
         await using(var update=Sql("""
             WITH confirmed AS (
                 UPDATE public.restaurant_orders SET status='confirmed',version=version+1,
@@ -91,5 +55,47 @@ public sealed partial class OrderRepository
             if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"Order version conflict.");
         }
         return new(200,details with {Order=header with {Status="confirmed",Version=version+1}});
+    }
+
+    /// <summary>True when any item on this draft no longer matches the live menu (availability, price, tax class, name or required choices).</summary>
+    private async Task<bool> DraftCatalogChanged(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,CancellationToken ct)
+    {
+        await using var validate=Scoped(c,tx,tenant,outlet,EffectiveSql("""
+                SELECT EXISTS(
+                    SELECT 1 FROM public.restaurant_order_items i
+                    LEFT JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id
+                    LEFT JOIN public.menu_categories k ON k.id=m.category_id AND k.tenant_id=m.tenant_id
+                    LEFT JOIN public.outlet_menu_items o ON o.menu_item_id=m.id AND o.tenant_id=i.tenant_id AND o.outlet_id=i.outlet_id
+                    LEFT JOIN public.menu_item_variants v ON v.id=i.variant_id AND v.menu_item_id=m.id AND v.tenant_id=m.tenant_id
+                    WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet
+                      AND (
+                        m.id IS NULL OR k.id IS NULL OR m.archived_at IS NOT NULL OR NOT m.is_available
+                        OR k.archived_at IS NOT NULL OR NOT k.is_active
+                        OR NOT coalesce(o.is_enabled,true) OR NOT coalesce(o.is_available,true)
+                        OR i.unit_price IS DISTINCT FROM (CASE WHEN i.variant_id IS NOT NULL THEN v.price ELSE coalesce(o.price_override,m.base_price) END)
+                        OR i.tax_category IS DISTINCT FROM m.tax_category
+                        OR i.item_name IS DISTINCT FROM m.name
+                        OR (i.variant_id IS NOT NULL AND i.variant_name IS DISTINCT FROM v.name)
+                        OR (i.variant_id IS NOT NULL AND (v.id IS NULL OR NOT v.is_available))
+                        OR EXISTS(
+                            SELECT 1 FROM public.restaurant_order_item_modifiers s
+                            LEFT JOIN public.modifier_options x ON x.id=s.modifier_option_id AND x.tenant_id=i.tenant_id
+                            LEFT JOIN public.modifier_groups g ON g.id=x.modifier_group_id AND g.tenant_id=i.tenant_id AND g.menu_item_id=i.menu_item_id
+                            WHERE s.order_item_id=i.id AND s.tenant_id=i.tenant_id AND s.outlet_id=i.outlet_id
+                              AND (g.id IS NULL OR x.id IS NULL OR NOT x.is_available OR s.unit_price IS DISTINCT FROM x.price OR s.option_name IS DISTINCT FROM x.name OR s.group_name IS DISTINCT FROM g.name)
+                        )
+                        OR (i.variant_id IS NULL AND EXISTS(SELECT 1 FROM public.menu_item_variants x WHERE x.menu_item_id=m.id AND x.tenant_id=m.tenant_id))
+                        OR EXISTS(
+                            SELECT 1 FROM public.modifier_groups g WHERE g.menu_item_id=m.id AND g.tenant_id=i.tenant_id
+                              AND (SELECT count(*) FROM public.restaurant_order_item_modifiers s
+                                   JOIN public.modifier_options x ON x.id=s.modifier_option_id AND x.tenant_id=i.tenant_id AND x.modifier_group_id=g.id
+                                   WHERE s.order_item_id=i.id AND s.tenant_id=i.tenant_id AND s.outlet_id=i.outlet_id)
+                                  NOT BETWEEN g.min_selections AND g.max_selections
+                        )
+                      )
+                )
+                """));
+        validate.Parameters.AddWithValue("order",order);
+        return (bool)(await validate.ExecuteScalarAsync(ct))!;
     }
 }

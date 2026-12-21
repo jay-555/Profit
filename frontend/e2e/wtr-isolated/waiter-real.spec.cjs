@@ -74,11 +74,12 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await page.getByRole('button',{name:'Close session details'}).click();
   const pos=await p.context.newPage();
   await pos.goto('/live-tables');
-  await expect(pos.locator('button.live-table').filter({hasText:'WTR-01'})).toHaveAttribute('data-status','occupied');
+  await expect(pos.locator('.live-grid .live-table').filter({hasText:'WTR-01'})).toHaveAttribute('data-status','occupied');
   const legacy=await status(await p.context.request.get(live+'/sessions/'+session+'/customer',{headers:p.headers}),200);
   expect(legacy.customer.phone).toBe('+919876543210');
   // Actual waiter ordering UI, before the large-session pagination fixture.
-  await page.goto('/waiter/session/'+session+'?outlet='+outlet);
+  // The classic waiter and POS order screens open only with bill=1; other links land on the ticket.
+  await page.goto('/waiter/session/'+session+'?outlet='+outlet+'&bill=1');
   await expect(page.getByRole('heading',{name:'Waiter order',exact:true})).toBeVisible();
   const shortcuts=page.getByRole('navigation',{name:'Waiter shortcuts'});
   await expect(shortcuts).toBeVisible();
@@ -341,7 +342,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await kitchenPage.getByLabel('Kitchen station').selectOption('');
   await expect(kitchenPage.getByText('Live updates on')).toBeVisible();
   await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+teaTicket.id+'/start',{headers:p.headers,data:{version:0}}),200);
-  await expect(kitchenPage.getByRole('region',{name:'preparing',exact:true}).locator('article.ops-panel').filter({hasText:'#'+teaTicket.id.slice(0,8)})).toBeVisible({timeout:10000});
+  await expect(kitchenPage.getByRole('region',{name:'Cooking',exact:true}).locator('article.ops-panel').filter({hasText:'#'+teaTicket.id.slice(0,8)})).toBeVisible({timeout:10000});
   await kitchenPage.close();
   for(const t of waiterDispatch){
     if(t.id!==teaTicket.id)await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/start',{headers:p.headers,data:{version:0}}),200);
@@ -438,7 +439,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   }
 
   expect((await w.context.request.post(billing+'/preview',{headers:w.headers,data:{orderId:confirmedId,expectedOrderVersion:waiterOrder.order.version,itemDiscounts:[],billDiscount:null}})).status()).toBe(403);
-  await pos.goto('/pos/session/'+session+'?outlet='+outlet);
+  await pos.goto('/pos/session/'+session+'?outlet='+outlet+'&bill=1');
   await expect(pos.getByRole('heading',{name:'Point of Sale'})).toBeVisible();
   const history=pos.locator('details.pos-round-history');
   if(!await history.isVisible()){
@@ -448,6 +449,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   if(!await history.evaluate(node=>node.open))await history.locator('summary').click();
   const choice=history.locator('button.order-choice').filter({hasText:confirmedId.slice(0,8)});
   await expect(choice).toBeVisible();
+  // Every round is served, so selecting the order loads the bill preview on its own.
+  const previewResponse=pos.waitForResponse(res=>res.url().endsWith('/billing/preview')&&res.request().method()==='POST'&&res.status()===200,{timeout:40000});
   await expect(async()=>{
     await choice.click({timeout:12000});
     await expect(choice).toHaveAttribute('aria-pressed','true');
@@ -456,9 +459,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(pos.getByRole('region',{name:'Order kitchen status'})).toContainText('2 of 2 tickets served');
   await pos.getByRole('region',{name:'Order actions'}).getByRole('button',{name:'Billing'}).click();
   const checkout=pos.getByRole('region',{name:'Checkout workspace'});
-  await expect(checkout.getByRole('button',{name:'Preview bill',exact:true})).toBeEnabled();
-  const previewResponse=pos.waitForResponse(res=>res.url().endsWith('/billing/preview')&&res.request().method()==='POST',{timeout:12000});
-  await checkout.getByRole('button',{name:'Preview bill',exact:true}).click();
+  await expect(checkout.getByRole('button',{name:'Preview bill',exact:true})).toHaveCount(0);
   const preview=await status(await previewResponse,200);
   expect(preview.totals.totalMinor).toBe(40950);
   expect(preview.totals.totalMinor).toBe(unservedEstimate.confirmedPayableMinor);
@@ -511,7 +512,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   if(!await panel.getByText('Less sugar',{exact:false}).first().isVisible())await panel.getByRole('button',{name:'Next orders'}).click();
   await expect(panel).toContainText('Browser kitchen · preparing',{timeout:60000});
   expect((await w.context.request.post(live+'/'+table+'/close',{headers:w.headers,data:{version:1}})).status()).toBe(403);
-  expect((await w.context.request.get(live+'/sessions/'+session+'/customer',{headers:w.headers})).status()).toBe(403);
+  // CRM gives the system waiter role guests:read, so the legacy customer read is allowed for the assigned outlet.
+  expect((await w.context.request.get(live+'/sessions/'+session+'/customer',{headers:w.headers})).status()).toBe(200);
   expect((await w.context.request.get(live,{headers:{...w.headers,'X-Outlet-Id':other}})).status()).toBe(403);
   // Revoke actual assigned outlet, then prove server denial and stale UI removal.
   execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',"DELETE FROM public.staff_outlet_assignments WHERE member_id='73000000-0000-0000-0000-000000000001' AND outlet_id='74000000-0000-0000-0000-000000000001'"]);

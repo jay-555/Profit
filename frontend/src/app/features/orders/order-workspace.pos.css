@@ -33,7 +33,7 @@
 @container (min-width:768px){.pos-workspace .order-panel{position:sticky;top:12px;max-height:calc(100dvh - 100px);overflow:auto}}
 .pos-workspace .order-panel>button:not(.book-primary,.order-choice),.pos-workspace .quantity-actions button,.pos-workspace .order-summary button:not(.book-primary){background:var(--accent-tint);border:1px solid var(--border-strong);border-radius:var(--radius-md);color:var(--accent-ink);font:inherit;font-size:.875rem;font-weight:600;padding:.5rem .75rem;min-height:44px;cursor:pointer}
 .pos-workspace .order-panel>button:not(.order-choice){margin-block:.5rem}
-.pos-workspace .quantity-actions button:last-child{background:transparent;color:#a73529;border-color:#e9c8c4}
+.pos-workspace .quantity-actions button:last-child{background:transparent;color:var(--status-danger-ink);border-color:var(--status-danger-border)}
 .pos-workspace .order-panel button:disabled{cursor:default;opacity:.55}
 .pos-workspace .order-panel button:not(:disabled):hover{filter:brightness(.95)}
 .pos-section-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px}

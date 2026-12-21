@@ -1,5 +1,10 @@
 <section class="checkout" [class.pos-checkout]="posMode()" aria-label="Checkout workspace" [attr.aria-busy]="busy()">
 <h3>Checkout</h3>
+@if(posMode()){<ol class="checkout-steps" aria-label="Checkout steps">
+ @for(st of [{k:'bill',n:1,l:'Bill'},{k:'pay',n:2,l:'Payment'},{k:'done',n:3,l:'Close order'}];track st.k){
+  <li [attr.data-state]="step()===st.k?'current':(st.k==='bill'&&step()!=='bill')||(st.k==='pay'&&step()==='done')?'done':'todo'" [attr.aria-current]="step()===st.k?'step':null"><span>{{st.n}}</span>{{st.l}}</li>
+ }
+</ol>}
 @if (!posMode()) { <p class="book-note">Record payments from the POS after issuing the bill.</p> }
 @if(posMode()){
  @if(lookupState()==='loading'){<p role="status">Checking for an existing bill…</p>}

@@ -1,3 +1,4 @@
+import { ConfirmService } from '../../shared/ui/confirm.service';
 import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -16,7 +17,7 @@ import { RestaurantSummary } from '../../core/models/admin.models';
       <header class="card" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; gap: 1rem; flex-wrap: wrap;">
         <div>
           <h1 style="margin: 0; font-size: 1.25rem;">Platform Admin — Restaurants</h1>
-          <small style="color: #475569;">
+          <small style="color: var(--ink-secondary);">
             Active: {{ activeCount() }} · Total: {{ restaurants().length }}
           </small>
         </div>
@@ -61,7 +62,7 @@ import { RestaurantSummary } from '../../core/models/admin.models';
               [ngModel]="slug"
               (ngModelChange)="onSlugChange($event)"
               placeholder="bhookdesk-bistro" />
-            <small style="color: #64748b; font-size: 0.75rem;">Lowercase letters, numbers, and hyphens</small>
+            <small style="color: var(--ink-muted); font-size: 0.75rem;">Lowercase letters, numbers, and hyphens</small>
           </div>
 
           <div class="form-field" style="margin-bottom: 0;">
@@ -111,11 +112,11 @@ import { RestaurantSummary } from '../../core/models/admin.models';
         @if (loading()) {
           <p>Loading restaurants...</p>
         } @else if (filteredRestaurants().length === 0) {
-          <p style="color: #64748b;">No restaurants found.</p>
+          <p style="color: var(--ink-muted);">No restaurants found.</p>
         } @else {
           <table style="width: 100%; border-collapse: collapse;">
             <thead>
-              <tr style="text-align: left; border-bottom: 1px solid #e2e8f0;">
+              <tr style="text-align: left; border-bottom: 1px solid var(--border-hairline);">
                 <th style="padding: 0.5rem;">Name</th>
                 <th style="padding: 0.5rem;">Slug</th>
                 <th style="padding: 0.5rem;">Members</th>
@@ -125,12 +126,12 @@ import { RestaurantSummary } from '../../core/models/admin.models';
             </thead>
             <tbody>
               @for (item of filteredRestaurants(); track item.tenantId) {
-                <tr style="border-bottom: 1px solid #f1f5f9;">
+                <tr style="border-bottom: 1px solid var(--bg-muted);">
                   <td style="padding: 0.5rem;"><strong>{{ item.name }}</strong></td>
                   <td style="padding: 0.5rem;"><code>{{ item.slug }}</code></td>
                   <td style="padding: 0.5rem;">{{ item.activeMemberCount }}</td>
                   <td style="padding: 0.5rem;">
-                    <span [style.color]="item.isActive ? '#15803d' : '#b91c1c'">
+                    <span [style.color]="item.isActive ? '#1F9D55' : '#9B1C1C'">
                       {{ item.isActive ? 'Active' : 'Inactive' }}
                     </span>
                   </td>
@@ -153,6 +154,7 @@ import { RestaurantSummary } from '../../core/models/admin.models';
   `
 })
 export class AdminRestaurantsComponent implements OnInit {
+  private readonly confirmDialog = inject(ConfirmService);
   private readonly adminService = inject(AdminRestaurantsService);
   private readonly authService = inject(AuthService);
 
@@ -245,9 +247,12 @@ export class AdminRestaurantsComponent implements OnInit {
 
   async toggleStatus(item: RestaurantSummary): Promise<void> {
     if (item.isActive) {
-      const confirmed = window.confirm(
-        `Deactivate "${item.name}"? Members will lose access until reactivated.`
-      );
+      const confirmed = await this.confirmDialog.ask({
+        title: `Deactivate "${item.name}"?`,
+        message: 'Members will lose access until it is reactivated.',
+        confirmLabel: 'Deactivate',
+        tone: 'danger'
+      });
       if (!confirmed) {
         return;
       }

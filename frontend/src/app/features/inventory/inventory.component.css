@@ -17,9 +17,9 @@
 }
 
 .pantry-level[data-level='low'] {
-  background: #fbf6ea;
-  color: #6b4e16;
-  border-color: #e7d7a8;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-ink);
+  border-color: var(--status-warning-border);
 }
 
 .pantry-level[data-level='critical'] {

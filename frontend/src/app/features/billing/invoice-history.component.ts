@@ -1,3 +1,6 @@
+import { normalizeDiningCustomer } from '../../core/tenant/dining-customer-rules';
+import { PageStateComponent } from '../../shared/ui/page-state.component';
+import { StatusBadgeComponent } from '../../shared/ui/status-badge.component';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
@@ -12,10 +15,11 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { environment } from '../../../environments/environment';
 import { SessionDeskComponent } from './session-desk.component';
 
-export interface HistoricalBill {id:string;orderId:string|null;sessionId?:string|null;billNumber:string;currency:string;status:string;totalMinor:number;issuedAt:string;orderStatus:string;sessionClosed:boolean}
+export interface HistoricalBill {id:string;orderId:string|null;sessionId?:string|null;billNumber:string;currency:string;status:string;totalMinor:number;issuedAt:string;orderStatus:string;sessionClosed:boolean;customerName?:string|null;customerPhone?:string|null}
 export interface HistoricalPage {bills:HistoricalBill[];offset:number;limit:number;hasMore:boolean}
-export interface HistoryFilter {number:string;from:string;to:string;status:string}
-const empty=():HistoryFilter=>({number:'',from:'',to:'',status:''});
+/** phone is the customer's mobile number; the server matches the bill's copy of it exactly. */
+export interface HistoryFilter {number:string;from:string;to:string;status:string;phone?:string}
+const empty=():HistoryFilter=>({number:'',from:'',to:'',status:'',phone:''});
 const statuses=['issued','partially_paid','paid'];
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function day(value:string):number|null{
@@ -25,10 +29,13 @@ function day(value:string):number|null{
 }
 export function historyParams(f:HistoryFilter,offset:number,limit:number):HttpParams|null{
  const from=f.from?day(f.from):null,to=f.to?day(f.to):null;
+ const phone=f.phone?.trim()?normalizeDiningCustomer(f.phone,'')?.phone??null:null;
+ if(f.phone?.trim()&&!phone)return null;
  if(f.number.trim().length>100||(f.status&&!statuses.includes(f.status))||(f.from&&from===null)||(f.to&&to===null)||(from!==null&&to!==null&&from>to)||!Number.isInteger(offset)||offset<0||offset>100000||!Number.isInteger(limit)||limit<1||limit>100)return null;
  let p=new HttpParams().set('offset',offset).set('limit',limit);
  if(f.number.trim())p=p.set('number',f.number.trim());
  if(f.status)p=p.set('status',f.status);
+ if(phone)p=p.set('phone',phone);
  // Calendar dates represent IST; inclusive end date becomes exclusive next midnight.
  if(from!==null)p=p.set('from',new Date(from-19800000).toISOString());
  if(to!==null)p=p.set('to',new Date(to+86400000-19800000).toISOString());
@@ -47,7 +54,7 @@ export function validHistoryPage(p:HistoricalPage,offset:number,limit:number):bo
  return !!p&&p.offset===offset&&p.limit===limit&&typeof p.hasMore==='boolean'&&Array.isArray(p.bills)&&p.bills.length<=limit&&(!p.hasMore||p.bills.length===limit)&&new Set(p.bills.map(b=>b?.id)).size===p.bills.length&&p.bills.every(b=>!!b&&uuid.test(b.id)&&(b.orderId===null?uuid.test(b.sessionId??''):uuid.test(b.orderId)&&!b.sessionId)&&typeof b.billNumber==='string'&&!!b.billNumber.trim()&&b.currency==='INR'&&statuses.includes(b.status)&&Number.isSafeInteger(b.totalMinor)&&b.totalMinor>=0&&b.totalMinor<=100000000000&&Number.isFinite(Date.parse(b.issuedAt))&&['confirmed','completed'].includes(b.orderStatus)&&typeof b.sessionClosed==='boolean');
 }
 export const SESSION_DESK_READY:boolean=false;
-@Component({standalone:true,providers:[LiveTablesRealtimeService],imports:[OperationsHeaderComponent,SessionDeskComponent,CurrencyPipe,DatePipe,RouterLink],templateUrl:'./invoice-history.component.html',styleUrl:'./invoice-history.component.css',changeDetection:ChangeDetectionStrategy.Eager})
+@Component({standalone:true,providers:[LiveTablesRealtimeService],imports:[PageStateComponent,StatusBadgeComponent,OperationsHeaderComponent,SessionDeskComponent,CurrencyPipe,DatePipe,RouterLink],templateUrl:'./invoice-history.component.html',styleUrl:'./invoice-history.component.css',changeDetection:ChangeDetectionStrategy.Eager})
 export class InvoiceHistoryComponent{
  private readonly http=inject(HttpClient);private readonly tenant=inject(TenantService);private readonly auth=inject(AuthService);private readonly permissions=inject(PermissionService);
  readonly outlets=inject(OutletSelectionService);
@@ -77,7 +84,7 @@ export class InvoiceHistoryComponent{
  });
  effect(()=>{this.scope();untracked(()=>{this.generation++;this.state.set(null);this.draft.set(empty());this.applied.set(empty());this.filterError.set('');void this.load(0);});});inject(DestroyRef).onDestroy(()=>{this.destroyed=true;this.generation++;});}
  edit(field:keyof HistoryFilter,value:string){this.draft.update(f=>({...f,[field]:value}));}
- search(){const f=this.draft();if(!historyParams(f,0,this.limit)){this.filterError.set('Enter a valid invoice number, status and date range.');return;}this.filterError.set('');this.applied.set({...f});void this.load(0);}
+ search(){const f=this.draft();if(!historyParams(f,0,this.limit)){this.filterError.set('Enter a valid invoice number, mobile number, status and date range.');return;}this.filterError.set('');this.applied.set({...f});void this.load(0);}
  quickDate(days: number) {
    const today = Date.now() + 19800000;
    const date = (offset: number) => new Date(today - offset * 86400000).toISOString().slice(0, 10);

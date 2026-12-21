@@ -16,8 +16,17 @@ public interface IFinancialCorrectionRepository
 public sealed record PrintJobRecord(Guid Id, Guid TicketId, string Status, int Attempt, Guid OperationId);
 public sealed record PrintJobResult(int StatusCode, PrintJobRecord? Job = null, string? Error = null);
 
+/// <summary>One printed line of a kitchen slip.</summary>
+public sealed record SlipLine(int Quantity, string Name, string? Variant, string? Notes, IReadOnlyList<string> Modifiers);
+/// <summary>A kitchen slip waiting to be printed: what the print station needs to put on paper.</summary>
+public sealed record PrintSlip(Guid JobId, string Kind, int Attempt, Guid TicketId, int KotNumber, string StationName, string Tables,
+    DateTimeOffset CreatedAt, IReadOnlyList<SlipLine> Lines);
+public sealed record PrintQueueResult(int StatusCode, IReadOnlyList<PrintSlip>? Slips = null, string? Error = null);
+
 public interface IKotPrintRepository
 {
+    /// <summary>The slips still waiting to be printed for this outlet, oldest first. Kind is kot or cancelled.</summary>
+    Task<PrintQueueResult> QueueAsync(Guid tenant, Guid outlet, Guid actor, int limit, CancellationToken ct);
     Task<PrintJobResult> PrintAsync(Guid tenant, Guid outlet, Guid actor, Guid ticketId, Guid operationId, string outcome, CancellationToken ct);
     Task<PrintJobResult> RetryAsync(Guid tenant, Guid outlet, Guid actor, Guid jobId, string outcome, CancellationToken ct);
 }

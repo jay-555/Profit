@@ -1,5 +1,5 @@
 <main class="ops-page overview" [attr.aria-busy]="loading() || switching()">
-  <app-operations-header heading="Operations overview"
+  <app-operations-header heading="Today"
     [outlet]="selection()?.name || (owner() && !switching() ? 'All outlets' : 'This restaurant')"
     detail="Today in IST · Sales, service and kitchen activity"
     [action]="!switching() && canRead() && (owner() || selection()) ? (loading() ? 'Refreshing…' : 'Refresh') : ''"
@@ -7,7 +7,15 @@
 
 
 
-  @if (switching() || loading()) {
+  @if (selection() && !switching()) {
+    <nav class="quick-actions" aria-label="Quick actions">
+      <a class="quick-action is-primary" routerLink="/pos"><span class="qa-icon" aria-hidden="true">+</span><span><strong>Take order</strong><small>Dine-in, takeaway or counter</small></span></a>
+      <a class="quick-action" routerLink="/live-tables"><span class="qa-icon" aria-hidden="true">▦</span><span><strong>Floor and tables</strong><small>{{ summary() ? summary()!.occupiedTables + ' of ' + summary()!.totalTables + ' tables in use' : 'See who is seated' }}</small></span></a>
+      <a class="quick-action" routerLink="/kitchen"><span class="qa-icon" aria-hidden="true">♨</span><span><strong>Kitchen</strong><small>{{ summary() ? summary()!.pendingKotCount + ' tickets open' : 'New, cooking and ready' }}</small></span></a>
+      <a class="quick-action" routerLink="/billing/history"><span class="qa-icon" aria-hidden="true">▤</span><span><strong>Bills</strong><small>{{ summary() ? summary()!.ticketCount + ' bills today' : 'Find and reprint bills' }}</small></span></a>
+    </nav>
+  }
+  @if (switching() || (loading() && !summary())) {
     <p class="ops-panel ops-empty" role="status">Loading operations…</p>
   } @else if (!selection() && !owner()) {
     <p class="ops-panel ops-empty" role="status">Select an outlet to view its operations.</p>
@@ -19,13 +27,16 @@
       <p role="alert">{{ error() }}</p>
       <div class="book-actions">
         <button type="button" (click)="refresh()">Retry overview</button>
-        @if(owner() && selection()){
-          <a class="book-primary" routerLink="/pos">Open POS</a>
-          <a routerLink="/kitchen">Kitchen</a>
-        }
       </div>
     </section>
   } @else if (summary(); as s) {
+    <section class="today-alerts" aria-label="Needs attention">
+      @for (a of alerts(); track a.key) {
+        <a class="today-alert" [attr.data-tone]="a.tone" [routerLink]="a.link"><span class="ta-dot" aria-hidden="true"></span><span class="ta-copy"><strong>{{ a.title }}</strong><small>{{ a.detail }}</small></span><span class="ta-action">{{ a.action }} →</span></a>
+      } @empty {
+        <p class="today-alert" data-tone="calm" role="status"><span class="ta-dot" aria-hidden="true"></span><span class="ta-copy"><strong>All clear</strong><small>No orders waiting and stock looks fine.</small></span></p>
+      }
+    </section>
     <section class="ops-kpis" aria-label="Today at a glance">
       <div class="ops-kpi">
         <div class="ops-kpi-label">Billed today</div>
@@ -90,7 +101,7 @@
               @if (selection()?.id === ticket.outletId) {
                 <a [routerLink]="['/pos/session', ticket.sessionId]">{{ ticket.tableLabel }}</a>
               } @else { <strong>{{ ticket.outletName }} · {{ ticket.tableLabel }}</strong> }
-              <p class="ops-panel-sub">{{ ticket.itemCount }} items · {{ ticket.status }} · Kitchen {{ ticket.kitchenStatus }}</p>
+              <p class="ops-panel-sub">{{ ticket.itemCount }} items · <app-status-badge [status]="ticket.status" /> · Kitchen <app-status-badge [status]="ticket.kitchenStatus" /></p>
             </div>
             <strong>{{ ticket.totalMinor / 100 | currency:'INR' }}</strong>
           </div>

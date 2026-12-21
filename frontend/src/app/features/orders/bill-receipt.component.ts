@@ -1,3 +1,4 @@
+import { apiFailureReason } from '../../core/http/error.interceptor';
 import { validTotals } from '../billing/bill-totals.component';
 import { Component, ChangeDetectionStrategy, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { CurrencyPipe, DatePipe } from '@angular/common';
@@ -40,7 +41,7 @@ export class BillReceiptComponent{
      return;
    }
    this.width.set(r.paperWidth);this.receipt.set(r);
-  }catch{if(seq===this.generation)this.error.set('Receipt could not be verified. Refresh before printing.');}
+  }catch(e){if(seq===this.generation)this.error.set(apiFailureReason(e)+'Receipt could not be verified. Refresh before printing.');}
   finally{if(seq===this.generation)this.busy.set(false);}
  }
  print(){

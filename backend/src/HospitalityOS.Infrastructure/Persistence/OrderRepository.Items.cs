@@ -69,48 +69,7 @@ public sealed partial class OrderRepository
             if(await old.ExecuteNonQueryAsync(ct)!=1)return new(409,Error:"Order item changed.");
         }
         if(action==OrderItemAction.Add || action==OrderItemAction.Customize){
-            // Variant price is absolute; base-item outlet overrides do not override variant prices.
-            await using var insert=Sql("""
-                INSERT INTO public.restaurant_order_items(id,order_id,tenant_id,outlet_id,menu_item_id,variant_id,item_name,variant_name,tax_category,unit_price,quantity,notes)
-                SELECT @item,@order,@tenant,@outlet,m.id,v.id,m.name,v.name,m.tax_category,CASE WHEN v.id IS NOT NULL THEN v.price ELSE coalesce(o.price_override,m.base_price) END,@quantity,@notes
-                FROM public.menu_items m JOIN public.menu_categories k ON k.id=m.category_id AND k.tenant_id=m.tenant_id
-                LEFT JOIN public.outlet_menu_items o ON o.menu_item_id=m.id AND o.tenant_id=@tenant AND o.outlet_id=@outlet
-                LEFT JOIN public.menu_item_variants v ON v.id=@variant AND v.menu_item_id=m.id AND v.tenant_id=m.tenant_id
-                WHERE m.id=@menu AND m.tenant_id=@tenant AND m.archived_at IS NULL AND m.is_available
-                  AND k.is_active AND k.archived_at IS NULL AND coalesce(o.is_enabled,true) AND coalesce(o.is_available,true)
-                  AND char_length(btrim(m.name)) BETWEEN 1 AND 200
-                  AND ((@variant IS NULL AND NOT EXISTS(SELECT 1 FROM public.menu_item_variants x WHERE x.menu_item_id=m.id))
-                    OR (v.id IS NOT NULL AND v.is_available AND char_length(btrim(v.name))>0))
-                """);
-            insert.Parameters.AddWithValue("menu",menuItem!.Value);
-            insert.Parameters.AddWithValue("variant",NpgsqlTypes.NpgsqlDbType.Uuid,(object?)variantId??DBNull.Value);
-            insert.Parameters.AddWithValue("quantity",quantity);
-            insert.Parameters.AddWithValue("notes",NpgsqlTypes.NpgsqlDbType.Text,(object?)notes??DBNull.Value);
-            if(await insert.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"Menu item or variant unavailable or invalid.");
-            // Validate group counts and selected options in the same statement that snapshots them.
-            await using var snapshot=Sql("""
-                WITH groups AS (
-                    SELECT id,name,min_selections,max_selections FROM public.modifier_groups
-                    WHERE tenant_id=@tenant AND menu_item_id=@menu
-                ), selected AS (
-                    SELECT x.id,x.name,x.price,g.id AS group_id,g.name AS group_name
-                    FROM public.modifier_options x JOIN groups g ON g.id=x.modifier_group_id
-                    WHERE x.tenant_id=@tenant AND x.id=ANY(@ids) AND x.is_available
-                      AND btrim(x.name)<>'' AND btrim(g.name)<>''
-                ), valid AS (
-                    SELECT (SELECT count(*) FROM selected)=cardinality(@ids)
-                    AND NOT EXISTS(SELECT 1 FROM groups g WHERE
-                        (SELECT count(*) FROM selected s WHERE s.group_id=g.id) NOT BETWEEN g.min_selections AND g.max_selections) AS ok
-                ), saved AS (
-                    INSERT INTO public.restaurant_order_item_modifiers(order_item_id,tenant_id,outlet_id,modifier_option_id,group_name,option_name,unit_price)
-                    SELECT @item,@tenant,@outlet,s.id,s.group_name,s.name,s.price FROM selected s CROSS JOIN valid WHERE valid.ok
-                    RETURNING id
-                )
-                SELECT ok AND (SELECT count(*) FROM saved)=cardinality(@ids) FROM valid
-                """);
-            snapshot.Parameters.AddWithValue("menu",menuItem!.Value);
-            snapshot.Parameters.AddWithValue("ids",ids);
-            if((bool)(await snapshot.ExecuteScalarAsync(ct))! == false) return new(409,Error:"Invalid modifier selection.");
+            if(await InsertLineSnapshotAsync(c,tx,tenant,outlet,order,item,menuItem!.Value,variantId,quantity,notes,ids,ct) is { } snapshotError) return new(409,Error:snapshotError);
             if(expectedLineTotal.HasValue){
                 await using var total=Sql("SELECT i.quantity*(i.unit_price+coalesce((SELECT sum(m.unit_price) FROM public.restaurant_order_item_modifiers m WHERE m.order_item_id=i.id AND m.tenant_id=i.tenant_id AND m.outlet_id=i.outlet_id),0)) FROM public.restaurant_order_items i WHERE i.id=@item AND i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet");
                 if(await total.ExecuteScalarAsync(ct) is not decimal actual||actual!=expectedLineTotal.Value)return new(409,Error:"Menu price changed. Refresh workspace and review the current price before adding or customizing items.");
@@ -145,13 +104,111 @@ public sealed partial class OrderRepository
         }
         return new(200,await Details(c,tx,tenant,outlet,header with {Version=version+1},ct));
     }
+    /// <summary>Snapshots one priced line and its modifiers from the current catalog. Returns an error message when the item, variant or selection is not orderable.</summary>
+    private async Task<string?> InsertLineSnapshotAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,Guid item,Guid menuItem,Guid? variantId,int quantity,string? notes,Guid[] ids,CancellationToken ct)
+    {
+        var (insertCommand,snapshotCommand)=LineSnapshotCommands(c,tx,tenant,outlet,order,item,menuItem,variantId,quantity,notes,ids);
+        await using var insert=insertCommand;
+        await using var snapshot=snapshotCommand;
+        if(await insert.ExecuteNonQueryAsync(ct)!=1) return UnavailableLine;
+        if((bool)(await snapshot.ExecuteScalarAsync(ct))! == false) return InvalidModifiers;
+        return null;
+    }
+
+    private const string UnavailableLine="Menu item or variant unavailable or invalid.";
+    private const string InvalidModifiers="Invalid modifier selection.";
+
+    /// <summary>
+    /// Snapshots several lines with one round trip: each line's insert and modifier snapshot go out in one batch, in line order.
+    /// The answer is the first problem in that order, as if the lines were saved one by one.
+    /// </summary>
+    private async Task<string?> InsertLineSnapshotsAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,IReadOnlyList<SendRoundLine> lines,CancellationToken ct)
+    {
+        await using var batch=new NpgsqlBatch(c,tx);
+        foreach(var line in lines){
+            var (insert,snapshot)=LineSnapshotCommands(c,tx,tenant,outlet,order,line.LineId,line.MenuItemId,line.VariantId,line.Quantity,line.Notes,line.ModifierOptionIds.ToArray());
+            foreach(var cmd in new[]{insert,snapshot}){
+                await using(cmd){
+                    var step=new NpgsqlBatchCommand(cmd.CommandText);
+                    foreach(NpgsqlParameter parameter in cmd.Parameters) step.Parameters.Add(parameter.Clone());
+                    batch.BatchCommands.Add(step);
+                }
+            }
+        }
+        // Read every result first so each insert's row count is known, then report the first problem in line order.
+        var snapshots=new List<bool>();
+        await using(var rd=await batch.ExecuteReaderAsync(ct)){
+            do{
+                if(rd.FieldCount>0) snapshots.Add(await rd.ReadAsync(ct) && rd.GetBoolean(0));
+            }while(await rd.NextResultAsync(ct));
+        }
+        if(snapshots.Count!=lines.Count) throw new InvalidOperationException("Line snapshot results missing.");
+        for(var i=0;i<lines.Count;i++){
+            if(batch.BatchCommands[2*i].RecordsAffected!=1) return UnavailableLine;
+            if(!snapshots[i]) return InvalidModifiers;
+        }
+        return null;
+    }
+
+    private (NpgsqlCommand Insert,NpgsqlCommand Snapshot) LineSnapshotCommands(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,Guid item,Guid menuItem,Guid? variantId,int quantity,string? notes,Guid[] ids)
+    {
+        NpgsqlCommand Sql(string sql){
+            var cmd=Scoped(c,tx,tenant,outlet,EffectiveSql(sql));
+            cmd.Parameters.AddWithValue("order",order);cmd.Parameters.AddWithValue("item",item);
+            return cmd;
+        }
+        // Variant price is absolute; base-item outlet overrides do not override variant prices.
+        var insert=Sql("""
+            INSERT INTO public.restaurant_order_items(id,order_id,tenant_id,outlet_id,menu_item_id,variant_id,item_name,variant_name,tax_category,unit_price,quantity,notes)
+            SELECT @item,@order,@tenant,@outlet,m.id,v.id,m.name,v.name,m.tax_category,CASE WHEN v.id IS NOT NULL THEN v.price ELSE coalesce(o.price_override,m.base_price) END,@quantity,@notes
+            FROM public.menu_items m JOIN public.menu_categories k ON k.id=m.category_id AND k.tenant_id=m.tenant_id
+            LEFT JOIN public.outlet_menu_items o ON o.menu_item_id=m.id AND o.tenant_id=@tenant AND o.outlet_id=@outlet
+            LEFT JOIN public.menu_item_variants v ON v.id=@variant AND v.menu_item_id=m.id AND v.tenant_id=m.tenant_id
+            WHERE m.id=@menu AND m.tenant_id=@tenant AND m.archived_at IS NULL AND m.is_available
+              AND k.is_active AND k.archived_at IS NULL AND coalesce(o.is_enabled,true) AND coalesce(o.is_available,true)
+              AND char_length(btrim(m.name)) BETWEEN 1 AND 200
+              AND ((@variant IS NULL AND NOT EXISTS(SELECT 1 FROM public.menu_item_variants x WHERE x.menu_item_id=m.id))
+                OR (v.id IS NOT NULL AND v.is_available AND char_length(btrim(v.name))>0))
+              
+            """);
+        insert.Parameters.AddWithValue("menu",menuItem);
+        insert.Parameters.AddWithValue("variant",NpgsqlTypes.NpgsqlDbType.Uuid,(object?)variantId??DBNull.Value);
+        insert.Parameters.AddWithValue("quantity",quantity);
+        insert.Parameters.AddWithValue("notes",NpgsqlTypes.NpgsqlDbType.Text,(object?)notes??DBNull.Value);
+        // Validate group counts and selected options in the same statement that snapshots them.
+        // Modifiers are only saved for a line whose insert landed (in a batch the snapshot runs even when it did not).
+        var snapshot=Sql("""
+            WITH groups AS (
+                SELECT id,name,min_selections,max_selections FROM public.modifier_groups
+                WHERE tenant_id=@tenant AND menu_item_id=@menu
+            ), selected AS (
+                SELECT x.id,x.name,x.price,g.id AS group_id,g.name AS group_name
+                FROM public.modifier_options x JOIN groups g ON g.id=x.modifier_group_id
+                WHERE x.tenant_id=@tenant AND x.id=ANY(@ids) AND x.is_available
+                  AND btrim(x.name)<>'' AND btrim(g.name)<>''
+            ), valid AS (
+                SELECT (SELECT count(*) FROM selected)=cardinality(@ids)
+                AND NOT EXISTS(SELECT 1 FROM groups g WHERE
+                    (SELECT count(*) FROM selected s WHERE s.group_id=g.id) NOT BETWEEN g.min_selections AND g.max_selections) AS ok
+            ), saved AS (
+                INSERT INTO public.restaurant_order_item_modifiers(order_item_id,tenant_id,outlet_id,modifier_option_id,group_name,option_name,unit_price)
+                SELECT @item,@tenant,@outlet,s.id,s.group_name,s.name,s.price FROM selected s CROSS JOIN valid WHERE valid.ok
+                  AND EXISTS(SELECT 1 FROM public.restaurant_order_items li WHERE li.id=@item AND li.order_id=@order AND li.tenant_id=@tenant AND li.outlet_id=@outlet)
+                RETURNING id
+            )
+            SELECT ok AND (SELECT count(*) FROM saved)=cardinality(@ids) FROM valid
+            """);
+        snapshot.Parameters.AddWithValue("menu",menuItem);
+        snapshot.Parameters.AddWithValue("ids",ids);
+        return (insert,snapshot);
+    }
     private async Task<OrderDataResult> Data(Guid tenant,Guid outlet,Guid actor,bool write,Func<NpgsqlConnection,NpgsqlTransaction,Task<OrderDataResult>> work,CancellationToken ct){
         try{
             await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(write?System.Data.IsolationLevel.ReadCommitted:System.Data.IsolationLevel.RepeatableRead,ct);
             await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,write ? Permissions.OrdersUpdate : Permissions.OrdersRead,ct);
-            if(write){await CatalogTransactionLock.Acquire(c,tx,tenant,ct);await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);}
+            if(write) await CatalogTransactionLock.AcquireWithOutlet(c,tx,tenant,outlet,ct);
             var result=await work(c,tx);
             if(result.StatusCode==200) await tx.CommitAsync(ct);
             return result;
@@ -169,7 +226,7 @@ public sealed partial class OrderRepository
     }
     private static async Task<OrderDetails> Details(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,OrderHeader header,CancellationToken ct){
         var lines=new Dictionary<Guid,OrderLine>();var modifiers=new Dictionary<Guid,List<OrderModifier>>();
-        await using(var cmd=Scoped(c,tx,tenant,outlet,"SELECT id,menu_item_id,variant_id,item_name,variant_name,tax_category,unit_price,quantity,notes FROM public.restaurant_order_items WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet ORDER BY id")){
+        await using(var cmd=Scoped(c,tx,tenant,outlet,"SELECT id,menu_item_id,variant_id,item_name,variant_name,tax_category,unit_price,quantity,notes FROM public.restaurant_order_items WHERE order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND voided_at IS NULL ORDER BY id")){
             cmd.Parameters.AddWithValue("order",header.Id);
             await using var rd=await cmd.ExecuteReaderAsync(ct);
             while(await rd.ReadAsync(ct)){
@@ -177,7 +234,7 @@ public sealed partial class OrderRepository
                 lines.Add(id,new(id,rd.GetGuid(1),rd.IsDBNull(2)?null:rd.GetGuid(2),rd.GetString(3),rd.IsDBNull(4)?null:rd.GetString(4),rd.GetString(5),rd.GetDecimal(6),rd.GetInt32(7),rd.IsDBNull(8)?null:rd.GetString(8),list));
             }
         }
-        await using(var cmd=Scoped(c,tx,tenant,outlet,"SELECT m.order_item_id,m.id,m.group_name,m.option_name,m.unit_price,m.modifier_option_id FROM public.restaurant_order_item_modifiers m JOIN public.restaurant_order_items i ON i.id=m.order_item_id AND i.tenant_id=m.tenant_id AND i.outlet_id=m.outlet_id WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet ORDER BY m.id")){
+        await using(var cmd=Scoped(c,tx,tenant,outlet,"SELECT m.order_item_id,m.id,m.group_name,m.option_name,m.unit_price,m.modifier_option_id FROM public.restaurant_order_item_modifiers m JOIN public.restaurant_order_items i ON i.id=m.order_item_id AND i.tenant_id=m.tenant_id AND i.outlet_id=m.outlet_id WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet AND i.voided_at IS NULL ORDER BY m.id")){
             cmd.Parameters.AddWithValue("order",header.Id);
             await using var rd=await cmd.ExecuteReaderAsync(ct);
             while(await rd.ReadAsync(ct)) modifiers[rd.GetGuid(0)].Add(new(rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetDecimal(4),rd.GetGuid(5)));

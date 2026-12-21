@@ -31,7 +31,7 @@ interface Setup { employeeId:string; setupCode:string }
     <dialog #registerDialog aria-labelledby="register-user-title" (cancel)="dismiss($event)" (close)="registerOpen.set(false)">
       <div class="pin-dialog-body">
         @if(error()){<p role="alert" class="desk-alert is-error">{{error()}}</p>}
-        <h2 id="register-user-title">Register user</h2>
+        <h2 id="register-user-title">Register new member</h2>
         @if(setup();as result){
           <section class="setup" role="status">
             <strong>Share these details privately with {{savedName}}</strong>
@@ -42,12 +42,12 @@ interface Setup { employeeId:string; setupCode:string }
           </section>
         } @else {
           <p class="book-note">Employee ID is generated automatically. They sign in with this temporary PIN, then choose their own.</p>
-          <form #form="ngForm" aria-label="Register user" (ngSubmit)="form.valid && save()">
+          <form #form="ngForm" aria-label="Register new member" (ngSubmit)="form.valid && save()">
             <label>Full name<input class="desk-input" name="name" required maxlength="100" [(ngModel)]="name" [disabled]="busy()"/></label>
             <label>Email (optional)<input class="desk-input" type="email" email name="email" maxlength="254" [(ngModel)]="email" [disabled]="busy()"/></label>
             <label>Role<select class="desk-input" name="role" required [(ngModel)]="role" [disabled]="busy()">
               <option value="">Choose a role</option>
-              @for(r of roles();track r.id){@if(allowed.includes(r.id)){<option [value]="r.id">{{r.label}}</option>}}
+              @for(r of roles();track r.id){<option [value]="r.id">{{r.label}}</option>}
             </select></label>
             <label>Outlet<select class="desk-input" name="outlet" required [(ngModel)]="outlet" [disabled]="busy()">
               <option value="">Choose an outlet</option>
@@ -100,10 +100,12 @@ interface Setup { employeeId:string; setupCode:string }
   `
 })
 export class StaffPinComponent implements OnInit {
-  readonly roles=input.required<{id:string;label:string}[]>();
+  /** Full member managers also see and reset existing PIN accounts. */
+  readonly canManage=input(true);
   readonly directory=input(false);
   readonly changed=output<void>();
-  readonly allowed=['waiter','manager','cashier','kitchen_staff','accountant'];
+  /** Roles this person may assign, decided by the API from their grants. */
+  readonly roles=signal<{id:string;label:string}[]>([]);
   private readonly api=environment.apiBaseUrl+'/staff-pin';
   private readonly http=inject(HttpClient);
   private readonly members=inject(TenantMembersService);
@@ -118,13 +120,18 @@ export class StaffPinComponent implements OnInit {
   name='';email='';role='';outlet='';pin='';savedName='';
   reset:Staff|null=null;
   async ngOnInit(){
-    await Promise.all([this.loadOutlets(),this.loadDirectory()]);
+    await Promise.all([this.loadOutlets(),this.loadRoles(),this.loadDirectory()]);
+  }
+  async loadRoles(){
+    try { this.roles.set(await firstValueFrom(this.http.get<{id:string;label:string}[]>(this.api+'/roles'))); }
+    catch(e){ this.roles.set([]); this.error.set(extractApiErrorMessage(e)); }
   }
   async loadOutlets(){
     try { this.outlets.set(await this.members.availableOutlets()); }
     catch(e){ this.error.set(extractApiErrorMessage(e)); }
   }
   async loadDirectory(){
+    if(!this.canManage())return;
     try { this.rows.set(await firstValueFrom(this.http.get<Staff[]>(this.api))); }
     catch(e){ this.error.set(extractApiErrorMessage(e)); }
   }
@@ -133,6 +140,7 @@ export class StaffPinComponent implements OnInit {
     this.edit(null);this.setup.set(null);this.error.set('');this.name=this.email=this.role=this.outlet=this.pin='';
     this.registerOpen.set(true);
     if(!this.outlets().length)void this.loadOutlets();
+    if(!this.roles().length)void this.loadRoles();
     const dialog=this.registerDialog()?.nativeElement;
     if(dialog && !dialog.open)dialog.showModal();
   }

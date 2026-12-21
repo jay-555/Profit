@@ -1,0 +1,356 @@
+import { CurrencyPipe, DatePipe } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { catchError, forkJoin, of } from 'rxjs';
+import { environment } from '../../../environments/environment';
+import { PermissionService } from '../../core/auth/permission.service';
+import { AuthService } from '../../core/auth/auth.service';
+import { MenuCategory, MenuItem } from '../../core/models/menu.models';
+import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
+import { DiningCustomer, LiveTable, LiveTablesService, TakeawaySession, validTakeaway } from '../../core/tenant/live-tables.service';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
+import { TenantService } from '../../core/tenant/tenant.service';
+import { SendQueueListComponent } from './send-queue-banner.component';
+import { SendQueue } from './send-queue';
+import { TableBillComponent } from './table-bill.component';
+import { TicketCustomerComponent } from './ticket-customer.component';
+import { ModalComponent } from '../../shared/ui/modal.component';
+import { ToastService } from '../../shared/ui/toast.service';
+import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
+import { EffectivePrices, browseMenu, browseWaiterMenu } from '../orders/order-menu';
+import { MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, allergyOrderNote, lineFor, lineTotal, needsChoice, newId } from './ticket-cart';
+import { CANCEL_REASONS, CancelReason, TicketLine, TicketRound } from './ticket.models';
+import { TicketStore } from './ticket.store';
+
+
+const KITCHEN_LABEL: Record<string, string> = { not_sent: 'Not sent', queued: 'Sent to kitchen', preparing: 'Preparing', ready: 'Ready', served: 'Served' };
+
+interface CancelDraft {
+  line: TicketLine;
+  operationId: string;
+  quantity: number;
+  reason: CancelReason | '';
+  note: string;
+  outcome: 'no_charge' | 'charge';
+  employeeId: string;
+  pin: string;
+  error: string;
+  busy: boolean;
+  unknown: boolean;
+}
+interface Choice { dish: CustomDish; variantId: string | null; optionIds: string[]; quantity: number; notes: string; }
+
+/** One screen for a table: pick dishes, see what was already sent, send, then go to the bill. */
+@Component({
+  selector: 'app-ticket',
+  standalone: true,
+  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, TableBillComponent, SendQueueListComponent, TicketCustomerComponent],
+  providers: [TicketStore, LiveTablesRealtimeService],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './ticket.component.html',
+  styleUrl: './ticket.component.css',
+})
+export class TicketComponent {
+  readonly store = inject(TicketStore);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly http = inject(HttpClient);
+  private readonly floor = inject(LiveTablesService);
+  private readonly realtime = inject(LiveTablesRealtimeService);
+  private readonly toast = inject(ToastService);
+  readonly queue = inject(SendQueue);
+  private readonly permissions = inject(PermissionService);
+  private readonly tenant = inject(TenantService);
+  private readonly outlets = inject(OutletSelectionService);
+  private readonly auth = inject(AuthService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
+  readonly session = computed(() => this.params().get('sessionId') ?? '');
+  /** Set when this screen was opened from a table that may still be free. */
+  readonly tableId = computed(() => this.params().get('tableId') ?? '');
+  readonly tableNotice = signal('');
+  readonly noteOptions = NOTE_OPTIONS;
+  /** The Notes dialog: `lineId` null means the note for the whole order. */
+  readonly noteDraft = signal<{ lineId: string | null; heading: string; text: string } | null>(null);
+
+  readonly scope = computed(() => {
+    const t = this.tenant.activeTenant(), o = this.outlets.selected(), u = this.auth.user();
+    return t && o?.isActive && o.tenantId === t.tenantId && u ? { tenantId: t.tenantId, outletId: o.id, userId: u.id } : null;
+  }, { equal: (a, b) => a === b || (!!a && !!b && a.tenantId === b.tenantId && a.outletId === b.outletId && a.userId === b.userId) });
+
+  readonly canSee = computed(() => this.permissions.hasAllPermissions(['orders:read', 'menu:read', 'tables:read']));
+  readonly canSend = computed(() => this.permissions.hasAllPermissions(['orders:create', 'kot:create']));
+  readonly canCancel = computed(() => this.permissions.hasPermission('orders:update') && !!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued);
+  readonly canCancelAlone = computed(() => this.permissions.hasPermission('orders:cancel'));
+  readonly canBill = computed(() => this.permissions.hasPermission('billing:read'));
+  readonly canSeeCustomer = computed(() => this.permissions.hasAllPermissions(['guests:read', 'tables:read']));
+  readonly canManageCustomer = computed(() => this.permissions.hasPermission('guests:manage'));
+  /** The linked customer's allergy note, from the Customer button. */
+  readonly customerAllergy = signal<string | null>(null);
+  /**
+   * Offered as the whole-order note while nothing has gone to the kitchen yet, so the first KOT carries it. Staff choose;
+   * it is never added on its own.
+   */
+  readonly allergyOffer = computed(() => {
+    const note = this.customerAllergy(), cart = this.store.cart();
+    if (!note || !cart.lines.length || this.sentRounds().length || this.store.locked()) return null;
+    return (cart.orderNote ?? '').toLowerCase().includes(note.toLowerCase()) ? null : note;
+  });
+  addAllergyNote(note: string) {
+    this.store.setOrderNote(allergyOrderNote(this.store.cart().orderNote ?? '', note));
+  }
+  /** Keeps the takeaway heading in step with the customer chosen on the ticket. */
+  customerChanged(customer: DiningCustomer | null) {
+    this.takeaway.update(t => t && { ...t, customerName: customer?.name ?? null });
+  }
+
+  readonly dishes = signal<CustomDish[]>([]);
+  readonly categories = signal<{ id: string; name: string }[]>([]);
+  readonly table = signal<LiveTable | null>(null);
+  readonly takeaway = signal<TakeawaySession | null>(null);
+  readonly menuError = signal('');
+  readonly menuLoading = signal(false);
+  readonly category = signal('');
+  readonly search = signal('');
+  readonly choice = signal<Choice | null>(null);
+  readonly cancelDraft = signal<CancelDraft | null>(null);
+  readonly cancelReasons = CANCEL_REASONS;
+
+  readonly visible = computed(() => {
+    const q = this.search().trim().toLowerCase(), c = this.category();
+    return this.dishes().filter(d => (!c || d.categoryId === c) && d.name.toLowerCase().includes(q));
+  });
+  readonly sentRounds = computed(() => (this.store.ticket()?.rounds ?? []).filter(r => r.status !== 'draft'));
+  /** Older items left on this table by the previous screens that were never sent to the kitchen. */
+  readonly olderRounds = computed(() => (this.store.ticket()?.rounds ?? []).filter(r => r.status === 'draft' && r.lines.length));
+  readonly sentSubtotal = computed(() => this.store.ticket()?.subtotal ?? 0);
+  readonly olderSubtotal = computed(() => this.olderRounds().reduce((sum, r) => sum + r.lines.reduce((t, l) => t + l.lineTotal, 0), 0));
+  readonly grandTotal = computed(() => this.sentSubtotal() + this.olderSubtotal() + this.store.total());
+  readonly choiceValid = computed(() => {
+    const c = this.choice();
+    return !!c && validCustomization(c.dish, c.variantId, c.optionIds, c.quantity, c.notes);
+  });
+  readonly choiceTotal = computed(() => {
+    const c = this.choice();
+    return c ? estimatedTotal(c.dish, c.variantId, c.optionIds, c.quantity) : 0;
+  });
+  readonly title = computed(() => {
+    const t = this.table(), k = this.takeaway();
+    return t ? t.label : k ? `Takeaway token ${k.tokenNumber}` : 'Table';
+  });
+  readonly subtitle = computed(() => {
+    const t = this.table(), k = this.takeaway();
+    if (t) return `${t.areaName}${t.guestCount ? ` · ${t.guestCount} guests` : ''}`;
+    return k?.customerName ?? '';
+  });
+  readonly billOpen = signal(false);
+  readonly guestCount = computed(() => this.table()?.guestCount ?? null);
+  readonly canEditGuests = computed(() => this.permissions.hasPermission('orders:create') && !!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued);
+  async changeGuests(delta: number) {
+    const next = (this.guestCount() ?? 1) + delta;
+    const seats = this.table()?.seats ?? 99;
+    if (next < 1 || next > seats) return;
+    if (await this.store.setGuests(next)) this.table.update(t => t && { ...t, guestCount: next });
+  }
+  readonly billLink = computed(() => ['/pos/session', this.session()]);
+
+  readonly lineTotal = lineTotal;
+  reasonLabel = (code: string) => CANCEL_REASONS.find(r => r.code === code)?.label ?? code;
+  kitchenLabel = (status: string) => KITCHEN_LABEL[status] ?? status;
+
+  constructor() {
+    effect(() => {
+      const scope = this.scope(), session = this.session(), tableId = this.tableId();
+      if (!scope || (!session && !tableId) || !this.canSee()) return;
+      untracked(() => {
+        if (session) void this.store.open(scope, session); else void this.store.openTable(scope, tableId);
+        this.loadMenu(scope, session);
+        const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, () => void this.store.refresh(),
+          () => void this.store.refresh(), () => void this.store.refresh(), () => void this.store.refresh());
+        this.destroyRef.onDestroy(stop);
+      });
+    });
+    // The first KOT opened the table: move to the running table's own address so a refresh keeps working.
+    effect(() => {
+      const started = this.store.startedSession(), outlet = this.scope()?.outletId;
+      if (started) untracked(() => void this.router.navigate(['/ticket/session', started], { replaceUrl: true, queryParams: { outlet } }));
+    });
+  }
+
+  private loadMenu(scope: { tenantId: string; outletId: string }, session: string) {
+    this.menuLoading.set(true); this.menuError.set('');
+    const headers = { 'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId };
+    const base = environment.apiBaseUrl + '/tenants/current';
+    forkJoin({
+      categories: this.http.get<MenuCategory[]>(base + '/menu/categories', { headers }),
+      items: this.http.get<MenuItem[]>(base + '/menu/items', { headers, params: { outletId: scope.outletId } }),
+      prices: this.http.get<EffectivePrices>(base + '/orders/effective-prices', { headers }),
+      // The floor only names the table. If it cannot be read the menu and the ticket still work.
+      floor: this.floor.get(scope.tenantId, scope.outletId).pipe(catchError(() => of(null as LiveTable[] | null))),
+    }).subscribe({
+      next: r => {
+        try {
+          const menu = browseWaiterMenu(r.categories, r.items, scope, r.prices);
+          this.dishes.set(menu.items);
+          this.categories.set(menu.categories.map(c => ({ id: c.id, name: c.name })));
+        } catch { this.menuError.set('Menu prices could not be checked. Reload to try again.'); }
+        const tableId = this.tableId();
+        const floor = r.floor ?? [];
+        this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? null
+          : floor.find(t => t.tableId === tableId) ?? null);
+        const here = this.table();
+        this.store.setLabel(here?.label ?? '');
+        // Another device may have opened this table already, or it may be waiting to be cleaned.
+        if (!session && here?.status === 'occupied' && here.sessionId) void this.router.navigate(['/ticket/session', here.sessionId], { replaceUrl: true, queryParams: { outlet: scope.outletId } });
+        else if (!session && here && here.status !== 'available') this.tableNotice.set('This table is being cleaned. Mark it ready from the floor before taking an order.');
+        else this.tableNotice.set('');
+        // A session that is not on a table may be a takeaway. Only then ask for takeaways, so outlets without takeaway never see a 404.
+        this.takeaway.set(null);
+        if (session && !this.table()) {
+          this.floor.readTakeaways(scope).pipe(catchError(() => of([] as TakeawaySession[]))).subscribe(list => {
+            if (this.session() === session) this.takeaway.set((Array.isArray(list) ? list : []).find(t => validTakeaway(t) && t.sessionId === session) ?? null);
+          });
+        }
+        this.menuLoading.set(false);
+      },
+      error: (e: { status?: number; url?: string | null }) => {
+        this.menuLoading.set(false);
+        // Say which call failed so a permission gap on one role can be found without guessing.
+        const path = (e?.url ?? '').split('?')[0].replace(/^.*\/tenants\/current\//, '');
+        const why = e?.status === 403 ? ' This login is not allowed to read it.' : '';
+        this.menuError.set('The menu could not be loaded. Reload to try again.' + (e?.status ? ` (${e.status}${path ? ' ' + path : ''}).` + why : ''));
+      },
+    });
+  }
+
+  // ---- adding dishes ----
+  tapDish(dish: CustomDish) {
+    if (!dish.available || this.store.locked()) return;
+    if (needsChoice(dish)) { this.openChoice(dish); return; }
+    this.store.add(lineFor(dish, null, []));
+  }
+  openChoice(dish: CustomDish) {
+    const variant = dish.variants.find(v => v.isAvailable)?.id ?? null;
+    this.choice.set({ dish, variantId: dish.variants.length ? variant : null, optionIds: [], quantity: 1, notes: '' });
+  }
+  pickVariant(id: string) { this.choice.update(c => c && { ...c, variantId: id }); }
+  toggleOption(groupId: string, optionId: string, single: boolean) {
+    this.choice.update(c => {
+      if (!c) return c;
+      const group = c.dish.groups.find(g => g.id === groupId);
+      const inGroup = new Set(group?.options.map(o => o.id));
+      const has = c.optionIds.includes(optionId);
+      let ids = c.optionIds;
+      if (single) ids = [...ids.filter(i => !inGroup.has(i)), optionId];
+      else ids = has ? ids.filter(i => i !== optionId) : [...ids, optionId];
+      return { ...c, optionIds: ids };
+    });
+  }
+  chosen(id: string) { return this.choice()?.optionIds.includes(id) ?? false; }
+  choiceQuantity(delta: number) { this.choice.update(c => c && { ...c, quantity: Math.min(99, Math.max(1, c.quantity + delta)) }); }
+  choiceNotes(value: string) { this.choice.update(c => c && { ...c, notes: value.slice(0, 500) }); }
+  confirmChoice() {
+    const c = this.choice();
+    if (!c || !this.choiceValid()) return;
+    this.store.add(lineFor(c.dish, c.variantId, c.optionIds, c.quantity, c.notes));
+    this.choice.set(null);
+  }
+
+  // ---- the new items ----
+  step(lineId: string, quantity: number) { this.store.setQuantity(lineId, quantity); }
+  /** Typed quantity: a whole number from 1 to 99. Anything else puts the old number back. */
+  typeQuantity(lineId: string, input: HTMLInputElement, current: number) {
+    const n = Number(input.value.trim());
+    if (!Number.isInteger(n) || n < 1 || n > MAX_QUANTITY) { input.value = String(current); return; }
+    this.store.setQuantity(lineId, n);
+  }
+  openNote(lineId: string | null, name = '') {
+    const text = lineId === null ? (this.store.cart().orderNote ?? '') : (this.store.cart().lines.find(l => l.lineId === lineId)?.notes ?? '');
+    this.noteDraft.set({ lineId, heading: lineId === null ? 'Note for the whole order' : `Note · ${name}`, text });
+  }
+  noteLimit() { return this.noteDraft()?.lineId === null ? MAX_ORDER_NOTE : MAX_NOTE; }
+  noteText(text: string) { this.noteDraft.update(d => d && { ...d, text: text.slice(0, this.noteLimit()) }); }
+  /** Picking a quick note adds it to what is typed; picking it again does nothing. */
+  pickNote(option: string) {
+    const d = this.noteDraft();
+    if (!d || !option) return;
+    const parts = d.text.split(',').map(s => s.trim()).filter(Boolean);
+    if (!parts.includes(option)) this.noteText([...parts, option].join(', '));
+  }
+  saveNote() {
+    const d = this.noteDraft();
+    if (!d) return;
+    if (d.lineId === null) this.store.setOrderNote(d.text.trim()); else this.store.setNote(d.lineId, d.text.trim());
+    this.noteDraft.set(null);
+  }
+  hasNote(text: string | undefined) { return !!text?.trim(); }
+
+  // ---- cancelling something already sent ----
+  /** Cooking has started, so the guest may still be charged and a manager must approve. */
+  cooking(line: TicketLine) { return line.kitchenStatus !== 'queued' && line.kitchenStatus !== 'not_sent'; }
+  needsApproval(d: CancelDraft) { return this.cooking(d.line) && !this.canCancelAlone(); }
+  openCancel(line: TicketLine) {
+    this.cancelDraft.set({ line, operationId: newId(), quantity: line.quantity, reason: '', note: '', outcome: 'no_charge', employeeId: '', pin: '', error: '', busy: false, unknown: false });
+  }
+  patchCancel(patch: Partial<CancelDraft>) { this.cancelDraft.update(d => d && !d.busy ? { ...d, ...patch } : d); }
+  cancelQuantity(delta: number) {
+    const d = this.cancelDraft();
+    if (d) this.patchCancel({ quantity: Math.min(d.line.quantity, Math.max(1, d.quantity + delta)) });
+  }
+  cancelValid(d: CancelDraft) {
+    if (!d.reason || (d.reason === 'other' && !d.note.trim())) return false;
+    return !this.needsApproval(d) || (d.employeeId.trim().length > 0 && /^[0-9]{6}$/.test(d.pin)) || !!d.unknown;
+  }
+  async submitCancel() {
+    const d = this.cancelDraft();
+    if (!d || d.busy || !d.reason || !this.cancelValid(d)) return;
+    this.cancelDraft.set({ ...d, busy: true, error: '' });
+    const result = await this.store.cancelItem(d.line.itemId, {
+      operationId: d.operationId, quantity: d.quantity, reasonCode: d.reason, note: d.note.trim() || null,
+      outcome: this.cooking(d.line) ? d.outcome : 'no_charge',
+      ...(this.needsApproval(d) ? { approverEmployeeId: d.employeeId.trim(), approverPin: d.pin } : {}),
+    });
+    if (result.status === 'done') { this.cancelDraft.set(null); this.toast.success('Item cancelled. The kitchen was told.'); return; }
+    // A refusal created nothing, so the next try is a fresh cancel. After a lost reply the same id is kept so it can never double up.
+    this.cancelDraft.update(x => x && { ...x, busy: false, error: result.message, unknown: result.status === 'unknown',
+      operationId: result.status === 'unknown' ? x.operationId : newId(), pin: result.code.startsWith('approval') ? '' : x.pin });
+  }
+
+  // ---- reprinting ----
+  prints(round: TicketRound) { return round.prints.reduce((sum, p) => sum + p.jobs, 0); }
+  printLabel(round: TicketRound) {
+    const jobs = round.prints.length ? Math.max(...round.prints.map(p => p.jobs)) : 0;
+    return jobs === 0 ? '' : jobs === 1 ? 'Print queued' : `Printed ${jobs} times`;
+  }
+  async reprint(round: TicketRound) {
+    let ok = true;
+    for (const p of round.prints) ok = (await this.store.reprint(p.ticketId)) && ok;
+    if (ok) this.toast.success('Reprint queued.');
+  }
+
+  // ---- older items that were never sent ----
+  async sendOlder(round: TicketRound, print: boolean) {
+    if (await this.store.sendOlder(round.orderId, print)) this.toast.success(print ? 'Sent to kitchen. Print queued.' : 'Sent to kitchen.');
+  }
+
+  // ---- sending ----
+  async send(print: boolean) {
+    const outcome = await this.store.send(print);
+    this.afterSend(outcome, print);
+  }
+  async retry() { this.afterSend(await this.store.retry(), true); }
+  private afterSend(outcome: string, print: boolean) {
+    if (outcome === 'sent') this.toast.success(print ? 'Sent to kitchen. Print queued.' : 'Sent to kitchen.');
+    if (outcome === 'queued') this.toast.success('No connection. Saved on this device; it will send by itself.');
+    // A price change means the menu on screen is old, so reload it before the next try.
+    if (outcome === 'refused' && ['price_changed', 'item_unavailable'].includes(this.store.refusal())) {
+      const scope = this.scope();
+      if (scope) this.loadMenu(scope, this.session());
+    }
+  }
+  putBack(id: string) { if (this.store.putBack(id)) this.toast.success('Items are back in the cart.'); }
+  reload() { void this.store.refresh(); const s = this.scope(); if (s) this.loadMenu(s, this.session()); }
+}

@@ -1,7 +1,7 @@
 const {installOwner}=require('./owner.cjs');
 const base='/api/tenants/current';
 const session='50000000-0000-0000-0000-000000000002';
-async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false,loseBill=false,losePayment=false,staff={},available=false,sessionBilling=false}={}){
+async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false,loseBill=false,losePayment=false,staff={},available=false,takeaway=false,sessionBilling=false}={}){
  const tenantId='10000000-0000-0000-0000-000000000001';
  const category={id:'60000000-0000-0000-0000-000000000001',tenantId,name:'Mains',isActive:true,archivedAt:null,sortOrder:0};
  const dish={id:'70000000-0000-0000-0000-000000000001',tenantId,categoryId:category.id,name:'Paneer',description:null,dietaryType:'veg',basePrice:125,isAvailable:true,archivedAt:null,outletOverrides:[],variants:[],modifierGroups:[]};
@@ -18,14 +18,17 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
   return {id,menuItemId:dish.id,variantId:variant.id,itemName:dish.name,variantName:variant.name,taxCategory:'standard',unitPrice:175,quantity:body.quantity,notes:body.notes,modifiers:[{id:selected.id,modifierOptionId:selected.id,groupName:group.name,optionName:selected.id===option.id?option.name:alternate.name,unitPrice:selected.price}],lineTotal:(175+selected.price)*body.quantity};
  };
  const table={tableId:'40000000-0000-0000-0000-000000000001',areaId:'main',areaName:'Main',label:'T1',seats:4,status:'occupied',version:1,sessionId:session,guestCount:2};
- const takeawaySession='50000000-0000-0000-0000-000000000099';
- let takeaway=null;
+ const posTakeawaySession='50000000-0000-0000-0000-000000000099';
+ let posTakeaway=null;
  let order=null,items=[],ticket=null,dispatch=null;
  const dispatchAttempts=[],kitchenActions=[],billAttempts=[],billPreviews=[],paymentAttempts=[],settlementAttempts=[]; let bill=null,issuedRequest=null,hidePaymentOnce=false;
  const ticketId='81000000-0000-0000-0000-000000000001',stationId='82000000-0000-0000-0000-000000000001';
  const mutations=[],events=[],createAttempts=[];
  const payments=[], requests=new Map();
  const paid=()=>payments.reduce((sum,p)=>sum+p.amountMinor,0);
+ if(available||takeaway) Object.assign(table,{sessionId:null,status:'available',guestCount:null});
+ // Takeaway mode: the fixture's single session is opened as takeaway token 1 instead of on table T1.
+ let takeawaySession=null;const takeawayOpenings=[],takeawayCloses=[];
  if(available) Object.assign(table,{sessionId:null,status:'available',guestCount:null});
  let sessionRequest=null;
  const sessionRevision='A'.repeat(64);
@@ -74,7 +77,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     if(!bill||bill.status!=='paid'||ticket?.status!=='served')return send({detail:'Not settled'},409);
     if(order.status==='completed'&&order.version===b.expectedVersion+1)return send({orderId:order.id,billId,orderVersion:order.version,status:'completed'});
     if(order.status!=='confirmed'||order.version!==b.expectedVersion)return send({detail:'Stale order'},409);
-    order={...order,status:'completed',version:order.version+1};audit('completed');
+    order={...order,status:'completed',version:order.version+1};audit('completed');if(takeawaySession)takeawaySession.closed=true;
     return send({orderId:order.id,billId,orderVersion:order.version,status:'completed'});
    }
    if(method==='GET'&&order&&path===root+'/orders/'+order.id+'/bill')return bill?send(bill):send({detail:'Bill not found'},404);
@@ -148,6 +151,24 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
    }
    return send({detail:'Unknown kitchen operation'},404);
   }
+  if(path===base+'/live-tables/takeaways'||path.startsWith(base+'/live-tables/takeaways/')){
+   if(!takeaway)return send({detail:'Takeaway is not enabled for this restaurant.'},404);
+   if(method==='GET'&&path===base+'/live-tables/takeaways')return send(takeawaySession&&!takeawaySession.closed?[takeawaySession.dto]:[]);
+   if(method==='POST'&&path===base+'/live-tables/takeaways'){
+    if(!permissions.includes('tables:manage'))return send({},403);
+    const body=route.request().postDataJSON();takeawayOpenings.push(body);
+    if(takeawaySession&&takeawaySession.operationId===body.operationId)return send(takeawaySession.dto);
+    if(takeawaySession)return send({detail:'Fixture supports one takeaway'},409);
+    takeawaySession={operationId:body.operationId,closed:false,dto:{sessionId:session,tokenNumber:1,serviceDate:'2026-12-20',openedAt:'2026-12-20T10:00:00Z',customerName:body.customer?.name??null}};
+    return send(takeawaySession.dto);
+   }
+   if(method==='POST'&&path===base+'/live-tables/takeaways/'+session+'/close'){
+    takeawayCloses.push(session);
+    if(order&&order.status!=='completed'&&order.status!=='cancelled')return send({detail:'Finish or cancel the open orders before closing this takeaway.'},409);
+    if(takeawaySession)takeawaySession.closed=true;return send(null,204);
+   }
+   return send({detail:'Unknown takeaway route'},404);
+  }
   if(method==='POST'&&path.startsWith(base+'/live-tables/'+table.tableId+'/')){
     if(!permissions.includes('tables:manage'))return send({},403);
     const action=path.split('/').pop(), body=route.request().postDataJSON();
@@ -165,7 +186,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
    if(path===base+'/orders/active-bills'){
     const query=(url.searchParams.get('query')??'').toLowerCase().replace(/^#/,'');
     const reference=order?.id.replaceAll('-','').slice(0,12).toUpperCase();
-    const takeawayOpen=order&&order.sessionId===takeawaySession&&items.length&&order.status!=='cancelled';
+    const takeawayOpen=order&&order.sessionId===posTakeawaySession&&items.length&&order.status!=='cancelled';
     const matching=order&&items.length&&order.status!=='cancelled'&&[reference,takeawayOpen?'Takeaway P001':table.label]
       .some(value=>value?.toLowerCase().includes(query));
     return send({rows:matching?[{id:order.id,sessionId:order.sessionId,orderId:order.id,orderNumber:reference,
@@ -174,8 +195,8 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
    }
    if(path===base+'/live-tables')return send([table]);
    if(path===base+'/orders/session/'+session+'/visit')return send({sessionId:session,kind:'dine-in',pickupToken:null,guestCount:table.guestCount??2,tables:[{areaName:table.areaName,label:table.label,guestCount:table.guestCount??2}]});
-   if(path===base+'/orders/session/'+takeawaySession+'/visit')return send({sessionId:takeawaySession,kind:'takeaway',pickupToken:'P001',guestCount:1,tables:[]});
-   if(path===base+'/orders/session/'+takeawaySession)return send({orders:order&&order.sessionId===takeawaySession?[order]:[],offset:0,limit:50,hasMore:false});
+   if(path===base+'/orders/session/'+posTakeawaySession+'/visit')return send({sessionId:posTakeawaySession,kind:'takeaway',pickupToken:'P001',guestCount:1,tables:[]});
+   if(path===base+'/orders/session/'+posTakeawaySession)return send({orders:order&&order.sessionId===posTakeawaySession?[order]:[],offset:0,limit:50,hasMore:false});
    if(path===base+'/orders/active-bills/open-by-phone')return send({match:null});
    if(path.startsWith(base+'/orders/coupons/'))return send({detail:'Coupon code was not found for this outlet.'},404);
    if(path===base+'/menu/categories')return send([category]);
@@ -193,16 +214,16 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
   if(method==='POST'&&path===base+'/orders/takeaway'){
    if(!permissions.includes('orders:create'))return send({detail:'Forbidden'},403);
    const body=route.request().postDataJSON();
-   takeaway={operationId:body.operationId,sessionId:takeawaySession,pickupToken:'P001'};
+   posTakeaway={operationId:body.operationId,sessionId:posTakeawaySession,pickupToken:'P001'};
    mutations.push({action:'takeaway',body,outlet:headers['x-outlet-id']});
-   return send(takeaway,200);
+   return send(posTakeaway,200);
   }
   if(method==='POST'&&path===base+'/orders'){
    const body=route.request().postDataJSON();
    createAttempts.push(body.orderId);
-   const visit=body.sessionId===takeawaySession?takeawaySession:session;
+   const visit=body.sessionId===posTakeawaySession?posTakeawaySession:session;
    if(order&&order.id===body.orderId&&body.sessionId===visit)return send(order,200);
-   if(order||(body.sessionId!==session&&body.sessionId!==takeawaySession)||!body.orderId)return send({detail:'Invalid create'},409);
+   if(order||(body.sessionId!==session&&body.sessionId!==posTakeawaySession)||!body.orderId)return send({detail:'Invalid create'},409);
    order={id:body.orderId,sessionId:visit,status:'draft',currency:'INR',version:0};
    audit('created');mutations.push({action:'create',body,outlet:headers['x-outlet-id']});if(loseCreate){loseCreate=false;await route.abort();return true;}return send(order,201);
   }
@@ -237,7 +258,17 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  };
  const fixture=await installOwner(context,{...staff,scopedHandler});
  const attach=async(other,staff={})=>{const peer=await installOwner(other,{...staff,scopedHandler});return peer;};
- return {...fixture,attach,table,payments,closeSessionFixture:()=>{if(order?.status!=='completed')throw Error('Unresolved fixture order');Object.assign(table,{sessionId:null,status:'cleaning',guestCount:null});},session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
+ return {...fixture,attach,table,takeawayOpenings,takeawayCloses,payments,closeSessionFixture:()=>{if(order?.status!=='completed')throw Error('Unresolved fixture order');Object.assign(table,{sessionId:null,status:'cleaning',guestCount:null});},session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
 }
-module.exports={installOrders};
+// The floor tile now opens the order ticket; the classic order screens open only from the Bill link (bill=1).
+async function openOrderWorkspace(page){
+ const {expect}=require('@playwright/test');
+ await page.goto('/live-tables');
+ await expect(page.locator('.live-grid .live-table').filter({hasText:'T1'}).first()).toBeVisible();
+ await page.goto('/orders/session/'+session+'?outlet=30000000-0000-0000-0000-000000000001&bill=1');
+}
+async function openPosSession(page){
+ await page.goto('/pos/session/'+session+'?outlet=30000000-0000-0000-0000-000000000001&bill=1');
+}
+module.exports={installOrders,openOrderWorkspace,openPosSession};
 

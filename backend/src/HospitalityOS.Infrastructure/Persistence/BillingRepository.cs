@@ -22,8 +22,7 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
             await using var c = new NpgsqlConnection(connectionString);
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
-            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.BillingRead,ct);
-            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.BillingCheckout,ct);
+            await LiveDiningRepository.AuthorizeAll(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,[Permissions.BillingRead,Permissions.BillingCheckout],ct);
             var result=await CalculatePreviewAsync(c,tx,scope,request,_=>{},ct);
             await tx.CommitAsync(ct);
             return result;
@@ -70,7 +69,7 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
             var inputs=new List<CheckoutLine>();
             var snapshots=new Dictionary<Guid,(string Name,string? Variant,List<BillModifierSnapshot> Modifiers)>();
             long Minor(decimal amount)=>checked((long)(amount*100m));
-            await using(var cmd=Sql("SELECT i.id,i.item_name,i.variant_name,i.quantity,i.unit_price,i.tax_category,COALESCE((SELECT jsonb_agg(jsonb_build_object('GroupName',m.group_name,'OptionName',m.option_name,'UnitMinor',(m.unit_price*100)::bigint) ORDER BY m.id) FROM public.restaurant_order_item_modifiers m WHERE m.order_item_id=i.id AND m.tenant_id=i.tenant_id AND m.outlet_id=i.outlet_id),'[]'::jsonb)::text FROM public.restaurant_order_items i WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet ORDER BY i.id LIMIT 1001"))
+            await using(var cmd=Sql("SELECT i.id,i.item_name,i.variant_name,i.quantity,i.unit_price,i.tax_category,COALESCE((SELECT jsonb_agg(jsonb_build_object('GroupName',m.group_name,'OptionName',m.option_name,'UnitMinor',(m.unit_price*100)::bigint) ORDER BY m.id) FROM public.restaurant_order_item_modifiers m WHERE m.order_item_id=i.id AND m.tenant_id=i.tenant_id AND m.outlet_id=i.outlet_id),'[]'::jsonb)::text FROM public.restaurant_order_items i WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet AND i.voided_at IS NULL ORDER BY i.id LIMIT 1001"))
             await using(var rd=await cmd.ExecuteReaderAsync(ct))
             {
                 while(await rd.ReadAsync(ct))

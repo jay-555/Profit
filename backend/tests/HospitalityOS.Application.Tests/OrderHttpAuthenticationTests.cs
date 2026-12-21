@@ -51,7 +51,7 @@ public sealed class OrderHttpAuthenticationTests
         };
     }
 
-    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null, string? fingerprintKey = null, bool atomicFirstItem = false, bool unifiedDispatch = false) : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null, string? fingerprintKey = null, IDiningTicketRepository? tickets = null, IApprovalPinVerifier? approvals = null, bool atomicFirstItem = false, bool unifiedDispatch = false) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -61,6 +61,8 @@ public sealed class OrderHttpAuthenticationTests
                 if (payments is not null) { services.RemoveAll<IBillPaymentRepository>(); services.AddSingleton(payments); }
                 if (billing is not null) { services.RemoveAll<IBillingRepository>(); services.AddSingleton(billing); }
                 if (kot is not null) { services.RemoveAll<IKotRepository>(); services.AddSingleton(kot); }
+                if (tickets is not null) { services.RemoveAll<IDiningTicketRepository>(); services.AddSingleton(tickets); }
+                if (approvals is not null) { services.RemoveAll<IApprovalPinVerifier>(); services.AddSingleton(approvals); }
                 if (orders is not null)
                 {
                     services.RemoveAll<IOrderRepository>();
@@ -615,7 +617,7 @@ public sealed class OrderHttpAuthenticationTests
         }
         var named=await Lookup("98765 43210");
         Assert.Equal("Saved",named.GetProperty("name").GetString());
-        Assert.Single(named.EnumerateObject());
+        Assert.Equal(new[]{"allergyNote","lastVisitAt","name","tags","visits"},named.EnumerateObject().Select(x=>x.Name).OrderBy(x=>x,StringComparer.Ordinal).ToArray());
         Assert.Equal(JsonValueKind.Null,(await Lookup("9876543211")).GetProperty("name").ValueKind);
         Assert.Equal(JsonValueKind.Null,(await Lookup("9876543212")).ValueKind);
         using(var invalid=await client.PostAsJsonAsync(route,new{phone="bad"}))Assert.Equal(HttpStatusCode.BadRequest,invalid.StatusCode);
@@ -716,7 +718,7 @@ public sealed class OrderHttpAuthenticationTests
         var scoped=await Read(await w.GetAsync($"{LiveRoute}/sessions/{session}/customer-scoped",ct),200);
         var legacy=await Read(await pos.GetAsync($"{LiveRoute}/sessions/{session}/customer",ct),200);
         Assert.Equal(scoped.GetProperty("customer").GetProperty("phone").GetString(),legacy.GetProperty("customer").GetProperty("phone").GetString());
-        await Read(await w.GetAsync($"{LiveRoute}/sessions/{session}/customer",ct),403);
+        Assert.Equal(legacy.GetProperty("customer").GetProperty("phone").GetString(),(await Read(await w.GetAsync($"{LiveRoute}/sessions/{session}/customer",ct),200)).GetProperty("customer").GetProperty("phone").GetString());
         await Read(await foreign.GetAsync($"{LiveRoute}/sessions/{session}/customer-scoped",ct),403);
         var id=Guid.NewGuid();
         await Read(await w.PostAsJsonAsync(Route,new{orderId=id,sessionId=session},ct),201);
@@ -1776,6 +1778,269 @@ public sealed class OrderHttpAuthenticationTests
             await socket.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "test complete", ct);
     }
 
+
+    private static string TicketRoute(Guid session)=>$"/api/tenants/current/dining/sessions/{session}";
+    private sealed class RecordingTickets(Func<SendRoundRequest,SendRoundResult> send,Func<CancelItemRequest,CancelItemResult>? cancel=null) : IDiningTicketRepository
+    {
+        public List<(Guid Ticket,Guid Operation)> Reprints { get; } = [];
+        public Task<ReprintResult> ReprintAsync(Guid tenant,Guid outlet,Guid actor,Guid ticket,Guid operationId,CancellationToken ct)
+        { Reprints.Add((ticket,operationId)); return Task.FromResult(new ReprintResult(201,EmptyTicket(Table))); }
+        public List<(Guid Actor,Guid Item,CancelItemRequest Request)> Cancels { get; } = [];
+        public Task<CancelItemResult> CancelItemAsync(Guid tenant,Guid outlet,Guid actor,Guid item,CancelItemRequest request,CancellationToken ct)
+        { Cancels.Add((actor,item,request)); return Task.FromResult((cancel??(_=>throw new InvalidOperationException("Unexpected cancel")))(request)); }
+        public List<(Guid Tenant,Guid Outlet,Guid Actor,Guid Session,SendRoundRequest Request)> Sends { get; } = [];
+        public int Reads { get; private set; }
+        public Task<SendRoundResult> SendRoundAsync(Guid tenant,Guid outlet,Guid actor,Guid session,SendRoundRequest request,CancellationToken ct)
+        { Sends.Add((tenant,outlet,actor,session,request)); return Task.FromResult(send(request)); }
+        public List<(Guid Table,SendRoundRequest Request)> TableSends { get; } = [];
+        public Task<SendRoundResult> OpenAndSendRoundAsync(Guid tenant,Guid outlet,Guid actor,Guid table,SendRoundRequest request,CancellationToken ct)
+        { TableSends.Add((table,request)); return Task.FromResult(send(request)); }
+        public List<(Guid Session,int Guests)> GuestChanges { get; } = [];
+        public Task<TicketResult> SetGuestsAsync(Guid tenant,Guid outlet,Guid actor,Guid session,int guests,CancellationToken ct)
+        { GuestChanges.Add((session,guests)); return Task.FromResult(new TicketResult(200,EmptyTicket(session))); }
+        public List<(Guid Session,Guid Order,bool Print)> DraftSends { get; } = [];
+        public Task<SendRoundResult> SendDraftAsync(Guid tenant,Guid outlet,Guid actor,Guid session,Guid order,bool print,CancellationToken ct)
+        { DraftSends.Add((session,order,print)); return Task.FromResult(new SendRoundResult(201,EmptyTicket(Table))); }
+        public Task<TicketResult> TicketAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct)
+        { Reads++; return Task.FromResult(new TicketResult(200,EmptyTicket(session))); }
+    }
+    private static DiningTicket EmptyTicket(Guid session)=>new(session,true,false,0,0m,0,[]);
+    private static object SendBody(Guid round,bool print)=>new{roundId=round,print,expectedSubtotal=120.5m,
+        lines=new[]{new{lineId=Guid.NewGuid(),menuItemId=Guid.NewGuid(),quantity=2,notes="Less spicy",modifierOptionIds=new Guid[0]}}};
+
+    [Theory]
+    [InlineData("owner",false,true,503)]
+    [InlineData("owner",true,false,503)]
+    [InlineData("viewer",true,true,403)]
+    public async Task SendRoundIsRefusedBeforeTheRepository(string role,bool ordersEnabled,bool kotEnabled,int expected)
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("Unexpected repository call"));
+        using var factory=new Factory(role,ordersEnabled:ordersEnabled,kotEnabled:kotEnabled,tickets:tickets);
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync(TicketRoute(Table)+"/rounds",SendBody(Guid.NewGuid(),true));
+        Assert.Equal((HttpStatusCode)expected,response.StatusCode);
+        Assert.Empty(tickets.Sends);
+    }
+
+    private sealed class FixedApprover(Guid? approver) : IApprovalPinVerifier
+    {
+        public List<(string Employee,string Pin)> Tried { get; } = [];
+        public Task<Guid?> VerifyAsync(Guid tenant,string employeeId,string pin,CancellationToken ct){ Tried.Add((employeeId,pin)); return Task.FromResult(approver); }
+    }
+    private static object CancelBody(string outcome="no_charge",object? extra=null)=>new{operationId=Guid.NewGuid(),quantity=1,reasonCode="wrong_item",note=(string?)null,outcome,
+        approverEmployeeId=extra is null?null:"EMP-1",approverPin=extra is null?null:"123456"};
+
+    [Fact]
+    public async Task ReprintPassesTheTicketAndOperationToTheRepository()
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory("owner",ordersEnabled:true,kotEnabled:true,tickets:tickets);
+        using var client=ScopedClient(factory);
+        var ticket=Guid.NewGuid();var operation=Guid.NewGuid();
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/kot-tickets/{ticket}/reprint",new{operationId=operation});
+        Assert.Equal(HttpStatusCode.OK,response.StatusCode);
+        Assert.Equal((ticket,operation),tickets.Reprints.Single());
+    }
+
+    [Theory]
+    [InlineData("viewer",true,403)]
+    [InlineData("owner",false,503)]
+    public async Task ReprintIsRefusedBeforeTheRepository(string role,bool kotEnabled,int expected)
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory(role,ordersEnabled:true,kotEnabled:kotEnabled,tickets:tickets);
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/kot-tickets/{Guid.NewGuid()}/reprint",new{operationId=Guid.NewGuid()});
+        Assert.Equal((HttpStatusCode)expected,response.StatusCode);
+        Assert.Empty(tickets.Reprints);
+    }
+
+    [Fact]
+    public async Task FirstKotOnATablePassesTheTableAndRoundToTheRepository()
+    {
+        var tickets=new RecordingTickets(r=>new SendRoundResult(201,EmptyTicket(Table)));
+        using var factory=new Factory("owner",ordersEnabled:true,kotEnabled:true,tickets:tickets);
+        using var client=ScopedClient(factory);
+        var tableId=Guid.NewGuid();var round=Guid.NewGuid();
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/tables/{tableId}/rounds",SendBody(round,true));
+        Assert.Equal(HttpStatusCode.Created,response.StatusCode);
+        var sent=Assert.Single(tickets.TableSends);
+        Assert.Equal((tableId,round),(sent.Table,sent.Request.RoundId));
+        Assert.Empty(tickets.Sends);
+    }
+
+    [Theory]
+    [InlineData("viewer",true,403)]
+    [InlineData("owner",false,503)]
+    public async Task FirstKotOnATableIsRefusedBeforeTheRepository(string role,bool kotEnabled,int expected)
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory(role,ordersEnabled:true,kotEnabled:kotEnabled,tickets:tickets);
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/tables/{Guid.NewGuid()}/rounds",SendBody(Guid.NewGuid(),false));
+        Assert.Equal((HttpStatusCode)expected,response.StatusCode);
+        Assert.Empty(tickets.TableSends);
+    }
+
+    [Fact]
+    public async Task ChangingGuestsPassesTheCountToTheRepository()
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory("owner",ordersEnabled:true,kotEnabled:true,tickets:tickets);
+        using var client=ScopedClient(factory);
+        using var response=await client.PutAsJsonAsync(TicketRoute(Table)+"/guests",new{guests=3});
+        Assert.Equal(HttpStatusCode.OK,response.StatusCode);
+        Assert.Equal((Table,3),tickets.GuestChanges.Single());
+    }
+
+    [Fact]
+    public async Task SendingAnOlderRoundPassesTheTableRoundAndPrintToTheRepository()
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory("owner",ordersEnabled:true,kotEnabled:true,tickets:tickets);
+        using var client=ScopedClient(factory);
+        var round=Guid.NewGuid();
+        using var response=await client.PostAsJsonAsync(TicketRoute(Table)+$"/rounds/{round}/send",new{print=true});
+        Assert.Equal(HttpStatusCode.Created,response.StatusCode);
+        Assert.Equal((Table,round,true),tickets.DraftSends.Single());
+    }
+
+    [Theory]
+    [InlineData("viewer",true,403)]
+    [InlineData("owner",false,503)]
+    public async Task SendingAnOlderRoundIsRefusedBeforeTheRepository(string role,bool kotEnabled,int expected)
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory(role,ordersEnabled:true,kotEnabled:kotEnabled,tickets:tickets);
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync(TicketRoute(Table)+$"/rounds/{Guid.NewGuid()}/send",new{print=false});
+        Assert.Equal((HttpStatusCode)expected,response.StatusCode);
+        Assert.Empty(tickets.DraftSends);
+    }
+
+    [Fact]
+    public async Task CancelItemPassesTheVerifiedApproverNotTheBodyToTheRepository()
+    {
+        var approver=Guid.NewGuid();
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"),_=>new CancelItemResult(201,EmptyTicket(Table)));
+        var pins=new FixedApprover(approver);
+        using var factory=new Factory("owner",ordersEnabled:true,tickets:tickets,approvals:pins);
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/order-items/{Guid.NewGuid()}/cancel",CancelBody("charge",new object()));
+        Assert.Equal(HttpStatusCode.OK,response.StatusCode);
+        Assert.Equal(approver,tickets.Cancels.Single().Request.ApprovedBy);
+        Assert.Equal("charge",tickets.Cancels.Single().Request.Outcome);
+        Assert.Equal(("EMP-1","123456"),pins.Tried.Single());
+    }
+
+    [Fact]
+    public async Task CancelItemWithAWrongPinNeverReachesTheRepository()
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory("owner",ordersEnabled:true,tickets:tickets,approvals:new FixedApprover(null));
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/order-items/{Guid.NewGuid()}/cancel",CancelBody("charge",new object()));
+        Assert.Equal(HttpStatusCode.Forbidden,response.StatusCode);
+        Assert.Contains("approval_invalid",await response.Content.ReadAsStringAsync());
+        Assert.Empty(tickets.Cancels);
+    }
+
+    [Fact]
+    public async Task CancelItemWithoutAnApproverLeavesTheApprovedByEmpty()
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"),_=>new CancelItemResult(403,Error:"A manager must approve.",Code:"approval_required"));
+        using var factory=new Factory("owner",ordersEnabled:true,tickets:tickets,approvals:new FixedApprover(Guid.NewGuid()));
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/order-items/{Guid.NewGuid()}/cancel",CancelBody());
+        Assert.Equal(HttpStatusCode.Forbidden,response.StatusCode);
+        Assert.Contains("approval_required",await response.Content.ReadAsStringAsync());
+        Assert.Null(tickets.Cancels.Single().Request.ApprovedBy);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    public async Task CancelItemIsRefusedWhenOrdersAreOff(bool ordersEnabled)
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("no send"));
+        using var factory=new Factory("owner",ordersEnabled:ordersEnabled,tickets:tickets);
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/dining/order-items/{Guid.NewGuid()}/cancel",CancelBody());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable,response.StatusCode);
+        Assert.Empty(tickets.Cancels);
+    }
+
+    [Fact]
+    public async Task SendRoundRequiresSignIn()
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("Unexpected repository call"));
+        using var factory=new Factory(ordersEnabled:true,kotEnabled:true,tickets:tickets);
+        using var client=ScopedClient(factory);
+        client.DefaultRequestHeaders.Authorization=null;
+        using var send=await client.PostAsJsonAsync(TicketRoute(Table)+"/rounds",SendBody(Guid.NewGuid(),false));
+        using var read=await client.GetAsync(TicketRoute(Table)+"/ticket");
+        Assert.Equal(HttpStatusCode.Unauthorized,send.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,read.StatusCode);
+    }
+
+    [Fact]
+    public async Task SendRoundPassesScopeAndBodyAndDistinguishesNewFromRetry()
+    {
+        var round=Guid.NewGuid();
+        var tickets=new RecordingTickets(request=>request.RoundId==round&&tickets_replay?new SendRoundResult(200,EmptyTicket(Table),Replayed:true):new SendRoundResult(201,EmptyTicket(Table)));
+        using var factory=new Factory(ordersEnabled:true,kotEnabled:true,tickets:tickets);
+        using var client=ScopedClient(factory);
+        tickets_replay=false;
+        using var created=await client.PostAsJsonAsync(TicketRoute(Table)+"/rounds",SendBody(round,true));
+        Assert.Equal(HttpStatusCode.Created,created.StatusCode);
+        Assert.False(JsonDocument.Parse(await created.Content.ReadAsStringAsync()).RootElement.GetProperty("replayed").GetBoolean());
+        var sent=Assert.Single(tickets.Sends);
+        Assert.Equal((Tenant,Outlet,Actor,Table),(sent.Tenant,sent.Outlet,sent.Actor,sent.Session));
+        Assert.Equal(round,sent.Request.RoundId);Assert.True(sent.Request.Print);Assert.Equal(120.5m,sent.Request.ExpectedSubtotal);
+        var line=Assert.Single(sent.Request.Lines);Assert.Equal(2,line.Quantity);Assert.Equal("Less spicy",line.Notes);
+
+        tickets_replay=true;
+        using var retried=await client.PostAsJsonAsync(TicketRoute(Table)+"/rounds",SendBody(round,true));
+        Assert.Equal(HttpStatusCode.OK,retried.StatusCode);
+        Assert.True(JsonDocument.Parse(await retried.Content.ReadAsStringAsync()).RootElement.GetProperty("replayed").GetBoolean());
+    }
+    private bool tickets_replay;
+
+    [Theory]
+    [InlineData(409,"price_changed")]
+    [InlineData(409,"bill_issued")]
+    [InlineData(409,"item_unavailable")]
+    [InlineData(400,"invalid_round")]
+    public async Task SendRoundRefusalsCarryACodeTheScreenCanUse(int status,string code)
+    {
+        var tickets=new RecordingTickets(_=>new SendRoundResult(status,Error:"Refused.",Code:code));
+        using var factory=new Factory(ordersEnabled:true,kotEnabled:true,tickets:tickets);
+        using var client=ScopedClient(factory);
+        using var response=await client.PostAsJsonAsync(TicketRoute(Table)+"/rounds",SendBody(Guid.NewGuid(),false));
+        Assert.Equal((HttpStatusCode)status,response.StatusCode);
+        var body=JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(code,body.GetProperty("code").GetString());
+        Assert.Equal("Refused.",body.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task TicketIsReadWithOrdersReadOnlyAndNeedsOrdersEnabled()
+    {
+        var tickets=new RecordingTickets(_=>throw new InvalidOperationException("Unexpected send"));
+        using(var factory=new Factory(ordersEnabled:true,tickets:tickets))
+        {
+            using var client=ScopedClient(factory);
+            using var response=await client.GetAsync(TicketRoute(Table)+"/ticket");
+            Assert.Equal(HttpStatusCode.OK,response.StatusCode);
+            Assert.Equal(Table,JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("sessionId").GetGuid());
+            Assert.Equal(1,tickets.Reads);
+        }
+        using var off=new Factory(ordersEnabled:false,tickets:tickets);
+        using var offClient=ScopedClient(off);
+        using var disabled=await offClient.GetAsync(TicketRoute(Table)+"/ticket");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable,disabled.StatusCode);
+        Assert.Equal(1,tickets.Reads);
+    }
+
     [Fact]
     public async Task ActiveBills_Returns_Takeaway_Type_And_Kitchen_Progress()
     {
@@ -1827,7 +2092,7 @@ public sealed class OrderHttpAuthenticationTests
         var repository = Stub<IOrderRepository>((method, args) =>
         {
             Assert.Equal("OpenTakeawayAsync", method.Name);
-            var request = (TakeawayOpenRequest)args![3]!;
+            var request = (PosTakeawayOpenRequest)args![3]!;
             Assert.Equal(operation, request.OperationId);
             return Task.FromResult(new OrderDataResult(200, new TakeawayOpenReceipt(operation, Session, "P001")));
         });

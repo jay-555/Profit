@@ -1,10 +1,8 @@
 const {test,expect}=require('@playwright/test');
-const {installOrders}=require('../fixtures/orders.cjs');
+const {installOrders,openOrderWorkspace}=require('../fixtures/orders.cjs');
 async function setup(context,page,options={}){
  const f=await installOrders(context,options);
- await page.goto('/live-tables');
- await page.locator('button.live-table').filter({hasText:'T1'}).first().click();
- await page.getByRole('link',{name:'Open orders'}).click();
+ await openOrderWorkspace(page);
  const panel=page.getByRole('complementary',{name:'Session orders'});
  await panel.getByRole('button',{name:'New draft order'}).click();
  await page.getByRole('button',{name:'Add Paneer'}).click();
@@ -20,11 +18,11 @@ async function setup(context,page,options={}){
  await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
  await expect(dispatch).toContainText('Kitchen dispatch recorded');
  await page.goto('/kitchen');
- await page.getByRole('region',{name:'queued',exact:true}).getByRole('button',{name:'Start preparation'}).click();
- await page.getByRole('region',{name:'preparing',exact:true}).getByRole('button',{name:'Mark ready'}).click();
- await page.getByRole('region',{name:'ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
+ await page.getByRole('region',{name:'New',exact:true}).getByRole('button',{name:'Start cooking'}).click();
+ await page.getByRole('region',{name:'Cooking',exact:true}).getByRole('button',{name:'Mark ready'}).click();
+ await page.getByRole('region',{name:'Ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
  await page.getByRole('button',{name:'Show served history'}).click();
- await expect(page.getByRole('region',{name:'served',exact:true})).toContainText('Paneer');
+ await expect(page.getByRole('region',{name:'Served',exact:true})).toContainText('Paneer');
  await page.goto(orderUrl);
  await panel.locator('button.order-choice').first().click();
  await checkout.getByRole('button',{name:'Preview bill',exact:true}).click();

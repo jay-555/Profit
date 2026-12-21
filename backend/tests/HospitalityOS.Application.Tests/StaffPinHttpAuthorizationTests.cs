@@ -72,15 +72,40 @@ public sealed class StaffPinHttpAuthorizationTests
     [Theory]
     [InlineData("waiter")]
     [InlineData("cashier")]
-    [InlineData("manager")]
+    [InlineData("kitchen_staff")]
     public async Task Roles_without_member_management_cannot_list_or_create_pins(string role)
     {
         using var factory=new Factory(role);
         using var client=Client(factory);
         using var list=await client.GetAsync("/api/staff-pin");
         Assert.Equal(HttpStatusCode.Forbidden,list.StatusCode);
+        using var roles=await client.GetAsync("/api/staff-pin/roles");
+        Assert.Equal(HttpStatusCode.Forbidden,roles.StatusCode);
         using var create=await client.PostAsJsonAsync("/api/staff-pin",new {name="Asha",role="waiter",outletId=Guid.NewGuid(),pin="123456"});
         Assert.Equal(HttpStatusCode.Forbidden,create.StatusCode);
+    }
+
+    [Fact]
+    public async Task Managers_can_register_frontline_staff_but_not_list_reset_or_promote()
+    {
+        using var factory=new Factory("manager");
+        using var client=Client(factory);
+        using var list=await client.GetAsync("/api/staff-pin");
+        Assert.Equal(HttpStatusCode.Forbidden,list.StatusCode);
+        using var reset=await client.PostAsJsonAsync("/api/staff-pin",new {memberId=Guid.NewGuid(),pin="123456"});
+        Assert.Equal(HttpStatusCode.Forbidden,reset.StatusCode);
+        using var manager=await client.PostAsJsonAsync("/api/staff-pin",new {name="Asha",role="manager",outletId=Guid.NewGuid(),pin="123456"});
+        Assert.Equal(HttpStatusCode.Forbidden,manager.StatusCode);
+        using var accountant=await client.PostAsJsonAsync("/api/staff-pin",new {name="Asha",role="accountant",outletId=Guid.NewGuid(),pin="123456"});
+        Assert.Equal(HttpStatusCode.Forbidden,accountant.StatusCode);
+        foreach(var role in new[]{"waiter","cashier","kitchen_staff"})
+        {
+            // The fixture has no database, so passing authorization surfaces as a server error, never 403.
+            using var create=await client.PostAsJsonAsync("/api/staff-pin",new {name="Asha",role,outletId=Guid.NewGuid(),pin="123456"});
+            Assert.NotEqual(HttpStatusCode.Forbidden,create.StatusCode);
+        }
+        using var roles=await client.GetAsync("/api/staff-pin/roles");
+        Assert.NotEqual(HttpStatusCode.Forbidden,roles.StatusCode);
     }
 
     [Theory]

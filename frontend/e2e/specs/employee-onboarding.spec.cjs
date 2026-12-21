@@ -27,6 +27,7 @@ async function setup(context,{enabled=true,delivery=false,lost=false,wrongRecipi
     actions.push(route.request().postDataJSON());row={...row,state:'cancelled',version:1};await respond(row);return true;
    }
    if(url.pathname===root+'/'+id+'/history'){await respond([{id:1,action:'employee.invitation_cancel',createdAt:'2026-12-09T00:00:00Z'}]);return true;}
+   if(url.pathname==='/api/staff-pin/roles'){await respond([{id:'waiter',label:'Waiter'}]);return true;}
    if(url.pathname==='/api/staff-pin'&&method==='GET'){await respond([]);return true;}
    return false;
   },
@@ -74,8 +75,8 @@ test('employee registration creates pending intent and cancels with audit histor
  expect(data.creates[0].operationId).toMatch(/^[0-9a-f-]{36}$/i);
  await expect(section.getByRole('button',{name:'Send invitation',exact:true})).toHaveCount(0);
  await section.locator('summary').click();
- page.once('dialog',d=>d.accept());
  await section.getByRole('button',{name:'Cancel invitation'}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Yes, cancel it'}).click();
  await expect(section.locator('article')).toContainText('cancelled');
  expect(data.actions).toEqual([{version:0}]);
  await section.getByRole('button',{name:'Invitation history'}).click();
@@ -113,9 +114,9 @@ test('recipient reviews and explicitly accepts without tenant header',async({con
  await page.getByRole('button',{name:'Accept invitation',exact:true}).click();
  await expect.poll(()=>data.accepts.length).toBe(1);
  expect(data.accepts).toEqual([{version:2}]);
- await expect(page.getByRole('heading',{name:'Operations Overview'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Today',exact:true})).toBeVisible();
 });
-test('register user creates a PIN account and shows the setup code',async({context,page})=>{
+test('register new member creates a PIN account and shows the setup code',async({context,page})=>{
  const created=[];
  await installOwner(context,{
   tenantHandler:async({route,url,respond})=>{
@@ -123,6 +124,7 @@ test('register user creates a PIN account and shows the setup code',async({conte
    if(url.pathname==='/api/tenants/current/members'&&method==='GET'){await respond([]);return true;}
    if(url.pathname==='/api/tenants/current/members/assignable-roles'){await respond([{id:'waiter',label:'Waiter'},{id:'owner',label:'Owner'}]);return true;}
    if(url.pathname==='/api/tenants/current/members/invitations/options'){await respond({intentEnabled:false,deliveryEnabled:false,roles:[]});return true;}
+   if(url.pathname==='/api/staff-pin/roles'){await respond([{id:'waiter',label:'Waiter'}]);return true;}
    if(url.pathname==='/api/staff-pin'&&method==='GET'){await respond(created);return true;}
    if(url.pathname==='/api/staff-pin'&&method==='POST'){
     const body=route.request().postDataJSON();
@@ -134,8 +136,8 @@ test('register user creates a PIN account and shows the setup code',async({conte
   }
  });
  await page.goto('/members');
- await page.getByRole('button',{name:'Register user',exact:true}).click();
- const dialog=page.getByRole('dialog',{name:'Register user'});
+ await page.getByRole('button',{name:'Register New Member',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'Register new member'});
  await expect(dialog).toBeVisible();
  await expect(dialog.getByRole('button',{name:'Create PIN account'})).toBeDisabled();
  await dialog.getByLabel('Full name').fill('Asha');

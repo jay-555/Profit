@@ -17,6 +17,7 @@ export type Permission =
   | 'tenant:manage'
   | 'members:read'
   | 'members:manage'
+  | 'staff:register'
   | 'roles:read'
   | 'roles:manage'
   | 'tables:read'
@@ -38,6 +39,10 @@ export type Permission =
   | 'bookings:manage'
   | 'guests:read'
   | 'guests:manage'
+  | 'customers:read'
+  | 'customers:manage'
+  | 'customers:export'
+  | 'customers:erase'
   | 'reports:read'
   | 'menu:read'
   | 'menu:manage'
@@ -76,12 +81,17 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'payments:collect',
     'members:read',
     'members:manage',
+    'staff:register',
     'properties:read',
     'properties:manage',
     'bookings:read',
     'bookings:manage',
     'guests:read',
     'guests:manage',
+    'customers:read',
+    'customers:manage',
+    'customers:export',
+    'customers:erase',
     'reports:read',
     'menu:read',
     'menu:manage',
@@ -100,6 +110,8 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'bookings:manage',
     'guests:read',
     'guests:manage',
+    'customers:read',
+    'customers:manage',
     'reports:read',
     'menu:read',
     'menu:manage',
@@ -122,12 +134,19 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'properties:read',
     'bookings:read',
     'guests:read',
+    'customers:read',
     'reports:read',
     'menu:read',
     'inventory:read'
   ],
   manager: [
     'tenant:read',
+    'members:read',
+    'staff:register',
+    'guests:read',
+    'guests:manage',
+    'customers:read',
+    'customers:manage',
     'menu:read',
     'tables:read',
     'tables:manage',
@@ -144,6 +163,8 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
   ],
   cashier: [
     'tenant:read',
+    'guests:read',
+    'guests:manage',
     'menu:read',
     'tables:read',
     'orders:read',
@@ -154,6 +175,8 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
   ],
   waiter: [
     'tenant:read',
+    'guests:read',
+    'guests:manage',
     'menu:read',
     'tables:read',
     'orders:read',

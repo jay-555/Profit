@@ -1,3 +1,4 @@
+import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorInfo } from '../../core/http/error.interceptor';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
@@ -12,12 +13,13 @@ import { KotReprintComponent } from './kot-reprint.component';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { KitchenTicket, validTickets } from '../orders/kot-dispatch.component';
 type Status='queued'|'preparing'|'ready'|'served';
+export const KITCHEN_LANE_LABELS:Record<Status,string>={queued:'New',preparing:'Cooking',ready:'Ready',served:'Served'};
 type Line={id:string;itemName:string;variantName:string|null;quantity:number;notes:string|null;modifiers:{groupName:string;optionName:string}[]};
 type Detail={ticket:KitchenTicket;orderId:string;sessionId:string;lines:Line[];placeLabel?:string|null};
 type Page={tickets:KitchenTicket[];hasMore:boolean;offset:number;limit:number};
 @Component({
  standalone: true,
- imports: [OperationsHeaderComponent, KotReprintComponent],
+ imports: [OperationsHeaderComponent, KotReprintComponent, PageStateComponent],
  providers: [LiveTablesRealtimeService],
  templateUrl: './kitchen.component.html',
  styleUrl: './kitchen.component.css',
@@ -81,6 +83,7 @@ export class KitchenComponent {
   });
   effect(()=>{if(this.dirty()&&!this.busy()&&!this.loading()&&this.scope()){untracked(()=>{this.dirty.set(false);void this.refresh();});}});
  }
+ laneLabel(lane:Status):string{return KITCHEN_LANE_LABELS[lane];}
  visible(lane:Status){return this.rows().filter(d=>d.ticket.status===lane&&(!this.station()||d.ticket.stationId===this.station()));}
  private headers(s:NonNullable<ReturnType<typeof this.scope>>){return {'X-Tenant-Id':s.tenantId,'X-Outlet-Id':s.outletId};}
  async page(lane:Status,delta:number){if(this.busy()||this.loading()||(delta>0&&!this.more()[lane]))return;this.rows.set([]);this.offsets.update(o=>({...o,[lane]:Math.max(0,o[lane]+delta*20)}));await this.refresh();}

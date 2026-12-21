@@ -28,8 +28,7 @@ public sealed partial class BillingRepository
             await using var c = new NpgsqlConnection(connectionString);
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(IsolationLevel.ReadCommitted,ct);
-            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.BillingRead,ct);
-            await LiveDiningRepository.Authorize(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,Permissions.BillingCheckout,ct);
+            await LiveDiningRepository.AuthorizeAll(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,[Permissions.BillingRead,Permissions.BillingCheckout],ct);
             await LiveDiningRepository.LockOutlet(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,ct);
             NpgsqlCommand Sql(string sql,params (string Name,object Value)[] args)
             {
@@ -50,8 +49,14 @@ public sealed partial class BillingRepository
                     return prior is null?Fail(BillingOutcome.Unavailable,"replay_unavailable"):new(BillingOutcome.Success,prior);
                 }
             }
-            await using(var cmd=Sql("SELECT id FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet FOR UPDATE",("order",request.Preview.OrderId)))
-                if(await cmd.ExecuteScalarAsync(ct) is null) return Fail(BillingOutcome.NotFound,"order_not_found");
+            Guid session;
+            await using(var cmd=Sql("SELECT session_id FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet FOR UPDATE",("order",request.Preview.OrderId)))
+            {
+                if(await cmd.ExecuteScalarAsync(ct) is not Guid found) return Fail(BillingOutcome.NotFound,"order_not_found");
+                session=found;
+            }
+            if(await LiveDiningRepository.CustomerRequiredAsync(c,tx,scope.TenantId,scope.OutletId,session,ct))
+                return Fail(BillingOutcome.Conflict,"customer_required");
             ReceiptPolicy? receipt=null;
             var calculated=await CalculatePreviewAsync(c,tx,scope,request.Preview,r=>receipt=r,ct);
             if(calculated.Outcome!=BillingOutcome.Success || calculated.Data is null || receipt is null)

@@ -1,5 +1,6 @@
 -- Candidate only: run in one transaction after all readers/writers are assignment-aware.
 -- Maintenance window required; never run alongside the legacy single-table writer.
+-- Takeaway sessions (table_id IS NULL) never hold a table assignment and are excluded from the preflight.
 LOCK TABLE public.live_dining_tables, public.dining_sessions,
     public.dining_session_table_assignments IN ACCESS EXCLUSIVE MODE;
 
@@ -18,7 +19,7 @@ BEGIN
     END IF;
     IF EXISTS (
         SELECT 1 FROM public.dining_sessions s
-        WHERE s.closed_at IS NULL AND NOT EXISTS (
+        WHERE s.closed_at IS NULL AND s.table_id IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM public.dining_session_table_assignments a
             WHERE a.session_id=s.id AND a.tenant_id=s.tenant_id
               AND a.outlet_id=s.outlet_id AND a.released_at IS NULL

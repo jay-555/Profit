@@ -1,7 +1,7 @@
 <section class="ops-page kitchen-board">
-  <app-operations-header heading="Kitchen display" [outlet]="scope()?.name || 'Select an outlet'"
+  <app-operations-header [compact]="true" heading="Kitchen display" [outlet]="scope()?.name || 'Select an outlet'"
     [detail]="history() ? 'Served tickets by station' : permissions.hasPermission('kot:update_status')
-      ? 'Start preparation, mark dishes ready and confirm service.' : 'View kitchen tickets by station.'"
+      ? 'Start cooking, mark dishes ready and confirm service.' : 'View kitchen tickets by station.'"
     [status]="!scope() ? '' : realtime.state() === 'subscribed' ? 'Live updates on' : 'Checking for new tickets every 30 seconds'"
     [disabled]="busy() || loading()" [action]="scope() ? 'Refresh kitchen' : ''" (refresh)="refresh()" />
 
@@ -19,7 +19,7 @@
         <div class="lane-switch" role="group" aria-label="Focus on ticket status">
           <button type="button" [attr.aria-pressed]="focusLane()===null" (click)="focusLane.set(null)">All</button>
           @for (status of lanes(); track status) {
-            <button type="button" [attr.aria-pressed]="focusLane()===status" (click)="focusLane.set(status)">{{status}} · {{visible(status).length}}{{more()[status]?'+':''}}</button>
+            <button type="button" [attr.aria-pressed]="focusLane()===status" (click)="focusLane.set(status)">{{laneLabel(status)}} · {{visible(status).length}}{{more()[status]?'+':''}}</button>
           }
         </div>
       }
@@ -29,14 +29,14 @@
         </button>
       </div>
     </div>
-    @if (error()) { <p role="alert" class="desk-alert is-error">{{ error() }}</p> }
-    @else if (loading() && !rows().length) { <p role="status">Loading kitchen tickets…</p> }
+    @if (error()) { <app-page-state kind="error" heading="Kitchen tickets could not load" [detail]="error()" actionLabel="Try again" (action)="refresh()" /> }
+    @else if (loading() && !rows().length) { <app-page-state kind="loading" heading="Loading kitchen tickets…" /> }
     @else {
       <div class="lanes" [class.history]="history() || !!focusLane()" [attr.aria-busy]="loading()">
         @for (lane of displayedLanes(); track lane) {
           @let tickets = visible(lane);
-          <section class="lane" [attr.aria-label]="lane" [attr.data-status]="lane">
-            <h2 class="ops-panel-title">{{ lane }} <span>{{ tickets.length }}{{ more()[lane] ? '+' : '' }}</span></h2>
+          <section class="lane" [attr.aria-label]="laneLabel(lane)" [attr.data-status]="lane">
+            <h2 class="ops-panel-title">{{ laneLabel(lane) }} <span>{{ tickets.length }}{{ more()[lane] ? '+' : '' }}</span></h2>
             @for (d of tickets; track d.ticket.id) {
               <article class="ops-panel">
                 <div class="ops-panel-head">
@@ -60,22 +60,14 @@
                   }
                   @if (lane !== 'served' && permissions.hasPermission('kot:update_status')) {
                     <button class="book-primary" type="button" [disabled]="busy() || loading()" (click)="transition(d)">
-                      {{ lane === 'queued' ? 'Start preparation' : lane === 'preparing' ? 'Mark ready' : 'Mark served' }}
+                      {{ lane === 'queued' ? 'Start cooking' : lane === 'preparing' ? 'Mark ready' : 'Mark served' }}
                     </button>
                   }
                 </div>
               </article>
-            } @empty { <p class="ops-panel ops-empty">No {{ lane }} tickets on this page.</p> }
+            } @empty { <p class="ops-panel ops-empty">No {{ laneLabel(lane).toLowerCase() }} tickets on this page.</p> }
             @if (offsets()[lane] || more()[lane]) {
-              @if (!history()) {
-        <div class="lane-switch" role="group" aria-label="Focus on ticket status">
-          <button type="button" [attr.aria-pressed]="focusLane()===null" (click)="focusLane.set(null)">All</button>
-          @for (status of lanes(); track status) {
-            <button type="button" [attr.aria-pressed]="focusLane()===status" (click)="focusLane.set(status)">{{status}} · {{visible(status).length}}{{more()[status]?'+':''}}</button>
-          }
-        </div>
-      }
-      <div class="book-actions">
+              <div class="book-actions">
                 <button type="button" [disabled]="busy() || offsets()[lane] === 0" (click)="page(lane,-1)">Previous</button>
                 <button type="button" [disabled]="busy() || !more()[lane]" (click)="page(lane,1)">Next</button>
               </div>

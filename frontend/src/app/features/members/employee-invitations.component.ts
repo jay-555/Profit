@@ -1,3 +1,4 @@
+import { ConfirmService } from '../../shared/ui/confirm.service';
 import { Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DatePipe } from '@angular/common';
@@ -85,13 +86,14 @@ import { CreateEmployeeInvitation, EmployeeInvitation, EmployeeInvitationsServic
  .employee-form .employee-check{display:flex;align-items:center;gap:.5rem;min-height:44px}
  .employee-form .employee-check input{width:auto;min-height:auto}
  .employee-list{display:grid;gap:.5rem;margin-top:1rem}
- .employee-invite{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.75rem;border:1px solid var(--desk-border,#ded9cf);padding:.75rem;border-radius:.5rem;overflow-wrap:anywhere}
+ .employee-invite{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.75rem;border:1px solid var(--desk-border,#DFE2EC);padding:.75rem;border-radius:.5rem;overflow-wrap:anywhere}
  .employee-invite p{margin:.25rem 0}
  button{min-height:44px}
  @media(max-width:767px){.employee-form{grid-template-columns:minmax(0,1fr)}.employee-invite{align-items:flex-start}}
  `]
 })
 export class EmployeeInvitationsComponent {
+ private readonly confirmDialog = inject(ConfirmService);
  private readonly api=inject(EmployeeInvitationsService);private readonly members=inject(TenantMembersService);
  private readonly tenant=inject(TenantService);private readonly auth=inject(AuthService);private readonly permissions=inject(PermissionService);
  readonly owner=computed(()=>this.permissions.isTenantOwner());
@@ -157,7 +159,8 @@ export class EmployeeInvitationsComponent {
  }
  async change(i:EmployeeInvitation,action:'cancel'|'expire'|'reconcile'|'retry'){
    const s=this.scope(),g=this.generation;if(!s||this.busy()||this.loading()||!this.options()?.intentEnabled)return;
-   if(!window.confirm(action==='cancel'?'Cancel this invitation? The employee will not be able to accept it.':action==='retry'?'Prepare a retry of a definite failed delivery? No email is sent yet.':'Update invitation status?'))return;
+   const prompt=action==='cancel'?{title:'Cancel this invitation?',message:'The employee will not be able to accept it.',confirmLabel:'Yes, cancel it',cancelLabel:'Keep it',tone:'danger' as const}:action==='retry'?{title:'Prepare a retry?',message:'This prepares a retry of a failed delivery. No email is sent yet.',confirmLabel:'Prepare retry'}:{title:'Update invitation status?',confirmLabel:'Update'};
+   if(!(await this.confirmDialog.ask(prompt)))return;
    this.busy.set(true);this.error.set('');this.notice.set('');this.historyId.set(null);this.events.set([]);
    try{const result=await this.api.change(i.id,i.version,action);if(this.current(g,s)){this.invitations.update(rows=>rows.map(x=>x.id===result.id?result:x));this.notice.set('Invitation status updated.');}}
    catch(e){if(this.current(g,s))this.error.set(extractApiErrorInfo(e).message+' Refresh before retrying.');}

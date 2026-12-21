@@ -41,9 +41,9 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
       color: var(--status-danger-ink);
     }
     .outlet-status.is-warn {
-      background: #fbf6ea;
-      border-color: #e7d7a8;
-      color: #6b4e16;
+      background: var(--status-warning-bg);
+      border-color: var(--status-warning-border);
+      color: var(--status-warning-ink);
     }
     @media (max-width: 768px) {
       .outlet-switcher select { flex: 1; width: 100%; }

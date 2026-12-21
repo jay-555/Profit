@@ -39,7 +39,7 @@ public sealed class OrdersController(IOrderRepository repository, ITenantContext
     [RequirePermission(Permissions.OrdersUpdate)]
     [RequirePermission(Permissions.MenuRead)]
     [RequirePermission(Permissions.TablesRead)]
-    public Task<IActionResult> OpenTakeaway(TakeawayOpenRequest request, CancellationToken ct)
+    public Task<IActionResult> OpenTakeaway(PosTakeawayOpenRequest request, CancellationToken ct)
         => RunData((t,o,u)=>repository.OpenTakeawayAsync(t,o,u,request,ct), OrderNotificationMutation.Create);
     [HttpPost("takeaway/merge")]
     [RequirePermission(Permissions.OrdersUpdate)]

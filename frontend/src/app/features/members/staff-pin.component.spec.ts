@@ -8,9 +8,9 @@ import { StaffPinComponent } from './staff-pin.component';
 describe('Staff PIN registration dialog', () => {
   let fixture: ComponentFixture<StaffPinComponent>;
   let http: HttpTestingController;
-  const roles = [{ id: 'waiter', label: 'Waiter' }, { id: 'owner', label: 'Owner' }];
+  const roles = [{ id: 'cashier', label: 'Cashier' }, { id: 'waiter', label: 'Waiter' }];
 
-  beforeEach(async () => {
+  async function configure(): Promise<void> {
     await TestBed.configureTestingModule({
       imports: [StaffPinComponent],
       providers: [
@@ -20,12 +20,16 @@ describe('Staff PIN registration dialog', () => {
       ]
     }).compileComponents();
     fixture = TestBed.createComponent(StaffPinComponent);
-    fixture.componentRef.setInput('roles', roles);
-    fixture.componentRef.setInput('directory', true);
     http = TestBed.inject(HttpTestingController);
+  }
+
+  beforeEach(async () => {
+    await configure();
+    fixture.componentRef.setInput('directory', true);
     fixture.detectChanges();
-    await fixture.whenStable();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin/roles').flush(roles);
     http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([]);
+    await fixture.whenStable();
     fixture.detectChanges();
   });
 
@@ -41,7 +45,8 @@ describe('Staff PIN registration dialog', () => {
     const dialog = fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;
     expect(dialog.open).toBeTrue();
     expect(form().querySelector('button[type=submit]')?.hasAttribute('disabled')).toBeTrue();
-    expect(fixture.nativeElement.textContent).not.toContain('Owner');
+    const options = [...form().querySelectorAll('select[name=role] option')].map(option => option.textContent?.trim());
+    expect(options).toEqual(['Choose a role', 'Cashier', 'Waiter']);
   });
 
   it('shows the employee ID and setup code, then hides them', async () => {
@@ -90,5 +95,42 @@ describe('Staff PIN registration dialog', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('dialog')?.textContent).toContain('Check PIN setup');
     expect((fixture.nativeElement.querySelector('dialog') as HTMLDialogElement).open).toBeTrue();
+  });
+
+  it('lets a manager register without loading or showing the PIN directory', async () => {
+    TestBed.resetTestingModule();
+    await configure();
+    fixture.componentRef.setInput('canManage', false);
+    fixture.detectChanges();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin/roles').flush([{ id: 'waiter', label: 'Waiter' }]);
+    http.expectNone(environment.apiBaseUrl + '/staff-pin');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('PIN accounts');
+    fixture.componentInstance.openRegister();
+    fixture.componentInstance.name = 'Ravi';
+    fixture.componentInstance.role = 'waiter';
+    fixture.componentInstance.outlet = 'outlet-1';
+    fixture.componentInstance.pin = '654321';
+    fixture.detectChanges();
+    const options = [...form().querySelectorAll('select[name=role] option')].map(option => option.textContent?.trim());
+    expect(options).toEqual(['Choose a role', 'Waiter']);
+    const pending = fixture.componentInstance.save();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush({ employeeId: 'EMP00000000AA', setupCode: 'FFFF0000FFFF0000' });
+    await pending;
+    http.expectNone(environment.apiBaseUrl + '/staff-pin');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('dialog')?.textContent).toContain('EMP00000000AA');
+  });
+
+  it('shows the API message when the role list is refused', async () => {
+    TestBed.resetTestingModule();
+    await configure();
+    fixture.componentRef.setInput('canManage', false);
+    fixture.detectChanges();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin/roles').flush({ detail: 'You do not have permission.' }, { status: 403, statusText: 'Forbidden' });
+    await fixture.whenStable();
+    expect(fixture.componentInstance.roles()).toEqual([]);
+    expect(fixture.componentInstance.error()).toContain('permission');
   });
 });

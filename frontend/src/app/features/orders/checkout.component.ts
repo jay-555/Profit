@@ -68,6 +68,9 @@ export class CheckoutComponent {
  readonly lookupError=signal('');
  readonly mayPreview=computed(()=>this.canCheckout()&&(!this.posMode()||(this.lookupState()==='absent'&&(this.kitchenReady()||!this.canReadKitchen()))));
  readonly busy=signal(false);readonly blocked=signal(false);readonly error=signal('');
+ /** Where the cashier is in the POS checkout: print the bill, take payment, then close the order. */
+ readonly step=computed<'bill'|'pay'|'done'>(()=>{const b=this.bill();if(this.completed())return 'done';if(!b)return 'bill';return b.status==='paid'&&this.ledger()?.status==='paid'?'done':'pay';});
+ private autoPreviewKey='';
  readonly audit=signal<AuditPage|null>(null);readonly auditBusy=signal(false);readonly auditError=signal('');
  readonly review=signal(false);readonly preview=signal<Preview|null>(null);readonly bill=signal<Bill|null>(null);readonly attempt=signal<Attempt|null>(null);
  readonly stalePreview=computed(()=>{const p=this.preview();return !!p&&p.orderVersion!==this.version();});
@@ -92,7 +95,16 @@ export class CheckoutComponent {
   if(!uuid.test(a.operationId)||!hash.test(a.previewFingerprint)||a.preview?.orderId!==this.orderId()||!Number.isSafeInteger(a.preview.expectedOrderVersion)||a.preview.expectedOrderVersion<0||!Array.isArray(a.preview.itemDiscounts)||a.preview.itemDiscounts.length||(a.preview.billDiscount!==null&&(!a.preview.billDiscount||!Number.isSafeInteger(a.preview.billDiscount.value)))||(a.billId!==undefined&&!uuid.test(a.billId)))throw Error('Invalid recovery');
   return a;
  }
- constructor(){effect(cleanup=>{const key=this.key();this.canCheckout();this.canCollect();this.canComplete();untracked(()=>{this.generation++;this.busy.set(false);this.auditBusy.set(false);this.settlementBusy.set(false);this.ledger.set(null);this.settlementReview.set(false);this.settlementError.set('');this.preview.set(null);this.bill.set(null);this.audit.set(null);this.auditError.set('');this.review.set(false);this.error.set('');this.blocked.set(false);this.attempt.set(null);this.lookupState.set('idle');this.lookupError.set('');try{this.attempt.set(this.read(key));}catch{this.blocked.set(true);this.error.set('Billing recovery storage unavailable or invalid. Issuance blocked.');}if(this.posMode()&&!this.blocked())void this.discover();});cleanup(()=>{this.generation++;});});}
+ constructor(){
+  // POS: once every ticket is served and no bill exists yet, show the bill straight away instead of waiting for a Preview click.
+  effect(()=>{
+   if(!this.posMode()||!this.mayPreview()||this.completed()||this.disabled())return;
+   if(this.preview()||this.bill()||this.attempt()||this.busy()||this.blocked()||this.error())return;
+   const key=this.key()+':'+this.version();
+   if(key===this.autoPreviewKey)return;
+   untracked(()=>{this.autoPreviewKey=key;void this.loadPreview();});
+  });
+  effect(cleanup=>{const key=this.key();this.canCheckout();this.canCollect();this.canComplete();untracked(()=>{this.generation++;this.busy.set(false);this.auditBusy.set(false);this.settlementBusy.set(false);this.ledger.set(null);this.settlementReview.set(false);this.settlementError.set('');this.preview.set(null);this.bill.set(null);this.audit.set(null);this.auditError.set('');this.review.set(false);this.error.set('');this.blocked.set(false);this.attempt.set(null);this.lookupState.set('idle');this.lookupError.set('');try{this.attempt.set(this.read(key));}catch{this.blocked.set(true);this.error.set('Billing recovery storage unavailable or invalid. Issuance blocked.');}if(this.posMode()&&!this.blocked())void this.discover();});cleanup(()=>{this.generation++;});});}
  private message(e: unknown): string {
   const info = extractApiErrorInfo(e);
   if (info.status === 0) {

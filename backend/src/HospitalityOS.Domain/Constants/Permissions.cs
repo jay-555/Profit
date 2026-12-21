@@ -7,6 +7,8 @@ public static class Permissions
 
     public const string MembersRead = "members:read";
     public const string MembersManage = "members:manage";
+    // Narrow grant: register PIN staff with frontline roles only, at the caller's own outlets.
+    public const string StaffRegister = "staff:register";
 
     public const string PropertiesRead = "properties:read";
     public const string PropertiesManage = "properties:manage";
@@ -16,6 +18,14 @@ public static class Permissions
 
     public const string GuestsRead = "guests:read";
     public const string GuestsManage = "guests:manage";
+
+    // CRM: the Customers page (list, profile, history) and editing profiles. The ticket uses guests:read/guests:manage.
+    public const string CustomersRead = "customers:read";
+    public const string CustomersManage = "customers:manage";
+    /// <summary>Download the customer list as CSV. Owner only by default; every export is logged.</summary>
+    public const string CustomersExport = "customers:export";
+    /// <summary>Erase a customer's personal data on request. Owner only by default; logged.</summary>
+    public const string CustomersErase = "customers:erase";
 
     public const string MenuRead = "menu:read";
     public const string MenuManage = "menu:manage";
@@ -79,6 +89,7 @@ public static class Permissions
         TenantManage,
         MembersRead,
         MembersManage,
+        StaffRegister,
         RolesRead,
         RolesManage,
         TablesRead,
@@ -100,6 +111,10 @@ public static class Permissions
         BookingsManage,
         GuestsRead,
         GuestsManage,
+        CustomersRead,
+        CustomersManage,
+        CustomersExport,
+        CustomersErase,
         MenuRead,
         MenuManage,
         MenuToggleAvailability,

@@ -80,8 +80,8 @@ public sealed partial class KotRepository
             string? placeLabel=null;
             await using(var cmd=Sql("""
                 SELECT o.session_id,
-                       CASE WHEN COALESCE(to_jsonb(s)->>'kind','dine-in')='takeaway'
-                         THEN 'Takeaway '||COALESCE(to_jsonb(s)->>'pickup_token','')
+                       CASE WHEN to_jsonb(s)->>'service_mode'='takeaway'
+                         THEN 'Takeaway '||COALESCE(to_jsonb(s)->>'token_number','')
                          ELSE COALESCE((
                            SELECT string_agg(d.label, ', ' ORDER BY d.label)
                            FROM public.dining_session_table_assignments a

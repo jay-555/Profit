@@ -3,12 +3,14 @@ import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtim
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { CurrencyPipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, NgZone, computed, effect, inject, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { environment } from '../../../environments/environment';
 import { PermissionService } from '../../core/auth/permission.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
+import { ReadyAlertsService } from '../../core/tenant/ready-alerts.service';
+import { StatusBadgeComponent } from '../../shared/ui/status-badge.component';
 import { ReadinessSummaryComponent } from '../setup/readiness-summary.component';
 
 interface DashboardHourlyPoint {
@@ -64,9 +66,9 @@ const TENDER_LABELS: Record<string, string> = {
   selector: 'app-dashboard',
   standalone: true,
   providers: [LiveTablesRealtimeService],
-  imports: [OperationsHeaderComponent, CurrencyPipe, RouterLink, ReadinessSummaryComponent],
+  imports: [OperationsHeaderComponent, CurrencyPipe, RouterLink, ReadinessSummaryComponent, StatusBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styleUrl: './dashboard.component.css',
+  styleUrls: ['./dashboard.component.css', './dashboard-actions.css'],
   templateUrl: './dashboard.component.html'
 })
 export class DashboardComponent {
@@ -86,6 +88,11 @@ export class DashboardComponent {
     'tenant:read', 'reports:read', 'billing:read'
   ]));
   readonly summary = signal<DashboardSummary | null>(null);
+  private shownTenant: string | null = null;
+  private readonly readyAlerts = inject(ReadyAlertsService);
+  /** Ticks every minute so "waiting over 20 minutes" stays current between refreshes. */
+  private readonly clock = signal(Date.now());
+  readonly alerts = computed(() => todayAlerts(this.summary(), this.readyAlerts.readyCount(), this.clock()));
   readonly collectedMinor = computed(() =>
     this.summary()?.tenderMix.reduce((sum, entry) => sum + entry.amountMinor, 0) ?? 0
   );
@@ -96,6 +103,8 @@ export class DashboardComponent {
   private readonly realtime=inject(LiveTablesRealtimeService);
   private readonly auth=inject(AuthService);
   constructor() {
+    const tick = inject(NgZone).runOutsideAngular(() => setInterval(() => this.clock.set(Date.now()), 60000));
+    inject(DestroyRef).onDestroy(() => clearInterval(tick));
     effect(cleanup=>{
       const tenant=this.tenant.activeTenantId(), outlet=this.selection()?.id, user=this.auth.user()?.id;
       if(!tenant || !outlet || !user || !this.canRead())return;
@@ -111,7 +120,10 @@ export class DashboardComponent {
       this.revision();
       const tenantId = this.tenant.activeTenantId();
       const outletId = this.selection()?.id ?? null;
-      this.summary.set(null);
+      // A refresh for the same outlet keeps today's figures on screen until the new ones arrive.
+      const shown = untracked(() => this.summary());
+      if (!shown || shown.outletId !== outletId || !tenantId || tenantId !== this.shownTenant) this.summary.set(null);
+      this.shownTenant = tenantId;
       this.error.set('');
       this.loading.set(false);
       if (!tenantId || !outletId || !this.http || this.switching() || !this.canRead()) return;
@@ -159,4 +171,39 @@ export class DashboardComponent {
     const max = Math.max(...points.map(p => p.revenueMinor), 1);
     return Math.max(0, Math.round((revenueMinor / max) * 100));
   }
+}
+
+export const SLOW_ORDER_MINUTES = 20;
+export interface TodayAlert { key: string; tone: 'success' | 'warning' | 'danger'; title: string; detail: string; link: string; action: string; }
+
+/** Turns today's figures into the short "needs attention" list at the top of Today. */
+export function todayAlerts(summary: Pick<DashboardSummary, 'liveTickets' | 'lowStockCount'> | null, liveReady: number | null, now: number): TodayAlert[] {
+  if (!summary) return [];
+  const alerts: TodayAlert[] = [];
+  const tickets = summary.liveTickets ?? [];
+  const ready = tickets.filter(t => t.kitchenStatus === 'ready');
+  const readyCount = liveReady ?? ready.length;
+  if (readyCount > 0) {
+    const tables = tableList(ready.map(t => t.tableLabel));
+    alerts.push({ key: 'ready', tone: 'success', title: `${readyCount} ${readyCount === 1 ? 'order' : 'orders'} ready to serve`,
+      detail: tables || 'Waiting at the pass', link: '/kitchen', action: 'Open kitchen' });
+  }
+  const slow = tickets.filter(t => (t.kitchenStatus === 'queued' || t.kitchenStatus === 'preparing') &&
+    now - Date.parse(t.createdAt) > SLOW_ORDER_MINUTES * 60000);
+  if (slow.length) {
+    alerts.push({ key: 'slow', tone: 'danger', title: `${slow.length} ${slow.length === 1 ? 'order' : 'orders'} waiting over ${SLOW_ORDER_MINUTES} min`,
+      detail: tableList(slow.map(t => t.tableLabel)) || 'Check the kitchen board', link: '/kitchen', action: 'Check kitchen' });
+  }
+  if (summary.lowStockCount > 0) {
+    alerts.push({ key: 'stock', tone: 'warning', title: `${summary.lowStockCount} ${summary.lowStockCount === 1 ? 'item' : 'items'} low on stock`,
+      detail: 'Restock before the next rush', link: '/inventory', action: 'Open inventory' });
+  }
+  return alerts;
+}
+
+function tableList(labels: string[]): string {
+  const named = labels.filter(Boolean);
+  if (!named.length) return '';
+  const shown = named.slice(0, 3).join(', ') + (named.length > 3 ? ` and ${named.length - 3} more` : '');
+  return (named.length === 1 ? 'Table ' : 'Tables ') + shown;
 }

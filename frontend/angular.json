@@ -22,7 +22,8 @@
             "assets": [],
             "styles": [
               "src/styles.css",
-              "src/desk.css"
+              "src/desk.css",
+              "src/ui-kit.css"
             ],
             "scripts": []
           },
@@ -101,7 +102,8 @@
             "assets": [],
             "styles": [
               "src/styles.css",
-              "src/desk.css"
+              "src/desk.css",
+              "src/ui-kit.css"
             ],
             "scripts": []
           }

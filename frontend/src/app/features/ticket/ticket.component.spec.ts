@@ -1,0 +1,278 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { of, throwError } from 'rxjs';
+import { AuthService } from '../../core/auth/auth.service';
+import { PermissionService } from '../../core/auth/permission.service';
+import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
+import { LiveTablesService } from '../../core/tenant/live-tables.service';
+import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
+import { TenantService } from '../../core/tenant/tenant.service';
+import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { TicketComponent } from './ticket.component';
+import { CART_STORAGE } from './ticket.store';
+
+const category = { id: 'c1', tenantId: 't', name: 'Mains', isActive: true, archivedAt: null, sortOrder: 1 };
+const item = (id: string, name: string, extra = {}) => ({ id, tenantId: 't', categoryId: 'c1', name, description: null, dietaryType: 'veg', basePrice: 120,
+  isAvailable: true, archivedAt: null, variants: [], modifierGroups: [], outletOverrides: [], ...extra });
+
+describe('Table ticket screen', () => {
+  let fixture: ComponentFixture<TicketComponent>;
+  let http: HttpTestingController;
+  let floorFails = false;
+  let takeawayReads = 0;
+  const grants = signal<string[]>(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']);
+
+  const round = (status: string) => ({ orderId: 'r1', kotNumber: 1, status: 'confirmed', sentBy: 'u', sentAt: null, kitchenTickets: [{ id: 'kt1', stationId: 'st', stationName: 'Tandoor', status: 'queued', version: 0 }], prints: [{ ticketId: 'kt1', jobs: 1, lastStatus: 'queued', lastAt: '2026-12-20T10:00:00Z' }],
+    lines: [{ itemId: 'it1', menuItemId: 'i1', variantId: null, itemName: 'Dal Tadka', variantName: null, quantity: 2, notes: null, modifiers: [], modifierOptionIds: [], lineTotal: 240, kitchenStatus: status }],
+    cancellations: [{ itemId: 'it0', itemName: 'Masala Chaas', quantity: 1, reasonCode: 'changed_mind', note: null, outcome: 'no_charge', kitchenStatus: 'queued', at: '2026-12-20T10:00:00Z', requestedBy: 'u' }] });
+
+  async function open(kitchenStatus = '', extra: unknown[] = [], menuFailure = 0) {
+    grants.set(grants());
+    TestBed.configureTestingModule({
+      imports: [TicketComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+        { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ sessionId: 's1' }) }, paramMap: of(convertToParamMap({ sessionId: 's1' })) } },
+        { provide: PermissionService, useValue: { hasAllPermissions: (p: string[]) => p.every(x => grants().includes(x)), hasPermission: (p: string) => grants().includes(p) } },
+        { provide: TenantService, useValue: { activeTenant: () => ({ tenantId: 't' }) } },
+        { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'o', tenantId: 't', isActive: true }) } },
+        { provide: AuthService, useValue: { user: () => ({ id: 'u' }) } },
+        { provide: LiveTablesService, useValue: { get: () => floorFails ? throwError(() => ({ status: 503 })) : of([{ tableId: 'x', areaId: 'a', areaName: 'Patio', label: 'T4', seats: 4, status: 'occupied', version: 1, sessionId: 's1', guestCount: 3 }]), readTakeaways: () => { takeawayReads++; return of([]); } } },
+        { provide: CART_STORAGE, useValue: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }],
+    });
+    TestBed.overrideProvider(LiveTablesRealtimeService, { useValue: { connect: () => () => {} } });
+    http = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(TicketComponent);
+    fixture.detectChanges();
+    await Promise.resolve();
+    http.expectOne(r => r.url.endsWith('/dining/sessions/s1/ticket')).flush({ sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 0, subtotal: 0, unsentDraftCount: 0, rounds: [...(kitchenStatus ? [round(kitchenStatus)] : []), ...extra] });
+    if (menuFailure) {
+      http.expectOne(r => r.url.endsWith('/menu/categories')).flush('no', { status: menuFailure, statusText: 'Forbidden' });
+      fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+      return;
+    }
+    http.expectOne(r => r.url.endsWith('/menu/categories')).flush([category]);
+    http.expectOne(r => r.url.endsWith('/menu/items')).flush([item('i1', 'Dal Tadka'), item('i2', 'Sold Out Curry', { isAvailable: false })]);
+    http.expectOne(r => r.url.endsWith('/orders/effective-prices')).flush({ variants: [], options: [] });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+  const text = () => (fixture.nativeElement as HTMLElement).textContent ?? '';
+  const button = (label: string) => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button, a')).find(b => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
+
+  afterEach(() => { floorFails = false; takeawayReads = 0; grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']); });
+
+  it('says which menu call was refused when a login cannot read the menu', async () => {
+    await open('', [], 403);
+    expect(text()).toContain('The menu could not be loaded');
+    expect(text()).toContain('403 menu/categories');
+    expect(text()).toContain('not allowed');
+  });
+
+  it('still shows the menu when the table list cannot be read', async () => {
+    floorFails = true;
+    await open();
+    expect(text()).toContain('Dal Tadka');
+    expect(text()).not.toContain('could not be loaded');
+  });
+
+  it('shows the table, the menu and the two send buttons, with KOT & Print as the main one', async () => {
+    await open();
+    expect(text()).toContain('T4');
+    expect(text()).toContain('Patio');
+    expect(text()).toContain('Dal Tadka');
+    expect(button('KOT')).toBeTruthy();
+    expect(button('KOT & Print')?.classList).toContain('tk-primary');
+  });
+  it('keeps both send buttons off until something is added, then adds a dish with one tap', async () => {
+    await open();
+    expect(button('KOT')!.disabled).toBeTrue();
+    (Array.from(fixture.nativeElement.querySelectorAll('.tk-dish')) as HTMLButtonElement[]).find(b => b.textContent?.includes('Dal Tadka'))!.click();
+    fixture.detectChanges();
+    expect(button('KOT')!.disabled).toBeFalse();
+    expect(text()).toContain('Total');
+  });
+  it('does not let a sold-out dish be added', async () => {
+    await open();
+    const sold = (Array.from(fixture.nativeElement.querySelectorAll('.tk-dish')) as HTMLButtonElement[]).find(b => b.textContent?.includes('Sold Out'))!;
+    expect(sold.disabled).toBeTrue();
+    expect(sold.textContent).toContain('Sold out');
+  });
+  it('sends the new items with a print request when KOT & Print is tapped', async () => {
+    await open();
+    (fixture.nativeElement.querySelector('.tk-dish') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    button('KOT & Print')!.click();
+    const req = http.expectOne(r => r.url.endsWith('/dining/sessions/s1/rounds'));
+    expect(req.request.body.print).toBeTrue();
+    expect(req.request.body.lines.length).toBe(1);
+    req.flush({ replayed: false, ticket: { sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 120, unsentDraftCount: 0, rounds: [] } }, { status: 201, statusText: 'Created' });
+  });
+  const addDal = () => { (fixture.nativeElement.querySelector('.tk-dish') as HTMLButtonElement).click(); fixture.detectChanges(); };
+  const q = <T extends Element>(sel: string) => (fixture.nativeElement as HTMLElement).querySelector(sel) as unknown as T;
+
+  it('does not ask for takeaway tokens when the ticket belongs to a table', async () => {
+    await open();
+    expect(takeawayReads).toBe(0);
+    expect(text()).toContain('T4');
+  });
+  it('removes an item with one tap on the cross, keeping minus and plus', async () => {
+    await open();
+    addDal();
+    expect(q<HTMLButtonElement>('button[aria-label="One less Dal Tadka"]')).toBeTruthy();
+    expect(q<HTMLButtonElement>('button[aria-label="One more Dal Tadka"]')).toBeTruthy();
+    q<HTMLButtonElement>('button.tk-x').click();
+    fixture.detectChanges();
+    expect(text()).toContain('Tap a dish to add it.');
+  });
+  it('lets staff type the quantity and puts the old number back when it is not a whole number from 1 to 99', async () => {
+    await open();
+    addDal();
+    const input = () => q<HTMLInputElement>('input.tk-qty');
+    input().value = '12'; input().dispatchEvent(new Event('change')); fixture.detectChanges();
+    expect(input().value).toBe('12');
+    expect(text()).toContain('1,440');
+    input().value = '0'; input().dispatchEvent(new Event('change')); fixture.detectChanges();
+    expect(input().value).toBe('12');
+    input().value = '2.5'; input().dispatchEvent(new Event('change')); fixture.detectChanges();
+    expect(input().value).toBe('12');
+    input().value = '120'; input().dispatchEvent(new Event('change')); fixture.detectChanges();
+    expect(input().value).toBe('12');
+  });
+  it('keeps the note box and chips off the row and opens a Notes dialog with a dropdown and free text', async () => {
+    await open();
+    addDal();
+    expect(q('.tk-line .tk-chips')).toBeNull();
+    expect(q('.tk-notes')).toBeNull();
+    const notes = Array.from(fixture.nativeElement.querySelectorAll('button.tk-note-icon') as NodeListOf<HTMLButtonElement>).find(b => b.getAttribute('aria-label') === 'Note for Dal Tadka')!;
+    notes.click(); fixture.detectChanges();
+    const select = q<HTMLSelectElement>('app-modal select');
+    expect(Array.from(select.options).map(o => o.text)).toContain('Less spicy');
+    select.value = 'Less spicy'; select.dispatchEvent(new Event('change')); fixture.detectChanges();
+    const area = q<HTMLTextAreaElement>('app-modal textarea');
+    expect(area.value).toBe('Less spicy');
+    area.value = 'Less spicy, table near window'; area.dispatchEvent(new Event('input')); fixture.detectChanges();
+    button('Done')!.click(); fixture.detectChanges();
+    expect(text()).toContain('Less spicy, table near window');
+    expect(q('.tk-line .tk-note-icon.on')).toBeTruthy();
+    expect(text()).not.toContain('Repeat last round');
+  });
+  it('sends one note per dish and one note for the whole order', async () => {
+    await open();
+    addDal();
+    const noteBtn = (label: string) => fixture.nativeElement.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement;
+    const write = (value: string) => { const a = q<HTMLTextAreaElement>('app-modal textarea'); a.value = value; a.dispatchEvent(new Event('input')); fixture.detectChanges(); button('Done')!.click(); fixture.detectChanges(); };
+    noteBtn('Note for Dal Tadka').click(); fixture.detectChanges(); write('No onion');
+    noteBtn('Note for the whole order').click(); fixture.detectChanges(); write('Birthday table');
+    button('KOT & Print')!.click();
+    const req = http.expectOne(r => r.url.endsWith('/dining/sessions/s1/rounds'));
+    expect(req.request.body.lines[0].notes).toBe('No onion | ORDER: Birthday table');
+    req.flush({ replayed: false, ticket: { sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 120, unsentDraftCount: 0, rounds: [] } }, { status: 201, statusText: 'Created' });
+  });
+  it('hides send buttons from staff who cannot create orders and kitchen tickets', async () => {
+    grants.set(['orders:read', 'menu:read', 'tables:read']);
+    await open();
+    expect(button('KOT')).toBeUndefined();
+    expect(button('KOT & Print')).toBeUndefined();
+    expect(button('Bill')).toBeUndefined();
+  });
+  it('keeps the old cluttered controls off the screen', async () => {
+    await open();
+    for (const gone of ['Save', 'Confirm order', 'Draft', 'Version', 'Audit', 'Cancel order', 'Previous page', 'Next page', 'Dispatch'])
+      expect(text()).not.toContain(gone);
+  });
+  it('lists a cancelled dish struck through with its reason', async () => {
+    await open('queued');
+    expect(text()).toContain('Masala Chaas');
+    expect(text()).toContain('Guest changed mind');
+    expect(text()).toContain('not charged');
+  });
+  it('shows the print state and queues a reprint for staff who can send', async () => {
+    await open('queued');
+    expect(text()).toContain('Print queued');
+    button('Reprint')!.click();
+    const req = http.expectOne(r => r.url.endsWith('/dining/kot-tickets/kt1/reprint'));
+    expect(req.request.body.operationId).toBeTruthy();
+    req.flush({ replayed: false, ticket: { sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 3, subtotal: 0, unsentDraftCount: 0, rounds: [] } }, { status: 200, statusText: 'OK' });
+  });
+  it('hides Reprint from staff who cannot send to the kitchen', async () => {
+    grants.set(['orders:read', 'menu:read', 'tables:read']);
+    await open('queued');
+    expect(button('Reprint')).toBeUndefined();
+  });
+  it('lets a waiter cancel before cooking with just a reason and no manager approval', async () => {
+    grants.set([...grants(), 'orders:update']);
+    await open('queued');
+    button('Cancel')!.click();
+    fixture.detectChanges();
+    expect(text()).toContain('Why?');
+    expect(text()).not.toContain('Manager approval');
+    expect(text()).not.toContain('Charge the guest');
+  });
+  it('asks for a manager approval and the charge choice once cooking has started', async () => {
+    grants.set([...grants(), 'orders:update']);
+    await open('preparing');
+    button('Cancel')!.click();
+    fixture.detectChanges();
+    expect(text()).toContain('Manager approval');
+    expect(text()).toContain('Charge the guest');
+  });
+  it('does not ask a manager who holds the cancel right to approve their own cancel', async () => {
+    grants.set([...grants(), 'orders:update', 'orders:cancel']);
+    await open('preparing');
+    button('Cancel')!.click();
+    fixture.detectChanges();
+    expect(text()).not.toContain('Manager approval');
+  });
+  it('sends the cancel with the reason and the approver, then closes', async () => {
+    grants.set([...grants(), 'orders:update']);
+    await open('preparing');
+    button('Cancel')!.click();
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    (root.querySelector('input[name="cancel-reason"]') as HTMLInputElement).dispatchEvent(new Event('change'));
+    const [employee, pin] = Array.from(root.querySelectorAll('input[type="text"], input[type="password"]')).filter(i => (i as HTMLInputElement).closest('fieldset')?.textContent?.includes('Manager approval')) as HTMLInputElement[];
+    employee.value = 'EMP-7'; employee.dispatchEvent(new Event('input'));
+    pin.value = '123456'; pin.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    button('Cancel item')!.click();
+    const req = http.expectOne(r => r.url.endsWith('/dining/order-items/it1/cancel'));
+    expect(req.request.body).toEqual(jasmine.objectContaining({ quantity: 2, reasonCode: 'changed_mind', outcome: 'no_charge', approverEmployeeId: 'EMP-7', approverPin: '123456' }));
+    req.flush({ replayed: false, ticket: { sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 2, subtotal: 0, unsentDraftCount: 0, rounds: [] } }, { status: 200, statusText: 'OK' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(text()).not.toContain('Manager approval');
+  });
+  it('lists older unsent items on the table and sends them to the kitchen', async () => {
+    const older = { orderId: 'old1', kotNumber: 0, status: 'draft', sentBy: 'u', sentAt: null, kitchenTickets: [], prints: [], cancellations: [],
+      lines: [{ itemId: 'o1', menuItemId: 'i1', variantId: null, itemName: 'Paneer Tikka', variantName: null, quantity: 3, notes: null, modifiers: [], modifierOptionIds: [], lineTotal: 450, kitchenStatus: 'queued' }] };
+    await open('preparing', [older]);
+    expect(text()).toContain('Not sent yet');
+    expect(text()).toContain('3 × Paneer Tikka');
+    expect(text()).toContain('KOT #1');
+    expect(text()).not.toContain('KOT #0');
+    const kot = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.tk-older button')).find(b => b.textContent?.trim() === 'KOT & Print') as HTMLButtonElement;
+    kot.click();
+    const req = http.expectOne(r => r.url.endsWith('/dining/sessions/s1/rounds/old1/send'));
+    expect(req.request.body).toEqual({ print: true });
+    req.flush({ replayed: false, ticket: { sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 5, subtotal: 450, unsentDraftCount: 0, rounds: [{ ...older, status: 'confirmed', kotNumber: 2 }] } }, { status: 201, statusText: 'Created' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(text()).not.toContain('Not sent yet');
+    expect(text()).toContain('KOT #2');
+  });
+  it('shows a plain access message instead of the screen without read access', async () => {
+    grants.set(['menu:read']);
+    TestBed.configureTestingModule({ imports: [TicketComponent], providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+      { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ sessionId: 's1' }) }, paramMap: of(convertToParamMap({ sessionId: 's1' })) } },
+      { provide: PermissionService, useValue: { hasAllPermissions: () => false, hasPermission: () => false } },
+      { provide: TenantService, useValue: { activeTenant: () => null } }, { provide: OutletSelectionService, useValue: { selected: () => null } },
+      { provide: AuthService, useValue: { user: () => null } }] });
+    const f = TestBed.createComponent(TicketComponent);
+    f.detectChanges();
+    expect(f.nativeElement.textContent).toContain('do not have access');
+  });
+});

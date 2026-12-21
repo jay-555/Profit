@@ -7,6 +7,72 @@ namespace HospitalityOS.Infrastructure.Persistence;
 public sealed partial class LiveDiningRepository(IConfiguration configuration) : ILiveDiningRepository
 {
     private NpgsqlConnection Connection() => new(configuration.GetConnectionString("DefaultConnection") ?? throw new InvalidOperationException("Missing database connection"));
+    /// <summary>
+    /// Finds the open session of a table, or opens one (1 guest) when the table is free. Used by the first KOT so the table opens and
+    /// the items are sent in one transaction. The caller holds the outlet lock; the table rows are locked here, so two devices
+    /// sending to the same free table end up on the same session.
+    /// </summary>
+    internal static async Task<(Guid Session,string? Code,string? Error)> EnsureTableSessionAsync(NpgsqlConnection c,NpgsqlTransaction tx,
+        Guid tenant,Guid outlet,Guid actor,Guid table,bool consolidated,CancellationToken ct)
+    {
+        await using(var lockTable=Command(c,tx,"SELECT d.seats FROM public.dining_tables d JOIN public.dining_areas a ON a.id=d.area_id AND a.outlet_id=d.outlet_id WHERE d.id=@table AND d.outlet_id=@outlet FOR UPDATE OF d",tenant,outlet,actor,table))
+            if(await lockTable.ExecuteScalarAsync(ct) is null) return (default,"table_not_found","Table not found.");
+        await using(var init=Command(c,tx,"INSERT INTO public.live_dining_tables(table_id,tenant_id,outlet_id) VALUES(@table,@tenant,@outlet) ON CONFLICT(table_id) DO NOTHING",tenant,outlet,actor,table))
+            await init.ExecuteNonQueryAsync(ct);
+        string status; Guid? current;
+        await using(var read=Command(c,tx,"""
+            SELECT l.status,
+                   (SELECT x.session_id FROM public.dining_session_table_assignments x
+                     WHERE x.table_id=l.table_id AND x.tenant_id=@tenant AND x.outlet_id=@outlet AND x.released_at IS NULL LIMIT 1)
+            FROM public.live_dining_tables l WHERE l.table_id=@table AND l.tenant_id=@tenant AND l.outlet_id=@outlet FOR UPDATE OF l
+            """,tenant,outlet,actor,table))
+        await using(var rd=await read.ExecuteReaderAsync(ct)){
+            if(!await rd.ReadAsync(ct)) return (default,"table_not_found","Table not found.");
+            status=rd.GetString(0); current=rd.IsDBNull(1)?null:rd.GetGuid(1);
+        }
+        if(current is { } existing) return (existing,null,null);
+        if(status!="available") return (default,"table_unavailable","This table is not free. Mark it ready first.");
+        // Older data can leave an open session on a table the floor shows as free (its seat assignment was released).
+        // A session that holds orders is taken back so nothing is lost; an empty one is closed so the table can open cleanly.
+        Guid? orphan; bool orphanHasOrders;
+        await using(var find=Command(c,tx,"""
+            SELECT s.id,EXISTS(SELECT 1 FROM public.restaurant_orders o WHERE o.session_id=s.id AND o.status<>'cancelled')
+            FROM public.dining_sessions s
+            WHERE s.table_id=@table AND s.tenant_id=@tenant AND s.outlet_id=@outlet AND s.closed_at IS NULL AND s.service_mode='dine_in'
+            ORDER BY s.opened_at LIMIT 1 FOR UPDATE OF s
+            """,tenant,outlet,actor,table))
+        await using(var rd=await find.ExecuteReaderAsync(ct)){
+            orphan=null;orphanHasOrders=false;
+            if(await rd.ReadAsync(ct)){orphan=rd.GetGuid(0);orphanHasOrders=rd.GetBoolean(1);}
+        }
+        if(orphan is { } stale){
+            if(orphanHasOrders){
+                await using(var assign=Command(c,tx,"INSERT INTO public.dining_session_table_assignments(session_id,table_id,tenant_id,outlet_id,assigned_by) VALUES(@session,@table,@tenant,@outlet,@actor)",tenant,outlet,actor,table)){
+                    assign.Parameters.AddWithValue("session",stale); await assign.ExecuteNonQueryAsync(ct);
+                }
+                await using(var occupy=Command(c,tx,"UPDATE public.live_dining_tables SET status='occupied',version=version+1,updated_at=now() WHERE table_id=@table AND tenant_id=@tenant AND outlet_id=@outlet",tenant,outlet,actor,table))
+                    await occupy.ExecuteNonQueryAsync(ct);
+                return (stale,null,null);
+            }
+            await using var close=Command(c,tx,"UPDATE public.dining_sessions SET closed_at=now(),closed_by=@actor WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL",tenant,outlet,actor,table);
+            close.Parameters.AddWithValue("session",stale); await close.ExecuteNonQueryAsync(ct);
+        }
+        await using var insert=Command(c,tx,consolidated
+            ? "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,billing_mode) VALUES(@tenant,@outlet,@table,1,@actor,'session') RETURNING id"
+            : "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tenant,@outlet,@table,1,@actor) RETURNING id",tenant,outlet,actor,table);
+        var session=(Guid)(await insert.ExecuteScalarAsync(ct))!;
+        await using(var assign=Command(c,tx,"INSERT INTO public.dining_session_table_assignments(session_id,table_id,tenant_id,outlet_id,assigned_by) VALUES(@session,@table,@tenant,@outlet,@actor)",tenant,outlet,actor,table)){
+            assign.Parameters.AddWithValue("session",session); await assign.ExecuteNonQueryAsync(ct);
+        }
+        await using(var update=Command(c,tx,"UPDATE public.live_dining_tables SET status='occupied',version=version+1,updated_at=now() WHERE table_id=@table AND tenant_id=@tenant AND outlet_id=@outlet",tenant,outlet,actor,table))
+            if(await update.ExecuteNonQueryAsync(ct)!=1) return (default,"round_conflict","The table changed while opening. Send again.");
+        return (session,null,null);
+    }
+
+    /// <summary>True when new tables for this outlet open in one-bill (session) billing mode.</summary>
+    internal bool TableBillOpening(Guid tenant,Guid outlet) =>
+        string.Equals(configuration[$"Billing:Policies:{tenant:D}:{outlet:D}:TableBillEnabled"],"true",StringComparison.OrdinalIgnoreCase);
+
     private static NpgsqlCommand Command(NpgsqlConnection c, NpgsqlTransaction tx, string sql, Guid tenant, Guid outlet, Guid actor, Guid table = default)
     {
         var cmd = new NpgsqlCommand(sql,c,tx);
@@ -18,21 +84,47 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
         exception.SqlState == PostgresErrorCodes.UndefinedFunction
         && exception.MessageText.Contains("effective_permissions", StringComparison.Ordinal);
 
-    internal static async Task Authorize(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,string permission,CancellationToken ct)
+    internal static Task Authorize(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,string permission,CancellationToken ct)
+        => AuthorizeAll(c,tx,tenant,outlet,actor,[permission],ct);
+
+    // Databases (by connection string) where the outlet-scoped permission function has answered. There the tenant guard and the
+    // permission check go out as one batch: one round trip instead of four. Older databases keep the savepoint fallback below.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,bool> outletPermissionsAvailable=new();
+
+    /// <summary>Checks that the actor holds every one of <paramref name="permissions"/> in this outlet.</summary>
+    internal static async Task AuthorizeAll(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,string[] permissions,CancellationToken ct)
     {
-        if (!Permissions.All.Contains(permission)) throw new LiveDiningAccessException();
+        if (permissions.Length == 0 || permissions.Any(p => !Permissions.All.Contains(p))) throw new LiveDiningAccessException();
         // Role/override/assignment mutations through the application lock the tenant
         // exclusively. Acquire the shared tenant lock BEFORE evaluating permissions,
         // so a READ COMMITTED request queued behind revocation sees the new grants.
-        await using(var guard=Command(c,tx,"SELECT id FROM public.tenants WHERE id=@tenant AND is_active FOR SHARE",tenant,outlet,actor))
-            if(await guard.ExecuteScalarAsync(ct) is null) throw new LiveDiningAccessException();
+        // A batch runs its statements in order, each with its own snapshot, so this still holds when they share a round trip.
+        const string guardSql = "SELECT id FROM public.tenants WHERE id=@tenant AND is_active FOR SHARE";
         const string membershipPermissions = "hospitality_private.effective_permissions(m.id)";
         const string outletPermissions = "hospitality_private.effective_permissions(m.id, o.id)";
+        if (outletPermissionsAvailable.ContainsKey(c.ConnectionString))
+        {
+            await using var batch = new NpgsqlBatch(c, tx);
+            var guard = new NpgsqlBatchCommand(guardSql);
+            guard.Parameters.AddWithValue("tenant", tenant);
+            batch.BatchCommands.Add(guard);
+            var check = new NpgsqlBatchCommand(PermissionSql(outletPermissions));
+            AddPermissionParameters(check.Parameters);
+            batch.BatchCommands.Add(check);
+            await using var rd = await batch.ExecuteReaderAsync(ct);
+            if (!await rd.ReadAsync(ct)) throw new LiveDiningAccessException();
+            if (!await rd.NextResultAsync(ct) || !await rd.ReadAsync(ct)) throw new LiveDiningAccessException();
+            return;
+        }
+
+        await using(var guard=Command(c,tx,guardSql,tenant,outlet,actor))
+            if(await guard.ExecuteScalarAsync(ct) is null) throw new LiveDiningAccessException();
         await tx.SaveAsync("live_perm", ct);
         try
         {
             if (!await HasPermission(outletPermissions)) throw new LiveDiningAccessException();
             await tx.ReleaseAsync("live_perm", ct);
+            outletPermissionsAvailable.TryAdd(c.ConnectionString, true);
         }
         catch (PostgresException ex) when (OutletScopedPermissionsMissing(ex))
         {
@@ -43,22 +135,32 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
 
         async Task<bool> HasPermission(string permissionsCall)
         {
-            await using var cmd = Command(c, tx, $"""
-                SELECT 1 FROM public.tenants t JOIN public.outlets o ON o.tenant_id=t.id
-                JOIN public.tenant_members m ON m.tenant_id=t.id
-                JOIN public.tenant_roles r ON r.id=m.role_id AND r.tenant_id=m.tenant_id
-                WHERE t.id=@tenant AND t.is_active AND o.id=@outlet AND o.is_active
-                  AND m.user_id=@actor AND m.is_active
-                  AND @permission = ANY({permissionsCall})
-                  AND (m.role='owner' OR EXISTS (
-                      SELECT 1 FROM public.staff_outlet_assignments a
-                      WHERE a.tenant_id=t.id AND a.member_id=m.id AND a.outlet_id=o.id
-                  ))
-                FOR SHARE OF o,m,r
-                """, tenant, outlet, actor);
-            cmd.Parameters.AddWithValue("permission", permission);
+            await using var cmd = new NpgsqlCommand(PermissionSql(permissionsCall), c, tx);
+            AddPermissionParameters(cmd.Parameters);
             return await cmd.ExecuteScalarAsync(ct) is not null;
         }
+
+        void AddPermissionParameters(NpgsqlParameterCollection parameters)
+        {
+            parameters.AddWithValue("tenant", tenant);
+            parameters.AddWithValue("outlet", outlet);
+            parameters.AddWithValue("actor", actor);
+            parameters.AddWithValue("permissions", permissions);
+        }
+
+        static string PermissionSql(string permissionsCall) => $"""
+            SELECT 1 FROM public.tenants t JOIN public.outlets o ON o.tenant_id=t.id
+            JOIN public.tenant_members m ON m.tenant_id=t.id
+            JOIN public.tenant_roles r ON r.id=m.role_id AND r.tenant_id=m.tenant_id
+            WHERE t.id=@tenant AND t.is_active AND o.id=@outlet AND o.is_active
+              AND m.user_id=@actor AND m.is_active
+              AND @permissions <@ {permissionsCall}
+              AND (m.role='owner' OR EXISTS (
+                  SELECT 1 FROM public.staff_outlet_assignments a
+                  WHERE a.tenant_id=t.id AND a.member_id=m.id AND a.outlet_id=o.id
+              ))
+            FOR SHARE OF o,m,r
+            """;
     }
     public async Task<IReadOnlyList<LiveTableDto>> ReadAsync(Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
     {
@@ -120,9 +222,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             await using var c=Connection(); await c.OpenAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
             if (scopedOpen)
             {
-                await Authorize(c,tx,tenant,outlet,actor,Permissions.TablesRead,ct);
-                await Authorize(c,tx,tenant,outlet,actor,Permissions.DiningOpenSession,ct);
-                await Authorize(c,tx,tenant,outlet,actor,Permissions.DiningCustomerAttach,ct);
+                await AuthorizeAll(c,tx,tenant,outlet,actor,[Permissions.TablesRead,Permissions.DiningOpenSession,Permissions.DiningCustomerAttach],ct);
             }
             else
             {
@@ -196,7 +296,12 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             var next=LiveDiningRules.Next(status,action,active);
             if(current!=version || next is null) return new(409,"Table changed or transition is invalid. Refresh and retry.");
             if(action==LiveTableAction.Open) {
-                var consolidated = deskOpening || (scopedOpen && IsEnabled($"Billing:Policies:{tenant:D}:{outlet:D}:SessionOpeningEnabled"));
+                // Tables open in session billing mode (one bill for the whole table) when the desk seats the table,
+                // when the outlet turns on the table bill, or when a waiter opens through the scoped path with session
+                // opening enabled. A table's mode never changes later.
+                var consolidated = deskOpening
+                    || (scopedOpen && IsEnabled($"Billing:Policies:{tenant:D}:{outlet:D}:SessionOpeningEnabled"))
+                    || IsEnabled($"Billing:Policies:{tenant:D}:{outlet:D}:TableBillEnabled");
                 await using var insert=Sql(consolidated
                     ? "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,billing_mode) VALUES(@tenant,@outlet,@table,@guests,@actor,'session') RETURNING id"
                     : "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tenant,@outlet,@table,@guests,@actor) RETURNING id");

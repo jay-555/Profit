@@ -4,6 +4,7 @@ import { platformAdminGuard } from './core/admin/platform-admin.guard';
 import { authGuard } from './core/auth/auth.guard';
 import { guestGuard } from './core/auth/guest.guard';
 import { permissionGuard, tenantPermissionGuard } from './core/auth/permission.guard';
+import { ticketFirstGuard } from './features/ticket/ticket-redirect.guard';
 import { waiterWorkspaceGuard } from './core/auth/waiter-workspace.guard';
 import { setupRequiredGuard } from './core/tenant/setup.guard';
 import { tenantGuard } from './core/tenant/tenant.guard';
@@ -128,6 +129,21 @@ export const routes: Routes = [
         loadComponent: () => import('./features/billing/invoice-detail.component').then(m => m.InvoiceDetailComponent)
       },
       {
+        path: 'customers',
+        canActivate: [permissionGuard(DESK_ACCESS.customers)],
+        loadComponent: () => import('./features/customers/customers.component').then(m => m.CustomersComponent)
+      },
+      {
+        path: 'customers/tags',
+        canActivate: [permissionGuard(DESK_ACCESS.customersManage)],
+        loadComponent: () => import('./features/customers/customer-tags.component').then(m => m.CustomerTagsComponent)
+      },
+      {
+        path: 'customers/:customerId',
+        canActivate: [permissionGuard(DESK_ACCESS.customers)],
+        loadComponent: () => import('./features/customers/customer-profile.component').then(m => m.CustomerProfileComponent)
+      },
+      {
         path: 'live-tables',
         canActivate: [permissionGuard(DESK_ACCESS.liveTables), setupRequiredGuard],
         loadComponent: () => import('./features/live-tables/live-tables.component').then(m => m.LiveTablesComponent)
@@ -142,10 +158,15 @@ export const routes: Routes = [
       {
         path: 'waiter/session/:sessionId',
         data: { pos: false, waiter: true },
-        canActivate: [waiterWorkspaceGuard],
+        canActivate: [ticketFirstGuard, waiterWorkspaceGuard],
         runGuardsAndResolvers: 'always',
         canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
         loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
+      },
+      {
+        path: 'print-station',
+        canActivate: [permissionGuard(DESK_ACCESS.kitchen), setupRequiredGuard],
+        loadComponent: () => import('./features/print-station/print-station.component').then(m => m.PrintStationComponent)
       },
       {
         path: 'kitchen',
@@ -156,13 +177,23 @@ export const routes: Routes = [
         path: 'pos/session/:sessionId',
         data: { pos: true },
         canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
-        canActivate: [permissionGuard(...POS_ACCESS), setupRequiredGuard],
+        canActivate: [ticketFirstGuard, permissionGuard(...POS_ACCESS), setupRequiredGuard],
         loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
+      },
+      {
+        path: 'ticket/table/:tableId',
+        canActivate: [permissionGuard(DESK_ACCESS.orders, 'menu:read', DESK_ACCESS.liveTables), setupRequiredGuard],
+        loadComponent: () => import('./features/ticket/ticket.component').then(m => m.TicketComponent)
+      },
+      {
+        path: 'ticket/session/:sessionId',
+        canActivate: [permissionGuard(DESK_ACCESS.orders, 'menu:read', DESK_ACCESS.liveTables), setupRequiredGuard],
+        loadComponent: () => import('./features/ticket/ticket.component').then(m => m.TicketComponent)
       },
       {
         path: 'orders/session/:sessionId',
         canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
-        canActivate: [permissionGuard(DESK_ACCESS.orders, 'menu:read', DESK_ACCESS.liveTables), setupRequiredGuard],
+        canActivate: [ticketFirstGuard, permissionGuard(DESK_ACCESS.orders, 'menu:read', DESK_ACCESS.liveTables), setupRequiredGuard],
         loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
       },
       {

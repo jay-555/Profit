@@ -38,7 +38,7 @@ export class OrderKitchenStatusComponent {
  readonly updating=signal('');
  readonly notice=signal('');
  readonly steps: Record<string,{action:string;label:string}> = {
-   queued:{action:'start',label:'Start preparation'},
+   queued:{action:'start',label:'Start cooking'},
    preparing:{action:'ready',label:'Mark ready'},
    ready:{action:'serve',label:'Mark served'}
  };

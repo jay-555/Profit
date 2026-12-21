@@ -1,0 +1,25 @@
+/* Today: quick action tiles above the KPIs. */
+.quick-actions { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:clamp(.6rem,1.2vw,1rem); }
+.quick-action { display:flex; align-items:center; gap:.8rem; min-height:64px; padding:.85rem 1rem; border:1px solid var(--border-hairline); border-radius:14px; background:var(--bg-surface); color:var(--ink-primary); text-decoration:none; transition:border-color .15s, box-shadow .15s; }
+.quick-action:hover { border-color:var(--accent-primary); box-shadow:0 4px 14px rgba(16,24,40,.08); }
+.quick-action:focus-visible { outline:2px solid var(--accent-primary); outline-offset:2px; }
+.quick-action strong { display:block; font-size:.95rem; }
+.quick-action small { display:block; color:var(--ink-tertiary); font-size:.78rem; margin-top:.1rem; }
+.qa-icon { flex:none; display:grid; place-items:center; width:40px; height:40px; border-radius:10px; background:var(--accent-tint); color:var(--accent-ink); font-size:1.15rem; font-weight:700; }
+.quick-action.is-primary { background:var(--accent-primary); border-color:var(--accent-primary); color:#fff; }
+.quick-action.is-primary small { color:rgba(255,255,255,.8); }
+.quick-action.is-primary .qa-icon { background:rgba(255,255,255,.16); color:#fff; }
+.ops-panel-sub app-status-badge { display:inline-block; vertical-align:middle; }
+@media (max-width:1000px) { .quick-actions { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+.today-alerts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:clamp(.6rem,1.2vw,1rem); }
+.today-alert { --tone:var(--status-success-dot); --tone-bg:var(--status-success-bg); display:flex; align-items:center; gap:.75rem; margin:0; padding:.8rem 1rem; border:1px solid color-mix(in srgb,var(--tone) 30%,transparent); border-left:4px solid var(--tone); border-radius:12px; background:var(--tone-bg); color:var(--ink-primary); text-decoration:none; }
+.today-alert[data-tone=warning] { --tone:var(--status-warning-dot); --tone-bg:var(--status-warning-bg); }
+.today-alert[data-tone=danger] { --tone:var(--status-danger-ink); --tone-bg:var(--status-danger-bg); }
+.today-alert[data-tone=calm] { --tone:var(--ink-muted); --tone-bg:var(--bg-surface); }
+.ta-dot { flex:none; width:10px; height:10px; border-radius:50%; background:var(--tone); }
+.ta-copy { flex:1; min-width:0; }
+.ta-copy strong { display:block; font-size:.92rem; }
+.ta-copy small { display:block; color:var(--ink-secondary); font-size:.78rem; }
+.ta-action { flex:none; color:var(--tone); font-size:.8rem; font-weight:700; }
+a.today-alert:hover { box-shadow:0 4px 14px rgba(16,24,40,.08); }

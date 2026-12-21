@@ -59,14 +59,14 @@ export function validEstimate(value:unknown,session:string,now:number):value is 
     </section>`,
   styles:[`
     :host{display:block;min-width:0}
-    section{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;padding:10px 12px;background:#fff8ee;
-      border:1px solid #e7d4bc;border-radius:12px;color:#574336;font-size:.83rem;overflow-wrap:anywhere}
+    section{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;padding:10px 12px;background:var(--status-warning-bg);
+      border:1px solid var(--status-warning-border);border-radius:12px;color:var(--ink-secondary);font-size:.83rem;overflow-wrap:anywhere}
     div{flex:1 1 105px;min-width:0}
-    strong{display:block;font-size:1.05rem;color:#32251c}
-    div:first-child strong{color:#873510}
+    strong{display:block;font-size:1.05rem;color:var(--ink-primary)}
+    div:first-child strong{color:var(--status-warning-ink)}
     small{flex-basis:100%;font-size:.75rem}
     span{flex:1 1 120px}
-    button{min-height:44px;border:1px solid #995226;border-radius:8px;background:white;color:#76320f;padding:0 10px}
+    button{min-height:44px;border:1px solid var(--status-warning-ink);border-radius:8px;background:white;color:var(--status-warning-ink);padding:0 10px}
   `]
 })
 export class WaiterPayableComponent {

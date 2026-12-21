@@ -15,9 +15,9 @@ public sealed partial class OrderRepository
             await LiveDiningRepository.Authorize(connection, transaction, tenant, outlet, actor, Permissions.GuestsRead, ct);
             await using var command = Scoped(connection, transaction, tenant, outlet, """
                 SELECT s.id, o.id, upper(left(replace(CASE WHEN s.billing_mode='session' THEN s.id ELSE o.id END::text,'-',''),12)),
-                       COALESCE(to_jsonb(s)->>'kind','dine-in'),
-                       COALESCE(t.labels, CASE WHEN COALESCE(to_jsonb(s)->>'kind','dine-in')='takeaway'
-                         THEN 'Takeaway '||COALESCE(to_jsonb(s)->>'pickup_token','') END),
+                       CASE WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'takeaway' ELSE 'dine-in' END,
+                       COALESCE(t.labels, CASE WHEN to_jsonb(s)->>'service_mode'='takeaway'
+                         THEN 'Takeaway '||COALESCE(to_jsonb(s)->>'token_number','') END),
                        g.display_name
                 FROM public.dining_sessions s
                 JOIN public.dining_session_customers link ON link.session_id=s.id AND link.tenant_id=s.tenant_id AND link.outlet_id=s.outlet_id
@@ -52,7 +52,7 @@ public sealed partial class OrderRepository
         return Data(tenant, outlet, actor, false, async (connection, transaction) =>
         {
             await using var command = Scoped(connection, transaction, tenant, outlet, """
-                SELECT s.id, COALESCE(to_jsonb(s)->>'kind','dine-in'), to_jsonb(s)->>'pickup_token', s.guest_count
+                SELECT s.id, CASE WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'takeaway' ELSE 'dine-in' END, to_jsonb(s)->>'token_number', s.guest_count
                 FROM public.dining_sessions s
                 WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet AND s.closed_at IS NULL
                 """);
@@ -91,7 +91,7 @@ public sealed partial class OrderRepository
         }, ct);
     }
 
-    public Task<OrderDataResult> OpenTakeawayAsync(Guid tenant, Guid outlet, Guid actor, TakeawayOpenRequest request, CancellationToken ct)
+    public Task<OrderDataResult> OpenTakeawayAsync(Guid tenant, Guid outlet, Guid actor, PosTakeawayOpenRequest request, CancellationToken ct)
     {
         if (request.OperationId == Guid.Empty)
             return Task.FromResult(new OrderDataResult(400, Error: "A valid operation ID is required."));
@@ -110,47 +110,47 @@ public sealed partial class OrderRepository
             if (customer is not null)
                 await LiveDiningRepository.Authorize(connection, transaction, tenant, outlet, actor, Permissions.GuestsManage, ct);
 
+            // Takeaway uses the session's own service identity (service_mode, daily token_number, opening_operation_id).
+            // A retried request returns the session it already opened.
+            await LiveDiningRepository.LockOutlet(connection, transaction, tenant, outlet, actor, ct);
             await using (var replay = Scoped(connection, transaction, tenant, outlet, """
-                SELECT session_id, pickup_token FROM public.takeaway_opening_operations
-                WHERE tenant_id=@tenant AND outlet_id=@outlet AND actor_id=@actor AND operation_id=@operation
+                SELECT id, token_number FROM public.dining_sessions
+                WHERE tenant_id=@tenant AND outlet_id=@outlet AND opened_by=@actor
+                  AND service_mode='takeaway' AND opening_operation_id=@operation
                 """))
             {
                 replay.Parameters.AddWithValue("actor", actor);
                 replay.Parameters.AddWithValue("operation", request.OperationId);
                 await using var reader = await replay.ExecuteReaderAsync(ct);
                 if (await reader.ReadAsync(ct))
-                    return new(200, new TakeawayOpenReceipt(request.OperationId, reader.GetGuid(0), reader.GetString(1)), Replayed: true);
+                    return new(200, new TakeawayOpenReceipt(request.OperationId, reader.GetGuid(0), PickupToken(reader.GetInt32(1))), Replayed: true);
             }
 
-            var token = await NextPickupTokenAsync(connection, transaction, tenant, outlet, ct);
+            int token;
+            await using (var next = Scoped(connection, transaction, tenant, outlet, $"""
+                SELECT COALESCE(MAX(token_number),0)+1 FROM public.dining_sessions
+                WHERE tenant_id=@tenant AND outlet_id=@outlet AND service_mode='takeaway' AND service_date={TakeawayServiceDay}
+                """))
+                token = Convert.ToInt32(await next.ExecuteScalarAsync(ct));
+            if (token > LiveDiningRepository.MaxTakeawayToken) return new(409, Error: "All takeaway tokens for today are used.");
+
             Guid session;
-            await using (var insert = Scoped(connection, transaction, tenant, outlet, """
-                INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,kind,pickup_token)
-                VALUES(@tenant,@outlet,NULL,1,@actor,'takeaway',@token)
+            await using (var insert = Scoped(connection, transaction, tenant, outlet, $"""
+                INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,service_mode,token_number,service_date,opening_operation_id)
+                VALUES(@tenant,@outlet,NULL,1,@actor,'takeaway',@token,{TakeawayServiceDay},@operation)
                 RETURNING id
                 """))
             {
                 insert.Parameters.AddWithValue("actor", actor);
                 insert.Parameters.AddWithValue("token", token);
+                insert.Parameters.AddWithValue("operation", request.OperationId);
                 session = (Guid)(await insert.ExecuteScalarAsync(ct))!;
             }
 
             if (customer is not null && !await LinkTakeawayCustomerAsync(connection, transaction, tenant, outlet, actor, session, customer, ct))
                 return new(409, Error: "Customer link conflict.");
 
-            await using (var record = Scoped(connection, transaction, tenant, outlet, """
-                INSERT INTO public.takeaway_opening_operations(operation_id,tenant_id,outlet_id,actor_id,session_id,pickup_token)
-                VALUES(@operation,@tenant,@outlet,@actor,@session,@token)
-                """))
-            {
-                record.Parameters.AddWithValue("operation", request.OperationId);
-                record.Parameters.AddWithValue("actor", actor);
-                record.Parameters.AddWithValue("session", session);
-                record.Parameters.AddWithValue("token", token);
-                await record.ExecuteNonQueryAsync(ct);
-            }
-
-            return new(200, new TakeawayOpenReceipt(request.OperationId, session, token));
+            return new(200, new TakeawayOpenReceipt(request.OperationId, session, PickupToken(token)));
         }, ct);
     }
 
@@ -168,7 +168,7 @@ public sealed partial class OrderRepository
                 await using var command = Scoped(connection, transaction, tenant, outlet, """
                     SELECT 1 FROM public.dining_sessions
                     WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL
-                      AND COALESCE(to_jsonb(dining_sessions)->>'kind','dine-in')='takeaway'
+                      AND to_jsonb(dining_sessions)->>'service_mode'='takeaway'
                     FOR UPDATE
                     """);
                 command.Parameters.AddWithValue("session", session);
@@ -256,7 +256,7 @@ public sealed partial class OrderRepository
         {
             await using var command = sql("""
                 UPDATE public.restaurant_orders o
-                SET order_type=COALESCE(to_jsonb(s)->>'kind','dine-in')
+                SET order_type=CASE WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'takeaway' ELSE 'dine-in' END
                 FROM public.dining_sessions s
                 WHERE o.session_id=s.id AND o.tenant_id=s.tenant_id AND o.outlet_id=s.outlet_id
                   AND o.session_id=@session AND o.tenant_id=@tenant AND o.outlet_id=@outlet
@@ -280,20 +280,9 @@ public sealed partial class OrderRepository
         await command.ExecuteNonQueryAsync(ct);
     }
 
-    private static async Task<string> NextPickupTokenAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        Guid tenant, Guid outlet, CancellationToken ct)
-    {
-        await using var command = new NpgsqlCommand("""
-            SELECT COALESCE(MAX(NULLIF(regexp_replace(pickup_token, '[^0-9]', '', 'g'), '')::int), 0) + 1
-            FROM public.dining_sessions
-            WHERE tenant_id=@tenant AND outlet_id=@outlet AND kind='takeaway'
-              AND opened_at >= date_trunc('day', now())
-            """, connection, transaction);
-        command.Parameters.AddWithValue("tenant", tenant);
-        command.Parameters.AddWithValue("outlet", outlet);
-        var next = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
-        return "P" + next.ToString("000");
-    }
+    // Same service day as the takeaway tokens opened from the floor (IST reporting day).
+    private const string TakeawayServiceDay = "(now() AT TIME ZONE 'Asia/Kolkata')::date";
+    private static string PickupToken(int token) => token.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private static async Task<bool> LinkTakeawayCustomerAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
         Guid tenant, Guid outlet, Guid actor, Guid session, DiningCustomerInput customer, CancellationToken ct)

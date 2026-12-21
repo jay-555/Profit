@@ -1,8 +1,9 @@
 .area-filter { display: grid; gap: .35rem; font-size: .8rem; font-weight: 600; min-width: 0; }
 .area-filter select { min-height: 44px; font-size: 1rem; max-width: 100%; }
 .floor-area h2 { margin-bottom: .8rem; }
-.order-floor-summary { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: baseline; }
-.order-floor-summary small { flex-basis: 100%; color: var(--ink-secondary); }
+.floor-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem 1.25rem; padding: .5rem .85rem; border: 1px solid var(--border-hairline); border-radius: var(--radius-md); background: var(--bg-surface); }
+.floor-stats { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin: 0; font-size: .9rem; color: var(--ink-secondary); }
+.floor-stats strong { color: var(--ink-primary); font-variant-numeric: tabular-nums; }
 
 .live-drawer {
   position: fixed;
@@ -23,3 +24,30 @@
 .live-drawer::backdrop { background: rgb(0 0 0 / 35%); }
 .live-drawer .desk-form { margin-top: 16px; }
 .live-drawer .book-bar { align-items: flex-start; }
+.tile-state { align-self: flex-start; padding: 2px 8px; border-radius: 999px; background: var(--bg-muted); font-size: .75rem; font-weight: 600; }
+.tile-state[data-state="running"] { background: var(--status-warning-bg); color: var(--status-warning-ink); }
+.tile-state[data-state="food_ready"] { background: var(--status-success-bg); color: var(--status-success-ink); }
+.tile-state[data-state="bill_printed"] { background: var(--status-info-bg); color: var(--status-info-ink); }
+
+/* Colour key and coloured tiles: the state of every table can be read at a glance. */
+.floor-legend { display: flex; flex-wrap: wrap; gap: .3rem .9rem; list-style: none; margin: 0; padding: 0; font-size: .82rem; }
+.floor-legend li { display: inline-flex; align-items: center; gap: .35rem; }
+.floor-legend i { width: .8rem; height: .8rem; border-radius: 3px; border: 1px solid rgb(0 0 0 / 15%); background: #fff; }
+.floor-legend [data-key="running"] i { background: var(--status-warning-border); }
+.floor-legend [data-key="not_sent"] i { background: var(--status-danger-border); }
+.floor-legend [data-key="food_ready"] i { background: var(--status-success-border); }
+.floor-legend [data-key="bill_printed"] i { background: var(--status-info-border); }
+.floor-legend [data-key="cleaning"] i { background: var(--border-hairline); }
+.live-tile { position: relative; }
+.live-tile[data-state="running"] > .live-table, .live-tile[data-state="empty"] > .live-table { background: var(--status-warning-bg); border-color: var(--status-warning-border); }
+.live-tile[data-state="not_sent"] > .live-table { background: var(--status-danger-bg); border-color: var(--status-danger-border); }
+.live-tile[data-state="food_ready"] > .live-table { background: var(--status-success-bg); border-color: var(--status-success-border); }
+.live-tile[data-state="bill_printed"] > .live-table { background: var(--status-info-bg); border-color: var(--status-info-border); }
+.live-tile[data-state="cleaning"] > .live-table { background: var(--bg-muted); }
+a.live-open { display: grid; gap: .2rem; align-content: start; text-decoration: none; color: inherit; border: 1px solid; border-radius: 12px; padding: .7rem; min-height: 7rem; }
+a.live-open:focus-visible { outline: 3px solid var(--accent-primary); outline-offset: 2px; }
+.tile-amount { font-size: 1.15rem; }
+.tile-meta { font-size: .8rem; color: var(--ink-secondary); }
+.tile-manage { position: absolute; top: 6px; right: 6px; min-height: 28px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: rgb(255 255 255 / 85%); font: inherit; font-size: .75rem; cursor: pointer; }
+.tile-state[data-state="not_sent"] { background: var(--status-danger-bg); color: var(--status-danger-ink); }
+.tile-state[data-state="available"] { background: #fff; color: var(--ink-secondary); border: 1px solid var(--border-strong); }

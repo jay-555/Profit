@@ -75,3 +75,27 @@ describe('Waiter kitchen dispatch recovery',()=>{
   response.next([ticket]);response.complete();tick();expect(emitted).not.toHaveBeenCalled();expect(f.componentInstance.attempt()).toBeNull();f.destroy();
  }));
 });
+
+describe('One-tap kitchen dispatch',()=>{
+ const scope={tenantId:'tenant',outletId:'outlet',userId:'cashier'};
+ const key=['hos_kot_v1',scope.userId,scope.tenantId,scope.outletId,'order'].join(':');
+ const ticket={id:'10000000-0000-0000-0000-000000000001',stationId:'20000000-0000-0000-0000-000000000001',stationName:'Kitchen',status:'queued',version:0};
+ let http:jasmine.SpyObj<HttpClient>;
+ beforeEach(()=>{localStorage.removeItem(key);http=jasmine.createSpyObj('HttpClient',['post']);TestBed.configureTestingModule({imports:[KotDispatchComponent],providers:[{provide:HttpClient,useValue:http}]});});
+ afterEach(()=>localStorage.removeItem(key));
+ it('sends once without the review step when autoSend is set',fakeAsync(()=>{
+  http.post.and.returnValue(of([ticket]));
+  const f=TestBed.createComponent(KotDispatchComponent),started=jasmine.createSpy('started');
+  f.componentInstance.autoSendStarted.subscribe(started);
+  f.componentRef.setInput('scope',scope);f.componentRef.setInput('orderId','order');f.componentRef.setInput('version',1);f.componentRef.setInput('autoSend',true);
+  f.detectChanges();tick();f.detectChanges();
+  expect(http.post).toHaveBeenCalledTimes(1);expect(started).toHaveBeenCalledTimes(1);
+  expect(f.componentInstance.attempt()?.tickets).toEqual([ticket]);
+  f.detectChanges();tick();expect(http.post).toHaveBeenCalledTimes(1);f.destroy();
+ }));
+ it('does not auto-send while disabled',fakeAsync(()=>{
+  const f=TestBed.createComponent(KotDispatchComponent);
+  f.componentRef.setInput('scope',scope);f.componentRef.setInput('orderId','order');f.componentRef.setInput('version',1);f.componentRef.setInput('disabled',true);f.componentRef.setInput('autoSend',true);
+  f.detectChanges();tick();expect(http.post).not.toHaveBeenCalled();f.destroy();
+ }));
+});

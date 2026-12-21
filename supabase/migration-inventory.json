@@ -18,7 +18,8 @@
     "20261210000002_restaurant_staff_roles.sql",
     "20261211000001_outlet_scoped_roles_and_tax_policies.sql",
     "20261217000001_cashier_paid_settlement.sql",
-    "20261218000001_staff_pin.sql"
+    "20261218000001_staff_pin.sql",
+    "20261220000001_manager_staff_register.sql"
   ],
   "stages": [
     {
@@ -92,10 +93,46 @@
       "runner": "scripts/rehearse-service-corrections-ci.sh"
     },
     {
-      "id": "pos-takeaway",
-      "files": ["pos_takeaway_and_coupons.sql"],
-      "requires": ["service-corrections"],
-      "runner": "scripts/rehearse-pos-takeaway-ci.sh"
+      "id": "takeaway",
+      "files": ["takeaway_sessions.sql"],
+      "requires": ["session-billing"],
+      "runner": "scripts/rehearse-takeaway-ci.sh"
+    },
+    {
+      "id": "item-cancellations",
+      "files": ["item_cancellations.sql"],
+      "requires": ["takeaway"],
+      "runner": "scripts/rehearse-item-cancellations-ci.sh"
+    },
+    {
+      "id": "crm-customer-entry",
+      "files": ["crm_customer_entry.sql"],
+      "requires": ["item-cancellations"],
+      "runner": "scripts/rehearse-crm-customer-entry-ci.sh"
+    },
+    {
+      "id": "crm-customer-profiles",
+      "files": ["crm_customer_profiles.sql"],
+      "requires": ["crm-customer-entry"],
+      "runner": "scripts/rehearse-crm-customer-profiles-ci.sh"
+    },
+    {
+      "id": "crm-customer-tags",
+      "files": ["crm_customer_tags.sql"],
+      "requires": ["crm-customer-profiles"],
+      "runner": "scripts/rehearse-crm-customer-tags-ci.sh"
+    },
+    {
+      "id": "crm-customer-consent",
+      "files": ["crm_customer_consent.sql"],
+      "requires": ["crm-customer-tags"],
+      "runner": "scripts/rehearse-crm-customer-consent-ci.sh"
+    },
+    {
+      "id": "pos-coupons",
+      "files": ["pos_coupons_and_order_type.sql"],
+      "requires": ["crm-customer-consent"],
+      "runner": "scripts/rehearse-pos-coupons-ci.sh"
     }
   ],
   "excluded": [

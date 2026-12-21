@@ -7,12 +7,26 @@ export type LiveTableAction = 'open' | 'close' | 'ready';
 export type GroupAction = 'merge' | 'transfer' | 'release';
 export interface DiningCustomer { phone: string; name: string | null; }
 export interface DiningCustomerScope { tenantId: string; outletId: string; }
+/** A known customer from the phone lookup. visits counts the table and takeaway visits they were linked to. */
+export interface DiningCustomerTag { name: string; kind: 'general' | 'vip' | 'allergy'; }
+/** Tags and the allergy note the ticket shows. Empty on servers without the CRM tags update. */
+export interface DiningCustomerFlags { tags?: DiningCustomerTag[]; allergyNote?: string | null; marketingConsent?: boolean | null; }
+export interface DiningCustomerMatch extends DiningCustomerFlags { name: string | null; visits?: number; lastVisitAt?: string | null; }
+/** Per outlet: hide the Customer button, show it, or require a customer before the bill. */
+export type CustomerCaptureMode = 'off' | 'optional' | 'required_before_bill';
 
 export interface ScopedOpeningReceipt { operationId:string; tableId:string; sessionId:string; version:number; }
 
 export interface LiveTable {
  tableId: string; areaId: string; areaName: string; label: string; seats: number;
  status: LiveTableStatus; version: number; sessionId: string | null; guestCount: number | null; orderSeatingEnabled?: boolean;
+}
+/** An open takeaway order: a dining session with no table, called out by its token number. */
+export interface TakeawaySession { sessionId:string; tokenNumber:number; serviceDate:string; openedAt:string; customerName:string|null; }
+export function validTakeaway(value:unknown):value is TakeawaySession{
+ const t=value as TakeawaySession;
+ return !!t&&typeof t.sessionId==='string'&&/^[0-9a-f-]{36}$/i.test(t.sessionId)&&Number.isInteger(t.tokenNumber)&&t.tokenNumber>=1&&t.tokenNumber<=9999&&
+  typeof t.serviceDate==='string'&&typeof t.openedAt==='string'&&(t.customerName===null||typeof t.customerName==='string');
 }
 @Injectable({providedIn:'root'})
 export class LiveTablesService {
@@ -58,7 +72,7 @@ export class LiveTablesService {
      {version,...(action==='open'?{guestCount,...(customer ? {customer} : {})}: {})},{headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});
  }
  findCustomer(scope: DiningCustomerScope, phone: string) {
-   return this.http.post<{customer: {name: string | null} | null}>(environment.apiBaseUrl + '/tenants/current/live-tables/customers/lookup',
+   return this.http.post<{customer: DiningCustomerMatch | null}>(environment.apiBaseUrl + '/tenants/current/live-tables/customers/lookup',
      {phone}, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
  }
  findScopedCustomer(scope: DiningCustomerScope, phone: string) {
@@ -70,12 +84,38 @@ export class LiveTablesService {
       {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
  }
  readSessionCustomer(scope:DiningCustomerScope,sessionId:string) {
-   return this.http.get<{customer:DiningCustomer|null}>(environment.apiBaseUrl+'/tenants/current/live-tables/sessions/'+encodeURIComponent(sessionId)+'/customer',
+   return this.http.get<{customer:DiningCustomer|null}&DiningCustomerFlags>(environment.apiBaseUrl+'/tenants/current/live-tables/sessions/'+encodeURIComponent(sessionId)+'/customer',
       {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
  }
  attachCustomer(scope: DiningCustomerScope, sessionId: string, customer: DiningCustomer) {
    return this.http.put<void>(environment.apiBaseUrl + '/tenants/current/live-tables/sessions/' + encodeURIComponent(sessionId) + '/customer',
      customer, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ /** Records whether the linked customer agrees to offers. */
+ setCustomerConsent(scope: DiningCustomerScope, sessionId: string, consent: boolean) {
+   return this.http.put<void>(environment.apiBaseUrl + '/tenants/current/live-tables/sessions/' + encodeURIComponent(sessionId) + '/customer/consent',
+     {consent}, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ detachCustomer(scope: DiningCustomerScope, sessionId: string) {
+   return this.http.delete<void>(environment.apiBaseUrl + '/tenants/current/live-tables/sessions/' + encodeURIComponent(sessionId) + '/customer',
+     {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ customerCapture(scope: DiningCustomerScope) {
+   return this.http.get<{mode: CustomerCaptureMode}>(environment.apiBaseUrl + '/tenants/current/live-tables/customer-capture',
+     {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ saveCustomerCapture(scope: DiningCustomerScope, mode: CustomerCaptureMode) {
+   return this.http.put<{mode: CustomerCaptureMode}>(environment.apiBaseUrl + '/tenants/current/live-tables/customer-capture',
+     {mode}, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ readTakeaways(scope:DiningCustomerScope) {
+   return this.http.get<TakeawaySession[]>(environment.apiBaseUrl+'/tenants/current/live-tables/takeaways',{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ openTakeaway(scope:DiningCustomerScope,operationId:string,customer:DiningCustomer|null) {
+   return this.http.post<TakeawaySession>(environment.apiBaseUrl+'/tenants/current/live-tables/takeaways',{operationId,...(customer?{customer}:{})},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ closeTakeaway(scope:DiningCustomerScope,sessionId:string) {
+   return this.http.post<void>(environment.apiBaseUrl+'/tenants/current/live-tables/takeaways/'+encodeURIComponent(sessionId)+'/close',{},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
  }
  groupChange(tenantId:string,outletId:string,source:LiveTable,action:GroupAction,destination?:LiveTable) {
    const body=action==='release'?{version:source.version}:{sourceVersion:source.version,destinationTableId:destination?.tableId,destinationVersion:destination?.version};

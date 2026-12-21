@@ -212,7 +212,7 @@ export class ActiveBillsComponent {
       return;
     }
     await this.router.navigate(['/pos/session', row.sessionId], {
-      queryParams: { outlet: this.scope().outletId, order: row.orderId, section }
+      queryParams: { outlet: this.scope().outletId, order: row.orderId, section, bill: 1 }
     });
   }
   async applyCoupon() {
@@ -290,7 +290,7 @@ export class ActiveBillsComponent {
     const row = this.selected();
     if (!row) return;
     await this.router.navigate(['/pos/session', row.sessionId], {
-      queryParams: { outlet: this.scope().outletId, order: row.orderId, section: 'customer' }
+      queryParams: { outlet: this.scope().outletId, order: row.orderId, section: 'customer', bill: 1 }
     });
   }
   async markServed(ticket: KitchenTicket) {

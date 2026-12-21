@@ -18,7 +18,7 @@ import { OrderWorkspaceStore } from './order-workspace.store';
 describe('OrderWorkspaceComponent checkout gate', () => {
   const permissions = signal<readonly Permission[]>(['billing:read', 'orders:read', 'menu:read', 'tables:read', 'tenant:read']);
   const tenant = signal({ tenantId: 'tenant-1', role: 'cashier', permissions: permissions() });
-  const floor = jasmine.createSpyObj<LiveTablesService>('LiveTablesService', ['get']);
+  const floor = jasmine.createSpyObj<LiveTablesService>('LiveTablesService', ['get', 'readTakeaways']);
 
   const routeData:{pos:boolean;waiter?:boolean}={pos:false};
   const realtime={
@@ -44,6 +44,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     api.visit.and.returnValue(of({ sessionId: 'session-1', kind: 'dine-in', pickupToken: null, guestCount: 2, tables: [{ areaName: 'Floor', label: '1', guestCount: 2 }] }));
     const http = jasmine.createSpyObj<HttpClient>('HttpClient', ['get']);
     (http.get as unknown as jasmine.Spy).and.callFake((url: string) => of(String(url).includes('effective-prices') ? { variants: [], options: [] } : []));
+    floor.readTakeaways.and.returnValue(of([]));
     floor.get.and.returnValue(of([{ tableId: 'table-1', areaId: 'area-1', areaName: 'Floor', label: '1', seats: 4, status: 'occupied', version: 1, sessionId: 'session-1', guestCount: 2 }]));
 
     TestBed.overrideComponent(OrderWorkspaceComponent, {
@@ -577,7 +578,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     tick();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Takeaway');
-    expect(fixture.nativeElement.textContent).toContain('Pickup P001');
+    expect(fixture.nativeElement.textContent).toContain('Takeaway Token P001');
     fixture.destroy();
     discardPeriodicTasks();
   }));

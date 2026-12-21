@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using HospitalityOS.Api.Controllers;
 using HospitalityOS.Application.Abstractions.Authentication;
 using HospitalityOS.Application.Services;
+using HospitalityOS.Domain.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Xunit;
 
@@ -41,6 +42,7 @@ public class StaffPinTests
     {
         var context=new TenantContext();
         context.SetTenant(Guid.NewGuid(),"Demo","demo","admin");
+        context.SetEffectivePermissions(RolePermissions.GetPermissionsForRole("admin"));
         var controller=new StaffPinController(null!,context,new Actor(Guid.NewGuid()),null!);
         var missingName=Assert.IsType<ObjectResult>(await controller.Save(new StaffPinController.Provision { Pin="000123", Role="waiter" },default));
         Assert.Equal(400,missingName.StatusCode);
@@ -48,6 +50,78 @@ public class StaffPinTests
         Assert.Equal(400,ownerRole.StatusCode);
         var adminRole=Assert.IsType<ObjectResult>(await controller.Save(new StaffPinController.Provision { Pin="000123", Name="Asha", Role="admin" },default));
         Assert.Equal(400,adminRole.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("owner","accountant,cashier,kitchen_staff,manager,waiter")]
+    [InlineData("admin","accountant,cashier,kitchen_staff,manager,waiter")]
+    [InlineData("manager","cashier,kitchen_staff,waiter")]
+    [InlineData("waiter","")]
+    [InlineData("cashier","")]
+    [InlineData("kitchen_staff","")]
+    [InlineData("accountant","")]
+    public void Assignable_roles_follow_the_callers_grants(string role,string expected)
+    {
+        var roles=StaffPinController.AssignableRoles(RolePermissions.GetPermissionsForRole(role)).Order();
+        Assert.Equal(expected,string.Join(",",roles));
+    }
+
+    [Fact]
+    public void Staff_register_alone_never_allows_manager_accountant_owner_or_admin()
+    {
+        var roles=StaffPinController.AssignableRoles(["tenant:read","staff:register"]);
+        foreach(var role in new[]{"manager","accountant","owner","admin"})Assert.DoesNotContain(role,roles);
+    }
+
+    [Theory]
+    [InlineData("manager")]
+    [InlineData("accountant")]
+    public async Task Manager_cannot_register_a_manager_or_accountant(string role)
+    {
+        var controller=Manager();
+        var result=Assert.IsType<ObjectResult>(await controller.Save(new StaffPinController.Provision { Pin="000123", Name="Asha", Role=role },default));
+        Assert.Equal(403,result.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("owner")]
+    [InlineData("admin")]
+    public async Task Manager_gets_a_validation_error_for_roles_outside_the_staff_list(string role)
+    {
+        var result=Assert.IsType<ObjectResult>(await Manager().Save(new StaffPinController.Provision { Pin="000123", Name="Asha", Role=role },default));
+        Assert.Equal(400,result.StatusCode);
+    }
+
+    [Fact]
+    public async Task Manager_cannot_list_reset_pins_or_skip_the_name()
+    {
+        var controller=Manager();
+        Assert.IsType<ForbidResult>(await controller.Save(new StaffPinController.Provision { Pin="000123", MemberId=Guid.NewGuid() },default));
+        var blank=Assert.IsType<ObjectResult>(await controller.Save(new StaffPinController.Provision { Pin="000123", Name=" ", Role="waiter" },default));
+        Assert.Equal(400,blank.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("waiter")]
+    [InlineData("cashier")]
+    [InlineData("kitchen_staff")]
+    [InlineData("accountant")]
+    public async Task Frontline_roles_cannot_register_staff_or_read_role_choices(string role)
+    {
+        var context=new TenantContext();
+        context.SetTenant(Guid.NewGuid(),"Demo","demo",role);
+        context.SetEffectivePermissions(RolePermissions.GetPermissionsForRole(role));
+        var controller=new StaffPinController(null!,context,new Actor(Guid.NewGuid()),null!);
+        Assert.IsType<ForbidResult>(await controller.Save(new StaffPinController.Provision { Pin="000123", Name="Asha", Role="waiter" },default));
+        Assert.IsType<ForbidResult>(await controller.Roles(default));
+    }
+
+    private static StaffPinController Manager()
+    {
+        var context=new TenantContext();
+        context.SetTenant(Guid.NewGuid(),"Demo","demo","manager");
+        context.SetEffectivePermissions(RolePermissions.GetPermissionsForRole("manager"));
+        return new StaffPinController(null!,context,new Actor(Guid.NewGuid()),null!);
     }
 
     private sealed class Actor(Guid? id):ICurrentUserService

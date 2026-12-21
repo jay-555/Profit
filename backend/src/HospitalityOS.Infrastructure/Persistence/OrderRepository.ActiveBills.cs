@@ -67,11 +67,11 @@ public sealed partial class OrderRepository
                 ), display AS (
                     SELECT c.check_id,c.session_id,c.order_id,upper(left(replace(c.check_id::text,'-',''),12)) AS reference,
                            CASE WHEN @finance THEN b.bill_number END AS invoice_number,
-                           COALESCE(t.labels, CASE WHEN COALESCE(to_jsonb(s)->>'kind','dine-in')='takeaway'
-                             THEN 'Takeaway '||COALESCE(to_jsonb(s)->>'pickup_token','') END) AS labels,
+                           COALESCE(t.labels, CASE WHEN to_jsonb(s)->>'service_mode'='takeaway'
+                             THEN 'Takeaway '||COALESCE(to_jsonb(s)->>'token_number','') END) AS labels,
                            g.display_name,g.phone,c.consolidated,
-                           COALESCE(to_jsonb(s)->>'kind','dine-in') AS kind,
-                           to_jsonb(s)->>'pickup_token' AS pickup_token,
+                           CASE WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'takeaway' ELSE 'dine-in' END AS kind,
+                           to_jsonb(s)->>'token_number' AS pickup_token,
                            COALESCE(k.ready_count,0) AS ready_count,
                            COALESCE(k.sent_count,0) AS sent_count,
                            CASE

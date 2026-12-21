@@ -1,3 +1,4 @@
+import { ConfirmService } from '../../shared/ui/confirm.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { DestroyRef } from '@angular/core';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
@@ -44,6 +45,7 @@ interface OutletOverrideDraft {
 })
 export class MenuComponent implements OnInit {
   readonly settingsView = inject(ActivatedRoute).snapshot.data['menuSettings'] === true;
+  private readonly confirmDialog = inject(ConfirmService);
   readonly store = inject(MenuStore);
   readonly outletContext = inject(OutletSelectionService);
 
@@ -263,12 +265,15 @@ export class MenuComponent implements OnInit {
     });
   }
 
-  removeVariantRow(index: number): void {
+  async removeVariantRow(index: number): Promise<void> {
     const form=this.editingItemForm();if(!form)return;
-    const id=form.variants[index]?.id;
-    if(id&&!window.confirm('Remove this catalog entry and its outlet overrides when saving?'))return;
-    if(id)form.deleteChildIds=[...(form.deleteChildIds??[]),id];
-    this.editingItemForm()?.variants.splice(index, 1);
+    const row=form.variants[index];
+    if(row?.id&&!(await this.confirmRemoveEntry()))return;
+    // The form may have changed while the dialog was open; remove the same row object.
+    const at=form.variants.indexOf(row);
+    if(this.editingItemForm()!==form||at<0)return;
+    if(row.id)form.deleteChildIds=[...(form.deleteChildIds??[]),row.id];
+    form.variants.splice(at, 1);
   }
 
   addModifierGroup(): void {
@@ -283,12 +288,14 @@ export class MenuComponent implements OnInit {
     });
   }
 
-  removeModifierGroup(index: number): void {
+  async removeModifierGroup(index: number): Promise<void> {
     const form=this.editingItemForm();if(!form)return;
-    const id=form.modifierGroups[index]?.id;
-    if(id&&!window.confirm('Remove this catalog entry and its outlet overrides when saving?'))return;
-    if(id)form.deleteChildIds=[...(form.deleteChildIds??[]),id];
-    this.editingItemForm()?.modifierGroups.splice(index, 1);
+    const group=form.modifierGroups[index];
+    if(group?.id&&!(await this.confirmRemoveEntry()))return;
+    const at=form.modifierGroups.indexOf(group);
+    if(this.editingItemForm()!==form||at<0)return;
+    if(group.id)form.deleteChildIds=[...(form.deleteChildIds??[]),group.id];
+    form.modifierGroups.splice(at, 1);
   }
 
   addModifierOption(groupIndex: number): void {
@@ -303,12 +310,24 @@ export class MenuComponent implements OnInit {
     });
   }
 
-  removeModifierOption(groupIndex: number, optionIndex: number): void {
+  async removeModifierOption(groupIndex: number, optionIndex: number): Promise<void> {
     const form=this.editingItemForm();if(!form)return;
-    const id=form.modifierGroups[groupIndex]?.options[optionIndex]?.id;
-    if(id&&!window.confirm('Remove this catalog entry and its outlet overrides when saving?'))return;
-    if(id)form.deleteChildIds=[...(form.deleteChildIds??[]),id];
-    this.editingItemForm()?.modifierGroups[groupIndex]?.options.splice(optionIndex, 1);
+    const group=form.modifierGroups[groupIndex];
+    const option=group?.options[optionIndex];
+    if(option?.id&&!(await this.confirmRemoveEntry()))return;
+    const at=group?group.options.indexOf(option):-1;
+    if(this.editingItemForm()!==form||at<0)return;
+    if(option.id)form.deleteChildIds=[...(form.deleteChildIds??[]),option.id];
+    group.options.splice(at, 1);
+  }
+
+  private confirmRemoveEntry(): Promise<boolean> {
+    return this.confirmDialog.ask({
+      title: 'Remove this entry?',
+      message: 'It and its outlet price overrides are removed when you save the dish.',
+      confirmLabel: 'Remove',
+      tone: 'danger'
+    });
   }
 
   validateItemForm(form: UpsertMenuItemRequest): string | null {
@@ -403,7 +422,7 @@ export class MenuComponent implements OnInit {
   }
 
   async deleteItem(item: MenuItem): Promise<void> {
-    if (!window.confirm(`Delete '${item.name}' permanently?`)) return;
+    if (!(await this.confirmDialog.ask({ title: `Delete '${item.name}'?`, message: 'This cannot be undone. Archive the item instead to keep its history.', confirmLabel: 'Delete', tone: 'danger' }))) return;
     await this.store.deleteItem(item.id);
   }
 
@@ -458,7 +477,7 @@ export class MenuComponent implements OnInit {
   }
 
   async deleteCategory(cat: MenuCategory): Promise<void> {
-    if (!window.confirm(`Delete category '${cat.name}'?`)) return;
+    if (!(await this.confirmDialog.ask({ title: `Delete category '${cat.name}'?`, confirmLabel: 'Delete', tone: 'danger' }))) return;
     await this.store.deleteCategory(cat.id);
   }
 
@@ -485,7 +504,7 @@ export class MenuComponent implements OnInit {
   }
 
   async deleteStation(station: KitchenStation): Promise<void> {
-    if (!window.confirm(`Delete station '${station.name}'?`)) return;
+    if (!(await this.confirmDialog.ask({ title: `Delete station '${station.name}'?`, confirmLabel: 'Delete', tone: 'danger' }))) return;
     await this.store.deleteStation(station.id);
   }
 }

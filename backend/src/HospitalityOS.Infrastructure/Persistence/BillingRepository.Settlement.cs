@@ -22,9 +22,7 @@ public sealed partial class BillingRepository
             await using var c = new NpgsqlConnection(cs);
             await c.OpenAsync(ct);
             await using var tx = await c.BeginTransactionAsync(ct);
-            await LiveDiningRepository.Authorize(c, tx, scope.TenantId, scope.OutletId, scope.ActorId, Permissions.BillingCheckout, ct);
-            await LiveDiningRepository.Authorize(c, tx, scope.TenantId, scope.OutletId, scope.ActorId, Permissions.PaymentsCollect, ct);
-            await LiveDiningRepository.Authorize(c, tx, scope.TenantId, scope.OutletId, scope.ActorId, Permissions.BillingRead, ct);
+            await LiveDiningRepository.AuthorizeAll(c, tx, scope.TenantId, scope.OutletId, scope.ActorId,[Permissions.BillingCheckout,Permissions.PaymentsCollect,Permissions.BillingRead],ct);
             try
             {
                 await LiveDiningRepository.Authorize(c, tx, scope.TenantId, scope.OutletId, scope.ActorId, Permissions.OrdersUpdate, ct);
@@ -110,18 +108,17 @@ public sealed partial class BillingRepository
 
             await DeductBomInventoryAsync(c, tx, scope.TenantId, scope.OutletId, orderId, scope.ActorId, ct);
 
-            await using (var closeTakeaway = Sql("""
-                UPDATE public.dining_sessions s
-                SET closed_at=now(), closed_by=@actor
-                WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet AND s.closed_at IS NULL
-                  AND COALESCE(to_jsonb(s)->>'kind','dine-in')='takeaway'
-                  AND NOT EXISTS (
-                    SELECT 1 FROM public.restaurant_orders o
-                    WHERE o.session_id=s.id AND o.tenant_id=s.tenant_id AND o.outlet_id=s.outlet_id
-                      AND o.status IN ('draft','confirmed')
-                  )
-                """, ("session", session)))
-                await closeTakeaway.ExecuteNonQueryAsync(ct);
+            // Takeaway has no table to clear: the session closes once its last open order is paid and completed.
+            await using (var schema = Sql("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='dining_sessions' AND column_name='service_mode')"))
+            if (await schema.ExecuteScalarAsync(ct) is true)
+            {
+                await using var close = Sql("""
+                    UPDATE public.dining_sessions SET closed_at=now(), closed_by=@actor
+                    WHERE tenant_id=@tenant AND outlet_id=@outlet AND id=@session AND service_mode='takeaway' AND closed_at IS NULL
+                      AND NOT EXISTS(SELECT 1 FROM public.restaurant_orders WHERE session_id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND status IN ('draft','confirmed'))
+                    """, ("session", session));
+                await close.ExecuteNonQueryAsync(ct);
+            }
 
             await tx.CommitAsync(ct);
             return new(BillingOutcome.Success, new(orderId, bill, version + 1, "completed"));
@@ -153,7 +150,7 @@ public sealed partial class BillingRepository
         await using (var itemsCmd = new NpgsqlCommand("""
             SELECT menu_item_id, variant_id, quantity
             FROM public.restaurant_order_items
-            WHERE tenant_id = @tenant AND outlet_id = @outlet AND order_id = @order
+            WHERE tenant_id = @tenant AND outlet_id = @outlet AND order_id = @order AND voided_at IS NULL
             """, c, tx))
         {
             itemsCmd.Parameters.AddWithValue("tenant", tenantId);

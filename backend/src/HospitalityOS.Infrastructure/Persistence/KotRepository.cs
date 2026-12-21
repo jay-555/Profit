@@ -14,15 +14,15 @@ public sealed partial class KotRepository(IConfiguration configuration) : IKotRe
             await using var tx=await c.BeginTransactionAsync(ct);
             await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.KotCreate,ct);
             await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);
-            var result = await DispatchInTransactionAsync(c, tx, tenant, outlet, actor, order, dispatch, version, ct);
-            if (result.StatusCode is 200 or 201) await tx.CommitAsync(ct);
+            var result=await DispatchInTransactionAsync(c,tx,tenant,outlet,actor,order,dispatch,version,ct);
+            if(result.StatusCode is 200 or 201) await tx.CommitAsync(ct);
             return result;
         } catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Kitchen schema unavailable.");}
           catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:"Concurrent dispatch conflict.");}
     }
 
-    internal static async Task<KotDispatchResult> DispatchInTransactionAsync(NpgsqlConnection c, NpgsqlTransaction tx,
-        Guid tenant, Guid outlet, Guid actor, Guid order, Guid dispatch, long version, CancellationToken ct)
+    /// <summary>Creates the kitchen tickets for a confirmed order inside the caller's transaction. The caller authorizes, locks the outlet and commits.</summary>
+    internal static async Task<KotDispatchResult> DispatchInTransactionAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,Guid order,Guid dispatch,long version,CancellationToken ct)
     {
         NpgsqlCommand Sql(string sql){
             var cmd=new NpgsqlCommand(sql,c,tx);

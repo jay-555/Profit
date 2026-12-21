@@ -6,6 +6,7 @@ import { PosSessionBillingComponent } from '../pos/pos-session-billing.component
 import { PermissionService } from '../../core/auth/permission.service';
 import { DiningCustomerComponent } from '../live-tables/dining-customer.component';
 import { KotDispatchComponent } from './kot-dispatch.component';
+import { ModalComponent } from '../../shared/ui/modal.component';
 import { DestroyRef, HostListener, ChangeDetectionStrategy } from '@angular/core';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { CurrencyPipe, DatePipe, NgTemplateOutlet } from '@angular/common';
@@ -19,7 +20,7 @@ import { MenuCategory, MenuItem } from '../../core/models/menu.models';
 import { FirstOrderItem, OrderAuditPage, OrderPage, OrderLine, OrderHeader, SessionOrderSummary } from '../../core/models/order.models';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { OrdersService } from '../../core/tenant/orders.service';
-import { LiveTablesService, LiveTable } from '../../core/tenant/live-tables.service';
+import { LiveTablesService, LiveTable, TakeawaySession, validTakeaway } from '../../core/tenant/live-tables.service';
 import { OrderWorkspaceStore, orderError } from './order-workspace.store';
 import { CustomDish, validCustomization, estimatedTotal } from './order-customization';
 import { browseMenu, browseWaiterMenu, EffectivePrices } from './order-menu';
@@ -27,8 +28,8 @@ import { cancellationPresets, cancellationReason } from './order-cancellation';
 import { auditLabel, validAuditPage } from './order-audit';
 import { ConfirmationAttempt, recoveryKey, readRecovery, waiterDraftChoice, confirmationKey, readConfirmation } from './order-recovery';
 
-@Component({standalone:true,imports:[RouterLink,CurrencyPipe,DatePipe,NgTemplateOutlet,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent,PosSessionBillingComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
-  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./order-workspace.pos.css','./order-workspace.pos-dialog.css','./waiter-rounds.css']})
+@Component({standalone:true,imports:[ModalComponent,RouterLink,CurrencyPipe,DatePipe,NgTemplateOutlet,KotDispatchComponent,DiningCustomerComponent,CheckoutComponent,OrderKitchenStatusComponent,WaiterPayableComponent,PosSessionBillingComponent],providers:[OrderWorkspaceStore,LiveTablesRealtimeService],
+  templateUrl:'./order-workspace.component.html',changeDetection: ChangeDetectionStrategy.Eager,styleUrls:['./order-workspace.component.css','./order-dish.css','./order-workspace.pos.css','./order-workspace.pos-dialog.css','./waiter-rounds.css']})
 export class OrderWorkspaceComponent {
   readonly store=inject(OrderWorkspaceStore);
   readonly realtime=inject(LiveTablesRealtimeService);
@@ -44,6 +45,7 @@ export class OrderWorkspaceComponent {
     this.noteDrafts.update(old=>{const next={...old};if(value===(line.notes??''))delete next[line.id];else next[line.id]=value;return next;});
   }
   readonly workspaceLoading=signal(false);
+  private shownOffset=-1;
   private readonly route=inject(ActivatedRoute);
   readonly isPos=this.route.snapshot.data['pos']===true;
   readonly isWaiter=this.route.snapshot.data['waiter']===true;
@@ -155,7 +157,11 @@ export class OrderWorkspaceComponent {
     const scope=this.store.scope(),session=this.session();
     return this.permissions.hasAllPermissions(['orders:read','menu:read','tables:read'])&&scope&&session&&this.query().get('outlet')===scope.outletId?{scope,session}:null;
   });
-  private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[];visitKind:'dine-in'|'takeaway';pickupToken:string|null}|null>(null);
+  private readonly result=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;menu:ReturnType<typeof browseMenu>;page:OrderPage;tables:LiveTable[];takeaway:TakeawaySession|null;visitKind:'dine-in'|'takeaway';pickupToken:string|null}|null>(null);
+  /** Remembers the takeaway token after its session closes, so the cashier sees a clear finish message. */
+  private readonly lastTakeaway=signal<TakeawaySession|null>(null);
+  readonly isTakeaway=computed(()=>!!this.current()?.takeaway||this.current()?.visitKind==='takeaway'||this.lastTakeaway()?.sessionId===this.session());
+  readonly takeawayDone=computed(()=>this.error().startsWith('Token ')&&this.lastTakeaway()?.sessionId===this.session());
   readonly leavePrompt=signal(false);
   private readonly leaveAfterSend=signal(false);
   private readonly failure=signal<{context:NonNullable<ReturnType<OrderWorkspaceComponent['context']>>;message:string}|null>(null);
@@ -250,7 +256,7 @@ export class OrderWorkspaceComponent {
   }
   private async routerNavigatePos(){
     const outlet=this.query().get('outlet');
-    await this.router.navigate(['/pos'], outlet?{queryParams:{outlet}}:{});
+    await this.router.navigate(['/pos'], {queryParams:outlet?{outlet,mode:'bills'}:{mode:'bills'}});
   }
   async repeatLastRound(){
     const ctx=this.context();
@@ -268,6 +274,18 @@ export class OrderWorkspaceComponent {
     this.feedback.set('Last round copied into the current cart.');
   }
 
+  /** Order id waiting to be dispatched after a one-tap Send to kitchen confirms it. */
+  readonly sendAfterConfirm=signal<string|null>(null);
+  readonly canSendInOneTap=computed(()=>!this.isWaiter&&this.permissions.hasAllPermissions(['orders:update','kot:create']));
+  async sendToKitchen(){
+    const d=this.details();
+    if(!d||d.order.status!=='draft'||!d.items.length||!this.canSendInOneTap()||this.sendAfterConfirm())return;
+    this.beginReview('confirm');
+    if(!this.review())return;
+    this.sendAfterConfirm.set(d.order.id);
+    await this.submitReview();
+    if(this.details()?.order.id!==d.order.id||this.details()?.order.status!=='confirmed')this.sendAfterConfirm.set(null);
+  }
   beginReview(action:'confirm'|'cancel',trigger?:EventTarget|null){
     const d=this.details(),context=this.context();
     if((this.isWaiter&&this.remoteDirty())||this.unsaved()||!context||(action==='cancel'?!this.canCancel():!this.canEdit()||!this.canSendRound())||!d||(action==='confirm'&&!d.items.length))return;
@@ -538,10 +556,10 @@ export class OrderWorkspaceComponent {
     }finally{this.initializingCart.set(false);}
   }
 
-  async addDish(id:string,trigger?:EventTarget|null){
+  async addDish(id:string,customise=false,trigger?:EventTarget|null){
     const ctx=this.context(),catalog=this.current(),item=catalog?.menu.items.find(i=>i.id===id);
     if(!ctx||!catalog||!item?.available||!this.canAddDish()||this.review())return;
-    if((this.isPos||this.atomicEntry())&&item.requiresSelection){
+    if((this.isPos||this.atomicEntry())&&(item.requiresSelection||customise)){
       const draft=this.canEdit()?this.details()?.order:undefined;
       if(this.isPos&&trigger instanceof HTMLElement)this.itemTrigger=trigger;
       this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');
@@ -555,7 +573,7 @@ export class OrderWorkspaceComponent {
     }
     if(!await this.prepareCart(catalog))return;
     if(this.destroyed||this.context()!==ctx||this.current()!==catalog||!this.canEdit())return;
-    if(item.requiresSelection){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});this.scrollToControl('#pos-customization-title');return;}
+    if(item.requiresSelection||customise){const context=this.context(),d=this.details();if(!context||!d)return;this.variant.set(null);this.options.set([]);this.customQuantity.set(1);this.customNotes.set('');this.customization.set({item,context,orderId:d.order.id,version:d.order.version});this.scrollToControl('#pos-customization-title');return;}
     await this.store.add(crypto.randomUUID(),id,1,null,null,[],this.isWaiter||this.isPos?item.price:undefined);
   }
   decreaseFromMenu(line:OrderLine){
@@ -604,7 +622,9 @@ export class OrderWorkspaceComponent {
       const invalidate=()=>{if(this.context()===ctx){this.remoteDirty.set(true);if(this.isWaiter)this.customerConfirmed.set(false);}};
       const kitchenChanged=()=>{if(this.context()===ctx){this.kitchenChecked.set(false);this.kitchenRevision.update(n=>n+1);}};
       const stop=this.realtime.connect(ctx.scope.tenantId,ctx.scope.outletId,ctx.scope.userId,invalidate,invalidate,kitchenChanged);
-      cleanup(()=>stop());
+      // Live updates cover changes while subscribed; poll only as a fallback.
+      const timer=setInterval(()=>{if(this.realtime.state()!=='subscribed'){invalidate();kitchenChanged();}},30000);
+      cleanup(()=>{clearInterval(timer);stop();});
     });
     effect(()=>{
       const ctx=this.context(),dirty=this.remoteDirty(),blocked=this.initializingCart()||this.store.busy()||this.store.loading()||this.workspaceLoading()||!!this.review()||!!this.customization()||this.notesEditing()||!!this.pendingCreate()||this.store.recoveryRequired();
@@ -636,27 +656,25 @@ export class OrderWorkspaceComponent {
     effect(()=>{const ctx=this.context(),d=this.details()?.order;if(ctx&&d)untracked(()=>{const k=this.known();const rows=k?.context===ctx?k.orders:[];this.known.set({context:ctx,orders:[d,...rows.filter(o=>o.id!==d.id)]});});});
     effect(cleanup=>{
       const ctx=this.context();this.reload();this.details()?.order.version;this.details()?.order.id;
-      this.summaryResult.set(null);
+      // Keep the totals on screen while the same session refreshes in the background.
+      if(untracked(()=>this.summaryResult()?.context)!==ctx)this.summaryResult.set(null);
       if(!ctx)return;
       const sub=this.api.sessionSummaries(ctx.scope,[ctx.session]).pipe(catchError(()=>of([] as SessionOrderSummary[]))).subscribe(rows=>{if(this.context()===ctx)this.summaryResult.set({context:ctx,summary:rows.length===1&&rows[0].sessionId===ctx.session&&rows[0].currency==='INR'?rows[0]:null});});
       cleanup(()=>sub.unsubscribe());
     });
     effect(cleanup=>{
       const ctx=this.context();this.reload();const offset=this.pageOffset();
-      // Keep the current workspace mounted during a same-context refresh.
+      // A background refresh of the same order page keeps the current workspace on screen and swaps it in place.
+      const sameView=untracked(()=>{const shown=this.result();return !!ctx&&!!shown&&shown.context===ctx&&this.shownOffset===offset;});
       // Resume only the same visit's shortcut, without stealing focus from another control.
-      const resume=untracked(()=>{
+      const resume=sameView?undefined:untracked(()=>{
         if(!this.isWaiter||!ctx||this.current()?.context!==ctx)return;
         const root=this.host.nativeElement;
         const active=root.ownerDocument.activeElement;
         return this.pendingJump??['#pos-menu-search','#session-orders-panel h2','#selected-round']
           .find(selector=>root.querySelector(selector)===active);
       });
-      const keep=untracked(()=>this.current());
-      untracked(()=>{
-        if(!keep){this.result.set(null);this.failure.set(null);}
-        this.workspaceLoading.set(!!ctx);
-      });
+      untracked(()=>{if(!sameView){this.result.set(null);this.failure.set(null);}this.workspaceLoading.set(!!ctx);});
       if(!ctx)return;
       const headers={'X-Tenant-Id':ctx.scope.tenantId,'X-Outlet-Id':ctx.scope.outletId};
       const base=environment.apiBaseUrl+'/tenants/current/menu';
@@ -666,18 +684,25 @@ export class OrderWorkspaceComponent {
         prices:this.http.get<EffectivePrices>(environment.apiBaseUrl+'/tenants/current/orders/effective-prices',{headers}),
         page:this.api.list(ctx.scope,ctx.session,offset),
         floor:this.floor.get(ctx.scope.tenantId,ctx.scope.outletId),
+        // Takeaway sessions have no table; a 404 (takeaway off) or older API simply means none.
+        takeaways:this.floor.readTakeaways({tenantId:ctx.scope.tenantId,outletId:ctx.scope.outletId}).pipe(catchError(()=>of([] as TakeawaySession[]))),
         visit:this.api.visit(ctx.scope,ctx.session).pipe(catchError(()=>of(null)))
       }).subscribe({next:r=>{
         if(this.context()!==ctx)return;
         this.workspaceLoading.set(false);
         const visit=r.visit;
         const tables=r.floor.filter(t=>t.sessionId===ctx.session&&t.status==='occupied');
-        const takeaway=visit?.kind==='takeaway';
-        if(!tables.length&&!takeaway){this.result.set(null);this.failure.set({context:ctx,message:'This dining session is no longer active in the selected outlet.'});return;}
+        const listed=tables.length?null:(Array.isArray(r.takeaways)?r.takeaways:[]).find(t=>validTakeaway(t)&&t.sessionId===ctx.session)??null;
+        const visitTakeaway=!tables.length&&visit?.kind==='takeaway';
+        const closedToken=this.lastTakeaway()?.sessionId===ctx.session?this.lastTakeaway()!.tokenNumber:null;
+        if(!tables.length&&!listed&&!visitTakeaway){this.result.set(null);this.failure.set({context:ctx,message:closedToken!==null?`Token ${closedToken} is complete and closed. Start the next takeaway from the POS.`:'This dining session is no longer active in the selected outlet.'});return;}
+        if(listed)this.lastTakeaway.set(listed);
+        const token=listed?String(listed.tokenNumber):visit?.pickupToken??null;
         try{
           const menu=this.isWaiter?browseWaiterMenu(r.categories,r.items,ctx.scope,r.prices):browseMenu(r.categories,r.items,ctx.scope,r.prices);
-          this.failure.set(null);
-          this.result.set({context:ctx,menu,page:r.page,tables:tables.length?tables:[{tableId:'takeaway',areaId:'counter',areaName:'Counter',label:visit?.pickupToken?('Pickup '+visit.pickupToken):'Takeaway',seats:1,status:'occupied',version:1,sessionId:ctx.session,guestCount:visit?.guestCount??1}],visitKind:takeaway?'takeaway':'dine-in',pickupToken:visit?.pickupToken??null});
+          this.failure.set(null);this.shownOffset=offset;
+          // Takeaway has no table; a counter placeholder keeps the table-based panels working.
+          this.result.set({context:ctx,menu,page:r.page,tables:tables.length?tables:[{tableId:'takeaway',areaId:'counter',areaName:'Counter',label:token?('Token '+token):'Takeaway',seats:1,status:'occupied',version:1,sessionId:ctx.session,guestCount:visit?.guestCount??1}],takeaway:listed,visitKind:tables.length?'dine-in':'takeaway',pickupToken:token});
           if(resume)this.scrollToControl(resume,true);
         }catch{this.result.set(null);this.failure.set({context:ctx,message:'Menu pricing could not be verified. Refresh workspace before ordering.'});}
       },error:e=>{if(this.context()===ctx){this.workspaceLoading.set(false);this.failure.set({context:ctx,message:orderError(e)});}}});
