@@ -147,6 +147,9 @@ export class TicketComponent {
     return k?.customerName ?? '';
   });
   readonly billOpen = signal(false);
+  /** Opened from a "Bill printed" table on the floor: go straight to the cash panel, once. */
+  private readonly query = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
+  private billAsked = false;
   readonly guestCount = computed(() => this.table()?.guestCount ?? null);
   readonly canEditGuests = computed(() => this.permissions.hasPermission('orders:create') && !!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued);
   async changeGuests(delta: number) {
@@ -171,6 +174,17 @@ export class TicketComponent {
         const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, () => void this.store.refresh(),
           () => void this.store.refresh(), () => void this.store.refresh(), () => void this.store.refresh());
         this.destroyRef.onDestroy(stop);
+      });
+    });
+    effect(() => {
+      const wanted = this.query().get('bill') === '1', ticket = this.store.ticket();
+      if (!wanted || this.billAsked || !this.session() || !ticket?.sessionOpen || !this.canBill() || !this.scope()) return;
+      untracked(() => {
+        this.billAsked = true;
+        this.billOpen.set(true);
+        // Drop the flag so closing the bill and refreshing the page does not open it again.
+        const url = this.router.parseUrl(this.router.url);
+        if ('bill' in url.queryParams) { delete url.queryParams['bill']; void this.router.navigateByUrl(url, { replaceUrl: true }); }
       });
     });
     // The first KOT opened the table: move to the running table's own address so a refresh keeps working.

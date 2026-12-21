@@ -6,7 +6,9 @@ import { POS_ACCESS } from '../../core/auth/desk-access';
 import { extractApiErrorInfo, extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { DiningCustomerComponent } from './dining-customer.component';
 import { Component, DestroyRef, ElementRef, viewChild, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { ReceiptPrinter } from '../ticket/bill-settle';
+import { REPRINT_MESSAGE, reprintSessionBill } from '../ticket/floor-reprint';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { OpenResult, SCOPED_OPEN_READY, WaiterSessionOpening } from '../waiter/waiter-session-opening';
 import { WAITER_WORKSPACE_READY, WAITER_WORKSPACE_ACCESS } from '../../core/auth/waiter-workspace.guard';
@@ -207,6 +209,22 @@ export class LiveTablesComponent {
  });
  readonly confirming=signal(false);
  private readonly feedback=signal<{key:string;message:string;error:boolean}|null>(null);
+ private readonly http=inject(HttpClient);
+ private readonly printer=inject(ReceiptPrinter);
+ /** The table whose bill is being reprinted from the floor. */
+ readonly reprinting=signal<string|null>(null);
+ /** Cashiers and owners: a "Bill printed" tile opens straight on the cash panel, and offers Reprint. */
+ readonly canCollect=computed(()=>this.permissions.hasAllPermissions(['billing:read','billing:checkout']));
+ /** Prints the table's bill again without leaving the floor. The print window opens in the tap so the browser allows it. */
+ async reprint(t:LiveTable){
+   const s=this.scope();
+   if(!s||!t.sessionId||this.reprinting())return;
+   const target=this.printer.open(), key=this.key(s);
+   this.reprinting.set(t.tableId);
+   const outcome=await reprintSessionBill(this.http,this.printer,target,{tenantId:s.tenant,outletId:s.outlet},t.sessionId);
+   this.reprinting.set(null);
+   this.feedback.set({key,message:REPRINT_MESSAGE[outcome],error:outcome!=='printed'});
+ }
  readonly notice=computed(()=>{const s=this.scope(), f=this.feedback();return s && f?.key===this.key(s)?f:null;});
  private destroyed=false;
  private readonly destroyRef=inject(DestroyRef);

@@ -23,6 +23,7 @@ describe('Table ticket screen', () => {
   let http: HttpTestingController;
   let floorFails = false;
   let takeawayReads = 0;
+  let query: Record<string, string> = {};
   const grants = signal<string[]>(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']);
 
   const round = (status: string) => ({ orderId: 'r1', kotNumber: 1, status: 'confirmed', sentBy: 'u', sentAt: null, kitchenTickets: [{ id: 'kt1', stationId: 'st', stationName: 'Tandoor', status: 'queued', version: 0 }], prints: [{ ticketId: 'kt1', jobs: 1, lastStatus: 'queued', lastAt: '2026-12-20T10:00:00Z' }],
@@ -34,7 +35,7 @@ describe('Table ticket screen', () => {
     TestBed.configureTestingModule({
       imports: [TicketComponent],
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
-        { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ sessionId: 's1' }) }, paramMap: of(convertToParamMap({ sessionId: 's1' })) } },
+        { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ sessionId: 's1' }), queryParamMap: convertToParamMap(query) }, paramMap: of(convertToParamMap({ sessionId: 's1' })), queryParamMap: of(convertToParamMap(query)) } },
         { provide: PermissionService, useValue: { hasAllPermissions: (p: string[]) => p.every(x => grants().includes(x)), hasPermission: (p: string) => grants().includes(p) } },
         { provide: TenantService, useValue: { activeTenant: () => ({ tenantId: 't' }) } },
         { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'o', tenantId: 't', isActive: true }) } },
@@ -63,7 +64,7 @@ describe('Table ticket screen', () => {
   const text = () => (fixture.nativeElement as HTMLElement).textContent ?? '';
   const button = (label: string) => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button, a')).find(b => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
 
-  afterEach(() => { floorFails = false; takeawayReads = 0; grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']); });
+  afterEach(() => { floorFails = false; takeawayReads = 0; query = {}; grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']); });
 
   it('says which menu call was refused when a login cannot read the menu', async () => {
     await open('', [], 403);
@@ -267,12 +268,29 @@ describe('Table ticket screen', () => {
   it('shows a plain access message instead of the screen without read access', async () => {
     grants.set(['menu:read']);
     TestBed.configureTestingModule({ imports: [TicketComponent], providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
-      { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ sessionId: 's1' }) }, paramMap: of(convertToParamMap({ sessionId: 's1' })) } },
+      { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ sessionId: 's1' }), queryParamMap: convertToParamMap({}) }, paramMap: of(convertToParamMap({ sessionId: 's1' })), queryParamMap: of(convertToParamMap({})) } },
       { provide: PermissionService, useValue: { hasAllPermissions: () => false, hasPermission: () => false } },
       { provide: TenantService, useValue: { activeTenant: () => null } }, { provide: OutletSelectionService, useValue: { selected: () => null } },
       { provide: AuthService, useValue: { user: () => null } }] });
     const f = TestBed.createComponent(TicketComponent);
     f.detectChanges();
     expect(f.nativeElement.textContent).toContain('do not have access');
+  });
+  it('opens the bill straight away when the floor sent a "Bill printed" table, and only once', async () => {
+    query = { outlet: 'o', bill: '1' };
+    await open();
+    const component = fixture.componentInstance;
+    expect(component.billOpen()).toBeTrue();
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-table-bill')).not.toBeNull();
+    http.match(() => true).forEach(r => r.flush(null, { status: 503, statusText: 'Unavailable' }));
+    component.billOpen.set(false); fixture.detectChanges(); await fixture.whenStable();
+    expect(component.billOpen()).toBeFalse();
+  });
+
+  it('does not open the bill for staff without billing access', async () => {
+    query = { bill: '1' };
+    grants.set(['orders:read', 'menu:read', 'tables:read']);
+    await open();
+    expect(fixture.componentInstance.billOpen()).toBeFalse();
   });
 });
