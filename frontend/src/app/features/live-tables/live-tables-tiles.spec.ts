@@ -12,16 +12,21 @@ import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { ReceiptPrinter } from '../ticket/bill-settle';
 
 describe('Floor tiles open the ticket', () => {
   const tenant = '10000000-0000-0000-0000-000000000001', outlet = '30000000-0000-0000-0000-000000000001';
   const row = (over: Partial<LiveTable>): LiveTable => ({ tableId: 't-free', areaId: 'a1', areaName: 'Ground', label: 'T1', seats: 4, status: 'available', version: 1, sessionId: null, guestCount: null, ...over } as LiveTable);
-  function mount(rows: LiveTable[], grants: string[]) {
+  let printer: { open: jasmine.Spy; print: jasmine.Spy; close: jasmine.Spy };
+  function mount(rows: LiveTable[], grants: string[], billIssued = false) {
+    printer = { open: jasmine.createSpy('open').and.returnValue({ window: {} }), print: jasmine.createSpy('print'), close: jasmine.createSpy('close') };
     const api = jasmine.createSpyObj('LiveTablesService', ['get', 'getOne']);
     api.get.and.returnValue(of(rows));
     const orders = jasmine.createSpyObj('OrdersService', ['list', 'sessionSummaries']);
-    orders.sessionSummaries.and.returnValue(of(rows.filter(r => r.sessionId).map(r => ({ sessionId: r.sessionId, currency: 'INR', draftCount: 0, confirmedCount: 1, cancelledCount: 0, completedCount: 0, draftSubtotal: 0, confirmedSubtotal: 100 }))));
-    TestBed.configureTestingModule({ imports: [LiveTablesComponent], providers: [provideRouter([]),
+    orders.sessionSummaries.and.returnValue(of(rows.filter(r => r.sessionId).map(r => ({ sessionId: r.sessionId, currency: 'INR', draftCount: 0, confirmedCount: 1, cancelledCount: 0, completedCount: 0, draftSubtotal: 0, confirmedSubtotal: 100, billIssued }))));
+    TestBed.configureTestingModule({ imports: [LiveTablesComponent], providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting(), { provide: ReceiptPrinter, useValue: printer },
       { provide: ActivatedRoute, useValue: { snapshot: { data: {} } } },
       { provide: TenantService, useValue: { activeTenant: signal({ tenantId: tenant }), accessRevision: signal(0) } },
       { provide: OutletSelectionService, useValue: { selected: signal({ id: outlet, tenantId: tenant, name: 'Outlet', isActive: true }), selectionRevision: signal(0), registerBlocker: () => () => {} } },
@@ -51,6 +56,42 @@ describe('Floor tiles open the ticket', () => {
   it('does not offer the quick order link to someone who cannot send KOTs', fakeAsync(() => {
     const root = mount([row({})], ['tables:read', 'menu:read', 'orders:read']);
     expect(root.querySelector('a.live-open')).toBeNull();
+    discardPeriodicTasks();
+  }));
+  const cashier = [...all, 'billing:read', 'billing:checkout'];
+  const billed = row({ tableId: 't-bill', label: 'T7', status: 'occupied', sessionId: 's-7', guestCount: 2 });
+
+  it('opens a "Bill printed" table straight on the bill for a cashier, with Reprint on the tile', fakeAsync(() => {
+    const root = mount([billed], cashier, true);
+    const link = root.querySelector('a.live-open') as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toContain('/ticket/session/s-7');
+    expect(link.getAttribute('href')).toContain('bill=1');
+    expect(link.getAttribute('aria-label')).toBe('Collect payment for table T7');
+    expect(root.querySelector('[data-action="reprint"]')).toBeTruthy();
+    discardPeriodicTasks();
+  }));
+
+  it('keeps the plain ticket link for running tables and for staff without billing access', fakeAsync(() => {
+    let root = mount([billed], cashier, false);
+    expect((root.querySelector('a.live-open') as HTMLAnchorElement).getAttribute('href')).not.toContain('bill=1');
+    expect(root.querySelector('[data-action="reprint"]')).toBeNull();
+    TestBed.resetTestingModule();
+    root = mount([billed], all, true);
+    expect((root.querySelector('a.live-open') as HTMLAnchorElement).getAttribute('href')).not.toContain('bill=1');
+    expect(root.querySelector('[data-action="reprint"]')).toBeNull();
+    discardPeriodicTasks();
+  }));
+
+  it('reprints the issued bill from the floor and says when there is none', fakeAsync(() => {
+    const root = mount([billed], cashier, true);
+    const http = TestBed.inject(HttpTestingController);
+    (root.querySelector('[data-action="reprint"]') as HTMLButtonElement).click();
+    expect(printer.open).toHaveBeenCalled();
+    http.expectOne(r => r.url.endsWith('/billing/sessions/s-7/bill-request')).flush({ status: 'ready', revision: 'R', billId: null });
+    flushMicrotasks();
+    expect(printer.close).toHaveBeenCalled();
+    expect(printer.print).not.toHaveBeenCalled();
+    TestBed.inject(HttpTestingController).verify();
     discardPeriodicTasks();
   }));
 });

@@ -123,7 +123,8 @@
            </a>
            @if (permissions.hasPermission('tables:manage')) { <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label">Manage</button> }
          } @else if (quick) {
-           <a class="live-table live-open" [attr.data-status]="t.status" [routerLink]="['/ticket/session', t.sessionId]" [queryParams]="{outlet: scope()?.outlet}" [attr.aria-label]="'Open table ' + t.label">
+           @let billed = !!sum && tileState(sum)==='bill_printed' && canCollect();
+           <a class="live-table live-open" [attr.data-status]="t.status" [routerLink]="['/ticket/session', t.sessionId]" [queryParams]="billed ? {outlet: scope()?.outlet, bill: 1} : {outlet: scope()?.outlet}" [attr.aria-label]="(billed ? 'Collect payment for table ' : 'Open table ') + t.label">
              <strong>{{ t.label }}</strong>
              @if (sum) {
                <span class="tile-state" [attr.data-state]="tileState(sum)">{{ tileLabel(sum) }}</span>
@@ -133,6 +134,7 @@
              @if (linkedCount(t)>1) {<span class="tile-meta">Linked · {{ linkedCount(t) }} tables</span>}
            </a>
            <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label">Manage</button>
+           @if (billed) { <button type="button" class="tile-reprint" data-action="reprint" [disabled]="!!reprinting()" (click)="reprint(t)" [attr.aria-label]="'Reprint bill for table ' + t.label">{{ reprinting()===t.tableId ? 'Printing…' : 'Reprint' }}</button> }
          } @else {
          <button type="button" class="live-table" [attr.data-status]="t.status" aria-haspopup="dialog" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)">
            <strong>{{ t.label }}</strong><span>{{ t.seats }} seats</span><span class="live-status">{{ t.status }}</span>
