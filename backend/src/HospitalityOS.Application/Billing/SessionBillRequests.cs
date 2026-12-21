@@ -20,10 +20,6 @@ public interface ISessionBillRequests
     Task<BillingResult<BillQueuePage>> QueueAsync(BillingScope scope, int offset, int limit, CancellationToken ct);
     Task<BillingResult<BillQueuePage>> QueueForSessionAsync(BillingScope scope, Guid sessionId, CancellationToken ct)
         => Task.FromResult(new BillingResult<BillQueuePage>(BillingOutcome.Unavailable));
-    Task<BillingResult<SessionEstimate>> DeskEstimateAsync(BillingScope scope, Guid sessionId, CancellationToken ct)
-        => Task.FromResult(new BillingResult<SessionEstimate>(BillingOutcome.Unavailable));
-    Task<BillingResult<BillRequestReceipt>> RequestAtDeskAsync(BillingScope scope, Guid sessionId, RequestSessionBill request, CancellationToken ct)
-        => Task.FromResult(new BillingResult<BillRequestReceipt>(BillingOutcome.Unavailable));
 }
 
 public static class BillRequestPolicy

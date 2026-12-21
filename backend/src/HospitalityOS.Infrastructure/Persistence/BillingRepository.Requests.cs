@@ -61,15 +61,6 @@ public sealed partial class BillingRepository : ISessionBillRequests
         => WithRequestScope<SessionEstimate>(scope, CashierPermissions, IsolationLevel.ReadCommitted,
             tx => ReadEstimateAsync(tx.Connection!, tx, scope, sessionId, ct), ct);
 
-    // The billing desk (POS session settlement) uses billing rights only.
-    public Task<BillingResult<SessionEstimate>> DeskEstimateAsync(BillingScope scope, Guid sessionId, CancellationToken ct)
-        => WithRequestScope<SessionEstimate>(scope, [Permissions.BillingRead, Permissions.BillingCheckout],
-            IsolationLevel.RepeatableRead, tx => ReadEstimateAsync(tx.Connection!, tx, scope, sessionId, ct), ct);
-
-    public Task<BillingResult<BillRequestReceipt>> RequestAtDeskAsync(BillingScope scope, Guid sessionId,
-        RequestSessionBill request, CancellationToken ct)
-        => RequestCoreAsync(scope, sessionId, request, [Permissions.BillingRead, Permissions.BillingCheckout], ct);
-
     private Task<BillingResult<BillRequestReceipt>> RequestCoreAsync(BillingScope scope, Guid sessionId,
         RequestSessionBill request, string[] permissions, CancellationToken ct)
     {

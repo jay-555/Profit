@@ -42,24 +42,6 @@ public sealed class SessionBillRequestsController(ISessionBillRequests repositor
         return Result(await repository.QueueAsync(scope, offset, limit, ct));
     }
 
-    [HttpGet("billing/sessions/{sessionId:guid}/estimate")]
-    [RequirePermission(Permissions.BillingRead), RequirePermission(Permissions.BillingCheckout)]
-    public async Task<IActionResult> DeskEstimate(Guid sessionId, CancellationToken ct)
-    {
-        if (Scope() is not { } scope) return Forbid();
-        if (!Enabled()) return StatusCode(503);
-        return Result(await repository.DeskEstimateAsync(scope, sessionId, ct));
-    }
-
-    [HttpPost("billing/sessions/{sessionId:guid}/bill-request")]
-    [RequirePermission(Permissions.BillingRead), RequirePermission(Permissions.BillingCheckout)]
-    public async Task<IActionResult> RequestAtDesk(Guid sessionId, RequestSessionBill request, CancellationToken ct)
-    {
-        if (Scope() is not { } scope) return Forbid();
-        if (!Enabled()) return StatusCode(503);
-        return Result(await repository.RequestAtDeskAsync(scope, sessionId, request, ct));
-    }
-
     private BillingScope? Scope() => tenant.TenantId is Guid t && outlet.OutletId is Guid o && user.UserId is Guid u
         ? new(t, o, u) : null;
 
