@@ -206,7 +206,10 @@ public sealed class WaiterOpeningActivationRehearsalTests
         Assert.NotNull(winner);Assert.Contains(winner!.Name,new[]{"First candidate","Second candidate"});
         var nextVisit=await Table(other);
         Assert.Equal(204,(await repo.ChangeAsync(tenant,other,owner,nextVisit,LiveTableAction.Open,0,2,ct,new(sharedPhone,"Must not overwrite"))).StatusCode);
-        Assert.Equal(winner,await repo.FindCustomerAsync(tenant,other,owner,sharedPhone,ct));
+        // The new visit keeps the saved name; the CRM visit count now includes it.
+        var afterVisit=await repo.FindCustomerAsync(tenant,other,owner,sharedPhone,ct);
+        Assert.Equal(winner.Name,afterVisit?.Name);
+        Assert.Equal(winner.Visits+1,afterVisit?.Visits);
         Assert.Equal(sharedId,await CustomerId(tenant,sharedPhone));
         // Mixed POS/waiter writes for a new number at independent outlets.
         var mixA=await Table(outlet);var mixB=await Table(other);
@@ -230,9 +233,9 @@ public sealed class WaiterOpeningActivationRehearsalTests
         Assert.Equal(1L,await PhoneCount(isolated,sharedPhone));Assert.Equal(1L,await PhoneCount(tenant,sharedPhone));
         Assert.NotEqual(sharedId,await CustomerId(isolated,sharedPhone));
         Assert.Equal("Other tenant",(await repo.FindCustomerAsync(isolated,isolatedOutlet,isolatedOwner,sharedPhone,ct))?.Name);
-        Assert.Equal(winner,await repo.FindCustomerAsync(tenant,outlet,owner,sharedPhone,ct));
-        Assert.Equal(winner,await repo.FindScopedCustomerAsync(tenant,outlet,actor,sharedPhone,ct));
-        Assert.Equal(winner,await repo.FindScopedCustomerAsync(tenant,other,second,sharedPhone,ct));
+        Assert.Equal(winner.Name,(await repo.FindCustomerAsync(tenant,outlet,owner,sharedPhone,ct))?.Name);
+        Assert.Equal(winner.Name,(await repo.FindScopedCustomerAsync(tenant,outlet,actor,sharedPhone,ct))?.Name);
+        Assert.Equal(winner.Name,(await repo.FindScopedCustomerAsync(tenant,other,second,sharedPhone,ct))?.Name);
         var unnamed=await repo.FindScopedCustomerAsync(tenant,outlet,actor,"+917654321098",ct);
         Assert.NotNull(unnamed);Assert.Null(unnamed!.Name);
         Assert.Null(await repo.FindScopedCustomerAsync(tenant,outlet,actor,"+917654321099",ct));
@@ -244,7 +247,7 @@ public sealed class WaiterOpeningActivationRehearsalTests
         await Sql("INSERT INTO public.tenant_permission_overrides(member_id,permission_key,allowed) VALUES(@m,'dining:customer_read',false)",("m",member));
         await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.FindScopedCustomerAsync(tenant,outlet,actor,sharedPhone,ct));
         await Sql("DELETE FROM public.tenant_permission_overrides WHERE member_id=@m AND permission_key='dining:customer_read'",("m",member));
-        Assert.Equal(winner,await repo.FindScopedCustomerAsync(tenant,outlet,actor,sharedPhone,ct));
+        Assert.Equal(winner.Name,(await repo.FindScopedCustomerAsync(tenant,outlet,actor,sharedPhone,ct))?.Name);
         await Sql("DELETE FROM public.staff_outlet_assignments WHERE member_id=@m AND outlet_id=@o",("m",secondMember),("o",other));
         await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.FindScopedCustomerAsync(tenant,other,second,sharedPhone,ct));
         var scopedSession=(await repo.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==raceA).SessionId!.Value;
