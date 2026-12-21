@@ -342,7 +342,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await kitchenPage.getByLabel('Kitchen station').selectOption('');
   await expect(kitchenPage.getByText('Live updates on')).toBeVisible();
   await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+teaTicket.id+'/start',{headers:p.headers,data:{version:0}}),200);
-  await expect(kitchenPage.getByRole('region',{name:'preparing',exact:true}).locator('article.ops-panel').filter({hasText:'#'+teaTicket.id.slice(0,8)})).toBeVisible({timeout:10000});
+  await expect(kitchenPage.getByRole('region',{name:'Cooking',exact:true}).locator('article.ops-panel').filter({hasText:'#'+teaTicket.id.slice(0,8)})).toBeVisible({timeout:10000});
   await kitchenPage.close();
   for(const t of waiterDispatch){
     if(t.id!==teaTicket.id)await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/start',{headers:p.headers,data:{version:0}}),200);
