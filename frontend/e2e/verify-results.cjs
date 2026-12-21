@@ -16,6 +16,7 @@ const baseline={
  'send-to-kitchen.spec.cjs':['Send to kitchen confirms and dispatches the round in one tap'],
  'takeaway.spec.cjs':['takeaway explains when it is switched off','takeaway: token, kitchen, bill, payment and close'],
  'today-alerts.spec.cjs':['Today lists what needs attention and links to it'],
+ 'dues.spec.cjs':['Dues lists what customers owe and collects part of it in cash'],
  'order-recovery.spec.cjs':['stale mutation requires refresh before retry','lost create response retries same ID after reload','unsaved notes block navigation and outlet switch until discarded']
 };
 const report=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
