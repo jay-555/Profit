@@ -330,7 +330,7 @@ export class OrderBillComponent {
   }
 
   private async printReceipt(billId: string, target: PrintTarget | null) {
-    if (!target) { this.receiptNote.set('Pop-ups are blocked, so nothing printed. Allow pop-ups for this site, then use Reprint.'); return; }
+    if (!target) { this.receiptNote.set('Printing could not start on this device, so nothing printed. Tap Reprint to try again.'); return; }
     try {
       const r = await this.get<Receipt>('/bills/' + encodeURIComponent(billId) + '/receipt');
       if (!validReceipt(r, billId, this.bill()?.totals.totalMinor ?? r.bill?.totals?.totalMinor)) throw new Error('receipt');

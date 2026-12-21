@@ -116,16 +116,24 @@ public sealed class TableBillIntegrationTests
             // The ticket now shows the bill as issued, so no more items can be sent.
             Assert.True((await tickets.TicketAsync(tenant,outlet,owner,session,ct)).Ticket!.BillIssued);
 
-            // Pay in full with cash, then settle: both orders complete and the table is released for billing.
+            // Settle with cash in one step. Cash that does not cover the bill keeps nothing, so the cashier can correct it.
             var total=preview.Totals.TotalMinor;
+            var cashierScope=scope with {ActorId=cashier};
             var ledger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,billId,ct)).Data);
-            var paid=await billing.RecordAsync(scope,new(billId,Guid.NewGuid(),ledger.Version,PaymentMethod.Cash,total,total),ct);
-            Assert.True(paid.Outcome is BillingOutcome.Created or BillingOutcome.Success,$"payment {paid.Outcome} {paid.ErrorCode}");
+            var shortCash=await billing.SettleCashAsync(cashierScope,session,new(billId,ledger.Version,Guid.NewGuid(),total-100,total-100,Guid.NewGuid()),ct);
+            Assert.Equal(("not_fully_paid",BillingOutcome.Conflict),(shortCash.ErrorCode,shortCash.Outcome));
             ledger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,billId,ct)).Data);
-            Assert.Equal(("paid",0L),(ledger.Status,ledger.RemainingMinor));
-            var settled=await billing.SettleAsync(scope with {ActorId=cashier},session,new(billId,ledger.Version,Guid.NewGuid()),ct);
-            Assert.Equal(BillingOutcome.Success,settled.Outcome);
-            Assert.Equal(2,settled.Data!.CompletedOrders.Count);
+            Assert.Equal((0L,0),(ledger.PaidMinor,ledger.Payments.Count));
+            var cash=new SessionCashSettleRequest(billId,ledger.Version,Guid.NewGuid(),total,total+5000,Guid.NewGuid());
+            var settledCash=await billing.SettleCashAsync(cashierScope,session,cash,ct);
+            Assert.True(settledCash.Outcome==BillingOutcome.Success,$"settle cash {settledCash.Outcome} {settledCash.ErrorCode}");
+            Assert.Equal((total,5000L,0L),(settledCash.Data!.Payment.AmountMinor,settledCash.Data.Payment.ChangeMinor,settledCash.Data.Payment.RemainingMinor));
+            Assert.Equal(2,settledCash.Data.Settlement.CompletedOrders.Count);
+            // Tapping again after a lost answer returns the same payment and settlement instead of collecting twice.
+            var replay=await billing.SettleCashAsync(cashierScope,session,cash,ct);
+            Assert.Equal(BillingOutcome.Success,replay.Outcome);
+            Assert.Equal(settledCash.Data.Payment.Id,replay.Data!.Payment.Id);
+            Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=@b",("b",billId)))!);
             Assert.Equal(0L,(long)(await Sql("SELECT count(*) FROM public.restaurant_orders WHERE session_id=@s AND status<>'completed'",("s",session)))!);
         }finally{
             await using var cleanup=db.CreateCommand();

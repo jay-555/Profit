@@ -20,13 +20,17 @@ public sealed partial class BillingRepository
         rd.GetString(3) switch {"cash"=>PaymentMethod.Cash,"upi"=>PaymentMethod.Upi,"debit_card"=>PaymentMethod.DebitCard,"credit_card"=>PaymentMethod.CreditCard,_=>throw new InvalidOperationException("Unknown payment method")},
         rd.GetInt64(4),rd.IsDBNull(5)?null:rd.GetInt64(5),rd.GetInt64(6),rd.GetInt64(7),rd.GetInt64(8),rd.GetGuid(9),rd.GetFieldValue<DateTimeOffset>(10));
 
+    /// <summary>The replay fingerprint of a payment. Shared by the payment call and the one-step cash settle, so either can finish the other's attempt.</summary>
+    private static string PaymentHash(BillingScope scope,RecordPaymentRequest request)=>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {scope,request}))).ToLowerInvariant();
+
     public async Task<BillingResult<RecordedPayment>> RecordAsync(BillingScope scope,RecordPaymentRequest request,CancellationToken ct)
     {
         BillingResult<RecordedPayment> Fail(BillingOutcome outcome,string code)=>new(outcome,ErrorCode:code);
         var method=PaymentCode(request.Method);
         if(request.BillId==Guid.Empty||request.OperationId==Guid.Empty||request.ExpectedVersion<0||method is null||request.AmountMinor<=0||request.AmountMinor>BillingCalculator.MaximumMinor)
             return Fail(BillingOutcome.Invalid,"invalid_payment_request");
-        var hash=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {scope,request}))).ToLowerInvariant();
+        var hash=PaymentHash(scope,request);
         try {
             var cs=configuration.GetConnectionString("DefaultConnection");
             if(string.IsNullOrWhiteSpace(cs))return Fail(BillingOutcome.Unavailable,"billing_storage_unavailable");
@@ -34,99 +38,112 @@ public sealed partial class BillingRepository
             await using var tx=await c.BeginTransactionAsync(IsolationLevel.ReadCommitted,ct);
             await LiveDiningRepository.AuthorizeAll(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,[Permissions.PaymentsCollect,Permissions.BillingRead],ct);
             await LiveDiningRepository.LockOutlet(c,tx,scope.TenantId,scope.OutletId,scope.ActorId,ct);
-            NpgsqlCommand Sql(string sql,params (string,object)[] args){
-                var cmd=new NpgsqlCommand(sql,c,tx);
-                cmd.Parameters.AddWithValue("tenant",scope.TenantId);cmd.Parameters.AddWithValue("outlet",scope.OutletId);
-                cmd.Parameters.AddWithValue("bill",request.BillId);cmd.Parameters.AddWithValue("op",request.OperationId);cmd.Parameters.AddWithValue("actor",scope.ActorId);
-                foreach(var (name,value) in args)cmd.Parameters.AddWithValue(name,value);
-                return cmd;
-            }
-            const string scoped="tenant_id=@tenant AND outlet_id=@outlet";
-            // Replay before checking the current balance/version, but only after reauthorization.
-            await using(var cmd=Sql("SELECT "+PaymentColumns+",request_hash FROM public.restaurant_bill_payments WHERE "+scoped+" AND operation_id=@op"))
-            await using(var rd=await cmd.ExecuteReaderAsync(ct)){
-                if(await rd.ReadAsync(ct)){
-                    var prior=ReadPayment(rd);
-                    if(prior.BillId!=request.BillId||prior.RecordedBy!=scope.ActorId||rd.GetString(11)!=hash)return Fail(BillingOutcome.Conflict,"operation_conflict");
-                    return new(BillingOutcome.Success,prior);
-                }
-            }
-            Guid? session;
-            await using (var cmd = Sql("SELECT session_id FROM public.restaurant_bills WHERE "+scoped+" AND id=@bill"))
-            {
-                var value = await cmd.ExecuteScalarAsync(ct);
-                if (value is null) return Fail(BillingOutcome.NotFound,"bill_not_found");
-                session = value as Guid?;
-            }
-            if (session.HasValue)
-            {
-                await using var visit = Sql("SELECT 1 FROM public.dining_sessions WHERE "+scoped+
-                    " AND id=@session AND billing_mode='session' AND closed_at IS NULL FOR UPDATE", ("session", session.Value));
-                if (await visit.ExecuteScalarAsync(ct) is null) return Fail(BillingOutcome.Conflict,"session_not_eligible");
-            }
-            await using (var cmd = Sql("""
-                SELECT o.status,o.version,c.order_version,o.session_id
-                FROM public.restaurant_bill_orders c JOIN public.restaurant_orders o ON o.id=c.order_id
-                WHERE c.bill_id=@bill AND c.tenant_id=@tenant AND c.outlet_id=@outlet
-                ORDER BY o.id FOR UPDATE OF o
-                """))
-            await using (var reader = await cmd.ExecuteReaderAsync(ct))
-            {
-                if (!reader.HasRows) return Fail(BillingOutcome.Conflict,"missing_coverage");
-                while (await reader.ReadAsync(ct))
-                    if (reader.GetString(0)!="confirmed" || reader.GetInt64(1)!=reader.GetInt64(2) ||
-                        (session.HasValue && session.Value!=reader.GetGuid(3)))
-                        return Fail(BillingOutcome.Conflict,"order_not_eligible");
-            }
-            long total,version;string status;
-            await using(var cmd=Sql("SELECT total_minor,version,status,currency FROM public.restaurant_bills WHERE "+scoped+" AND id=@bill FOR UPDATE"))
-            await using(var rd=await cmd.ExecuteReaderAsync(ct)){
-                if(!await rd.ReadAsync(ct))return Fail(BillingOutcome.NotFound,"bill_not_found");
-                total=rd.GetInt64(0);version=rd.GetInt64(1);status=rd.GetString(2);
-                if(rd.GetString(3)!="INR"||status is not ("issued" or "partially_paid")||version!=request.ExpectedVersion)return Fail(BillingOutcome.Conflict,"payment_state_conflict");
-            }
-            var priorPayments = new List<RecordedPayment>();
-            await using (var cmd = Sql("SELECT "+PaymentColumns+" FROM public.restaurant_bill_payments WHERE "+scoped+
-                " AND bill_id=@bill ORDER BY resulting_bill_version FOR UPDATE"))
-            await using (var rd = await cmd.ExecuteReaderAsync(ct))
-                while (await rd.ReadAsync(ct)) priorPayments.Add(ReadPayment(rd));
-            if (!PaymentCalculator.ValidLedger(total, status, version, priorPayments))
-                return Fail(BillingOutcome.Conflict,"invalid_ledger");
-            var paid = priorPayments.Sum(p => p.AmountMinor);
-            HospitalityOS.Application.Billing.PaymentPreferences preferences;
-            await using(var cmd=Sql("SELECT payment_cash,payment_upi,payment_debit_card,payment_credit_card FROM public.tenants WHERE id=@tenant AND is_active"))
-            await using(var rd=await cmd.ExecuteReaderAsync(ct)){
-                if(!await rd.ReadAsync(ct))return Fail(BillingOutcome.Forbidden,"access_denied");
-                preferences=new(rd.GetBoolean(0),rd.GetBoolean(1),rd.GetBoolean(2),rd.GetBoolean(3));
-            }
-            PaymentAmounts amounts;
-            try
-            {
-                amounts = session.HasValue
-                    ? PaymentCalculator.CalculateSession(total,paid,request.Method,request.AmountMinor,request.CashTenderedMinor,preferences)
-                    : PaymentCalculator.Calculate(total,paid,request.Method,request.AmountMinor,request.CashTenderedMinor,preferences);
-            }
-            catch(ArgumentException){return Fail(BillingOutcome.Invalid,"invalid_payment_amount_or_method");}
-            var next=checked(version+1);var paymentId=Guid.NewGuid();
-            var nextStatus=amounts.RemainingMinor==0?"paid":"partially_paid";
-            await using(var cmd=Sql("UPDATE public.restaurant_bills SET status=@nextStatus,version=@next WHERE "+scoped+" AND id=@bill AND version=@version AND status=@status",("status",status),("nextStatus",nextStatus),("next",next),("version",version)))
-                if(await cmd.ExecuteNonQueryAsync(ct)!=1)return Fail(BillingOutcome.Conflict,"payment_state_conflict");
-            await using(var cmd=Sql("INSERT INTO public.restaurant_bill_events(bill_id,tenant_id,outlet_id,version,event_type,actor_id,operation_id) VALUES(@bill,@tenant,@outlet,@next,'payment_recorded',@actor,@op)",("next",next)))
-                await cmd.ExecuteNonQueryAsync(ct);
-            RecordedPayment result;
-            await using(var cmd=Sql("INSERT INTO public.restaurant_bill_payments(id,bill_id,tenant_id,outlet_id,operation_id,request_hash,method,amount_minor,recorded_by,cash_tendered_minor,cash_change_minor,resulting_bill_version,remaining_minor) VALUES(@id,@bill,@tenant,@outlet,@op,@hash,@method,@amount,@actor,@tender,@change,@next,@remaining) RETURNING "+PaymentColumns,("id",paymentId),("hash",hash),("method",method),("amount",amounts.AmountMinor),("change",amounts.ChangeMinor),("next",next),("remaining",amounts.RemainingMinor))){
-                cmd.Parameters.AddWithValue("tender",NpgsqlDbType.Bigint,(object?)amounts.CashTenderedMinor??DBNull.Value);
-                await using var rd=await cmd.ExecuteReaderAsync(ct);
-                if(!await rd.ReadAsync(ct))throw new InvalidOperationException("Payment insert missing");
-                result=ReadPayment(rd);
-            }
-            await tx.CommitAsync(ct);return new(BillingOutcome.Created,result);
+            var recorded=await RecordInAsync(c,tx,scope,request,hash,ct);
+            if(recorded.Outcome==BillingOutcome.Created)await tx.CommitAsync(ct);
+            return recorded;
         }
         catch(LiveDiningAccessException){return Fail(BillingOutcome.Forbidden,"access_denied");}
         catch(PostgresException e) when(e.SqlState is PostgresErrorCodes.UniqueViolation or PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected){return Fail(BillingOutcome.Conflict,"concurrent_change");}
         catch(NpgsqlException){return Fail(BillingOutcome.Unavailable,"billing_storage_unavailable");}
         catch(OverflowException){return Fail(BillingOutcome.Unavailable,"financial_bound_exceeded");}
         catch(InvalidOperationException){return Fail(BillingOutcome.Unavailable,"payment_record_unavailable");}
+    }
+
+    /// <summary>
+    /// Records one payment inside the caller's transaction, after the caller has authorized the actor and locked the outlet.
+    /// Returns Success for a replay of the same operation and Created for a new payment; the caller commits.
+    /// </summary>
+    private static async Task<BillingResult<RecordedPayment>> RecordInAsync(NpgsqlConnection c,NpgsqlTransaction tx,BillingScope scope,RecordPaymentRequest request,string hash,CancellationToken ct)
+    {
+        BillingResult<RecordedPayment> Fail(BillingOutcome outcome,string code)=>new(outcome,ErrorCode:code);
+        var method=PaymentCode(request.Method)!;
+        NpgsqlCommand Sql(string sql,params (string,object)[] args){
+            var cmd=new NpgsqlCommand(sql,c,tx);
+            cmd.Parameters.AddWithValue("tenant",scope.TenantId);cmd.Parameters.AddWithValue("outlet",scope.OutletId);
+            cmd.Parameters.AddWithValue("bill",request.BillId);cmd.Parameters.AddWithValue("op",request.OperationId);cmd.Parameters.AddWithValue("actor",scope.ActorId);
+            foreach(var (name,value) in args)cmd.Parameters.AddWithValue(name,value);
+            return cmd;
+        }
+        const string scoped="tenant_id=@tenant AND outlet_id=@outlet";
+        // Replay before checking the current balance/version, but only after reauthorization.
+        await using(var cmd=Sql("SELECT "+PaymentColumns+",request_hash FROM public.restaurant_bill_payments WHERE "+scoped+" AND operation_id=@op"))
+        await using(var rd=await cmd.ExecuteReaderAsync(ct)){
+            if(await rd.ReadAsync(ct)){
+                var prior=ReadPayment(rd);
+                if(prior.BillId!=request.BillId||prior.RecordedBy!=scope.ActorId||rd.GetString(11)!=hash)return Fail(BillingOutcome.Conflict,"operation_conflict");
+                return new(BillingOutcome.Success,prior);
+            }
+        }
+        Guid? session;
+        await using (var cmd = Sql("SELECT session_id FROM public.restaurant_bills WHERE "+scoped+" AND id=@bill"))
+        {
+            var value = await cmd.ExecuteScalarAsync(ct);
+            if (value is null) return Fail(BillingOutcome.NotFound,"bill_not_found");
+            session = value as Guid?;
+        }
+        if (session.HasValue)
+        {
+            await using var visit = Sql("SELECT 1 FROM public.dining_sessions WHERE "+scoped+
+                " AND id=@session AND billing_mode='session' AND closed_at IS NULL FOR UPDATE", ("session", session.Value));
+            if (await visit.ExecuteScalarAsync(ct) is null) return Fail(BillingOutcome.Conflict,"session_not_eligible");
+        }
+        await using (var cmd = Sql("""
+            SELECT o.status,o.version,c.order_version,o.session_id
+            FROM public.restaurant_bill_orders c JOIN public.restaurant_orders o ON o.id=c.order_id
+            WHERE c.bill_id=@bill AND c.tenant_id=@tenant AND c.outlet_id=@outlet
+            ORDER BY o.id FOR UPDATE OF o
+            """))
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            if (!reader.HasRows) return Fail(BillingOutcome.Conflict,"missing_coverage");
+            while (await reader.ReadAsync(ct))
+                if (reader.GetString(0)!="confirmed" || reader.GetInt64(1)!=reader.GetInt64(2) ||
+                    (session.HasValue && session.Value!=reader.GetGuid(3)))
+                    return Fail(BillingOutcome.Conflict,"order_not_eligible");
+        }
+        long total,version;string status;
+        await using(var cmd=Sql("SELECT total_minor,version,status,currency FROM public.restaurant_bills WHERE "+scoped+" AND id=@bill FOR UPDATE"))
+        await using(var rd=await cmd.ExecuteReaderAsync(ct)){
+            if(!await rd.ReadAsync(ct))return Fail(BillingOutcome.NotFound,"bill_not_found");
+            total=rd.GetInt64(0);version=rd.GetInt64(1);status=rd.GetString(2);
+            if(rd.GetString(3)!="INR"||status is not ("issued" or "partially_paid")||version!=request.ExpectedVersion)return Fail(BillingOutcome.Conflict,"payment_state_conflict");
+        }
+        var priorPayments = new List<RecordedPayment>();
+        await using (var cmd = Sql("SELECT "+PaymentColumns+" FROM public.restaurant_bill_payments WHERE "+scoped+
+            " AND bill_id=@bill ORDER BY resulting_bill_version FOR UPDATE"))
+        await using (var rd = await cmd.ExecuteReaderAsync(ct))
+            while (await rd.ReadAsync(ct)) priorPayments.Add(ReadPayment(rd));
+        if (!PaymentCalculator.ValidLedger(total, status, version, priorPayments))
+            return Fail(BillingOutcome.Conflict,"invalid_ledger");
+        var paid = priorPayments.Sum(p => p.AmountMinor);
+        HospitalityOS.Application.Billing.PaymentPreferences preferences;
+        await using(var cmd=Sql("SELECT payment_cash,payment_upi,payment_debit_card,payment_credit_card FROM public.tenants WHERE id=@tenant AND is_active"))
+        await using(var rd=await cmd.ExecuteReaderAsync(ct)){
+            if(!await rd.ReadAsync(ct))return Fail(BillingOutcome.Forbidden,"access_denied");
+            preferences=new(rd.GetBoolean(0),rd.GetBoolean(1),rd.GetBoolean(2),rd.GetBoolean(3));
+        }
+        PaymentAmounts amounts;
+        try
+        {
+            amounts = session.HasValue
+                ? PaymentCalculator.CalculateSession(total,paid,request.Method,request.AmountMinor,request.CashTenderedMinor,preferences)
+                : PaymentCalculator.Calculate(total,paid,request.Method,request.AmountMinor,request.CashTenderedMinor,preferences);
+        }
+        catch(ArgumentException){return Fail(BillingOutcome.Invalid,"invalid_payment_amount_or_method");}
+        var next=checked(version+1);var paymentId=Guid.NewGuid();
+        var nextStatus=amounts.RemainingMinor==0?"paid":"partially_paid";
+        await using(var cmd=Sql("UPDATE public.restaurant_bills SET status=@nextStatus,version=@next WHERE "+scoped+" AND id=@bill AND version=@version AND status=@status",("status",status),("nextStatus",nextStatus),("next",next),("version",version)))
+            if(await cmd.ExecuteNonQueryAsync(ct)!=1)return Fail(BillingOutcome.Conflict,"payment_state_conflict");
+        await using(var cmd=Sql("INSERT INTO public.restaurant_bill_events(bill_id,tenant_id,outlet_id,version,event_type,actor_id,operation_id) VALUES(@bill,@tenant,@outlet,@next,'payment_recorded',@actor,@op)",("next",next)))
+            await cmd.ExecuteNonQueryAsync(ct);
+        RecordedPayment result;
+        await using(var cmd=Sql("INSERT INTO public.restaurant_bill_payments(id,bill_id,tenant_id,outlet_id,operation_id,request_hash,method,amount_minor,recorded_by,cash_tendered_minor,cash_change_minor,resulting_bill_version,remaining_minor) VALUES(@id,@bill,@tenant,@outlet,@op,@hash,@method,@amount,@actor,@tender,@change,@next,@remaining) RETURNING "+PaymentColumns,("id",paymentId),("hash",hash),("method",method),("amount",amounts.AmountMinor),("change",amounts.ChangeMinor),("next",next),("remaining",amounts.RemainingMinor))){
+            cmd.Parameters.AddWithValue("tender",NpgsqlDbType.Bigint,(object?)amounts.CashTenderedMinor??DBNull.Value);
+            await using var rd=await cmd.ExecuteReaderAsync(ct);
+            if(!await rd.ReadAsync(ct))throw new InvalidOperationException("Payment insert missing");
+            result=ReadPayment(rd);
+        }
+        return new(BillingOutcome.Created,result);
     }
 
     public Task<BillingResult<BillPaymentLedger>> LedgerAsync(BillingScope scope,Guid billId,CancellationToken ct)

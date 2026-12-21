@@ -64,33 +64,50 @@ export function quickNotes(dueMinor: number, max = 3): number[] {
   return [...out].sort((a, b) => a - b).slice(0, max);
 }
 
-/** A window the receipt is printed in. */
-export interface PrintTarget { window: Window; }
+/** Where the receipt is printed: a hidden frame on this page (or, in older code paths, a window). */
+export interface PrintTarget { window: Window; frame?: HTMLIFrameElement; }
 
 /**
- * Opens the print window. It must be opened in the tap itself (before any server call), or the browser blocks the pop-up;
- * the receipt is written into it once the server answers.
+ * Prints receipts from a hidden frame on the page, so no pop-up window opens and pop-up blockers never stop a receipt.
+ * Chrome started with --kiosk-printing sends it straight to the default printer with no dialog (silent printing).
+ * Call open() in the tap itself, before any server call, then print() once the receipt has arrived.
  */
 @Injectable({ providedIn: 'root' })
 export class ReceiptPrinter {
   open(): PrintTarget | null {
-    const w = window.open('', '_blank', 'width=480,height=720');
-    if (!w) return null;
-    w.document.title = 'Preparing receipt…';
-    const p = w.document.createElement('p'); p.textContent = 'Preparing receipt…'; w.document.body.appendChild(p);
-    return { window: w };
+    try {
+      const frame = document.createElement('iframe');
+      frame.title = 'Receipt'; frame.tabIndex = -1; frame.setAttribute('aria-hidden', 'true');
+      frame.setAttribute('data-receipt-frame', '');
+      frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+      document.body.appendChild(frame);
+      const w = frame.contentWindow;
+      if (!w) { frame.remove(); return null; }
+      return { window: w, frame };
+    } catch { return null; }
   }
   print(target: PrintTarget, receipt: Receipt): void {
     writeReceipt(target.window, receipt, receipt.paperWidth);
+    const frame = target.frame;
+    if (frame) {
+      // Chrome blocks on print(); the frame goes once printing is done (or after a minute if the event never comes).
+      const remove = () => frame.remove();
+      target.window.addEventListener('afterprint', () => setTimeout(remove, 500), { once: true });
+      setTimeout(remove, 60000);
+    }
     target.window.focus(); target.window.print();
   }
-  close(target: PrintTarget | null): void { try { target?.window.close(); } catch { /* already closed */ } }
+  close(target: PrintTarget | null): void {
+    try { if (target?.frame) target.frame.remove(); else target?.window.close(); } catch { /* already gone */ }
+  }
 }
 
 // ---- cash taking, shared by the table and takeaway Bill & Settle screens ----
 
 /** A cash payment sent (or about to be sent). Same shape and storage key as the payment panel, so either can finish it. */
-export interface CashAttempt { operationId: string; expectedVersion: number; method: 'cash'; amountMinor: number; cashTenderedMinor: number; }
+export interface CashAttempt { operationId: string; expectedVersion: number; method: 'cash'; amountMinor: number; cashTenderedMinor: number;
+  /** Set when the cash is sent with the settle in one step; kept so a retry settles with the same id. */
+  settleOperationId?: string; }
 /** What the cash desk needs from a bill's payment ledger. */
 export interface CashLedger { billId: string; status: string; version: number; totalMinor: number; paidMinor: number; remainingMinor: number; payments: { operationId: string }[]; }
 export type CashOutcome =
@@ -102,7 +119,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const minorAmount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 100000000000;
 export function validCashAttempt(a: CashAttempt | null): a is CashAttempt {
   return !!a && UUID.test(a.operationId) && Number.isSafeInteger(a.expectedVersion) && a.expectedVersion >= 0 && a.method === 'cash'
-    && minorAmount(a.amountMinor) && a.amountMinor > 0 && minorAmount(a.cashTenderedMinor) && a.cashTenderedMinor >= a.amountMinor;
+    && minorAmount(a.amountMinor) && a.amountMinor > 0 && minorAmount(a.cashTenderedMinor) && a.cashTenderedMinor >= a.amountMinor
+    && (a.settleOperationId === undefined || (UUID.test(a.settleOperationId) && a.settleOperationId !== a.operationId));
 }
 export function validCashLedger(l: CashLedger | null, billId: string): l is CashLedger {
   return !!l && l.billId === billId && minorAmount(l.totalMinor) && minorAmount(l.paidMinor) && minorAmount(l.remainingMinor)
@@ -154,12 +172,15 @@ export class CashDesk {
   }
   private forget(key: string) { try { localStorage.removeItem(key); } catch { /* checked again on the next open */ } this.recovery.set(null); }
 
-  /** Records the cash for the whole balance. `read` failing is left to the caller: the attempt stays saved. */
-  async record(key: string, send: (a: CashAttempt) => Promise<unknown>, read: () => Promise<CashLedger>): Promise<CashOutcome> {
+  /**
+   * Records the cash for the whole balance. `read` failing is left to the caller: the attempt stays saved.
+   * With `settleOperationId`, a new attempt is marked as sent together with the settle (see `oneStep`).
+   */
+  async record(key: string, send: (a: CashAttempt) => Promise<unknown>, read: () => Promise<CashLedger>, settleOperationId?: string): Promise<CashOutcome> {
     const current = this.ledger();
     if (!current || current.remainingMinor <= 0) return { kind: 'invalid' };
     const attempt: CashAttempt = this.recovery() ?? { operationId: crypto.randomUUID(), expectedVersion: current.version, method: 'cash',
-      amountMinor: current.remainingMinor, cashTenderedMinor: this.tenderedMinor() ?? -1 };
+      amountMinor: current.remainingMinor, cashTenderedMinor: this.tenderedMinor() ?? -1, ...(settleOperationId ? { settleOperationId } : {}) };
     if (!validCashAttempt(attempt)) return { kind: 'invalid' };
     try { localStorage.setItem(key, JSON.stringify(attempt)); } catch { return { kind: 'storage' }; }
     this.recovery.set(attempt);

@@ -8,7 +8,7 @@ import { PermissionService } from '../../core/auth/permission.service';
 import { LiveTablesService } from '../../core/tenant/live-tables.service';
 import { Receipt, validReceipt } from '../orders/bill-receipt.component';
 import { Ledger, PaymentRecordingComponent } from '../orders/payment-recording.component';
-import { BillView, CashDesk, CashLedger, PrintTarget, ReceiptPrinter, billView, cashAttemptKey, validCashLedger } from './bill-settle';
+import { BillView, CashAttempt, CashDesk, CashLedger, PrintTarget, ReceiptPrinter, billView, cashAttemptKey, validCashLedger } from './bill-settle';
 import { CashPanelComponent } from './cash-panel.component';
 import { BillSheetComponent } from './bill-sheet.component';
 import { BillRules, BillRulesService } from '../../core/tenant/bill-rules.service';
@@ -228,6 +228,8 @@ export class TableBillComponent implements OnInit {
   });
 
   // Retry ids are kept until the server answers, so tapping again never asks for or issues two bills.
+  /** Set when the API has no one-step cash settle yet; cash then goes in two calls as before. */
+  private oneStepMissing = false;
   private requestId: string | null = null; private requestOp = crypto.randomUUID(); private issueOp = crypto.randomUUID(); private settleOp = crypto.randomUUID();
 
   private get options() { const s = this.scope(); return { headers: { 'X-Tenant-Id': s.tenantId, 'X-Outlet-Id': s.outletId } }; }
@@ -398,7 +400,7 @@ export class TableBillComponent implements OnInit {
 
   /** Prints the receipt into a window opened in the tap. Printing never changes the bill. */
   private async printReceipt(billId: string, target: PrintTarget | null) {
-    if (!target) { this.receiptNote.set('Pop-ups are blocked, so nothing printed. Allow pop-ups for this site, then use Reprint.'); return; }
+    if (!target) { this.receiptNote.set('Printing could not start on this device, so nothing printed. Tap Reprint to try again.'); return; }
     try {
       const r = await this.fetchReceipt(billId);
       const total = this.ledger()?.totalMinor ?? r.bill?.totals?.totalMinor;
@@ -426,10 +428,26 @@ export class TableBillComponent implements OnInit {
     this.busy.set(true); this.message.set(''); this.receiptNote.set('');
     let current = start, change: number | null = null, paid = false;
     try {
+      let settledWithCash = false;
       if (current.remainingMinor > 0) {
-        const outcome = await this.cash.record(cashAttemptKey(this.scope(), billId),
-          a => firstValueFrom(this.http.post(this.billUrl(billId, 'payments'), a, this.options).pipe(timeout(15000))),
-          () => firstValueFrom(this.http.get<CashLedger>(this.billUrl(billId, 'payments'), this.options).pipe(timeout(15000))));
+        const key = cashAttemptKey(this.scope(), billId);
+        const read = () => firstValueFrom(this.http.get<CashLedger>(this.billUrl(billId, 'payments'), this.options).pipe(timeout(15000)));
+        const pay = (a: CashAttempt) => firstValueFrom(this.http.post(this.billUrl(billId, 'payments'), a, this.options).pipe(timeout(15000)));
+        // One step: the server records the cash and settles together, so a dropped connection never leaves the bill paid but open.
+        // A payment this device started the old way (no settle id) is finished the old way.
+        const pending = this.recovery();
+        const oneStep = this.canSettle() && !this.oneStepMissing && (!pending || !!pending.settleOperationId);
+        const together = (a: CashAttempt) => firstValueFrom(this.http.post(this.url('settle-cash'), {
+          billId, expectedBillVersion: a.expectedVersion, paymentOperationId: a.operationId,
+          amountMinor: a.amountMinor, cashTenderedMinor: a.cashTenderedMinor, settleOperationId: a.settleOperationId,
+        }, this.options).pipe(timeout(20000))).catch((e: unknown) => {
+          // An API without the one-step call answers 404 or 405: nothing was recorded, so fall back to two calls.
+          if (e instanceof HttpErrorResponse && (e.status === 404 || e.status === 405)) this.oneStepMissing = true;
+          throw e;
+        });
+        let outcome = oneStep ? await this.cash.record(key, together, read, crypto.randomUUID()) : await this.cash.record(key, pay, read);
+        if (oneStep && outcome.kind === 'refused' && this.oneStepMissing) outcome = await this.cash.record(key, pay, read);
+        else if (oneStep && outcome.kind === 'recorded') settledWithCash = true;
         if (!this.alive) return;
         if (outcome.kind !== 'recorded') {
           this.printer.close(target);
@@ -441,8 +459,10 @@ export class TableBillComponent implements OnInit {
         current = outcome.ledger; change = outcome.changeMinor;
       }
       paid = true;
-      if (!this.canSettle()) { this.printer.close(target); this.message.set('Cash recorded. Someone with settle rights needs to close this bill.'); return; }
-      await this.post('settle', { billId, expectedBillVersion: current.version, operationId: this.settleOp });
+      if (!settledWithCash) {
+        if (!this.canSettle()) { this.printer.close(target); this.message.set('Cash recorded. Someone with settle rights needs to close this bill.'); return; }
+        await this.post('settle', { billId, expectedBillVersion: current.version, operationId: this.settleOp });
+      }
       if (!this.alive) return;
       this.lastChange.set(change); this.paidTotal.set(current.totalMinor);
       this.stage.set('paid'); this.settled.emit();
