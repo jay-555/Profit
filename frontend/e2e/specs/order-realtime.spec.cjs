@@ -1,5 +1,5 @@
 const {test,expect}=require('@playwright/test');
-const {installOrders}=require('../fixtures/orders.cjs');
+const {installOrders,openOrderWorkspace}=require('../fixtures/orders.cjs');
 const sep='\u001e';
 test('two terminals synchronize orders and recover missed updates after reconnect',async({context,page,browser})=>{
  test.setTimeout(60000);
@@ -33,9 +33,7 @@ test('two terminals synchronize orders and recover missed updates after reconnec
  await installHub(context);
  const notify=()=>{for(const p of peers.values())if(p.subscribed)p.ws.send(JSON.stringify({type:1,target:'OrdersChanged',arguments:[]})+sep);};
  async function open(p){
-  await p.goto('/live-tables');
-  await p.locator('button.live-table').filter({hasText:'T1'}).first().click();
-  await p.getByRole('link',{name:'Open orders'}).click();
+  await openOrderWorkspace(p);
   await expect(p.getByRole('heading',{name:'Order workspace'})).toBeVisible();
   return p.getByRole('complementary',{name:'Session orders'});
  }
@@ -121,9 +119,7 @@ test('remote order updates preserve unsaved notes and reject stale saves',async(
  await installHub(context);
  const notify=()=>{for(const p of peers.values())if(p.subscribed)p.ws.send(JSON.stringify({type:1,target:'OrdersChanged',arguments:[]})+sep);};
  async function open(p){
-  await p.goto('/live-tables');
-  await p.locator('button.live-table').filter({hasText:'T1'}).first().click();
-  await p.getByRole('link',{name:'Open orders'}).click();
+  await openOrderWorkspace(p);
   await expect(p.getByRole('heading',{name:'Order workspace'})).toBeVisible();
   return p.getByRole('complementary',{name:'Session orders'});
  }
@@ -210,9 +206,7 @@ test('live order updates keep the workspace mounted',async({context,page,browser
  await installHub(context);
  const notify=()=>{for(const p of peers.values())if(p.subscribed)p.ws.send(JSON.stringify({type:1,target:'OrdersChanged',arguments:[]})+sep);};
  async function open(p){
-  await p.goto('/live-tables');
-  await p.locator('button.live-table').filter({hasText:'T1'}).first().click();
-  await p.getByRole('link',{name:'Open orders'}).click();
+  await openOrderWorkspace(p);
   await expect(p.getByRole('heading',{name:'Order workspace'})).toBeVisible();
   return p.getByRole('complementary',{name:'Session orders'});
  }

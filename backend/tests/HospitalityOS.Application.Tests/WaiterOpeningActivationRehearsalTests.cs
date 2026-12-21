@@ -121,7 +121,8 @@ public sealed class WaiterOpeningActivationRehearsalTests
         Assert.Equal(1L,await Sql("SELECT count(*) FROM public.restaurant_customers WHERE tenant_id=@t AND phone='+918765432102'",("t",tenant)));
         Assert.Equal(1L,await Count("dining_session_customers",posTable));
         Assert.False((await repo.ReadSessionCustomerAsync(tenant,other,owner,posSession,ct)).SessionExists);
-        await Assert.ThrowsAsync<LiveDiningAccessException>(()=>repo.ReadSessionCustomerAsync(tenant,outlet,actor,posSession,ct));
+        // CRM gives the system waiter role guests:read, so the waiter sees the session's customer.
+        Assert.Equal("+918765432102",(await repo.ReadSessionCustomerAsync(tenant,outlet,actor,posSession,ct)).Customer?.Phone);
         var operation=Guid.NewGuid();
         var same=await Task.WhenAll(Open(a,operation,actor),Open(a,operation,actor));
         Assert.All(same,r=>Assert.Equal(200,r.StatusCode));

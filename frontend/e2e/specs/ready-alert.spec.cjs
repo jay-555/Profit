@@ -1,5 +1,5 @@
 const {test,expect}=require('@playwright/test');
-const {installOrders}=require('../fixtures/orders.cjs');
+const {installOrders,openOrderWorkspace}=require('../fixtures/orders.cjs');
 const sep='\u001e';
 test('floor staff get a live alert when the kitchen marks an order ready',async({context,page,browser})=>{
  test.setTimeout(60000);
@@ -23,9 +23,7 @@ test('floor staff get a live alert when the kitchen marks an order ready',async(
   const kitchenLink=waiter.getByRole('link',{name:/^Kitchen/});
   await expect(kitchenLink).not.toContainText('ready');
 
-  await page.goto('/live-tables');
-  await page.locator('button.live-table').filter({hasText:'T1'}).first().click();
-  await page.getByRole('link',{name:'Open orders'}).click();
+  await openOrderWorkspace(page);
   const panel=page.getByRole('complementary',{name:'Session orders'});
   await panel.getByRole('button',{name:'New draft order'}).click();
   await page.getByRole('button',{name:'Add Paneer'}).click();

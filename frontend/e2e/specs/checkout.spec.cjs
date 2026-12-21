@@ -1,10 +1,8 @@
 const {test,expect}=require('@playwright/test');
-const {installOrders}=require('../fixtures/orders.cjs');
+const {installOrders,openOrderWorkspace}=require('../fixtures/orders.cjs');
 async function setup(context,page,options={}){
  const f=await installOrders(context,options);
- await page.goto('/live-tables');
- await page.locator('button.live-table').filter({hasText:'T1'}).first().click();
- await page.getByRole('link',{name:'Open orders'}).click();
+ await openOrderWorkspace(page);
  const panel=page.getByRole('complementary',{name:'Session orders'});
  await panel.getByRole('button',{name:'New draft order'}).click();
  await page.getByRole('button',{name:'Add Paneer'}).click();

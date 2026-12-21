@@ -32,12 +32,15 @@ async function floor(context){
   }});
   return {...fixture,rows,mutations};
 }
-const tile=(page,label)=>page.locator('.live-grid button.live-table').filter({has:page.getByText(label,{exact:true})}).first();
+const tile=(page,label)=>page.locator('.live-grid .live-table').filter({has:page.getByText(label,{exact:true})}).first();
+// Tiles that open the order ticket carry a separate Manage button for the table details.
+const manage=(page,label)=>page.getByRole('button',{name:'Manage table '+label,exact:true});
 async function select(page,label,status){
   await expect(tile(page,label)).toHaveAttribute('data-status',status);
   const dialog=page.getByRole('dialog');
   if(await dialog.isVisible()) await dialog.getByRole('button',{name:'Close details'}).click();
-  await tile(page,label).click();
+  if(await manage(page,label).count()) await manage(page,label).click();
+  else await tile(page,label).click();
 }
 async function open(page){
   await page.goto('/live-tables');
@@ -57,7 +60,7 @@ test('floor filters and dining lifecycle',async({context,page})=>{
   await expect(tile(page,'T3')).toBeVisible();
   await page.getByLabel('Area',{exact:true}).selectOption('');
   await select(page,'T1','occupied');
-  await expect(page.getByRole('link',{name:'Open orders'})).toHaveAttribute('href',new RegExp('/orders/session/'+session));
+  await expect(page.getByRole('link',{name:'Open ticket'})).toHaveAttribute('href',new RegExp('/ticket/session/'+session));
   await page.getByRole('button',{name:'Close dining session'}).click();
   await page.getByRole('button',{name:'Confirm close'}).click();
   await select(page,'T1','cleaning');
@@ -85,7 +88,7 @@ test('transfer, merge and release preserve session link',async({context,page})=>
   await page.getByRole('button',{name:'Confirm release'}).click();
   await expect(tile(page,'T3')).toHaveAttribute('data-status','cleaning');
   await select(page,'T2','occupied');
-  await expect(page.getByRole('link',{name:'Open orders'})).toHaveAttribute('href',new RegExp('/orders/session/'+session));
+  await expect(page.getByRole('link',{name:'Open ticket'})).toHaveAttribute('href',new RegExp('/ticket/session/'+session));
   expect(f.mutations.map(m=>m.action)).toEqual(['open','transfer','merge','release']);
   expect(f.mutations[1].body).toEqual({sourceVersion:1,destinationTableId:f.rows[1].tableId,destinationVersion:0});
   expect(f.mutations[2].body).toEqual({sourceVersion:1,destinationTableId:f.rows[2].tableId,destinationVersion:0});

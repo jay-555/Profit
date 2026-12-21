@@ -260,5 +260,15 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  const attach=async(other,staff={})=>{const peer=await installOwner(other,{...staff,scopedHandler});return peer;};
  return {...fixture,attach,table,takeawayOpenings,takeawayCloses,payments,closeSessionFixture:()=>{if(order?.status!=='completed')throw Error('Unresolved fixture order');Object.assign(table,{sessionId:null,status:'cleaning',guestCount:null});},session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
 }
-module.exports={installOrders};
+// The floor tile now opens the order ticket; the classic order screens open only from the Bill link (bill=1).
+async function openOrderWorkspace(page){
+ const {expect}=require('@playwright/test');
+ await page.goto('/live-tables');
+ await expect(page.locator('.live-grid .live-table').filter({hasText:'T1'}).first()).toBeVisible();
+ await page.goto('/orders/session/'+session+'?outlet=30000000-0000-0000-0000-000000000001&bill=1');
+}
+async function openPosSession(page){
+ await page.goto('/pos/session/'+session+'?outlet=30000000-0000-0000-0000-000000000001&bill=1');
+}
+module.exports={installOrders,openOrderWorkspace,openPosSession};
 

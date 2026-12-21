@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { ActiveBillPage } from '../../core/models/order.models';
 import { OrdersService } from '../../core/tenant/orders.service';
@@ -103,6 +103,15 @@ describe('Active bills', () => {
     expect(fixture.nativeElement.textContent).not.toContain('T07');
     expect(fixture.nativeElement.textContent).toContain('Add items to this bill');
     expect(fixture.nativeElement.textContent).toContain('Walk-in');
+  });
+
+  it('opens bills in the classic billing screen, which needs bill=1', async () => {
+    const link: HTMLAnchorElement = fixture.nativeElement.querySelector('a[href*="/pos/session/session-1"]');
+    expect(link.getAttribute('href')).toContain('bill=1');
+    const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    await fixture.componentInstance.select(page.rows[0]);
+    await fixture.componentInstance.openCustomer();
+    expect(navigate).toHaveBeenCalledWith(['/pos/session', 'session-1'], jasmine.objectContaining({ queryParams: jasmine.objectContaining({ bill: 1 }) }));
   });
 
   it('blocks settle while unsent items remain', async () => {

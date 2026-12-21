@@ -256,7 +256,7 @@ export class OrderWorkspaceComponent {
   }
   private async routerNavigatePos(){
     const outlet=this.query().get('outlet');
-    await this.router.navigate(['/pos'], outlet?{queryParams:{outlet}}:{});
+    await this.router.navigate(['/pos'], {queryParams:outlet?{outlet,mode:'bills'}:{mode:'bills'}});
   }
   async repeatLastRound(){
     const ctx=this.context();
