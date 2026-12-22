@@ -97,7 +97,30 @@ export class TicketStore {
     if (saved.roundId) this.sendState.set('unknown');
   }
 
-  private key(): string { const s = this.scope!; return cartKey(s.tenantId, s.outletId, s.userId, this.session || 'table:' + this.table); }
+  private key(): string { const s = this.scope!; return cartKey(s.tenantId, s.outletId, s.userId, this.session || (this.table ? 'table:' + this.table : 'new')); }
+
+  /** Starts an order before anyone has said where it goes. The items wait on this device until `assign` gives them a table or a token. */
+  async openNew(scope: OrderScope & { userId: string }): Promise<void> {
+    await this.openTable(scope, '');
+  }
+
+  /**
+   * Moves the new order's items to a running session or a free table, joining anything already waiting there.
+   * False when that place has a send nobody has confirmed yet, so the two are not mixed.
+   */
+  assign(target: { session: string } | { table: string }): boolean {
+    if (!this.scope || this.locked() || this.session || this.table) return false;
+    const moving = this.cart(), from = this.key();
+    this.session = 'session' in target ? target.session : '';
+    this.table = 'table' in target ? target.table : '';
+    const saved = loadCart(this.storage, this.key());
+    if (saved.roundId) { this.session = ''; this.table = ''; return false; }
+    this.here.set({ session: this.session, table: this.table });
+    const merged = moving.lines.reduce(addLine, saved);
+    this.setCart({ ...merged, orderNote: merged.orderNote || moving.orderNote });
+    saveCart(this.storage, from, emptyCart());
+    return true;
+  }
   private setCart(next: Cart): void {
     // A refusal message belongs to the items that were refused; once staff change them it is out of date.
     if (this.sendState() === 'idle' && this.cart() !== next && this.refusal()) { this.error.set(''); this.refusal.set(''); }
@@ -148,7 +171,7 @@ export class TicketStore {
 
   /** Sends the unsent items as one round. `print` is false for KOT, true for KOT & Print. */
   async send(print: boolean): Promise<SendOutcome> {
-    if (!this.scope || !this.canSend()) return 'ignored';
+    if (!this.scope || !this.canSend() || (!this.session && !this.table)) return 'ignored';
     this.lastPrint = print;
     const roundId = this.cart().roundId ?? newId();
     this.setCart({ ...this.cart(), roundId });

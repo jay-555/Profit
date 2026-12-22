@@ -54,6 +54,19 @@ describe('Table ticket store', () => {
     expect(store.ticket()?.rounds.length).toBe(2);
   });
 
+  it('holds a new order until it is given a table, then moves the items there', async () => {
+    await store.openNew(scope);
+    store.add(lineFor(dish, null, []));
+    expect(await store.send(false)).toBe('ignored');
+    expect(store.assign({ table: 't9' })).toBeTrue();
+    expect(store.cart().lines.length).toBe(1);
+    expect([...data.keys()].some(k => k.includes('table:t9'))).toBeTrue();
+    expect([...data.keys()].some(k => k.endsWith('new'))).toBeFalse();
+    api.sendRoundToTable.and.returnValue(reply(ticket(['r'])));
+    expect(await store.send(false)).toBe('sent');
+    expect(store.startedSession()).toBe('s');
+  });
+
   it('sends the items once, clears the cart and shows the new round', async () => {
     await start();
     api.sendRound.and.returnValue(reply(ticket(['r'])));

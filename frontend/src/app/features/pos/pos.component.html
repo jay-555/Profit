@@ -1,3 +1,4 @@
+@if(scope() && serviceMode()==='new' && canOrder()){<app-ticket />}@else{
 <section class="pos-page">
  <header class="pos-header"><div><p class="book-note">OPERATIONS · POS</p><h1 class="book-title">Point of Sale</h1></div></header>
  @if(!allowed()){<p role="alert">POS access is unavailable.</p>}
@@ -6,9 +7,10 @@
  <div class="pos-context book-card">
   <div><small>Active outlet</small><strong>{{outlets.selected()?.name}}</strong></div>
   <div class="mode" role="group" aria-label="Service mode">
+    @if(canOrder()){<button type="button" [attr.aria-pressed]="false" (click)="show('new')">New order</button>}
     <button type="button" [attr.aria-pressed]="serviceMode()==='dine-in'" (click)="openFloor()">Dine-in</button>
-    <button type="button" [attr.aria-pressed]="serviceMode()==='takeaway'" (click)="serviceMode.set('takeaway')">Takeaway</button>
-    <button type="button" [attr.aria-pressed]="serviceMode()==='bills'" (click)="serviceMode.set('bills')">Active bills</button>
+    <button type="button" [attr.aria-pressed]="serviceMode()==='takeaway' || serviceMode()==='new'" (click)="show('takeaway')">Takeaway</button>
+    <button type="button" [attr.aria-pressed]="serviceMode()==='bills'" (click)="show('bills')">Active bills</button>
     <button type="button" disabled>Delivery</button>
   </div>
   @if(diningScope();as ctx){
@@ -20,3 +22,4 @@
  </div>
  }
 </section>
+}

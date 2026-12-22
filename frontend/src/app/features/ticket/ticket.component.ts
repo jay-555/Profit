@@ -1,9 +1,9 @@
 import { CurrencyPipe, DatePipe } from '@angular/common';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { catchError, forkJoin, of } from 'rxjs';
+import { catchError, firstValueFrom, forkJoin, of } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { PermissionService } from '../../core/auth/permission.service';
 import { AuthService } from '../../core/auth/auth.service';
@@ -72,6 +72,20 @@ export class TicketComponent {
   /** Set when this screen was opened from a table that may still be free. */
   readonly tableId = computed(() => this.params().get('tableId') ?? '');
   readonly tableNotice = signal('');
+  /** Opened from "Take order": no table or token yet. It is chosen on the ticket, before the first KOT. */
+  readonly newOrder = computed(() => !this.session() && !this.tableId());
+  readonly orderType = signal<'dine-in' | 'takeaway'>('dine-in');
+  readonly pickedTable = signal('');
+  readonly floorTables = signal<LiveTable[]>([]);
+  readonly openTables = computed(() => this.floorTables().filter(t => t.status === 'available' || (t.status === 'occupied' && !!t.sessionId)));
+  /** How many takeaways are open, or null when takeaway cannot be used here. */
+  readonly openTakeaways = signal<number | null>(null);
+  readonly canTakeaway = computed(() => this.openTakeaways() !== null && this.permissions.hasPermission('tables:manage'));
+  readonly starting = signal(false);
+  /** Phones and small tablets show the ticket as a sheet over the menu. */
+  readonly sheetOpen = signal(false);
+  readonly readyToSend = computed(() => this.store.canSend() && !this.tableNotice() && !this.starting() &&
+    (!this.newOrder() || (this.orderType() === 'takeaway' ? this.canTakeaway() : this.openTables().some(t => t.tableId === this.pickedTable()))));
   readonly noteOptions = NOTE_OPTIONS;
   /** The Notes dialog: `lineId` null means the note for the whole order. */
   readonly noteDraft = signal<{ lineId: string | null; heading: string; text: string } | null>(null);
@@ -151,7 +165,7 @@ export class TicketComponent {
   });
   readonly title = computed(() => {
     const t = this.table(), k = this.takeaway();
-    return t ? t.label : k ? `Takeaway token ${k.tokenNumber}` : 'Table';
+    return t ? t.label : k ? `Takeaway token ${k.tokenNumber}` : this.newOrder() ? 'New order' : 'Table';
   });
   readonly subtitle = computed(() => {
     const t = this.table(), k = this.takeaway();
@@ -183,9 +197,9 @@ export class TicketComponent {
     afterRenderEffect(() => this.priceInput()?.nativeElement.select());
     effect(() => {
       const scope = this.scope(), session = this.session(), tableId = this.tableId();
-      if (!scope || (!session && !tableId) || !this.canSee()) return;
+      if (!scope || !this.canSee()) return;
       untracked(() => {
-        if (session) void this.store.open(scope, session); else void this.store.openTable(scope, tableId);
+        if (session) void this.store.open(scope, session); else if (tableId) void this.store.openTable(scope, tableId); else void this.store.openNew(scope);
         this.loadMenu(scope, session);
         const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, () => void this.store.refresh(),
           () => void this.store.refresh(), () => void this.store.refresh(), () => void this.store.refresh());
@@ -229,6 +243,10 @@ export class TicketComponent {
         } catch { this.menuError.set('Menu prices could not be checked. Reload to try again.'); }
         const tableId = this.tableId();
         const floor = r.floor ?? [];
+        this.floorTables.set(floor);
+        if (this.newOrder()) {
+          this.floor.readTakeaways(scope).pipe(catchError(() => of(null))).subscribe(list => this.openTakeaways.set(Array.isArray(list) ? list.length : null));
+        }
         this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? null
           : floor.find(t => t.tableId === tableId) ?? null);
         const here = this.table();
@@ -387,8 +405,53 @@ export class TicketComponent {
 
   // ---- sending ----
   async send(print: boolean) {
+    if (!this.readyToSend()) return;
+    if (this.newOrder()) { await this.sendNew(print); return; }
     const outcome = await this.store.send(print);
     this.afterSend(outcome, print);
+  }
+  /** First KOT of a new order: start the token or take the table, send, then carry on from that order's own ticket. */
+  private async sendNew(print: boolean) {
+    const scope = this.scope();
+    if (!scope) return;
+    this.starting.set(true); this.store.error.set('');
+    try {
+      let session = '';
+      const table = this.orderType() === 'dine-in' ? this.openTables().find(t => t.tableId === this.pickedTable()) : undefined;
+      let label = table?.label ?? '';
+      if (this.orderType() === 'takeaway') {
+        const token = await this.startTakeaway(scope);
+        if (!token) return;
+        session = token.sessionId; label = `Takeaway ${token.tokenNumber}`;
+      } else if (table?.sessionId) session = table.sessionId;
+      if (!this.store.assign(session ? { session } : { table: table!.tableId })) {
+        this.store.error.set('An earlier send there is not confirmed yet. Open it from Tables first.');
+        return;
+      }
+      this.store.setLabel(label);
+      const outcome = await this.store.send(print);
+      this.afterSend(outcome, print);
+      if (outcome === 'refused') this.toast.error(this.store.error());
+      session ||= this.store.startedSession();
+      await this.router.navigate(session ? ['/ticket/session', session] : ['/ticket/table', table!.tableId], { queryParams: { outlet: scope.outletId } });
+    } finally { this.starting.set(false); }
+  }
+  /** Uses the same saved retry key as the takeaway list, so a lost reply gives back the same token, never a second one. */
+  private async startTakeaway(scope: { tenantId: string; outletId: string; userId: string }): Promise<TakeawaySession | null> {
+    const key = ['hos_takeaway_open_v1', scope.userId, scope.tenantId, scope.outletId].join(':');
+    try {
+      let id = sessionStorage.getItem(key);
+      if (!id) { id = newId(); sessionStorage.setItem(key, id); }
+      const opened = await firstValueFrom(this.floor.openTakeaway(scope, id, null));
+      if (!validTakeaway(opened)) throw new Error('Invalid takeaway');
+      sessionStorage.removeItem(key);
+      return opened;
+    } catch (e) {
+      const status = e instanceof HttpErrorResponse ? e.status : -1;
+      if (status >= 400 && status < 500 && status !== 408 && status !== 409) sessionStorage.removeItem(key);
+      this.store.error.set('The takeaway could not be started. Your items are still here. Try again.');
+      return null;
+    }
   }
   async retry() { this.afterSend(await this.store.retry(), true); }
   private afterSend(outcome: string, print: boolean) {
