@@ -108,7 +108,7 @@ export function lineFor(dish: CustomDish, variantId: string | null, optionIds: s
 
 /** A dish that needs no choices can be added with one tap. */
 export function needsChoice(dish: CustomDish): boolean {
-  return dish.openPrice || dish.variants.length > 0 || dish.groups.some(g => g.minSelections > 0);
+  return dish.openPrice || dish.variants.length > 0 || dish.groups.some(g => g.options.length > 0);
 }
 
 /**

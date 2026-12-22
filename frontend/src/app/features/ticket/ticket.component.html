@@ -3,7 +3,11 @@
 } @else {
 <section class="tk-page">
   <header class="tk-head">
-    <a class="tk-back" routerLink="/live-tables" aria-label="Back to tables">‹ Tables</a>
+    @if (takeaway()) {
+      <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'takeaway' }" aria-label="Back to takeaway orders">‹ Takeaway</a>
+    } @else {
+      <a class="tk-back" routerLink="/live-tables" aria-label="Back to tables">‹ Tables</a>
+    }
     <div class="tk-title">
       <h1>{{ title() }}</h1>
       @if (subtitle()) { <span>{{ subtitle() }}</span> }
@@ -27,11 +31,11 @@
 
   <div class="tk-body">
     <nav class="tk-cats" aria-label="Categories">
-      <button type="button" [class.on]="!category()" [attr.aria-pressed]="!category()" (click)="category.set('')">
+      <button type="button" [class.on]="!category() && !search().trim()" [attr.aria-pressed]="!category() && !search().trim()" (click)="pickCategory('')">
         <span>All dishes</span><small>{{ dishes().length }}</small>
       </button>
       @for (c of categories(); track c.id) {
-        <button type="button" [class.on]="category() === c.id" [attr.aria-pressed]="category() === c.id" (click)="category.set(c.id)">
+        <button type="button" [class.on]="category() === c.id && !search().trim()" [attr.aria-pressed]="category() === c.id && !search().trim()" (click)="pickCategory(c.id)">
           <span>{{ c.name }}</span><small>{{ categoryCounts().get(c.id) ?? 0 }}</small>
         </button>
       }
@@ -55,9 +59,14 @@
         }
       </ul>
       @if (!menuLoading() && !visible().length && !menuError()) { <p class="tk-muted">No dishes match.</p> }
+      @if (store.cart().lines.length) {
+        <button type="button" class="tk-jump" (click)="ticketPanel.scrollIntoView({ behavior: 'smooth', block: 'start' })">
+          <span>{{ store.count() }} new · {{ store.total() | currency:'INR':'symbol':'1.0-2' }}</span><strong>View order ↓</strong>
+        </button>
+      }
     </div>
 
-    <aside class="tk-ticket" aria-label="Table ticket">
+    <aside #ticketPanel class="tk-ticket" aria-label="Table ticket">
       @if (store.error()) { <p class="tk-notice" role="alert">{{ store.error() }}</p> }
       @if (store.notice()) { <p class="tk-notice" role="status">{{ store.notice() }}</p> }
       <app-send-queue-list [entries]="store.queued()" [sendingId]="queue.sendingId()" [online]="queue.connected()"
@@ -281,7 +290,7 @@
       <fieldset class="tk-group"><legend>{{ g.name }}@if (g.minSelections) { <span class="tk-muted"> (required)</span> }</legend>
         @for (o of g.options; track o.id) {
           <label>
-            <input [type]="g.maxSelections === 1 ? 'radio' : 'checkbox'" [name]="'g' + g.id" [checked]="chosen(o.id)" [disabled]="!o.isAvailable"
+            <input [type]="g.maxSelections === 1 && g.minSelections ? 'radio' : 'checkbox'" [name]="'g' + g.id" [checked]="chosen(o.id)" [disabled]="!o.isAvailable"
               (change)="toggleOption(g.id, o.id, g.maxSelections === 1)" />
             {{ o.name }}@if (o.price) { · +{{ o.price | currency:'INR':'symbol':'1.0-2' }} }
           </label>
