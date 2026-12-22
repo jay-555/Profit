@@ -8,7 +8,14 @@ public sealed record ReceiptPreferences(
     bool? ShowFssai = null,
     bool? ShowAddress = null,
     bool? ShowPhone = null,
-    bool? ShowLegalName = null);
+    bool? ShowLegalName = null,
+    // Bill layout. Null when the database does not have the bill layout update yet.
+    string? Header = null,
+    string? HeaderAlign = null,
+    string? TextSize = null,
+    bool? ShowItemRate = null,
+    bool? ShowModifiers = null,
+    bool? ShowItemTax = null);
 
 public interface IReceiptPreferencesRepository
 {

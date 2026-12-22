@@ -29,10 +29,12 @@ public sealed class ReceiptPreferencesController(ReceiptPreferencesService servi
         {
             var value = await service.SaveAsync(tenantContext.TenantId!.Value, new(
                 request.PaperWidth.Value, request.Footer, request.ShowPayment.Value,
-                request.ShowGstin, request.ShowFssai, request.ShowAddress, request.ShowPhone, request.ShowLegalName), ct);
+                request.ShowGstin, request.ShowFssai, request.ShowAddress, request.ShowPhone, request.ShowLegalName,
+                request.Header, request.HeaderAlign, request.TextSize, request.ShowItemRate, request.ShowModifiers, request.ShowItemTax), ct);
             return value is null ? NotFound() : Ok(value);
         }
         catch (ArgumentException error) { return Problem(statusCode: 400, detail: error.Message); }
+        catch (InvalidOperationException) { return Problem(statusCode: 409, detail: "Bill layout settings are not set up in this database yet."); }
     }
 }
 public sealed record ReceiptPreferencesRequest(
@@ -43,4 +45,10 @@ public sealed record ReceiptPreferencesRequest(
     bool? ShowFssai = null,
     bool? ShowAddress = null,
     bool? ShowPhone = null,
-    bool? ShowLegalName = null);
+    bool? ShowLegalName = null,
+    string? Header = null,
+    string? HeaderAlign = null,
+    string? TextSize = null,
+    bool? ShowItemRate = null,
+    bool? ShowModifiers = null,
+    bool? ShowItemTax = null);

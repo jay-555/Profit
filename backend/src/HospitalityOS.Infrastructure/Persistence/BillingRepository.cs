@@ -118,7 +118,7 @@ public sealed partial class BillingRepository(IConfiguration configuration) : IB
             if(receipt is null && hasDbPolicies)
                 receipt=await ReadDbReceiptPolicyAsync(c,tx,scope.TenantId,scope.OutletId,ct);
             if(receipt is null) return Fail(BillingOutcome.Unavailable,"receipt_policy_unavailable");
-            try{receipt=await CaptureReceiptLayoutAsync(c,tx,scope.TenantId,receipt,ct);}
+            try{receipt=await CaptureReceiptLayoutAsync(c,tx,scope.TenantId,scope.OutletId,receipt,ct);}
             catch(InvalidOperationException){return Fail(BillingOutcome.Unavailable,"receipt_policy_unavailable");}
             var fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {scope,request.OrderId,request.ExpectedOrderVersion,CheckoutCalculator.CalculationVersion,totals,lines,receipt}))).ToLowerInvariant();
             receiptCapture(receipt);

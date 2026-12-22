@@ -8,7 +8,7 @@ namespace HospitalityOS.Infrastructure.Persistence;
 
 public sealed partial class BillingRepository
 {
-    private sealed record ReceiptPolicy(string Series,string SellerLegalName,string SellerAddress,string Gstin,int PaperWidth=80,string Footer="",bool ShowPayment=true);
+    private sealed record ReceiptPolicy(string Series,string SellerLegalName,string SellerAddress,string Gstin,int PaperWidth=80,string Footer="",bool ShowPayment=true,ReceiptLayout? Layout=null);
     private static ReceiptPolicy? ReadReceiptPolicy(IConfiguration section)
     {
         var r=section.GetSection("Receipt");
@@ -108,15 +108,29 @@ public sealed partial class BillingRepository
         return new ReceiptPolicy(series, sellerLegalName, sellerAddress, gstin);
     }
 
-    private static async Task<ReceiptPolicy> CaptureReceiptLayoutAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,ReceiptPolicy policy,CancellationToken ct)
+    private static async Task<ReceiptPolicy> CaptureReceiptLayoutAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,ReceiptPolicy policy,CancellationToken ct)
     {
-        await using var cmd=new NpgsqlCommand("SELECT receipt_paper_width,receipt_footer,receipt_show_payment FROM public.tenants WHERE id=@tenant",c,tx);
+        // to_jsonb reads the layout columns by name, so a database without the bill layout update still issues bills.
+        await using var cmd=new NpgsqlCommand("""
+            SELECT t.receipt_paper_width,t.receipt_footer,t.receipt_show_payment,
+                   NULLIF(btrim(t.name),''),NULLIF(btrim(o.name),''),NULLIF(btrim(o.phone),''),NULLIF(btrim(o.fssai_number),''),
+                   t.receipt_show_gstin,t.receipt_show_fssai,t.receipt_show_address,t.receipt_show_phone,t.receipt_show_legal_name,
+                   COALESCE(j->>'receipt_header',''),COALESCE(j->>'receipt_header_align','center'),COALESCE(j->>'receipt_text_size','normal'),
+                   COALESCE((j->>'receipt_show_item_rate')::boolean,true),COALESCE((j->>'receipt_show_modifiers')::boolean,true),
+                   COALESCE((j->>'receipt_show_item_tax')::boolean,false)
+            FROM public.tenants t JOIN public.outlets o ON o.tenant_id=t.id CROSS JOIN LATERAL to_jsonb(t) j
+            WHERE t.id=@tenant AND o.id=@outlet
+            """,c,tx);
         cmd.Parameters.AddWithValue("tenant",tenant);
+        cmd.Parameters.AddWithValue("outlet",outlet);
         await using var rd=await cmd.ExecuteReaderAsync(ct);
         if(!await rd.ReadAsync(ct))throw new InvalidOperationException("Receipt preferences unavailable.");
         var width=rd.GetInt32(0);var footer=rd.GetString(1);
         if(width is not (58 or 80)||footer.Length>200||footer.Any(char.IsControl))throw new InvalidOperationException("Invalid receipt preferences.");
-        return policy with {PaperWidth=width,Footer=footer,ShowPayment=rd.GetBoolean(2)};
+        string? Text(int i)=>rd.IsDBNull(i)?null:rd.GetString(i);
+        return policy with {PaperWidth=width,Footer=footer,ShowPayment=rd.GetBoolean(2),Layout=new(Text(3),Text(4),Text(5),Text(6),
+            rd.GetBoolean(7),rd.GetBoolean(8),rd.GetBoolean(9),rd.GetBoolean(10),rd.GetBoolean(11),
+            rd.GetString(12),rd.GetString(13),rd.GetString(14),rd.GetBoolean(15),rd.GetBoolean(16),rd.GetBoolean(17))};
     }
 
     public Task<BillingResult<BillReceipt>> ReceiptAsync(BillingScope scope,Guid billId,CancellationToken ct)
@@ -140,7 +154,7 @@ public sealed partial class BillingRepository
             await using(var rd=await cmd.ExecuteReaderAsync(ct))while(await rd.ReadAsync(ct))payments.Add(ReadPayment(rd));
             var paid=payments.Sum(p=>p.AmountMinor);var total=bill.Totals.TotalMinor;
             if(!PaymentCalculator.ValidLedger(total,bill.Status,bill.Version,payments))return new(BillingOutcome.Unavailable,ErrorCode:"payment_record_unavailable");
-            return new(BillingOutcome.Success,new(bill,seller.SellerLegalName,seller.SellerAddress,seller.Gstin,seller.PaperWidth,seller.Footer,seller.ShowPayment,paid,total-paid,seller.ShowPayment?payments.ToArray():Array.Empty<RecordedPayment>(),payments.Where(p=>p.Method==PaymentMethod.Due).Sum(p=>p.AmountMinor)));
+            return new(BillingOutcome.Success,new(bill,seller.SellerLegalName,seller.SellerAddress,seller.Gstin,seller.PaperWidth,seller.Footer,seller.ShowPayment,paid,total-paid,seller.ShowPayment?payments.ToArray():Array.Empty<RecordedPayment>(),payments.Where(p=>p.Method==PaymentMethod.Due).Sum(p=>p.AmountMinor),seller.Layout));
         },ct);
 
     // Must be invoked inside the issuance transaction after authorization and outlet locking.

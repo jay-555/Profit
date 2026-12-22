@@ -118,7 +118,7 @@ public sealed partial class BillingRepository : ISessionCheckout
             if (ReadReceiptPolicy(policy) is not { } seller) return new(BillingOutcome.Unavailable);
             await using (var preferences = Sql("SELECT id FROM public.tenants WHERE id=@tenant FOR SHARE"))
                 await preferences.ExecuteNonQueryAsync(ct);
-            var receipt = await CaptureReceiptLayoutAsync(c, tx, scope.TenantId, seller, ct);
+            var receipt = await CaptureReceiptLayoutAsync(c, tx, scope.TenantId, scope.OutletId, seller, ct);
             var draft = new SessionInvoice(session, requestId, revision, "INR", CheckoutCalculator.CalculationVersion,
                 coverage.Data, lines, totals, "", Discount: rule is null ? null : discount! with { Reason = discount!.Reason?.Trim() });
             var preview = draft with { PreviewFingerprint = Digest(new { scope, mode = "session", ready = true, draft, receipt }) };
