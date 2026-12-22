@@ -36,6 +36,7 @@ public sealed partial class OrderRepository
         if(expectedSubtotal.HasValue&&details.Subtotal!=expectedSubtotal.Value)return new(409,Error:"Reviewed subtotal changed. Refresh and review the order again.");
         if(!OrderLifecycle.CanConfirm(header.Status,details.Items.Count)) return new(409,Error:"Cannot confirm an empty order.");
         // Base and variant items. Reject changed prices/tax classification rather than silently repricing.
+        // A draft never carries a typed price, so a dish that became open price since must be added again.
         // One statement snapshot for all catalog checks. Data acquires the tenant catalog lock;
         // writers bypassing that lock are not coordinated.
         if(await DraftCatalogChanged(c,tx,tenant,outlet,order,ct)) return new(409,Error:"Menu availability, price, tax category or required selections changed. Review and re-add affected items.");
@@ -60,7 +61,7 @@ public sealed partial class OrderRepository
     /// <summary>True when any item on this draft no longer matches the live menu (availability, price, tax class, name or required choices).</summary>
     private async Task<bool> DraftCatalogChanged(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,CancellationToken ct)
     {
-        await using var validate=Scoped(c,tx,tenant,outlet,EffectiveSql("""
+        await using var validate=Scoped(c,tx,tenant,outlet,EffectiveSql($"""
                 SELECT EXISTS(
                     SELECT 1 FROM public.restaurant_order_items i
                     LEFT JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id
@@ -72,6 +73,7 @@ public sealed partial class OrderRepository
                         m.id IS NULL OR k.id IS NULL OR m.archived_at IS NOT NULL OR NOT m.is_available
                         OR k.archived_at IS NOT NULL OR NOT k.is_active
                         OR NOT coalesce(o.is_enabled,true) OR NOT coalesce(o.is_available,true)
+                        OR {IsOpenPriceSql}
                         OR i.unit_price IS DISTINCT FROM (CASE WHEN i.variant_id IS NOT NULL THEN v.price ELSE coalesce(o.price_override,m.base_price) END)
                         OR i.tax_category IS DISTINCT FROM m.tax_category
                         OR i.item_name IS DISTINCT FROM m.name

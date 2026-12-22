@@ -33,7 +33,7 @@ public sealed class DiningTicketController(IDiningTicketRepository repository,IT
         if(Scope() is not var (t,o,u)) return Forbid();
         if(!OrdersEnabled() || !KotEnabled()) return Problem(statusCode:503,detail:"Sending to the kitchen is not enabled.");
         var request=new SendRoundRequest(body.RoundId,
-            (body.Lines??[]).Select(l=>new SendRoundLine(l.LineId,l.MenuItemId,l.VariantId,l.ModifierOptionIds??[],l.Quantity,l.Notes)).ToArray(),
+            (body.Lines??[]).Select(l=>new SendRoundLine(l.LineId,l.MenuItemId,l.VariantId,l.ModifierOptionIds??[],l.Quantity,l.Notes,l.UnitPrice)).ToArray(),
             body.ExpectedSubtotal,body.Print);
         try{
             var result=await repository.SendRoundAsync(t,o,u,sessionId,request,ct);
@@ -53,7 +53,7 @@ public sealed class DiningTicketController(IDiningTicketRepository repository,IT
         if(Scope() is not var (t,o,u)) return Forbid();
         if(!OrdersEnabled() || !KotEnabled()) return Problem(statusCode:503,detail:"Sending to the kitchen is not enabled.");
         var request=new SendRoundRequest(body.RoundId,
-            (body.Lines??[]).Select(l=>new SendRoundLine(l.LineId,l.MenuItemId,l.VariantId,l.ModifierOptionIds??[],l.Quantity,l.Notes)).ToArray(),
+            (body.Lines??[]).Select(l=>new SendRoundLine(l.LineId,l.MenuItemId,l.VariantId,l.ModifierOptionIds??[],l.Quantity,l.Notes,l.UnitPrice)).ToArray(),
             body.ExpectedSubtotal,body.Print);
         try{
             var result=await repository.OpenAndSendRoundAsync(t,o,u,tableId,request,ct);
@@ -155,7 +155,7 @@ public sealed class DiningTicketController(IDiningTicketRepository repository,IT
     }
 }
 
-public sealed record SendRoundLineBody(Guid LineId,Guid MenuItemId,Guid? VariantId,Guid[]? ModifierOptionIds,int Quantity,string? Notes);
+public sealed record SendRoundLineBody(Guid LineId,Guid MenuItemId,Guid? VariantId,Guid[]? ModifierOptionIds,int Quantity,string? Notes,decimal? UnitPrice=null);
 public sealed record SendRoundBody(Guid RoundId,SendRoundLineBody[]? Lines,decimal? ExpectedSubtotal,bool Print=false);
 public sealed record SendRoundResponse(bool Replayed,DiningTicket Ticket);
 

@@ -1,7 +1,10 @@
 namespace HospitalityOS.Application.Abstractions.Tenancy;
 
-/// <summary>One new dish on the device's cart. <see cref="LineId"/> becomes the order item id, so a retried send keeps the same ids.</summary>
-public sealed record SendRoundLine(Guid LineId,Guid MenuItemId,Guid? VariantId,IReadOnlyList<Guid> ModifierOptionIds,int Quantity,string? Notes);
+/// <summary>
+/// One new dish on the device's cart. <see cref="LineId"/> becomes the order item id, so a retried send keeps the same ids.
+/// <see cref="UnitPrice"/> is the price staff typed for an open price dish, before add-ons; it is ignored on every other dish.
+/// </summary>
+public sealed record SendRoundLine(Guid LineId,Guid MenuItemId,Guid? VariantId,IReadOnlyList<Guid> ModifierOptionIds,int Quantity,string? Notes,decimal? UnitPrice=null);
 
 /// <summary>Everything a device sends when staff tap KOT or KOT &amp; Print. <see cref="RoundId"/> is made on the device and is the retry key.</summary>
 public sealed record SendRoundRequest(Guid RoundId,IReadOnlyList<SendRoundLine> Lines,decimal? ExpectedSubtotal,bool Print);
@@ -27,7 +30,7 @@ public sealed record TicketResult(int StatusCode,DiningTicket? Ticket=null,strin
 
 /// <summary>
 /// Result of a send. <see cref="Code"/> names a refusal the screen can act on:
-/// invalid_round, round_conflict, price_changed, item_unavailable, no_station, session_closed, bill_issued.
+/// invalid_round, round_conflict, price_changed, price_required, item_unavailable, no_station, session_closed, bill_issued.
 /// </summary>
 public sealed record SendRoundResult(int StatusCode,DiningTicket? Ticket=null,string? Error=null,string? Code=null,bool Replayed=false);
 
@@ -79,6 +82,13 @@ public static class CancelRules
     public static bool NeedsManager(string kitchenStatus) => kitchenStatus!="queued";
 }
 
+/// <summary>The price staff type for an open price dish.</summary>
+public static class OpenPriceRules
+{
+    public const decimal Max=9999999.99m;
+    public static bool Valid(decimal? price) => price is { } p && p>0 && p<=Max && decimal.Round(p,2)==p;
+}
+
 public static class SendRoundRules
 {
     public const int MaxLines=50;
@@ -109,6 +119,16 @@ public static class SendRoundRules
             l.LineId.ToString("N"),l.MenuItemId.ToString("N"),l.VariantId?.ToString("N")??"-",l.Quantity,
             Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(l.Notes??"")),
             string.Join(",",l.ModifierOptionIds.OrderBy(x=>x).Select(x=>x.ToString("N"))))));
+
+    /// <summary>
+    /// Keeps the typed price only on open price dishes, so the menu always prices every other dish. Returns false when an
+    /// open price dish has no usable price.
+    /// </summary>
+    public static bool TryApplyOpenPrices(IReadOnlyList<SendRoundLine> lines,IReadOnlySet<Guid> openPriceDishes,out IReadOnlyList<SendRoundLine> priced)
+    {
+        priced=lines.Select(l=>openPriceDishes.Contains(l.MenuItemId)?l:l with {UnitPrice=null}).ToArray();
+        return priced.All(l=>!openPriceDishes.Contains(l.MenuItemId) || OpenPriceRules.Valid(l.UnitPrice));
+    }
 
     /// <summary>The same round and station always give the same print operation, so a retried send never queues a second slip.</summary>
     public static Guid PrintOperationId(Guid roundId,Guid stationId)

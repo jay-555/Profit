@@ -57,6 +57,8 @@ export interface SendRoundLineBody {
   modifierOptionIds: string[];
   quantity: number;
   notes: string | null;
+  /** Only for an open price dish: the price staff typed, before add-ons. */
+  unitPrice?: number;
 }
 export interface SendRoundBody {
   roundId: string;
@@ -67,7 +69,7 @@ export interface SendRoundBody {
 
 /** Refusal codes the server sends with a 4xx on a send. */
 export type SendRefusal =
-  | 'invalid_round' | 'round_conflict' | 'price_changed' | 'item_unavailable'
+  | 'invalid_round' | 'round_conflict' | 'price_changed' | 'price_required' | 'item_unavailable'
   | 'no_station' | 'session_closed' | 'bill_issued';
 
 export const CANCEL_REASONS = [

@@ -180,8 +180,8 @@
               <td>{{ item.prepTimeMinutes }} min</td>
               <td>{{ item.variants.length > 0 ? item.variants.length + ' variant(s)' : 'Single' }}</td>
               <td>
-                <strong>{{ store.effectivePrice(item) | number: '1.2-2' }}</strong>
-                @if (store.hasPriceOverride(item)) {
+                @if (item.isOpenPrice) { <strong>Open price</strong> } @else { <strong>{{ store.effectivePrice(item) | number: '1.2-2' }}</strong> }
+                @if (!item.isOpenPrice && store.hasPriceOverride(item)) {
                   <div>
                     <small class="book-muted" style="text-decoration: line-through;">
                       {{ item.basePrice | number: '1.2-2' }}
@@ -258,7 +258,7 @@
           </div>
           <div>
             <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-              <strong>{{ store.effectivePrice(item) | number: '1.2-2' }}</strong>
+              @if (item.isOpenPrice) { <strong>Open price</strong> } @else { <strong>{{ store.effectivePrice(item) | number: '1.2-2' }}</strong> }
               <small class="book-muted">{{ item.variants.length }} variants · {{ item.modifierGroups.length }} mod groups</small>
             </div>
             <div class="book-row-actions">
@@ -334,7 +334,7 @@
             </select>
           </label>
           <label>
-            Base Price *
+            {{ form.isOpenPrice ? 'Suggested Price (0 for none)' : 'Base Price *' }}
             <input class="desk-input" type="number" min="0" step="0.01" required [(ngModel)]="form.basePrice" name="itemBasePrice" />
           </label>
           <label>
@@ -372,6 +372,9 @@
           </label>
           <label class="inline-check">
             <input type="checkbox" [(ngModel)]="form.isAvailable" name="itemAvailable" /> Available (Not 86'd)
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" [(ngModel)]="form.isOpenPrice" name="itemOpenPrice" /> Open price (ask for the price when ordering)
           </label>
         </div>
 

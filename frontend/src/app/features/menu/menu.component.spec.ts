@@ -258,4 +258,19 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     expect(fixture.nativeElement.querySelector('a[href="/menu/settings"]')).not.toBeNull();
     expect(fixture.nativeElement.textContent).toContain('Paneer Tikka');
   });
+
+  it('starts a new dish with a fixed price, reads the open price setting on edit and refuses it with variants', async () => {
+    const { component, fixture } = setup('owner');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    component.openNewItemDrawer();
+    expect(component.editingItemForm()!.isOpenPrice).toBeFalse();
+    component.openEditItemDrawer({ ...vegDish, isOpenPrice: true, variants: [] });
+    const form = component.editingItemForm()!;
+    expect(form.isOpenPrice).toBeTrue();
+    expect(component.validateItemForm(form)).toBeNull();
+    form.variants.push({ name: 'Half', price: 10, costPrice: 0, sortOrder: 0, isAvailable: true });
+    expect(component.validateItemForm(form)).toContain('cannot have variants');
+  });
 });

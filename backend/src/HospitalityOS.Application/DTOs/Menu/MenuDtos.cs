@@ -154,7 +154,8 @@ public sealed record MenuItemDto(
     IReadOnlyList<ModifierGroupDto> ModifierGroups,
     IReadOnlyList<OutletMenuItemOverrideDto> OutletOverrides,
     decimal EffectivePrice = 0m,
-    bool EffectiveAvailable = true);
+    bool EffectiveAvailable = true,
+    bool IsOpenPrice = false);
 
 public sealed record UpsertMenuItemRequest(
     Guid CategoryId,
@@ -173,7 +174,9 @@ public sealed record UpsertMenuItemRequest(
     IReadOnlyList<UpsertMenuItemVariantRequest>? Variants = null,
     IReadOnlyList<UpsertModifierGroupRequest>? ModifierGroups = null,
     DateTimeOffset? ExpectedUpdatedAt = null,
-    IReadOnlyList<Guid>? DeleteChildIds = null);
+    IReadOnlyList<Guid>? DeleteChildIds = null,
+    // Null (an older screen) leaves the saved setting as it is.
+    bool? IsOpenPrice = null);
 
 public sealed record ToggleMenuAvailabilityRequest(
     bool IsAvailable,

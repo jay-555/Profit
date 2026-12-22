@@ -160,6 +160,8 @@ export interface MenuItem {
   isBestseller: boolean;
   isAvailable: boolean;
   basePrice: number;
+  /** The price is not fixed: staff enter it each time the dish is ordered. */
+  isOpenPrice?: boolean;
   costPrice: number;
   prepTimeMinutes: number;
   taxCategory: string;
@@ -186,6 +188,7 @@ export interface UpsertMenuItemRequest {
   isBestseller: boolean;
   isAvailable: boolean;
   basePrice: number;
+  isOpenPrice?: boolean;
   costPrice: number;
   prepTimeMinutes: number;
   taxCategory: string;

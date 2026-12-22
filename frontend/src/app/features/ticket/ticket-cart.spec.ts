@@ -1,7 +1,7 @@
 import { CustomDish } from '../orders/order-customization';
 import {
   Cart, CartStorage, addLine, cartKey, cartTotal, changeQuantity, emptyCart, lineFor, loadCart, needsChoice, repeatRound, roundSent,
-  saveCart, loadCartFromJson, sendBody, setNotes, setOrderNote, allergyOrderNote } from './ticket-cart';
+  saveCart, loadCartFromJson, sendBody, setNotes, setOpenPrice, setOrderNote, parseOpenPrice, allergyOrderNote } from './ticket-cart';
 import { DiningTicket, TicketRound } from './ticket.models';
 
 const dish = (over: Partial<CustomDish> = {}): CustomDish => ({
@@ -50,6 +50,53 @@ describe('Table ticket cart', () => {
     expect(line.unitPrice).toBe(320);
     expect(needsChoice(d)).toBeTrue();
     expect(needsChoice(dish())).toBeFalse();
+  });
+  it('accepts only a typed price above zero with at most two decimals', () => {
+    expect(['120', ' 99.5 ', '0.01', '.5', '9999999.99'].map(parseOpenPrice)).toEqual([120, 99.5, 0.01, 0.5, 9999999.99]);
+    expect(['', '0', '0.00', '-5', '1.234', '1e3', 'abc', '12,5', '.', '10000000'].map(parseOpenPrice)).toEqual(Array(10).fill(null));
+  });
+  describe('open price dish', () => {
+    const fish = dish({ id: 'fish', price: 0, openPrice: true,
+      groups: [{ id: 'g', name: 'Extras', minSelections: 0, maxSelections: 1, options: [{ id: 'o', name: 'Butter', price: 20, isAvailable: true, modifierGroupId: 'g' } as never] } as never] });
+    it('always asks before adding, and prices the line from the typed price plus add-ons', () => {
+      expect(needsChoice(fish)).toBeTrue();
+      const line = lineFor(fish, null, ['o'], 2, '', 450.5);
+      expect(line.openPrice).toBe(450.5);
+      expect(line.unitPrice).toBe(470.5);
+      const body = sendBody(addLine(emptyCart(), line), 'r', false);
+      expect(body.lines[0].unitPrice).toBe(450.5);
+      expect(body.expectedSubtotal).toBe(941);
+    });
+    it('merges lines only when the typed price is the same', () => {
+      let cart = addLine(emptyCart(), lineFor(fish, null, [], 1, '', 300));
+      cart = addLine(cart, lineFor(fish, null, [], 1, '', 300));
+      cart = addLine(cart, lineFor(fish, null, [], 1, '', 350));
+      expect(cart.lines.map(l => [l.quantity, l.openPrice])).toEqual([[2, 300], [1, 350]]);
+    });
+    it('changes the typed price before sending and keeps the add-ons', () => {
+      let cart = addLine(emptyCart(), lineFor(fish, null, ['o'], 1, '', 300));
+      cart = setOpenPrice(cart, cart.lines[0].lineId, 400);
+      expect(cart.lines[0].unitPrice).toBe(420);
+      expect(setOpenPrice(cart, cart.lines[0].lineId, 0)).toBe(cart);
+      // Added at the menu price before the dish became open price.
+      let old = addLine(emptyCart(), lineFor({ ...fish, price: 100, openPrice: false }, null, ['o']));
+      old = setOpenPrice(old, old.lines[0].lineId, 400, 20);
+      expect(old.lines[0]).toEqual(jasmine.objectContaining({ openPrice: 400, unitPrice: 420 }));
+    });
+    it('comes back after a reload, and a damaged price is not trusted', () => {
+      const cart = addLine(emptyCart(), lineFor(fish, null, [], 1, '', 300));
+      expect(loadCartFromJson(JSON.stringify(cart)).lines[0].openPrice).toBe(300);
+      expect(loadCartFromJson(JSON.stringify({ ...cart, lines: [{ ...cart.lines[0], openPrice: -1 }] })).lines).toEqual([]);
+    });
+    it('is left out when the last round is repeated', () => {
+      const round = { lines: [{ menuItemId: 'fish', variantId: null, modifierOptionIds: [], itemName: 'Fresh fish', quantity: 1, notes: null }] } as unknown as TicketRound;
+      expect(repeatRound(round, [fish])).toEqual({ lines: [], skipped: ['Fresh fish'] });
+    });
+    it('sends no price for an ordinary dish', () => {
+      const line = lineFor(dish(), null, [], 1, '', 5);
+      expect(line.unitPrice).toBe(200);
+      expect('unitPrice' in sendBody(addLine(emptyCart(), line), 'r', false).lines[0]).toBeFalse();
+    });
   });
   it('builds the send body with the expected total and no empty notes', () => {
     const cart: Cart = addLine(emptyCart(), lineFor(dish(), null, [], 2));

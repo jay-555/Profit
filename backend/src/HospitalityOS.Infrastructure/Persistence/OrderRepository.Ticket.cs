@@ -70,27 +70,37 @@ public sealed partial class OrderRepository : IDiningTicketRepository
                 }
                 if(existing.Status is not ("confirmed" or "completed") || await StoredFingerprint(c,tx,tenant,outlet,order,ct)!=SendRoundRules.Fingerprint(request.Lines))
                     return new(409,Error:"This round id was already sent with different items.",Code:"round_conflict");
+                if(await OpenPriceDiffers(c,tx,tenant,outlet,order,request.Lines,ct))
+                    return new(409,Error:"This round id was already sent with a different price.",Code:"round_conflict");
                 var replay=await ReadTicket(c,tx,tenant,outlet,session,ct);
                 await tx.CommitAsync(ct);
                 return new(200,replay,Replayed:true);
             }
 
-            // Lock the open session, then check for an issued bill: two statements in order, one round trip.
+            // Lock the open session, check for an issued bill and find the open price dishes: three statements in order, one round trip.
+            var openPriceDishes=new HashSet<Guid>();
             await using(var check=new NpgsqlBatch(c,tx)){
                 check.BatchCommands.Add(Step("SELECT 1 FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL FOR UPDATE"));
                 check.BatchCommands.Add(Step(BillIssuedSql));
+                var open=Step($"SELECT m.id FROM public.menu_items m WHERE m.tenant_id=@tenant AND m.id=ANY(@dishes) AND {IsOpenPriceSql}");
+                open.Parameters.AddWithValue("dishes",request.Lines.Select(l=>l.MenuItemId).Distinct().ToArray());
+                check.BatchCommands.Add(open);
                 await using var rd=await check.ExecuteReaderAsync(ct);
                 if(!await rd.ReadAsync(ct)) return new(409,Error:"This table is closed.",Code:"session_closed");
                 await rd.NextResultAsync(ct);await rd.ReadAsync(ct);
                 if(rd.GetBoolean(0)) return new(409,Error:"The bill for this table is already issued. Ask the cashier before adding items.",Code:"bill_issued");
+                await rd.NextResultAsync(ct);
+                while(await rd.ReadAsync(ct)) openPriceDishes.Add(rd.GetGuid(0));
             }
+            if(!SendRoundRules.TryApplyOpenPrices(request.Lines,openPriceDishes,out var lines))
+                return new(400,Error:"Enter a price above zero for each open price dish, then send again.",Code:"price_required");
 
             await using(var created=new NpgsqlBatch(c,tx)){
                 created.BatchCommands.Add(Step("INSERT INTO public.restaurant_orders(id,tenant_id,outlet_id,session_id,created_by) VALUES(@order,@tenant,@outlet,@session,@actor)"));
                 created.BatchCommands.Add(EventStep(0,"created",null));
                 await created.ExecuteNonQueryAsync(ct);
             }
-            if(await InsertLineSnapshotsAsync(c,tx,tenant,outlet,order,request.Lines,ct) is { } error)
+            if(await InsertLineSnapshotsAsync(c,tx,tenant,outlet,order,lines,ct) is { } error)
                 return new(409,Error:$"{error} Check the dish and send again.",Code:"item_unavailable");
             var header=await LoadHeader(c,tx,tenant,outlet,order,true,ct)??throw new InvalidOperationException("Round was not saved.");
             var details=await Details(c,tx,tenant,outlet,header,ct);
@@ -260,6 +270,24 @@ public sealed partial class OrderRepository : IDiningTicketRepository
         while(await rd.ReadAsync(ct))
             lines.Add(new(rd.GetGuid(0),rd.GetGuid(1),rd.IsDBNull(2)?null:rd.GetGuid(2),rd.GetFieldValue<Guid[]>(5),rd.GetInt32(3),rd.IsDBNull(4)?null:rd.GetString(4)));
         return SendRoundRules.Fingerprint(lines);
+    }
+
+    /// <summary>True when a repeated send carries another price for an open price dish than the one saved the first time.</summary>
+    private static async Task<bool> OpenPriceDiffers(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,IReadOnlyList<SendRoundLine> lines,CancellationToken ct)
+    {
+        var typed=lines.Where(l=>l.UnitPrice.HasValue).ToArray();
+        if(typed.Length==0) return false;
+        await using var cmd=Scoped(c,tx,tenant,outlet,$"""
+            SELECT EXISTS(
+                SELECT 1 FROM unnest(@ids,@prices) AS sent(id,price)
+                JOIN public.restaurant_order_items i ON i.id=sent.id AND i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet
+                JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id
+                WHERE {IsOpenPriceSql} AND i.unit_price<>sent.price)
+            """);
+        cmd.Parameters.AddWithValue("order",order);
+        cmd.Parameters.AddWithValue("ids",typed.Select(l=>l.LineId).ToArray());
+        cmd.Parameters.AddWithValue("prices",typed.Select(l=>l.UnitPrice!.Value).ToArray());
+        return (bool)(await cmd.ExecuteScalarAsync(ct))!;
     }
 
     /// <summary>

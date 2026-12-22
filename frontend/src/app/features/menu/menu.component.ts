@@ -169,6 +169,7 @@ export class MenuComponent implements OnInit {
       isBestseller: false,
       isAvailable: true,
       basePrice: 0,
+      isOpenPrice: false,
       costPrice: 0,
       prepTimeMinutes: 15,
       taxCategory: 'food',
@@ -200,6 +201,7 @@ export class MenuComponent implements OnInit {
       isBestseller: item.isBestseller,
       isAvailable: item.isAvailable,
       basePrice: item.basePrice,
+      isOpenPrice: item.isOpenPrice === true,
       costPrice: item.costPrice,
       prepTimeMinutes: item.prepTimeMinutes,
       taxCategory: item.taxCategory,
@@ -339,6 +341,9 @@ export class MenuComponent implements OnInit {
     }
     if (form.basePrice < 0 || form.costPrice < 0) {
       return 'Base price and cost price must be non-negative.';
+    }
+    if (form.isOpenPrice && form.variants.length > 0) {
+      return 'An open price dish cannot have variants. Remove the variants or turn off Open price.';
     }
     if (form.prepTimeMinutes <= 0) {
       return 'Prep time must be greater than zero.';

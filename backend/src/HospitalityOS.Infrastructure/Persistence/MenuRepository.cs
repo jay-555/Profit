@@ -552,7 +552,8 @@ public sealed class MenuRepository : IMenuRepository
                 mi.station_id, ks.name AS station_name,
                 mi.name, mi.short_code, mi.description, mi.image_url, mi.dietary_type,
                 mi.is_bestseller, mi.is_available, mi.base_price, mi.cost_price,
-                mi.prep_time_minutes, mi.tax_category, mi.archived_at, mi.created_at, mi.updated_at
+                mi.prep_time_minutes, mi.tax_category, mi.archived_at, mi.created_at, mi.updated_at,
+                coalesce((to_jsonb(mi)->>'is_open_price')::boolean, false) AS is_open_price
             FROM public.menu_items mi
             INNER JOIN public.menu_categories mc ON mc.id = mi.category_id
             LEFT JOIN public.kitchen_stations ks ON ks.id = mi.station_id
@@ -663,6 +664,7 @@ public sealed class MenuRepository : IMenuRepository
             itemId = (Guid)(await cmd.ExecuteScalarAsync(cancellationToken))!;
         }
 
+        await SaveOpenPriceAsync(connection, tx, tenantId, itemId, request.IsOpenPrice, cancellationToken);
         await ReplaceVariantsAndModifiersAsync(connection, tx, tenantId, itemId, request, cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
@@ -714,6 +716,7 @@ public sealed class MenuRepository : IMenuRepository
             throw new CatalogIdentityException();
         }
 
+        await SaveOpenPriceAsync(connection, tx, tenantId, itemId, request.IsOpenPrice, cancellationToken);
         await ReplaceVariantsAndModifiersAsync(connection, tx, tenantId, itemId, request, cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
@@ -1167,7 +1170,8 @@ public sealed class MenuRepository : IMenuRepository
                 mi.station_id, ks.name AS station_name,
                 mi.name, mi.short_code, mi.description, mi.image_url, mi.dietary_type,
                 mi.is_bestseller, mi.is_available, mi.base_price, mi.cost_price,
-                mi.prep_time_minutes, mi.tax_category, mi.archived_at, mi.created_at, mi.updated_at
+                mi.prep_time_minutes, mi.tax_category, mi.archived_at, mi.created_at, mi.updated_at,
+                coalesce((to_jsonb(mi)->>'is_open_price')::boolean, false) AS is_open_price
             FROM public.menu_items mi
             INNER JOIN public.menu_categories mc ON mc.id = mi.category_id
             LEFT JOIN public.kitchen_stations ks ON ks.id = mi.station_id
@@ -1358,8 +1362,41 @@ public sealed class MenuRepository : IMenuRepository
                 groupsByItem.GetValueOrDefault(r.Id, []),
                 overrides,
                 effectivePrice,
-                effectiveAvailable);
+                effectiveAvailable,
+                r.IsOpenPrice);
         }).ToList();
+    }
+
+    /// <summary>
+    /// Saves the open price setting only when it changes. Reads go through to_jsonb, so a database without the open price
+    /// update keeps saving ordinary dishes.
+    /// </summary>
+    private static async Task SaveOpenPriceAsync(
+        NpgsqlConnection connection, NpgsqlTransaction tx, Guid tenantId, Guid itemId, bool? isOpenPrice, CancellationToken cancellationToken)
+    {
+        if (isOpenPrice is not bool wanted) return;
+        await using (var read = new NpgsqlCommand(
+            "SELECT coalesce((to_jsonb(mi)->>'is_open_price')::boolean, false) FROM public.menu_items mi WHERE mi.id = @itemId AND mi.tenant_id = @tenantId",
+            connection, tx))
+        {
+            read.Parameters.AddWithValue("itemId", itemId);
+            read.Parameters.AddWithValue("tenantId", tenantId);
+            if (await read.ExecuteScalarAsync(cancellationToken) is bool saved && saved == wanted) return;
+        }
+
+        await using var write = new NpgsqlCommand(
+            "UPDATE public.menu_items SET is_open_price = @wanted WHERE id = @itemId AND tenant_id = @tenantId", connection, tx);
+        write.Parameters.AddWithValue("wanted", wanted);
+        write.Parameters.AddWithValue("itemId", itemId);
+        write.Parameters.AddWithValue("tenantId", tenantId);
+        try
+        {
+            await write.ExecuteNonQueryAsync(cancellationToken);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedColumn)
+        {
+            throw new OpenPriceUnavailableException();
+        }
     }
 
     private static void BindMenuItemParams(NpgsqlCommand cmd, UpsertMenuItemRequest request)
@@ -1446,11 +1483,12 @@ public sealed class MenuRepository : IMenuRepository
             reader.GetString(16),
             reader.IsDBNull(17) ? null : reader.GetFieldValue<DateTimeOffset>(17),
             reader.GetFieldValue<DateTimeOffset>(18),
-            reader.GetFieldValue<DateTimeOffset>(19));
+            reader.GetFieldValue<DateTimeOffset>(19),
+            reader.GetBoolean(20));
 
     private sealed record MenuItemRow(
         Guid Id, Guid TenantId, Guid CategoryId, string CategoryName, Guid? StationId, string? StationName,
         string Name, string? ShortCode, string? Description, string? ImageUrl, string DietaryType,
         bool IsBestseller, bool IsAvailable, decimal BasePrice, decimal CostPrice, int PrepTimeMinutes,
-        string TaxCategory, DateTimeOffset? ArchivedAt, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+        string TaxCategory, DateTimeOffset? ArchivedAt, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, bool IsOpenPrice);
 }

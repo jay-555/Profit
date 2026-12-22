@@ -51,6 +51,8 @@ public sealed class MenuItem
     public bool IsBestseller { get; set; }
     public bool IsAvailable { get; set; } = true;
     public decimal BasePrice { get; set; }
+    /// <summary>The price is not fixed: staff enter it each time the dish is ordered.</summary>
+    public bool IsOpenPrice { get; set; }
     public decimal CostPrice { get; set; }
     public int PrepTimeMinutes { get; set; } = 15;
     public string TaxCategory { get; set; } = "food";
