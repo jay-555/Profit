@@ -5,14 +5,7 @@
 @if(receipt();as r){
 <button type="button" [disabled]="busy()" (click)="receipt.set(null)">Close preview</button>
 <label>Paper width <select [value]="width()" (change)="width.set($any($event.target).value==='58'?58:80)"><option value="58">58 mm</option><option value="80">80 mm</option></select></label>
-<article class="receipt-paper" [style.width.mm]="width()" aria-label="Receipt preview">
-<h4>{{r.sellerLegalName}}</h4><p>{{r.sellerAddress}}</p><p>GSTIN: {{r.gstin}}</p><hr/>
-<strong>Invoice {{r.bill.billNumber}}</strong><p>{{r.bill.issuedAt|date:'dd/MM/yyyy HH:mm':'+0530'}} IST</p>
-@for(l of r.bill.lines;track l.orderItemId){<div class="receipt-line"><strong>{{l.itemName}} @if(l.variantName){({{l.variantName}})}</strong><p>{{l.quantity}} × {{l.unitMinor/100|currency:'INR'}} · Line total {{l.totalMinor/100|currency:'INR'}}</p>@for(m of l.modifiers;track $index){<p>{{m.groupName}}: {{m.optionName}} {{m.unitMinor/100|currency:'INR'}}</p>}@for(t of l.taxComponents;track $index){<p>{{t.code}} {{t.rateBps/100}}%: {{t.amountMinor/100|currency:'INR'}}</p>}</div>}
-<hr/><dl><dt>Subtotal</dt><dd>{{r.bill.totals.subtotalMinor/100|currency:'INR'}}</dd><dt>Discount</dt><dd>{{r.bill.totals.discountMinor/100|currency:'INR'}}</dd><dt>Service charge</dt><dd>{{r.bill.totals.serviceMinor/100|currency:'INR'}}</dd><dt>Taxable</dt><dd>{{r.bill.totals.taxableMinor/100|currency:'INR'}}</dd><dt>GST</dt><dd>{{r.bill.totals.taxMinor/100|currency:'INR'}}</dd><dt>Round-off</dt><dd>{{r.bill.totals.roundingMinor/100|currency:'INR'}}</dd><dt>Total</dt><dd>{{r.bill.totals.totalMinor/100|currency:'INR'}}</dd><dt>Paid</dt><dd>{{r.paidMinor/100|currency:'INR'}}</dd><dt>Balance</dt><dd>{{r.remainingMinor/100|currency:'INR'}}</dd></dl><p>{{statusLabel()}}</p>
-@if(r.showPayment){@for(p of r.payments;track p.id){<p>{{methods[p.method]}}: {{p.amountMinor/100|currency:'INR'}}</p>@if(p.cashTenderedMinor!==null){<p>Cash received {{p.cashTenderedMinor/100|currency:'INR'}}<br/>Change {{p.changeMinor/100|currency:'INR'}}</p>}}}
-<p>{{r.footer}}</p>
-</article>
+<article class="receipt-paper" aria-label="Receipt preview"><app-bill-paper [receipt]="r" [width]="width()" [statusLabel]="statusLabel()" /></article>
 <button class="book-primary" type="button" [disabled]="disabled()||busy()" (click)="print()">Print {{ width() }} mm receipt</button><p class="book-note">Choose {{ width() }} mm paper in the print dialog. Reprinting keeps the same invoice number.</p>
 }
 </section>

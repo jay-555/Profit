@@ -170,6 +170,18 @@ public sealed class TableBillIntegrationTests
             Assert.Equal(2L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=@b",("b",quickBill)))!);
             var quickReceipt=Assert.IsType<BillReceipt>((await billing.ReceiptAsync(scope,quickBill,ct)).Data);
             Assert.Equal(2000L,quickReceipt.DueMinor);
+            // The bill keeps the restaurant's print settings and the outlet details they show, as they were when it was issued.
+            var layout=Assert.IsType<ReceiptLayout>(quickReceipt.Layout);
+            Assert.Equal(("Table bill fixture",true,false,"center","normal",true,false),
+                (layout.OutletName,layout.ShowGstin,layout.ShowAddress,layout.HeaderAlign,layout.TextSize,layout.ShowItemRate,layout.ShowItemTax));
+            var preferences=new ReceiptPreferencesRepository(config);
+            var before=(await preferences.GetAsync(tenant,ct))!;
+            Assert.Equal(("","center","normal"),(before.Header,before.HeaderAlign,before.TextSize));
+            try{
+                var changed=(await preferences.SaveAsync(tenant,before with {Header="Fresh food",TextSize="large",ShowAddress=true,ShowItemTax=true},ct))!;
+                Assert.Equal(("Fresh food","large",true,true),(changed.Header,changed.TextSize,changed.ShowAddress,changed.ShowItemTax));
+                Assert.Equal(layout,(await billing.ReceiptAsync(scope,quickBill,ct)).Data!.Layout);
+            }finally{await preferences.SaveAsync(tenant,before,ct);}
 
             // The due shows in the outlet's dues list and is collected in parts, never more than is owed.
             IDuesRepository dues=billing;

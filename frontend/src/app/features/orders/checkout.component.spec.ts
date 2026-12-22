@@ -170,9 +170,10 @@ describe('Checkout and split payments', () => {
       preview.width.set(width);
       preview.print();
       expect(print).toHaveBeenCalledTimes(1);
-      expect(document.body.textContent).toContain('Invoice G-17');
-      expect(document.body.textContent).toContain('Balance: INR 100.00');
-      expect(document.head.textContent).toContain('width:' + (width - 4) + 'mm');
+      expect(document.body.textContent).toContain('G-17');
+      expect(document.body.textContent).toContain('₹100.00');
+      expect(document.head.textContent).toContain('@page{size:' + width + 'mm ');
+      expect(document.querySelector<HTMLElement>('.bill')!.style.width).toBe(width === 58 ? '48mm' : '72mm');
     }
     expect(post).not.toHaveBeenCalled();
   });

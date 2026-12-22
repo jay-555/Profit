@@ -86,8 +86,8 @@ export class ReceiptPrinter {
       return { window: w, frame };
     } catch { return null; }
   }
-  print(target: PrintTarget, receipt: Receipt): void {
-    writeReceipt(target.window, receipt, receipt.paperWidth);
+  print(target: PrintTarget, receipt: Receipt, sample = false): void {
+    writeReceipt(target.window, receipt, receipt.paperWidth, undefined, sample);
     const frame = target.frame;
     if (frame) {
       // Chrome blocks on print(); the frame goes once printing is done (or after a minute if the event never comes).

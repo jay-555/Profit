@@ -1,15 +1,22 @@
 import { apiFailureReason } from '../../core/http/error.interceptor';
 import { validTotals } from '../billing/bill-totals.component';
 import { Component, ChangeDetectionStrategy, computed, effect, inject, input, signal, untracked } from '@angular/core';
-import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { OrderScope } from '../../core/models/order.models';
 import { writeReceipt } from './receipt-print';
+import { BillPaperComponent } from './bill-paper.component';
 
 export interface ReceiptLine {orderItemId:string;itemName:string;variantName:string|null;quantity:number;unitMinor:number;modifierMinor:number;modifiers:{groupName:string;optionName:string;unitMinor:number}[];grossMinor:number;taxableMinor:number;taxMinor:number;totalMinor:number;taxComponents:{code:string;rateBps:number;amountMinor:number}[];}
-export interface Receipt {sellerLegalName:string;sellerAddress:string;gstin:string;paperWidth:number;footer:string;showPayment:boolean;paidMinor:number;remainingMinor:number;payments:{id:string;method:number;amountMinor:number;cashTenderedMinor:number|null;changeMinor:number;tipMinor?:number}[];dueMinor?:number;bill:{id:string;sessionId?:string|null;billNumber:string;issuedAt:string;currency:string;status:string;totals:{subtotalMinor:number;discountMinor:number;serviceMinor:number;taxableMinor:number;taxMinor:number;roundingMinor:number;totalMinor:number};lines:ReceiptLine[]};}
+/** The restaurant's receipt settings and the outlet details they show, kept with the bill when it was issued. */
+export interface ReceiptLayout {
+  tradingName: string | null; outletName: string | null; phone: string | null; fssai: string | null;
+  showGstin: boolean; showFssai: boolean; showAddress: boolean; showPhone: boolean; showLegalName: boolean;
+  header: string; headerAlign: 'center' | 'left'; textSize: 'small' | 'normal' | 'large';
+  showItemRate: boolean; showModifiers: boolean; showItemTax: boolean;
+}
+export interface Receipt {layout?:ReceiptLayout|null;sellerLegalName:string;sellerAddress:string;gstin:string;paperWidth:number;footer:string;showPayment:boolean;paidMinor:number;remainingMinor:number;payments:{id:string;method:number;amountMinor:number;cashTenderedMinor:number|null;changeMinor:number;tipMinor?:number}[];dueMinor?:number;bill:{id:string;sessionId?:string|null;billNumber:string;issuedAt:string;currency:string;status:string;totals:{subtotalMinor:number;discountMinor:number;serviceMinor:number;taxableMinor:number;taxMinor:number;roundingMinor:number;totalMinor:number};lines:ReceiptLine[]};}
 const money=(n:number)=>Number.isSafeInteger(n)&&n>=0&&n<=100000000000;
 export function validReceipt(r:Receipt,id:string,total:number):boolean{
  return !!r&&!!r.bill&&r.bill.id===id&&r.bill.currency==='INR'&&['issued','partially_paid','paid'].includes(r.bill.status)&&typeof r.bill.billNumber==='string'&&!!r.bill.billNumber.trim()&&Number.isFinite(Date.parse(r.bill.issuedAt))&&[r.sellerLegalName,r.sellerAddress,r.gstin].every(s=>typeof s==='string'&&!!s.trim())&&[58,80].includes(r.paperWidth)&&typeof r.footer==='string'&&r.footer.length<=200&&typeof r.showPayment==='boolean'&&validTotals(r.bill.totals)&&r.bill.totals.totalMinor===total&&money(total)&&money(r.paidMinor)&&money(r.remainingMinor)&&r.paidMinor+r.remainingMinor===total&&((r.bill.status==='paid'&&r.remainingMinor===0)||(r.bill.status==='issued'&&r.paidMinor===0)||(r.bill.status==='partially_paid'&&r.paidMinor>0&&r.remainingMinor>0))&&Array.isArray(r.bill.lines)&&r.bill.lines.length>0&&r.bill.lines.length<=1000&&r.bill.lines.every(l=>!!l&&typeof l.itemName==='string'&&Number.isInteger(l.quantity)&&l.quantity>0&&money(l.unitMinor)&&money(l.totalMinor)&&money(l.taxableMinor)&&money(l.taxMinor)&&l.totalMinor===l.taxableMinor+l.taxMinor&&Array.isArray(l.modifiers)&&Array.isArray(l.taxComponents)&&l.taxComponents.every(t=>['CGST','SGST','IGST'].includes(t.code)&&money(t.amountMinor)&&Number.isInteger(t.rateBps)))&&
@@ -18,7 +25,7 @@ export function validReceipt(r:Receipt,id:string,total:number):boolean{
      ? money(p.cashTenderedMinor!)&&p.cashTenderedMinor===p.amountMinor+p.changeMinor+(p.tipMinor??0)
      : p.cashTenderedMinor===null&&p.changeMinor===0))&&(!r.showPayment?r.payments.length===0:r.payments.reduce((n,p)=>n+p.amountMinor,0)===r.paidMinor);
 }
-@Component({selector:'app-bill-receipt',standalone:true,imports:[CurrencyPipe,DatePipe],changeDetection:ChangeDetectionStrategy.Eager,templateUrl:'./bill-receipt.component.html',styleUrl:'./bill-receipt.component.css'})
+@Component({selector:'app-bill-receipt',standalone:true,imports:[BillPaperComponent],changeDetection:ChangeDetectionStrategy.Eager,templateUrl:'./bill-receipt.component.html',styleUrl:'./bill-receipt.component.css'})
 export class BillReceiptComponent{
  readonly scope=input.required<OrderScope&{userId:string}>();readonly billId=input.required<string>();readonly totalMinor=input.required<number>();readonly billStatus=input.required<string>();readonly disabled=input(false);
  readonly paymentVersion=input(0);
@@ -26,7 +33,6 @@ export class BillReceiptComponent{
  readonly statusLabel = computed(() => this.billStatus() === 'partially_paid' ? 'Partially paid' :
    this.billStatus() === 'paid' ? 'Paid' : 'Issued');
  readonly receipt=signal<Receipt|null>(null);readonly width=signal(80);readonly busy=signal(false);readonly error=signal('');
- readonly methods=['Cash','UPI','Debit card','Credit card','Due'];
  private readonly http=inject(HttpClient);private generation=0;
  private readonly key=computed(()=>{const s=this.scope();return [s.userId,s.tenantId,s.outletId,this.billId(),this.billStatus(),this.paymentVersion(),this.paidMinor()].join(':');});
  constructor(){effect(cleanup=>{this.key();this.totalMinor();untracked(()=>{this.generation++;this.receipt.set(null);this.busy.set(false);this.error.set('');});cleanup(()=>{this.generation++;});});}

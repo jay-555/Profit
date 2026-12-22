@@ -4,10 +4,4 @@ button, select { min-height:44px; max-width:100%; font:inherit; white-space:norm
 select { margin-left:.5rem; }
 button:not(.book-primary) { color:var(--ink-primary); border:1px solid var(--border-strong); background:var(--bg-surface); border-radius:var(--radius-md); cursor:pointer; }
 :is(button, select):focus-visible { outline:2px solid var(--accent-primary); outline-offset:2px; }
-.receipt-paper { justify-self:center; box-sizing:border-box; max-width:100%; background:white; color:#171717; padding:3mm; font:12px/1.4 var(--font-mono); overflow-wrap:anywhere; border:1px solid var(--border-strong); }
-.receipt-paper h4, .receipt-paper p { margin:4px 0; }
-.receipt-paper h4 { text-align:center; font-size:14px; }
-.receipt-paper dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,auto); gap:4px; }
-.receipt-paper dd { margin:0; text-align:right; }
-.receipt-paper dl > :nth-last-child(-n+6) { font-weight:700; }
-.receipt-line { border-bottom:1px dashed #aaa; padding:4px 0; }
+.receipt-paper { justify-self:center; max-width:100%; }

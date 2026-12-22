@@ -1,44 +1,145 @@
-import type { Receipt } from './bill-receipt.component';
+import type { Receipt, ReceiptLayout } from './bill-receipt.component';
 
 const METHODS = ['Cash', 'UPI', 'Debit card', 'Credit card', 'Due'];
+/** What a thermal printer can really print on: the roll is wider than its print head. */
+const PRINTABLE_MM: Record<number, number> = { 58: 48, 80: 72 };
+const TEXT_PX: Record<ReceiptLayout['textSize'], number> = { small: 11, normal: 12, large: 14 };
 
 /** The receipt's words for a bill status. */
 export function receiptStatus(status: string): string {
   return status === 'partially_paid' ? 'Partially paid' : status === 'paid' ? 'Paid' : 'Issued';
 }
 
+/** Bills issued before the layout was kept print their seller details in full, as they did then. */
+export function receiptLayout(r: Receipt): ReceiptLayout {
+  return r.layout ?? {
+    tradingName: r.sellerLegalName, outletName: null, phone: null, fssai: null,
+    showGstin: true, showFssai: false, showAddress: true, showPhone: false, showLegalName: false,
+    header: '', headerAlign: 'center', textSize: 'normal', showItemRate: true, showModifiers: true, showItemTax: false,
+  };
+}
+
+/** Styles for the bill, the same on screen and on paper. */
+export function billCss(): string {
+  return `
+.bill{box-sizing:border-box;background:#fff;color:#000;font-family:Arial,"Liberation Sans",Helvetica,sans-serif;line-height:1.35;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;padding:3mm 0}
+.bill p{margin:0}
+.bill .name{font-size:1.45em;font-weight:700;line-height:1.2}
+.bill .center{text-align:center}
+.bill .rule{border-top:1px dashed #000;margin:.5em 0}
+.bill .row{display:flex;justify-content:space-between;gap:.6em}
+.bill .row>:last-child{text-align:right;white-space:nowrap}
+.bill .row.wrap>:last-child{white-space:normal}
+.bill .total{font-size:1.4em;font-weight:700;margin:.15em 0}
+.bill table{width:100%;border-collapse:collapse;font:inherit;table-layout:auto}
+.bill th,.bill td{padding:.15em 0;text-align:left;vertical-align:top;font-size:1em}
+.bill th{font-weight:700;border-bottom:1px solid #000}
+.bill .num{text-align:right;white-space:nowrap;overflow-wrap:normal;padding-left:.6em}
+.bill .item{font-weight:700}
+.bill .sub{padding:0 0 0 .8em;font-size:.92em}
+.bill .banner{border:1px solid #000;font-weight:700;text-align:center;padding:.2em;margin-bottom:.5em}
+.bill .foot{margin-top:.5em}`;
+}
+
 /**
- * Writes a receipt into a print window as plain text nodes (no interpolated HTML, scripts or external resources).
- * Shared by the receipt preview and the Bill & Settle screen so both print the same paper.
+ * Draws a bill from its receipt and the restaurant's receipt settings, as plain text nodes (no interpolated HTML, scripts or
+ * external resources). The setup preview, the receipt preview and the printer all use this, so they always match.
  */
-export function writeReceipt(doc: Window, r: Receipt, width: number, statusLabel = receiptStatus(r.bill.status)): void {
-  doc.opener = null;
-  doc.document.title = 'Receipt ' + r.bill.billNumber;
-  doc.document.body.replaceChildren();
-  doc.document.head.querySelectorAll('style').forEach(s => s.remove());
-  const style = doc.document.createElement('style');
-  style.textContent = '@page{margin:2mm}body{margin:0;width:' + (width - 4) + 'mm;font:11px/1.4 monospace;color:#000;overflow-wrap:anywhere}p{margin:3px 0}h2{font-size:14px}';
-  doc.document.head.appendChild(style);
-  const line = (v: string, tag = 'p') => { const e = doc.document.createElement(tag); e.textContent = v; doc.document.body.appendChild(e); };
-  const fmt = (n: number) => 'INR ' + (n / 100).toFixed(2);
-  line(r.sellerLegalName, 'h2'); line(r.sellerAddress); line('GSTIN: ' + r.gstin);
-  line((r.bill.sessionId ? 'Session invoice ' : 'Invoice ') + r.bill.billNumber);
-  line(new Date(r.bill.issuedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST');
+export function renderBill(doc: Document, r: Receipt, width: number, statusLabel = receiptStatus(r.bill.status), sample = false): HTMLElement {
+  const layout = receiptLayout(r), t = r.bill.totals;
+  const el = (tag: string, cls = '', text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  const amount = (n: number) => (n / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const root = el('div', 'bill');
+  root.style.width = (PRINTABLE_MM[width] ?? 72) + 'mm';
+  root.style.fontSize = (TEXT_PX[layout.textSize] ?? TEXT_PX.normal) + 'px';
+  const add = (tag: string, cls: string, text: string) => root.appendChild(el(tag, cls, text));
+  const rule = () => root.appendChild(el('div', 'rule'));
+  const row = (label: string, value: string, cls = '') => {
+    const e = el('div', cls ? 'row ' + cls : 'row'); e.append(el('span', '', label), el('span', '', value)); root.appendChild(e);
+  };
+
+  if (sample) add('p', 'banner', 'SAMPLE - NOT AN INVOICE');
+  const side = layout.headerAlign === 'left' ? '' : 'center';
+  const name = layout.tradingName || r.sellerLegalName;
+  add('p', ('name ' + side).trim(), name);
+  if (layout.header) add('p', side, layout.header);
+  if (layout.showLegalName && r.sellerLegalName !== name) add('p', side, r.sellerLegalName);
+  if (layout.outletName && layout.outletName !== name && layout.outletName !== r.sellerAddress) add('p', side, layout.outletName);
+  if (layout.showAddress) add('p', side, r.sellerAddress);
+  if (layout.showPhone && layout.phone) add('p', side, 'Phone: ' + layout.phone);
+  if (layout.showGstin && r.gstin !== 'UNREGISTERED') add('p', side, 'GSTIN: ' + r.gstin);
+  if (layout.showFssai && layout.fssai) add('p', side, 'FSSAI: ' + layout.fssai);
+  rule();
+  row('Invoice', r.bill.billNumber, 'wrap');
+  row('Date', new Date(r.bill.issuedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }), 'wrap');
+  rule();
+
+  const table = el('table'), head = el('tr'), columns = layout.showItemRate ? 4 : 3;
+  head.append(el('th', '', 'Item'), el('th', 'num', 'Qty'));
+  if (layout.showItemRate) head.append(el('th', 'num', 'Rate'));
+  head.append(el('th', 'num', 'Amount'));
+  const thead = el('thead'), body = el('tbody'); thead.append(head); table.append(thead, body);
+  const under = (text: string) => { const tr = el('tr'), td = el('td', 'sub', text); td.setAttribute('colspan', String(columns)); tr.append(td); body.append(tr); };
   for (const l of r.bill.lines) {
-    line(l.itemName + (l.variantName ? ' (' + l.variantName + ')' : ''), 'strong');
-    line(l.quantity + ' x ' + fmt(l.unitMinor) + ' | Line total ' + fmt(l.totalMinor));
-    for (const m of l.modifiers) line(m.groupName + ': ' + m.optionName + ' ' + fmt(m.unitMinor));
-    for (const t of l.taxComponents) line(t.code + ' ' + t.rateBps / 100 + '%: ' + fmt(t.amountMinor));
+    const tr = el('tr');
+    tr.append(el('td', 'item', l.itemName + (l.variantName ? ' (' + l.variantName + ')' : '')), el('td', 'num', String(l.quantity)));
+    if (layout.showItemRate) tr.append(el('td', 'num', amount(l.unitMinor)));
+    // The amount as entered, before discount and GST, so the column adds up to the subtotal.
+    tr.append(el('td', 'num', amount(l.grossMinor ?? l.totalMinor)));
+    body.append(tr);
+    if (layout.showModifiers) for (const m of l.modifiers) under('+ ' + m.optionName + (m.unitMinor ? ' ' + amount(m.unitMinor) : ''));
+    if (layout.showItemTax) for (const c of l.taxComponents) under(c.code + ' ' + c.rateBps / 100 + '%: ' + amount(c.amountMinor));
   }
-  const t = r.bill.totals;
-  for (const [name, value] of [['Subtotal', t.subtotalMinor], ['Discount', t.discountMinor], ['Service charge', t.serviceMinor],
-    ['Taxable', t.taxableMinor], ['GST', t.taxMinor], ['Round-off', t.roundingMinor], ['Total', t.totalMinor],
-    ['Paid', r.paidMinor], ['Balance', r.remainingMinor]] as [string, number][]) line(name + ': ' + fmt(value));
-  if (r.dueMinor) line('Due (to pay later): ' + fmt(r.dueMinor));
-  line('Status: ' + statusLabel);
+  root.append(table);
+  rule();
+
+  row('Subtotal', amount(t.subtotalMinor));
+  if (t.discountMinor) row('Discount', '-' + amount(t.discountMinor));
+  if (t.serviceMinor) row('Service charge', amount(t.serviceMinor));
+  if (t.taxMinor) {
+    row('Taxable value', amount(t.taxableMinor));
+    const taxes = new Map<string, number>();
+    for (const l of r.bill.lines) for (const c of l.taxComponents) if (c.amountMinor) {
+      const key = c.code + ' ' + c.rateBps / 100 + '%'; taxes.set(key, (taxes.get(key) ?? 0) + c.amountMinor);
+    }
+    // Only trust the split when it adds up to the bill's tax; otherwise show one GST line.
+    const split = [...taxes].reduce((s, [, v]) => s + v, 0) === t.taxMinor ? [...taxes] : [['GST', t.taxMinor] as [string, number]];
+    for (const [label, value] of split) row(label, amount(value));
+  }
+  if (t.roundingMinor) row('Round-off', (t.roundingMinor < 0 ? '-' : '+') + amount(Math.abs(t.roundingMinor)));
+  rule();
+  row('TOTAL', '₹' + amount(t.totalMinor), 'total');
+  rule();
   if (r.showPayment) for (const p of r.payments) {
-    line(METHODS[p.method] + ': ' + fmt(p.amountMinor));
-    if (p.cashTenderedMinor !== null) { line('Cash received: ' + fmt(p.cashTenderedMinor)); if (p.tipMinor) line('Tip: ' + fmt(p.tipMinor)); line('Change: ' + fmt(p.changeMinor)); }
+    row(METHODS[p.method], amount(p.amountMinor));
+    if (p.cashTenderedMinor !== null && (p.changeMinor || p.tipMinor)) {
+      row('Cash received', amount(p.cashTenderedMinor));
+      if (p.tipMinor) row('Tip', amount(p.tipMinor));
+      if (p.changeMinor) row('Change', amount(p.changeMinor));
+    }
   }
-  line(r.footer);
+  if (r.dueMinor) row('Due (to pay later)', amount(r.dueMinor));
+  if (r.remainingMinor && r.paidMinor) { row('Paid', amount(r.paidMinor)); row('Balance', amount(r.remainingMinor)); }
+  row('Status', statusLabel);
+  if (r.footer) add('p', 'foot center', r.footer);
+  return root;
+}
+
+/**
+ * Writes the bill into a print window or frame. The page is set to the paper roll's width and the bill's own height, so the
+ * printer does not lay it out on A4 or feed a long blank tail.
+ */
+export function writeReceipt(target: Window, r: Receipt, width: number, statusLabel = receiptStatus(r.bill.status), sample = false): void {
+  target.opener = null;
+  const doc = target.document, paper = width === 58 ? 58 : 80;
+  doc.title = 'Receipt ' + r.bill.billNumber;
+  doc.head.querySelectorAll('style').forEach(s => s.remove());
+  const style = doc.createElement('style');
+  style.textContent = 'html,body{margin:0;padding:0;background:#fff}body>.bill{margin:0 auto}body{width:' + paper + 'mm}' + billCss();
+  doc.head.appendChild(style);
+  const bill = renderBill(doc, r, paper, statusLabel, sample);
+  doc.body.replaceChildren(bill);
+  const height = Math.ceil(bill.getBoundingClientRect().height * 25.4 / 96) + 2;
+  // A page wider than it is tall would be printed sideways.
+  style.textContent += '@page{size:' + paper + 'mm ' + Math.max(height, paper + 1) + 'mm;margin:0}';
 }
