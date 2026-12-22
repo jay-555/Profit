@@ -5,7 +5,7 @@ test('takeaway: token, kitchen, bill, payment and close',async({context,page})=>
  const f=await installOrders(context,{takeaway:true});
  await page.setViewportSize({width:1440,height:900});
  // Plain /pos opens the dine-in floor; takeaway has its own mode link.
- await page.goto('/pos');
+ await page.goto('/pos?mode=takeaway');
  await expect(page.getByRole('group',{name:'Service mode'}).getByRole('button',{name:'Takeaway'})).toHaveAttribute('aria-pressed','true');
  const takeaways=page.getByRole('region',{name:'Takeaway orders'});
  await expect(takeaways).toContainText('No open takeaways');

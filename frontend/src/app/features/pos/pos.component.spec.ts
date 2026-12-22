@@ -1,4 +1,4 @@
-import { signal } from '@angular/core';
+import { NO_ERRORS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, provideRouter } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
@@ -9,13 +9,14 @@ import { LiveTablesService } from '../../core/tenant/live-tables.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { PosComponent } from './pos.component';
+import { TicketComponent } from '../ticket/ticket.component';
 
 describe('Point of Sale', () => {
   const outlet = { id: 'north', tenantId: 'brand', isActive: true, name: 'North' };
   let fixture: ComponentFixture<PosComponent>;
   let router: Router;
 
-  function create(mode?: 'dine-in') {
+  function create(mode?: 'dine-in' | 'takeaway' | 'bills', canOrder = false) {
     TestBed.configureTestingModule({
       imports: [PosComponent],
       providers: [
@@ -23,10 +24,11 @@ describe('Point of Sale', () => {
         { provide: TenantService, useValue: { activeTenantId: () => 'brand' } },
         { provide: AuthService, useValue: { user: () => ({ id: 'employee' }) } },
         { provide: OutletSelectionService, useValue: { selected: signal(outlet), registerBlocker: () => () => {} } },
-        { provide: PermissionService, useValue: { hasAllPermissions: () => true, hasPermission: () => true } },
+        { provide: PermissionService, useValue: { hasAllPermissions: (p: readonly string[]) => canOrder || !p.includes('kot:create'), hasPermission: () => true } },
         { provide: LiveTablesService, useValue: jasmine.createSpyObj('LiveTablesService', ['readTakeaways']) },
       ],
     });
+    TestBed.overrideComponent(PosComponent, { remove: { imports: [TicketComponent] }, add: { schemas: [NO_ERRORS_SCHEMA] } });
     if (mode) spyOn(TestBed.inject(ActivatedRoute).snapshot.queryParamMap, 'get').and.returnValue(mode);
     router = TestBed.inject(Router);
     spyOn(router, 'navigateByUrl').and.resolveTo(true);
@@ -34,10 +36,17 @@ describe('Point of Sale', () => {
     fixture.detectChanges();
   }
 
-  it('opens on takeaway, so it can be reached from the Take order link', () => {
-    create();
+  it('opens straight on a new order for staff who can send to the kitchen', () => {
+    create(undefined, true);
     expect(router.navigateByUrl).not.toHaveBeenCalled();
-    expect((fixture.nativeElement as HTMLElement).querySelector('app-takeaway-panel')).not.toBeNull();
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-ticket')).not.toBeNull();
+  });
+
+  it('shows the takeaway list to someone who cannot send to the kitchen', () => {
+    create();
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('app-ticket')).toBeNull();
+    expect(host.querySelector('app-takeaway-panel')).not.toBeNull();
   });
 
   it('sends dine-in staff to the same Live tables floor everyone else uses', () => {

@@ -24,6 +24,12 @@
       <app-ticket-customer [scope]="s" [sessionId]="store.ticket()!.sessionId" [locked]="!store.ticket()!.sessionOpen || store.ticket()!.billIssued"
         [canManage]="canManageCustomer()" (changed)="customerChanged($event)" (allergy)="customerAllergy.set($event)" />
     }
+    @if (newOrder()) {
+      <nav class="tk-links" aria-label="Other orders">
+        @if (openTakeaways() !== null) { <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'takeaway' }">Takeaways ({{ openTakeaways() }})</a> }
+        <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'bills' }">Active bills</a>
+      </nav>
+    }
     <button type="button" class="tk-quiet" (click)="reload()" [disabled]="store.loading() || menuLoading()">Refresh</button>
   </header>
 
@@ -59,14 +65,28 @@
         }
       </ul>
       @if (!menuLoading() && !visible().length && !menuError()) { <p class="tk-muted">No dishes match.</p> }
-      @if (store.cart().lines.length) {
-        <button type="button" class="tk-jump" (click)="ticketPanel.scrollIntoView({ behavior: 'smooth', block: 'start' })">
-          <span>{{ store.count() }} new · {{ store.total() | currency:'INR':'symbol':'1.0-2' }}</span><strong>View order ↓</strong>
-        </button>
-      }
     </div>
 
-    <aside #ticketPanel class="tk-ticket" aria-label="Table ticket">
+    @if (sheetOpen()) { <button type="button" class="tk-backdrop" aria-label="Close order" (click)="sheetOpen.set(false)"></button> }
+    <aside class="tk-ticket" [class.open]="sheetOpen()" aria-label="Table ticket">
+      <div class="tk-sheet-head">
+        <strong>{{ title() }}</strong>
+        <button type="button" class="tk-quiet" (click)="sheetOpen.set(false)">Close ✕</button>
+      </div>
+      @if (newOrder() && canSend()) {
+        <div class="tk-type" role="group" aria-label="Order type">
+          <button type="button" [attr.aria-pressed]="orderType() === 'dine-in'" (click)="orderType.set('dine-in')">Dine-in</button>
+          <button type="button" [attr.aria-pressed]="orderType() === 'takeaway'" [disabled]="!canTakeaway()" (click)="orderType.set('takeaway')">Takeaway</button>
+        </div>
+        @if (orderType() === 'dine-in') {
+          <select class="tk-table" aria-label="Table" (change)="pickedTable.set($any($event.target).value)">
+            <option value="" [selected]="!pickedTable()">Choose a table…</option>
+            @for (t of openTables(); track t.tableId) {
+              <option [value]="t.tableId" [selected]="pickedTable() === t.tableId">{{ t.label }} · {{ t.areaName }}{{ t.status === 'occupied' ? ' (running)' : '' }}</option>
+            }
+          </select>
+        }
+      }
       @if (store.error()) { <p class="tk-notice" role="alert">{{ store.error() }}</p> }
       @if (store.notice()) { <p class="tk-notice" role="status">{{ store.notice() }}</p> }
       <app-send-queue-list [entries]="store.queued()" [sendingId]="queue.sendingId()" [online]="queue.connected()"
@@ -179,16 +199,22 @@
         <div class="tk-total"><span>Total</span><strong>{{ grandTotal() | currency:'INR':'symbol':'1.2-2' }}</strong></div>
         <div class="tk-actions">
           @if (canSend()) {
-            <button type="button" [disabled]="!store.canSend() || !!tableNotice()" (click)="send(false)">KOT</button>
-            <button type="button" class="tk-primary" [disabled]="!store.canSend() || !!tableNotice()" (click)="send(true)">
-              {{ store.sendState() === 'sending' ? 'Sending…' : 'KOT & Print' }}
+            <button type="button" [disabled]="!readyToSend()" (click)="send(false)">KOT</button>
+            <button type="button" class="tk-primary" [disabled]="!readyToSend()" (click)="send(true)">
+              {{ starting() || store.sendState() === 'sending' ? 'Sending…' : 'KOT & Print' }}
             </button>
           }
-          @if (canBill()) { <button type="button" class="tk-bill" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="billOpen.set(true)">Bill</button> }
+          @if (canBill() && !newOrder()) { <button type="button" class="tk-bill" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="billOpen.set(true)">Bill</button> }
         </div>
       </footer>
     </aside>
   </div>
+  @if (!newOrder() || store.cart().lines.length) {
+    <button type="button" class="tk-bar" (click)="sheetOpen.set(true)">
+      <span>{{ store.cart().lines.length ? store.count() + ' new · ' : '' }}{{ grandTotal() | currency:'INR':'symbol':'1.0-2' }}</span>
+      <strong>View order ›</strong>
+    </button>
+  }
 </section>
 
 <app-modal [open]="billOpen()" [heading]="'Bill · ' + title() + (subtitle() ? ' · ' + subtitle() : '')" size="wide" (closed)="billOpen.set(false)">
