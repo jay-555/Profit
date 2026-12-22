@@ -8,13 +8,19 @@ import { Component, ElementRef, HostListener, OnInit, OnDestroy, computed, injec
 import { OutletContextSelectorComponent } from '../setup/outlet-context-selector.component';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { filter, map } from 'rxjs';
+import { Subscription, filter, map } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { PlatformSidebarMode, platformSidebarMode } from '../super-admin/platform-sidebar-mode';
 
 const SIDEBAR_CHOICE_KEY = 'hospitality_os_sidebar_mode';
+/** Pages that live under the Admin group: Team, Roles and permissions, and Setup. */
+const ADMIN_ROUTE = /^\/(members|settings\/roles|setup)(\/|$)/;
+
+function isAdminUrl(url: string): boolean {
+  return ADMIN_ROUTE.test(url.split(/[?#]/)[0]);
+}
 
 /** Screens where orders are taken. The sidebar stays an icon rail there, so dishes and the ticket get the room. */
 const POS_PAGE = /^\/(pos|ticket|orders\/session|waiter\/session)(\/|$)/;
@@ -68,7 +74,13 @@ function readSidebarChoice(): 'full' | 'rail' | null {
           }
         </div>
 
-        <nav class="platform-nav" aria-label="Restaurant">
+        <nav
+          class="platform-nav"
+          aria-label="Restaurant"
+          [class.has-more-above]="navEdges().above"
+          [class.has-more-below]="navEdges().below"
+          (scroll)="onNavScroll()"
+        >
           <span class="platform-nav-section" aria-hidden="true">Service</span>
           @if (!waiterNavigation() && permissionService.hasPermission(access.dashboard)) {
           <a class="platform-link" routerLink="/" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page" aria-label="Today" data-tooltip="Today" (click)="closeNav()">
@@ -120,25 +132,44 @@ function readSidebarChoice(): 'full' | 'rail' | null {
               <span class="platform-link-label">Inventory</span>
             </a>
           }
-          @if (permissionService.hasTenantPermission(access.team) || permissionService.hasTenantPermission('roles:read') || (!waiterNavigation() && permissionService.hasPermission(access.setup))) { <span class="platform-nav-section" aria-hidden="true">Admin</span> }
-          @if (permissionService.hasTenantPermission(access.team)) {
-            <a class="platform-link" routerLink="/members" routerLinkActive="is-active" aria-label="Team" data-tooltip="Team" (click)="closeNav()">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0" /><circle cx="17" cy="9" r="2" /><path d="M16 14.5a4 4 0 0 1 4.5 3.5" /></svg>
-              <span class="platform-link-label">Team</span>
-            </a>
-          }
-          @if (permissionService.hasTenantPermission('roles:read')) {
-            <a class="platform-link" routerLink="/settings/roles" routerLinkActive="is-active"
-              ariaCurrentWhenActive="page" data-tooltip="Roles and permissions" (click)="closeNav()">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/></svg>
-              <span class="platform-link-label">Roles and permissions</span>
-            </a>
-          }
-          @if (!waiterNavigation() && permissionService.hasPermission(access.setup)) {
-            <a class="platform-link" routerLink="/setup" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Setup" data-tooltip="Setup" (click)="closeNav()">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /><circle cx="9" cy="8" r="2" /><circle cx="15" cy="16" r="2" /></svg>
-              <span class="platform-link-label">Setup</span>
-            </a>
+          @if (permissionService.hasTenantPermission(access.team) || permissionService.hasTenantPermission('roles:read') || (!waiterNavigation() && permissionService.hasPermission(access.setup))) {
+            @if (mode() === 'rail') {
+              <span class="platform-nav-section" aria-hidden="true">Admin</span>
+            } @else {
+              <button
+                type="button"
+                class="platform-link platform-group-toggle"
+                [class.is-within]="adminRoute() && !adminOpen()"
+                aria-controls="desk-admin-links"
+                [attr.aria-expanded]="adminOpen()"
+                (click)="toggleAdmin()"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1" /></svg>
+                <span class="platform-group-label">Admin</span>
+                <svg class="platform-chevron" [class.is-open]="adminOpen()" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+              </button>
+            }
+            <div id="desk-admin-links" class="platform-subnav platform-admin" [hidden]="mode() !== 'rail' && !adminOpen()">
+            @if (permissionService.hasTenantPermission(access.team)) {
+              <a class="platform-link" routerLink="/members" routerLinkActive="is-active" aria-label="Team" data-tooltip="Team" (click)="closeNav()">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0" /><circle cx="17" cy="9" r="2" /><path d="M16 14.5a4 4 0 0 1 4.5 3.5" /></svg>
+                <span class="platform-link-label">Team</span>
+              </a>
+            }
+            @if (permissionService.hasTenantPermission('roles:read')) {
+              <a class="platform-link" routerLink="/settings/roles" routerLinkActive="is-active"
+                ariaCurrentWhenActive="page" data-tooltip="Roles and permissions" (click)="closeNav()">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+                <span class="platform-link-label">Roles and permissions</span>
+              </a>
+            }
+            @if (!waiterNavigation() && permissionService.hasPermission(access.setup)) {
+              <a class="platform-link" routerLink="/setup" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Setup" data-tooltip="Setup" (click)="closeNav()">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16" /><circle cx="9" cy="8" r="2" /><circle cx="15" cy="16" r="2" /></svg>
+                <span class="platform-link-label">Setup</span>
+              </a>
+            }
+            </div>
           }
         </nav>
 
@@ -318,16 +349,78 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly navOpen = signal(false);
   readonly accountOpen = signal(false);
   readonly tip = signal<{ text: string; top: number } | null>(null);
+  /** True while the page shown is Team, Roles and permissions, or Setup. */
+  readonly adminRoute = signal(isAdminUrl(this.router.url));
+  /** The Admin group starts open on its own pages and closed everywhere else. */
+  readonly adminOpen = signal(this.adminRoute());
+  /** Whether links are scrolled out of view above or below, which turns on the edge fades. */
+  readonly navEdges = signal({ above: false, below: false });
+  private navFrame?: number;
+  private navObserver?: ResizeObserver;
+  private routeEvents?: Subscription;
 
   ngOnInit(): void {
     this.syncMode();
-
+    this.routeEvents = this.router.events.subscribe(event => {
+      if (!(event instanceof NavigationEnd)) return;
+      const within = isAdminUrl(event.urlAfterRedirects);
+      this.adminRoute.set(within);
+      if (within) this.adminOpen.set(true);
+      this.refreshNav(true);
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      this.navObserver = new ResizeObserver(() => this.updateNavEdges());
+      const nav = this.navElement();
+      if (nav) this.navObserver.observe(nav);
+    }
+    this.refreshNav(true);
   }
 
   ngOnDestroy(): void {
     this.destroyed = true;
 
     if (this.focusFrame !== undefined) cancelAnimationFrame(this.focusFrame);
+    if (this.navFrame !== undefined) cancelAnimationFrame(this.navFrame);
+    this.navObserver?.disconnect();
+    this.routeEvents?.unsubscribe();
+  }
+
+  toggleAdmin(): void {
+    this.adminOpen.update(open => !open);
+    this.refreshNav(false);
+  }
+
+  onNavScroll(): void {
+    // A rail tooltip is placed against the link; once the list moves it would point at the wrong one.
+    this.tip.set(null);
+    this.updateNavEdges();
+  }
+
+  private navElement(): HTMLElement | null {
+    return this.host.nativeElement.querySelector<HTMLElement>('#desk-sidebar .platform-nav');
+  }
+
+  /** After the list changes, re-check the fades and, when asked, bring the current page's link into view. */
+  private refreshNav(revealActive: boolean): void {
+    if (typeof requestAnimationFrame === 'undefined') return;
+    if (this.navFrame !== undefined) cancelAnimationFrame(this.navFrame);
+    this.navFrame = requestAnimationFrame(() => {
+      this.navFrame = undefined;
+      if (this.destroyed) return;
+      if (revealActive) {
+        this.navElement()?.querySelector<HTMLElement>('.platform-link.is-active')?.scrollIntoView?.({ block: 'nearest' });
+      }
+      this.updateNavEdges();
+    });
+  }
+
+  private updateNavEdges(): void {
+    const nav = this.navElement();
+    if (!nav) return;
+    const above = nav.scrollTop > 1;
+    const below = nav.scrollTop + nav.clientHeight < nav.scrollHeight - 1;
+    const current = this.navEdges();
+    if (current.above !== above || current.below !== below) this.navEdges.set({ above, below });
   }
 
   @HostListener('window:focus')
@@ -375,6 +468,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
     if (this.mode() !== 'rail') {
       this.tip.set(null);
     }
+    this.refreshNav(false);
   }
 
   sidebarToggleLabel(): string {
@@ -384,7 +478,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   toggleSidebar(): void {
     if (this.viewport() === 'drawer') {
       if (this.navOpen()) this.closeNav();
-      else { this.accountOpen.set(false); this.navOpen.set(true); this.focusAfterRender('#desk-sidebar button[aria-label="Close navigation"]'); }
+      else { this.accountOpen.set(false); this.navOpen.set(true); this.focusAfterRender('#desk-sidebar button[aria-label="Close navigation"]'); this.refreshNav(true); }
       return;
     }
 
@@ -397,6 +491,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
       // The sidebar still toggles when storage is blocked.
     }
     this.tip.set(null);
+    this.refreshNav(false);
   }
 
   toggleAccount(event: Event): void {
@@ -423,7 +518,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   trapDrawerFocus(event: Event): void {
     if (!(event instanceof KeyboardEvent) || event.key !== 'Tab') return;
     if (this.mode() !== 'drawer' || !this.navOpen()) return;
-    const items = Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('#desk-sidebar button:not([disabled]), #desk-sidebar a[href]'));
+    const items = Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('#desk-sidebar button:not([disabled]), #desk-sidebar a[href]')).filter(item => !item.closest('[hidden]'));
     if (!items.length) return;
     const first = items[0], last = items[items.length - 1];
     const active = this.host.nativeElement.ownerDocument.activeElement;
