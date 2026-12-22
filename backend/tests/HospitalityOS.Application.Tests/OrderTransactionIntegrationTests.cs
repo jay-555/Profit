@@ -441,9 +441,10 @@ public sealed class OrderTransactionIntegrationTests
                 DELETE FROM public.dining_sessions WHERE outlet_id=ANY(@ids);
                 DELETE FROM public.live_dining_tables WHERE outlet_id=ANY(@ids);
                 DELETE FROM public.outlet_menu_items WHERE outlet_id=ANY(@ids);
-                DELETE FROM public.outlets WHERE id=ANY(@ids);
                 DELETE FROM public.menu_items WHERE id=@menu AND tenant_id=@tenant;
                 DELETE FROM public.menu_categories WHERE id=@category AND tenant_id=@tenant;
+                -- Last: this also locks kitchen_stations, and KOT dispatch in a parallel test locks menu_items first.
+                DELETE FROM public.outlets WHERE id=ANY(@ids);
                 """;
             cleanup.Parameters.AddWithValue("ids",outlets.ToArray());cleanup.Parameters.AddWithValue("menu",menu);cleanup.Parameters.AddWithValue("category",category);cleanup.Parameters.AddWithValue("tenant",tenant);
             await cleanup.ExecuteNonQueryAsync(CancellationToken.None);

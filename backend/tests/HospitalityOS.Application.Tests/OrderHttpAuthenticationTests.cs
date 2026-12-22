@@ -1391,9 +1391,10 @@ public sealed class OrderHttpAuthenticationTests
                 DELETE FROM public.dining_session_table_assignments WHERE outlet_id=@o;
                 DELETE FROM public.dining_sessions WHERE outlet_id=@o;
                 DELETE FROM public.live_dining_tables WHERE outlet_id=@o;
-                DELETE FROM public.outlets WHERE id=@o;
                 DELETE FROM public.menu_items WHERE id=@m;
                 DELETE FROM public.menu_categories WHERE id=@c;
+                -- Last: this also locks kitchen_stations, and KOT dispatch in a parallel test locks menu_items first.
+                DELETE FROM public.outlets WHERE id=@o;
                 """;
             cleanup.Parameters.AddWithValue("o", outlet);
             cleanup.Parameters.AddWithValue("m", menu);
@@ -1556,9 +1557,10 @@ public sealed class OrderHttpAuthenticationTests
                 DELETE FROM public.dining_session_table_assignments WHERE outlet_id=@o;
                 DELETE FROM public.dining_sessions WHERE outlet_id=@o;
                 DELETE FROM public.live_dining_tables WHERE outlet_id=@o;
-                DELETE FROM public.outlets WHERE id=@o;
                 DELETE FROM public.menu_items WHERE id=@m;
                 DELETE FROM public.menu_categories WHERE id=@c;
+                -- Last: this also locks kitchen_stations, and KOT dispatch in a parallel test locks menu_items first.
+                DELETE FROM public.outlets WHERE id=@o;
                 """;
             cleanup.Parameters.AddWithValue("o", outlet);
             cleanup.Parameters.AddWithValue("m", menu);
