@@ -66,6 +66,17 @@ describe('Table ticket screen', () => {
 
   afterEach(() => { floorFails = false; takeawayReads = 0; query = {}; grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']); });
 
+  it('lists the categories with dish counts and filters by the one picked', async () => {
+    await open();
+    const cats = () => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.tk-cats button'));
+    expect(cats().map(b => Array.from(b.children).map(x => x.textContent?.trim()))).toEqual([['All dishes', '3'], ['Mains', '3']]);
+    cats()[1].click(); fixture.detectChanges();
+    expect(fixture.componentInstance.category()).toBe('c1');
+    expect(cats()[1].getAttribute('aria-pressed')).toBe('true');
+    expect(cats()[0].getAttribute('aria-pressed')).toBe('false');
+    expect(fixture.nativeElement.querySelectorAll('.tk-dish').length).toBe(3);
+  });
+
   it('says which menu call was refused when a login cannot read the menu', async () => {
     await open('', [], 403);
     expect(text()).toContain('The menu could not be loaded');

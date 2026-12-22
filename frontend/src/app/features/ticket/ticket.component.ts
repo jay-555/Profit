@@ -50,7 +50,7 @@ interface Choice { dish: CustomDish; variantId: string | null; optionIds: string
   providers: [TicketStore, LiveTablesRealtimeService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './ticket.component.html',
-  styleUrl: './ticket.component.css',
+  styleUrls: ['./ticket.component.css', './ticket-menu.css'],
 })
 export class TicketComponent {
   readonly store = inject(TicketStore);
@@ -122,6 +122,12 @@ export class TicketComponent {
   readonly cancelDraft = signal<CancelDraft | null>(null);
   readonly cancelReasons = CANCEL_REASONS;
 
+  /** How many dishes each category holds, shown beside its name. */
+  readonly categoryCounts = computed(() => {
+    const counts = new Map<string, number>();
+    for (const d of this.dishes()) counts.set(d.categoryId, (counts.get(d.categoryId) ?? 0) + 1);
+    return counts;
+  });
   readonly visible = computed(() => {
     const q = this.search().trim().toLowerCase(), c = this.category();
     return this.dishes().filter(d => (!c || d.categoryId === c) && d.name.toLowerCase().includes(q));

@@ -6,13 +6,18 @@ import { AppRole, ROLE_LABELS } from '../../core/models/rbac.models';
 import { DESK_ACCESS, POS_ACCESS } from '../../core/auth/desk-access';
 import { Component, ElementRef, HostListener, OnInit, OnDestroy, computed, inject, signal } from '@angular/core';
 import { OutletContextSelectorComponent } from '../setup/outlet-context-selector.component';
-import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter, map } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { PlatformSidebarMode, platformSidebarMode } from '../super-admin/platform-sidebar-mode';
 
 const SIDEBAR_CHOICE_KEY = 'hospitality_os_sidebar_mode';
+
+/** Screens where orders are taken. The sidebar stays an icon rail there, so dishes and the ticket get the room. */
+const POS_PAGE = /^\/(pos|ticket|orders\/session|waiter\/session)(\/|$)/;
 
 function readSidebarChoice(): 'full' | 'rail' | null {
   try {
@@ -137,10 +142,10 @@ function readSidebarChoice(): 'full' | 'rail' | null {
           }
         </nav>
 
-        @if (tip(); as hint) {
+        @if (mode() === 'rail' && tip(); as hint) {
           <div class="platform-tip" [style.top.px]="hint.top" role="tooltip">{{ hint.text }}</div>
         }
-        @if (mode() !== 'drawer') {
+        @if (mode() !== 'drawer' && !onPos()) {
           <button
             type="button"
             class="sidebar-edge"
@@ -297,12 +302,18 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   );
   /** A saved desktop choice. A phone width ignores it and stays a drawer. */
   private readonly pinned = signal<'full' | 'rail' | null>(readSidebarChoice());
+  private readonly url = toSignal(
+    this.router.events.pipe(filter(e => e instanceof NavigationEnd), map(e => e.urlAfterRedirects)),
+    { initialValue: this.router.url }
+  );
+  readonly onPos = computed(() => POS_PAGE.test(this.url().split(/[?#]/)[0]));
   readonly mode = computed<PlatformSidebarMode>(() => {
     const viewport = this.viewport();
     if (viewport === 'drawer') {
       return 'drawer';
     }
-    return this.pinned() ?? viewport;
+    // The saved choice is kept, so other pages open the way staff left them.
+    return this.onPos() ? 'rail' : this.pinned() ?? viewport;
   });
   readonly navOpen = signal(false);
   readonly accountOpen = signal(false);
@@ -377,6 +388,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
       return;
     }
 
+    if (this.onPos()) return;
     const next = this.mode() === 'full' ? 'rail' : 'full';
     this.pinned.set(next);
     try {
