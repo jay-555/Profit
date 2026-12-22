@@ -15,6 +15,8 @@ export function browseMenu(categories:MenuCategory[],items:MenuItem[],scope:Orde
     const override=i.outletOverrides.find(o=>o.tenantId===scope.tenantId&&o.outletId===scope.outletId&&o.menuItemId===i.id);
     return {id:i.id,name:i.name,categoryId:i.categoryId,description:i.description,dietaryType:i.dietaryType,
       price:override?.priceOverride??i.basePrice,
+      /** The price is not fixed: staff enter it when adding the dish. `price` is then only a suggestion. */
+      openPrice:i.isOpenPrice===true,
       available:i.isAvailable&&(override?.isEnabled??true)&&(override?.isAvailable??true),
       variants:i.variants.filter(v=>v.tenantId===scope.tenantId&&v.menuItemId===i.id).map(v=>apply(v,variants)).sort((a,b)=>a.sortOrder-b.sortOrder),
       groups:i.modifierGroups.filter(g=>g.tenantId===scope.tenantId&&g.menuItemId===i.id).sort((a,b)=>a.sortOrder-b.sortOrder).map(g=>({...g,options:g.options.filter(o=>o.tenantId===scope.tenantId&&o.modifierGroupId===g.id).map(o=>apply(o,options)).sort((a,b)=>a.sortOrder-b.sortOrder)})),

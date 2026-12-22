@@ -74,4 +74,18 @@ public sealed class SendRoundRulesTests
         Assert.Equal("not_sent",SendRoundRules.KitchenStatus(null));
         Assert.Equal("preparing",SendRoundRules.KitchenStatus("preparing"));
     }
+
+    [Fact]
+    public void TypedPriceIsKeptOnlyOnOpenPriceDishesAndMustBeAboveZero()
+    {
+        var open=Guid.NewGuid();var normal=Guid.NewGuid();IReadOnlySet<Guid> dishes=new HashSet<Guid>{open};
+        bool Apply(decimal? price,out IReadOnlyList<SendRoundLine> lines)=>
+            SendRoundRules.TryApplyOpenPrices([Line(menu:open) with {UnitPrice=price},Line(menu:normal) with {UnitPrice=1m}],dishes,out lines);
+        Assert.True(Apply(450.50m,out var priced));
+        Assert.Equal(450.50m,priced[0].UnitPrice);
+        Assert.Null(priced[1].UnitPrice);
+        foreach(var bad in new decimal?[]{null,0m,-5m,1.234m,10000000m}) Assert.False(Apply(bad,out _));
+        // A bad price on an ordinary dish is ignored, not refused.
+        Assert.True(SendRoundRules.TryApplyOpenPrices([Line(menu:normal) with {UnitPrice=-1m}],dishes,out _));
+    }
 }

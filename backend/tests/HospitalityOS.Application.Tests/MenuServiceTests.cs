@@ -36,6 +36,17 @@ public class MenuServiceTests
     }
 
     [Fact]
+    public async Task CreateMenuItem_RejectsOpenPriceWithVariants()
+    {
+        var category = (await _service.CreateCategoryAsync(_tenantId, new UpsertMenuCategoryRequest("Specials"))).Data!;
+        var plain = ValidItemRequest(category.Id) with { IsOpenPrice = true, Variants = [] };
+        Assert.True((await _service.CreateMenuItemAsync(_tenantId, plain)).Succeeded);
+        var sized = await _service.CreateMenuItemAsync(_tenantId, plain with { ShortCode = "OPN2", Variants = [new UpsertMenuItemVariantRequest("Half", 10)] });
+        Assert.Equal(400, sized.StatusCode);
+        Assert.Contains("open price", sized.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task CreateMenuItem_RejectsNegativePrice_ZeroPrepTime_InvalidDiet_AndInvalidModifierBounds()
     {
         var category = (await _service.CreateCategoryAsync(

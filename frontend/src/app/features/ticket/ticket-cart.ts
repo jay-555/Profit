@@ -14,6 +14,8 @@ export interface CartLine {
   unitPrice: number;
   quantity: number;
   notes: string;
+  /** Set only on an open price dish: the price staff typed, before add-ons. `unitPrice` already includes it. */
+  openPrice?: number;
 }
 /** The unsent items for one table on one device. `roundId` is set once a send starts, and kept until the server confirms it. */
 /** `orderNote` is one note for the whole order, shown on every kitchen slip of the send. */
@@ -24,6 +26,17 @@ export const MAX_QUANTITY = 99;
 export const MAX_LINES = 50;
 export const MAX_NOTE = 500;
 export const MAX_ORDER_NOTE = 200;
+export const MAX_OPEN_PRICE = 9999999.99;
+
+/** Reads a typed price: rupees above zero with at most two decimals. Anything else gives null. */
+export function parseOpenPrice(text: string): number | null {
+  const clean = text.trim();
+  if (!/^(\d{1,7}(\.\d{0,2})?|\.\d{1,2})$/.test(clean)) return null;
+  const price = Number(clean);
+  return price > 0 ? price : null;
+}
+const isOpenPrice = (price: unknown): price is number =>
+  typeof price === 'number' && price > 0 && price <= MAX_OPEN_PRICE;
 
 /** Puts the customer's allergy note first in the whole-order note, keeping what staff typed, within the note limit. */
 export function allergyOrderNote(current: string, allergy: string): string {
@@ -41,9 +54,9 @@ export function lineTotal(line: CartLine): number { return cents(line.unitPrice)
 export function cartTotal(cart: Cart): number { return cart.lines.reduce((sum, l) => sum + cents(l.unitPrice) * l.quantity, 0) / 100; }
 export function cartCount(cart: Cart): number { return cart.lines.reduce((sum, l) => sum + l.quantity, 0); }
 
-/** Two taps on the same dish with the same choices and note become one line. */
+/** Two taps on the same dish with the same choices, note and typed price become one line. */
 function sameDish(a: CartLine, b: CartLine): boolean {
-  return a.menuItemId === b.menuItemId && a.variantId === b.variantId && a.notes.trim() === b.notes.trim() &&
+  return a.menuItemId === b.menuItemId && a.variantId === b.variantId && a.notes.trim() === b.notes.trim() && a.openPrice === b.openPrice &&
     [...a.optionIds].sort().join() === [...b.optionIds].sort().join();
 }
 
@@ -61,6 +74,18 @@ export function changeQuantity(cart: Cart, lineId: string, quantity: number): Ca
 export function setNotes(cart: Cart, lineId: string, notes: string): Cart {
   return { ...cart, lines: cart.lines.map(l => l.lineId === lineId ? { ...l, notes: notes.slice(0, MAX_NOTE) } : l) };
 }
+/**
+ * Changes the typed price of one open price line, keeping its add-ons. `addOns` is what the add-ons cost today; it is used
+ * only for a line added before the dish became open price, which has no typed price to subtract.
+ */
+export function setOpenPrice(cart: Cart, lineId: string, price: number, addOns = 0): Cart {
+  if (!isOpenPrice(price)) return cart;
+  return { ...cart, lines: cart.lines.map(l => {
+    if (l.lineId !== lineId) return l;
+    const extra = l.openPrice === undefined ? cents(addOns) : cents(l.unitPrice) - cents(l.openPrice);
+    return { ...l, openPrice: price, unitPrice: (cents(price) + extra) / 100 };
+  }) };
+}
 export function setOrderNote(cart: Cart, note: string): Cart {
   return { ...cart, orderNote: note.slice(0, MAX_ORDER_NOTE) };
 }
@@ -68,25 +93,27 @@ export function removeLine(cart: Cart, lineId: string): Cart {
   return { ...cart, lines: cart.lines.filter(l => l.lineId !== lineId) };
 }
 
-/** Builds a cart line for a dish and the choices made, priced from the current menu. */
-export function lineFor(dish: CustomDish, variantId: string | null, optionIds: string[], quantity = 1, notes = ''): CartLine {
+/** Builds a cart line for a dish and the choices made, priced from the current menu, or from `openPrice` on an open price dish. */
+export function lineFor(dish: CustomDish, variantId: string | null, optionIds: string[], quantity = 1, notes = '', openPrice?: number): CartLine {
   const variant = dish.variants.find(v => v.id === variantId) ?? null;
   const options = dish.groups.flatMap(g => g.options).filter(o => optionIds.includes(o.id));
-  const unitPrice = (cents(variant?.price ?? dish.price) + options.reduce((sum, o) => sum + cents(o.price), 0)) / 100;
+  const typed = dish.openPrice ? openPrice : undefined;
+  const unitPrice = (cents(typed ?? variant?.price ?? dish.price) + options.reduce((sum, o) => sum + cents(o.price), 0)) / 100;
   return {
     lineId: newId(), menuItemId: dish.id, name: dish.name, variantId, variantName: variant?.name ?? null,
     optionIds: [...optionIds], optionNames: options.map(o => o.name), unitPrice, quantity, notes,
+    ...(typed === undefined ? {} : { openPrice: typed }),
   };
 }
 
 /** A dish that needs no choices can be added with one tap. */
 export function needsChoice(dish: CustomDish): boolean {
-  return dish.variants.length > 0 || dish.groups.some(g => g.minSelections > 0);
+  return dish.openPrice || dish.variants.length > 0 || dish.groups.some(g => g.minSelections > 0);
 }
 
 /**
  * Copies the last sent round into new lines at today's prices. Dishes that are gone or sold out are named
- * in `skipped` so staff can see what did not come across.
+ * in `skipped` so staff can see what did not come across. Open price dishes are skipped too: their price must be typed again.
  */
 export function repeatRound(round: TicketRound | undefined, dishes: readonly CustomDish[]): { lines: CartLine[]; skipped: string[] } {
   const lines: CartLine[] = [];
@@ -95,7 +122,7 @@ export function repeatRound(round: TicketRound | undefined, dishes: readonly Cus
     const dish = dishes.find(d => d.id === sent.menuItemId);
     const variantOk = !sent.variantId || !!dish?.variants.find(v => v.id === sent.variantId && v.isAvailable);
     const optionsOk = sent.modifierOptionIds.every(id => dish?.groups.some(g => g.options.some(o => o.id === id && o.isAvailable)));
-    if (!dish || !dish.available || !variantOk || !optionsOk) { skipped.push(sent.itemName); continue; }
+    if (!dish || !dish.available || dish.openPrice || !variantOk || !optionsOk) { skipped.push(sent.itemName); continue; }
     lines.push(lineFor(dish, sent.variantId, sent.modifierOptionIds, sent.quantity, sent.notes ?? ''));
   }
   return { lines, skipped };
@@ -115,6 +142,7 @@ export function sendBody(cart: Cart, roundId: string, print: boolean): SendRound
     lines: cart.lines.map(l => ({
       lineId: l.lineId, menuItemId: l.menuItemId, variantId: l.variantId, modifierOptionIds: l.optionIds,
       quantity: l.quantity, notes: lineNote(l, orderNote),
+      ...(l.openPrice === undefined ? {} : { unitPrice: l.openPrice }),
     })),
   };
 }
@@ -137,7 +165,8 @@ const isLine = (l: unknown): l is CartLine => {
     Array.isArray(x.optionIds) && x.optionIds.every(i => typeof i === 'string') &&
     Array.isArray(x.optionNames) && x.optionNames.every(i => typeof i === 'string') &&
     typeof x.unitPrice === 'number' && Number.isFinite(x.unitPrice) && x.unitPrice >= 0 &&
-    Number.isInteger(x.quantity) && x.quantity >= 1 && x.quantity <= MAX_QUANTITY && typeof x.notes === 'string' && x.notes.length <= MAX_NOTE;
+    Number.isInteger(x.quantity) && x.quantity >= 1 && x.quantity <= MAX_QUANTITY && typeof x.notes === 'string' && x.notes.length <= MAX_NOTE &&
+    (x.openPrice === undefined || isOpenPrice(x.openPrice));
 };
 /** Reads a cart from saved text. Damaged data gives an empty cart, never a half-trusted one. */
 export function loadCartFromJson(raw: string | null): Cart {

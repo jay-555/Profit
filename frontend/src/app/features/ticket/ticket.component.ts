@@ -1,6 +1,6 @@
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { catchError, forkJoin, of } from 'rxjs';
@@ -20,7 +20,7 @@ import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
 import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
 import { EffectivePrices, browseMenu, browseWaiterMenu } from '../orders/order-menu';
-import { MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, allergyOrderNote, lineFor, lineTotal, needsChoice, newId } from './ticket-cart';
+import { CartLine, MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, allergyOrderNote, lineFor, lineTotal, needsChoice, newId, parseOpenPrice } from './ticket-cart';
 import { CANCEL_REASONS, CancelReason, TicketLine, TicketRound } from './ticket.models';
 import { TicketStore } from './ticket.store';
 
@@ -40,7 +40,7 @@ interface CancelDraft {
   busy: boolean;
   unknown: boolean;
 }
-interface Choice { dish: CustomDish; variantId: string | null; optionIds: string[]; quantity: number; notes: string; }
+interface Choice { dish: CustomDish; variantId: string | null; optionIds: string[]; quantity: number; notes: string; /** Typed price of an open price dish. */ price: string; }
 
 /** One screen for a table: pick dishes, see what was already sent, send, then go to the bill. */
 @Component({
@@ -75,6 +75,9 @@ export class TicketComponent {
   readonly noteOptions = NOTE_OPTIONS;
   /** The Notes dialog: `lineId` null means the note for the whole order. */
   readonly noteDraft = signal<{ lineId: string | null; heading: string; text: string } | null>(null);
+
+  /** The price dialog for an open price line already in the cart. */
+  readonly priceDraft = signal<{ lineId: string; name: string; text: string } | null>(null);
 
   readonly scope = computed(() => {
     const t = this.tenant.activeTenant(), o = this.outlets.selected(), u = this.auth.user();
@@ -131,11 +134,13 @@ export class TicketComponent {
   readonly grandTotal = computed(() => this.sentSubtotal() + this.olderSubtotal() + this.store.total());
   readonly choiceValid = computed(() => {
     const c = this.choice();
-    return !!c && validCustomization(c.dish, c.variantId, c.optionIds, c.quantity, c.notes);
+    return !!c && (!c.dish.openPrice || parseOpenPrice(c.price) !== null) && validCustomization(c.dish, c.variantId, c.optionIds, c.quantity, c.notes);
   });
   readonly choiceTotal = computed(() => {
     const c = this.choice();
-    return c ? estimatedTotal(c.dish, c.variantId, c.optionIds, c.quantity) : 0;
+    if (!c) return 0;
+    const dish = c.dish.openPrice ? { ...c.dish, price: parseOpenPrice(c.price) ?? 0 } : c.dish;
+    return estimatedTotal(dish, c.variantId, c.optionIds, c.quantity);
   });
   readonly title = computed(() => {
     const t = this.table(), k = this.takeaway();
@@ -164,7 +169,11 @@ export class TicketComponent {
   reasonLabel = (code: string) => CANCEL_REASONS.find(r => r.code === code)?.label ?? code;
   kitchenLabel = (status: string) => KITCHEN_LABEL[status] ?? status;
 
+  private readonly priceInput = viewChild<ElementRef<HTMLInputElement>>('priceInput');
+
   constructor() {
+    // Staff can type the price as soon as its dialog opens; a suggested price is selected so typing replaces it.
+    afterRenderEffect(() => this.priceInput()?.nativeElement.select());
     effect(() => {
       const scope = this.scope(), session = this.session(), tableId = this.tableId();
       if (!scope || (!session && !tableId) || !this.canSee()) return;
@@ -248,7 +257,8 @@ export class TicketComponent {
   }
   openChoice(dish: CustomDish) {
     const variant = dish.variants.find(v => v.isAvailable)?.id ?? null;
-    this.choice.set({ dish, variantId: dish.variants.length ? variant : null, optionIds: [], quantity: 1, notes: '' });
+    this.choice.set({ dish, variantId: dish.variants.length ? variant : null, optionIds: [], quantity: 1, notes: '',
+      price: dish.openPrice && dish.price > 0 ? String(dish.price) : '' });
   }
   pickVariant(id: string) { this.choice.update(c => c && { ...c, variantId: id }); }
   toggleOption(groupId: string, optionId: string, single: boolean) {
@@ -265,11 +275,13 @@ export class TicketComponent {
   }
   chosen(id: string) { return this.choice()?.optionIds.includes(id) ?? false; }
   choiceQuantity(delta: number) { this.choice.update(c => c && { ...c, quantity: Math.min(99, Math.max(1, c.quantity + delta)) }); }
+  validPrice(text: string) { return parseOpenPrice(text) !== null; }
+  choicePrice(value: string) { this.choice.update(c => c && { ...c, price: value }); }
   choiceNotes(value: string) { this.choice.update(c => c && { ...c, notes: value.slice(0, 500) }); }
   confirmChoice() {
     const c = this.choice();
     if (!c || !this.choiceValid()) return;
-    this.store.add(lineFor(c.dish, c.variantId, c.optionIds, c.quantity, c.notes));
+    this.store.add(lineFor(c.dish, c.variantId, c.optionIds, c.quantity, c.notes, parseOpenPrice(c.price) ?? undefined));
     this.choice.set(null);
   }
 
@@ -280,6 +292,20 @@ export class TicketComponent {
     const n = Number(input.value.trim());
     if (!Number.isInteger(n) || n < 1 || n > MAX_QUANTITY) { input.value = String(current); return; }
     this.store.setQuantity(lineId, n);
+  }
+  /** True when staff set this line's price: it was typed, or the dish became open price after it was added. */
+  openPriceLine(line: CartLine) { return line.openPrice !== undefined || this.dishes().some(d => d.id === line.menuItemId && d.openPrice); }
+  editPrice(line: CartLine) { this.priceDraft.set({ lineId: line.lineId, name: line.name, text: line.openPrice === undefined ? '' : String(line.openPrice) }); }
+  priceText(text: string) { this.priceDraft.update(d => d && { ...d, text }); }
+  readonly priceValid = computed(() => parseOpenPrice(this.priceDraft()?.text ?? '') !== null);
+  savePrice() {
+    const d = this.priceDraft(), price = parseOpenPrice(d?.text ?? '');
+    if (!d || price === null) return;
+    const line = this.store.cart().lines.find(l => l.lineId === d.lineId);
+    const addOns = this.dishes().find(x => x.id === line?.menuItemId)?.groups.flatMap(g => g.options)
+      .filter(o => line?.optionIds.includes(o.id)).reduce((sum, o) => sum + o.price, 0) ?? 0;
+    this.store.setOpenPrice(d.lineId, price, addOns);
+    this.priceDraft.set(null);
   }
   openNote(lineId: string | null, name = '') {
     const text = lineId === null ? (this.store.cart().orderNote ?? '') : (this.store.cart().lines.find(l => l.lineId === lineId)?.notes ?? '');
@@ -360,7 +386,7 @@ export class TicketComponent {
     if (outcome === 'sent') this.toast.success(print ? 'Sent to kitchen. Print queued.' : 'Sent to kitchen.');
     if (outcome === 'queued') this.toast.success('No connection. Saved on this device; it will send by itself.');
     // A price change means the menu on screen is old, so reload it before the next try.
-    if (outcome === 'refused' && ['price_changed', 'item_unavailable'].includes(this.store.refusal())) {
+    if (outcome === 'refused' && ['price_changed', 'price_required', 'item_unavailable'].includes(this.store.refusal())) {
       const scope = this.scope();
       if (scope) this.loadMenu(scope, this.session());
     }

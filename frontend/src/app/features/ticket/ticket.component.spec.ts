@@ -55,7 +55,7 @@ describe('Table ticket screen', () => {
       return;
     }
     http.expectOne(r => r.url.endsWith('/menu/categories')).flush([category]);
-    http.expectOne(r => r.url.endsWith('/menu/items')).flush([item('i1', 'Dal Tadka'), item('i2', 'Sold Out Curry', { isAvailable: false })]);
+    http.expectOne(r => r.url.endsWith('/menu/items')).flush([item('i1', 'Dal Tadka'), item('i2', 'Sold Out Curry', { isAvailable: false }), item('i3', 'Fresh Fish', { basePrice: 0, isOpenPrice: true })]);
     http.expectOne(r => r.url.endsWith('/orders/effective-prices')).flush({ variants: [], options: [] });
     fixture.detectChanges();
     await fixture.whenStable();
@@ -115,6 +115,33 @@ describe('Table ticket screen', () => {
   const addDal = () => { (fixture.nativeElement.querySelector('.tk-dish') as HTMLButtonElement).click(); fixture.detectChanges(); };
   const q = <T extends Element>(sel: string) => (fixture.nativeElement as HTMLElement).querySelector(sel) as unknown as T;
 
+  it('asks for the price of an open price dish, then lets staff change it before sending', async () => {
+    await open();
+    const fish = (Array.from(fixture.nativeElement.querySelectorAll('.tk-dish')) as HTMLButtonElement[]).find(b => b.textContent?.includes('Fresh Fish'))!;
+    expect(fish.textContent).toContain('Open price');
+    fish.click(); fixture.detectChanges();
+    const price = () => q<HTMLInputElement>('input[inputmode="decimal"]');
+    const type = (value: string) => { price().value = value; price().dispatchEvent(new Event('input')); fixture.detectChanges(); };
+    const add = () => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(b => b.textContent?.trim().startsWith('Add ·'))!;
+    expect(add().disabled).toBeTrue();
+    type('0');
+    expect(add().disabled).toBeTrue();
+    expect(text()).toContain('Enter a price above zero');
+    type('350');
+    add().click(); fixture.detectChanges();
+    expect(q<HTMLElement>('.tk-total').textContent).toContain('350.00');
+
+    q<HTMLButtonElement>('button[aria-label="Change price of Fresh Fish"]').click(); fixture.detectChanges();
+    expect(price().value).toBe('350');
+    type('425.50');
+    button('Set price')!.click(); fixture.detectChanges();
+    expect(q<HTMLElement>('.tk-total').textContent).toContain('425.50');
+
+    button('KOT')!.click();
+    const req = http.expectOne(r => r.url.endsWith('/dining/sessions/s1/rounds'));
+    expect(req.request.body.lines[0].unitPrice).toBe(425.5);
+    expect(req.request.body.expectedSubtotal).toBe(425.5);
+  });
   it('does not ask for takeaway tokens when the ticket belongs to a table', async () => {
     await open();
     expect(takeawayReads).toBe(0);

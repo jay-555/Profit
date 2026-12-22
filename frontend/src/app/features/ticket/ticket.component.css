@@ -40,6 +40,7 @@
 .tk-stepper button { width: 40px; height: 40px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; cursor: pointer; }
 .tk-stepper output { min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
 .tk-money { font-variant-numeric: tabular-nums; }
+.tk-price-edit { min-height: 34px; padding: 0 8px; border: 1px dashed var(--border-strong); border-radius: 8px; background: transparent; color: var(--accent-ink, #2C2E80); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
 .tk-round { border-top: 1px solid var(--border-hairline); padding-top: 8px; }
 .tk-round-head { margin: 0 0 4px; font-weight: 600; }
 .tk-sent-lines li { display: flex; justify-content: space-between; gap: 8px; font-size: .9rem; }

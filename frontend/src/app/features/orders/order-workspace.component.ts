@@ -560,6 +560,7 @@ export class OrderWorkspaceComponent {
   async addDish(id:string,customise=false,trigger?:EventTarget|null){
     const ctx=this.context(),catalog=this.current(),item=catalog?.menu.items.find(i=>i.id===id);
     if(!ctx||!catalog||!item?.available||!this.canAddDish()||this.review())return;
+    if(item.openPrice){this.feedback.set(`${item.name} has an open price. Add it from the table ticket so the price can be entered.`);return;}
     if((this.isPos||this.atomicEntry())&&(item.requiresSelection||customise)){
       const draft=this.canEdit()?this.details()?.order:undefined;
       if(this.isPos&&trigger instanceof HTMLElement)this.itemTrigger=trigger;

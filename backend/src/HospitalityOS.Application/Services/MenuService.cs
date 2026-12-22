@@ -376,6 +376,7 @@ public sealed partial class MenuService : IMenuService
         try { var created = await _repository.CreateMenuItemAsync(tenantId, normalizedResult.Data, cancellationToken);
         return Ok(201, created); }
         catch(CatalogIdentityException){return Fail<MenuItemDto>(409,"Invalid or stale catalog identity; reload menu.");}
+        catch(OpenPriceUnavailableException){return Fail<MenuItemDto>(503,"Open price needs a database update. Apply the open price script, then save again.");}
     }
 
     public async Task<MenuResult<MenuItemDto>> UpdateMenuItemAsync(
@@ -398,6 +399,7 @@ public sealed partial class MenuService : IMenuService
         try { var updated = await _repository.UpdateMenuItemAsync(tenantId, itemId, normalizedResult.Data, cancellationToken);
         return updated is null ? Fail<MenuItemDto>(404, "Menu item not found.") : Ok(200, updated); }
         catch(CatalogIdentityException){return Fail<MenuItemDto>(409,"Invalid or stale catalog identity; reload menu.");}
+        catch(OpenPriceUnavailableException){return Fail<MenuItemDto>(503,"Open price needs a database update. Apply the open price script, then save again.");}
     }
 
     public async Task<MenuResult<MenuItemDto>> SetMenuItemArchivedAsync(
@@ -559,6 +561,11 @@ public sealed partial class MenuService : IMenuService
                 return Fail<UpsertMenuItemRequest>(400, $"Duplicate variant name '{vName}'.");
             }
             normalizedVariants.Add(variant with { Name = vName, Sku = NormalizeOptional(variant.Sku) });
+        }
+
+        if (request.IsOpenPrice == true && normalizedVariants.Count > 0)
+        {
+            return Fail<UpsertMenuItemRequest>(400, "An open price dish cannot have variants. Remove the variants or turn off Open price.");
         }
 
         var normalizedGroups = new List<UpsertModifierGroupRequest>();

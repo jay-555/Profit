@@ -232,6 +232,36 @@ public sealed class DiningTicketIntegrationTests
             Assert.NotNull(await Sql("SELECT closed_at FROM public.dining_sessions WHERE id=@s",("s",orphanEmptySession)) is DBNull?null:"closed");
             Assert.Equal("table_not_found",(await tickets.OpenAndSendRoundAsync(tenant,outlet,actor,Guid.NewGuid(),new(Guid.NewGuid(),[Line(naan,1)],null,false),ct)).Code);
 
+            // Open price: the typed price is required and used; on an ordinary dish a typed price is ignored.
+            await Sql("UPDATE public.menu_items SET is_open_price=true WHERE id=@d",("d",dal));
+            SendRoundRequest Priced(decimal? price,decimal? expected)=>new(Guid.NewGuid(),[Line(dal,2,null,butter) with {UnitPrice=price},Line(naan,1) with {UnitPrice=1m}],expected,false);
+            foreach(var bad in new decimal?[]{null,0m,-1m,1.005m}){
+                var refused=await Send(Priced(bad,null));
+                Assert.Equal((400,"price_required"),(refused.StatusCode,refused.Code));
+            }
+            Assert.Equal("price_changed",(await Send(Priced(455.50m,1m))).Code);
+            // 2 x (455.50 typed + 30 add-on) + 70 menu price.
+            var openPriced=Priced(455.50m,1041m);
+            var openSent=await Send(openPriced);
+            Assert.Equal(201,openSent.StatusCode);
+            Assert.Equal(971m,openSent.Ticket!.Rounds.Single(r=>r.OrderId==openPriced.RoundId).Lines.Single(l=>l.MenuItemId==dal).LineTotal);
+            Assert.True((await Send(openPriced)).Replayed);
+            Assert.Equal("round_conflict",(await Send(openPriced with {Lines=openPriced.Lines.Select(l=>l.MenuItemId==dal?l with {UnitPrice=400m}:l).ToArray()})).Code);
+            // The older item-by-item path has no price field, so it refuses the dish and says why.
+            var oldPath=Guid.NewGuid();
+            Assert.Equal(201,(await orders.CreateAsync(tenant,outlet,actor,session,oldPath,ct)).StatusCode);
+            var noPrice=await orders.ChangeItemAsync(tenant,outlet,actor,oldPath,Guid.NewGuid(),dal,0,1,null,OrderItemAction.Add,ct);
+            Assert.Equal(409,noPrice.StatusCode);Assert.Contains("open price",noPrice.Error);
+            await Sql("UPDATE public.menu_items SET is_open_price=false WHERE id=@d",("d",dal));
+            // The menu editor saves the setting; an older screen that does not send it leaves it alone.
+            var menu=new MenuRepository(new NpgsqlDbConnectionFactory(config));
+            var editing=(await menu.GetMenuItemByIdAsync(tenant,chaas,ct))!;
+            HospitalityOS.Application.DTOs.Menu.UpsertMenuItemRequest Edit(HospitalityOS.Application.DTOs.Menu.MenuItemDto d,bool? open)=>new(d.CategoryId,d.StationId,d.Name,d.ShortCode,d.Description,d.ImageUrl,d.DietaryType,d.IsBestseller,d.IsAvailable,d.BasePrice,d.CostPrice,d.PrepTimeMinutes,d.TaxCategory,ExpectedUpdatedAt:d.UpdatedAt,IsOpenPrice:open);
+            Assert.False(editing.IsOpenPrice);
+            editing=(await menu.UpdateMenuItemAsync(tenant,chaas,Edit(editing,true),ct))!;Assert.True(editing.IsOpenPrice);
+            editing=(await menu.UpdateMenuItemAsync(tenant,chaas,Edit(editing,null),ct))!;Assert.True(editing.IsOpenPrice);
+            editing=(await menu.UpdateMenuItemAsync(tenant,chaas,Edit(editing,false),ct))!;Assert.False(editing.IsOpenPrice);
+
             // Other outlets and strangers cannot read or send.
             Assert.Equal(404,(await tickets.TicketAsync(tenant,other,actor,session,ct)).StatusCode);
             Assert.Equal("session_closed",(await tickets.SendRoundAsync(tenant,other,actor,session,new(Guid.NewGuid(),[Line(naan,1)],null,false),ct)).Code);

@@ -43,7 +43,7 @@
             <button type="button" class="tk-dish" [disabled]="!d.available || !canSend() || store.locked()" (click)="tapDish(d)">
               <span class="tk-dish-name">{{ d.name }}</span>
               <span class="tk-dish-meta">
-                @if (!d.available) { Sold out } @else { {{ d.price | currency:'INR':'symbol':'1.0-2' }}@if (d.requiresSelection) { · options } }
+                @if (!d.available) { Sold out } @else { @if (d.openPrice) { Open price } @else { {{ d.price | currency:'INR':'symbol':'1.0-2' }} }@if (d.requiresSelection) { · options } }
               </span>
             </button>
           </li>
@@ -93,7 +93,11 @@
                   [attr.aria-label]="'Quantity of ' + l.name" (change)="typeQuantity(l.lineId, $any($event.target), l.quantity)" (focus)="$any($event.target).select()" />
                 <button type="button" [disabled]="store.locked() || l.quantity >= 99" (click)="step(l.lineId, l.quantity + 1)" [attr.aria-label]="'One more ' + l.name">+</button>
               </div>
-              <span class="tk-money">{{ lineTotal(l) | currency:'INR':'symbol':'1.0-2' }}</span>
+              @if (openPriceLine(l)) {
+                <button type="button" class="tk-money tk-price-edit" [disabled]="store.locked()" (click)="editPrice(l)" [attr.aria-label]="'Change price of ' + l.name" title="Change price">{{ lineTotal(l) | currency:'INR':'symbol':'1.0-2' }}</button>
+              } @else {
+                <span class="tk-money">{{ lineTotal(l) | currency:'INR':'symbol':'1.0-2' }}</span>
+              }
               <button type="button" class="tk-quiet tk-note-icon" [class.on]="hasNote(l.notes)" [disabled]="store.locked()" (click)="openNote(l.lineId, l.name)" [attr.aria-label]="'Note for ' + l.name" title="Note">📝</button>
             </li>
           }
@@ -237,8 +241,29 @@
   </div>
 </app-modal>
 
+<app-modal [open]="!!priceDraft()" [heading]="'Price · ' + (priceDraft()?.name ?? '')" (closed)="priceDraft.set(null)">
+  @if (priceDraft(); as d) {
+    <label class="tk-group">Price for one (₹)
+      <input type="text" inputmode="decimal" autocomplete="off" maxlength="10" #priceInput [value]="d.text"
+        (input)="priceText($any($event.target).value)" (keydown.enter)="$event.preventDefault(); savePrice()" />
+    </label>
+    @if (d.text.trim() && !priceValid()) { <p class="tk-notice" role="alert">Enter a price above zero, with at most two decimals.</p> }
+  }
+  <div modal-actions>
+    <button type="button" class="tk-quiet" (click)="priceDraft.set(null)">Cancel</button>
+    <button type="button" class="tk-primary" [disabled]="!priceValid()" (click)="savePrice()">Set price</button>
+  </div>
+</app-modal>
+
 <app-modal [open]="!!choice()" [heading]="choice()?.dish?.name ?? ''" (closed)="choice.set(null)">
   @if (choice(); as c) {
+    @if (c.dish.openPrice) {
+      <label class="tk-group">Price for one (₹)
+        <input type="text" inputmode="decimal" autocomplete="off" maxlength="10" #priceInput [value]="c.price"
+          (input)="choicePrice($any($event.target).value)" (keydown.enter)="$event.preventDefault(); confirmChoice()" />
+      </label>
+      @if (c.price.trim() && !validPrice(c.price)) { <p class="tk-notice" role="alert">Enter a price above zero, with at most two decimals.</p> }
+    }
     @if (c.dish.variants.length) {
       <fieldset class="tk-group"><legend>Size</legend>
         @for (v of c.dish.variants; track v.id) {
