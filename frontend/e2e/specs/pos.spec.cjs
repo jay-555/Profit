@@ -60,6 +60,7 @@ test('permitted custom role opens a running table ticket from the floor on mobil
  const f=await installDining(context,{role:'cashier_demo',permissions:['tenant:read','tables:read','orders:read','menu:read']});
  await page.setViewportSize({width:360,height:800});
  await page.goto('/pos');
+ await page.getByRole('button',{name:'Dine-in',exact:true}).click();
  await expect(page).toHaveURL(/\/live-tables/);
  await expect(page.getByRole('link',{name:'Open table T2'})).toHaveAttribute('href',/\/ticket\/session\/50000000-0000-0000-0000-000000000002/);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();

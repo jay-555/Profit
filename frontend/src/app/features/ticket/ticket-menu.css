@@ -21,6 +21,10 @@
 .tk-dish:disabled { opacity: .55; cursor: not-allowed; }
 .tk-dish-name { font-weight: 600; overflow-wrap: anywhere; }
 .tk-dish-meta { font-size: .8rem; color: var(--ink-tertiary, #5E6480); }
+.tk-jump { position: sticky; bottom: 8px; z-index: 2; width: 100%; min-height: 48px; margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; padding: 6px 14px; border: 0; border-radius: 12px; background: var(--accent-primary, #3B3FB0); color: #fff; font: inherit; cursor: pointer; box-shadow: 0 4px 14px rgb(20 20 60 / 25%); }
+@media (min-width: 900px) { .tk-jump { display: none; } }
+.tk-ticket { scroll-margin-top: 72px; }
+@media (max-width: 768px) { .tk-ticket { scroll-margin-top: 132px; } }
 .tk-diet { display: inline-block; width: 11px; height: 11px; margin-right: 3px; border: 1.5px solid currentColor; border-radius: 2px; vertical-align: -1px; background: radial-gradient(currentColor 38%, transparent 42%); }
 .tk-diet[data-diet="veg"], .tk-diet[data-diet="vegan"] { color: var(--food-veg); }
 .tk-diet[data-diet="non_veg"] { color: var(--food-nonveg); }

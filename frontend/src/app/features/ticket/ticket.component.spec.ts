@@ -77,6 +77,18 @@ describe('Table ticket screen', () => {
     expect(fixture.nativeElement.querySelectorAll('.tk-dish').length).toBe(3);
   });
 
+  it('searches the whole menu whichever category is picked', async () => {
+    await open();
+    const c = fixture.componentInstance;
+    c.pickCategory('another-category');
+    expect(c.visible().length).toBe(0);
+    c.search.set('dal');
+    expect(c.visible().map(d => d.name)).toEqual(['Dal Tadka']);
+    c.pickCategory('');
+    expect(c.search()).toBe('');
+    expect(c.visible().length).toBe(3);
+  });
+
   it('says which menu call was refused when a login cannot read the menu', async () => {
     await open('', [], 403);
     expect(text()).toContain('The menu could not be loaded');

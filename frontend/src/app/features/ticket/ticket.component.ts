@@ -130,7 +130,8 @@ export class TicketComponent {
   });
   readonly visible = computed(() => {
     const q = this.search().trim().toLowerCase(), c = this.category();
-    return this.dishes().filter(d => (!c || d.categoryId === c) && d.name.toLowerCase().includes(q));
+    // A search looks through the whole menu, so a dish is found whichever category is picked.
+    return this.dishes().filter(d => q ? d.name.toLowerCase().includes(q) : !c || d.categoryId === c);
   });
   readonly sentRounds = computed(() => (this.store.ticket()?.rounds ?? []).filter(r => r.status !== 'draft'));
   /** Older items left on this table by the previous screens that were never sent to the kitchen. */
@@ -256,6 +257,7 @@ export class TicketComponent {
   }
 
   // ---- adding dishes ----
+  pickCategory(id: string) { this.category.set(id); this.search.set(''); }
   tapDish(dish: CustomDish) {
     if (!dish.available || this.store.locked()) return;
     if (needsChoice(dish)) { this.openChoice(dish); return; }
@@ -274,7 +276,8 @@ export class TicketComponent {
       const inGroup = new Set(group?.options.map(o => o.id));
       const has = c.optionIds.includes(optionId);
       let ids = c.optionIds;
-      if (single) ids = [...ids.filter(i => !inGroup.has(i)), optionId];
+      // One-of groups replace the earlier pick; an optional one can also be unticked.
+      if (single) ids = has && !group?.minSelections ? ids.filter(i => i !== optionId) : [...ids.filter(i => !inGroup.has(i)), optionId];
       else ids = has ? ids.filter(i => i !== optionId) : [...ids, optionId];
       return { ...c, optionIds: ids };
     });

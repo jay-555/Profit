@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Router, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, provideRouter } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { AuthService } from '../../core/auth/auth.service';
@@ -15,7 +15,7 @@ describe('Point of Sale', () => {
   let fixture: ComponentFixture<PosComponent>;
   let router: Router;
 
-  function create() {
+  function create(mode?: 'dine-in') {
     TestBed.configureTestingModule({
       imports: [PosComponent],
       providers: [
@@ -27,14 +27,21 @@ describe('Point of Sale', () => {
         { provide: LiveTablesService, useValue: jasmine.createSpyObj('LiveTablesService', ['readTakeaways']) },
       ],
     });
+    if (mode) spyOn(TestBed.inject(ActivatedRoute).snapshot.queryParamMap, 'get').and.returnValue(mode);
     router = TestBed.inject(Router);
     spyOn(router, 'navigateByUrl').and.resolveTo(true);
     fixture = TestBed.createComponent(PosComponent);
     fixture.detectChanges();
   }
 
-  it('sends dine-in staff to the same Live tables floor everyone else uses', () => {
+  it('opens on takeaway, so it can be reached from the Take order link', () => {
     create();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-takeaway-panel')).not.toBeNull();
+  });
+
+  it('sends dine-in staff to the same Live tables floor everyone else uses', () => {
+    create('dine-in');
     expect(router.navigateByUrl).toHaveBeenCalledWith('/live-tables', { replaceUrl: true });
   });
 

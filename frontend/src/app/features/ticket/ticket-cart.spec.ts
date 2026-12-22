@@ -51,6 +51,11 @@ describe('Table ticket cart', () => {
     expect(needsChoice(d)).toBeTrue();
     expect(needsChoice(dish())).toBeFalse();
   });
+  it('asks about optional add-ons too, so staff can pick them', () => {
+    const extras = { id: 'g', name: 'Extras', minSelections: 0, maxSelections: 2, options: [{ id: 'o', name: 'Cheese', price: 20, isAvailable: true, modifierGroupId: 'g' }] };
+    expect(needsChoice(dish({ groups: [extras as never] }))).toBeTrue();
+    expect(needsChoice(dish({ groups: [{ ...extras, options: [] } as never] }))).toBeFalse();
+  });
   it('accepts only a typed price above zero with at most two decimals', () => {
     expect(['120', ' 99.5 ', '0.01', '.5', '9999999.99'].map(parseOpenPrice)).toEqual([120, 99.5, 0.01, 0.5, 9999999.99]);
     expect(['', '0', '0.00', '-5', '1.234', '1e3', 'abc', '12,5', '.', '10000000'].map(parseOpenPrice)).toEqual(Array(10).fill(null));

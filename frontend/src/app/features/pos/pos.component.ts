@@ -10,8 +10,8 @@ import { TakeawayPanelComponent } from './takeaway-panel.component';
 import { ActiveBillsComponent } from './active-bills.component';
 
 /**
- * Point of Sale. Dine-in tables are taken on the Live tables floor, the same screen for everyone, so this page
- * serves takeaway, lists the outlet's active bills, and sends dine-in staff to the floor.
+ * Point of Sale, the "Take order" page. Dine-in tables are taken on the Live tables floor, the same screen for everyone,
+ * so this page opens on takeaway, lists the outlet's active bills, and sends staff to the floor when they pick Dine-in.
  */
 @Component({ selector: 'app-pos', standalone: true, imports: [TakeawayPanelComponent, ActiveBillsComponent], templateUrl: './pos.component.html', styleUrl: './pos.component.css', changeDetection: ChangeDetectionStrategy.OnPush })
 export class PosComponent {
@@ -44,5 +44,5 @@ export class PosComponent {
 }
 
 function modeFrom(mode: string | null): 'dine-in' | 'takeaway' | 'bills' {
-  return mode === 'takeaway' || mode === 'bills' ? mode : 'dine-in';
+  return mode === 'dine-in' || mode === 'bills' ? mode : 'takeaway';
 }
