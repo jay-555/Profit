@@ -1855,3 +1855,61 @@ html {
 .nav-pill { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: var(--accent-primary); color: #fff; font-size: .72rem; font-weight: 700; white-space: nowrap; }
 .platform-shell.is-rail .nav-pill { position: absolute; top: 2px; right: 2px; margin: 0; padding: 0 5px; font-size: .62rem; }
 .platform-shell.is-rail .platform-link:has(.nav-pill) { position: relative; }
+
+/* Restaurant sidebar on short screens: the logo and the edge toggle stay put while the link list scrolls.
+   The sidebar itself must not scroll, or it would clip the edge toggle that sits outside its right edge. */
+.restaurant-shell .platform-sidebar { height: 100vh; height: 100dvh; }
+.restaurant-shell .platform-nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: -4px -6px;
+  padding: 4px 6px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-hairline) transparent;
+}
+.restaurant-shell .platform-nav:hover { scrollbar-color: var(--border-control) transparent; }
+.restaurant-shell.platform-shell.is-rail .platform-nav { width: 56px; padding: 4px 6px; scrollbar-width: none; }
+.restaurant-shell.platform-shell.is-rail .platform-nav::-webkit-scrollbar { display: none; }
+
+/* The fades only appear when a link is out of view on that side. */
+.restaurant-shell .platform-nav.has-more-above {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px);
+  mask-image: linear-gradient(to bottom, transparent, #000 40px);
+}
+.restaurant-shell .platform-nav.has-more-below {
+  -webkit-mask-image: linear-gradient(to top, transparent, #000 40px);
+  mask-image: linear-gradient(to top, transparent, #000 40px);
+}
+.restaurant-shell .platform-nav.has-more-above.has-more-below {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+}
+
+/* Admin group: Team, Roles and permissions, and Setup fold under one row. The icon rail always shows them. */
+.restaurant-shell .platform-group-toggle { margin-top: 10px; }
+.restaurant-shell .platform-group-label { flex: 1 1 auto; min-width: 0; }
+.restaurant-shell .platform-group-toggle .platform-chevron { width: 16px; height: 16px; transition: transform 160ms ease; }
+.restaurant-shell .platform-group-toggle:hover { background: var(--bg-muted); color: var(--ink-primary); }
+.restaurant-shell .platform-group-toggle.is-within { color: var(--accent-ink); }
+.restaurant-shell .platform-admin { margin: 0 0 4px 21px; gap: 4px; }
+.restaurant-shell .platform-admin[hidden] { display: none; }
+.restaurant-shell.platform-shell.is-rail .platform-admin { display: flex; margin: 0; padding: 0; border: 0; }
+
+/* On a short window with a mouse, rows tighten so the whole menu usually fits; touch screens keep 44px rows. */
+@media (max-height: 820px) and (pointer: fine) {
+  .restaurant-shell .platform-sidebar { gap: 12px; padding-block: 12px; }
+  .restaurant-shell .platform-nav { gap: 2px; }
+  .restaurant-shell .platform-nav .platform-link { min-height: 38px; }
+  .restaurant-shell .platform-nav-section { padding: 10px 10px 2px; }
+  .restaurant-shell .platform-nav-section:first-child { padding-top: 2px; }
+  .restaurant-shell.platform-shell.is-rail .platform-nav-section { margin: 6px 12px; padding: 0; }
+  .restaurant-shell .platform-group-toggle { margin-top: 6px; }
+  .restaurant-shell .platform-admin { gap: 2px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .restaurant-shell .platform-group-toggle .platform-chevron { transition: none; }
+}

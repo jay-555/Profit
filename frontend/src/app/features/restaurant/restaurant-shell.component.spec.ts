@@ -137,6 +137,31 @@ describe('RestaurantShellComponent', () => {
     expect(fixture.nativeElement.querySelector('[aria-label="Setup"]').classList).toContain('is-active');
   });
 
+  it('folds Team, Roles and Setup under Admin away from those pages', () => {
+    const fixture = render('owner', 1440);
+    const toggle: HTMLButtonElement = fixture.nativeElement.querySelector('.platform-group-toggle');
+    const group: HTMLElement = fixture.nativeElement.querySelector('#desk-admin-links');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(group.hidden).toBeTrue();
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(group.hidden).toBeFalse();
+  });
+
+  it('opens the Admin group on Setup and always shows it on the icon rail', async () => {
+    const fixture = render('owner', 1440);
+    await TestBed.inject(Router).navigateByUrl('/setup');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#desk-admin-links').hidden).toBeFalse();
+    fixture.componentInstance.toggleSidebar();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.platform-group-toggle')).toBeNull();
+    fixture.componentInstance.toggleAdmin();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#desk-admin-links').hidden).toBeFalse();
+  });
+
   it('closes the mobile drawer when Setup is selected', async () => {
     const fixture = render('owner', 700);
     fixture.nativeElement.querySelector('[aria-label="Open navigation"]').click();
