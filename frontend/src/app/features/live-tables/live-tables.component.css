@@ -48,8 +48,26 @@ a.live-open { display: grid; gap: .2rem; align-content: start; text-decoration: 
 a.live-open:focus-visible { outline: 3px solid var(--accent-primary); outline-offset: 2px; }
 .tile-amount { font-size: 1.15rem; }
 .tile-meta { font-size: .8rem; color: var(--ink-secondary); }
-.tile-manage { position: absolute; top: 6px; right: 6px; min-height: 28px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: rgb(255 255 255 / 85%); font: inherit; font-size: .75rem; cursor: pointer; }
 .tile-state[data-state="not_sent"] { background: var(--status-danger-bg); color: var(--status-danger-ink); }
 .tile-state[data-state="available"] { background: #fff; color: var(--ink-secondary); border: 1px solid var(--border-strong); }
-.tile-reprint { position: absolute; bottom: 6px; right: 6px; min-height: 28px; padding: 0 8px; border: 1px solid var(--status-info-border, var(--border-strong)); border-radius: 8px; background: rgb(255 255 255 / 90%); font: inherit; font-size: .75rem; font-weight: 600; cursor: pointer; }
+/* Compact tiles, so more tables fit on one screen. */
+.floor-area .live-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr)); gap: .5rem; }
+.floor-area a.live-open, .floor-area button.live-table { min-height: 112px; height: 100%; width: 100%; padding: .45rem .6rem; gap: .1rem; line-height: 1.3; font-size: .8rem; }
+.floor-area .live-table > strong:first-child { font-size: 1.1rem; }
+.floor-area .live-table .tile-amount { font-size: 1rem; }
+.floor-area a.live-open .tile-meta { align-self: end; font-size: .75rem; }
+.tile-manage, .tile-icon { position: absolute; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 8px; cursor: pointer; font: inherit; }
+.tile-manage { top: 1px; right: 1px; border: 0; background: transparent; color: var(--ink-muted); font-size: 1.15rem; font-weight: 700; }
+.tile-icon { right: 5px; border: 1px solid var(--accent-primary); background: #fff; color: var(--accent-ink); }
+.tile-icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tile-view { bottom: 6px; }
+.tile-view[aria-pressed=true] { background: var(--accent-primary); color: #fff; }
+.tile-reprint { bottom: 42px; }
 .tile-reprint:disabled { opacity: .6; cursor: progress; }
+
+/* The bill sits beside the tables, or slides over them on a narrower screen. */
+.floor-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.floor-tables { display: grid; gap: 1rem; min-width: 0; }
+.floor-bill { position: sticky; top: 76px; max-height: calc(100dvh - 160px); }
+@media (min-width: 1100px) { .floor-split.has-bill { grid-template-columns: minmax(0, 1fr) 384px; } }
+@media (max-width: 1099px) { .floor-bill { position: fixed; z-index: 60; inset: 0 0 0 auto; width: min(400px, 100%); height: 100dvh; max-height: 100dvh; box-shadow: -12px 0 30px rgb(23 25 51 / .2); } }

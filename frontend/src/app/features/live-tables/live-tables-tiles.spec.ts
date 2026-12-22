@@ -1,5 +1,5 @@
 import { signal } from '@angular/core';
-import { TestBed, fakeAsync, flushMicrotasks, discardPeriodicTasks } from '@angular/core/testing';
+import { ComponentFixture, TestBed, fakeAsync, flushMicrotasks, discardPeriodicTasks } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { WaiterSessionOpening } from '../waiter/waiter-session-opening';
@@ -20,6 +20,7 @@ describe('Floor tiles open the ticket', () => {
   const tenant = '10000000-0000-0000-0000-000000000001', outlet = '30000000-0000-0000-0000-000000000001';
   const row = (over: Partial<LiveTable>): LiveTable => ({ tableId: 't-free', areaId: 'a1', areaName: 'Ground', label: 'T1', seats: 4, status: 'available', version: 1, sessionId: null, guestCount: null, ...over } as LiveTable);
   let printer: { open: jasmine.Spy; print: jasmine.Spy; close: jasmine.Spy };
+  let mounted: ComponentFixture<LiveTablesComponent>;
   function mount(rows: LiveTable[], grants: string[], billIssued = false) {
     printer = { open: jasmine.createSpy('open').and.returnValue({ window: {} }), print: jasmine.createSpy('print'), close: jasmine.createSpy('close') };
     const api = jasmine.createSpyObj('LiveTablesService', ['get', 'getOne']);
@@ -35,6 +36,7 @@ describe('Floor tiles open the ticket', () => {
       { provide: LiveTablesService, useValue: api }, { provide: OrdersService, useValue: orders }] });
     TestBed.overrideComponent(LiveTablesComponent, { set: { providers: [{ provide: LiveTablesRealtimeService, useValue: { state: signal('subscribed'), connect: () => () => {} } }, WaiterSessionOpening, WaiterSessionRetrieval] } });
     const fixture = TestBed.createComponent(LiveTablesComponent);
+    mounted = fixture;
     for (let i = 0; i < 8; i++) { fixture.detectChanges(); flushMicrotasks(); }
     return fixture.nativeElement as HTMLElement;
   }
@@ -79,6 +81,17 @@ describe('Floor tiles open the ticket', () => {
     root = mount([billed], all, true);
     expect((root.querySelector('a.live-open') as HTMLAnchorElement).getAttribute('href')).not.toContain('bill=1');
     expect(root.querySelector('[data-action="reprint"]')).toBeNull();
+    discardPeriodicTasks();
+  }));
+
+  it('puts View bill on every occupied table and opens the bill beside the floor', fakeAsync(() => {
+    const root = mount([billed], ['tables:read', 'orders:read']);
+    const eye = root.querySelector('[data-action="view-bill"]') as HTMLButtonElement;
+    expect(eye.getAttribute('aria-label')).toBe('View bill for table T7');
+    expect(root.querySelector('app-table-bill-view')).toBeNull();
+    eye.click(); flushMicrotasks();
+    mounted.detectChanges();
+    expect(root.querySelector('app-table-bill-view')).not.toBeNull();
     discardPeriodicTasks();
   }));
 

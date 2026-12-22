@@ -75,6 +75,8 @@
    }
  } @else {
 
+   <div class="floor-split" [class.has-bill]="!!billTable()">
+   <div class="floor-tables">
    <div class="floor-bar">
    @if(permissions.hasPermission('orders:read')) {
    <p class="floor-stats" role="status" title="All areas. Excludes tax, discounts and payments.">
@@ -121,7 +123,7 @@
              <span class="tile-state" data-state="available">Available</span>
              <span class="tile-meta">{{ t.seats }} seats</span>
            </a>
-           @if (permissions.hasPermission('tables:manage')) { <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label">Manage</button> }
+           @if (permissions.hasPermission('tables:manage')) { <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label" title="Manage">⋮</button> }
          } @else if (quick) {
            @let billed = !!sum && tileState(sum)==='bill_printed' && canCollect();
            <a class="live-table live-open" [attr.data-status]="t.status" [routerLink]="['/ticket/session', t.sessionId]" [queryParams]="billed ? {outlet: scope()?.outlet, bill: 1} : {outlet: scope()?.outlet}" [attr.aria-label]="(billed ? 'Collect payment for table ' : 'Open table ') + t.label">
@@ -133,8 +135,11 @@
              } @else { <span class="tile-meta">{{ summaries()?.state==='unavailable'?'Orders unavailable':'Loading orders…' }}</span> }
              @if (linkedCount(t)>1) {<span class="tile-meta">Linked · {{ linkedCount(t) }} tables</span>}
            </a>
-           <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label">Manage</button>
-           @if (billed) { <button type="button" class="tile-reprint" data-action="reprint" [disabled]="!!reprinting()" (click)="reprint(t)" [attr.aria-label]="'Reprint bill for table ' + t.label">{{ reprinting()===t.tableId ? 'Printing…' : 'Reprint' }}</button> }
+           <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label" title="Manage">⋮</button>
+           @if (billed) { <button type="button" class="tile-icon tile-reprint" data-action="reprint" [disabled]="!!reprinting()" (click)="reprint(t)" [attr.aria-label]="'Reprint bill for table ' + t.label" title="Reprint bill">
+             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 18H4v-7h16v7h-3M7 15h10v6H7z"/></svg></button> }
+           <button type="button" class="tile-icon tile-view" data-action="view-bill" (click)="viewBill(t)" [attr.aria-pressed]="billTable()?.sessionId===t.sessionId" [attr.aria-label]="'View bill for table ' + t.label" title="View bill">
+             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
          } @else {
          <button type="button" class="live-table" [attr.data-status]="t.status" aria-haspopup="dialog" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)">
            <strong>{{ t.label }}</strong><span>{{ t.seats }} seats</span><span class="live-status">{{ t.status }}</span>
@@ -148,11 +153,22 @@
            }
            @if (linkedCount(t)>1) {<span>Linked · {{ linkedCount(t) }} tables</span>}
          </button>
+        @if (t.status==='occupied' && t.sessionId && permissions.hasPermission('orders:read')) {
+          <button type="button" class="tile-icon tile-view" data-action="view-bill" (click)="viewBill(t)" [attr.aria-pressed]="billTable()?.sessionId===t.sessionId" [attr.aria-label]="'View bill for table ' + t.label" title="View bill">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
+        }
          }
          </div>
        }
      </div></section>
    } @empty { <app-page-state kind="empty" heading="No matching tables" actionLabel="Clear filters" (action)="clearFilters()" /> }
+   </div>
+   @if (billTable(); as b) {
+     @for (open of [b]; track open.sessionId) {
+       <app-table-bill-view class="floor-bill" [scope]="billScope()!" [table]="open" [stamp]="summaryMap().get(open.sessionId)" (closed)="closeBill()" (settled)="floorChanged()" />
+     }
+   }
+   </div>
    @if (selected(); as t) {
      <dialog #tableDrawer class="book-card live-drawer" aria-labelledby="table-drawer-title" (cancel)="closeDrawer($event)"><div class="book-bar"><h2 id="table-drawer-title">Table {{ t.label }} in {{ t.areaName }}</h2><div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="closeDrawer()">Close details</button></div></div>
        @if (notice(); as feedback) {

@@ -27,10 +27,11 @@ import { CurrencyPipe } from '@angular/common';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { SessionOrderSummary } from '../../core/models/order.models';
 import { WaiterSessionSummaryComponent } from '../waiter/waiter-session-summary.component';
+import { BillViewTable, TableBillViewComponent } from './table-bill-view.component';
 import { uniqueSessions, aggregateSummaries, tileState, TILE_LABEL, elapsedLabel } from './session-summary';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
- selector:'app-live-tables', standalone:true, imports:[OperationsHeaderComponent,FloorFilterComponent,RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent,WaiterSessionSummaryComponent,SendQueueFloorComponent],
+ selector:'app-live-tables', standalone:true, imports:[TableBillViewComponent,OperationsHeaderComponent,FloorFilterComponent,RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent,WaiterSessionSummaryComponent,SendQueueFloorComponent],
  providers:[LiveTablesRealtimeService,WaiterSessionOpening,WaiterSessionRetrieval],
  templateUrl:'./live-tables.component.html', changeDetection: ChangeDetectionStrategy.Eager, styleUrls:['../../shared/ui/floor.css','./live-tables.component.css']
 })
@@ -225,6 +226,18 @@ export class LiveTablesComponent {
    this.reprinting.set(null);
    this.feedback.set({key,message:REPRINT_MESSAGE[outcome],error:outcome!=='printed'});
  }
+ /** The table whose bill is open beside the floor. Kept as it was opened, so a settled bill stays on show after the table frees. */
+ private readonly billOpen=signal<{key:string;table:BillViewTable}|null>(null);
+ readonly billTable=computed(()=>{const s=this.scope(),b=this.billOpen();return s&&b?.key===this.key(s)?b.table:null;});
+ readonly billScope=computed(()=>{const s=this.scope();return s?{tenantId:s.tenant,outletId:s.outlet,userId:s.user}:null;});
+ viewBill(t:LiveTable){
+   const s=this.scope();
+   if(!s||!t.sessionId)return;
+   if(this.billTable()?.sessionId===t.sessionId){this.closeBill();return;}
+   this.billOpen.set({key:this.key(s),table:{tableId:t.tableId,sessionId:t.sessionId,label:t.label,areaName:t.areaName,guestCount:t.guestCount}});
+ }
+ closeBill(){this.billOpen.set(null);this.refreshCount.update(n=>n+1);}
+ floorChanged(){this.refreshCount.update(n=>n+1);}
  readonly notice=computed(()=>{const s=this.scope(), f=this.feedback();return s && f?.key===this.key(s)?f:null;});
  private destroyed=false;
  private readonly destroyRef=inject(DestroyRef);

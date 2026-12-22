@@ -1,0 +1,58 @@
+<header class="bv-head">
+  <div>
+    <h2>Table {{ table().label }}</h2>
+    <span>{{ table().areaName }}@if (table().guestCount !== null) { · {{ table().guestCount }} guests }</span>
+  </div>
+  <button type="button" class="bv-close" aria-label="Close bill view" (click)="closed.emit()">×</button>
+</header>
+
+<div class="bv-body">
+  @if (error()) {
+    <p class="bv-note" role="alert">{{ error() }} <button type="button" class="bv-link" (click)="load()">Try again</button></p>
+  }
+  @if (billing()) {
+    <app-table-bill [scope]="scope()" [session]="table().sessionId" [tableId]="table().tableId" [pendingItems]="pending()" (settled)="settled.emit()" />
+  } @else if (!ready()) {
+    @if (!error()) { <p role="status">Loading the bill…</p> }
+  } @else {
+    @for (r of rounds(); track r.orderId) {
+      <section class="bv-kot">
+        <div class="bv-kot-head">
+          <h3>{{ r.status === 'draft' ? 'Not sent' : 'KOT ' + r.kotNumber }}</h3>
+          @if (canServe()) {
+            @for (k of readyTickets(r); track k.id) {
+              <button type="button" class="bv-link" [disabled]="busy()" (click)="serve(k)">Mark {{ k.stationName }} served</button>
+            }
+          }
+          <span class="bv-state" [attr.data-status]="roundState(r)">{{ kitchenLabel(roundState(r)) }}</span>
+        </div>
+        <ul>
+          @for (l of r.lines; track l.itemId) {
+            <li><b>{{ l.quantity }} ×</b><span>{{ l.itemName }}@if (l.variantName) { · {{ l.variantName }} }@if (l.modifiers.length) { <small>{{ l.modifiers.join(', ') }}</small> }</span><span>{{ l.lineTotal | currency:'INR' }}</span></li>
+          }
+        </ul>
+      </section>
+    } @empty { <p>No items on this table yet.</p> }
+    @if (ticket(); as t) {
+      <dl class="bv-totals">
+        <div><dt>Subtotal</dt><dd>{{ t.subtotal | currency:'INR' }}</dd></div>
+        @if (taxMinor() !== null && totalMinor() !== null) {
+          <div><dt>Tax and round-off</dt><dd>{{ taxMinor()! / 100 | currency:'INR' }}</dd></div>
+          <div class="bv-grand"><dt>Total</dt><dd>{{ totalMinor()! / 100 | currency:'INR' }}</dd></div>
+        }
+      </dl>
+    }
+  }
+</div>
+
+@if (!billing() && ready()) {
+  <footer class="bv-foot">
+    @if (pending()) { <p class="bv-note">Some items for this table are not sent to the kitchen yet. Open the table and send them first.</p> }
+    @if (canBill() && rounds().length) {
+      <button type="button" class="bv-primary" data-action="start-billing" [disabled]="pending() > 0" (click)="startBilling()">Print bill</button>
+    }
+    @if (canOrder()) {
+      <a class="bv-btn" [routerLink]="['/ticket/session', table().sessionId]" [queryParams]="{ outlet: scope().outletId }">Add items</a>
+    }
+  </footer>
+}
