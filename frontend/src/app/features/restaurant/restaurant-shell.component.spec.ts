@@ -36,7 +36,7 @@ describe('RestaurantShellComponent', () => {
       imports: [RestaurantShellComponent],
       providers: [
         { provide: ReadyAlertsService, useValue: { readyCount: readyCount, readyMore: signal(false) } },
-        provideRouter([{ path: 'live-tables', component: RouteStubComponent }, { path: 'setup', component: RouteStubComponent }, { path: 'setup/general', component: RouteStubComponent }]),
+        provideRouter([{ path: 'live-tables', component: RouteStubComponent }, { path: 'pos', component: RouteStubComponent }, { path: 'ticket/session/:id', component: RouteStubComponent }, { path: 'setup', component: RouteStubComponent }, { path: 'setup/general', component: RouteStubComponent }]),
         PermissionService,
         {
           provide: OutletSelectionService,
@@ -258,6 +258,34 @@ describe('RestaurantShellComponent', () => {
 
     expect(fixture.componentInstance.mode()).toBe('full');
     expect(shell.classList).not.toContain('is-rail');
+  });
+
+  it('locks the sidebar to icons on the POS pages and restores it on other pages', async () => {
+    const fixture = render('owner', 1440, { id: 'o', name: 'Main hall' });
+    const router = TestBed.inject(Router);
+    for (const url of ['/pos?mode=takeaway', '/ticket/session/s1?outlet=o']) {
+      await router.navigateByUrl(url);
+      fixture.detectChanges();
+      expect(fixture.componentInstance.mode()).toBe('rail');
+      expect(fixture.nativeElement.querySelector('.sidebar-edge')).toBeNull();
+      fixture.componentInstance.toggleSidebar();
+      expect(fixture.componentInstance.mode()).toBe('rail');
+    }
+    expect(sessionStorage.getItem(choiceKey)).toBeNull();
+
+    await router.navigateByUrl('/live-tables');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.mode()).toBe('full');
+    expect(fixture.nativeElement.querySelector('[aria-label="Collapse navigation"]')).not.toBeNull();
+  });
+
+  it('keeps the drawer and its menu button on a phone POS page', async () => {
+    const fixture = render('owner', 700, { id: 'o', name: 'Main hall' });
+    await TestBed.inject(Router).navigateByUrl('/ticket/session/s1?outlet=o');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.mode()).toBe('drawer');
+    fixture.nativeElement.querySelector('header [aria-label="Open navigation"]').click();
+    expect(fixture.componentInstance.navOpen()).toBeTrue();
   });
 
   it('opens sign out from the signed-in level', () => {

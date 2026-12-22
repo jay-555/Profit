@@ -1,22 +1,9 @@
-.tk-page { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; max-width: 1200px; margin: 0 auto; }
+.tk-page { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; max-width: 1600px; margin: 0 auto; }
 .tk-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .tk-title { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .6rem; min-width: 0; }
 .tk-title h1 { margin: 0; font-size: 1.2rem; }
 .tk-title span, .tk-muted { color: var(--ink-tertiary, #5E6480); font-size: .85rem; }
 .tk-back { text-decoration: none; color: inherit; min-height: 38px; display: inline-flex; align-items: center; }
-.tk-body { display: grid; grid-template-columns: 1fr; gap: 16px; align-items: start; }
-@media (min-width: 900px) { .tk-body { grid-template-columns: 1.4fr 1fr; } .tk-ticket { position: sticky; top: 12px; } }
-.tk-search { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 10px; font: inherit; }
-.tk-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; }
-.tk-chips button { min-height: 32px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 999px; background: #fff; font: inherit; cursor: pointer; }
-.tk-chips button.on { background: var(--accent-tint, #ECECFA); border-color: var(--accent-primary, #3B3FB0); color: var(--accent-ink, #2C2E80); }
-.tk-chips.small button { min-height: 30px; font-size: .78rem; padding: 0 10px; }
-.tk-dishes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-.tk-dish { width: 100%; min-height: 58px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 12px; background: #fff; font: inherit; text-align: left; cursor: pointer; }
-.tk-dish:hover:not(:disabled) { border-color: var(--accent-primary, #3B3FB0); }
-.tk-dish:disabled { opacity: .55; cursor: not-allowed; }
-.tk-dish-name { font-weight: 600; }
-.tk-dish-meta { font-size: .8rem; color: var(--ink-tertiary, #5E6480); }
 .tk-ticket { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 14px; background: #fff; }
 .tk-ticket h2 { margin: 0; font-size: 1rem; }
 .tk-section-head { display: flex; align-items: center; justify-content: space-between; }

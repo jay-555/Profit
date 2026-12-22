@@ -26,15 +26,19 @@
   @if (tableNotice()) { <p class="tk-notice" role="alert">{{ tableNotice() }}</p> }
 
   <div class="tk-body">
+    <nav class="tk-cats" aria-label="Categories">
+      <button type="button" [class.on]="!category()" [attr.aria-pressed]="!category()" (click)="category.set('')">
+        <span>All dishes</span><small>{{ dishes().length }}</small>
+      </button>
+      @for (c of categories(); track c.id) {
+        <button type="button" [class.on]="category() === c.id" [attr.aria-pressed]="category() === c.id" (click)="category.set(c.id)">
+          <span>{{ c.name }}</span><small>{{ categoryCounts().get(c.id) ?? 0 }}</small>
+        </button>
+      }
+    </nav>
     <div class="tk-menu">
       <input class="tk-search" type="search" placeholder="Search dishes" aria-label="Search dishes"
         [value]="search()" (input)="search.set($any($event.target).value)" />
-      <div class="tk-chips" role="group" aria-label="Categories">
-        <button type="button" [class.on]="!category()" (click)="category.set('')">All</button>
-        @for (c of categories(); track c.id) {
-          <button type="button" [class.on]="category() === c.id" (click)="category.set(c.id)">{{ c.name }}</button>
-        }
-      </div>
       @if (menuError()) { <p class="tk-notice" role="alert">{{ menuError() }}</p> }
       @if (menuLoading() && !dishes().length) { <p class="tk-muted">Loading menu…</p> }
       <ul class="tk-dishes">
@@ -43,6 +47,7 @@
             <button type="button" class="tk-dish" [disabled]="!d.available || !canSend() || store.locked()" (click)="tapDish(d)">
               <span class="tk-dish-name">{{ d.name }}</span>
               <span class="tk-dish-meta">
+                <i class="tk-diet" [attr.data-diet]="d.dietaryType" aria-hidden="true"></i>
                 @if (!d.available) { Sold out } @else { @if (d.openPrice) { Open price } @else { {{ d.price | currency:'INR':'symbol':'1.0-2' }} }@if (d.requiresSelection) { · options } }
               </span>
             </button>
