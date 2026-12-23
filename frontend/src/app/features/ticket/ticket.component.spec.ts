@@ -77,6 +77,44 @@ describe('Table ticket screen', () => {
     expect(fixture.nativeElement.querySelectorAll('.tk-dish').length).toBe(3);
   });
 
+  const favourites = (itemIds: string[], available = true) =>
+    http.expectOne(r => r.method === 'GET' && r.url.endsWith('/menu/favourites')).flush({ available, itemIds });
+  const catNames = () => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.tk-cats button span')).map(x => x.textContent?.trim());
+
+  it('shows the outlet favourites first and lists only those dishes', async () => {
+    await open();
+    favourites(['i2']); fixture.detectChanges();
+    expect(catNames()).toEqual(['★ Favourites', 'All dishes', 'Mains']);
+    (fixture.nativeElement.querySelector('.tk-fav') as HTMLButtonElement).click(); fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('.tk-dish').length).toBe(1);
+  });
+
+  it('keeps favourites off the screen until the database has them', async () => {
+    await open();
+    favourites([], false); fixture.detectChanges();
+    expect(catNames()).toEqual(['All dishes', 'Mains']);
+  });
+
+  it('lets a menu manager star a dish without adding it to the order, and undoes a failed save', async () => {
+    grants.set([...grants(), 'menu:manage']);
+    await open();
+    favourites([]); fixture.detectChanges();
+    button('Edit favourites')!.click(); fixture.detectChanges();
+    const dish = () => fixture.nativeElement.querySelector('.tk-dish') as HTMLButtonElement;
+    dish().click(); fixture.detectChanges();
+    expect(dish().getAttribute('aria-pressed')).toBe('true');
+    expect(fixture.componentInstance.store.cart().lines.length).toBe(0);
+    http.expectOne(r => r.method === 'PUT' && r.url.endsWith('/menu/favourites/i1')).flush('no', { status: 500, statusText: 'Error' });
+    await fixture.whenStable(); fixture.detectChanges();
+    expect(dish().getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('does not offer editing to staff who cannot manage the menu', async () => {
+    await open();
+    favourites(['i1']); fixture.detectChanges();
+    expect(button('Edit favourites')).toBeUndefined();
+  });
+
   it('searches the whole menu whichever category is picked', async () => {
     await open();
     const c = fixture.componentInstance;

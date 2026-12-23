@@ -37,6 +37,11 @@
 
   <div class="tk-body">
     <nav class="tk-cats" aria-label="Categories">
+      @if (favouritesAvailable()) {
+        <button type="button" class="tk-fav" [class.on]="category() === 'favourites' && !search().trim()" [attr.aria-pressed]="category() === 'favourites' && !search().trim()" (click)="pickCategory('favourites')">
+          <span>★ Favourites</span><small>{{ favouriteCount() }}</small>
+        </button>
+      }
       <button type="button" [class.on]="!category() && !search().trim()" [attr.aria-pressed]="!category() && !search().trim()" (click)="pickCategory('')">
         <span>All dishes</span><small>{{ dishes().length }}</small>
       </button>
@@ -45,17 +50,24 @@
           <span>{{ c.name }}</span><small>{{ categoryCounts().get(c.id) ?? 0 }}</small>
         </button>
       }
+      @if (favouritesAvailable() && canEditFavourites()) {
+        <button type="button" class="tk-fav-edit" [attr.aria-pressed]="editingFavourites()" (click)="toggleEditFavourites()">
+          <span>{{ editingFavourites() ? 'Done' : 'Edit favourites' }}</span>
+        </button>
+      }
     </nav>
     <div class="tk-menu">
       <input class="tk-search" type="search" placeholder="Search dishes" aria-label="Search dishes"
         [value]="search()" (input)="search.set($any($event.target).value)" />
       @if (menuError()) { <p class="tk-notice" role="alert">{{ menuError() }}</p> }
       @if (menuLoading() && !dishes().length) { <p class="tk-muted">Loading menu…</p> }
+      @if (editingFavourites()) { <p class="tk-muted" role="status">Tap a dish to add it to Favourites or take it out. Nothing is added to the order.</p> }
       <ul class="tk-dishes">
         @for (d of visible(); track d.id) {
           <li>
-            <button type="button" class="tk-dish" [disabled]="!d.available || !canSend() || store.locked()" (click)="tapDish(d)">
-              <span class="tk-dish-name">{{ d.name }}</span>
+            <button type="button" class="tk-dish" [disabled]="!editingFavourites() && (!d.available || !canSend() || store.locked())" (click)="tapDish(d)"
+              [class.starred]="editingFavourites() && favouriteIds().has(d.id)" [attr.aria-pressed]="editingFavourites() ? favouriteIds().has(d.id) : null">
+              <span class="tk-dish-name">@if (editingFavourites()) { <span class="tk-star" aria-hidden="true">{{ favouriteIds().has(d.id) ? '★' : '☆' }}</span> }{{ d.name }}</span>
               <span class="tk-dish-meta">
                 <i class="tk-diet" [attr.data-diet]="d.dietaryType" aria-hidden="true"></i>
                 @if (!d.available) { Sold out } @else { @if (d.openPrice) { Open price } @else { {{ d.price | currency:'INR':'symbol':'1.0-2' }} }@if (d.requiresSelection) { · options } }
@@ -64,7 +76,9 @@
           </li>
         }
       </ul>
-      @if (!menuLoading() && !visible().length && !menuError()) { <p class="tk-muted">No dishes match.</p> }
+      @if (!menuLoading() && !visible().length && !menuError()) {
+        <p class="tk-muted">{{ category() === 'favourites' && !search().trim() ? (canEditFavourites() ? 'No favourites yet. Press Edit favourites to add some.' : 'No favourites have been set for this outlet yet.') : 'No dishes match.' }}</p>
+      }
     </div>
 
     @if (sheetOpen()) { <button type="button" class="tk-backdrop" aria-label="Close order" (click)="sheetOpen.set(false)"></button> }

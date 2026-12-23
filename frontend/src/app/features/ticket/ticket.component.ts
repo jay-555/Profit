@@ -25,6 +25,8 @@ import { CANCEL_REASONS, CancelReason, TicketLine, TicketRound } from './ticket.
 import { TicketStore } from './ticket.store';
 
 
+/** The category id of the Favourites entry; real categories are UUIDs. */
+const FAVOURITES = 'favourites';
 const KITCHEN_LABEL: Record<string, string> = { not_sent: 'Not sent', queued: 'Sent to kitchen', preparing: 'Preparing', ready: 'Ready', served: 'Served' };
 
 interface CancelDraft {
@@ -131,6 +133,14 @@ export class TicketComponent {
   readonly menuError = signal('');
   readonly menuLoading = signal(false);
   readonly category = signal('');
+  /** The outlet's shared favourite dishes. Hidden until the database is set up for them. */
+  readonly favouritesAvailable = signal(false);
+  readonly favouriteIds = signal<ReadonlySet<string>>(new Set());
+  /** While on, tapping a dish stars it and adds nothing to the order. */
+  readonly editingFavourites = signal(false);
+  readonly canEditFavourites = computed(() => this.permissions.hasPermission('menu:manage'));
+  readonly favouriteCount = computed(() => this.dishes().filter(d => this.favouriteIds().has(d.id)).length);
+  private readonly savingFavourites = new Set<string>();
   readonly search = signal('');
   readonly choice = signal<Choice | null>(null);
   readonly cancelDraft = signal<CancelDraft | null>(null);
@@ -145,6 +155,7 @@ export class TicketComponent {
   readonly visible = computed(() => {
     const q = this.search().trim().toLowerCase(), c = this.category();
     // A search looks through the whole menu, so a dish is found whichever category is picked.
+    if (!q && c === FAVOURITES) return this.dishes().filter(d => this.favouriteIds().has(d.id));
     return this.dishes().filter(d => q ? d.name.toLowerCase().includes(q) : !c || d.categoryId === c);
   });
   readonly sentRounds = computed(() => (this.store.ticket()?.rounds ?? []).filter(r => r.status !== 'draft'));
@@ -200,6 +211,7 @@ export class TicketComponent {
       if (!scope || !this.canSee()) return;
       untracked(() => {
         if (session) void this.store.open(scope, session); else if (tableId) void this.store.openTable(scope, tableId); else void this.store.openNew(scope);
+        this.favouritesAvailable.set(false); this.favouriteIds.set(new Set()); this.editingFavourites.set(false);
         this.loadMenu(scope, session);
         const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, () => void this.store.refresh(),
           () => void this.store.refresh(), () => void this.store.refresh(), () => void this.store.refresh());
@@ -272,11 +284,49 @@ export class TicketComponent {
         this.menuError.set('The menu could not be loaded. Reload to try again.' + (e?.status ? ` (${e.status}${path ? ' ' + path : ''}).` + why : ''));
       },
     });
+    this.loadFavourites(scope);
   }
 
   // ---- adding dishes ----
   pickCategory(id: string) { this.category.set(id); this.search.set(''); }
+  /** Editing starts on the whole menu, so there is something to star. */
+  toggleEditFavourites() {
+    const editing = !this.editingFavourites();
+    this.editingFavourites.set(editing);
+    if (editing && this.category() === FAVOURITES) this.pickCategory('');
+  }
+  async toggleFavourite(dish: CustomDish) {
+    const scope = this.scope();
+    if (!scope || !this.canEditFavourites() || this.savingFavourites.has(dish.id)) return;
+    const add = !this.favouriteIds().has(dish.id);
+    this.setFavourite(dish.id, add);
+    this.savingFavourites.add(dish.id);
+    const url = environment.apiBaseUrl + '/tenants/current/menu/favourites/' + encodeURIComponent(dish.id);
+    const options = { headers: { 'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId } };
+    try {
+      await firstValueFrom(add ? this.http.put(url, null, options) : this.http.delete(url, options));
+    } catch {
+      if (this.scope() === scope) this.setFavourite(dish.id, !add);
+      this.toast.error('Favourites could not be saved. Try again.');
+    } finally { this.savingFavourites.delete(dish.id); }
+  }
+  private setFavourite(id: string, on: boolean) {
+    this.favouriteIds.update(ids => { const next = new Set(ids); if (on) next.add(id); else next.delete(id); return next; });
+  }
+  /** Favourites are an extra: if they cannot be read the menu works without them. */
+  private loadFavourites(scope: { tenantId: string; outletId: string }) {
+    const headers = { 'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId };
+    this.http.get<{ available: boolean; itemIds: string[] }>(environment.apiBaseUrl + '/tenants/current/menu/favourites', { headers })
+      .pipe(catchError(() => of(null))).subscribe(r => {
+        if (this.scope()?.outletId !== scope.outletId || this.scope()?.tenantId !== scope.tenantId) return;
+        const available = r?.available === true && Array.isArray(r.itemIds);
+        this.favouritesAvailable.set(available);
+        this.favouriteIds.set(new Set(available ? r.itemIds : []));
+        if (!available) { this.editingFavourites.set(false); if (this.category() === FAVOURITES) this.category.set(''); }
+      });
+  }
   tapDish(dish: CustomDish) {
+    if (this.editingFavourites()) { void this.toggleFavourite(dish); return; }
     if (!dish.available || this.store.locked()) return;
     if (needsChoice(dish)) { this.openChoice(dish); return; }
     this.store.add(lineFor(dish, null, []));
