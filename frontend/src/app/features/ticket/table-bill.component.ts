@@ -146,9 +146,10 @@ export const BILL_BLOCKERS: Record<string, string> = {
     }
   `,
   styles: [`
-    :host { display: block; }
+    :host { display: block; container-type: inline-size; }
     .tb-layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr); gap: 20px; align-items: start; }
     @media (max-width: 720px) { .tb-layout { grid-template-columns: minmax(0, 1fr); } }
+    @container (max-width: 520px) { .tb-layout { grid-template-columns: minmax(0, 1fr); } .tb-cash { position: static; } }
     .tb-bill, .tb-cash { display: grid; gap: 12px; min-width: 0; }
     .tb-cash { background: var(--surface-muted, #F5F6FB); border-radius: 14px; padding: 16px; position: sticky; top: 0; }
     .tb-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
