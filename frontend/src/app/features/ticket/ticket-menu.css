@@ -13,6 +13,10 @@
   .tk-cats button small { display: inline; }
 }
 @media (min-width: 1200px) { .tk-body { grid-template-columns: 176px minmax(0, 1fr) clamp(320px, 36%, 440px); gap: 16px; } .tk-cats button { font-size: .95rem; } }
+.tk-cats button.tk-fav-edit { margin-top: 4px; justify-content: center; border: 1px dashed var(--border-strong); font-size: .8rem; text-align: center; }
+.tk-cats button.tk-fav-edit[aria-pressed="true"] { border-style: solid; background: var(--accent-primary, #3B3FB0); color: #fff; }
+.tk-dish.starred { border-color: var(--accent-primary, #3B3FB0); background: var(--accent-tint, #ECECFA); }
+.tk-star { margin-right: 3px; color: var(--accent-ink, #2C2E80); }
 .tk-search { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 10px; font: inherit; }
 .tk-dishes { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 6px; }
 .tk-dishes li { display: flex; }
@@ -55,6 +59,7 @@
   .tk-cats { flex-direction: row; top: 0; gap: 6px; max-height: none; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; margin: 0 -12px; padding: 6px 12px; border: 0; border-radius: 0; background: var(--bg-canvas); z-index: 5; }
   .tk-cats button { min-height: 40px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 999px; background: #fff; white-space: nowrap; }
   .tk-cats button span { overflow-wrap: normal; }
+  .tk-cats button.tk-fav-edit { margin-top: 0; }
   .tk-cats button.on { background: var(--accent-primary, #3B3FB0); border-color: var(--accent-primary, #3B3FB0); color: #fff; }
   .tk-dishes { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .tk-dish { min-height: 72px; font-size: .95rem; padding: 10px; }

@@ -22,7 +22,8 @@
     "20261220000001_manager_staff_register.sql",
     "20261221000001_bill_rules.sql",
     "20261222000001_open_price_items.sql",
-    "20261223000001_receipt_layout.sql"
+    "20261223000001_receipt_layout.sql",
+    "20261224000001_outlet_favourites.sql"
   ],
   "stages": [
     {
