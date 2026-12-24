@@ -86,7 +86,7 @@ public sealed class SalesReportsIntegrationTests
             }
 
             var paidReport = await reports.ReadAsync(tenant, outlet, owner, paidDay, paidDay, ct);
-            Assert.Equal(200, paidReport.StatusCode);
+            Assert.True(paidReport.StatusCode == 200, paidReport.Error ?? paidReport.ErrorCode ?? paidReport.StatusCode.ToString());
             var report = paidReport.Report!;
             Assert.Equal(1, report.SettledBillCount);
             Assert.Equal(36_500, report.SettledBillTotalMinor);
@@ -134,8 +134,18 @@ public sealed class SalesReportsIntegrationTests
         }
         finally
         {
-            Task<object?> RunCleanup(string text, (string, object)[] args) => Sql(text, args);
-            await Cleanup(RunCleanup, tenant, outlet, otherOutlet, category, drinks, station, naan, dal, tea, cashier, cashierMember);
+            try
+            {
+                if (db.State == System.Data.ConnectionState.Open)
+                {
+                    Task<object?> RunCleanup(string text, (string, object)[] args) => Sql(text, args);
+                    await Cleanup(RunCleanup, tenant, outlet, otherOutlet, category, drinks, station, naan, dal, tea, cashier, cashierMember);
+                }
+            }
+            catch
+            {
+                // Keep the original fixture failure visible.
+            }
         }
     }
 
@@ -153,7 +163,7 @@ public sealed class SalesReportsIntegrationTests
         var secondItem = secondMenu is null ? (Guid?)null : Guid.NewGuid();
         var bill = Guid.NewGuid();
 
-        await sql("INSERT INTO public.dining_areas(id,outlet_id,name) VALUES(@a,@o,'Hall')", [("a", area), ("o", outlet)]);
+        await sql("INSERT INTO public.dining_areas(id,outlet_id,name) VALUES(@a,@o,@n)", [("a", area), ("o", outlet), ("n", "Hall " + area.ToString("N")[..8])]);
         await sql("INSERT INTO public.dining_tables(id,outlet_id,area_id,label,seats) VALUES(@d,@o,@a,@l,4)",
             [("d", table), ("o", outlet), ("a", area), ("l", "R" + table.ToString("N")[..4])]);
         await sql("INSERT INTO public.live_dining_tables(table_id,tenant_id,outlet_id,status) VALUES(@d,@t,@o,'occupied')",
@@ -192,7 +202,7 @@ public sealed class SalesReportsIntegrationTests
         }
 
         var version = payments.Length;
-        var issued = DateTimeOffset.Parse(issuedAt);
+        var issued = DateTimeOffset.Parse(issuedAt).ToUniversalTime();
         await sql("""
             INSERT INTO public.restaurant_bills(id,tenant_id,outlet_id,order_id,order_version,currency,bill_number,operation_id,request_hash,calculation_version,policy_snapshot,receipt_snapshot,subtotal_minor,discount_minor,service_minor,taxable_minor,tax_minor,rounding_minor,total_minor,status,version,issued_by,issued_at)
             VALUES(@b,@t,@o,@r,0,'INR',@n,@op,repeat('a',64),'legacy','{}','{}',@sub,@disc,0,@taxable,@tax,@round,@total,@status,@ver,@u,@issued)
