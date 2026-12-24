@@ -1,6 +1,6 @@
 import { CurrencyPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
@@ -25,7 +25,7 @@ const KITCHEN: Record<string, string> = { not_sent: 'Not sent', queued: 'Sent to
   standalone: true,
   imports: [CurrencyPipe, RouterLink, TableBillComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { role: 'complementary', '[attr.aria-label]': "'Bill for table ' + table().label", '(document:keydown.escape)': 'closed.emit()' },
+  host: { role: 'complementary', '[attr.aria-label]': "'Bill for table ' + table().label", '(document:keydown.escape)': 'onEscape()' },
   templateUrl: './table-bill-view.component.html',
   styleUrl: './table-bill-view.component.css',
 })
@@ -36,6 +36,7 @@ export class TableBillViewComponent {
   readonly stamp = input<unknown>(null);
   readonly closed = output<void>();
   readonly settled = output<void>();
+  private readonly bill = viewChild(TableBillComponent);
 
   private readonly tickets = inject(TicketService);
   private readonly orders = inject(OrdersService);
@@ -123,6 +124,15 @@ export class TableBillViewComponent {
     this.read++;
     this.billing.set(true);
   }
+
+  /** After settle, Escape waits for the paid confirmation the same way Done does. */
+  onEscape() {
+    if (this.bill()?.justSettled()) { this.bill()!.leaveNow(); return; }
+    this.closed.emit();
+  }
+
+  /** Confirmation finished: close the panel so the floor can refresh. */
+  onLeave() { this.closed.emit(); }
 
   async serve(kot: TicketKitchenTicket) {
     if (!this.canServe() || this.busy()) return;

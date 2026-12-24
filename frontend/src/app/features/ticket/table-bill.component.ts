@@ -32,6 +32,8 @@ export interface BillPreview {
   billNumber?: string | null; issuedAt?: string | null;
 }
 export type BillStage = 'loading' | 'blocked' | 'review' | 'pay' | 'paid' | 'old' | 'error';
+/** How long the paid confirmation stays on screen before returning to the floor or takeaway list. */
+export const RETURN_AFTER_SETTLE_MS = 4000;
 
 /** Words for the reasons the server will not make a table bill yet. */
 /** Why the server refused a one-step settle. Nothing was recorded in each case. */
@@ -148,7 +150,11 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 </div>
                 @if (freeNote()) { <p class="tb-muted" role="status">{{ freeNote() }}</p> }
                 @if (receiptNote()) { <p class="tb-muted" role="status">{{ receiptNote() }}</p> }
-                @if (billId()) { <button type="button" class="tb-btn" data-action="reprint" [disabled]="busy()" (click)="reprint()">Reprint receipt</button> }
+                @if (billId()) { <button type="button" class="tb-btn" data-action="reprint" [disabled]="busy() || reprinting()" (click)="reprint()">Reprint receipt</button> }
+                @if (justSettled()) {
+                  <button type="button" class="tb-btn tb-primary" data-action="leave" (click)="leaveNow()">Done <kbd>Enter</kbd></button>
+                  <p class="tb-muted">{{ takeaway() ? 'Returning to takeaway orders…' : 'Returning to tables…' }}</p>
+                }
               }
             }
           </section>
@@ -196,6 +202,8 @@ export class TableBillComponent implements OnInit {
   readonly takeaway = input(false);
   readonly closed = output<void>();
   readonly settled = output<void>();
+  /** After a fresh settle, the host should return to the floor or takeaway list. */
+  readonly leave = output<void>();
 
   private readonly http = inject(HttpClient);
   private readonly permissions = inject(PermissionService);
@@ -205,7 +213,7 @@ export class TableBillComponent implements OnInit {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly base = environment.apiBaseUrl + '/tenants/current/billing/';
   private alive = true;
-  constructor() { inject(DestroyRef).onDestroy(() => { this.alive = false; }); }
+  constructor() { inject(DestroyRef).onDestroy(() => { this.alive = false; this.clearLeaveTimer(); }); }
 
   /** Resolves when the first check of the table has finished. */
   ready: Promise<void> = Promise.resolve();
@@ -240,6 +248,13 @@ export class TableBillComponent implements OnInit {
   readonly lastTip = signal(0);
   readonly lastDue = signal(0);
   readonly paidTotal = signal<number | null>(null);
+  /** True only after this screen settled the bill, so reopening a paid bill does not leave on its own. */
+  readonly justSettled = signal(false);
+  readonly reprinting = signal(false);
+  private leaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private finishReady = false;
+  private leaveQueued = false;
+  private left = false;
   readonly canCollect = computed(() => this.permissions.hasPermission('payments:collect'));
   readonly canSettle = computed(() => this.canCollect() && (this.permissions.permissions() as readonly string[]).includes('billing:settle'));
   /** The discount on the bill being reviewed; sent again with Print bill so the issued bill matches what was shown. */
@@ -296,6 +311,19 @@ export class TableBillComponent implements OnInit {
   // ---- keyboard ----
   onKey(e: KeyboardEvent) {
     if (e.key === 'F7' && this.stage() === 'review') { e.preventDefault(); void this.printBill(true); }
+    if (this.justSettled() && this.stage() === 'paid' && (e.key === 'Enter' || e.key === 'Escape')) {
+      e.preventDefault();
+      this.leaveNow();
+    }
+  }
+
+  /** Leaves after settle once printing has started and the table-free result is on screen. */
+  leaveNow() {
+    if (!this.justSettled() || this.left) return;
+    if (!this.finishReady || this.reprinting()) { this.leaveQueued = true; return; }
+    this.left = true;
+    this.clearLeaveTimer();
+    this.leave.emit();
   }
   private focus(selector: string) {
     setTimeout(() => { const el = this.host.nativeElement.querySelector<HTMLElement>(selector); if (el && !(el as HTMLButtonElement).disabled) el.focus(); });
@@ -530,8 +558,17 @@ export class TableBillComponent implements OnInit {
 
   async reprint() {
     const billId = this.billId();
-    if (!billId || this.busy()) return;
-    await this.printReceipt(billId, this.printer.open());
+    if (!billId || this.busy() || this.reprinting()) return;
+    this.reprinting.set(true);
+    this.clearLeaveTimer();
+    try { await this.printReceipt(billId, this.printer.open()); }
+    finally {
+      if (this.alive) {
+        this.reprinting.set(false);
+        if (this.leaveQueued) this.leaveNow();
+        else if (this.justSettled() && this.finishReady && !this.left) this.armLeave();
+      }
+    }
   }
 
   // ---- Settle ----
@@ -648,6 +685,7 @@ export class TableBillComponent implements OnInit {
     }
     if (!this.alive) return;
     this.lastChange.set(change); this.paidTotal.set(current.totalMinor);
+    this.justSettled.set(true); this.finishReady = false; this.leaveQueued = false; this.left = false;
     this.stage.set('paid'); this.settled.emit();
     void this.finish(billId, target);
   }
@@ -662,6 +700,19 @@ export class TableBillComponent implements OnInit {
   private async finish(billId: string, target: PrintTarget | null) {
     if (target) await this.printReceipt(billId, target);
     await this.freeTable();
+    if (this.alive && this.justSettled()) this.armLeave();
+  }
+
+  private armLeave() {
+    this.finishReady = true;
+    this.focus('[data-action="leave"]');
+    if (this.leaveQueued) { this.leaveNow(); return; }
+    this.clearLeaveTimer();
+    this.leaveTimer = setTimeout(() => this.leaveNow(), RETURN_AFTER_SETTLE_MS);
+  }
+
+  private clearLeaveTimer() {
+    if (this.leaveTimer !== null) { clearTimeout(this.leaveTimer); this.leaveTimer = null; }
   }
 
   /** Frees the table (or closes the takeaway token) once its bill is settled. */

@@ -207,6 +207,8 @@ export class TicketComponent {
 
   private readonly priceInput = viewChild<ElementRef<HTMLInputElement>>('priceInput');
   private readonly searchInput = viewChild<ElementRef<HTMLInputElement>>('searchInput');
+  private readonly billDialog = viewChild(TableBillComponent);
+  private returningAfterSettle = false;
 
   constructor() {
     // Staff can type the price as soon as its dialog opens; a suggested price is selected so typing replaces it.
@@ -541,4 +543,19 @@ export class TicketComponent {
   }
   putBack(id: string) { if (this.store.putBack(id)) this.toast.success('Items are back in the cart.'); }
   reload() { void this.store.refresh(); const s = this.scope(); if (s) this.loadMenu(s, this.session()); }
+
+  /** Closing the bill dialog after settle returns to the floor, the same as Done. */
+  closeBillDialog() {
+    if (this.billDialog()?.justSettled()) { this.billDialog()!.leaveNow(); return; }
+    this.billOpen.set(false);
+  }
+
+  /** Dine-in goes back to Live tables; takeaway goes back to the takeaway list. */
+  returnAfterSettle() {
+    if (this.returningAfterSettle) return;
+    this.returningAfterSettle = true;
+    this.billOpen.set(false);
+    if (this.takeaway()) void this.router.navigate(['/pos'], { queryParams: { mode: 'takeaway' } });
+    else void this.router.navigateByUrl('/live-tables');
+  }
 }
