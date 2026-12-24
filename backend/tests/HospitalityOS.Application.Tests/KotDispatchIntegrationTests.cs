@@ -619,7 +619,7 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(hot,before.Ticket);
             Assert.Equal("Less spicy",Assert.Single(before.Lines).Notes);
             Assert.Equal(1,before.KotNumber);
-            Assert.Equal("KOT",before.PlaceLabel);
+            Assert.Equal("KOT transfer",before.PlaceLabel);
             Assert.NotNull(before.SentAt);
             Task<KotResult> Move(string action,long version)=>kot.TransitionAsync(tenant,outlet,actor,hot.Id,version,action,ct);
             Assert.Equal(400,(await Move("unknown",0)).StatusCode);
