@@ -74,4 +74,14 @@ describe('Bill view beside the floor', () => {
     answer(fixture);
     discardPeriodicTasks();
   }));
+
+  it('closes the panel when the settled bill asks to leave', fakeAsync(() => {
+    const fixture = mount(billing);
+    answer(fixture);
+    let closed = 0;
+    fixture.componentInstance.closed.subscribe(() => closed++);
+    fixture.componentInstance.onLeave();
+    expect(closed).toBe(1);
+    discardPeriodicTasks();
+  }));
 });

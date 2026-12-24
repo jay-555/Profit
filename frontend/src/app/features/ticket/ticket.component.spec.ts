@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
@@ -464,5 +464,25 @@ describe('Table ticket screen', () => {
     grants.set(['orders:read', 'menu:read', 'tables:read']);
     await open();
     expect(fixture.componentInstance.billOpen()).toBeFalse();
+  });
+
+  it('returns to Live tables after a dine-in bill is settled', async () => {
+    await open();
+    const router = TestBed.inject(Router);
+    const go = spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    fixture.componentInstance.billOpen.set(true);
+    fixture.componentInstance.returnAfterSettle();
+    expect(fixture.componentInstance.billOpen()).toBeFalse();
+    expect(go).toHaveBeenCalledWith('/live-tables');
+  });
+
+  it('returns to the takeaway list after a takeaway bill is settled', async () => {
+    await open();
+    const router = TestBed.inject(Router);
+    const go = spyOn(router, 'navigate').and.resolveTo(true);
+    fixture.componentInstance.table.set(null);
+    fixture.componentInstance.takeaway.set({ sessionId: 's1', tokenNumber: 4, serviceDate: '2026-12-24', openedAt: '2026-12-24T10:00:00Z', customerName: null });
+    fixture.componentInstance.returnAfterSettle();
+    expect(go).toHaveBeenCalledWith(['/pos'], { queryParams: { mode: 'takeaway' } });
   });
 });

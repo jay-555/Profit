@@ -207,6 +207,10 @@ export class TicketComponent {
 
   private readonly priceInput = viewChild<ElementRef<HTMLInputElement>>('priceInput');
   private readonly searchInput = viewChild<ElementRef<HTMLInputElement>>('searchInput');
+  private readonly billDialog = viewChild(TableBillComponent);
+  private returningAfterSettle = false;
+  /** Captured at settle time so a later floor refresh cannot send takeaway back to Live tables. */
+  private settleReturn: 'dine-in' | 'takeaway' | null = null;
 
   constructor() {
     // Staff can type the price as soon as its dialog opens; a suggested price is selected so typing replaces it.
@@ -264,7 +268,7 @@ export class TicketComponent {
         if (this.newOrder()) {
           this.floor.readTakeaways(scope).pipe(catchError(() => of(null))).subscribe(list => this.openTakeaways.set(Array.isArray(list) ? list.length : null));
         }
-        this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? null
+        this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? (this.billOpen() ? this.table() : null)
           : floor.find(t => t.tableId === tableId) ?? null);
         const here = this.table();
         this.store.setLabel(here?.label ?? '');
@@ -273,10 +277,14 @@ export class TicketComponent {
         else if (!session && here && here.status !== 'available') this.tableNotice.set('This table is being cleaned. Mark it ready from the floor before taking an order.');
         else this.tableNotice.set('');
         // A session that is not on a table may be a takeaway. Only then ask for takeaways, so outlets without takeaway never see a 404.
+        const keepTakeaway = this.billOpen() ? this.takeaway() : null;
         this.takeaway.set(null);
         if (session && !this.table()) {
           this.floor.readTakeaways(scope).pipe(catchError(() => of([] as TakeawaySession[]))).subscribe(list => {
-            if (this.session() === session) this.takeaway.set((Array.isArray(list) ? list : []).find(t => validTakeaway(t) && t.sessionId === session) ?? null);
+            if (this.session() !== session) return;
+            const found = (Array.isArray(list) ? list : []).find(t => validTakeaway(t) && t.sessionId === session) ?? null;
+            // Keep the token on screen while the paid confirmation is still open.
+            this.takeaway.set(found ?? keepTakeaway);
           });
         }
         this.menuLoading.set(false);
@@ -541,4 +549,23 @@ export class TicketComponent {
   }
   putBack(id: string) { if (this.store.putBack(id)) this.toast.success('Items are back in the cart.'); }
   reload() { void this.store.refresh(); const s = this.scope(); if (s) this.loadMenu(s, this.session()); }
+  onBillSettled() {
+    this.settleReturn = this.takeaway() ? 'takeaway' : 'dine-in';
+    this.reload();
+  }
+
+  /** Closing the bill dialog after settle returns to the floor, the same as Done. */
+  closeBillDialog() {
+    if (this.billDialog()?.justSettled()) { this.billDialog()!.leaveNow(); return; }
+    this.billOpen.set(false);
+  }
+
+  /** Dine-in goes back to Live tables; takeaway goes back to the takeaway list. */
+  returnAfterSettle() {
+    if (this.returningAfterSettle) return;
+    this.returningAfterSettle = true;
+    this.billOpen.set(false);
+    if (this.settleReturn === 'takeaway' || this.takeaway()) void this.router.navigate(['/pos'], { queryParams: { mode: 'takeaway' } });
+    else void this.router.navigateByUrl('/live-tables');
+  }
 }

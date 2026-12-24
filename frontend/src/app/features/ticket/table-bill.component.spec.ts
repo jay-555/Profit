@@ -1,9 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { PermissionService } from '../../core/auth/permission.service';
-import { TableBillComponent } from './table-bill.component';
+import { RETURN_AFTER_SETTLE_MS, TableBillComponent } from './table-bill.component';
 import { ReceiptPrinter } from './bill-settle';
 import { BillRules, BillRulesService } from '../../core/tenant/bill-rules.service';
 
@@ -21,7 +21,7 @@ describe('Table bill step', () => {
   let perms: string[];
   let rules: BillRules | null;
 
-  async function open(pending = 0, inputs: { tableId?: string } = {}) {
+  async function open(pending = 0, inputs: { tableId?: string; takeaway?: boolean } = {}) {
     printer = { open: jasmine.createSpy('open').and.returnValue({ window: {} }), print: jasmine.createSpy('print'), close: jasmine.createSpy('close') };
     perms ??= ['payments:collect', 'billing:settle', 'tables:manage'];
     TestBed.configureTestingModule({
@@ -37,11 +37,12 @@ describe('Table bill step', () => {
     fixture.componentRef.setInput('session', 's1');
     fixture.componentRef.setInput('pendingItems', pending);
     if (inputs.tableId) fixture.componentRef.setInput('tableId', inputs.tableId);
+    if (inputs.takeaway) fixture.componentRef.setInput('takeaway', true);
     fixture.detectChanges();
     await Promise.resolve();
     return fixture.componentInstance.ready;
   }
-  afterEach(() => { http.verify(); perms = undefined as unknown as string[]; rules = null; localStorage.clear(); });
+  afterEach(() => { fixture?.destroy(); http.verify(); perms = undefined as unknown as string[]; rules = null; localStorage.clear(); });
   const action = (name: string) => (fixture.nativeElement as HTMLElement).querySelector(`[data-action="${name}"]`) as HTMLButtonElement | null;
 
   it('starts checking the table as soon as it is shown, and shows an error instead of waiting forever', async () => {
@@ -640,5 +641,156 @@ describe('Table bill step', () => {
       expect(text()).toContain('between 0.01 and 100');
       http.expectNone(url('/preview'));
     });
+  });
+
+  describe('return after settle', () => {
+    const ledger = (over: object = {}) => ({ billId: 'b9', currency: 'INR', status: 'issued', version: 1, totalMinor: 124000, paidMinor: 0, remainingMinor: 124000, payments: [] as object[], ...over });
+    const isPost = (tail: string) => (r: { method: string; url: string }) => r.method === 'POST' && r.url.endsWith(tail);
+    const isGet = (tail: string) => (r: { method: string; url: string }) => r.method === 'GET' && r.url.endsWith(tail);
+    const receipt = {
+      sellerLegalName: 'Spice Route Pvt Ltd', sellerAddress: 'MG Road, Jaipur', gstin: '08ABCDE1234F1Z5', paperWidth: 80, footer: '', showPayment: true,
+      paidMinor: 124000, remainingMinor: 0, payments: [{ id: 'p1', method: 0, amountMinor: 124000, cashTenderedMinor: 130000, changeMinor: 6000 }],
+      bill: { id: 'b9', billNumber: 'B-9', issuedAt: '2026-12-24T10:00:00Z', currency: 'INR', status: 'paid',
+        totals: { subtotalMinor: 124000, discountMinor: 0, serviceMinor: 0, taxableMinor: 124000, taxMinor: 0, roundingMinor: 0, totalMinor: 124000 },
+        lines: [{ itemName: 'Dal Tadka', variantName: null, quantity: 1, unitMinor: 124000, totalMinor: 124000, taxableMinor: 124000, taxMinor: 0, modifiers: [], taxComponents: [] }] },
+    };
+
+    async function openIssued(inputs: { tableId?: string; takeaway?: boolean } = {}) {
+      const done = open(0, inputs);
+      http.expectOne(isGet('/bill-request')).flush({ status: 'issued', revision: 'R', billId: 'b9' });
+      await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger());
+      await done; await settle();
+      http.expectOne(isGet('/bills/b9/receipt')).flush(null, { status: 503, statusText: 'x' });
+      http.expectOne(isGet('/payment-preferences/collection')).flush({ cash: true, upi: true, debitCard: true, creditCard: true });
+      await settle();
+    }
+
+    async function payCash(amount = '1300') {
+      const input = (fixture.nativeElement as HTMLElement).querySelector('[data-tender]') as HTMLInputElement;
+      input.value = amount; input.dispatchEvent(new Event('input')); await settle();
+      action('settle')!.click();
+      await settle();
+      const pay = http.expectOne(isPost('/sessions/s1/settle-cash'));
+      pay.flush({});
+      await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({ status: 'paid', version: 2, paidMinor: 124000, remainingMinor: 0, payments: [{ operationId: pay.request.body.paymentOperationId }] }));
+      await settle();
+    }
+
+    it('shows paid, change, table freed and Done, and leaves when Done is tapped', async () => {
+      await openIssued({ tableId: 't1' });
+      fixture.componentInstance.setPrintOnSettle(false);
+      let left = 0;
+      fixture.componentInstance.leave.subscribe(() => left++);
+      await payCash();
+      expect(fixture.componentInstance.stage()).toBe('paid');
+      expect(text()).toContain('Paid');
+      expect(text()).toContain('Change ₹60.00');
+      expect(action('reprint')).toBeTruthy();
+      http.expectOne(isGet('/live-tables/t1')).flush({ tableId: 't1', status: 'occupied', sessionId: 's1', version: 7 });
+      await settle();
+      http.expectOne(isPost('/live-tables/t1/close')).flush(null);
+      await settle();
+      expect(text()).toContain('Table freed');
+      expect(action('leave')).toBeTruthy();
+      action('leave')!.click();
+      expect(left).toBe(1);
+    });
+
+    it('waits until receipt printing has started before Done can leave', async () => {
+      await openIssued({ tableId: 't1' });
+      let left = 0;
+      fixture.componentInstance.leave.subscribe(() => left++);
+      await payCash();
+      expect(printer.open).toHaveBeenCalled();
+      action('leave')!.click();
+      expect(left).toBe(0);
+      http.expectOne(isGet('/bills/b9/receipt')).flush(receipt);
+      await settle();
+      expect(printer.print).toHaveBeenCalled();
+      http.expectOne(isGet('/live-tables/t1')).flush({ tableId: 't1', status: 'occupied', sessionId: 's1', version: 7 });
+      await settle();
+      http.expectOne(isPost('/live-tables/t1/close')).flush(null);
+      await settle();
+      expect(left).toBe(1);
+    });
+
+    it('shows the free-table failure before leaving', async () => {
+      await openIssued({ tableId: 't1' });
+      fixture.componentInstance.setPrintOnSettle(false);
+      let left = 0;
+      fixture.componentInstance.leave.subscribe(() => left++);
+      await payCash('1240');
+      http.expectOne(isGet('/live-tables/t1')).flush({ tableId: 't1', status: 'occupied', sessionId: 's1', version: 7 });
+      await settle();
+      http.expectOne(isPost('/live-tables/t1/close')).flush(null, { status: 500, statusText: 'x' });
+      await settle();
+      expect(text()).toContain('Bill closed. Free the table from the floor.');
+      expect(left).toBe(0);
+      action('leave')!.click();
+      expect(left).toBe(1);
+    });
+
+    it('closes a takeaway token and says so on the confirmation', async () => {
+      await openIssued({ takeaway: true });
+      fixture.componentInstance.setPrintOnSettle(false);
+      await payCash('1240');
+      expect(text()).toContain('Returning to takeaway orders');
+      http.expectOne(isPost('/live-tables/takeaways/s1/close')).flush(null);
+      await settle();
+      expect(text()).toContain('Token closed');
+    });
+
+    it('leaves on Enter after the confirmation is ready', async () => {
+      await openIssued();
+      fixture.componentInstance.setPrintOnSettle(false);
+      let left = 0;
+      fixture.componentInstance.leave.subscribe(() => left++);
+      await payCash('1240');
+      await settle();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      expect(left).toBe(1);
+    });
+
+    it('does not auto-leave when a bill that was already settled is reopened', async () => {
+      const done = open();
+      http.expectOne(isGet('/bill-request')).flush({ status: 'settled', revision: 'R', billId: 'b9' });
+      await done; await settle();
+      http.expectOne(isGet('/bills/b9/receipt')).flush(null, { status: 503, statusText: 'x' });
+      await settle();
+      expect(fixture.componentInstance.stage()).toBe('paid');
+      expect(fixture.componentInstance.justSettled()).toBeFalse();
+      expect(action('leave')).toBeNull();
+    });
+
+    it('returns automatically a few seconds after the table is freed', fakeAsync(() => {
+      void openIssued({ tableId: 't1' });
+      tick();
+      fixture.componentInstance.setPrintOnSettle(false);
+      let left = 0;
+      fixture.componentInstance.leave.subscribe(() => left++);
+      const input = (fixture.nativeElement as HTMLElement).querySelector('[data-tender]') as HTMLInputElement;
+      input.value = '1240'; input.dispatchEvent(new Event('input')); fixture.detectChanges();
+      action('settle')!.click();
+      tick();
+      const pay = http.expectOne(isPost('/sessions/s1/settle-cash'));
+      pay.flush({});
+      tick();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({ status: 'paid', version: 2, paidMinor: 124000, remainingMinor: 0, payments: [{ operationId: pay.request.body.paymentOperationId }] }));
+      tick();
+      fixture.detectChanges();
+      http.expectOne(isGet('/live-tables/t1')).flush({ tableId: 't1', status: 'occupied', sessionId: 's1', version: 7 });
+      tick();
+      http.expectOne(isPost('/live-tables/t1/close')).flush(null);
+      tick();
+      fixture.detectChanges();
+      expect(text()).toContain('Table freed');
+      expect(left).toBe(0);
+      tick(RETURN_AFTER_SETTLE_MS - 1);
+      expect(left).toBe(0);
+      tick(1);
+      expect(left).toBe(1);
+    }));
   });
 });

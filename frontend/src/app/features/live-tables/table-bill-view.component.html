@@ -11,7 +11,7 @@
     <p class="bv-note" role="alert">{{ error() }} <button type="button" class="bv-link" (click)="load()">Try again</button></p>
   }
   @if (billing()) {
-    <app-table-bill [scope]="scope()" [session]="table().sessionId" [tableId]="table().tableId" [pendingItems]="pending()" (settled)="settled.emit()" />
+    <app-table-bill [scope]="scope()" [session]="table().sessionId" [tableId]="table().tableId" [pendingItems]="pending()" (settled)="settled.emit()" (leave)="onLeave()" />
   } @else if (!ready()) {
     @if (!error()) { <p role="status">Loading the bill…</p> }
   } @else {

@@ -231,10 +231,10 @@
   }
 </section>
 
-<app-modal [open]="billOpen()" [heading]="'Bill · ' + title() + (subtitle() ? ' · ' + subtitle() : '')" size="wide" (closed)="billOpen.set(false)">
+<app-modal [open]="billOpen()" [heading]="'Bill · ' + title() + (subtitle() ? ' · ' + subtitle() : '')" size="wide" (closed)="closeBillDialog()">
   @if (billOpen() && scope(); as sc) {
     <app-table-bill [scope]="sc" [session]="session()" [pendingItems]="store.cart().lines.length"
-      [tableId]="table()?.tableId ?? null" [takeaway]="!table() && !!takeaway()" (settled)="reload()" />
+      [tableId]="table()?.tableId ?? null" [takeaway]="!table() && !!takeaway()" (settled)="onBillSettled()" (leave)="returnAfterSettle()" />
   }
 </app-modal>
 
