@@ -8,6 +8,7 @@
 .bill-status[data-status=partially_paid] { color:var(--accent-ink); background:var(--accent-tint); }
 app-bill-totals { display:block; width:min(100%,26rem); margin:1rem 0 1rem auto; }
 app-bill-receipt { display:block; width:min(100%,28rem); margin-top:1rem; }
+app-bill-correction { display:block; margin-top:1rem; }
 
 .history-page .book-card { gap:1.1rem; min-width:0; }
 .filters { grid-template-columns:repeat(4,minmax(0,1fr)); }

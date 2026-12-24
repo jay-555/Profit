@@ -19,6 +19,7 @@ import { OrdersService } from '../../core/tenant/orders.service';
 import { PaymentPreferences } from '../../core/tenant/payment-preferences.service';
 import { DigitalDesk, DigitalMethod, PayMethod, cardMethods, enabledPayMethods } from './digital-pay';
 import { DigitalPayPanelComponent } from './digital-pay-panel.component';
+import { BillCorrectionComponent } from '../orders/bill-correction.component';
 
 export interface TableBillScope { tenantId: string; outletId: string; userId: string; }
 interface Estimate { revision: string; confirmedPayableMinor: number | null; draftSubtotalMinor: number; }
@@ -67,7 +68,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
 @Component({
   selector: 'app-table-bill',
   standalone: true,
-  imports: [CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, BillCouponComponent, DigitalPayPanelComponent],
+  imports: [CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, BillCouponComponent, DigitalPayPanelComponent, BillCorrectionComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
@@ -102,6 +103,16 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 <button type="button" class="tb-btn" (click)="review()">Try again</button>
               }
             } @else if (detailsNote()) { <p class="tb-muted">{{ detailsNote() }}</p> }
+            @if (billId(); as issuedId) {
+              @if (stage() === 'pay' || stage() === 'paid') {
+                <details class="tb-more" (toggle)="onCorrectionToggle($any($event.target).open)">
+                  <summary>Bill correction</summary>
+                  @if (correctionOpen()) {
+                    <app-bill-correction [scope]="scope()" [billId]="issuedId" [lines]="correctionLines()" />
+                  }
+                </details>
+              }
+            }
           </section>
 
           <section class="tb-cash" aria-label="Payment">
@@ -190,6 +201,8 @@ export const BILL_BLOCKERS: Record<string, string> = {
     .tb-primary { background: var(--accent-primary, #3B3FB0); color: #fff; border-color: transparent; min-height: 56px; font-size: 1.1rem; }
     .tb-btn:disabled { opacity: .55; cursor: not-allowed; }
     .tb-link { background: none; border: 0; padding: 4px 0; font: inherit; color: var(--accent-primary, #3B3FB0); text-decoration: underline; cursor: pointer; justify-self: start; }
+    .tb-more summary { cursor: pointer; color: var(--ink-secondary, #5E6480); }
+    .tb-more app-bill-correction { display: block; margin-top: 8px; }
     .tb-methods { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 6px; }
     .tb-methods button { min-height: 44px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
     .tb-methods button[aria-checked='true'] { background: var(--accent-primary, #3B3FB0); color: #fff; border-color: transparent; }
@@ -257,6 +270,9 @@ export class TableBillComponent implements OnInit {
   /** True only after this screen settled the bill, so reopening a paid bill does not leave on its own. */
   readonly justSettled = signal(false);
   readonly reprinting = signal(false);
+  /** The correction panel loads its own data, so it is only built once opened. */
+  readonly correctionOpen = signal(false);
+  readonly correctionLines = computed(() => (this.view()?.lines ?? []).map(l => ({ orderItemId: l.id, itemName: l.name, totalMinor: l.totalMinor })));
   private leaveTimer: ReturnType<typeof setTimeout> | null = null;
   private finishReady = false;
   private leaveQueued = false;
@@ -338,6 +354,13 @@ export class TableBillComponent implements OnInit {
   }
 
   setPrintOnSettle(on: boolean) { this.cash.setPrintOnSettle(on); }
+
+  /** Keep the paid confirmation on screen while a manager is recording a correction. */
+  onCorrectionToggle(open: boolean) {
+    this.correctionOpen.set(open);
+    if (open) { this.clearLeaveTimer(); return; }
+    if (this.justSettled() && this.finishReady && !this.left) this.armLeave();
+  }
 
   choosePay(method: PayMethod) {
     if (this.busy() || this.recovery() || this.digital.recovery() || !this.canCollect()) return;

@@ -29,7 +29,7 @@ describe('Table bill step', () => {
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: ReceiptPrinter, useValue: printer },
         { provide: BillRulesService, useValue: { get: () => rules ? Promise.resolve(rules) : Promise.reject(new Error('off')) } },
-        { provide: PermissionService, useValue: { hasPermission: (p: string) => perms.includes(p), permissions: () => perms } }],
+        { provide: PermissionService, useValue: { hasPermission: (p: string) => perms.includes(p), hasAllPermissions: (required: string[]) => required.every(p => perms.includes(p)), permissions: () => perms } }],
     });
     http = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(TableBillComponent);
@@ -158,7 +158,37 @@ describe('Table bill step', () => {
       .flush({ billId: 'b9', currency: 'INR', status: 'open', version: 1, totalMinor: 5000, paidMinor: 0, remainingMinor: 5000, payments: [] });
     await done; await settle();
     expect(fixture.componentInstance.stage()).toBe('pay');
+    expect(text()).toContain('Bill correction');
     http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+  });
+
+  it('opens void, comp and refund on an issued bill and asks for a reason', async () => {
+    perms = ['payments:collect', 'billing:settle', 'billing:checkout', 'orders:cancel'];
+    const done = open();
+    http.expectOne(url('/bill-request')).flush({ status: 'issued', revision: 'R', billId: 'b9' });
+    await settle();
+    http.expectOne(r => r.url.endsWith('/billing/bills/b9/payments') && r.method === 'GET')
+      .flush({ billId: 'b9', currency: 'INR', status: 'issued', version: 1, totalMinor: 5000, paidMinor: 0, remainingMinor: 5000, payments: [] });
+    await done; await settle();
+    http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+    await settle();
+    const summary = (fixture.nativeElement as HTMLElement).querySelector('details.tb-more summary') as HTMLElement;
+    expect(summary?.textContent).toContain('Bill correction');
+    (summary.parentElement as HTMLDetailsElement).open = true;
+    summary.parentElement!.dispatchEvent(new Event('toggle'));
+    fixture.detectChanges();
+    await settle();
+    http.expectOne(r => r.url.endsWith('/bills/b9/corrections') && r.method === 'GET').flush([]);
+    http.expectOne(r => r.url.endsWith('/bills/b9/payments') && r.method === 'GET')
+      .flush({ billId: 'b9', payments: [] });
+    await settle();
+    expect(text()).toContain('Void, comp or refund');
+    button('Review correction')!.click();
+    await settle();
+    button('Confirm correction request')!.click();
+    await settle();
+    expect(text()).toContain('enter an amount and a reason');
+    http.expectNone(r => r.method === 'POST' && r.url.endsWith('/corrections'));
   });
 
   describe('Bill & Settle cash panel', () => {

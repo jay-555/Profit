@@ -19,7 +19,8 @@ const baseline={
  'dues.spec.cjs':['Dues lists what customers owe and collects part of it in cash'],
  'order-recovery.spec.cjs':['stale mutation requires refresh before retry','lost create response retries same ID after reload','unsaved notes block navigation and outlet switch until discarded'],
  'ticket-floor-usability.spec.cjs':['ticket opens on Favourites when the outlet has favourites','ticket opens on All dishes when the outlet has no favourites','each sent KOT shows whether it was printed','floor tiles show days after 24 hours and keep bill-printed, food-ready and running distinct'],
- 'coupons.spec.cjs':['ticket bill dialog applies a valid coupon and shows the code on the bill','ticket bill dialog names invalid, inactive and below-minimum coupons','cashier discount limit does not block an owner coupon','owner can create, disable and list coupons for an outlet','cashier cannot open coupon management']
+ 'coupons.spec.cjs':['ticket bill dialog applies a valid coupon and shows the code on the bill','ticket bill dialog names invalid, inactive and below-minimum coupons','cashier discount limit does not block an owner coupon','owner can create, disable and list coupons for an outlet','cashier cannot open coupon management'],
+ 'corrections.spec.cjs':['manager can start a void from the bill dialog of an issued bill','invoice detail reprints the same bill number and accepts a correction request','a different manager can approve a pending correction']
 };
 const report=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 assert.deepEqual(report.errors,[],'Runner errors');
