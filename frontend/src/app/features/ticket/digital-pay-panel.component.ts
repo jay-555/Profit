@@ -32,7 +32,7 @@ import { DigitalDesk } from './digital-pay';
         }
         <label class="dp-amount">Amount (₹)
           <input data-amount inputmode="decimal" autocomplete="off" [value]="desk().amountText()" [disabled]="locked()"
-            (input)="desk().amount.set($any($event.target).value)" (keydown.enter)="$event.preventDefault(); record.emit()" />
+            (input)="amountTyped($any($event.target).value)" (keydown.enter)="$event.preventDefault(); record.emit()" />
         </label>
         @if (desk().amountMinor() === null && desk().amountText()) {
           <p class="dp-short" role="alert">Enter ₹0.01 to {{ desk().remainingMinor() / 100 | currency:'INR' }} with up to two decimal places.</p>
@@ -89,7 +89,14 @@ export class DigitalPayPanelComponent {
   readonly record = output<void>();
   readonly pickCard = output<'debit_card' | 'credit_card'>();
   readonly printChange = output<boolean>();
+  readonly amountEdited = output<void>();
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
+  amountTyped(value: string) {
+    if (this.locked()) return;
+    this.desk().amount.set(value);
+    this.amountEdited.emit();
+  }
 
   locked() { return this.busy() || !!this.desk().recovery() || !this.canCollect(); }
 

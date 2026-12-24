@@ -61,5 +61,18 @@ describe('Bill & Settle helpers', () => {
       desk.tender.set('1240');
       expect([desk.owedMinor(), desk.covered()]).toEqual([null, false]);
     });
+
+    it('takes a part cash amount and leaves the rest to collect', () => {
+      const desk = new CashDesk();
+      desk.ledger.set({ billId: 'b', status: 'issued', version: 1, totalMinor: 124000, paidMinor: 0, remainingMinor: 124000, payments: [] });
+      desk.setAmount(40000);
+      expect(desk.partPayment()).toBeTrue();
+      expect(desk.balanceAfter()).toBe(84000);
+      desk.tender.set('400');
+      expect(desk.covered()).toBeTrue();
+      expect(desk.changeMinor()).toBe(0);
+      desk.tender.set('500');
+      expect(desk.changeMinor()).toBe(10000);
+    });
   });
 });

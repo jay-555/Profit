@@ -136,20 +136,29 @@ public sealed class TableBillIntegrationTests
             var billed=Assert.IsType<BillReceipt>((await billing.ReceiptAsync(scope,billId,ct)).Data);
             Assert.Equal("SAVE10",billed.Bill.CouponCode);
             var ledger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,billId,ct)).Data);
+            async Task<SessionOrderSummary> Floor()=>Assert.Single(Assert.IsAssignableFrom<IEnumerable<SessionOrderSummary>>((await orders.SessionSummariesAsync(tenant,outlet,owner,[session],ct)).Data));
+            Assert.False((await Floor()).PartiallyPaid);
             var shortCash=await billing.SettleCashAsync(cashierScope,session,new(billId,ledger.Version,Guid.NewGuid(),total-100,total-100,Guid.NewGuid()),ct);
             Assert.Equal(("not_fully_paid",BillingOutcome.Conflict),(shortCash.ErrorCode,shortCash.Outcome));
             ledger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,billId,ct)).Data);
             Assert.Equal((0L,0),(ledger.PaidMinor,ledger.Payments.Count));
-            var cash=new SessionCashSettleRequest(billId,ledger.Version,Guid.NewGuid(),total,total+5000,Guid.NewGuid());
+            // A part payment leaves the bill open and marks the floor tile as partially paid.
+            var partPay=await billing.RecordAsync(cashierScope,new(billId,Guid.NewGuid(),ledger.Version,PaymentMethod.Upi,100,null),ct);
+            Assert.Equal(BillingOutcome.Created,partPay.Outcome);
+            Assert.Equal(total-100,partPay.Data!.RemainingMinor);
+            ledger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,billId,ct)).Data);
+            Assert.Equal(("partially_paid",100L,total-100),(ledger.Status,ledger.PaidMinor,ledger.RemainingMinor));
+            Assert.True((await Floor()).PartiallyPaid);
+            var cash=new SessionCashSettleRequest(billId,ledger.Version,Guid.NewGuid(),ledger.RemainingMinor,ledger.RemainingMinor+5000,Guid.NewGuid());
             var settledCash=await billing.SettleCashAsync(cashierScope,session,cash,ct);
             Assert.True(settledCash.Outcome==BillingOutcome.Success,$"settle cash {settledCash.Outcome} {settledCash.ErrorCode}");
-            Assert.Equal((total,5000L,0L),(settledCash.Data!.Payment.AmountMinor,settledCash.Data.Payment.ChangeMinor,settledCash.Data.Payment.RemainingMinor));
+            Assert.Equal((total-100,5000L,0L),(settledCash.Data!.Payment.AmountMinor,settledCash.Data.Payment.ChangeMinor,settledCash.Data.Payment.RemainingMinor));
             Assert.Equal(2,settledCash.Data.Settlement.CompletedOrders.Count);
             // Tapping again after a lost answer returns the same payment and settlement instead of collecting twice.
             var replay=await billing.SettleCashAsync(cashierScope,session,cash,ct);
             Assert.Equal(BillingOutcome.Success,replay.Outcome);
             Assert.Equal(settledCash.Data.Payment.Id,replay.Data!.Payment.Id);
-            Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=@b",("b",billId)))!);
+            Assert.Equal(2L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=@b",("b",billId)))!);
             Assert.Equal(0L,(long)(await Sql("SELECT count(*) FROM public.restaurant_orders WHERE session_id=@s AND status<>'completed'",("s",session)))!);
 
             // Tips and dues: the quick table pays part in cash (leaving a tip) and leaves the rest due against its customer.

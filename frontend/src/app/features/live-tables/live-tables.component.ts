@@ -81,7 +81,7 @@ export class LiveTablesComponent {
   }
   return counts;
  });
- tileLabel=(row:SessionOrderSummary)=>TILE_LABEL[tileState(row)];
+ tileLabel=(row:SessionOrderSummary)=>row.partiallyPaid?'Partially paid':TILE_LABEL[tileState(row)];
  readonly summaryMap=computed(()=>new Map((this.summaries()?.state==='ready'?this.summaries()?.rows??[]:[]).map(r=>[r.sessionId,r])));
  readonly orderTotals=computed(()=>this.summaries()?.state==='ready'?aggregateSummaries(this.sessionIds(),this.summaries()!.rows):null);
  readonly area=signal('');

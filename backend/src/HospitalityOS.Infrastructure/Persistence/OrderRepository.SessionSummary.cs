@@ -37,7 +37,8 @@ public sealed partial class OrderRepository
                     (SELECT count(*) FROM public.restaurant_kot_tickets k JOIN public.restaurant_orders ko ON ko.id=k.order_id AND ko.tenant_id=k.tenant_id AND ko.outlet_id=k.outlet_id
                         WHERE ko.session_id=a.id AND ko.status='confirmed' AND k.status='ready' AND k.tenant_id=@tenant AND k.outlet_id=@outlet),
                     (count(o.id) FILTER (WHERE o.status='completed')>0 OR EXISTS(SELECT 1 FROM public.restaurant_bills b WHERE b.session_id=a.id AND b.tenant_id=@tenant AND b.outlet_id=@outlet)),
-                    a.opened_at
+                    a.opened_at,
+                    EXISTS(SELECT 1 FROM public.restaurant_bills b WHERE b.session_id=a.id AND b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.status='partially_paid')
                 FROM active a LEFT JOIN orders o ON o.session_id=a.id
                 LEFT JOIN totals t ON t.order_id=o.id GROUP BY a.id,a.opened_at ORDER BY a.id
                 """);
@@ -46,7 +47,7 @@ public sealed partial class OrderRepository
             await using(var rd=await cmd.ExecuteReaderAsync(ct)){
                 while(await rd.ReadAsync(ct)){
                     if(rd.GetInt64(7)>0)return new(409,Error:"Unsupported visit currency or order status.");
-                    rows.Add(new(rd.GetGuid(0),"INR",rd.GetInt64(1),rd.GetInt64(2),rd.GetInt64(3),rd.GetInt64(4),rd.GetDecimal(5),rd.GetDecimal(6),rd.GetInt64(8),rd.GetBoolean(9),rd.GetFieldValue<DateTimeOffset>(10)));
+                    rows.Add(new(rd.GetGuid(0),"INR",rd.GetInt64(1),rd.GetInt64(2),rd.GetInt64(3),rd.GetInt64(4),rd.GetDecimal(5),rd.GetDecimal(6),rd.GetInt64(8),rd.GetBoolean(9),rd.GetFieldValue<DateTimeOffset>(10),rd.GetBoolean(11)));
                 }
             }
             return rows.Count!=ids.Length?new(404,Error:"Active visit not found."):new(200,rows);

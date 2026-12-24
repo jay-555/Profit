@@ -582,6 +582,87 @@ describe('Table bill step', () => {
       http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
     });
 
+    it('pays one bill with cash, UPI and card and shows the remaining balance after each payment', async () => {
+      await openIssued();
+      const cashAmount = el<HTMLInputElement>('[data-cash-amount]')!;
+      cashAmount.value = '400'; cashAmount.dispatchEvent(new Event('input')); await settle();
+      await typeIn('[data-tender]', '400');
+      expect(text()).toContain('Balance after this payment');
+      expect(action('settle')!.textContent).toContain('Record payment');
+      action('settle')!.click(); await settle();
+      const cash = http.expectOne(isPost('/bills/b9/payments'));
+      expect(cash.request.body).toEqual(jasmine.objectContaining({ method: 'cash', amountMinor: 40000, cashTenderedMinor: 40000 }));
+      cash.flush({}); await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({
+        status: 'partially_paid', version: 2, paidMinor: 40000, remainingMinor: 84000,
+        payments: [{ operationId: cash.request.body.operationId, method: 0, amountMinor: 40000, remainingMinor: 84000 }],
+      }));
+      await settle();
+      expect(text()).toContain('Partially paid');
+      expect(text()).toContain('Recorded payments');
+      expect(text()).toContain('To collect');
+      expect(fixture.componentInstance.dueMinor()).toBe(84000);
+      el<HTMLButtonElement>('[data-method="upi"]')!.click(); await settle();
+      await typeIn('[data-amount]', '400');
+      action('record-payment')!.click(); await settle();
+      const upi = http.expectOne(isPost('/bills/b9/payments'));
+      expect(upi.request.body).toEqual(jasmine.objectContaining({ method: 'upi', amountMinor: 40000 }));
+      upi.flush({}); await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({
+        status: 'partially_paid', version: 3, paidMinor: 80000, remainingMinor: 44000,
+        payments: [
+          { operationId: cash.request.body.operationId, method: 0, amountMinor: 40000, remainingMinor: 84000 },
+          { operationId: upi.request.body.operationId, method: 1, amountMinor: 40000, remainingMinor: 44000 },
+        ],
+      }));
+      await settle();
+      expect(fixture.componentInstance.dueMinor()).toBe(44000);
+      el<HTMLButtonElement>('[data-method="card"]')!.click(); await settle();
+      el<HTMLButtonElement>('[data-card="debit_card"]')!.click(); await settle();
+      expect(el<HTMLInputElement>('[data-amount]')!.value).toBe('440');
+      action('record-payment')!.click(); await settle();
+      const card = http.expectOne(isPost('/bills/b9/payments'));
+      expect(card.request.body).toEqual(jasmine.objectContaining({ method: 'debit_card', amountMinor: 44000 }));
+      card.flush({}); await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({
+        status: 'paid', version: 4, paidMinor: 124000, remainingMinor: 0,
+        payments: [
+          { operationId: cash.request.body.operationId, method: 0, amountMinor: 40000, remainingMinor: 84000 },
+          { operationId: upi.request.body.operationId, method: 1, amountMinor: 40000, remainingMinor: 44000 },
+          { operationId: card.request.body.operationId, method: 2, amountMinor: 44000, remainingMinor: 0 },
+        ],
+      }));
+      await settle();
+      http.expectOne(isPost('/sessions/s1/settle')).flush({});
+      await settle();
+      expect(fixture.componentInstance.stage()).toBe('paid');
+    });
+
+    it('splits the remaining balance into equal shares that add up to the total, including paise', async () => {
+      await openIssued();
+      const split = el<HTMLSelectElement>('[data-split]')!;
+      split.value = '3'; split.dispatchEvent(new Event('change')); await settle();
+      expect(text()).toContain('Share 1');
+      expect(text()).toContain('Share 2');
+      expect(text()).toContain('Share 3');
+      expect(fixture.componentInstance.shares()).toEqual([41334, 41333, 41333]);
+      expect(fixture.componentInstance.shares().reduce((a, b) => a + b, 0)).toBe(124000);
+      expect(el<HTMLInputElement>('[data-cash-amount]')!.value).toBe('413.34');
+      await typeIn('[data-tender]', '413.34');
+      action('settle')!.click(); await settle();
+      const first = http.expectOne(isPost('/bills/b9/payments'));
+      expect(first.request.body.amountMinor).toBe(41334);
+      first.flush({}); await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({
+        status: 'partially_paid', version: 2, paidMinor: 41334, remainingMinor: 82666,
+        payments: [{ operationId: first.request.body.operationId, method: 0, amountMinor: 41334, remainingMinor: 82666 }],
+      }));
+      await settle();
+      expect(fixture.componentInstance.splitCount()).toBe(2);
+      expect(fixture.componentInstance.shares()).toEqual([41333, 41333]);
+      expect(el<HTMLInputElement>('[data-cash-amount]')!.value).toBe('413.33');
+    });
+
     it('records UPI from the keyboard with Enter on the amount', async () => {
       await openIssued();
       el<HTMLButtonElement>('[data-method="upi"]')!.focus();

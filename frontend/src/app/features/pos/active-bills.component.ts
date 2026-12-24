@@ -11,7 +11,7 @@ import { PermissionService } from '../../core/auth/permission.service';
 
 const statuses: Record<string,string> = {
   draft: 'Draft', 'awaiting-kitchen': 'Awaiting kitchen', 'in-kitchen': 'In kitchen',
-  ready: 'Ready', served: 'Served', 'payment-due': 'To collect', 'partially-paid': 'Part-paid',
+  ready: 'Ready', served: 'Served', 'payment-due': 'To collect', 'partially-paid': 'Partially paid',
   paid: 'Paid', billing: 'Billing started'
 };
 

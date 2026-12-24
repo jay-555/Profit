@@ -117,8 +117,28 @@ export interface CashAttempt { operationId: string; expectedVersion: number; met
   dueOperationId?: string; }
 /** Cash takes the whole bill; Due leaves what the cash does not cover owing by the customer. */
 export type PayMode = 'cash' | 'due';
+/** One recorded payment as the bill dialog lists it. Extra fields are present on the live ledger. */
+export interface CashPaymentLine {
+  operationId: string;
+  method?: number | string;
+  amountMinor?: number;
+  remainingMinor?: number;
+  cashTenderedMinor?: number | null;
+  changeMinor?: number;
+  recordedAt?: string;
+}
 /** What the cash desk needs from a bill's payment ledger. */
-export interface CashLedger { billId: string; status: string; version: number; totalMinor: number; paidMinor: number; remainingMinor: number; payments: { operationId: string }[]; }
+export interface CashLedger { billId: string; status: string; version: number; totalMinor: number; paidMinor: number; remainingMinor: number; payments: CashPaymentLine[]; }
+
+/** Staff-facing name for a ledger payment method. */
+export function paymentMethodLabel(method: number | string | undefined): string {
+  if (method === 0 || method === 'cash') return 'Cash';
+  if (method === 1 || method === 'upi') return 'UPI';
+  if (method === 2 || method === 'debit_card') return 'Debit card';
+  if (method === 3 || method === 'credit_card') return 'Credit card';
+  if (method === 4 || method === 'due') return 'Due Amount';
+  return 'Payment';
+}
 export type CashOutcome =
   | { kind: 'recorded'; ledger: CashLedger; changeMinor: number | null; tipMinor?: number; dueMinor?: number }
   | { kind: 'refused' } | { kind: 'unknown' } | { kind: 'storage' } | { kind: 'invalid' };
@@ -167,7 +187,30 @@ export class CashDesk {
   /** Rupees of the change the guest left as a tip. */
   readonly tip = signal('');
 
+  /** Amount of this bill to take in cash now. Empty means the remaining balance. */
+  readonly amount = signal('');
   readonly dueMinor = computed(() => this.ledger()?.remainingMinor ?? 0);
+  readonly amountText = computed(() => {
+    const a = this.recovery();
+    return a ? (a.amountMinor / 100).toFixed(2) : this.amount();
+  });
+  /** Paise applied to the bill by this cash payment, or null when the typed amount is not valid. */
+  readonly amountMinor = computed(() => {
+    const a = this.recovery();
+    if (a) return a.amountMinor;
+    const remaining = this.dueMinor();
+    const typed = this.amount().trim();
+    const parsed = typed ? rupeesToMinor(typed) : remaining;
+    return parsed !== null && parsed > 0 && parsed <= remaining ? parsed : null;
+  });
+  readonly partPayment = computed(() => {
+    const amount = this.amountMinor();
+    return amount !== null && amount < this.dueMinor();
+  });
+  readonly balanceAfter = computed(() => {
+    const amount = this.amountMinor();
+    return amount === null ? null : this.dueMinor() - amount;
+  });
   readonly tenderText = computed(() => { const a = this.recovery(); return a ? (a.cashTenderedMinor / 100).toFixed(2) : this.tender(); });
   readonly tenderedMinor = computed(() => this.recovery()?.cashTenderedMinor ?? rupeesToMinor(this.tender()));
   readonly tipText = computed(() => { const a = this.recovery(); return a ? ((a.tipMinor ?? 0) ? ((a.tipMinor ?? 0) / 100).toFixed(2) : '') : this.tip(); });
@@ -177,13 +220,13 @@ export class CashDesk {
     const a = this.recovery();
     if (a) return a.cashTenderedMinor - a.amountMinor - (a.tipMinor ?? 0);
     if (this.mode() === 'due') return null;
-    const t = this.tenderedMinor(), d = this.dueMinor(), tip = this.tipMinor();
-    return t !== null && tip !== null && d > 0 && t >= d + tip ? t - d - tip : null;
+    const t = this.tenderedMinor(), d = this.amountMinor(), tip = this.partPayment() ? 0 : this.tipMinor();
+    return t !== null && d !== null && tip !== null && d > 0 && t >= d + tip ? t - d - tip : null;
   });
   readonly shortMinor = computed(() => {
     if (this.mode() === 'due' || this.recovery()) return null;
-    const t = this.tenderedMinor(), d = this.dueMinor(), tip = this.tipMinor() ?? 0;
-    return t !== null && d > 0 && t < d + tip ? d + tip - t : null;
+    const t = this.tenderedMinor(), d = this.amountMinor(), tip = this.partPayment() ? 0 : (this.tipMinor() ?? 0);
+    return t !== null && d !== null && d > 0 && t < d + tip ? d + tip - t : null;
   });
   /** In Due mode: the cash paid now (empty means none) and what is left owing. Null when the cash is not a valid part. */
   readonly cashNowMinor = computed(() => { const t = this.tender().trim(); return t ? rupeesToMinor(t) : 0; });
@@ -194,7 +237,7 @@ export class CashDesk {
     const now = this.cashNowMinor(), d = this.dueMinor();
     return now !== null && d > 0 && now < d ? d - now : null;
   });
-  readonly noteOptions = computed(() => { const d = this.dueMinor(); return d > 0 ? [d, ...quickNotes(d)] : []; });
+  readonly noteOptions = computed(() => { const d = this.amountMinor() ?? this.dueMinor(); return d > 0 ? [d, ...quickNotes(d)] : []; });
   /** Enough cash typed to settle (or, in Due mode, a valid part with the rest owing), or nothing left to collect. */
   readonly covered = computed(() => {
     const l = this.ledger();
@@ -206,7 +249,12 @@ export class CashDesk {
   });
 
   setTender(amountMinor: number) { this.tender.set((amountMinor / 100).toFixed(amountMinor % 100 ? 2 : 0)); }
-  setMode(mode: PayMode) { if (this.recovery()) return; this.mode.set(mode); this.tender.set(''); this.tip.set(''); }
+  setAmount(amountMinor: number) { if (this.recovery()) return; this.amount.set((amountMinor / 100).toFixed(amountMinor % 100 ? 2 : 0)); }
+  prefillAmount(amountMinor: number) {
+    if (this.recovery()) return;
+    this.amount.set(amountMinor > 0 ? (amountMinor / 100).toFixed(amountMinor % 100 ? 2 : 0) : '');
+  }
+  setMode(mode: PayMode) { if (this.recovery()) return; this.mode.set(mode); this.tender.set(''); this.tip.set(''); this.amount.set(''); }
   /** The whole change becomes the tip. */
   keepChangeAsTip() {
     const t = this.tenderedMinor(), d = this.dueMinor();
@@ -249,7 +297,7 @@ export class CashDesk {
     if (!validCashLedger(ledger, current.billId)) throw new Error('ledger');
     this.ledger.set(ledger);
     if (!ledger.payments.some(p => p.operationId === attempt.operationId)) return { kind: 'unknown' };
-    this.forget(key); this.tender.set(''); this.tip.set(''); this.mode.set('cash');
+    this.forget(key); this.tender.set(''); this.tip.set(''); this.amount.set(''); this.mode.set('cash');
     return { kind: 'recorded', ledger, changeMinor: attempt.amountMinor ? attempt.cashTenderedMinor - attempt.amountMinor - (attempt.tipMinor ?? 0) : null,
       tipMinor: attempt.tipMinor ?? 0, dueMinor: attempt.dueMinor ?? 0 };
   }
@@ -261,7 +309,8 @@ export class CashDesk {
       const owed = this.owedMinor() ?? -1, now = this.cashNowMinor() ?? -1;
       return { ...base, amountMinor: now, cashTenderedMinor: now, dueMinor: owed, ...(now > 0 ? { dueOperationId: crypto.randomUUID() } : {}) };
     }
-    const tip = this.tipMinor() ?? -1;
-    return { ...base, amountMinor: current.remainingMinor, cashTenderedMinor: this.tenderedMinor() ?? -1, ...(tip ? { tipMinor: tip } : {}) };
+    const amount = this.amountMinor() ?? -1;
+    const tip = amount < current.remainingMinor ? 0 : (this.tipMinor() ?? -1);
+    return { ...base, amountMinor: amount, cashTenderedMinor: this.tenderedMinor() ?? -1, ...(tip ? { tipMinor: tip } : {}) };
   }
 }
