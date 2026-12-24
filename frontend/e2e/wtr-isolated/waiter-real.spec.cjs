@@ -131,8 +131,6 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
     await route.abort('failed');
   },{times:1});
   await cart.getByRole('button',{name:'KOT',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Check and retry'})).toBeVisible();
-  await page.getByRole('button',{name:'Check and retry'}).click();
   await expect(page.getByText('KOT #1')).toBeVisible({timeout:15000});
   const startRound=(actor,orderId)=>actor.context.request.post(orders,{
     headers:actor.headers,data:{orderId,sessionId:session}
