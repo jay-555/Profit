@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { CurrencyPipe } from '@angular/common';
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { extractApiErrorInfo } from '../../core/http/error.interceptor';
+import { extractApiErrorInfo, SKIP_UNAUTHORIZED_REDIRECT } from '../../core/http/error.interceptor';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
@@ -22,6 +22,36 @@ export function countedMinor(value: string): number | null {
   return Number(whole) * 100 + Number(part.padEnd(2, '0'));
 }
 
+export function shiftCloseFailure(error: unknown): { message: string; supportRef: string | null } {
+  if (error instanceof HttpErrorResponse) {
+    const info = extractApiErrorInfo(error);
+    const supportRef = info.traceId;
+    if (error.status === 0) {
+      return { message: 'Shift close is offline. Check the connection, then tap Retry.', supportRef: null };
+    }
+    if (error.status === 401 || error.status === 403) {
+      return { message: "You don't have access to this outlet's close.", supportRef };
+    }
+    if (error.status === 503) {
+      if (info.code === 'schema_unavailable' || /database update|schema unavailable/i.test(info.message)) {
+        return { message: 'Shift close needs a database update.', supportRef };
+      }
+      if (info.code === 'database_unavailable' || /cannot reach the database|temporarily unavailable/i.test(info.message)) {
+        return { message: 'Shift close cannot reach the database right now. Tap Retry in a moment.', supportRef };
+      }
+      return { message: info.message || 'Shift close is unavailable right now. Tap Retry.', supportRef };
+    }
+    if (error.status === 400) {
+      return { message: info.message || 'Counted cash cannot be negative.', supportRef };
+    }
+    return { message: 'Shift close could not be loaded. Tap Retry.', supportRef };
+  }
+  if (error instanceof Error && error.name === 'TimeoutError') {
+    return { message: 'Shift close took too long to load. Tap Retry.', supportRef: null };
+  }
+  return { message: 'Shift close could not be loaded. Tap Retry.', supportRef: null };
+}
+
 @Component({
   selector: 'app-shift-close',
   standalone: true,
@@ -36,7 +66,13 @@ export function countedMinor(value: string): number | null {
     <label>Cash counted (₹)<input class="desk-input" [value]="counted()" (input)="counted.set($any($event.target).value)" /></label>
     <button type="button" (click)="load()">Calculate variance</button>
     @if (loading()) { <p role="status">Loading the outlet close…</p> }
-    @if (error()) { <p role="alert" class="desk-alert is-error">{{ error() }}</p> }
+    @if (error()) {
+      <div role="alert" class="desk-alert is-error">
+        <p>{{ error() }}</p>
+        <button type="button" (click)="load()" [disabled]="loading()">Retry</button>
+        @if (supportRef()) { <p class="book-note">Support reference {{ supportRef() }}</p> }
+      </div>
+    }
     @if (report(); as close) {
       <section aria-label="Shift close totals">
         <p>Tender total <strong>{{ close.tenderTotalMinor / 100 | currency:'INR' }}</strong></p>
@@ -63,6 +99,7 @@ export class ShiftCloseComponent {
   readonly counted = signal('');
   readonly report = signal<Report | null>(null);
   readonly error = signal('');
+  readonly supportRef = signal<string | null>(null);
   readonly loading = signal(false);
   readonly scope = computed(() => {
     const tenantId = this.tenants.activeTenantId();
@@ -78,23 +115,23 @@ export class ShiftCloseComponent {
     if (!scope) return;
     const counted = this.counted().trim();
     const cash = counted ? countedMinor(counted) : null;
-    if (counted && cash === null) { this.error.set('Enter counted cash in rupees, with up to two decimal places.'); return; }
+    if (counted && cash === null) { this.error.set('Enter counted cash in rupees, with up to two decimal places.'); this.supportRef.set(null); return; }
     this.loading.set(true);
     this.error.set('');
+    this.supportRef.set(null);
     try {
       const params: Record<string, string> = { date: this.date() };
       if (cash !== null) params['cashCountedMinor'] = String(cash);
       const body = await firstValueFrom(this.http.get<{ report: Report }>(`${environment.apiBaseUrl}/tenants/current/reports/shift-close`, {
-        params, headers: { 'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId }
+        params, headers: { 'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId },
+        context: new HttpContext().set(SKIP_UNAUTHORIZED_REDIRECT, true)
       }).pipe(timeout(15000)));
       this.report.set(body.report);
     } catch (e) {
       this.report.set(null);
-      this.error.set(e instanceof HttpErrorResponse && e.status === 0
-        ? 'Shift close is offline. Refresh when the connection returns.'
-        : e instanceof HttpErrorResponse && [401, 403].includes(e.status)
-          ? 'Shift close access denied.'
-          : extractApiErrorInfo(e).message || 'Shift close is unavailable. Refresh to retry.');
+      const failure = shiftCloseFailure(e);
+      this.error.set(failure.message);
+      this.supportRef.set(failure.supportRef);
     } finally { this.loading.set(false); }
   }
 }
