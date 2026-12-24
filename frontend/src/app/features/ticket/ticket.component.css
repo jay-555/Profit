@@ -51,6 +51,11 @@
 .tk-cancelled { list-style: none; margin: 6px 0 0; padding: 0; font-size: .85rem; color: var(--ink-tertiary, #5E6480); }
 .tk-reprint { min-height: 32px; padding: 0 8px; margin-left: 4px; }
 .tk-round-head { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.tk-print { font-size: .75rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.tk-print[data-print="printed"] { background: var(--status-success-bg); color: var(--status-success-ink); }
+.tk-print[data-print="queued"] { background: var(--status-info-bg); color: var(--status-info-ink); }
+.tk-print[data-print="not_printed"], .tk-print[data-print="failed"] { background: var(--status-warning-bg); color: var(--status-warning-ink); }
+.tk-print[data-print="failed"] { background: var(--status-danger-bg); color: var(--status-danger-ink); }
 
 .tk-guests { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; color: var(--ink-secondary, #3A3F5C); }
 .tk-guests button { min-height: 34px; min-width: 34px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 0; }

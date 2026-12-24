@@ -142,6 +142,8 @@ export class TicketComponent {
   readonly canEditFavourites = computed(() => this.permissions.hasPermission('menu:manage'));
   readonly favouriteCount = computed(() => this.dishes().filter(d => this.favouriteIds().has(d.id)).length);
   private readonly savingFavourites = new Set<string>();
+  /** True after staff pick a category, so a late favourites reply does not jump the menu. */
+  private categoryChosen = false;
   readonly search = signal('');
   /** Enter opened a size, options or price dialog; clear the search after that dish is added. */
   private pendingSearchAdd = false;
@@ -221,6 +223,7 @@ export class TicketComponent {
       untracked(() => {
         if (session) void this.store.open(scope, session); else if (tableId) void this.store.openTable(scope, tableId); else void this.store.openNew(scope);
         this.favouritesAvailable.set(false); this.favouriteIds.set(new Set()); this.editingFavourites.set(false);
+        this.category.set(''); this.categoryChosen = false;
         this.loadMenu(scope, session);
         const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, () => void this.store.refresh(),
           () => void this.store.refresh(), () => void this.store.refresh(), () => void this.store.refresh());
@@ -301,7 +304,7 @@ export class TicketComponent {
   }
 
   // ---- adding dishes ----
-  pickCategory(id: string) { this.category.set(id); this.search.set(''); }
+  pickCategory(id: string) { this.categoryChosen = true; this.category.set(id); this.search.set(''); }
   /** Editing starts on the whole menu, so there is something to star. */
   toggleEditFavourites() {
     const editing = !this.editingFavourites();
@@ -336,6 +339,8 @@ export class TicketComponent {
         this.favouritesAvailable.set(available);
         this.favouriteIds.set(new Set(available ? r.itemIds : []));
         if (!available) { this.editingFavourites.set(false); if (this.category() === FAVOURITES) this.category.set(''); }
+        // Open on Favourites when this outlet has some, unless staff already picked a category.
+        else if (!this.categoryChosen && r.itemIds.length) this.category.set(FAVOURITES);
       });
   }
   tapDish(dish: CustomDish) {
@@ -472,9 +477,20 @@ export class TicketComponent {
 
   // ---- reprinting ----
   prints(round: TicketRound) { return round.prints.reduce((sum, p) => sum + p.jobs, 0); }
+  /** Printed, Print queued, Print failed, or Not printed. Always shown so a missed slip is obvious. */
+  printState(round: TicketRound): 'printed' | 'queued' | 'failed' | 'not_printed' {
+    if (!round.prints.length || round.prints.every(p => p.jobs === 0)) return 'not_printed';
+    if (round.prints.some(p => p.lastStatus === 'failed')) return 'failed';
+    if (round.prints.every(p => p.lastStatus === 'printed')) return 'printed';
+    return 'queued';
+  }
   printLabel(round: TicketRound) {
-    const jobs = round.prints.length ? Math.max(...round.prints.map(p => p.jobs)) : 0;
-    return jobs === 0 ? '' : jobs === 1 ? 'Print queued' : `Printed ${jobs} times`;
+    const state = this.printState(round);
+    if (state === 'not_printed') return 'Not printed';
+    if (state === 'failed') return 'Print failed';
+    if (state === 'queued') return 'Print queued';
+    const jobs = Math.max(...round.prints.map(p => p.jobs));
+    return jobs > 1 ? `Printed ${jobs} times` : 'Printed';
   }
   async reprint(round: TicketRound) {
     let ok = true;
