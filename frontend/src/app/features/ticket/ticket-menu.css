@@ -24,6 +24,7 @@
 .tk-dish:hover:not(:disabled) { border-color: var(--accent-primary, #3B3FB0); }
 .tk-dish:disabled { opacity: .55; cursor: not-allowed; }
 .tk-dish-name { font-weight: 600; overflow-wrap: anywhere; }
+.tk-code { display: block; font-weight: 500; font-size: .75rem; color: var(--ink-tertiary, #5E6480); letter-spacing: .02em; }
 .tk-dish-meta { font-size: .8rem; color: var(--ink-tertiary, #5E6480); }
 .tk-diet { display: inline-block; width: 11px; height: 11px; margin-right: 3px; border: 1.5px solid currentColor; border-radius: 2px; vertical-align: -1px; background: radial-gradient(currentColor 38%, transparent 42%); }
 .tk-diet[data-diet="veg"], .tk-diet[data-diet="vegan"] { color: var(--food-veg); }

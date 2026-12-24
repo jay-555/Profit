@@ -62,6 +62,8 @@ describe('Order menu browsing', () => {
     expect(result.items.length).toBe(1);
     expect(result.items[0].price).toBe(0);
     expect(result.items[0].available).toBeFalse();
+    expect(result.items[0].shortCode).toBeNull();
+    expect(browseMenu([category], [{ ...item, shortCode: 'DAL', outletOverrides: [] }], scope).items[0].shortCode).toBe('DAL');
     const available={...item,outletOverrides:[]};
     const variant={id:'v',tenantId:'t',menuItemId:'i',name:'Large',price:150,costPrice:0,sku:null,sortOrder:0,isAvailable:true};
     const withVariant={...available,variants:[variant]};

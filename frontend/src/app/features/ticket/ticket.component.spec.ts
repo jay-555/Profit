@@ -30,7 +30,7 @@ describe('Table ticket screen', () => {
     lines: [{ itemId: 'it1', menuItemId: 'i1', variantId: null, itemName: 'Dal Tadka', variantName: null, quantity: 2, notes: null, modifiers: [], modifierOptionIds: [], lineTotal: 240, kitchenStatus: status }],
     cancellations: [{ itemId: 'it0', itemName: 'Masala Chaas', quantity: 1, reasonCode: 'changed_mind', note: null, outcome: 'no_charge', kitchenStatus: 'queued', at: '2026-12-20T10:00:00Z', requestedBy: 'u' }] });
 
-  async function open(kitchenStatus = '', extra: unknown[] = [], menuFailure = 0) {
+  async function open(kitchenStatus = '', extra: unknown[] = [], menuFailure = 0, menu?: { items?: unknown[]; prices?: unknown }) {
     grants.set(grants());
     TestBed.configureTestingModule({
       imports: [TicketComponent],
@@ -55,8 +55,8 @@ describe('Table ticket screen', () => {
       return;
     }
     http.expectOne(r => r.url.endsWith('/menu/categories')).flush([category]);
-    http.expectOne(r => r.url.endsWith('/menu/items')).flush([item('i1', 'Dal Tadka'), item('i2', 'Sold Out Curry', { isAvailable: false }), item('i3', 'Fresh Fish', { basePrice: 0, isOpenPrice: true })]);
-    http.expectOne(r => r.url.endsWith('/orders/effective-prices')).flush({ variants: [], options: [] });
+    http.expectOne(r => r.url.endsWith('/menu/items')).flush(menu?.items ?? [item('i1', 'Dal Tadka'), item('i2', 'Sold Out Curry', { isAvailable: false }), item('i3', 'Fresh Fish', { basePrice: 0, isOpenPrice: true })]);
+    http.expectOne(r => r.url.endsWith('/orders/effective-prices')).flush(menu?.prices ?? { variants: [], options: [] });
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -125,6 +125,90 @@ describe('Table ticket screen', () => {
     c.pickCategory('');
     expect(c.search()).toBe('');
     expect(c.visible().length).toBe(3);
+  });
+
+  const codedMenu = {
+    items: [
+      item('i1', 'Dal Tadka', { shortCode: '12' }),
+      item('i2', 'Paneer Tikka', { shortCode: 'PTK' }),
+      item('i3', 'PTK Platter', { shortCode: 'PLT' }),
+      item('i4', 'Masala Dosa', { shortCode: 'MD', variants: [{ id: 'v1', tenantId: 't', menuItemId: 'i4', name: 'Regular', price: 90, costPrice: 0, sku: null, sortOrder: 0, isAvailable: true }] }),
+      item('i5', 'Fresh Fish', { shortCode: 'FF', basePrice: 0, isOpenPrice: true }),
+    ],
+    prices: { variants: [{ id: 'v1', price: 90, isAvailable: true }], options: [] },
+  };
+  const typeSearch = (value: string) => {
+    const input = (fixture.nativeElement as HTMLElement).querySelector('.tk-search') as HTMLInputElement;
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    return input;
+  };
+  const pressEnter = (input: HTMLInputElement) => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    fixture.detectChanges();
+  };
+
+  it('lists an exact short-code match first, ignoring case', async () => {
+    await open('', [], 0, codedMenu);
+    typeSearch('ptk');
+    expect(fixture.componentInstance.visible().map(d => d.name)).toEqual(['Paneer Tikka', 'PTK Platter']);
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('PTK');
+  });
+
+  it('adds the top exact-code match with quantity 1 when Enter is pressed, then clears and focuses search', async () => {
+    await open('', [], 0, codedMenu);
+    const input = typeSearch('ptk');
+    pressEnter(input);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.store.cart().lines.map(l => ({ name: l.name, quantity: l.quantity }))).toEqual([{ name: 'Paneer Tikka', quantity: 1 }]);
+    expect(fixture.componentInstance.search()).toBe('');
+    expect(input.value).toBe('');
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('adds a numeric short code with Enter', async () => {
+    await open('', [], 0, codedMenu);
+    pressEnter(typeSearch('12'));
+    expect(fixture.componentInstance.store.cart().lines[0]?.name).toBe('Dal Tadka');
+  });
+
+  it('opens the options dialog on Enter when the dish needs a size', async () => {
+    await open('', [], 0, codedMenu);
+    pressEnter(typeSearch('md'));
+    expect(fixture.componentInstance.choice()?.dish.name).toBe('Masala Dosa');
+    expect(fixture.componentInstance.store.cart().lines.length).toBe(0);
+    expect(fixture.componentInstance.search()).toBe('md');
+    (Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(b => b.textContent?.trim().startsWith('Add ·')) as HTMLButtonElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.store.cart().lines[0]?.name).toBe('Masala Dosa');
+    expect(fixture.componentInstance.search()).toBe('');
+    expect(document.activeElement).toBe((fixture.nativeElement as HTMLElement).querySelector('.tk-search'));
+  });
+
+  it('opens the price dialog on Enter when the dish has an open price', async () => {
+    await open('', [], 0, codedMenu);
+    pressEnter(typeSearch('ff'));
+    expect(fixture.componentInstance.choice()?.dish.name).toBe('Fresh Fish');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Price for one');
+    expect(fixture.componentInstance.store.cart().lines.length).toBe(0);
+  });
+
+  it('adds the only name match on Enter when no short code is exact', async () => {
+    await open('', [], 0, codedMenu);
+    pressEnter(typeSearch('dal'));
+    expect(fixture.componentInstance.store.cart().lines[0]?.name).toBe('Dal Tadka');
+    expect(fixture.componentInstance.search()).toBe('');
+  });
+
+  it('does not add on Enter when several dishes match the name and no code is exact', async () => {
+    await open('', [], 0, codedMenu);
+    pressEnter(typeSearch('a'));
+    expect(fixture.componentInstance.store.cart().lines.length).toBe(0);
+    expect(fixture.componentInstance.search()).toBe('a');
   });
 
   it('says which menu call was refused when a login cannot read the menu', async () => {
