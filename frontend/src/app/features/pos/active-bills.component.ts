@@ -211,8 +211,8 @@ export class ActiveBillsComponent {
       this.panelError.set('Send or discard unsent items before settling this bill.');
       return;
     }
-    await this.router.navigate(['/pos/session', row.sessionId], {
-      queryParams: { outlet: this.scope().outletId, order: row.orderId, section, bill: 1 }
+    await this.router.navigate(['/ticket/session', row.sessionId], {
+      queryParams: section === 'billing' ? { outlet: this.scope().outletId, bill: 1 } : { outlet: this.scope().outletId }
     });
   }
   async applyCoupon() {
@@ -233,8 +233,11 @@ export class ActiveBillsComponent {
         this.couponNotice.set('This bill is below the coupon minimum.');
         return;
       }
-      sessionStorage.setItem(this.couponKey(), JSON.stringify(offer));
-      this.couponNotice.set(`Coupon ${offer.code} is ready. Open billing to preview the discounted total.`);
+      this.couponNotice.set(`Coupon ${offer.code} is ready. Opening the bill to preview the discounted total.`);
+      const row = this.selected();
+      if (row) await this.router.navigate(['/ticket/session', row.sessionId], {
+        queryParams: { outlet: this.scope().outletId, bill: 1, coupon: offer.code }
+      });
     } catch (error) {
       const detail = error && typeof error === 'object' && 'error' in error ? (error as { error?: { detail?: string; code?: string } }).error : null;
       if (detail?.code === 'coupon_inactive' || detail?.detail === 'This coupon is no longer active.')
@@ -286,15 +289,11 @@ export class ActiveBillsComponent {
   freeTables() {
     return this.tables().filter(table => table.status === 'available');
   }
-  couponKey() {
-    const row = this.selected();
-    return row ? `hos_coupon_v1:${this.scope().tenantId}:${this.scope().outletId}:${row.orderId}` : '';
-  }
   async openCustomer() {
     const row = this.selected();
     if (!row) return;
-    await this.router.navigate(['/pos/session', row.sessionId], {
-      queryParams: { outlet: this.scope().outletId, order: row.orderId, section: 'customer', bill: 1 }
+    await this.router.navigate(['/ticket/session', row.sessionId], {
+      queryParams: { outlet: this.scope().outletId }
     });
   }
   async markServed(ticket: KitchenTicket) {

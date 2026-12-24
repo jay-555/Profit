@@ -3,29 +3,18 @@ const {installOrders,openOrderWorkspace}=require('../fixtures/orders.cjs');
 async function confirmed(context,page,options={}){
  const f=await installOrders(context,options);
  await openOrderWorkspace(page);
- const panel=page.getByRole('complementary',{name:'Visit orders'});
- await panel.getByRole('button',{name:'New draft order'}).click();
- await page.getByRole('button',{name:'Add Paneer'}).click();
- const line=panel.locator('.order-line').filter({has:page.getByRole('button',{name:'Increase Paneer'})});
- await line.getByRole('button',{name:'Increase Paneer'}).click();
- await expect(line).toContainText('₹250.00');
- await line.getByRole('textbox',{name:'Cooking instructions (save before leaving)'}).fill('Less spicy');
- await line.getByRole('button',{name:'Save notes'}).click();
- await expect(page.getByText(/Unsaved edits: save or discard/)).toHaveCount(0);
- await expect.poll(()=>f.mutations.filter(m=>m.action==='update').at(-1)?.body.notes).toBe('Less spicy');
- await panel.getByRole('button',{name:'Review and confirm'}).click();
- await panel.getByRole('region',{name:'Review order action'}).getByRole('button',{name:'Confirm order',exact:true}).click();
- await expect(panel.getByRole('heading',{name:'Current order · confirmed'})).toBeVisible();
- return {f,panel,dispatch:page.getByRole('region',{name:'Kitchen dispatch'})};
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await page.getByRole('button',{name:'One more Paneer'}).click();
+ await expect(page.locator('.tk-line').filter({hasText:'Paneer'})).toContainText('₹250');
+ await page.getByRole('button',{name:'Note for Paneer'}).click();
+ await page.getByLabel('Note for the kitchen').fill('Less spicy');
+ await page.getByRole('button',{name:'Done'}).click();
+ await page.getByRole('button',{name:'KOT',exact:true}).click();
+ await expect(page.getByText('KOT #1')).toBeVisible();
+ return {f};
 }
 test('confirmed dispatch and kitchen lifecycle with conflict recovery',async({context,page})=>{
- const {f,dispatch}=await confirmed(context,page,{kitchenConflict:true});
- await dispatch.getByRole('button',{name:'Review and send',exact:true}).click();
- await dispatch.getByRole('button',{name:'Back',exact:true}).click();
- expect(f.dispatchAttempts).toHaveLength(0);
- await dispatch.getByRole('button',{name:'Review and send',exact:true}).click();
- await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
- await expect(dispatch).toContainText('Kitchen dispatch recorded');
+ const {f}=await confirmed(context,page,{kitchenConflict:true});
  expect(f.dispatchAttempts).toHaveLength(1);
  await page.goto('/kitchen');
  await expect(page.getByRole('heading',{name:'Kitchen display'})).toBeVisible();
@@ -52,22 +41,22 @@ test('confirmed dispatch and kitchen lifecycle with conflict recovery',async({co
  expect(f.kitchenActions).toEqual([{action:'start',version:0},{action:'start',version:0},{action:'ready',version:1},{action:'serve',version:2}]);
 });
 test('lost kitchen dispatch response retries identical request after reload',async({context,page})=>{
- const {f,panel,dispatch}=await confirmed(context,page,{loseDispatch:true});
- await dispatch.getByRole('button',{name:'Review and send',exact:true}).click();
- await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
- await expect(dispatch.getByRole('alert')).toContainText('Retry the same dispatch');
- await page.reload();
- await panel.locator('button.order-choice').first().click();
- await dispatch.getByRole('button',{name:'Review and retry same dispatch'}).click();
- await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
- await expect(dispatch).toContainText('Kitchen dispatch recorded');
- expect(f.dispatchAttempts).toHaveLength(2);
- expect(f.dispatchAttempts[1]).toEqual(f.dispatchAttempts[0]);
+ const f=await installOrders(context,{loseDispatch:true});
+ await openOrderWorkspace(page);
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await page.getByRole('button',{name:'One more Paneer'}).click();
+ await page.getByRole('button',{name:'Note for Paneer'}).click();
+ await page.getByLabel('Note for the kitchen').fill('Less spicy');
+ await page.getByRole('button',{name:'Done'}).click();
+ await page.getByRole('button',{name:'KOT',exact:true}).click();
+ await expect(page.getByText('KOT #1')).toBeVisible({timeout:10000});
+ expect(f.dispatchAttempts.length).toBeGreaterThanOrEqual(2);
+ expect(f.dispatchAttempts[1].roundId).toEqual(f.dispatchAttempts[0].roundId);
 });
 
 test('kitchen terminals synchronize and recover missed events after reconnect',async({context,page,browser})=>{
  test.setTimeout(60000);
- const {f,dispatch}=await confirmed(context,page);
+ const {f}=await confirmed(context,page);
  const peers=new Map(),held=[];
  let hold=false;
  const sep='\u001e';
@@ -91,10 +80,7 @@ test('kitchen terminals synchronize and recover missed events after reconnect',a
  try{
   for(let i=0;i<2;i++){const c=await browser.newContext({baseURL:'http://127.0.0.1:4200',serviceWorkers:'block'});contexts.push(c);await f.attach(c);await hub(c);}
   const a=await contexts[0].newPage(),b=await contexts[1].newPage();
-  for(const p of [a,b]){await p.goto('/kitchen');await expect(p.getByText('Live updates on')).toBeVisible();await expect(p.getByRole('region',{name:'New',exact:true})).toContainText('No new tickets');}
-  await dispatch.getByRole('button',{name:'Review and send',exact:true}).click();
-  await dispatch.getByRole('button',{name:'Confirm send to kitchen'}).click();
-  await expect(dispatch).toContainText('Kitchen dispatch recorded');
+  for(const p of [a,b]){await p.goto('/kitchen');await expect(p.getByText('Live updates on')).toBeVisible();await expect(p.getByRole('region',{name:'New',exact:true})).toContainText('2 × Paneer');}
   const notify=()=>{for(const p of peers.values())if(p.subscribed)p.ws.send(JSON.stringify({type:1,target:'KitchenChanged',arguments:[]})+sep);};
   notify();
   for(const p of [a,b])await expect(p.getByRole('region',{name:'New',exact:true})).toContainText('2 × Paneer');

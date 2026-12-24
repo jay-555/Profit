@@ -201,7 +201,8 @@ export class TicketComponent {
     if (next < 1 || next > seats) return;
     if (await this.store.setGuests(next)) this.table.update(t => t && { ...t, guestCount: next });
   }
-  readonly billLink = computed(() => ['/pos/session', this.session()]);
+  readonly billLink = computed(() => ['/ticket/session', this.session()]);
+  readonly pendingCoupon = signal<string | null>(null);
 
   readonly lineTotal = lineTotal;
   reasonLabel = (code: string) => CANCEL_REASONS.find(r => r.code === code)?.label ?? code;
@@ -236,9 +237,14 @@ export class TicketComponent {
       untracked(() => {
         this.billAsked = true;
         this.billOpen.set(true);
-        // Drop the flag so closing the bill and refreshing the page does not open it again.
+        const coupon = this.query().get('coupon');
+        if (coupon) this.pendingCoupon.set(coupon);
+        // Drop the flags so closing the bill and refreshing the page does not open it again.
         const url = this.router.parseUrl(this.router.url);
-        if ('bill' in url.queryParams) { delete url.queryParams['bill']; void this.router.navigateByUrl(url, { replaceUrl: true }); }
+        let changed = false;
+        if ('bill' in url.queryParams) { delete url.queryParams['bill']; changed = true; }
+        if ('coupon' in url.queryParams) { delete url.queryParams['coupon']; changed = true; }
+        if (changed) void this.router.navigateByUrl(url, { replaceUrl: true });
       });
     });
     // The first KOT opened the table: move to the running table's own address so a refresh keeps working.

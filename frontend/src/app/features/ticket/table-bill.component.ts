@@ -75,8 +75,8 @@ export const BILL_BLOCKERS: Record<string, string> = {
     @switch (stage()) {
       @case ('loading') { <p class="tb-muted" role="status">Checking the table…</p> }
       @case ('old') {
-        <p class="tb-note">One-bill checkout is not available for this table. It was opened before one-bill checkout was switched on, or the server has not been updated and restarted. Until then it is billed one KOT at a time.</p>
-        <a class="tb-btn" [routerLink]="['/pos/session', session()]" [queryParams]="{ outlet: scope().outletId, bill: 1 }">Open classic checkout</a>
+        <p class="tb-note">This table was opened before one-bill checkout, so it is billed one KOT at a time. Newer tables use this bill dialog.</p>
+        <a class="tb-btn" [routerLink]="['/pos/session', session()]" [queryParams]="{ outlet: scope().outletId, legacy: 1 }">Bill this older table</a>
       }
       @case ('blocked') {
         <p class="tb-note" role="alert">{{ message() }}</p>
@@ -255,6 +255,8 @@ export class TableBillComponent implements OnInit {
   readonly tableId = input<string | null>(null);
   /** A takeaway token is closed instead of a table once settled. */
   readonly takeaway = input(false);
+  /** Coupon chosen on Active bills, applied once the itemised bill is ready. */
+  readonly startCoupon = input<string | null>(null);
   readonly closed = output<void>();
   readonly settled = output<void>();
   /** After a fresh settle, the host should return to the floor or takeaway list. */
@@ -568,6 +570,8 @@ export class TableBillComponent implements OnInit {
       this.message.set(this.fail(e, 'Could not prepare the bill. Check the table and try again.'));
       if (e instanceof HttpErrorResponse && e.status === 409) { this.stage.set('blocked'); }
     } finally { if (this.alive) this.busy.set(false); }
+    const pending = this.startCoupon();
+    if (this.alive && pending && this.stage() === 'review' && this.preview() && !this.couponCode()) await this.applyCoupon(pending);
   }
 
   /** The owner's limit, shown next to the discount box. The server enforces it either way, so a failure only hides the box for cashiers. */

@@ -136,7 +136,14 @@ public sealed partial class OrderRepository
             if (token > LiveDiningRepository.MaxTakeawayToken) return new(409, Error: "All takeaway tokens for today are used.");
 
             Guid session;
-            await using (var insert = Scoped(connection, transaction, tenant, outlet, $"""
+            var consolidated = string.Equals(configuration[$"Billing:Policies:{tenant:D}:{outlet:D}:TableBillEnabled"], "true", StringComparison.OrdinalIgnoreCase);
+            await using (var insert = Scoped(connection, transaction, tenant, outlet, consolidated
+                ? $"""
+                INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,service_mode,token_number,service_date,opening_operation_id,billing_mode)
+                VALUES(@tenant,@outlet,NULL,1,@actor,'takeaway',@token,{TakeawayServiceDay},@operation,'session')
+                RETURNING id
+                """
+                : $"""
                 INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,service_mode,token_number,service_date,opening_operation_id)
                 VALUES(@tenant,@outlet,NULL,1,@actor,'takeaway',@token,{TakeawayServiceDay},@operation)
                 RETURNING id

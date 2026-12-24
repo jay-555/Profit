@@ -52,7 +52,7 @@ describe('TakeawayPanelComponent', () => {
     void f.componentInstance.open(); tick();
     expect(api.openTakeaway.calls.mostRecent().args[1]).toBe(first);
     expect(sessionStorage.getItem(key)).toBeNull();
-    expect(navigate).toHaveBeenCalledWith(['/pos/session', session], { queryParams: { outlet: 'outlet' } });
+    expect(navigate).toHaveBeenCalledWith(['/ticket/session', session], { queryParams: { outlet: 'outlet' } });
     f.destroy();
   }));
 });

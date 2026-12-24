@@ -84,6 +84,8 @@ describe('Active bills', () => {
     await render();
     expect(fixture.nativeElement.textContent).toContain('To collect');
     expect(fixture.nativeElement.textContent).toContain('Continue payment');
+    const pay: HTMLAnchorElement = fixture.nativeElement.querySelector('a[href*="/ticket/session/session-1"]');
+    expect(pay.getAttribute('href')).toContain('bill=1');
     expect(api.activeBills).toHaveBeenCalledWith(scope, '', true, null);
   });
 
@@ -116,13 +118,16 @@ describe('Active bills', () => {
     expect(fixture.nativeElement.textContent).toContain('Walk-in');
   });
 
-  it('opens bills in the classic billing screen, which needs bill=1', async () => {
-    const link: HTMLAnchorElement = fixture.nativeElement.querySelector('a[href*="/pos/session/session-1"]');
-    expect(link.getAttribute('href')).toContain('bill=1');
+  it('opens bills on the ticket, and payment or issued bills on the ticket bill dialog', async () => {
+    const draft: HTMLAnchorElement = fixture.nativeElement.querySelector('a[href*="/ticket/session/session-1"]');
+    expect(draft.getAttribute('href')).toContain('/ticket/session/session-1');
+    expect(draft.getAttribute('href')).not.toContain('bill=1');
     const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
     await fixture.componentInstance.select(page.rows[0]);
+    await fixture.componentInstance.openSection('cart');
+    expect(navigate).toHaveBeenCalledWith(['/ticket/session', 'session-1'], jasmine.objectContaining({ queryParams: jasmine.objectContaining({ outlet: 'north' }) }));
     await fixture.componentInstance.openCustomer();
-    expect(navigate).toHaveBeenCalledWith(['/pos/session', 'session-1'], jasmine.objectContaining({ queryParams: jasmine.objectContaining({ bill: 1 }) }));
+    expect(navigate).toHaveBeenCalledWith(['/ticket/session', 'session-1'], jasmine.objectContaining({ queryParams: jasmine.objectContaining({ outlet: 'north' }) }));
   });
 
   it('blocks settle while unsent items remain', async () => {
