@@ -16,6 +16,7 @@ export function receiptLayout(r: Receipt): ReceiptLayout {
     tradingName: r.sellerLegalName, outletName: null, phone: null, fssai: null,
     showGstin: true, showFssai: false, showAddress: true, showPhone: false, showLegalName: false,
     header: '', headerAlign: 'center', textSize: 'normal', showItemRate: true, showModifiers: true, showItemTax: false,
+    showCustomer: true, showDeliveryAddress: true,
   };
 }
 
@@ -72,6 +73,11 @@ export function renderBill(doc: Document, r: Receipt, width: number, statusLabel
   rule();
   row('Invoice', r.bill.billNumber, 'wrap');
   row('Date', new Date(r.bill.issuedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }), 'wrap');
+  if (layout.showCustomer !== false && (r.customerName || r.customerPhone)) {
+    if (r.customerName) row('Customer', r.customerName, 'wrap');
+    if (r.customerPhone) row('Phone', r.customerPhone, 'wrap');
+  }
+  if (layout.showDeliveryAddress !== false && r.deliveryAddress) row('Address', r.deliveryAddress, 'wrap');
   rule();
 
   const table = el('table'), head = el('tr'), columns = layout.showItemRate ? 4 : 3;

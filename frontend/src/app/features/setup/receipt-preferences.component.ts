@@ -31,7 +31,9 @@ export function sampleReceipt(setup: RestaurantSetup, p: ReceiptPreferences): Re
       showGstin: p.showGstin ?? true, showFssai: p.showFssai ?? true, showAddress: p.showAddress ?? false, showPhone: p.showPhone ?? false, showLegalName: p.showLegalName ?? false,
       header: p.header ?? '', headerAlign: p.headerAlign ?? 'center', textSize: p.textSize ?? 'normal',
       showItemRate: p.showItemRate ?? true, showModifiers: p.showModifiers ?? true, showItemTax: p.showItemTax ?? false,
+      showCustomer: p.showCustomer ?? true, showDeliveryAddress: p.showDeliveryAddress ?? true,
     },
+    customerName: 'Asha', customerPhone: '+919876543210', deliveryAddress: '44 Delivery Lane',
     bill: { id: 'sample', billNumber: (setup.invoicePrefix || 'POS') + '/SAMPLE', issuedAt: new Date().toISOString(), currency: 'INR', status: 'paid',
       totals: { subtotalMinor, discountMinor: 0, serviceMinor: 0, taxableMinor: subtotalMinor, taxMinor, roundingMinor: 0, totalMinor }, lines },
   };
@@ -53,6 +55,8 @@ export interface ReceiptPreferences {
   showItemRate?: boolean | null;
   showModifiers?: boolean | null;
   showItemTax?: boolean | null;
+  showCustomer?: boolean | null;
+  showDeliveryAddress?: boolean | null;
 }
 
 @Component({ selector: 'app-receipt-preferences', standalone: true, imports: [FormsModule, BillPaperComponent], templateUrl: './receipt-preferences.component.html', changeDetection: ChangeDetectionStrategy.Eager,
@@ -67,7 +71,9 @@ export class ReceiptPreferencesComponent implements OnInit {
     { key: 'showFssai', label: 'FSSAI licence number', defaultVisible: true },
     { key: 'showAddress', label: 'Outlet address', defaultVisible: false },
     { key: 'showPhone', label: 'Outlet phone number', defaultVisible: false },
-    { key: 'showLegalName', label: 'Legal name', defaultVisible: false }
+    { key: 'showLegalName', label: 'Legal name', defaultVisible: false },
+    { key: 'showCustomer', label: 'Customer name and phone', defaultVisible: true },
+    { key: 'showDeliveryAddress', label: 'Delivery address', defaultVisible: true }
   ] as const;
   readonly layoutFields = [
     { key: 'showItemRate', label: 'Rate of each item' },

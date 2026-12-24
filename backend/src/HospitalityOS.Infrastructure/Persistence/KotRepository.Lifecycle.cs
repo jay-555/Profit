@@ -81,7 +81,9 @@ public sealed partial class KotRepository
             int kotNumber=0;
             await using(var cmd=Sql("""
                 SELECT o.session_id,
-                       CASE WHEN to_jsonb(s)->>'service_mode'='takeaway'
+                       CASE WHEN to_jsonb(s)->>'service_mode'='delivery'
+                         THEN 'Delivery '||COALESCE(to_jsonb(s)->>'token_number','')
+                         WHEN to_jsonb(s)->>'service_mode'='takeaway'
                          THEN 'Token '||COALESCE(to_jsonb(s)->>'token_number','')
                          ELSE COALESCE((
                            SELECT string_agg(d.label, ', ' ORDER BY d.label)

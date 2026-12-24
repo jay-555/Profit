@@ -3,6 +3,9 @@ public sealed record LiveTableDto(Guid TableId, Guid AreaId, string AreaName, st
 /// <summary>An open or just-opened takeaway order: a dining session with no table, called out by its token.</summary>
 public sealed record TakeawayDto(Guid SessionId, int TokenNumber, DateOnly ServiceDate, DateTimeOffset OpenedAt, string? CustomerName);
 public sealed record TakeawayResult(int StatusCode, string? Error = null, TakeawayDto? Takeaway = null, bool Replayed = false);
+/// <summary>An open or just-opened delivery order: a dining session with no table, a daily number, customer and address.</summary>
+public sealed record DeliveryDto(Guid SessionId, int TokenNumber, DateOnly ServiceDate, DateTimeOffset OpenedAt, string? CustomerName, string? CustomerPhone, string? Address);
+public sealed record DeliveryResult(int StatusCode, string? Error = null, DeliveryDto? Delivery = null, bool Replayed = false);
 public sealed record LiveTableResult(int StatusCode, string? Error = null, ScopedOpeningReceipt? Receipt = null, bool Replayed = false);
 public sealed record ScopedOpeningReceipt(Guid OperationId, Guid TableId, Guid SessionId, long Version);
 public sealed record DiningCustomerInput(string? Phone, string? Name);
@@ -60,6 +63,14 @@ public interface ILiveDiningRepository
         => Task.FromException<IReadOnlyList<TakeawayDto>>(new LiveDiningUnavailableException());
     Task<TakeawayResult> CloseTakeawayAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)
         => Task.FromException<TakeawayResult>(new LiveDiningUnavailableException());
+    Task<DeliveryResult> OpenDeliveryAsync(Guid tenant, Guid outlet, Guid actor, Guid operationId, DiningCustomerInput? customer, string? address, CancellationToken ct)
+        => Task.FromException<DeliveryResult>(new LiveDiningUnavailableException());
+    Task<IReadOnlyList<DeliveryDto>> ReadDeliveriesAsync(Guid tenant, Guid outlet, Guid actor, CancellationToken ct)
+        => Task.FromException<IReadOnlyList<DeliveryDto>>(new LiveDiningUnavailableException());
+    Task<DeliveryResult> CloseDeliveryAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)
+        => Task.FromException<DeliveryResult>(new LiveDiningUnavailableException());
+    Task<DeliveryResult> SaveDeliveryAddressAsync(Guid tenant, Guid outlet, Guid actor, Guid session, string? address, CancellationToken ct)
+        => Task.FromException<DeliveryResult>(new LiveDiningUnavailableException());
 }
 /// <summary>Per outlet: hide the Customer button, show it, or require a customer before the bill. Never blocks a KOT.</summary>
 public static class CustomerCapture

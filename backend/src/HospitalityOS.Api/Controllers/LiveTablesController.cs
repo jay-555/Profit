@@ -294,6 +294,65 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         catch (LiveDiningUnavailableException) { return TakeawaySchemaMissing(); }
     }
 
+    private IActionResult DeliverySchemaMissing() => Problem(statusCode: 503, detail: "Delivery needs the delivery_orders database migration.");
+
+    [HttpGet("deliveries")] [RequirePermission(Permissions.TablesRead)]
+    public async Task<IActionResult> ReadDeliveries(CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        try { var rows = await repository.ReadDeliveriesAsync(t, o, u, ct); Response.Headers.CacheControl = "no-store"; return Ok(rows); }
+        catch (LiveDiningAccessException) { return Forbid(); }
+        catch (LiveDiningUnavailableException) { return DeliverySchemaMissing(); }
+    }
+
+    [HttpPost("deliveries")] [RequirePermission(Permissions.TablesManage)]
+    public async Task<IActionResult> OpenDelivery(DeliveryOpenRequest request, CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        if (request.OperationId is not Guid operation || operation == Guid.Empty) return Problem(statusCode: 400, detail: "An operation ID is required.");
+        try
+        {
+            var result = await repository.OpenDeliveryAsync(t, o, u, operation, request.Customer, request.Address, ct);
+            if (result.StatusCode == 200 && result.Delivery is { } delivery)
+            {
+                if (!result.Replayed) await notifier.AfterCommitAsync(t, o);
+                Response.Headers.CacheControl = "no-store";
+                return Ok(delivery);
+            }
+            return Problem(statusCode: result.StatusCode is >= 200 and < 300 ? 503 : result.StatusCode, detail: result.Error ?? "Delivery receipt unavailable.");
+        }
+        catch (LiveDiningAccessException) { return Forbid(); }
+        catch (LiveDiningUnavailableException) { return DeliverySchemaMissing(); }
+    }
+
+    [HttpPost("deliveries/{sessionId:guid}/close")] [RequirePermission(Permissions.TablesManage)]
+    public async Task<IActionResult> CloseDelivery(Guid sessionId, CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        try
+        {
+            var result = await repository.CloseDeliveryAsync(t, o, u, sessionId, ct);
+            if (result.StatusCode == 204) { if (!result.Replayed) await notifier.AfterCommitAsync(t, o); return NoContent(); }
+            return Problem(statusCode: result.StatusCode, detail: result.Error);
+        }
+        catch (LiveDiningAccessException) { return Forbid(); }
+        catch (LiveDiningUnavailableException) { return DeliverySchemaMissing(); }
+    }
+
+    [HttpPut("deliveries/{sessionId:guid}/address")] [RequirePermission(Permissions.TablesManage)]
+    public async Task<IActionResult> SaveDeliveryAddress(Guid sessionId, DeliveryAddressRequest request, CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        try
+        {
+            var result = await repository.SaveDeliveryAddressAsync(t, o, u, sessionId, request.Address, ct);
+            if (result.StatusCode == 200 && result.Delivery is { } delivery) { await notifier.AfterCommitAsync(t, o); return Ok(delivery); }
+            return Problem(statusCode: result.StatusCode, detail: result.Error);
+        }
+        catch (LiveDiningAccessException) { return Forbid(); }
+        catch (LiveDiningUnavailableException) { return DeliverySchemaMissing(); }
+    }
+
     private async Task<IActionResult> Change(Guid id,LiveTableRequest request,LiveTableAction action,CancellationToken ct)
     {
         if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
@@ -309,6 +368,8 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
 public sealed record ScopedOpeningRequest(Guid? OperationId, long? Version, int? GuestCount, DiningCustomerInput? Customer);
 public sealed record CustomerCaptureSetting(string? Mode);
 public sealed record TakeawayOpenRequest(Guid? OperationId, DiningCustomerInput? Customer = null);
+public sealed record DeliveryOpenRequest(Guid? OperationId, DiningCustomerInput? Customer = null, string? Address = null);
+public sealed record DeliveryAddressRequest(string? Address);
 public sealed record LiveTableRequest(long? Version,int? GuestCount,DiningCustomerInput? Customer = null);
 
 public sealed record LiveTableTransferRequest(Guid? DestinationTableId,long? SourceVersion,long? DestinationVersion);

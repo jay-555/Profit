@@ -117,7 +117,8 @@ public sealed partial class BillingRepository
                    t.receipt_show_gstin,t.receipt_show_fssai,t.receipt_show_address,t.receipt_show_phone,t.receipt_show_legal_name,
                    COALESCE(j->>'receipt_header',''),COALESCE(j->>'receipt_header_align','center'),COALESCE(j->>'receipt_text_size','normal'),
                    COALESCE((j->>'receipt_show_item_rate')::boolean,true),COALESCE((j->>'receipt_show_modifiers')::boolean,true),
-                   COALESCE((j->>'receipt_show_item_tax')::boolean,false)
+                   COALESCE((j->>'receipt_show_item_tax')::boolean,false),
+                   COALESCE((j->>'receipt_show_customer')::boolean,true),COALESCE((j->>'receipt_show_delivery_address')::boolean,true)
             FROM public.tenants t JOIN public.outlets o ON o.tenant_id=t.id CROSS JOIN LATERAL to_jsonb(t) j
             WHERE t.id=@tenant AND o.id=@outlet
             """,c,tx);
@@ -130,13 +131,15 @@ public sealed partial class BillingRepository
         string? Text(int i)=>rd.IsDBNull(i)?null:rd.GetString(i);
         return policy with {PaperWidth=width,Footer=footer,ShowPayment=rd.GetBoolean(2),Layout=new(Text(3),Text(4),Text(5),Text(6),
             rd.GetBoolean(7),rd.GetBoolean(8),rd.GetBoolean(9),rd.GetBoolean(10),rd.GetBoolean(11),
-            rd.GetString(12),rd.GetString(13),rd.GetString(14),rd.GetBoolean(15),rd.GetBoolean(16),rd.GetBoolean(17))};
+            rd.GetString(12),rd.GetString(13),rd.GetString(14),rd.GetBoolean(15),rd.GetBoolean(16),rd.GetBoolean(17),
+            rd.GetBoolean(18),rd.GetBoolean(19))};
     }
 
     public Task<BillingResult<BillReceipt>> ReceiptAsync(BillingScope scope,Guid billId,CancellationToken ct)
         => ReadBillAsync<BillReceipt>(scope,billId,async(c,tx,sql)=>{
             IssuedBill bill;ReceiptPolicy seller;
-            await using(var cmd=sql("SELECT policy_snapshot::text,receipt_snapshot::text,status,version FROM public.restaurant_bills WHERE id=@bill AND tenant_id=@tenant AND outlet_id=@outlet"))
+            string? customerName=null,customerPhone=null,deliveryAddress=null;
+            await using(var cmd=sql("SELECT policy_snapshot::text,receipt_snapshot::text,status,version,to_jsonb(b)->>'customer_name',to_jsonb(b)->>'customer_phone',to_jsonb(b)->>'delivery_address' FROM public.restaurant_bills b WHERE id=@bill AND tenant_id=@tenant AND outlet_id=@outlet"))
             await using(var rd=await cmd.ExecuteReaderAsync(ct)){
                 if(!await rd.ReadAsync(ct))return new(BillingOutcome.NotFound,ErrorCode:"bill_not_found");
                 var snapshot=rd.IsDBNull(0)?null:ReadInvoiceSnapshot(rd.GetString(0));
@@ -148,13 +151,16 @@ public sealed partial class BillingRepository
                 seller=json.RootElement.TryGetProperty("PaperWidth",out _)?policy:policy with {PaperWidth=80,Footer="",ShowPayment=true};
                 if(seller.PaperWidth is not (58 or 80)||seller.Footer is null||seller.Footer.Length>200||seller.Footer.Any(char.IsControl))return new(BillingOutcome.Unavailable,ErrorCode:"snapshot_unavailable");
                 bill=snapshot with {Status=rd.GetString(2),Version=rd.GetInt64(3)};
+                customerName=rd.IsDBNull(4)?null:rd.GetString(4);
+                customerPhone=rd.IsDBNull(5)?null:rd.GetString(5);
+                deliveryAddress=rd.IsDBNull(6)?null:rd.GetString(6);
             }
             var payments=new List<RecordedPayment>();
             await using(var cmd=sql("SELECT "+PaymentColumns+" FROM public.restaurant_bill_payments WHERE bill_id=@bill AND tenant_id=@tenant AND outlet_id=@outlet ORDER BY resulting_bill_version"))
             await using(var rd=await cmd.ExecuteReaderAsync(ct))while(await rd.ReadAsync(ct))payments.Add(ReadPayment(rd));
             var paid=payments.Sum(p=>p.AmountMinor);var total=bill.Totals.TotalMinor;
             if(!PaymentCalculator.ValidLedger(total,bill.Status,bill.Version,payments))return new(BillingOutcome.Unavailable,ErrorCode:"payment_record_unavailable");
-            return new(BillingOutcome.Success,new(bill,seller.SellerLegalName,seller.SellerAddress,seller.Gstin,seller.PaperWidth,seller.Footer,seller.ShowPayment,paid,total-paid,seller.ShowPayment?payments.ToArray():Array.Empty<RecordedPayment>(),payments.Where(p=>p.Method==PaymentMethod.Due).Sum(p=>p.AmountMinor),seller.Layout));
+            return new(BillingOutcome.Success,new(bill,seller.SellerLegalName,seller.SellerAddress,seller.Gstin,seller.PaperWidth,seller.Footer,seller.ShowPayment,paid,total-paid,seller.ShowPayment?payments.ToArray():Array.Empty<RecordedPayment>(),payments.Where(p=>p.Method==PaymentMethod.Due).Sum(p=>p.AmountMinor),seller.Layout,customerName,customerPhone,deliveryAddress));
         },ct);
 
     // Must be invoked inside the issuance transaction after authorization and outlet locking.

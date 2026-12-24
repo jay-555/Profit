@@ -114,7 +114,7 @@ public sealed partial class BillingRepository
             {
                 await using var close = Sql("""
                     UPDATE public.dining_sessions SET closed_at=now(), closed_by=@actor
-                    WHERE tenant_id=@tenant AND outlet_id=@outlet AND id=@session AND service_mode='takeaway' AND closed_at IS NULL
+                    WHERE tenant_id=@tenant AND outlet_id=@outlet AND id=@session AND service_mode IN ('takeaway','delivery') AND closed_at IS NULL
                       AND NOT EXISTS(SELECT 1 FROM public.restaurant_orders WHERE session_id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND status IN ('draft','confirmed'))
                     """, ("session", session));
                 await close.ExecuteNonQueryAsync(ct);

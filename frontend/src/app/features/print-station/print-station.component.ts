@@ -67,7 +67,7 @@ interface LogRow { at: Date; text: string; ok: boolean; }
           <h2>Did not print</h2>
           <ul class="ps-list">
             @for (s of failed(); track s.jobId) {
-              <li>KOT #{{ s.kotNumber }} · {{ s.stationName }} · Table {{ s.tables || '-' }}
+              <li>KOT #{{ s.kotNumber }} · {{ s.stationName }} · {{ s.tables || '-' }}
                 <button type="button" (click)="printAgain(s)" [disabled]="busy()">Print again</button></li>
             }
           </ul>

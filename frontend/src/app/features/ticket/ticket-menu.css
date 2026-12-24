@@ -36,11 +36,14 @@
   .tk-line-main { grid-column: 2 / -1; }
   .tk-stepper { grid-column: 2; justify-self: start; }
 }
-.tk-type { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 10px; background: var(--bg-muted); }
+.tk-type { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; padding: 4px; border-radius: 10px; background: var(--bg-muted); }
 .tk-type button { min-height: 40px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-weight: 600; cursor: pointer; }
 .tk-type button[aria-pressed="true"] { background: var(--accent-primary, #3B3FB0); color: #fff; }
 .tk-type button:disabled { opacity: .45; cursor: not-allowed; }
 .tk-table { width: 100%; min-height: 44px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 10px; font: inherit; background: #fff; }
+.tk-delivery { display: grid; gap: 8px; }
+.tk-delivery label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; }
+.tk-delivery input, .tk-delivery textarea { min-height: 44px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 10px; font: inherit; font-weight: 400; }
 .tk-sheet-head, .tk-bar, .tk-backdrop { display: none; }
 /* The floor, takeaway and bill links sit beside the title, or on their own row on a phone. */
 .tk-links { display: inline-flex; gap: 14px; }

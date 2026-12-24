@@ -139,6 +139,12 @@
       "runner": "scripts/rehearse-pos-coupons-ci.sh"
     },
     {
+      "id": "delivery",
+      "files": ["delivery_orders.sql"],
+      "requires": ["session-billing", "takeaway", "crm-customer-entry", "pos-coupons"],
+      "runner": "scripts/rehearse-delivery-ci.sh"
+    },
+    {
       "id": "bill-tips-dues",
       "files": ["bill_tips_and_dues.sql"],
       "requires": ["pos-coupons"],

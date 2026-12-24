@@ -8,7 +8,7 @@ export interface ActiveBill {
   invoiceNumber: string | null;
   tables: string | null;
   customerName: string | null;
-  type: 'dine-in' | 'takeaway';
+  type: 'dine-in' | 'takeaway' | 'delivery';
   status: string;
   amount: number | null;
   amountKind: 'estimate' | 'due' | null;
@@ -21,11 +21,11 @@ export interface ActiveBill {
 export interface ActiveBillPage { rows: ActiveBill[]; nextCursor: string | null; }
 export interface OpenBillMatch {
   sessionId: string; orderId: string; orderNumber: string;
-  type: 'dine-in' | 'takeaway'; tables: string | null; customerName: string | null;
+  type: 'dine-in' | 'takeaway' | 'delivery'; tables: string | null; customerName: string | null;
 }
 export interface VisitTable { areaName: string; label: string; guestCount: number; }
 export interface VisitContext {
-  sessionId: string; kind: 'dine-in' | 'takeaway'; pickupToken: string | null;
+  sessionId: string; kind: 'dine-in' | 'takeaway' | 'delivery'; pickupToken: string | null;
   guestCount: number; tables: VisitTable[];
 }
 export interface TakeawayOpenReceipt { operationId: string; sessionId: string; pickupToken: string; }

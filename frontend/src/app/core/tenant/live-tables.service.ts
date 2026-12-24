@@ -28,6 +28,18 @@ export function validTakeaway(value:unknown):value is TakeawaySession{
  return !!t&&typeof t.sessionId==='string'&&/^[0-9a-f-]{36}$/i.test(t.sessionId)&&Number.isInteger(t.tokenNumber)&&t.tokenNumber>=1&&t.tokenNumber<=9999&&
   typeof t.serviceDate==='string'&&typeof t.openedAt==='string'&&(t.customerName===null||typeof t.customerName==='string');
 }
+/** An open delivery order: a dining session with no table, a daily number, customer and address. */
+export interface DeliverySession { sessionId:string; tokenNumber:number; serviceDate:string; openedAt:string; customerName:string|null; customerPhone:string|null; address:string|null; }
+export function validDelivery(value:unknown):value is DeliverySession{
+ const t=value as DeliverySession;
+ return !!t&&typeof t.sessionId==='string'&&/^[0-9a-f-]{36}$/i.test(t.sessionId)&&Number.isInteger(t.tokenNumber)&&t.tokenNumber>=1&&t.tokenNumber<=9999&&
+  typeof t.serviceDate==='string'&&typeof t.openedAt==='string'&&(t.customerName===null||typeof t.customerName==='string')&&
+  (t.customerPhone===null||typeof t.customerPhone==='string')&&(t.address===null||typeof t.address==='string');
+}
+export function normalizeDeliveryAddress(address:string):string|null{
+ const value=address.replace(/\s+/g,' ').trim();
+ return value.length>=5&&value.length<=300&&!/[\x00-\x1f\x7f]/.test(value)?value:null;
+}
 @Injectable({providedIn:'root'})
 export class LiveTablesService {
  private readonly http = inject(HttpClient);
@@ -116,6 +128,18 @@ export class LiveTablesService {
  }
  closeTakeaway(scope:DiningCustomerScope,sessionId:string) {
    return this.http.post<void>(environment.apiBaseUrl+'/tenants/current/live-tables/takeaways/'+encodeURIComponent(sessionId)+'/close',{},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ readDeliveries(scope:DiningCustomerScope) {
+   return this.http.get<DeliverySession[]>(environment.apiBaseUrl+'/tenants/current/live-tables/deliveries',{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ openDelivery(scope:DiningCustomerScope,operationId:string,customer:DiningCustomer,address:string) {
+   return this.http.post<DeliverySession>(environment.apiBaseUrl+'/tenants/current/live-tables/deliveries',{operationId,customer,address},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ closeDelivery(scope:DiningCustomerScope,sessionId:string) {
+   return this.http.post<void>(environment.apiBaseUrl+'/tenants/current/live-tables/deliveries/'+encodeURIComponent(sessionId)+'/close',{},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
+ saveDeliveryAddress(scope:DiningCustomerScope,sessionId:string,address:string) {
+   return this.http.put<DeliverySession>(environment.apiBaseUrl+'/tenants/current/live-tables/deliveries/'+encodeURIComponent(sessionId)+'/address',{address},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
  }
  groupChange(tenantId:string,outletId:string,source:LiveTable,action:GroupAction,destination?:LiveTable) {
    const body=action==='release'?{version:source.version}:{sourceVersion:source.version,destinationTableId:destination?.tableId,destinationVersion:destination?.version};
