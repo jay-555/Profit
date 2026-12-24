@@ -24,7 +24,7 @@ public sealed record TicketPrint(Guid TicketId,int Jobs,string LastStatus,DateTi
 public sealed record TicketRound(Guid OrderId,int KotNumber,string Status,Guid SentBy,DateTimeOffset? SentAt,IReadOnlyList<TicketLine> Lines,IReadOnlyList<KotTicket> KitchenTickets,IReadOnlyList<TicketCancellation> Cancellations,IReadOnlyList<TicketPrint> Prints);
 
 /// <summary>The table ticket: every sent round on a session, newest last. Old-screen drafts are counted but not listed.</summary>
-public sealed record DiningTicket(Guid SessionId,bool SessionOpen,bool BillIssued,long TicketVersion,decimal Subtotal,int UnsentDraftCount,IReadOnlyList<TicketRound> Rounds);
+public sealed record DiningTicket(Guid SessionId,bool SessionOpen,bool BillIssued,long TicketVersion,decimal Subtotal,int UnsentDraftCount,IReadOnlyList<TicketRound> Rounds,Guid? WaiterMemberId=null,string? WaiterName=null);
 
 public sealed record TicketResult(int StatusCode,DiningTicket? Ticket=null,string? Error=null);
 
@@ -59,6 +59,11 @@ public interface IDiningTicketRepository
     /// <summary>First KOT on a table: opens the table if it is free (1 guest) and sends the round in one transaction.</summary>
     Task<SendRoundResult> OpenAndSendRoundAsync(Guid tenant,Guid outlet,Guid actor,Guid table,SendRoundRequest request,CancellationToken ct);
     Task<TicketResult> SetGuestsAsync(Guid tenant,Guid outlet,Guid actor,Guid session,int guests,CancellationToken ct);
+    /// <summary>Names, changes or clears the waiter on a running table. Null clears the assignment.</summary>
+    Task<TicketResult> SetWaiterAsync(Guid tenant,Guid outlet,Guid actor,Guid session,Guid? waiterMemberId,CancellationToken ct)
+        => Task.FromResult(new TicketResult(503,Error:"Waiter assignment is not available."));
+    Task<IReadOnlyList<FloorWaiter>> ListWaitersAsync(Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<FloorWaiter>>([]);
     Task<TicketResult> TicketAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct);
 }
 

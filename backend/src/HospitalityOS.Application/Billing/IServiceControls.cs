@@ -20,7 +20,7 @@ public sealed record PrintJobResult(int StatusCode, PrintJobRecord? Job = null, 
 public sealed record SlipLine(int Quantity, string Name, string? Variant, string? Notes, IReadOnlyList<string> Modifiers);
 /// <summary>A kitchen slip waiting to be printed: what the print station needs to put on paper.</summary>
 public sealed record PrintSlip(Guid JobId, string Kind, int Attempt, Guid TicketId, int KotNumber, string StationName, string Tables,
-    DateTimeOffset CreatedAt, IReadOnlyList<SlipLine> Lines);
+    DateTimeOffset CreatedAt, IReadOnlyList<SlipLine> Lines, string? WaiterName = null);
 public sealed record PrintQueueResult(int StatusCode, IReadOnlyList<PrintSlip>? Slips = null, string? Error = null);
 
 public interface IKotPrintRepository

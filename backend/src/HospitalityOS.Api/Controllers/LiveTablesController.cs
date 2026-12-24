@@ -358,7 +358,7 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
         if(request.Version is not long v) return BadRequest("Version is required.");
         try {
-            var result=await repository.ChangeAsync(t,o,u,id,action,v,request.GuestCount,ct,request.Customer);
+            var result=await repository.ChangeAsync(t,o,u,id,action,v,request.GuestCount,ct,request.Customer,request.WaiterMemberId);
             if(result.StatusCode==204) { await notifier.AfterCommitAsync(t,o); return NoContent(); }
             return Problem(statusCode:result.StatusCode,detail:result.Error);
         } catch(LiveDiningAccessException) { return Forbid(); }
@@ -370,6 +370,6 @@ public sealed record CustomerCaptureSetting(string? Mode);
 public sealed record TakeawayOpenRequest(Guid? OperationId, DiningCustomerInput? Customer = null);
 public sealed record DeliveryOpenRequest(Guid? OperationId, DiningCustomerInput? Customer = null, string? Address = null);
 public sealed record DeliveryAddressRequest(string? Address);
-public sealed record LiveTableRequest(long? Version,int? GuestCount,DiningCustomerInput? Customer = null);
+public sealed record LiveTableRequest(long? Version,int? GuestCount,DiningCustomerInput? Customer = null, Guid? WaiterMemberId = null);
 
 public sealed record LiveTableTransferRequest(Guid? DestinationTableId,long? SourceVersion,long? DestinationVersion);

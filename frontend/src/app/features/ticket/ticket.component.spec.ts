@@ -52,6 +52,7 @@ describe('Table ticket screen', () => {
     if (menuFailure) {
       http.expectOne(r => r.url.endsWith('/menu/categories')).flush('no', { status: menuFailure, statusText: 'Forbidden' });
       fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+      for (const req of http.match(r => r.url.endsWith('/dining/waiters'))) req.flush([{ memberId: 'w1', name: 'Meera', role: 'waiter' }]);
       return;
     }
     http.expectOne(r => r.url.endsWith('/menu/categories')).flush([category]);
@@ -59,6 +60,8 @@ describe('Table ticket screen', () => {
     http.expectOne(r => r.url.endsWith('/orders/effective-prices')).flush(menu?.prices ?? { variants: [], options: [] });
     fixture.detectChanges();
     await fixture.whenStable();
+    fixture.detectChanges();
+    for (const req of http.match(r => r.url.endsWith('/dining/waiters'))) req.flush([{ memberId: 'w1', name: 'Meera', role: 'waiter' }]);
     fixture.detectChanges();
   }
   const text = () => (fixture.nativeElement as HTMLElement).textContent ?? '';

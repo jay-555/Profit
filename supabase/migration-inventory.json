@@ -155,6 +155,12 @@
       "files": ["split_bills.sql"],
       "requires": ["session-billing", "bill-tips-dues", "delivery"],
       "runner": "scripts/rehearse-split-bills-ci.sh"
+    },
+    {
+      "id": "waiter-assignment",
+      "files": ["waiter_assignment.sql"],
+      "requires": ["split-bills"],
+      "runner": "scripts/rehearse-waiter-assignment-ci.sh"
     }
   ],
   "excluded": [

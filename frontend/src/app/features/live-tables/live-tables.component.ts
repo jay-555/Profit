@@ -19,7 +19,7 @@ import { WaiterFloorComponent } from '../waiter/waiter-floor.component';
 import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
-import { DiningCustomer, LiveTable, GroupAction, LiveTableAction, LiveTableStatus, LiveTablesService } from '../../core/tenant/live-tables.service';
+import { DiningCustomer, FloorWaiter, LiveTable, GroupAction, LiveTableAction, LiveTableStatus, LiveTablesService } from '../../core/tenant/live-tables.service';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { firstValueFrom, forkJoin } from 'rxjs';
@@ -205,6 +205,14 @@ export class LiveTablesComponent {
    this.applyOpeningResult(result,key);
  }
  readonly guests=signal(1);
+ readonly waiterMemberId=signal('');
+ readonly waiters=signal<FloorWaiter[]>([]);
+ private async loadWaiters(){
+   const s=this.scope();
+   if(!s){this.waiters.set([]);return;}
+   try{this.waiters.set(await firstValueFrom(this.api.listWaiters(s.tenant,s.outlet)));}
+   catch{this.waiters.set([]);}
+ }
  readonly customer = signal<DiningCustomer | null>(null);
  readonly customerScope = computed(() => {
    const scope = this.scope();
@@ -236,7 +244,7 @@ export class LiveTablesComponent {
    const s=this.scope();
    if(!s||!t.sessionId)return;
    if(this.billTable()?.sessionId===t.sessionId){this.closeBill();return;}
-   this.billOpen.set({key:this.key(s),table:{tableId:t.tableId,sessionId:t.sessionId,label:t.label,areaName:t.areaName,guestCount:t.guestCount}});
+   this.billOpen.set({key:this.key(s),table:{tableId:t.tableId,sessionId:t.sessionId,label:t.label,areaName:t.areaName,guestCount:t.guestCount,waiterName:t.waiterName}});
  }
  closeBill(){this.billOpen.set(null);this.refreshCount.update(n=>n+1);}
  floorChanged(){this.refreshCount.update(n=>n+1);}
@@ -260,7 +268,7 @@ export class LiveTablesComponent {
    if(!this.permissions.hasPermission('tables:manage')||!s||!t||!a||!this.groupAllowed()||this.busy()||this.current()?.loading||this.current()?.error)return;
    await this.mutate(()=>firstValueFrom(this.api.groupChange(s.tenant,s.outlet,t,a,d)),this.key(s));
  }
- select(id:string|null){if(this.busy())return;this.resetGroup();this.selectedId.set(id);this.customer.set(null);this.guests.set(1);this.confirming.set(false);}
+ select(id:string|null){if(this.busy())return;this.resetGroup();this.selectedId.set(id);this.customer.set(null);this.guests.set(1);this.waiterMemberId.set('');this.confirming.set(false);if(id)void this.loadWaiters();}
  closeDrawer(event?: Event): void {
    event?.preventDefault();
    if (this.busy()) return;
@@ -281,7 +289,7 @@ export class LiveTablesComponent {
      }, this.key(s));
      return;
    }
-   await this.mutate(()=>firstValueFrom(this.api.change(s.tenant,s.outlet,t.tableId,action,t.version,this.guests(),this.customer())),this.key(s));
+   await this.mutate(()=>firstValueFrom(this.api.change(s.tenant,s.outlet,t.tableId,action,t.version,this.guests(),this.customer(),this.waiterMemberId()||null)),this.key(s));
  }
  private async mutate(request:()=>Promise<void>,key:string){
    this.busy.set(true);this.feedback.set(null);this.confirming.set(false);

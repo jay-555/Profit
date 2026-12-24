@@ -168,7 +168,12 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             await using var c=Connection(); await c.OpenAsync(ct); await using var tx=await c.BeginTransactionAsync(ct);
             await Authorize(c,tx,tenant,outlet,actor,Permissions.TablesRead,ct);
             await using var cmd=Command(c,tx,"""
-                SELECT d.id,a.id,a.name,d.label,d.seats,coalesce(l.status,'available'),coalesce(l.version,0),s.id,s.guest_count
+                SELECT d.id,a.id,a.name,d.label,d.seats,coalesce(l.status,'available'),coalesce(l.version,0),s.id,s.guest_count,
+                       NULLIF(to_jsonb(s)->>'waiter_member_id','')::uuid,
+                       CASE WHEN NULLIF(to_jsonb(s)->>'waiter_member_id','') IS NULL THEN NULL
+                            ELSE (SELECT COALESCE(NULLIF(btrim(pr.full_name),''), NULLIF(btrim(pr.email),''), initcap(replace(m.role,'_',' ')))
+                                  FROM public.tenant_members m LEFT JOIN public.profiles pr ON pr.id=m.user_id
+                                  WHERE m.id=NULLIF(to_jsonb(s)->>'waiter_member_id','')::uuid AND m.tenant_id=@tenant) END
                 FROM public.dining_tables d JOIN public.dining_areas a ON a.id=d.area_id AND a.outlet_id=d.outlet_id
                 LEFT JOIN public.live_dining_tables l ON l.table_id=d.id AND l.tenant_id=@tenant AND l.outlet_id=@outlet
                 LEFT JOIN public.dining_session_table_assignments x ON x.table_id=l.table_id AND x.tenant_id=@tenant AND x.outlet_id=@outlet AND x.released_at IS NULL
@@ -178,7 +183,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             var rows=new List<LiveTableDto>();
             var orderSeatingEnabled = OrderSeatingEnabled(tenant, outlet);
             await using(var rd=await cmd.ExecuteReaderAsync(ct)) while(await rd.ReadAsync(ct))
-                rows.Add(new(rd.GetGuid(0),rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetInt32(4),rd.GetString(5),rd.GetInt64(6),rd.IsDBNull(7)?null:rd.GetGuid(7),rd.IsDBNull(8)?null:rd.GetInt32(8),orderSeatingEnabled));
+                rows.Add(new(rd.GetGuid(0),rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetInt32(4),rd.GetString(5),rd.GetInt64(6),rd.IsDBNull(7)?null:rd.GetGuid(7),rd.IsDBNull(8)?null:rd.GetInt32(8),orderSeatingEnabled,rd.IsDBNull(9)?null:rd.GetGuid(9),rd.IsDBNull(10)?null:rd.GetString(10)));
             await tx.CommitAsync(ct); return rows;
         } catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable) { throw new LiveDiningUnavailableException(); }
     }
@@ -188,8 +193,8 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
         await using var cmd=Command(c,tx,"SELECT pg_advisory_xact_lock(hashtextextended(@outlet::text, 0))",tenant,outlet,actor);
         await cmd.ExecuteNonQueryAsync(ct);
     }
-    public Task<LiveTableResult> ChangeAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct,DiningCustomerInput? customer = null)
-        => ChangeCoreAsync(tenant,outlet,actor,table,action,version,guests,ct,customer,false);
+    public Task<LiveTableResult> ChangeAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct,DiningCustomerInput? customer = null,Guid? waiterMemberId = null)
+        => ChangeCoreAsync(tenant,outlet,actor,table,action,version,guests,ct,customer,false,waiterMemberId:waiterMemberId);
 
     public Task<LiveTableResult> OpenOrderSessionAsync(Guid tenant, Guid outlet, Guid actor, Guid table, long version, int guests, DiningCustomerInput? customer, Guid operationId, CancellationToken ct)
         => ChangeCoreAsync(tenant, outlet, actor, table, LiveTableAction.Open, version, guests, ct, customer, false, operationId);
@@ -202,7 +207,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
         return ChangeCoreAsync(tenant,outlet,actor,table,LiveTableAction.Open,version,guests,ct,customer,true,operationId);
     }
 
-    private async Task<LiveTableResult> ChangeCoreAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct,DiningCustomerInput? customer,bool scopedOpen,Guid? operationId = null)
+    private async Task<LiveTableResult> ChangeCoreAsync(Guid tenant,Guid outlet,Guid actor,Guid table,LiveTableAction action,long version,int? guests,CancellationToken ct,DiningCustomerInput? customer,bool scopedOpen,Guid? operationId = null,Guid? waiterMemberId = null)
     {
         var deskOpening = !scopedOpen && operationId.HasValue;
         var writesReceipt = scopedOpen || deskOpening;
@@ -307,6 +312,15 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                     : "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tenant,@outlet,@table,@guests,@actor) RETURNING id");
                 insert.Parameters.AddWithValue("guests",guests!.Value);
                 var session=(Guid)(await insert.ExecuteScalarAsync(ct))!;
+                if (waiterMemberId is { } waiter)
+                {
+                    if (!await WaiterAssignmentSql.AllowedAsync(c, tx, tenant, outlet, waiter, ct))
+                        return new(400, "Choose a waiter or captain who works at this outlet.");
+                    await using var assignWaiter=Sql("UPDATE public.dining_sessions SET waiter_member_id=@waiter WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet");
+                    assignWaiter.Parameters.AddWithValue("waiter", waiter);
+                    assignWaiter.Parameters.AddWithValue("session", session);
+                    if (await assignWaiter.ExecuteNonQueryAsync(ct) != 1) return new(409, "The table changed while opening. Try again.");
+                }
                 if (customer is not null && !await LinkCustomerAsync(c, tx, tenant, outlet, actor, session, customer, ct))
                     return new(409,"Customer link conflict.");
                 await using var assign=Sql("INSERT INTO public.dining_session_table_assignments(session_id,table_id,tenant_id,outlet_id,assigned_by) VALUES(@session,@table,@tenant,@outlet,@actor)");

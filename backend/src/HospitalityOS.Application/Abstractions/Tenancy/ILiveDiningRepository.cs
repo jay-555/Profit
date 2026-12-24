@@ -1,5 +1,5 @@
 namespace HospitalityOS.Application.Abstractions.Tenancy;
-public sealed record LiveTableDto(Guid TableId, Guid AreaId, string AreaName, string Label, int Seats, string Status, long Version, Guid? SessionId, int? GuestCount, bool OrderSeatingEnabled = false);
+public sealed record LiveTableDto(Guid TableId, Guid AreaId, string AreaName, string Label, int Seats, string Status, long Version, Guid? SessionId, int? GuestCount, bool OrderSeatingEnabled = false, Guid? WaiterMemberId = null, string? WaiterName = null);
 /// <summary>An open or just-opened takeaway order: a dining session with no table, called out by its token.</summary>
 public sealed record TakeawayDto(Guid SessionId, int TokenNumber, DateOnly ServiceDate, DateTimeOffset OpenedAt, string? CustomerName);
 public sealed record TakeawayResult(int StatusCode, string? Error = null, TakeawayDto? Takeaway = null, bool Replayed = false);
@@ -30,7 +30,7 @@ public interface ILiveDiningRepository
     Task<LiveTableResult> MergeAsync(Guid tenant, Guid outlet, Guid actor, Guid source, Guid destination, long sourceVersion, long destinationVersion, CancellationToken ct);
     Task<LiveTableResult> ReleaseAsync(Guid tenant, Guid outlet, Guid actor, Guid table, long version, CancellationToken ct);
     Task<LiveTableResult> TransferAsync(Guid tenant, Guid outlet, Guid actor, Guid source, Guid destination, long sourceVersion, long destinationVersion, CancellationToken ct);
-    Task<LiveTableResult> ChangeAsync(Guid tenant, Guid outlet, Guid actor, Guid table, LiveTableAction action, long version, int? guests, CancellationToken ct, DiningCustomerInput? customer = null);
+    Task<LiveTableResult> ChangeAsync(Guid tenant, Guid outlet, Guid actor, Guid table, LiveTableAction action, long version, int? guests, CancellationToken ct, DiningCustomerInput? customer = null, Guid? waiterMemberId = null);
     Task<LiveTableResult> OpenOrderSessionAsync(Guid tenant, Guid outlet, Guid actor, Guid table, long version, int guests, DiningCustomerInput? customer, Guid operationId, CancellationToken ct)
         => Task.FromException<LiveTableResult>(new LiveDiningAccessException());
     // Default denies so existing adapters cannot accidentally authorize the new operation.

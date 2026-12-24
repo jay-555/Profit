@@ -36,7 +36,8 @@ public sealed class SalesReportCalculatorTests
             payments: [new("cash", 1, 20_000), new("upi", 1, 16_500)],
             dueCollectedMinor: 0, dueCollectedCount: 0,
             corrections: [new("void", 1, 500)],
-            correctionsReady: true, duesReady: true);
+            correctionsReady: true, duesReady: true,
+            waiters: [new("Unassigned", 1, 36_500)]);
 
         Assert.Equal(36_540, report.SettledLineTotalMinor);
         Assert.Equal(36_500, report.SettledBillTotalMinor);

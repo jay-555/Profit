@@ -1,7 +1,7 @@
 <header class="bv-head">
   <div>
     <h2>Table {{ table().label }}</h2>
-    <span>{{ table().areaName }}@if (table().guestCount !== null) { · {{ table().guestCount }} guests }</span>
+    <span>{{ table().areaName }}@if (table().guestCount !== null) { · {{ table().guestCount }} guests }@if (table().waiterName || ticket()?.waiterName) { · Waiter {{ table().waiterName || ticket()?.waiterName }} }</span>
   </div>
   <button type="button" class="bv-close" aria-label="Close bill view" (click)="closed.emit()">×</button>
 </header>

@@ -225,6 +225,16 @@ export class TicketStore {
     } catch (e) { this.error.set(describe(e)); return false; }
   }
 
+  /** Names, changes or clears the waiter on the running table. */
+  async setWaiter(memberId: string | null): Promise<boolean> {
+    if (!this.scope || !this.session) return false;
+    try {
+      const ticket = await firstValueFrom(this.api.setWaiter(this.scope, this.session, memberId));
+      this.ticket.set(normaliseTicket(ticket));
+      return true;
+    } catch (e) { this.error.set(describe(e)); return false; }
+  }
+
   readonly sendingOlder = signal<string | null>(null);
   /** Sends an older round that was never sent from the previous screens. Safe to tap again: an already-sent round just refreshes. */
   async sendOlder(orderId: string, print: boolean): Promise<boolean> {

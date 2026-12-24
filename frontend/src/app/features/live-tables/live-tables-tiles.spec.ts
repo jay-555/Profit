@@ -23,8 +23,9 @@ describe('Floor tiles open the ticket', () => {
   let mounted: ComponentFixture<LiveTablesComponent>;
   function mount(rows: LiveTable[], grants: string[], billIssued = false, partiallyPaid = false) {
     printer = { open: jasmine.createSpy('open').and.returnValue({ window: {} }), print: jasmine.createSpy('print'), close: jasmine.createSpy('close') };
-    const api = jasmine.createSpyObj('LiveTablesService', ['get', 'getOne']);
+    const api = jasmine.createSpyObj('LiveTablesService', ['get', 'getOne', 'listWaiters']);
     api.get.and.returnValue(of(rows));
+    api.listWaiters.and.returnValue(of([]));
     const orders = jasmine.createSpyObj('OrdersService', ['list', 'sessionSummaries']);
     orders.sessionSummaries.and.returnValue(of(rows.filter(r => r.sessionId).map(r => ({ sessionId: r.sessionId, currency: 'INR', draftCount: 0, confirmedCount: 1, cancelledCount: 0, completedCount: 0, draftSubtotal: 0, confirmedSubtotal: 100, billIssued, partiallyPaid }))));
     TestBed.configureTestingModule({ imports: [LiveTablesComponent], providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting(), { provide: ReceiptPrinter, useValue: printer },

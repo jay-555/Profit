@@ -20,7 +20,9 @@ export interface ScopedOpeningReceipt { operationId:string; tableId:string; sess
 export interface LiveTable {
  tableId: string; areaId: string; areaName: string; label: string; seats: number;
  status: LiveTableStatus; version: number; sessionId: string | null; guestCount: number | null; orderSeatingEnabled?: boolean;
+ waiterMemberId?: string | null; waiterName?: string | null;
 }
+export interface FloorWaiter { memberId: string; name: string; role: string; }
 /** An open takeaway order: a dining session with no table, called out by its token number. */
 export interface TakeawaySession { sessionId:string; tokenNumber:number; serviceDate:string; openedAt:string; customerName:string|null; }
 export function validTakeaway(value:unknown):value is TakeawaySession{
@@ -79,9 +81,13 @@ export class LiveTablesService {
    return this.http.post<ScopedOpeningReceipt>(environment.apiBaseUrl + '/tenants/current/live-tables/' + encodeURIComponent(tableId) + '/open-scoped',
      {operationId,version,guestCount,customer},{headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
  }
- change(tenantId:string,outletId:string,tableId:string,action:LiveTableAction,version:number,guestCount?:number,customer?:DiningCustomer|null) {
+ change(tenantId:string,outletId:string,tableId:string,action:LiveTableAction,version:number,guestCount?:number,customer?:DiningCustomer|null,waiterMemberId?:string|null) {
    return this.http.post<void>(environment.apiBaseUrl + '/tenants/current/live-tables/' + encodeURIComponent(tableId) + '/' + action,
-     {version,...(action==='open'?{guestCount,...(customer ? {customer} : {})}: {})},{headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});
+     {version,...(action==='open'?{guestCount,...(customer ? {customer} : {}),...(waiterMemberId ? {waiterMemberId} : {})}: {})},{headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});
+ }
+ listWaiters(tenantId:string,outletId:string) {
+   return this.http.get<FloorWaiter[]>(environment.apiBaseUrl + '/tenants/current/dining/waiters',
+     {headers:{'X-Tenant-Id':tenantId,'X-Outlet-Id':outletId}});
  }
  findCustomer(scope: DiningCustomerScope, phone: string) {
    return this.http.post<{customer: DiningCustomerMatch | null}>(environment.apiBaseUrl + '/tenants/current/live-tables/customers/lookup',

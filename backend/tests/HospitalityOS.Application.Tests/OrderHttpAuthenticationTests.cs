@@ -1805,6 +1805,10 @@ public sealed class OrderHttpAuthenticationTests
         public List<(Guid Session,int Guests)> GuestChanges { get; } = [];
         public Task<TicketResult> SetGuestsAsync(Guid tenant,Guid outlet,Guid actor,Guid session,int guests,CancellationToken ct)
         { GuestChanges.Add((session,guests)); return Task.FromResult(new TicketResult(200,EmptyTicket(session))); }
+        public Task<TicketResult> SetWaiterAsync(Guid tenant,Guid outlet,Guid actor,Guid session,Guid? waiterMemberId,CancellationToken ct)
+        => Task.FromResult(new TicketResult(200,EmptyTicket(session)));
+        public Task<IReadOnlyList<FloorWaiter>> ListWaitersAsync(Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<FloorWaiter>>([]);
         public List<(Guid Session,Guid Order,bool Print)> DraftSends { get; } = [];
         public Task<SendRoundResult> SendDraftAsync(Guid tenant,Guid outlet,Guid actor,Guid session,Guid order,bool print,CancellationToken ct)
         { DraftSends.Add((session,order,print)); return Task.FromResult(new SendRoundResult(201,EmptyTicket(Table))); }

@@ -22,6 +22,18 @@
         <button type="button" class="tk-quiet" (click)="changeGuests(1)" [disabled]="guestCount()! >= (table()?.seats ?? 99)" aria-label="One more guest">+</button>
       </div>
     }
+    @if (canAssignWaiter()) {
+      <label class="tk-waiter">Waiter
+        <select class="tk-waiter-select" [value]="waiterMemberId() ?? ''" (change)="changeWaiter($any($event.target).value)" aria-label="Waiter or captain">
+          <option value="">No waiter</option>
+          @for (w of waiters(); track w.memberId) {
+            <option [value]="w.memberId">{{ w.name }}</option>
+          }
+        </select>
+      </label>
+    } @else if (waiterName()) {
+      <span class="tk-waiter-name">Waiter {{ waiterName() }}</span>
+    }
     @if (canSeeCustomer() && store.ticket()?.sessionId && scope(); as s) {
       <app-ticket-customer [scope]="s" [sessionId]="store.ticket()!.sessionId" [locked]="!store.ticket()!.sessionOpen || store.ticket()!.billIssued"
         [canManage]="canManageCustomer()" (changed)="customerChanged($event)" (allergy)="customerAllergy.set($event)" />

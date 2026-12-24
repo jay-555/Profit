@@ -17,7 +17,8 @@ public sealed record ReceiptPreferences(
     bool? ShowModifiers = null,
     bool? ShowItemTax = null,
     bool? ShowCustomer = null,
-    bool? ShowDeliveryAddress = null);
+    bool? ShowDeliveryAddress = null,
+    bool? ShowWaiter = null);
 
 public interface IReceiptPreferencesRepository
 {

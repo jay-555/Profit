@@ -60,4 +60,7 @@
 .tk-guests { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; color: var(--ink-secondary, #3A3F5C); }
 .tk-guests button { min-height: 34px; min-width: 34px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 0; }
 .tk-guests output { min-width: 1.4rem; text-align: center; font-weight: 600; color: var(--ink-primary); }
+.tk-waiter { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; color: var(--ink-secondary, #3A3F5C); }
+.tk-waiter-select { min-height: 34px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 8px; font: inherit; background: #fff; }
+.tk-waiter-name { font-size: .85rem; color: var(--ink-secondary, #3A3F5C); }
 .tk-allergy-offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--status-warning-bg); color: var(--status-warning-ink); font-weight: 600; }

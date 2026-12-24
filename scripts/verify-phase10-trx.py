@@ -23,6 +23,7 @@ required = {
     "ConsentIsLoggedExportIsOwnerOnlyAndErasureBlanksTheCustomerAndTheirBills",
     "LoadsPaidDaysEmptyDaysAndCashVarianceWithoutThrowing",
     "SettledSalesGstAndPaymentsReconcileForADateRange",
+    "WaiterAssignmentShowsOnTheFloorAndInSales",
 }
 root = ET.parse(sys.argv[1]).getroot()
 rows = root.findall(".//{*}UnitTestResult")

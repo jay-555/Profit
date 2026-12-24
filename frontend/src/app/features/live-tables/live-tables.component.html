@@ -131,7 +131,7 @@
              @if (sum) {
                <span class="tile-state" [attr.data-state]="tileState(sum)">{{ tileLabel(sum) }}</span>
                <strong class="tile-amount">{{ sum.draftSubtotal + sum.confirmedSubtotal | currency:'INR':'symbol':'1.0-2' }}</strong>
-               <span class="tile-meta">{{ elapsed(sum) }}@if (t.guestCount !== null) { · {{ t.guestCount }} guests }</span>
+               <span class="tile-meta">{{ elapsed(sum) }}@if (t.guestCount !== null) { · {{ t.guestCount }} guests }@if (t.waiterName) { · {{ t.waiterName }} }</span>
              } @else { <span class="tile-meta">{{ summaries()?.state==='unavailable'?'Orders unavailable':'Loading orders…' }}</span> }
              @if (linkedCount(t)>1) {<span class="tile-meta">Linked · {{ linkedCount(t) }} tables</span>}
            </a>
@@ -144,6 +144,7 @@
          <button type="button" class="live-table" [attr.data-status]="t.status" aria-haspopup="dialog" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)">
            <strong>{{ t.label }}</strong><span>{{ t.seats }} seats</span><span class="live-status">{{ t.status }}</span>
            @if (t.guestCount !== null) {<span>{{ t.guestCount }} guests</span>}
+           @if (t.waiterName) {<span>{{ t.waiterName }}</span>}
            @if(t.status==='occupied' && t.sessionId && permissions.hasPermission('orders:read')){
              @if(sum; as summary){
                <span class="tile-state" [attr.data-state]="tileState(summary)">{{ tileLabel(summary) }}</span>
@@ -181,6 +182,10 @@
        @if(t.status==='available' && !t.sessionId){
          @if(permissions.hasPermission('tables:manage')) {
          <label>Number of guests <input class="desk-input" type="number" min="1" [max]="t.seats" step="1" [disabled]="busy() || current()?.loading" [value]="guests()" (input)="guests.set($any($event.target).valueAsNumber)" /></label>
+         <label>Waiter / captain <select class="desk-input" [disabled]="busy() || current()?.loading" [value]="waiterMemberId()" (change)="waiterMemberId.set($any($event.target).value)" aria-label="Waiter or captain">
+           <option value="">No waiter</option>
+           @for (w of waiters(); track w.memberId) { <option [value]="w.memberId">{{ w.name }}</option> }
+         </select></label>
          @if (permissions.hasAllPermissions(['guests:read', 'guests:manage'])) {
          @if (customerScope(); as customerContext) {
            <app-dining-customer [scope]="customerContext" [disabled]="busy() || !!current()?.loading" (customerChange)="customer.set($event)" />

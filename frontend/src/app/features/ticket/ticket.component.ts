@@ -210,11 +210,38 @@ export class TicketComponent {
   private billAsked = false;
   readonly guestCount = computed(() => this.table()?.guestCount ?? null);
   readonly canEditGuests = computed(() => this.permissions.hasPermission('orders:create') && !!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued);
+  readonly waiters = signal<{ memberId: string; name: string; role: string }[]>([]);
+  readonly pendingWaiter = signal<string | null>(null);
+  readonly waiterMemberId = computed(() => this.store.ticket()?.waiterMemberId ?? this.table()?.waiterMemberId ?? this.pendingWaiter());
+  readonly waiterName = computed(() => this.store.ticket()?.waiterName ?? this.table()?.waiterName ?? this.waiters().find(w => w.memberId === this.pendingWaiter())?.name ?? null);
+  readonly canAssignWaiter = computed(() => this.permissions.hasPermission('orders:create') && !this.takeaway() && !this.delivery()
+    && (!this.newOrder() || this.orderType() === 'dine-in')
+    && (!this.store.ticket() || (!!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued)));
   async changeGuests(delta: number) {
     const next = (this.guestCount() ?? 1) + delta;
     const seats = this.table()?.seats ?? 99;
     if (next < 1 || next > seats) return;
     if (await this.store.setGuests(next)) this.table.update(t => t && { ...t, guestCount: next });
+  }
+  async changeWaiter(memberId: string) {
+    const next = memberId || null;
+    if (!this.store.ticket()?.sessionId) { this.pendingWaiter.set(next); return; }
+    if (await this.store.setWaiter(next)) {
+      const name = this.waiters().find(w => w.memberId === next)?.name ?? null;
+      this.table.update(t => t && { ...t, waiterMemberId: next, waiterName: name });
+      this.pendingWaiter.set(null);
+    }
+  }
+  private async loadWaiters() {
+    const scope = this.scope();
+    if (!scope || !this.permissions.hasPermission('orders:read')) return;
+    try { this.waiters.set(await firstValueFrom(this.storeWaiters(scope))); }
+    catch { this.waiters.set([]); }
+  }
+  private storeWaiters(scope: { tenantId: string; outletId: string }) {
+    return this.http.get<{ memberId: string; name: string; role: string }[]>(
+      environment.apiBaseUrl + '/tenants/current/dining/waiters',
+      { headers: { 'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId } });
   }
   readonly billLink = computed(() => ['/ticket/session', this.session()]);
   readonly pendingCoupon = signal<string | null>(null);
@@ -241,6 +268,7 @@ export class TicketComponent {
         this.favouritesAvailable.set(false); this.favouriteIds.set(new Set()); this.editingFavourites.set(false);
         this.category.set(''); this.categoryChosen = false;
         this.loadMenu(scope, session);
+        void this.loadWaiters();
         const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, () => void this.store.refresh(),
           () => void this.store.refresh(), () => void this.store.refresh(), () => void this.store.refresh());
         this.destroyRef.onDestroy(stop);
@@ -265,7 +293,11 @@ export class TicketComponent {
     // The first KOT opened the table: move to the running table's own address so a refresh keeps working.
     effect(() => {
       const started = this.store.startedSession(), outlet = this.scope()?.outletId;
-      if (started) untracked(() => void this.router.navigate(['/ticket/session', started], { replaceUrl: true, queryParams: { outlet } }));
+      if (started) untracked(() => {
+        const pending = this.pendingWaiter();
+        if (pending) void this.store.setWaiter(pending).then(() => this.pendingWaiter.set(null));
+        void this.router.navigate(['/ticket/session', started], { replaceUrl: true, queryParams: { outlet } });
+      });
     });
   }
 

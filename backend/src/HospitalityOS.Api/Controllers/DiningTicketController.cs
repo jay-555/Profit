@@ -66,6 +66,16 @@ public sealed class DiningTicketController(IDiningTicketRepository repository,IT
         }catch(LiveDiningAccessException){return Forbid();}
     }
 
+    /// <summary>Staff who can be named as the waiter or captain of a table at this outlet.</summary>
+    [HttpGet("~/api/tenants/current/dining/waiters")] [RequirePermission(Permissions.OrdersRead)]
+    public async Task<IActionResult> Waiters(CancellationToken ct)
+    {
+        if(Scope() is not var (t,o,u)) return Forbid();
+        if(!OrdersEnabled()) return Problem(statusCode:503,detail:"Orders are not enabled.");
+        try{ return Ok(await repository.ListWaitersAsync(t,o,u,ct)); }
+        catch(LiveDiningAccessException){return Forbid();}
+    }
+
     /// <summary>Changes how many guests are on the table.</summary>
     [HttpPut("guests")] [RequirePermission(Permissions.OrdersCreate)]
     public async Task<IActionResult> SetGuests(Guid sessionId,GuestsBody body,CancellationToken ct)
@@ -74,6 +84,19 @@ public sealed class DiningTicketController(IDiningTicketRepository repository,IT
         if(!OrdersEnabled()) return Problem(statusCode:503,detail:"Orders are not enabled.");
         try{
             var result=await repository.SetGuestsAsync(t,o,u,sessionId,body.Guests,ct);
+            if(result.StatusCode==200) await PublishAsync(t,o);
+            return result.StatusCode==200?Ok(result.Ticket):Problem(statusCode:result.StatusCode,detail:result.Error);
+        }catch(LiveDiningAccessException){return Forbid();}
+    }
+
+    /// <summary>Assigns or changes the waiter on a running table. Send a null member id to clear it.</summary>
+    [HttpPut("waiter")] [RequirePermission(Permissions.OrdersCreate)]
+    public async Task<IActionResult> SetWaiter(Guid sessionId,WaiterBody body,CancellationToken ct)
+    {
+        if(Scope() is not var (t,o,u)) return Forbid();
+        if(!OrdersEnabled()) return Problem(statusCode:503,detail:"Orders are not enabled.");
+        try{
+            var result=await repository.SetWaiterAsync(t,o,u,sessionId,body.MemberId,ct);
             if(result.StatusCode==200) await PublishAsync(t,o);
             return result.StatusCode==200?Ok(result.Ticket):Problem(statusCode:result.StatusCode,detail:result.Error);
         }catch(LiveDiningAccessException){return Forbid();}
@@ -163,3 +186,4 @@ public sealed record CancelItemBody(Guid OperationId,int Quantity,string? Reason
 public sealed record ReprintBody(Guid OperationId);
 public sealed record SendDraftBody(bool Print=false);
 public sealed record GuestsBody(int Guests);
+public sealed record WaiterBody(Guid? MemberId);
