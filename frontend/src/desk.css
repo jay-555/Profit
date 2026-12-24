@@ -47,6 +47,11 @@ html {
   --status-info-ink: #2C2E80;
   --status-info-bg: #ECECFA;
   --status-info-border: #C5C7EE;
+  /* Bill printed on the floor. Teal keeps it apart from food-ready green and running yellow. */
+  --status-billed-ink: #0B5560;
+  --status-billed-bg: #D5F0F3;
+  --status-billed-border: #6BB8C2;
+  --status-billed-dot: #0E7C8A;
   --status-neutral-ink: #4A4F66;
   --status-neutral-bg: #ECEEF4;
   --status-neutral-dot: #8A90A8;

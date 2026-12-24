@@ -95,6 +95,20 @@ describe('Floor tiles open the ticket', () => {
     discardPeriodicTasks();
   }));
 
+  it('keeps Running, Food ready and Bill printed distinct in the legend', fakeAsync(() => {
+    const root = mount([
+      row({ tableId: 't-run', label: 'T2', status: 'occupied', sessionId: 's-run', guestCount: 2 }),
+    ], all);
+    const legend = root.querySelector('.floor-legend') as HTMLElement;
+    expect(legend.textContent).toContain('Running');
+    expect(legend.textContent).toContain('Food ready');
+    expect(legend.textContent).toContain('Bill printed');
+    expect(legend.querySelector('[data-key="running"]')).toBeTruthy();
+    expect(legend.querySelector('[data-key="food_ready"]')).toBeTruthy();
+    expect(legend.querySelector('[data-key="bill_printed"]')).toBeTruthy();
+    discardPeriodicTasks();
+  }));
+
   it('counts two merged occupied tables as two open tables', fakeAsync(() => {
     const root = mount([
       row({ tableId: 't-a', label: 'T1', status: 'occupied', sessionId: 's-merged', guestCount: 4 }),

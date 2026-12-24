@@ -17,7 +17,8 @@ const baseline={
  'takeaway.spec.cjs':['takeaway explains when it is switched off','takeaway: token, kitchen, bill, payment and close'],
  'today-alerts.spec.cjs':['Today lists what needs attention and links to it'],
  'dues.spec.cjs':['Dues lists what customers owe and collects part of it in cash'],
- 'order-recovery.spec.cjs':['stale mutation requires refresh before retry','lost create response retries same ID after reload','unsaved notes block navigation and outlet switch until discarded']
+ 'order-recovery.spec.cjs':['stale mutation requires refresh before retry','lost create response retries same ID after reload','unsaved notes block navigation and outlet switch until discarded'],
+ 'ticket-floor-usability.spec.cjs':['ticket opens on Favourites when the outlet has favourites','ticket opens on All dishes when the outlet has no favourites','each sent KOT shows whether it was printed','floor tiles show days after 24 hours and keep bill-printed, food-ready and running distinct']
 };
 const report=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 assert.deepEqual(report.errors,[],'Runner errors');

@@ -85,14 +85,46 @@ describe('Table ticket screen', () => {
     await open();
     favourites(['i2']); fixture.detectChanges();
     expect(catNames()).toEqual(['★ Favourites', 'All dishes', 'Mains']);
-    (fixture.nativeElement.querySelector('.tk-fav') as HTMLButtonElement).click(); fixture.detectChanges();
+    expect(fixture.componentInstance.category()).toBe('favourites');
+    expect(fixture.nativeElement.querySelector('.tk-fav')?.getAttribute('aria-pressed')).toBe('true');
     expect(fixture.nativeElement.querySelectorAll('.tk-dish').length).toBe(1);
+  });
+
+  it('opens on Favourites when the outlet has favourites, and staff can still switch categories', async () => {
+    await open();
+    favourites(['i1']); fixture.detectChanges();
+    expect(fixture.componentInstance.category()).toBe('favourites');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Dal Tadka');
+    expect(fixture.nativeElement.querySelectorAll('.tk-dish').length).toBe(1);
+    const allDishes = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.tk-cats button')).find(b => b.textContent?.includes('All dishes'))!;
+    allDishes.click(); fixture.detectChanges();
+    expect(fixture.componentInstance.category()).toBe('');
+    expect(fixture.nativeElement.querySelectorAll('.tk-dish').length).toBe(3);
+  });
+
+  it('opens on All dishes when the outlet has no favourites', async () => {
+    await open();
+    favourites([]); fixture.detectChanges();
+    expect(catNames()).toEqual(['★ Favourites', 'All dishes', 'Mains']);
+    expect(fixture.componentInstance.category()).toBe('');
+    const allDishes = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.tk-cats button')).find(b => b.textContent?.includes('All dishes'))!;
+    expect(allDishes.getAttribute('aria-pressed')).toBe('true');
+    expect(fixture.nativeElement.querySelectorAll('.tk-dish').length).toBe(3);
   });
 
   it('keeps favourites off the screen until the database has them', async () => {
     await open();
     favourites([], false); fixture.detectChanges();
     expect(catNames()).toEqual(['All dishes', 'Mains']);
+    expect(fixture.componentInstance.category()).toBe('');
+  });
+
+  it('does not jump to Favourites after staff already picked a category', async () => {
+    await open();
+    const mains = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.tk-cats button')).find(b => b.textContent?.includes('Mains'))!;
+    mains.click(); fixture.detectChanges();
+    favourites(['i1']); fixture.detectChanges();
+    expect(fixture.componentInstance.category()).toBe('c1');
   });
 
   it('lets a menu manager star a dish without adding it to the order, and undoes a failed save', async () => {
@@ -366,10 +398,26 @@ describe('Table ticket screen', () => {
   it('shows the print state and queues a reprint for staff who can send', async () => {
     await open('queued');
     expect(text()).toContain('Print queued');
+    expect((fixture.nativeElement as HTMLElement).querySelector('.tk-print')?.getAttribute('data-print')).toBe('queued');
     button('Reprint')!.click();
     const req = http.expectOne(r => r.url.endsWith('/dining/kot-tickets/kt1/reprint'));
     expect(req.request.body.operationId).toBeTruthy();
     req.flush({ replayed: false, ticket: { sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 3, subtotal: 0, unsentDraftCount: 0, rounds: [] } }, { status: 200, statusText: 'OK' });
+  });
+  it('marks a sent KOT as Printed or Not printed', async () => {
+    const printed = { ...round('queued'), prints: [{ ticketId: 'kt1', jobs: 1, lastStatus: 'printed', lastAt: '2026-12-20T10:00:00Z' }] };
+    await open();
+    fixture.componentInstance.store.ticket.set({ sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 240, unsentDraftCount: 0, rounds: [printed] });
+    fixture.detectChanges();
+    expect(text()).toContain('Printed');
+    expect(text()).not.toContain('Not printed');
+    expect((fixture.nativeElement as HTMLElement).querySelector('.tk-print')?.getAttribute('data-print')).toBe('printed');
+
+    const unprinted = { ...round('queued'), prints: [] };
+    fixture.componentInstance.store.ticket.set({ sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 240, unsentDraftCount: 0, rounds: [unprinted] });
+    fixture.detectChanges();
+    expect(text()).toContain('Not printed');
+    expect((fixture.nativeElement as HTMLElement).querySelector('.tk-print')?.getAttribute('data-print')).toBe('not_printed');
   });
   it('hides Reprint from staff who cannot send to the kitchen', async () => {
     grants.set(['orders:read', 'menu:read', 'tables:read']);

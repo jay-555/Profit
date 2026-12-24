@@ -39,6 +39,8 @@ describe('Live table extras', () => {
     expect(elapsedLabel('2026-12-20T11:55:00Z', now)).toBe('5 min');
     expect(elapsedLabel('2026-12-20T10:40:00Z', now)).toBe('1 h 20 min');
     expect(elapsedLabel('2026-12-20T12:05:00Z', now)).toBe('0 min');
+    expect(elapsedLabel('2026-12-19T12:00:00Z', now)).toBe('1 d');
+    expect(elapsedLabel('2026-12-17T03:45:00Z', now)).toBe('3 d 8 h');
     expect(elapsedLabel(null, now)).toBe('');
     expect(elapsedLabel('nonsense', now)).toBe('');
   });
