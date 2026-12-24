@@ -1,7 +1,7 @@
 const {installOwner}=require('./owner.cjs');
 const base='/api/tenants/current';
 const session='50000000-0000-0000-0000-000000000002';
-async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false,loseBill=false,losePayment=false,staff={},available=false,takeaway=false,sessionBilling=false}={}){
+async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false,loseBill=false,losePayment=false,staff={},available=false,takeaway=false,delivery=false,sessionBilling=false}={}){
  const tenantId='10000000-0000-0000-0000-000000000001';
  const category={id:'60000000-0000-0000-0000-000000000001',tenantId,name:'Mains',isActive:true,archivedAt:null,sortOrder:0};
  const dish={id:'70000000-0000-0000-0000-000000000001',tenantId,categoryId:category.id,name:'Paneer',description:null,dietaryType:'veg',basePrice:125,isAvailable:true,archivedAt:null,outletOverrides:[],variants:[],modifierGroups:[]};
@@ -26,9 +26,10 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  const mutations=[],events=[],createAttempts=[];
  const payments=[], requests=new Map();
  const paid=()=>payments.reduce((sum,p)=>sum+p.amountMinor,0);
- if(available||takeaway) Object.assign(table,{sessionId:null,status:'available',guestCount:null});
+ if(available||takeaway||delivery) Object.assign(table,{sessionId:null,status:'available',guestCount:null});
  // Takeaway mode: the fixture's single session is opened as takeaway token 1 instead of on table T1.
  let takeawaySession=null;const takeawayOpenings=[],takeawayCloses=[];
+ let deliverySession=null;const deliveryOpenings=[],deliveryCloses=[];
  if(available) Object.assign(table,{sessionId:null,status:'available',guestCount:null});
  let sessionRequest=null;
  const sessionRevision='A'.repeat(64);
@@ -52,7 +53,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     lines:items.map(i=>({itemId:i.id,menuItemId:i.menuItemId,variantId:i.variantId,itemName:i.itemName,variantName:i.variantName,quantity:i.quantity,notes:i.notes,modifiers:(i.modifiers||[]).map(m=>m.optionName),modifierOptionIds:i.modifierOptionIds||[],lineTotal:i.lineTotal,kitchenStatus}))
    });
   }
-  return {sessionId:ticketSession(),sessionOpen:!!table.sessionId||!!takeawaySession,billIssued:!!bill,ticketVersion:1,subtotal:subtotal(),unsentDraftCount:order?.status==='draft'?1:0,rounds};
+  return {sessionId:ticketSession(),sessionOpen:!!table.sessionId||!!takeawaySession||!!deliverySession,billIssued:!!bill,ticketVersion:1,subtotal:subtotal(),unsentDraftCount:order?.status==='draft'?1:0,rounds};
  };
  const sessionTotals=()=>{
   const lines=items.map(i=>{const grossMinor=Math.round(i.unitPrice*100)*i.quantity,component=Math.round(grossMinor*0.025);return {orderItemId:i.id,itemName:i.itemName,variantName:i.variantName,quantity:i.quantity,unitMinor:Math.round(i.unitPrice*100),modifierMinor:0,modifiers:[],grossMinor,itemDiscountMinor:0,billDiscountMinor:0,serviceMinor:0,taxableMinor:grossMinor,taxMinor:component*2,totalMinor:grossMinor+component*2,policy:{priceMode:0,treatment:1},taxComponents:['CGST','SGST'].map(code=>({code,rateBps:250,amountMinor:component}))};});
@@ -96,7 +97,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     if(!bill||bill.status!=='paid'||ticket?.status!=='served')return send({detail:'Not settled'},409);
     if(order.status==='completed'&&order.version===b.expectedVersion+1)return send({orderId:order.id,billId,orderVersion:order.version,status:'completed'});
     if(order.status!=='confirmed'||order.version!==b.expectedVersion)return send({detail:'Stale order'},409);
-    order={...order,status:'completed',version:order.version+1};audit('completed');if(takeawaySession)takeawaySession.closed=true;
+    order={...order,status:'completed',version:order.version+1};audit('completed');if(takeawaySession)takeawaySession.closed=true;if(deliverySession)deliverySession.closed=true;
     return send({orderId:order.id,billId,orderVersion:order.version,status:'completed'});
    }
    if(method==='GET'&&order&&path===root+'/orders/'+order.id+'/bill')return bill?send(bill):send({detail:'Bill not found'},404);
@@ -119,7 +120,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
      return send(payment,201);
     }
    }
-   if(method==='GET'&&bill&&path===root+'/bills/'+billId+'/receipt')return send({bill:{...bill,issuedAt:bill.issuedAt||'2026-12-06T10:00:00Z',lines:(bill.lines||[]).map(l=>l.line||l)},sellerLegalName:'Fixture Restaurant',sellerAddress:'Fixture address',gstin:'FIXTUREGSTIN',paperWidth:58,footer:'Thank you',showPayment:true,paidMinor:paid(),remainingMinor:bill.totals.totalMinor-paid(),payments});
+   if(method==='GET'&&bill&&path===root+'/bills/'+billId+'/receipt')return send({bill:{...bill,issuedAt:bill.issuedAt||'2026-12-06T10:00:00Z',lines:(bill.lines||[]).map(l=>l.line||l)},sellerLegalName:'Fixture Restaurant',sellerAddress:'Fixture address',gstin:'FIXTUREGSTIN',paperWidth:58,footer:'Thank you',showPayment:true,paidMinor:paid(),remainingMinor:bill.totals.totalMinor-paid(),payments,customerName:deliverySession?.dto.customerName??null,customerPhone:deliverySession?.dto.customerPhone??null,deliveryAddress:deliverySession?.dto.address??null,layout:{tradingName:'Fixture Restaurant',outletName:'Fixture',phone:null,fssai:null,showGstin:true,showFssai:false,showAddress:true,showPhone:false,showLegalName:false,header:'',headerAlign:'center',textSize:'normal',showItemRate:true,showModifiers:true,showItemTax:false,showCustomer:true,showDeliveryAddress:true}});
    if(method==='GET'&&bill&&path===root+'/bills/'+billId+'/corrections')return send([]);
    if(method==='GET'&&bill&&path===root+'/bills/'+billId)return send(bill);
    if(method==='GET'&&bill&&path===root+'/bills/'+billId+'/events')return send({events:[{version:0,eventType:'issued',actorId:'20000000-0000-0000-0000-000000000001',occurredAt:'2026-12-06T10:00:00Z'}],offset:0,limit:50,hasMore:false});
@@ -164,6 +165,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     if(!bill||bill.status!=='paid')return send({detail:'Not settled'},409);
     if(order)order={...order,status:'completed',version:order.version+1};
     if(takeawaySession)takeawaySession.closed=true;
+    if(deliverySession)deliverySession.closed=true;
     return send({sessionId:session,billId:bill.id,expectedBillVersion:bill.version,operationId:body.operationId,settledAt:'2026-12-06T10:06:00Z'});
    }
    if(sessionBilling&&method==='POST'&&path===root+'/sessions/'+session+'/bill-request'){
@@ -196,7 +198,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     const rows=ticket&&ticket.status===url.searchParams.get('status')?[ticket]:[];
     return send({tickets:rows.slice(offset,offset+limit),offset,limit,hasMore:rows.length>offset+limit});
    }
-   if(ticket&&method==='GET'&&path===root+'/'+ticketId)return send({ticket,orderId:order.id,sessionId:session,kotNumber:1,placeLabel:takeawaySession?'Token 1':table.label,sentAt:new Date(Date.now()-8*60000).toISOString(),lines:items.map(i=>({id:i.id,itemName:i.itemName,variantName:i.variantName,quantity:i.quantity,notes:i.notes,modifiers:i.modifiers}))});
+   if(ticket&&method==='GET'&&path===root+'/'+ticketId)return send({ticket,orderId:order.id,sessionId:session,kotNumber:1,placeLabel:deliverySession?'Delivery 1':takeawaySession?'Token 1':table.label,sentAt:new Date(Date.now()-8*60000).toISOString(),lines:items.map(i=>({id:i.id,itemName:i.itemName,variantName:i.variantName,quantity:i.quantity,notes:i.notes,modifiers:i.modifiers}))});
    if(ticket&&method==='POST'&&path===root+'/'+ticketId+'/print'){
     const body=route.request().postDataJSON();
     if(!body?.operationId||body.outcome!=='printed')return send({detail:'Provide a ticket, operation and a printed outcome.'},400);
@@ -217,6 +219,10 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
    }
    return send({detail:'Unknown kitchen operation'},404);
   }
+  if(method==='POST'&&path===base+'/live-tables/customers/lookup'){
+   const body=route.request().postDataJSON();
+   return send({customer:body.phone?{name:null,visits:0}:null});
+  }
   if(path===base+'/live-tables/takeaways'||path.startsWith(base+'/live-tables/takeaways/')){
    if(!takeaway)return send({detail:'Takeaway is not enabled for this restaurant.'},404);
    if(method==='GET'&&path===base+'/live-tables/takeaways')return send(takeawaySession&&!takeawaySession.closed?[takeawaySession.dto]:[]);
@@ -234,6 +240,30 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     if(takeawaySession)takeawaySession.closed=true;return send(null,204);
    }
    return send({detail:'Unknown takeaway route'},404);
+  }
+  if(path===base+'/live-tables/deliveries'||path.startsWith(base+'/live-tables/deliveries/')){
+   if(!delivery)return send({detail:'Delivery needs the delivery_orders database migration.'},503);
+   if(method==='GET'&&path===base+'/live-tables/deliveries')return send(deliverySession&&!deliverySession.closed?[deliverySession.dto]:[]);
+   if(method==='POST'&&path===base+'/live-tables/deliveries'){
+    if(!permissions.includes('tables:manage'))return send({},403);
+    const body=route.request().postDataJSON();deliveryOpenings.push(body);
+    if(!body.customer?.phone||!body.customer?.name||!body.address)return send({detail:'Enter the customer phone, name and delivery address.'},400);
+    if(deliverySession&&deliverySession.operationId===body.operationId)return send(deliverySession.dto);
+    if(deliverySession)return send({detail:'Fixture supports one delivery'},409);
+    deliverySession={operationId:body.operationId,closed:false,dto:{sessionId:session,tokenNumber:1,serviceDate:'2026-12-24',openedAt:'2026-12-24T10:00:00Z',customerName:body.customer.name,customerPhone:body.customer.phone,address:body.address}};
+    return send(deliverySession.dto);
+   }
+   if(method==='POST'&&path===base+'/live-tables/deliveries/'+session+'/close'){
+    deliveryCloses.push(session);
+    if(order&&order.status!=='completed'&&order.status!=='cancelled')return send({detail:'Finish or cancel the open orders before closing this delivery.'},409);
+    if(deliverySession)deliverySession.closed=true;return send(null,204);
+   }
+   if(method==='PUT'&&path===base+'/live-tables/deliveries/'+session+'/address'){
+    const body=route.request().postDataJSON();
+    if(deliverySession)deliverySession.dto={...deliverySession.dto,address:body.address};
+    return send(deliverySession?.dto??{});
+   }
+   return send({detail:'Unknown delivery route'},404);
   }
   if(method==='POST'&&path.startsWith(base+'/live-tables/'+table.tableId+'/')){
     if(!permissions.includes('tables:manage'))return send({},403);
@@ -253,19 +283,21 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     const query=(url.searchParams.get('query')??'').toLowerCase().replace(/^#/,'');
     const reference=order?.id.replaceAll('-','').slice(0,12).toUpperCase();
     const takeawayOpen=order&&order.sessionId===posTakeawaySession&&items.length&&order.status!=='cancelled';
-    const matching=order&&items.length&&order.status!=='cancelled'&&[reference,takeawayOpen?'Takeaway P001':table.label]
+    const deliveryOpen=!!deliverySession&&order&&items.length&&order.status!=='cancelled';
+    const place=deliveryOpen?'Delivery 1':takeawayOpen?'Takeaway P001':table.label;
+    const matching=order&&items.length&&order.status!=='cancelled'&&[reference,place,deliverySession?.dto.customerName]
       .some(value=>value?.toLowerCase().includes(query));
     return send({rows:matching?[{id:order.id,sessionId:order.sessionId,orderId:order.id,orderNumber:reference,
-      invoiceNumber:null,tables:takeawayOpen?'Takeaway P001':table.label,customerName:null,type:takeawayOpen?'takeaway':'dine-in',status:order.status==='draft'?'draft':'in-kitchen',
+      invoiceNumber:null,tables:place,customerName:deliveryOpen?deliverySession.dto.customerName:null,type:deliveryOpen?'delivery':takeawayOpen?'takeaway':'dine-in',status:order.status==='draft'?'draft':'in-kitchen',
       amount:subtotal(),amountKind:'estimate',updatedAt:'2026-12-06T10:00:00Z',consolidated:false,readyCount:0,sentCount:ticket?1:0,pickupToken:takeawayOpen?'P001':null}]:[],nextCursor:null});
    }
    if(path===base+'/live-tables')return send([table]);
    if(path===base+'/menu/favourites')return send({available:false,itemIds:[]});
-   if(path===base+'/live-tables/customer-capture')return send({mode:'off'});
-   if(path===base+'/live-tables/sessions/'+session+'/customer')return send({customer:null});
+   if(path===base+'/live-tables/customer-capture')return send({mode:delivery?'optional':'off'});
+   if(path===base+'/live-tables/sessions/'+session+'/customer')return send({customer:deliverySession?{phone:deliverySession.dto.customerPhone,name:deliverySession.dto.customerName}:null});
    if(path===base+'/billing-rules')return send({roundToRupee:false,cashierDiscountLimitBps:0,cashierDiscountCapMinor:null,configured:true,duesEnabled:false});
    if(path===base+'/dining/sessions/'+session+'/ticket')return send(ticketBody());
-   if(path===base+'/orders/session/'+session+'/visit')return send({sessionId:session,kind:'dine-in',pickupToken:null,guestCount:table.guestCount??2,tables:[{areaName:table.areaName,label:table.label,guestCount:table.guestCount??2}]});
+   if(path===base+'/orders/session/'+session+'/visit')return send(deliverySession?{sessionId:session,kind:'delivery',pickupToken:'1',guestCount:1,tables:[]}:takeawaySession?{sessionId:session,kind:'takeaway',pickupToken:'1',guestCount:1,tables:[]}:{sessionId:session,kind:'dine-in',pickupToken:null,guestCount:table.guestCount??2,tables:[{areaName:table.areaName,label:table.label,guestCount:table.guestCount??2}]});
    if(path===base+'/orders/session/'+posTakeawaySession+'/visit')return send({sessionId:posTakeawaySession,kind:'takeaway',pickupToken:'P001',guestCount:1,tables:[]});
    if(path===base+'/orders/session/'+posTakeawaySession)return send({orders:order&&order.sessionId===posTakeawaySession?[order]:[],offset:0,limit:50,hasMore:false});
    if(path===base+'/orders/active-bills/open-by-phone')return send({match:null});
@@ -354,7 +386,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  };
  const fixture=await installOwner(context,{...staff,scopedHandler});
  const attach=async(other,staff={})=>{const peer=await installOwner(other,{...staff,scopedHandler});return peer;};
- return {...fixture,attach,table,takeawayOpenings,takeawayCloses,payments,closeSessionFixture:()=>{if(order?.status!=='completed')throw Error('Unresolved fixture order');Object.assign(table,{sessionId:null,status:'cleaning',guestCount:null});},session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
+ return {...fixture,attach,table,takeawayOpenings,takeawayCloses,deliveryOpenings,deliveryCloses,payments,closeSessionFixture:()=>{if(order?.status!=='completed')throw Error('Unresolved fixture order');Object.assign(table,{sessionId:null,status:'cleaning',guestCount:null});},session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
 }
 async function openOrderWorkspace(page){
  const {expect}=require('@playwright/test');

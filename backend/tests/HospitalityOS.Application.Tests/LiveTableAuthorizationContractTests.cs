@@ -18,7 +18,7 @@ public class LiveTableAuthorizationContractTests
         Assert.True(type.GetCustomAttribute<RequireOutletAttribute>()?.AllowAssigned);
         var actions = type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(method => method.GetCustomAttributes<HttpMethodAttribute>().Any()).ToArray();
-        Assert.Equal(22, actions.Length);
+        Assert.Equal(26, actions.Length);
         Assert.All(actions, action =>
         {
             if (action.Name == nameof(LiveTablesController.OpenOrder))
@@ -58,7 +58,7 @@ public class LiveTableAuthorizationContractTests
             }
             var expected = action.Name switch
             {
-                nameof(LiveTablesController.Get) or nameof(LiveTablesController.GetOne) or nameof(LiveTablesController.ReadTakeaways) => Permissions.TablesRead,
+                nameof(LiveTablesController.Get) or nameof(LiveTablesController.GetOne) or nameof(LiveTablesController.ReadTakeaways) or nameof(LiveTablesController.ReadDeliveries) => Permissions.TablesRead,
                 nameof(LiveTablesController.FindCustomer) => Permissions.GuestsRead,
                 nameof(LiveTablesController.AttachCustomer) or nameof(LiveTablesController.DetachCustomer) or nameof(LiveTablesController.SetCustomerConsent) => Permissions.GuestsManage,
                 nameof(LiveTablesController.ReadCustomerCapture) => Permissions.TablesRead,
@@ -78,6 +78,8 @@ public class LiveTableAuthorizationContractTests
     [InlineData("Release","{id:guid}/release")]
     [InlineData("OpenTakeaway","takeaways")]
     [InlineData("CloseTakeaway","takeaways/{sessionId:guid}/close")]
+    [InlineData("OpenDelivery","deliveries")]
+    [InlineData("CloseDelivery","deliveries/{sessionId:guid}/close")]
     public void MutationRoutesRetainControllerAuthorization(string method,string route)
     {
         var action=typeof(LiveTablesController).GetMethod(method)!;

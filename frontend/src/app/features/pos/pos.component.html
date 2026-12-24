@@ -10,13 +10,15 @@
     @if(canOrder()){<button type="button" [attr.aria-pressed]="false" (click)="show('new')">New order</button>}
     <button type="button" [attr.aria-pressed]="serviceMode()==='dine-in'" (click)="openFloor()">Dine-in</button>
     <button type="button" [attr.aria-pressed]="serviceMode()==='takeaway' || serviceMode()==='new'" (click)="show('takeaway')">Takeaway</button>
+    <button type="button" [attr.aria-pressed]="serviceMode()==='delivery'" (click)="show('delivery')">Delivery</button>
     <button type="button" [attr.aria-pressed]="serviceMode()==='bills'" (click)="show('bills')">Active bills</button>
-    <button type="button" disabled>Delivery</button>
   </div>
   @if(diningScope();as ctx){
     @if(serviceMode()==='bills'){
       <app-active-bills [scope]="ctx" [canReadBilling]="canReadBilling()" [canFindCustomers]="canReadCustomer()"
         [canManageTables]="canOpen()" [canCheckout]="canReadBilling()" />
+    }@else if(serviceMode()==='delivery'){
+      @if(userId();as uid){<app-delivery-panel [scope]="ctx" [userId]="uid" [canOpen]="canOpen()" [canCustomer]="canCustomer()" />}
     }@else{@if(userId();as uid){<app-takeaway-panel [scope]="ctx" [userId]="uid" [canOpen]="canOpen()" [canCustomer]="canCustomer()" />}}
   }
  </div>

@@ -7,6 +7,7 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { TenantService } from '../../core/tenant/tenant.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { TakeawayPanelComponent } from './takeaway-panel.component';
+import { DeliveryPanelComponent } from './delivery-panel.component';
 import { ActiveBillsComponent } from './active-bills.component';
 import { TicketComponent } from '../ticket/ticket.component';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -15,7 +16,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
  * Point of Sale, the "Take order" page. Dine-in tables are taken on the Live tables floor, the same screen for everyone,
  * so this page opens on a new order, lists takeaways and active bills, and sends staff to the floor when they pick Dine-in.
  */
-@Component({ selector: 'app-pos', standalone: true, imports: [TakeawayPanelComponent, ActiveBillsComponent, TicketComponent], templateUrl: './pos.component.html', styleUrl: './pos.component.css', changeDetection: ChangeDetectionStrategy.OnPush })
+@Component({ selector: 'app-pos', standalone: true, imports: [TakeawayPanelComponent, DeliveryPanelComponent, ActiveBillsComponent, TicketComponent], templateUrl: './pos.component.html', styleUrl: './pos.component.css', changeDetection: ChangeDetectionStrategy.OnPush })
 export class PosComponent {
   readonly outlets = inject(OutletSelectionService);
   private readonly tenant = inject(TenantService);
@@ -57,8 +58,8 @@ export class PosComponent {
   openFloor(): void { void this.router.navigateByUrl('/live-tables', { replaceUrl: true }); }
 }
 
-type Mode = 'new' | 'dine-in' | 'takeaway' | 'bills';
+type Mode = 'new' | 'dine-in' | 'takeaway' | 'delivery' | 'bills';
 
 function modeFrom(mode: string | null): Mode {
-  return mode === 'dine-in' || mode === 'takeaway' || mode === 'bills' ? mode : 'new';
+  return mode === 'dine-in' || mode === 'takeaway' || mode === 'delivery' || mode === 'bills' ? mode : 'new';
 }

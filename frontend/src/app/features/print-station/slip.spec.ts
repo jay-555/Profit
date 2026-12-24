@@ -11,6 +11,10 @@ describe('Kitchen slip', () => {
     for (const text of ['Tandoor', 'KOT #3', 'Table T4, T5', '2 ×', 'Butter Naan', '+ Extra butter', 'Less spicy', 'Kitchen order']) expect(html).toContain(text);
     expect(html).not.toContain('CANCELLED');
   });
+  it('prints a delivery place without calling it a table', () => {
+    expect(slipHtml(slip({ tables: 'Delivery 1 · Asha Verma · 12 MG Road, Jaipur' }))).toContain('Delivery 1 · Asha Verma · 12 MG Road, Jaipur');
+    expect(slipHtml(slip({ tables: 'Delivery 1 · Asha Verma · 12 MG Road, Jaipur' }))).not.toContain('Table Delivery');
+  });
   it('is loud about a cancelled slip', () => {
     const html = slipHtml(slip({ kind: 'cancelled' }));
     expect(html).toContain('CANCELLED - DO NOT MAKE');

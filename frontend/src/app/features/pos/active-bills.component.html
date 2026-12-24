@@ -14,6 +14,7 @@
       <button type="button" [attr.aria-pressed]="typeFilter()==='all'" (click)="filterType('all')">All</button>
       <button type="button" [attr.aria-pressed]="typeFilter()==='dine-in'" (click)="filterType('dine-in')">Dine-in</button>
       <button type="button" [attr.aria-pressed]="typeFilter()==='takeaway'" (click)="filterType('takeaway')">Takeaway</button>
+      <button type="button" [attr.aria-pressed]="typeFilter()==='delivery'" (click)="filterType('delivery')">Delivery</button>
     </div>
     @if(canReadBilling()){
       <div class="bill-filters" role="group" aria-label="Bill status">
@@ -30,7 +31,7 @@
           <li class="active-bill" [class.selected]="selected()?.id===row.id" [attr.data-type]="row.type">
             <button type="button" class="bill-select" (click)="select(row)">
               <strong>#{{row.orderNumber}} · {{place(row)}}</strong>
-              <small>{{row.type==='takeaway'?'Takeaway':'Dine-in'}} @if(row.customerName){ · {{row.customerName}} }</small>
+              <small>{{row.type==='delivery'?'Delivery':row.type==='takeaway'?'Takeaway':'Dine-in'}} @if(row.customerName){ · {{row.customerName}} }</small>
               @if(row.invoiceNumber){<small>Invoice {{row.invoiceNumber}}</small>}
               @if(row.sentCount){<small>{{row.readyCount || 0}}/{{row.sentCount}} ready</small>}
             </button>

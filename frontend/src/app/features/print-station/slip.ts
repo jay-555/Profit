@@ -6,6 +6,12 @@ export interface PrintSlip {
 }
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+/** Dine-in slips still say Table; takeaway and delivery already carry their own label. */
+export function slipPlace(tables: string): string {
+  const place = (tables || '').trim();
+  if (!place) return 'Table -';
+  return /^(token|takeaway|delivery)\b/i.test(place) ? place : 'Table ' + place;
+}
 
 /** Reads the queue reply, dropping anything that is not a complete slip so a bad row never reaches the printer. */
 export function validSlips(raw: unknown): PrintSlip[] {
@@ -39,7 +45,7 @@ export function slipHtml(slip: PrintSlip, time: Date = new Date(slip.createdAt))
   </style></head><body>
     <h1>${escapeHtml(slip.stationName)}</h1>
     ${cancelled ? '<div class="banner">*** CANCELLED - DO NOT MAKE ***</div>' : ''}
-    <div class="meta"><span>KOT #${slip.kotNumber}</span><span>Table ${escapeHtml(slip.tables || '-')}</span><span>${escapeHtml(stamp)}</span></div>
+    <div class="meta"><span>KOT #${slip.kotNumber}</span><span>${escapeHtml(slipPlace(slip.tables))}</span><span>${escapeHtml(stamp)}</span></div>
     ${lines}
     <div class="foot">${slip.attempt > 1 ? 'REPRINT · ' : ''}${cancelled ? 'Cancelled items' : 'Kitchen order'}</div>
   </body></html>`;

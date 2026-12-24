@@ -23,11 +23,23 @@ public sealed class KotPrintRepository(IConfiguration configuration) : IKotPrint
                 SELECT j.id,j.kind,j.attempt,j.ticket_id,j.created_at,t.station_name,
                   (SELECT count(*) FROM public.restaurant_orders x WHERE x.session_id=o.session_id AND x.tenant_id=o.tenant_id AND x.outlet_id=o.outlet_id
                      AND x.status<>'draft' AND (x.created_at,x.id)<=(o.created_at,o.id))::int,
-                  coalesce((SELECT string_agg(DISTINCT d.label,', ') FROM public.dining_session_table_assignments a JOIN public.dining_tables d ON d.id=a.table_id WHERE a.session_id=o.session_id),''),
+                  coalesce(
+                    (SELECT string_agg(DISTINCT d.label,', ') FROM public.dining_session_table_assignments a JOIN public.dining_tables d ON d.id=a.table_id WHERE a.session_id=o.session_id),
+                    CASE WHEN to_jsonb(s)->>'service_mode'='delivery' THEN
+                      'Delivery '||COALESCE(to_jsonb(s)->>'token_number','')
+                      || CASE WHEN COALESCE((to_jsonb(tn)->>'receipt_show_customer')::boolean,true) AND rc.display_name IS NOT NULL THEN ' · '||rc.display_name ELSE '' END
+                      || CASE WHEN COALESCE((to_jsonb(tn)->>'receipt_show_customer')::boolean,true) AND rc.phone IS NOT NULL THEN ' · '||rc.phone ELSE '' END
+                      || CASE WHEN COALESCE((to_jsonb(tn)->>'receipt_show_delivery_address')::boolean,true) AND to_jsonb(s)->>'delivery_address' IS NOT NULL THEN ' · '||(to_jsonb(s)->>'delivery_address') ELSE '' END
+                    WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'Token '||COALESCE(to_jsonb(s)->>'token_number','')
+                    ELSE '' END),
                   j.operation_id
                 FROM public.restaurant_kot_print_jobs j
                 JOIN public.restaurant_kot_tickets t ON t.id=j.ticket_id AND t.tenant_id=j.tenant_id AND t.outlet_id=j.outlet_id
                 JOIN public.restaurant_orders o ON o.id=t.order_id AND o.tenant_id=t.tenant_id AND o.outlet_id=t.outlet_id
+                JOIN public.dining_sessions s ON s.id=o.session_id AND s.tenant_id=o.tenant_id AND s.outlet_id=o.outlet_id
+                JOIN public.tenants tn ON tn.id=o.tenant_id
+                LEFT JOIN public.dining_session_customers sc ON sc.session_id=s.id AND sc.tenant_id=s.tenant_id AND sc.outlet_id=s.outlet_id
+                LEFT JOIN public.restaurant_customers rc ON rc.id=sc.customer_id AND rc.tenant_id=s.tenant_id
                 WHERE j.tenant_id=@tenant AND j.outlet_id=@outlet AND j.status='queued'
                 ORDER BY j.created_at,j.id LIMIT @limit
                 """, ("limit", Math.Clamp(limit, 1, 50))))

@@ -34,7 +34,7 @@ export class ActiveBillsComponent {
   private readonly permissions = inject(PermissionService);
   readonly query = signal('');
   readonly paymentDue = signal(false);
-  readonly typeFilter = signal<'all' | 'dine-in' | 'takeaway'>('all');
+  readonly typeFilter = signal<'all' | 'dine-in' | 'takeaway' | 'delivery'>('all');
   readonly selectedId = signal<string | null>(null);
   readonly panelError = signal('');
   readonly panelBusy = signal(false);
@@ -90,7 +90,7 @@ export class ActiveBillsComponent {
 
   search(query: string) { this.cursors.set([null]); this.query.set(query); }
   filter(due: boolean) { this.cursors.set([null]); this.paymentDue.set(due); }
-  filterType(type: 'all' | 'dine-in' | 'takeaway') { this.typeFilter.set(type); }
+  filterType(type: 'all' | 'dine-in' | 'takeaway' | 'delivery') { this.typeFilter.set(type); }
   refresh() { this.cursors.set([null]); this.revision.update(value => value + 1); }
   next() {
     const cursor = this.current()?.page?.nextCursor;
@@ -102,9 +102,10 @@ export class ActiveBillsComponent {
     return this.canReadBilling() && (row.status === 'payment-due' || row.status === 'partially-paid');
   }
   place(row: ActiveBill) {
-    return row.type === 'takeaway' ? (row.tables || 'Takeaway') : (row.tables || 'Dine-in');
+    return row.type === 'delivery' ? (row.tables || 'Delivery') : row.type === 'takeaway' ? (row.tables || 'Takeaway') : (row.tables || 'Dine-in');
   }
   panelPlace(row: ActiveBill) {
+    if (row.type === 'delivery') return row.tables || 'Delivery';
     if (row.type === 'takeaway') return row.tables || 'Takeaway';
     const table = row.tables?.trim();
     if (!table) return 'Dine-in';

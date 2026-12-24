@@ -13,7 +13,8 @@ public sealed class ReceiptPreferencesRepository(IConfiguration configuration) :
         + "receipt_show_gstin, receipt_show_fssai, receipt_show_address, receipt_show_phone, receipt_show_legal_name";
     // to_jsonb reads the layout columns by name, so a database without the bill layout update answers null for them.
     private const string LayoutColumns = "j->>'receipt_header', j->>'receipt_header_align', j->>'receipt_text_size', "
-        + "(j->>'receipt_show_item_rate')::boolean, (j->>'receipt_show_modifiers')::boolean, (j->>'receipt_show_item_tax')::boolean";
+        + "(j->>'receipt_show_item_rate')::boolean, (j->>'receipt_show_modifiers')::boolean, (j->>'receipt_show_item_tax')::boolean, "
+        + "(j->>'receipt_show_customer')::boolean, (j->>'receipt_show_delivery_address')::boolean";
 
     public async Task<ReceiptPreferences?> GetAsync(Guid tenantId, CancellationToken ct)
     {
@@ -28,7 +29,7 @@ public sealed class ReceiptPreferencesRepository(IConfiguration configuration) :
         bool? Flag(int i) => reader.IsDBNull(i) ? null : reader.GetBoolean(i);
         return new ReceiptPreferences(reader.GetInt32(0), reader.GetString(1), reader.GetBoolean(2),
             reader.GetBoolean(3), reader.GetBoolean(4), reader.GetBoolean(5), reader.GetBoolean(6), reader.GetBoolean(7),
-            Text(8), Text(9), Text(10), Flag(11), Flag(12), Flag(13));
+            Text(8), Text(9), Text(10), Flag(11), Flag(12), Flag(13), Flag(14), Flag(15));
     }
 
     public async Task<ReceiptPreferences?> SaveAsync(Guid tenantId, ReceiptPreferences value, CancellationToken ct)
@@ -38,6 +39,7 @@ public sealed class ReceiptPreferencesRepository(IConfiguration configuration) :
             || value.ShowItemRate is not null || value.ShowModifiers is not null || value.ShowItemTax is not null;
         if (layout && current.TextSize is null)
             throw new InvalidOperationException("Bill layout settings are not set up in this database.");
+        var delivery = current.ShowCustomer is not null || current.ShowDeliveryAddress is not null;
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var command = new NpgsqlCommand($"""
@@ -55,6 +57,10 @@ public sealed class ReceiptPreferencesRepository(IConfiguration configuration) :
                    receipt_show_item_rate = COALESCE(@rate, receipt_show_item_rate),
                    receipt_show_modifiers = COALESCE(@modifiers, receipt_show_modifiers),
                    receipt_show_item_tax = COALESCE(@item_tax, receipt_show_item_tax),
+                   """ : "")}
+                   {(delivery ? """
+                   receipt_show_customer = COALESCE(@show_customer, receipt_show_customer),
+                   receipt_show_delivery_address = COALESCE(@show_delivery, receipt_show_delivery_address),
                    """ : "")}
                    updated_at = now()
              WHERE id = @tenantId
@@ -77,6 +83,11 @@ public sealed class ReceiptPreferencesRepository(IConfiguration configuration) :
             Add("rate", NpgsqlDbType.Boolean, value.ShowItemRate);
             Add("modifiers", NpgsqlDbType.Boolean, value.ShowModifiers);
             Add("item_tax", NpgsqlDbType.Boolean, value.ShowItemTax);
+        }
+        if (delivery)
+        {
+            Add("show_customer", NpgsqlDbType.Boolean, value.ShowCustomer);
+            Add("show_delivery", NpgsqlDbType.Boolean, value.ShowDeliveryAddress);
         }
         return await command.ExecuteNonQueryAsync(ct) == 1 ? await GetAsync(tenantId, ct) : null;
     }

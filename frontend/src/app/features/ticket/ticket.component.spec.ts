@@ -40,7 +40,7 @@ describe('Table ticket screen', () => {
         { provide: TenantService, useValue: { activeTenant: () => ({ tenantId: 't' }) } },
         { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'o', tenantId: 't', isActive: true }) } },
         { provide: AuthService, useValue: { user: () => ({ id: 'u' }) } },
-        { provide: LiveTablesService, useValue: { get: () => floorFails ? throwError(() => ({ status: 503 })) : of([{ tableId: 'x', areaId: 'a', areaName: 'Patio', label: 'T4', seats: 4, status: 'occupied', version: 1, sessionId: 's1', guestCount: 3 }]), readTakeaways: () => { takeawayReads++; return of([]); } } },
+        { provide: LiveTablesService, useValue: { get: () => floorFails ? throwError(() => ({ status: 503 })) : of([{ tableId: 'x', areaId: 'a', areaName: 'Patio', label: 'T4', seats: 4, status: 'occupied', version: 1, sessionId: 's1', guestCount: 3 }]), readTakeaways: () => { takeawayReads++; return of([]); }, readDeliveries: () => of([]) } },
         { provide: CART_STORAGE, useValue: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }],
     });
     TestBed.overrideProvider(LiveTablesRealtimeService, { useValue: { connect: () => () => {} } });

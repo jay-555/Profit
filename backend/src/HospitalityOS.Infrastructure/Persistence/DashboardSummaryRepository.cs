@@ -204,7 +204,7 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
             await using (var probe = Cmd("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='dining_sessions' AND column_name='service_mode')"))
                 takeawayReady = await probe.ExecuteScalarAsync(ct) is true;
             // Takeaway orders have no table; show their token instead so they still appear in open orders.
-            var placeLabel = takeawayReady ? "COALESCE(dt.label, 'Token ' || ds.token_number::text)" : "dt.label";
+            var placeLabel = takeawayReady ? "COALESCE(dt.label, CASE WHEN ds.service_mode='delivery' THEN 'Delivery ' ELSE 'Token ' END || ds.token_number::text)" : "dt.label";
             var tableJoin = takeawayReady ? "LEFT JOIN" : "JOIN";
             var ticketTotal = billingReady ? $"COALESCE(b.total_minor, {estimatedTotal})" : estimatedTotal;
             var billJoin = billingReady

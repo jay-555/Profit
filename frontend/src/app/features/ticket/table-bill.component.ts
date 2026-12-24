@@ -202,7 +202,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 @if (billId()) { <button type="button" class="tb-btn" data-action="reprint" [disabled]="busy() || reprinting()" (click)="reprint()">Reprint receipt</button> }
                 @if (justSettled()) {
                   <button type="button" class="tb-btn tb-primary" data-action="leave" (click)="leaveNow()">Done <kbd>Enter</kbd></button>
-                  <p class="tb-muted">{{ takeaway() ? 'Returning to takeaway orders…' : 'Returning to tables…' }}</p>
+                  <p class="tb-muted">{{ delivery() ? 'Returning to delivery orders…' : takeaway() ? 'Returning to takeaway orders…' : 'Returning to tables…' }}</p>
                 }
               }
             }
@@ -256,6 +256,8 @@ export class TableBillComponent implements OnInit {
   readonly tableId = input<string | null>(null);
   /** A takeaway token is closed instead of a table once settled. */
   readonly takeaway = input(false);
+  /** A delivery order is closed instead of a table once settled. */
+  readonly delivery = input(false);
   /** Coupon chosen on Active bills, applied once the itemised bill is ready. */
   readonly startCoupon = input<string | null>(null);
   readonly closed = output<void>();
@@ -880,6 +882,11 @@ export class TableBillComponent implements OnInit {
   private async freeTable() {
     const s = this.scope();
     try {
+      if (this.delivery()) {
+        await firstValueFrom(this.tables.closeDelivery(s, this.session()).pipe(timeout(15000)));
+        if (this.alive) this.freeNote.set('Delivery closed.');
+        return;
+      }
       if (this.takeaway()) {
         await firstValueFrom(this.tables.closeTakeaway(s, this.session()).pipe(timeout(15000)));
         if (this.alive) this.freeNote.set('Token closed.');
@@ -893,7 +900,7 @@ export class TableBillComponent implements OnInit {
       await firstValueFrom(this.tables.change(s.tenantId, s.outletId, tableId, 'close', table.version).pipe(timeout(15000)));
       if (this.alive) this.freeNote.set('Table freed.');
     } catch {
-      if (this.alive) this.freeNote.set(this.takeaway() ? 'Bill closed. Close the token from the takeaway list.' : 'Bill closed. Free the table from the floor.');
+      if (this.alive) this.freeNote.set(this.delivery() ? 'Bill closed. Close the delivery from the delivery list.' : this.takeaway() ? 'Bill closed. Close the token from the takeaway list.' : 'Bill closed. Free the table from the floor.');
     }
   }
 }

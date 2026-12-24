@@ -9,7 +9,8 @@ import { PermissionService } from '../../core/auth/permission.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { MenuCategory, MenuItem } from '../../core/models/menu.models';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
-import { DiningCustomer, LiveTable, LiveTablesService, TakeawaySession, validTakeaway } from '../../core/tenant/live-tables.service';
+import { DeliverySession, DiningCustomer, LiveTable, LiveTablesService, TakeawaySession, normalizeDeliveryAddress, validDelivery, validTakeaway } from '../../core/tenant/live-tables.service';
+import { normalizeDiningCustomer } from '../../core/tenant/dining-customer-rules';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { SendQueueListComponent } from './send-queue-banner.component';
@@ -77,7 +78,14 @@ export class TicketComponent {
   readonly tableNotice = signal('');
   /** Opened from "Take order": no table or token yet. It is chosen on the ticket, before the first KOT. */
   readonly newOrder = computed(() => !this.session() && !this.tableId());
-  readonly orderType = signal<'dine-in' | 'takeaway'>('dine-in');
+  readonly orderType = signal<'dine-in' | 'takeaway' | 'delivery'>('dine-in');
+  readonly deliveryPhone = signal('');
+  readonly deliveryName = signal('');
+  readonly deliveryAddress = signal('');
+  readonly deliveryReady = computed(() => {
+    const customer = normalizeDiningCustomer(this.deliveryPhone(), this.deliveryName());
+    return !!customer?.name && !!normalizeDeliveryAddress(this.deliveryAddress());
+  });
   readonly pickedTable = signal('');
   readonly floorTables = signal<LiveTable[]>([]);
   readonly openTables = computed(() => this.floorTables().filter(t => t.status === 'available' || (t.status === 'occupied' && !!t.sessionId)));
@@ -88,7 +96,9 @@ export class TicketComponent {
   /** Phones and small tablets show the ticket as a sheet over the menu. */
   readonly sheetOpen = signal(false);
   readonly readyToSend = computed(() => this.store.canSend() && !this.tableNotice() && !this.starting() &&
-    (!this.newOrder() || (this.orderType() === 'takeaway' ? this.canTakeaway() : this.openTables().some(t => t.tableId === this.pickedTable()))));
+    (!this.newOrder() || (this.orderType() === 'takeaway' ? this.canTakeaway()
+      : this.orderType() === 'delivery' ? this.canDeliver() && this.deliveryReady()
+      : this.openTables().some(t => t.tableId === this.pickedTable()))));
   readonly noteOptions = NOTE_OPTIONS;
   /** The Notes dialog: `lineId` null means the note for the whole order. */
   readonly noteDraft = signal<{ lineId: string | null; heading: string; text: string } | null>(null);
@@ -125,12 +135,16 @@ export class TicketComponent {
   /** Keeps the takeaway heading in step with the customer chosen on the ticket. */
   customerChanged(customer: DiningCustomer | null) {
     this.takeaway.update(t => t && { ...t, customerName: customer?.name ?? null });
+    this.delivery.update(d => d && { ...d, customerName: customer?.name ?? null, customerPhone: customer?.phone ?? null });
   }
 
   readonly dishes = signal<CustomDish[]>([]);
   readonly categories = signal<{ id: string; name: string }[]>([]);
   readonly table = signal<LiveTable | null>(null);
   readonly takeaway = signal<TakeawaySession | null>(null);
+  readonly delivery = signal<DeliverySession | null>(null);
+  readonly canDeliver = computed(() => this.permissions.hasPermission('tables:manage') && this.canManageCustomer());
+  readonly counterOrder = computed(() => !!this.takeaway() || !!this.delivery());
   readonly menuError = signal('');
   readonly menuLoading = signal(false);
   readonly category = signal('');
@@ -181,12 +195,13 @@ export class TicketComponent {
     return estimatedTotal(dish, c.variantId, c.optionIds, c.quantity);
   });
   readonly title = computed(() => {
-    const t = this.table(), k = this.takeaway();
-    return t ? t.label : k ? `Takeaway token ${k.tokenNumber}` : this.newOrder() ? 'New order' : 'Table';
+    const t = this.table(), k = this.takeaway(), d = this.delivery();
+    return t ? t.label : k ? `Takeaway token ${k.tokenNumber}` : d ? `Delivery ${d.tokenNumber}` : this.newOrder() ? 'New order' : 'Table';
   });
   readonly subtitle = computed(() => {
-    const t = this.table(), k = this.takeaway();
+    const t = this.table(), k = this.takeaway(), d = this.delivery();
     if (t) return `${t.areaName}${t.guestCount ? ` · ${t.guestCount} guests` : ''}`;
+    if (d) return [d.customerName, d.address].filter(Boolean).join(' · ');
     return k?.customerName ?? '';
   });
   readonly billOpen = signal(false);
@@ -213,7 +228,7 @@ export class TicketComponent {
   private readonly billDialog = viewChild(TableBillComponent);
   private returningAfterSettle = false;
   /** Captured at settle time so a later floor refresh cannot send takeaway back to Live tables. */
-  private settleReturn: 'dine-in' | 'takeaway' | null = null;
+  private settleReturn: 'dine-in' | 'takeaway' | 'delivery' | null = null;
 
   constructor() {
     // Staff can type the price as soon as its dialog opens; a suggested price is selected so typing replaces it.
@@ -288,12 +303,19 @@ export class TicketComponent {
         // A session that is not on a table may be a takeaway. Only then ask for takeaways, so outlets without takeaway never see a 404.
         const keepTakeaway = this.billOpen() ? this.takeaway() : null;
         this.takeaway.set(null);
+        const keepDelivery = this.billOpen() ? this.delivery() : null;
+        this.delivery.set(null);
         if (session && !this.table()) {
           this.floor.readTakeaways(scope).pipe(catchError(() => of([] as TakeawaySession[]))).subscribe(list => {
             if (this.session() !== session) return;
             const found = (Array.isArray(list) ? list : []).find(t => validTakeaway(t) && t.sessionId === session) ?? null;
             // Keep the token on screen while the paid confirmation is still open.
             this.takeaway.set(found ?? keepTakeaway);
+          });
+          this.floor.readDeliveries(scope).pipe(catchError(() => of([] as DeliverySession[]))).subscribe(list => {
+            if (this.session() !== session) return;
+            const found = (Array.isArray(list) ? list : []).find(t => validDelivery(t) && t.sessionId === session) ?? null;
+            this.delivery.set(found ?? keepDelivery);
           });
         }
         this.menuLoading.set(false);
@@ -529,6 +551,10 @@ export class TicketComponent {
         const token = await this.startTakeaway(scope);
         if (!token) return;
         session = token.sessionId; label = `Takeaway ${token.tokenNumber}`;
+      } else if (this.orderType() === 'delivery') {
+        const order = await this.startDelivery(scope);
+        if (!order) return;
+        session = order.sessionId; label = `Delivery ${order.tokenNumber}`;
       } else if (table?.sessionId) session = table.sessionId;
       if (!this.store.assign(session ? { session } : { table: table!.tableId })) {
         this.store.error.set('An earlier send there is not confirmed yet. Open it from Tables first.');
@@ -559,6 +585,28 @@ export class TicketComponent {
       return null;
     }
   }
+  private async startDelivery(scope: { tenantId: string; outletId: string; userId: string }): Promise<DeliverySession | null> {
+    const customer = normalizeDiningCustomer(this.deliveryPhone(), this.deliveryName());
+    const address = normalizeDeliveryAddress(this.deliveryAddress());
+    if (!customer?.name || !address) {
+      this.store.error.set('Enter the customer phone, name and delivery address before sending.');
+      return null;
+    }
+    const key = ['hos_delivery_open_v1', scope.userId, scope.tenantId, scope.outletId].join(':');
+    try {
+      let id = sessionStorage.getItem(key);
+      if (!id) { id = newId(); sessionStorage.setItem(key, id); }
+      const opened = await firstValueFrom(this.floor.openDelivery(scope, id, customer, address));
+      if (!validDelivery(opened)) throw new Error('Invalid delivery');
+      sessionStorage.removeItem(key);
+      return opened;
+    } catch (e) {
+      const status = e instanceof HttpErrorResponse ? e.status : -1;
+      if (status >= 400 && status < 500 && status !== 408 && status !== 409) sessionStorage.removeItem(key);
+      this.store.error.set('The delivery could not be started. Your items are still here. Try again.');
+      return null;
+    }
+  }
   async retry() { this.afterSend(await this.store.retry(), true); }
   private afterSend(outcome: string, print: boolean) {
     if (outcome === 'sent') this.toast.success(print ? 'Sent to kitchen. Print queued.' : 'Sent to kitchen.');
@@ -572,7 +620,7 @@ export class TicketComponent {
   putBack(id: string) { if (this.store.putBack(id)) this.toast.success('Items are back in the cart.'); }
   reload() { void this.store.refresh(); const s = this.scope(); if (s) this.loadMenu(s, this.session()); }
   onBillSettled() {
-    this.settleReturn = this.takeaway() ? 'takeaway' : 'dine-in';
+    this.settleReturn = this.delivery() ? 'delivery' : this.takeaway() ? 'takeaway' : 'dine-in';
     this.reload();
   }
 
@@ -587,7 +635,8 @@ export class TicketComponent {
     if (this.returningAfterSettle) return;
     this.returningAfterSettle = true;
     this.billOpen.set(false);
-    if (this.settleReturn === 'takeaway' || this.takeaway()) void this.router.navigate(['/pos'], { queryParams: { mode: 'takeaway' } });
+    if (this.settleReturn === 'delivery' || this.delivery()) void this.router.navigate(['/pos'], { queryParams: { mode: 'delivery' } });
+    else if (this.settleReturn === 'takeaway' || this.takeaway()) void this.router.navigate(['/pos'], { queryParams: { mode: 'takeaway' } });
     else void this.router.navigateByUrl('/live-tables');
   }
 }

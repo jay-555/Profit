@@ -118,6 +118,23 @@ describe('Active bills', () => {
     expect(fixture.nativeElement.textContent).toContain('Walk-in');
   });
 
+  it('filters delivery bills', async () => {
+    api.activeBills.and.returnValue(of({
+      rows: [
+        page.rows[0],
+        { ...page.rows[0], id: 'check-3', sessionId: 'session-3', orderId: 'order-3', orderNumber: 'DELIVERY01', tables: 'Delivery 1', type: 'delivery', customerName: 'Asha Verma' }
+      ],
+      nextCursor: null
+    }));
+    fixture.componentInstance.refresh();
+    await render();
+    fixture.componentInstance.filterType('delivery');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Delivery 1');
+    expect(fixture.nativeElement.textContent).toContain('Asha Verma');
+    expect(fixture.nativeElement.textContent).not.toContain('T07');
+  });
+
   it('opens bills on the ticket, and payment or issued bills on the ticket bill dialog', async () => {
     const draft: HTMLAnchorElement = fixture.nativeElement.querySelector('a[href*="/ticket/session/session-1"]');
     expect(draft.getAttribute('href')).toContain('/ticket/session/session-1');

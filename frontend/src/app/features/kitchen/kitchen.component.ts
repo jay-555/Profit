@@ -24,6 +24,8 @@ export function kitchenPlaceHeading(placeLabel:string|null|undefined):string{
   if(!raw)return '';
   const token=/^(?:takeaway|token)\s+(\S.*)$/i.exec(raw);
   if(token)return 'Token '+token[1].trim();
+  const delivery=/^delivery\s+(\S.*)$/i.exec(raw);
+  if(delivery)return 'Delivery '+delivery[1].trim();
   if(/^table\s+/i.test(raw)||raw.toLowerCase()==='dine-in')return raw.replace(/^table/i,'Table');
   return 'Table '+raw;
 }

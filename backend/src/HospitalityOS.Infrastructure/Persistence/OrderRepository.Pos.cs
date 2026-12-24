@@ -16,8 +16,10 @@ public sealed partial class OrderRepository
             await LiveDiningRepository.Authorize(connection, transaction, tenant, outlet, actor, Permissions.GuestsRead, ct);
             await using var command = Scoped(connection, transaction, tenant, outlet, """
                 SELECT s.id, o.id, upper(left(replace(CASE WHEN s.billing_mode='session' THEN s.id ELSE o.id END::text,'-',''),12)),
-                       CASE WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'takeaway' ELSE 'dine-in' END,
-                       COALESCE(t.labels, CASE WHEN to_jsonb(s)->>'service_mode'='takeaway'
+                       CASE WHEN to_jsonb(s)->>'service_mode'='delivery' THEN 'delivery' WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'takeaway' ELSE 'dine-in' END,
+                       COALESCE(t.labels, CASE WHEN to_jsonb(s)->>'service_mode'='delivery'
+                         THEN 'Delivery '||COALESCE(to_jsonb(s)->>'token_number','')
+                         WHEN to_jsonb(s)->>'service_mode'='takeaway'
                          THEN 'Takeaway '||COALESCE(to_jsonb(s)->>'token_number','') END),
                        g.display_name
                 FROM public.dining_sessions s
@@ -37,7 +39,7 @@ public sealed partial class OrderRepository
             command.Parameters.AddWithValue("phone", normalized);
             await using var reader = await command.ExecuteReaderAsync(ct);
             if (!await reader.ReadAsync(ct)) return new(200, new { match = (OpenBillMatch?)null });
-            var kind = reader.GetString(3) is "takeaway" ? "takeaway" : "dine-in";
+            var kind = reader.GetString(3) is "delivery" ? "delivery" : reader.GetString(3) is "takeaway" ? "takeaway" : "dine-in";
             return new(200, new
             {
                 match = new OpenBillMatch(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), kind,
@@ -53,7 +55,7 @@ public sealed partial class OrderRepository
         return Data(tenant, outlet, actor, false, async (connection, transaction) =>
         {
             await using var command = Scoped(connection, transaction, tenant, outlet, """
-                SELECT s.id, CASE WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'takeaway' ELSE 'dine-in' END, to_jsonb(s)->>'token_number', s.guest_count
+                SELECT s.id, CASE WHEN to_jsonb(s)->>'service_mode'='delivery' THEN 'delivery' WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'takeaway' ELSE 'dine-in' END, to_jsonb(s)->>'token_number', s.guest_count
                 FROM public.dining_sessions s
                 WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet AND s.closed_at IS NULL
                 """);
@@ -64,7 +66,7 @@ public sealed partial class OrderRepository
             await using (var reader = await command.ExecuteReaderAsync(ct))
             {
                 if (!await reader.ReadAsync(ct)) return new(404, Error: "Active visit not found.");
-                kind = reader.GetString(1) is "takeaway" ? "takeaway" : "dine-in";
+                kind = reader.GetString(1) is "delivery" ? "delivery" : reader.GetString(1) is "takeaway" ? "takeaway" : "dine-in";
                 token = reader.IsDBNull(2) ? null : reader.GetString(2);
                 guests = reader.GetInt32(3);
             }
@@ -87,6 +89,8 @@ public sealed partial class OrderRepository
             }
 
             if (kind == "dine-in" && tables.Count == 0)
+                return new(409, Error: "This visit is no longer active in the selected outlet.");
+            if (kind is "takeaway" or "delivery" && tables.Count > 0)
                 return new(409, Error: "This visit is no longer active in the selected outlet.");
             return new(200, new VisitContext(session, kind, token, guests, tables));
         }, ct);
@@ -265,7 +269,7 @@ public sealed partial class OrderRepository
         {
             await using var command = sql("""
                 UPDATE public.restaurant_orders o
-                SET order_type=CASE WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'takeaway' ELSE 'dine-in' END
+                SET order_type=CASE WHEN to_jsonb(s)->>'service_mode'='delivery' THEN 'delivery' WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'takeaway' ELSE 'dine-in' END
                 FROM public.dining_sessions s
                 WHERE o.session_id=s.id AND o.tenant_id=s.tenant_id AND o.outlet_id=s.outlet_id
                   AND o.session_id=@session AND o.tenant_id=@tenant AND o.outlet_id=@outlet

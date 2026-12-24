@@ -67,10 +67,12 @@ public sealed partial class OrderRepository
                 ), display AS (
                     SELECT c.check_id,c.session_id,c.order_id,upper(left(replace(c.check_id::text,'-',''),12)) AS reference,
                            CASE WHEN @finance THEN b.bill_number END AS invoice_number,
-                           COALESCE(t.labels, CASE WHEN to_jsonb(s)->>'service_mode'='takeaway'
+                           COALESCE(t.labels, CASE WHEN to_jsonb(s)->>'service_mode'='delivery'
+                             THEN 'Delivery '||COALESCE(to_jsonb(s)->>'token_number','')
+                             WHEN to_jsonb(s)->>'service_mode'='takeaway'
                              THEN 'Takeaway '||COALESCE(to_jsonb(s)->>'token_number','') END) AS labels,
                            g.display_name,g.phone,c.consolidated,
-                           CASE WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'takeaway' ELSE 'dine-in' END AS kind,
+                           CASE WHEN to_jsonb(s)->>'service_mode'='delivery' THEN 'delivery' WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'takeaway' ELSE 'dine-in' END AS kind,
                            to_jsonb(s)->>'token_number' AS pickup_token,
                            COALESCE(k.ready_count,0) AS ready_count,
                            COALESCE(k.sent_count,0) AS sent_count,
@@ -156,7 +158,7 @@ public sealed partial class OrderRepository
             while (await reader.ReadAsync(ct))
             {
                 string? Text(int column) => reader.IsDBNull(column) ? null : reader.GetString(column);
-                var kind = Text(12) is "takeaway" ? "takeaway" : "dine-in";
+                var kind = Text(12) is "delivery" ? "delivery" : Text(12) is "takeaway" ? "takeaway" : "dine-in";
                 rows.Add(new(reader.GetGuid(0),reader.GetGuid(1),reader.GetGuid(2),reader.GetString(3),Text(4),
                     Text(5),Text(6),kind,reader.GetString(7),reader.IsDBNull(8)?null:reader.GetDecimal(8),
                     Text(9),reader.GetFieldValue<DateTimeOffset>(10),reader.GetBoolean(11),

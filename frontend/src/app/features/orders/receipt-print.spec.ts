@@ -30,6 +30,14 @@ describe('Printed bill', () => {
     expect(text(receipt())).toContain('Come again');
   });
 
+  it('prints the customer and delivery address when those settings are on', () => {
+    const printed = text(receipt({}, { customerName: 'Asha Verma', customerPhone: '+919876543210', deliveryAddress: '12 MG Road, Jaipur' }));
+    expect(printed).toContain('Asha Verma');
+    expect(printed).toContain('+919876543210');
+    expect(printed).toContain('12 MG Road, Jaipur');
+    expect(text(receipt({ showCustomer: false, showDeliveryAddress: false }, { customerName: 'Asha Verma', customerPhone: '+919876543210', deliveryAddress: '12 MG Road, Jaipur' }))).not.toContain('Asha Verma');
+  });
+
   it('shows GST once for the bill, and under items only when asked', () => {
     const count = (r: Receipt) => text(r).split('CGST 2.5%').length - 1;
     expect(count(receipt())).toBe(1);

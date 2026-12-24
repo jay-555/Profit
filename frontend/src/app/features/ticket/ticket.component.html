@@ -3,7 +3,9 @@
 } @else {
 <section class="tk-page">
   <header class="tk-head">
-    @if (takeaway()) {
+    @if (delivery()) {
+      <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'delivery' }" aria-label="Back to delivery orders">‹ Delivery</a>
+    } @else if (takeaway()) {
       <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'takeaway' }" aria-label="Back to takeaway orders">‹ Takeaway</a>
     } @else {
       <a class="tk-back" routerLink="/live-tables" aria-label="Back to tables">‹ Tables</a>
@@ -27,6 +29,7 @@
     @if (newOrder()) {
       <nav class="tk-links" aria-label="Other orders">
         @if (openTakeaways() !== null) { <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'takeaway' }">Takeaways ({{ openTakeaways() }})</a> }
+        <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'delivery' }">Deliveries</a>
         <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'bills' }">Active bills</a>
       </nav>
     }
@@ -91,6 +94,7 @@
         <div class="tk-type" role="group" aria-label="Order type">
           <button type="button" [attr.aria-pressed]="orderType() === 'dine-in'" (click)="orderType.set('dine-in')">Dine-in</button>
           <button type="button" [attr.aria-pressed]="orderType() === 'takeaway'" [disabled]="!canTakeaway()" (click)="orderType.set('takeaway')">Takeaway</button>
+          <button type="button" [attr.aria-pressed]="orderType() === 'delivery'" [disabled]="!canDeliver()" (click)="orderType.set('delivery')">Delivery</button>
         </div>
         @if (orderType() === 'dine-in') {
           <select class="tk-table" aria-label="Table" (change)="pickedTable.set($any($event.target).value)">
@@ -99,6 +103,19 @@
               <option [value]="t.tableId" [selected]="pickedTable() === t.tableId">{{ t.label }} · {{ t.areaName }}{{ t.status === 'occupied' ? ' (running)' : '' }}</option>
             }
           </select>
+        }
+        @if (orderType() === 'delivery') {
+          <div class="tk-delivery">
+            <label>Customer phone
+              <input type="tel" inputmode="tel" maxlength="40" placeholder="10-digit mobile" [value]="deliveryPhone()" (input)="deliveryPhone.set($any($event.target).value)" />
+            </label>
+            <label>Customer name
+              <input maxlength="120" [value]="deliveryName()" (input)="deliveryName.set($any($event.target).value)" />
+            </label>
+            <label>Delivery address
+              <textarea maxlength="300" rows="2" [value]="deliveryAddress()" (input)="deliveryAddress.set($any($event.target).value)" placeholder="House, street, area"></textarea>
+            </label>
+          </div>
         }
       }
       @if (store.error()) { <p class="tk-notice" role="alert">{{ store.error() }}</p> }
@@ -235,7 +252,7 @@
 <app-modal [open]="billOpen()" [heading]="'Bill · ' + title() + (subtitle() ? ' · ' + subtitle() : '')" size="wide" (closed)="closeBillDialog()">
   @if (billOpen() && scope(); as sc) {
     <app-table-bill [scope]="sc" [session]="session()" [pendingItems]="store.cart().lines.length"
-      [tableId]="table()?.tableId ?? null" [takeaway]="!table() && !!takeaway()" [startCoupon]="pendingCoupon()"
+      [tableId]="table()?.tableId ?? null" [takeaway]="!table() && !!takeaway()" [delivery]="!table() && !!delivery()" [startCoupon]="pendingCoupon()"
       (settled)="onBillSettled()" (leave)="returnAfterSettle()" />
   }
 </app-modal>
