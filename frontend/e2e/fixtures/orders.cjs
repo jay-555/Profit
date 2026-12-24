@@ -141,6 +141,16 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     return send({tickets:rows.slice(offset,offset+limit),offset,limit,hasMore:rows.length>offset+limit});
    }
    if(ticket&&method==='GET'&&path===root+'/'+ticketId)return send({ticket,orderId:order.id,sessionId:session,lines:items.map(i=>({id:i.id,itemName:i.itemName,variantName:i.variantName,quantity:i.quantity,notes:i.notes,modifiers:i.modifiers}))});
+   if(ticket&&method==='POST'&&path===root+'/'+ticketId+'/print'){
+    const body=route.request().postDataJSON();
+    if(!body?.operationId||body.outcome!=='printed')return send({detail:'Provide a ticket, operation and a printed outcome.'},400);
+    return send({id:'83000000-0000-0000-0000-000000000001',ticketId,status:'printed',attempt:1,operationId:body.operationId},201);
+   }
+   if(method==='POST'&&path==='/api/tenants/current/kot/print-jobs/83000000-0000-0000-0000-000000000001/retry'){
+    const body=route.request().postDataJSON();
+    if(body?.outcome!=='printed')return send({detail:'This ticket was already printed. Reprint starts a new attempt only after a failure.'},409);
+    return send({id:'83000000-0000-0000-0000-000000000001',ticketId,status:'printed',attempt:2,operationId:'83000000-0000-0000-0000-000000000002'});
+   }
    if(ticket&&method==='POST'&&path.startsWith(root+'/'+ticketId+'/')){
     const action=path.split('/').pop(),body=route.request().postDataJSON();
     kitchenActions.push({action,version:body.version});
