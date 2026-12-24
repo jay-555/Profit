@@ -99,7 +99,7 @@
           <div class="line">
             <div>
               @if (selection()?.id === ticket.outletId) {
-                <a [routerLink]="['/pos/session', ticket.sessionId]">{{ ticket.tableLabel }}</a>
+                <a [routerLink]="['/ticket/session', ticket.sessionId]" [queryParams]="{ outlet: ticket.outletId }">{{ ticket.tableLabel }}</a>
               } @else { <strong>{{ ticket.outletName }} · {{ ticket.tableLabel }}</strong> }
               <p class="ops-panel-sub">{{ ticket.itemCount }} items · <app-status-badge [status]="ticket.status" /> · Kitchen <app-status-badge [status]="ticket.kitchenStatus" /></p>
             </div>

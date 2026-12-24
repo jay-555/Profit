@@ -218,15 +218,21 @@ public sealed partial class OrderRepository : IDiningTicketRepository
     public async Task<TicketResult> TicketAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct)
     {
         if(session==Guid.Empty) return new(400,Error:"A table or takeaway visit is required.");
-        try{
-            await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
-            await c.OpenAsync(ct);
-            await using var tx=await c.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead,ct);
-            await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.OrdersRead,ct);
-            var ticket=await ReadTicket(c,tx,tenant,outlet,session,ct);
-            await tx.CommitAsync(ct);
-            return ticket is null?new(404,Error:"Table not found."):new(200,ticket);
-        }catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Order schema unavailable.");}
+        for(var attempt=0;;attempt++){
+            try{
+                await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
+                await c.OpenAsync(ct);
+                await using var tx=await c.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead,ct);
+                await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.OrdersRead,ct);
+                var ticket=await ReadTicket(c,tx,tenant,outlet,session,ct);
+                await tx.CommitAsync(ct);
+                return ticket is null?new(404,Error:"Table not found."):new(200,ticket);
+            }catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Order schema unavailable.");}
+             catch(PostgresException e) when(e.SqlState is PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure){
+                if(attempt<4){ await Task.Delay(15*(attempt+1),ct); continue; }
+                return new(409,Error:"Concurrent order conflict.");
+             }
+        }
     }
 
     private const string EventSql="INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id,reason) VALUES(@order,@tenant,@outlet,@version,@event,@actor,@reason)";

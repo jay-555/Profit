@@ -64,7 +64,13 @@ public sealed partial class LiveDiningRepository
             if (token > MaxTakeawayToken) return new(409, "All takeaway tokens for today are used.");
 
             Guid session;
-            await using (var insert = Sql($"""
+            var consolidated = TableBillOpening(tenant, outlet);
+            await using (var insert = Sql(consolidated
+                ? $"""
+                INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,service_mode,token_number,service_date,opening_operation_id,billing_mode)
+                VALUES(@tenant,@outlet,NULL,1,@actor,'takeaway',@token,{ServiceDay},@operation,'session') RETURNING id
+                """
+                : $"""
                 INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,service_mode,token_number,service_date,opening_operation_id)
                 VALUES(@tenant,@outlet,NULL,1,@actor,'takeaway',@token,{ServiceDay},@operation) RETURNING id
                 """))

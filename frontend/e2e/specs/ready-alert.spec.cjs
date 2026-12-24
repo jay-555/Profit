@@ -24,11 +24,9 @@ test('floor staff get a live alert when the kitchen marks an order ready',async(
   await expect(kitchenLink).not.toContainText('ready');
 
   await openOrderWorkspace(page);
-  const panel=page.getByRole('complementary',{name:'Visit orders'});
-  await panel.getByRole('button',{name:'New draft order'}).click();
-  await page.getByRole('button',{name:'Add Paneer'}).click();
-  await panel.getByRole('button',{name:/^Send to kitchen/}).click();
-  await expect(page.getByRole('region',{name:'Kitchen dispatch'})).toContainText('Kitchen dispatch recorded');
+  await page.getByRole('button',{name:'Paneer'}).click();
+  await page.getByRole('button',{name:'KOT',exact:true}).click();
+  await expect(page.getByText('KOT #1')).toBeVisible();
   await page.goto('/kitchen');
   await page.getByRole('button',{name:'Start cooking'}).click();
   await page.getByRole('region',{name:'Cooking',exact:true}).getByRole('button',{name:'Mark ready'}).click();

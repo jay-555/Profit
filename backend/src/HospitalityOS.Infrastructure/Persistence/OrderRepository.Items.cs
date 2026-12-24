@@ -212,17 +212,27 @@ public sealed partial class OrderRepository
         return (insert,snapshot);
     }
     private async Task<OrderDataResult> Data(Guid tenant,Guid outlet,Guid actor,bool write,Func<NpgsqlConnection,NpgsqlTransaction,Task<OrderDataResult>> work,CancellationToken ct){
-        try{
-            await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
-            await c.OpenAsync(ct);
-            await using var tx=await c.BeginTransactionAsync(write?System.Data.IsolationLevel.ReadCommitted:System.Data.IsolationLevel.RepeatableRead,ct);
-            await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,write ? Permissions.OrdersUpdate : Permissions.OrdersRead,ct);
-            if(write) await CatalogTransactionLock.AcquireWithOutlet(c,tx,tenant,outlet,ct);
-            var result=await work(c,tx);
-            if(result.StatusCode==200) await tx.CommitAsync(ct);
-            return result;
-        }catch(PostgresException e) when(e.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn){return new(503,Error:"Order schema unavailable.");}
-         catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:"Concurrent order conflict.");}
+        // Reads take a repeatable-read snapshot, then lock the tenant row. A concurrent tenant update
+        // makes that lock fail with a serialization error. The read changed nothing, so try it again.
+        for(var attempt=0;;attempt++){
+            try{
+                await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
+                await c.OpenAsync(ct);
+                await using var tx=await c.BeginTransactionAsync(write?System.Data.IsolationLevel.ReadCommitted:System.Data.IsolationLevel.RepeatableRead,ct);
+                await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,write ? Permissions.OrdersUpdate : Permissions.OrdersRead,ct);
+                if(write) await CatalogTransactionLock.AcquireWithOutlet(c,tx,tenant,outlet,ct);
+                var result=await work(c,tx);
+                if(result.StatusCode==200) await tx.CommitAsync(ct);
+                return result;
+            }catch(PostgresException e) when(e.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn){return new(503,Error:"Order schema unavailable.");}
+             catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){
+                if(!write && attempt<4 && e.SqlState!=PostgresErrorCodes.UniqueViolation){
+                    await Task.Delay(15*(attempt+1),ct);
+                    continue;
+                }
+                return new(409,Error:"Concurrent order conflict.");
+            }
+        }
     }
     private static NpgsqlCommand Scoped(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,string sql){
         var cmd=new NpgsqlCommand(sql,c,tx);cmd.Parameters.AddWithValue("tenant",tenant);cmd.Parameters.AddWithValue("outlet",outlet);return cmd;

@@ -276,7 +276,7 @@ export class LiveTablesComponent {
      await this.mutate(async () => {
        const sessionId = await this.api.seatForOrder({ tenantId: s.tenant, outletId: s.outlet }, actorId, t, this.guests(), this.customer());
        if (!this.destroyed && this.scope() === s) {
-         await this.router.navigate(['/orders/session', sessionId], { queryParams: { outlet: s.outlet } });
+         await this.router.navigate(['/ticket/session', sessionId], { queryParams: { outlet: s.outlet } });
        }
      }, this.key(s));
      return;

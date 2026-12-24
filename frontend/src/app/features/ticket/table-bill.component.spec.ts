@@ -53,14 +53,21 @@ describe('Table bill step', () => {
     expect(text()).toContain('not switched on');
     expect(text()).not.toContain('Checking the table');
     expect(button('Try again')).toBeTruthy();
+    expect(text()).toContain('Bill this older table');
+    const fallback: HTMLAnchorElement = fixture.nativeElement.querySelector('a.tb-btn');
+    expect(fallback.getAttribute('href')).toContain('legacy=1');
   });
 
-  it('sends a table opened the old way to the classic checkout', async () => {
+  it('sends a table opened the old way to the older per-KOT bill, not the retired checkout link', async () => {
     const done = open();
     http.expectOne(url('/billing/sessions/s1/bill-request')).flush(null, { status: 404, statusText: 'Not Found' });
     await done; await settle();
     expect(text()).toContain('one KOT at a time');
-    expect(text()).toContain('Open classic checkout');
+    expect(text()).toContain('Bill this older table');
+    expect(text()).not.toContain('Open classic checkout');
+    const link: HTMLAnchorElement = fixture.nativeElement.querySelector('a.tb-btn');
+    expect(link.getAttribute('href')).toContain('legacy=1');
+    expect(link.getAttribute('href')).not.toContain('bill=1');
   });
 
   it('says why the bill cannot be made while the kitchen has not served everything', async () => {

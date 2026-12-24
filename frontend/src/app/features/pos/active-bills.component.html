@@ -38,8 +38,8 @@
             <div>
               @if(row.amount!==null){<strong>{{row.amount | currency:'INR'}}</strong><small>{{row.amountKind==='due'?'To collect':'Estimate before tax'}}</small>}
             </div>
-            <a [routerLink]="['/pos/session',row.sessionId]"
-              [queryParams]="{outlet:scope().outletId, order:row.orderId, section:paymentAction(row)?'billing':'cart', bill:1}">
+            <a [routerLink]="['/ticket/session',row.sessionId]"
+              [queryParams]="row.status==='draft' && !paymentAction(row) ? {outlet:scope().outletId} : {outlet:scope().outletId, bill:1}">
               {{paymentAction(row)?'Continue payment':row.status==='draft'?'Resume cart':'Open bill'}}
             </a>
           </li>

@@ -44,7 +44,7 @@ type PanelState = 'loading' | 'ready' | 'off' | 'needs-setup' | 'error';
         <div class="token-grid">
           @for (t of rows(); track t.sessionId) {
             <article class="token-card">
-              <a class="token-open" [routerLink]="['/pos/session', t.sessionId]" [queryParams]="{ outlet: scope().outletId }" [attr.aria-label]="'Open token ' + t.tokenNumber">
+              <a class="token-open" [routerLink]="['/ticket/session', t.sessionId]" [queryParams]="{ outlet: scope().outletId }" [attr.aria-label]="'Open token ' + t.tokenNumber">
                 <span class="token-label">Token</span><strong>{{ t.tokenNumber }}</strong>
                 <small>{{ t.customerName || 'Walk-in' }} · {{ t.openedAt | date: 'shortTime' }}</small>
               </a>
@@ -138,7 +138,7 @@ export class TakeawayPanelComponent {
       this.pending.set(false); this.openedCount.update(n => n + 1); this.customer.set(null);
       if (this.destroyed) return;
       this.toast.success(`Token ${opened.tokenNumber} started.`);
-      await this.router.navigate(['/pos/session', opened.sessionId], { queryParams: { outlet: scope.outletId } });
+      await this.router.navigate(['/ticket/session', opened.sessionId], { queryParams: { outlet: scope.outletId } });
     } catch (e) {
       if (this.destroyed) return;
       const status = e instanceof HttpErrorResponse ? e.status : -1;
