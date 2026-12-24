@@ -53,6 +53,9 @@ describe('Table bill step', () => {
     expect(text()).toContain('not switched on');
     expect(text()).not.toContain('Checking the table');
     expect(button('Try again')).toBeTruthy();
+    expect(text()).toContain('Bill this older table');
+    const fallback: HTMLAnchorElement = fixture.nativeElement.querySelector('a.tb-btn');
+    expect(fallback.getAttribute('href')).toContain('legacy=1');
   });
 
   it('sends a table opened the old way to the older per-KOT bill, not the retired checkout link', async () => {

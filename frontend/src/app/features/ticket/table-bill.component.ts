@@ -85,6 +85,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
       @case ('error') {
         <p class="tb-note" role="alert">{{ message() }}</p>
         <button type="button" class="tb-btn" [disabled]="busy()" (click)="load()">Try again</button>
+        <a class="tb-btn" [routerLink]="['/pos/session', session()]" [queryParams]="{ outlet: scope().outletId, legacy: 1 }">Bill this older table</a>
       }
       @default {
         <div class="tb-layout">
