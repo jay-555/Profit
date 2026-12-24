@@ -18,8 +18,23 @@ public sealed class ShiftCloseController(IShiftCloseRepository reports, ITenantC
         if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid actor) return Forbid();
         var businessDate = date ?? DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(330));
         var result = await reports.ReadAsync(t, o, actor, businessDate, cashCountedMinor, ct);
-        return result.Report is null
-            ? Problem(statusCode: result.StatusCode, detail: result.Error ?? "Shift close is unavailable.")
-            : Ok(new { businessDate = businessDate.ToString("yyyy-MM-dd"), report = result.Report });
+        if (result.Report is not null)
+            return Ok(new { businessDate = businessDate.ToString("yyyy-MM-dd"), report = result.Report });
+
+        var problem = new ProblemDetails
+        {
+            Status = result.StatusCode,
+            Title = result.StatusCode switch
+            {
+                400 => "Invalid request",
+                403 => "Access denied",
+                _ => "Shift close unavailable"
+            },
+            Detail = result.Error ?? "Shift close is unavailable.",
+            Instance = HttpContext.Request.Path
+        };
+        if (!string.IsNullOrWhiteSpace(result.ErrorCode))
+            problem.Extensions["errorCode"] = result.ErrorCode;
+        return new ObjectResult(problem) { StatusCode = result.StatusCode };
     }
 }

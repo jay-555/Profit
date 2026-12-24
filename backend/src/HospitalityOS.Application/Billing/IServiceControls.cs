@@ -31,7 +31,7 @@ public interface IKotPrintRepository
     Task<PrintJobResult> RetryAsync(Guid tenant, Guid outlet, Guid actor, Guid jobId, string outcome, CancellationToken ct);
 }
 
-public sealed record ShiftCloseResult(int StatusCode, ShiftCloseReport? Report = null, string? Error = null);
+public sealed record ShiftCloseResult(int StatusCode, ShiftCloseReport? Report = null, string? Error = null, string? ErrorCode = null);
 
 public interface IShiftCloseRepository
 {
