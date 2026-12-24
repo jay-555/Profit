@@ -248,9 +248,9 @@ public sealed partial class OrderRepository : IDiningTicketRepository
     private const string BillIssuedSql = """
         WITH rounds AS (SELECT id,status FROM public.restaurant_orders WHERE tenant_id=@tenant AND outlet_id=@outlet AND session_id=@session)
         SELECT EXISTS(SELECT 1 FROM rounds WHERE status='completed')
-            OR EXISTS(SELECT 1 FROM public.restaurant_bills b WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.session_id=@session)
-            OR EXISTS(SELECT 1 FROM public.restaurant_bills b JOIN rounds r ON r.id=b.order_id WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet)
-            OR EXISTS(SELECT 1 FROM public.restaurant_bill_orders b JOIN rounds r ON r.id=b.order_id WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet)
+            OR EXISTS(SELECT 1 FROM public.restaurant_bills b WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.session_id=@session AND b.superseded_at IS NULL)
+            OR EXISTS(SELECT 1 FROM public.restaurant_bills b JOIN rounds r ON r.id=b.order_id WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.superseded_at IS NULL)
+            OR EXISTS(SELECT 1 FROM public.restaurant_bill_orders b JOIN public.restaurant_bills h ON h.id=b.bill_id JOIN rounds r ON r.id=b.order_id WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND h.superseded_at IS NULL)
         """;
 
     private static async Task<bool> BillIssued(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid session,CancellationToken ct)

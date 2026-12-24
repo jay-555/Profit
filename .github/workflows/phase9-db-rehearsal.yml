@@ -67,6 +67,8 @@ jobs:
         run: bash scripts/rehearse-delivery-ci.sh
       - name: Rehearse bill tips and dues
         run: bash scripts/rehearse-bill-tips-dues-ci.sh
+      - name: Rehearse split bills
+        run: bash scripts/rehearse-split-bills-ci.sh
       - name: Verify reconciled POS schema contract
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/pos_schema_reconciliation_gate.sql
       - name: Rehearse POS security hardening

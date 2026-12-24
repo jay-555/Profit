@@ -149,12 +149,18 @@ public sealed partial class BillingRepository : ISessionBillRequests
             IsolationLevel.RepeatableRead, async tx =>
         {
             await using var cmd = ScopedCommand(tx, scope, """
-                SELECT CASE WHEN EXISTS(SELECT FROM public.session_settlements WHERE session_id=s.id) THEN 'settled'
+                SELECT CASE WHEN EXISTS(SELECT FROM public.restaurant_bills b WHERE b.session_id=s.id AND b.superseded_at IS NULL)
+                          AND NOT EXISTS(SELECT FROM public.restaurant_bills b WHERE b.session_id=s.id AND b.superseded_at IS NULL
+                            AND NOT EXISTS(SELECT FROM public.session_settlements x WHERE x.bill_id=b.id)) THEN 'settled'
+                    WHEN EXISTS(SELECT FROM public.restaurant_bills b WHERE b.session_id=s.id AND b.superseded_at IS NULL) THEN 'issued'
                     WHEN r.status='issued' THEN 'issued'
                     WHEN r.status='invalidated' THEN 'stale'
                     WHEN r.status IS NULL THEN 'none'
                     WHEN public.bill_request_blocker(s.id) IS NULL THEN 'ready' ELSE 'waiting' END, r.revision,
-                    (SELECT b.id FROM public.restaurant_bills b WHERE b.session_id=s.id AND b.tenant_id=s.tenant_id AND b.outlet_id=s.outlet_id ORDER BY b.issued_at DESC LIMIT 1)
+                    (SELECT b.id FROM public.restaurant_bills b WHERE b.session_id=s.id AND b.tenant_id=s.tenant_id AND b.outlet_id=s.outlet_id
+                       AND b.superseded_at IS NULL
+                       AND NOT EXISTS(SELECT FROM public.session_settlements x WHERE x.bill_id=b.id)
+                     ORDER BY b.split_index NULLS FIRST, b.issued_at LIMIT 1)
                 FROM public.dining_sessions s LEFT JOIN LATERAL (
                     SELECT status,revision FROM public.session_bill_requests
                     WHERE session_id=s.id ORDER BY (status='issued') DESC,(status='pending') DESC,requested_at DESC LIMIT 1
@@ -163,10 +169,40 @@ public sealed partial class BillingRepository : ISessionBillRequests
                   AND s.billing_mode='session' AND s.closed_at IS NULL
                 """);
             cmd.Parameters.AddWithValue("session", sessionId);
-            await using var reader = await cmd.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct)) return new(BillingOutcome.NotFound);
-            return new(BillingOutcome.Success, new(sessionId, reader.GetString(0),
-                reader.IsDBNull(1) ? null : reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetGuid(2)));
+            string status; string? revision; Guid? billId;
+            await using (var reader = await cmd.ExecuteReaderAsync(ct))
+            {
+                if (!await reader.ReadAsync(ct)) return new(BillingOutcome.NotFound);
+                status = reader.GetString(0);
+                revision = reader.IsDBNull(1) ? null : reader.GetString(1);
+                billId = reader.IsDBNull(2) ? null : reader.GetGuid(2);
+            }
+            var splitBills = new List<SplitBillStatus>();
+            string? splitKind = null;
+            var canUndo = false;
+            await using (var split = ScopedCommand(tx, scope, """
+                SELECT b.id, b.bill_number, COALESCE(b.split_index,1), b.total_minor, b.status, b.split_kind,
+                       EXISTS(SELECT FROM public.session_settlements x WHERE x.bill_id=b.id),
+                       NOT EXISTS(SELECT FROM public.restaurant_bill_payments p
+                                  JOIN public.restaurant_bills c ON c.id=p.bill_id
+                                  WHERE c.session_id=@session AND c.split_role='child' AND c.superseded_at IS NULL)
+                FROM public.restaurant_bills b
+                WHERE b.session_id=@session AND b.tenant_id=@tenant AND b.outlet_id=@outlet
+                  AND b.split_role='child' AND b.superseded_at IS NULL
+                ORDER BY b.split_index, b.issued_at
+                """))
+            {
+                split.Parameters.AddWithValue("session", sessionId);
+                await using var rows = await split.ExecuteReaderAsync(ct);
+                while (await rows.ReadAsync(ct))
+                {
+                    splitKind = rows.IsDBNull(5) ? splitKind : rows.GetString(5);
+                    canUndo = rows.GetBoolean(7);
+                    splitBills.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetInt32(2), rows.GetInt64(3), rows.GetString(4), rows.GetBoolean(6)));
+                }
+            }
+            return new(BillingOutcome.Success, new(sessionId, status, revision, billId,
+                splitBills.Count > 0 ? splitBills : null, canUndo && splitBills.Count > 0, splitKind));
         }, ct);
 
     public Task<BillingResult<BillQueuePage>> QueueAsync(BillingScope scope, int offset, int limit, CancellationToken ct)
@@ -191,8 +227,10 @@ public sealed partial class BillingRepository : ISessionBillRequests
                   ARRAY(SELECT t.label FROM public.dining_session_table_assignments a
                         JOIN public.dining_tables t ON t.id=a.table_id
                         WHERE a.session_id=r.session_id AND a.released_at IS NULL ORDER BY a.table_id),
-                  (SELECT id FROM public.restaurant_bills WHERE request_id=r.id AND session_id=r.session_id),
-                  EXISTS(SELECT FROM public.session_settlements x WHERE x.session_id=r.session_id)
+                  (SELECT id FROM public.restaurant_bills WHERE request_id=r.id AND session_id=r.session_id AND superseded_at IS NULL ORDER BY split_index NULLS FIRST, issued_at LIMIT 1),
+                  EXISTS(SELECT FROM public.restaurant_bills b WHERE b.session_id=r.session_id AND b.superseded_at IS NULL)
+                    AND NOT EXISTS(SELECT FROM public.restaurant_bills b WHERE b.session_id=r.session_id AND b.superseded_at IS NULL
+                      AND NOT EXISTS(SELECT FROM public.session_settlements x WHERE x.bill_id=b.id))
                 FROM public.session_bill_requests r JOIN public.dining_sessions s ON s.id=r.session_id
                 WHERE r.tenant_id=@tenant AND r.outlet_id=@outlet AND s.closed_at IS NULL
                   AND (@session IS NULL OR (r.session_id=@session AND r.status<>'invalidated'))

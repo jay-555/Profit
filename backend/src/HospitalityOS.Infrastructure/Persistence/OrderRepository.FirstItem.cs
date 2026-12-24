@@ -65,7 +65,7 @@ public sealed partial class OrderRepository
                     return new(409, Error: "An active consolidated visit is required.", ConflictCode: "visit_unavailable");
             }
             await using (var issued = SessionSql("""
-                SELECT EXISTS(SELECT FROM public.restaurant_bills WHERE tenant_id=@tenant AND outlet_id=@outlet AND session_id=@session)
+                SELECT EXISTS(SELECT FROM public.restaurant_bills WHERE tenant_id=@tenant AND outlet_id=@outlet AND session_id=@session AND superseded_at IS NULL)
                 """))
             {
                 if (await issued.ExecuteScalarAsync(ct) is true)

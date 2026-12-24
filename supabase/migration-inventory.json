@@ -149,6 +149,12 @@
       "files": ["bill_tips_and_dues.sql"],
       "requires": ["pos-coupons"],
       "runner": "scripts/rehearse-bill-tips-dues-ci.sh"
+    },
+    {
+      "id": "split-bills",
+      "files": ["split_bills.sql"],
+      "requires": ["session-billing", "bill-tips-dues", "delivery"],
+      "runner": "scripts/rehearse-split-bills-ci.sh"
     }
   ],
   "excluded": [

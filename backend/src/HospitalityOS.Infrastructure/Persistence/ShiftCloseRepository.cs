@@ -29,7 +29,7 @@ public sealed class ShiftCloseRepository(IConfiguration configuration) : IShiftC
                 SELECT p.method, p.amount_minor
                 FROM public.restaurant_bill_payments p
                 JOIN public.restaurant_bills b ON b.id=p.bill_id AND b.tenant_id=p.tenant_id AND b.outlet_id=p.outlet_id
-                WHERE p.tenant_id=@tenant AND p.outlet_id=@outlet AND b.issued_at>=@start AND b.issued_at<@end
+                WHERE p.tenant_id=@tenant AND p.outlet_id=@outlet AND b.superseded_at IS NULL AND b.issued_at>=@start AND b.issued_at<@end
                 """, ("start", start), ("end", end)))
             await using (var reader = await cmd.ExecuteReaderAsync(ct))
             {
@@ -38,7 +38,7 @@ public sealed class ShiftCloseRepository(IConfiguration configuration) : IShiftC
             var open = 0;
             await using (var cmd = Sql(c, tx, tenant, outlet, """
                 SELECT
-                  (SELECT count(*) FROM public.restaurant_bills WHERE tenant_id=@tenant AND outlet_id=@outlet AND status IN ('issued','partially_paid'))
+                  (SELECT count(*) FROM public.restaurant_bills WHERE tenant_id=@tenant AND outlet_id=@outlet AND superseded_at IS NULL AND status IN ('issued','partially_paid'))
                   + (SELECT count(*) FROM public.restaurant_orders o WHERE o.tenant_id=@tenant AND o.outlet_id=@outlet AND o.status='confirmed'
                      AND NOT EXISTS (SELECT 1 FROM public.restaurant_bills b WHERE b.order_id=o.id AND b.tenant_id=o.tenant_id AND b.outlet_id=o.outlet_id))
                 """))
@@ -47,10 +47,10 @@ public sealed class ShiftCloseRepository(IConfiguration configuration) : IShiftC
             }
             var items = new List<(string Name, int Quantity, long TotalMinor)>();
             await using (var cmd = Sql(c, tx, tenant, outlet, """
-                SELECT l.item_name, sum(l.quantity)::int, sum(l.total_minor)::bigint
+                SELECT l.item_name, sum(l.sold_quantity)::int, sum(l.total_minor)::bigint
                 FROM public.restaurant_bill_lines l
                 JOIN public.restaurant_bills b ON b.id=l.bill_id AND b.tenant_id=l.tenant_id AND b.outlet_id=l.outlet_id
-                WHERE l.tenant_id=@tenant AND l.outlet_id=@outlet AND b.status='paid' AND b.issued_at>=@start AND b.issued_at<@end
+                WHERE l.tenant_id=@tenant AND l.outlet_id=@outlet AND b.status='paid' AND b.superseded_at IS NULL AND b.issued_at>=@start AND b.issued_at<@end
                 GROUP BY l.item_name ORDER BY sum(l.total_minor) DESC, l.item_name LIMIT 20
                 """, ("start", start), ("end", end)))
             await using (var reader = await cmd.ExecuteReaderAsync(ct))

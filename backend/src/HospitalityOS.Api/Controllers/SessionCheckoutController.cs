@@ -31,6 +31,22 @@ public sealed class SessionCheckoutController(ISessionCheckout repository, ITena
         return Result(await repository.IssueSessionAsync(scope, sessionId, request, ct));
     }
 
+    [HttpPost("split")]
+    public async Task<IActionResult> Split(Guid sessionId, SessionSplitRequest request, CancellationToken ct)
+    {
+        if (Scope() is not { } scope) return Forbid();
+        if (!Enabled()) return StatusCode(503);
+        return Result(await repository.SplitSessionAsync(scope, sessionId, request, ct));
+    }
+
+    [HttpPost("split/undo")]
+    public async Task<IActionResult> UndoSplit(Guid sessionId, SessionSplitUndoRequest request, CancellationToken ct)
+    {
+        if (Scope() is not { } scope) return Forbid();
+        if (!Enabled()) return StatusCode(503);
+        return Result(await repository.UndoSplitAsync(scope, sessionId, request, ct));
+    }
+
     private BillingScope? Scope() => tenant.TenantId is Guid t && outlet.OutletId is Guid o && user.UserId is Guid u
         ? new(t, o, u) : null;
 

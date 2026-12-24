@@ -50,7 +50,7 @@ public sealed partial class OrderRepository
             await using (var active = Sql("""
                 SELECT EXISTS (
                     SELECT FROM public.restaurant_bills b
-                    WHERE b.session_id=s.id AND b.tenant_id=s.tenant_id AND b.outlet_id=s.outlet_id
+                    WHERE b.session_id=s.id AND b.tenant_id=s.tenant_id AND b.outlet_id=s.outlet_id AND b.superseded_at IS NULL
                 ) FROM public.restaurant_orders o
                 JOIN public.dining_sessions s ON s.id=o.session_id AND s.tenant_id=o.tenant_id AND s.outlet_id=o.outlet_id
                 WHERE o.id=@order AND o.tenant_id=@tenant AND o.outlet_id=@outlet

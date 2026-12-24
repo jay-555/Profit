@@ -79,7 +79,7 @@ public sealed partial class BillingRepository
             }
         }
         Guid? session;
-        await using (var cmd = Sql("SELECT session_id FROM public.restaurant_bills WHERE "+scoped+" AND id=@bill"))
+        await using (var cmd = Sql("SELECT session_id FROM public.restaurant_bills WHERE "+scoped+" AND id=@bill AND superseded_at IS NULL"))
         {
             var value = await cmd.ExecuteScalarAsync(ct);
             if (value is null) return Fail(BillingOutcome.NotFound,"bill_not_found");

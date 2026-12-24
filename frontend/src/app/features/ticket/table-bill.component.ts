@@ -20,10 +20,12 @@ import { PaymentPreferences } from '../../core/tenant/payment-preferences.servic
 import { DigitalDesk, DigitalMethod, PayMethod, cardMethods, enabledPayMethods } from './digital-pay';
 import { DigitalPayPanelComponent } from './digital-pay-panel.component';
 import { BillCorrectionComponent } from '../orders/bill-correction.component';
+import { BillSplitComponent, SplitAssignment, SplitChoiceLine } from './bill-split.component';
 
 export interface TableBillScope { tenantId: string; outletId: string; userId: string; }
 interface Estimate { revision: string; confirmedPayableMinor: number | null; draftSubtotalMinor: number; }
-interface Status { status: 'none' | 'ready' | 'waiting' | 'issued' | 'stale' | 'settled'; revision: string | null; billId: string | null; }
+interface SplitBillRow { billId: string; billNumber: string; index: number; totalMinor: number; status: string; settled: boolean; }
+interface Status { status: 'none' | 'ready' | 'waiting' | 'issued' | 'stale' | 'settled'; revision: string | null; billId: string | null; splitBills?: SplitBillRow[] | null; canUndoSplit?: boolean; splitKind?: string | null; }
 interface Receipt0 { requestId: string; status: string; }
 interface PreviewLine {
   orderItemId: string; itemName: string; variantName?: string | null; quantity: number; unitMinor?: number; totalMinor: number;
@@ -35,7 +37,7 @@ export interface BillPreview {
   lines: { orderId: string; line: PreviewLine }[];
   billNumber?: string | null; issuedAt?: string | null; couponCode?: string | null;
 }
-export type BillStage = 'loading' | 'blocked' | 'review' | 'pay' | 'paid' | 'old' | 'error';
+export type BillStage = 'loading' | 'blocked' | 'review' | 'pay' | 'paid' | 'split' | 'old' | 'error';
 /** How long the paid confirmation stays on screen before returning to the floor or takeaway list. */
 export const RETURN_AFTER_SETTLE_MS = 4000;
 
@@ -68,7 +70,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
 @Component({
   selector: 'app-table-bill',
   standalone: true,
-  imports: [CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, BillCouponComponent, DigitalPayPanelComponent, BillCorrectionComponent],
+  imports: [CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, BillCouponComponent, DigitalPayPanelComponent, BillCorrectionComponent, BillSplitComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
@@ -91,7 +93,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
         <div class="tb-layout">
           <section class="tb-bill" aria-label="Bill">
             <header class="tb-head">
-              <span class="tb-chip" [attr.data-state]="stage()">{{ stage() === 'review' ? 'Running' : stage() === 'pay' ? (partiallyPaid() ? 'Partially paid' : 'Bill printed') : 'Paid' }}</span>
+              <span class="tb-chip" [attr.data-state]="stage()">{{ stage() === 'review' ? 'Running' : stage() === 'split' ? 'Split bills' : stage() === 'pay' ? (partiallyPaid() ? 'Partially paid' : 'Bill printed') : 'Paid' }}</span>
               @if (view()?.billNumber; as no) { <span class="tb-billno">{{ no }}</span> }
               @if (view()?.issuedAt; as at) { <span class="tb-muted">{{ at | date:'dd MMM, HH:mm':'+0530' }}</span> }
             </header>
@@ -134,6 +136,11 @@ export const BILL_BLOCKERS: Record<string, string> = {
                     {{ busy() ? 'Printing…' : 'Print bill' }} <kbd>F7</kbd>
                   </button>
                   <button type="button" class="tb-link" data-action="issue-only" [disabled]="busy()" (click)="printBill(false)">Issue without printing</button>
+                  <button type="button" class="tb-btn" data-action="split-bill" [disabled]="busy()" (click)="openSplit()">Split bill</button>
+                  @if (splitting()) {
+                    <app-bill-split [lines]="splitLines()" [totalMinor]="p.totals.totalMinor" [busy]="busy()"
+                      (cancel)="splitting.set(false)" (confirmEqual)="splitEqual($event)" (confirmItem)="splitItems($event)" />
+                  }
                 }
               }
               @case ('pay') {
@@ -188,6 +195,36 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 }
                 @if (receiptNote()) { <p class="tb-muted" role="status">{{ receiptNote() }}</p> }
                 @if (ledger()) { <button type="button" class="tb-link" data-action="reprint" [disabled]="busy()" (click)="reprint()">Print bill again</button> }
+                @if (!partiallyPaid() && !splitBills().length) {
+                  <button type="button" class="tb-btn" data-action="split-bill" [disabled]="busy()" (click)="openSplit()">Split bill</button>
+                }
+                @if (splitting() && view(); as v) {
+                  <app-bill-split [lines]="splitLines()" [totalMinor]="v.totalMinor" [busy]="busy()"
+                    (cancel)="splitting.set(false)" (confirmEqual)="splitEqual($event)" (confirmItem)="splitItems($event)" />
+                }
+                @if (splitBills().length) {
+                  <button type="button" class="tb-link" data-action="split-list" (click)="stage.set('split')">All split bills</button>
+                }
+              }
+              @case ('split') {
+                <p class="tb-muted">Each split bill is printed and paid on its own. The table stays occupied until every bill is settled.</p>
+                <ul class="tb-split-list" aria-label="Split bills">
+                  @for (bill of splitBills(); track bill.billId) {
+                    <li>
+                      <strong>Bill {{ bill.index }} · {{ bill.billNumber }}</strong>
+                      <span>{{ bill.totalMinor / 100 | currency:'INR' }} · {{ bill.settled || bill.status === 'paid' ? 'Paid' : bill.status === 'partially_paid' ? 'Partially paid' : 'To collect' }}</span>
+                      @if (!bill.settled && bill.status !== 'paid') {
+                        <button type="button" class="tb-btn" [attr.data-split-bill]="bill.billId" (click)="openSplitBill(bill.billId)">Collect this bill</button>
+                      } @else {
+                        <button type="button" class="tb-link" (click)="reprintBill(bill.billId)">Reprint</button>
+                      }
+                    </li>
+                  }
+                </ul>
+                @if (canUndoSplit()) {
+                  <button type="button" class="tb-btn" data-action="undo-split" [disabled]="busy()" (click)="undoSplit()">Undo split</button>
+                }
+                @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
               }
               @case ('paid') {
                 <div class="tb-paid" role="status">
@@ -245,6 +282,8 @@ export const BILL_BLOCKERS: Record<string, string> = {
     .tb-split { display: grid; gap: 4px; font-weight: 600; }
     .tb-split select { min-height: 44px; font: inherit; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 10px; }
     .tb-shares { margin: 0; padding-left: 1.2rem; }
+    .tb-split-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+    .tb-split-list li { display: grid; gap: 4px; background: #fff; border-radius: 10px; padding: 10px; }
   `],
 })
 export class TableBillComponent implements OnInit {
@@ -321,6 +360,13 @@ export class TableBillComponent implements OnInit {
   readonly justSettled = signal(false);
   readonly reprinting = signal(false);
   /** The correction panel loads its own data, so it is only built once opened. */
+  readonly splitting = signal(false);
+  readonly splitBills = signal<SplitBillRow[]>([]);
+  readonly canUndoSplit = signal(false);
+  readonly splitOp = signal(crypto.randomUUID());
+  readonly splitLines = computed<SplitChoiceLine[]>(() => (this.preview()?.lines ?? this.view()?.lines.map(l => ({ orderId: '', line: { orderItemId: l.id, itemName: l.name, quantity: l.quantity, totalMinor: l.totalMinor } })) ?? []).map(l => ({
+    orderItemId: l.line.orderItemId, itemName: l.line.itemName, quantity: l.line.quantity, totalMinor: l.line.totalMinor
+  })));
   readonly correctionOpen = signal(false);
   readonly correctionLines = computed(() => (this.view()?.lines ?? []).map(l => ({ orderItemId: l.id, itemName: l.name, totalMinor: l.totalMinor })));
   private leaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -503,6 +549,15 @@ export class TableBillComponent implements OnInit {
     try {
       const status = await this.get<Status>('bill-request');
       if (!this.alive) return;
+      this.splitBills.set(status.splitBills ?? []);
+      this.canUndoSplit.set(!!status.canUndoSplit);
+      if (status.splitBills?.length) {
+        this.stage.set('split');
+        const open = status.splitBills.find(b => !b.settled) ?? status.splitBills[0];
+        this.billId.set(open.billId);
+        void this.loadDetails(open.billId);
+        return;
+      }
       if (status.status === 'settled') { this.billId.set(status.billId); this.stage.set('paid'); if (status.billId) void this.loadDetails(status.billId); return; }
       if (status.status === 'issued' && status.billId) { await this.openBill(status.billId); return; }
       if (this.pendingItems() > 0) { this.message.set('You have items in the cart that are not sent yet. Send or clear them before billing.'); this.stage.set('blocked'); return; }
@@ -848,9 +903,76 @@ export class TableBillComponent implements OnInit {
     }
     if (!this.alive) return;
     this.lastChange.set(change); this.paidTotal.set(current.totalMinor);
+    if (this.splitBills().some(b => b.billId !== billId && !b.settled && b.status !== 'paid')) {
+      this.printer.close(target);
+      this.stage.set('split');
+      this.busy.set(false);
+      await this.refreshSplit();
+      return;
+    }
     this.justSettled.set(true); this.finishReady = false; this.leaveQueued = false; this.left = false;
     this.stage.set('paid'); this.settled.emit();
     void this.finish(billId, target);
+  }
+
+  openSplit() { this.splitting.set(true); this.message.set(''); }
+
+  async splitEqual(count: number) {
+    await this.runSplit({ kind: 'equal', count });
+  }
+
+  async splitItems(assignments: SplitAssignment[]) {
+    await this.runSplit({ kind: 'item', count: Math.max(...assignments.map(a => a.billIndex)) + 1, assignments });
+  }
+
+  private async runSplit(body: { kind: 'equal' | 'item'; count: number; assignments?: SplitAssignment[] }) {
+    if (this.busy()) return;
+    this.busy.set(true); this.message.set('');
+    try {
+      const payload = this.billId()
+        ? { operationId: this.splitOp(), billId: this.billId(), ...body }
+        : { operationId: this.splitOp(), requestId: this.requestId, expectedRevision: this.estimate()?.revision, discount: this.discount(), couponCode: this.couponCode(), ...body };
+      await this.post('split', payload);
+      this.splitting.set(false);
+      this.splitOp.set(crypto.randomUUID());
+      await this.refreshSplit();
+    } catch (e) {
+      this.splitOp.set(crypto.randomUUID());
+      this.message.set(this.fail(e, 'Could not split the bill. Try again.'));
+    } finally { if (this.alive) this.busy.set(false); }
+  }
+
+  async openSplitBill(billId: string) {
+    this.busy.set(true);
+    try { await this.openBill(billId); }
+    finally { if (this.alive) this.busy.set(false); }
+  }
+
+  async reprintBill(billId: string) {
+    this.billId.set(billId);
+    await this.reprint();
+  }
+
+  async undoSplit() {
+    if (this.busy() || !this.canUndoSplit()) return;
+    this.busy.set(true); this.message.set('');
+    try {
+      await this.post('split/undo', { operationId: crypto.randomUUID() });
+      this.splitBills.set([]);
+      this.canUndoSplit.set(false);
+      this.busy.set(false);
+      await this.load();
+    } catch (e) {
+      this.message.set(this.fail(e, 'Could not undo the split. A split bill may already have a payment.'));
+    } finally { if (this.alive) this.busy.set(false); }
+  }
+
+  private async refreshSplit() {
+    const status = await this.get<Status>('bill-request');
+    if (!this.alive) return;
+    this.splitBills.set(status.splitBills ?? []);
+    this.canUndoSplit.set(!!status.canUndoSplit);
+    this.stage.set(status.splitBills?.length ? 'split' : this.stage());
   }
 
   private async reloadLedger(billId: string) {
@@ -897,6 +1019,10 @@ export class TableBillComponent implements OnInit {
       if (!this.permissions.hasPermission('tables:manage')) { if (this.alive) this.freeNote.set('Ask someone with table access to free this table.'); return; }
       const table = await firstValueFrom(this.tables.getOne(s.tenantId, s.outletId, tableId).pipe(timeout(15000)));
       if (table?.status !== 'occupied' || table.sessionId !== this.session()) return;
+      if (this.splitBills().some(b => !b.settled && b.status !== 'paid')) {
+        if (this.alive) this.freeNote.set('The table stays occupied until every split bill is settled.');
+        return;
+      }
       await firstValueFrom(this.tables.change(s.tenantId, s.outletId, tableId, 'close', table.version).pipe(timeout(15000)));
       if (this.alive) this.freeNote.set('Table freed.');
     } catch {

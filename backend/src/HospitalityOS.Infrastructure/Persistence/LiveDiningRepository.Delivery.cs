@@ -169,7 +169,7 @@ public sealed partial class LiveDiningRepository
             await Authorize(c, tx, tenant, outlet, actor, Permissions.TablesManage, ct);
             await LockOutlet(c, tx, tenant, outlet, actor, ct);
             await using (var billed = Command(c, tx, """
-                SELECT EXISTS(SELECT 1 FROM public.restaurant_bills WHERE session_id=@session AND tenant_id=@tenant AND outlet_id=@outlet)
+                SELECT EXISTS(SELECT 1 FROM public.restaurant_bills WHERE session_id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND superseded_at IS NULL)
                 """, tenant, outlet, actor))
             {
                 billed.Parameters.AddWithValue("session", session);
