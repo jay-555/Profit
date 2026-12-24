@@ -3,8 +3,10 @@ namespace HospitalityOS.Application.Abstractions.Tenancy;
 /// <summary>
 /// One new dish on the device's cart. <see cref="LineId"/> becomes the order item id, so a retried send keeps the same ids.
 /// <see cref="UnitPrice"/> is the price staff typed for an open price dish, before add-ons; it is ignored on every other dish.
+/// An open item has no menu dish: <see cref="OpenItemName"/>, <see cref="UnitPrice"/> and <see cref="StationId"/> are required,
+/// and <see cref="MenuItemId"/> is empty.
 /// </summary>
-public sealed record SendRoundLine(Guid LineId,Guid MenuItemId,Guid? VariantId,IReadOnlyList<Guid> ModifierOptionIds,int Quantity,string? Notes,decimal? UnitPrice=null);
+public sealed record SendRoundLine(Guid LineId,Guid MenuItemId,Guid? VariantId,IReadOnlyList<Guid> ModifierOptionIds,int Quantity,string? Notes,decimal? UnitPrice=null,string? OpenItemName=null,Guid? StationId=null);
 
 /// <summary>Everything a device sends when staff tap KOT or KOT &amp; Print. <see cref="RoundId"/> is made on the device and is the retry key.</summary>
 public sealed record SendRoundRequest(Guid RoundId,IReadOnlyList<SendRoundLine> Lines,decimal? ExpectedSubtotal,bool Print);
@@ -108,7 +110,15 @@ public static class SendRoundRules
         foreach(var line in request.Lines)
         {
             if(line is null || line.LineId==Guid.Empty || !ids.Add(line.LineId)) return "Each item needs its own line id.";
-            if(line.MenuItemId==Guid.Empty || line.VariantId==Guid.Empty) return "Each item needs a dish and, if chosen, a valid size.";
+            if(IsOpenItem(line))
+            {
+                if(line.MenuItemId!=Guid.Empty || line.VariantId is not null) return "An open item is not a menu dish.";
+                if(string.IsNullOrWhiteSpace(line.OpenItemName) || line.OpenItemName.Trim().Length is < 1 or > 200) return "Enter a name for the open item, up to 200 characters.";
+                if(line.StationId is null || line.StationId==Guid.Empty) return "Choose a kitchen station for the open item.";
+                if(!OpenPriceRules.Valid(line.UnitPrice)) return "Enter a price above zero for the open item.";
+                if(line.ModifierOptionIds is { Count: > 0 }) return "An open item has no add-ons.";
+            }
+            else if(line.MenuItemId==Guid.Empty || line.VariantId==Guid.Empty) return "Each item needs a dish and, if chosen, a valid size.";
             if(!OrderItemRules.Valid(line.Quantity,line.Notes)) return "Quantity must be 1 to 99 and notes at most 500 characters.";
             if(line.ModifierOptionIds is null || !OrderModifierRules.ValidIds(line.ModifierOptionIds)) return "Add-on choices are invalid.";
         }
@@ -123,7 +133,9 @@ public static class SendRoundRules
         string.Join("|",lines.OrderBy(l=>l.LineId).Select(l=>string.Join(";",
             l.LineId.ToString("N"),l.MenuItemId.ToString("N"),l.VariantId?.ToString("N")??"-",l.Quantity,
             Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(l.Notes??"")),
-            string.Join(",",l.ModifierOptionIds.OrderBy(x=>x).Select(x=>x.ToString("N"))))));
+            string.Join(",",l.ModifierOptionIds.OrderBy(x=>x).Select(x=>x.ToString("N"))),
+            Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(l.OpenItemName?.Trim()??"")),
+            l.StationId?.ToString("N")??"-")));
 
     /// <summary>
     /// Keeps the typed price only on open price dishes, so the menu always prices every other dish. Returns false when an
@@ -131,9 +143,12 @@ public static class SendRoundRules
     /// </summary>
     public static bool TryApplyOpenPrices(IReadOnlyList<SendRoundLine> lines,IReadOnlySet<Guid> openPriceDishes,out IReadOnlyList<SendRoundLine> priced)
     {
-        priced=lines.Select(l=>openPriceDishes.Contains(l.MenuItemId)?l:l with {UnitPrice=null}).ToArray();
-        return priced.All(l=>!openPriceDishes.Contains(l.MenuItemId) || OpenPriceRules.Valid(l.UnitPrice));
+        priced=lines.Select(l=>IsOpenItem(l) || openPriceDishes.Contains(l.MenuItemId)?l:l with {UnitPrice=null}).ToArray();
+        return priced.All(l=>IsOpenItem(l) ? OpenPriceRules.Valid(l.UnitPrice) : !openPriceDishes.Contains(l.MenuItemId) || OpenPriceRules.Valid(l.UnitPrice));
     }
+
+    /// <summary>True when this line is a one-off item with a custom name, not a catalog dish.</summary>
+    public static bool IsOpenItem(SendRoundLine line) => !string.IsNullOrWhiteSpace(line.OpenItemName) || line.StationId is not null;
 
     /// <summary>The same round and station always give the same print operation, so a retried send never queues a second slip.</summary>
     public static Guid PrintOperationId(Guid roundId,Guid stationId)

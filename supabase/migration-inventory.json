@@ -161,6 +161,12 @@
       "files": ["waiter_assignment.sql"],
       "requires": ["split-bills"],
       "runner": "scripts/rehearse-waiter-assignment-ci.sh"
+    },
+    {
+      "id": "open-items",
+      "files": ["open_items.sql"],
+      "requires": ["waiter-assignment"],
+      "runner": "scripts/rehearse-open-items-ci.sh"
     }
   ],
   "excluded": [

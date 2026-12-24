@@ -69,6 +69,7 @@ public sealed partial class OrderRepository
                     LEFT JOIN public.outlet_menu_items o ON o.menu_item_id=m.id AND o.tenant_id=i.tenant_id AND o.outlet_id=i.outlet_id
                     LEFT JOIN public.menu_item_variants v ON v.id=i.variant_id AND v.menu_item_id=m.id AND v.tenant_id=m.tenant_id
                     WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet
+                      AND NOT coalesce((to_jsonb(i)->>'is_open_item')::boolean,false)
                       AND (
                         m.id IS NULL OR k.id IS NULL OR m.archived_at IS NOT NULL OR NOT m.is_available
                         OR k.archived_at IS NOT NULL OR NOT k.is_active

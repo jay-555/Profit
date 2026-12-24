@@ -47,6 +47,8 @@ public static class Permissions
     public const string OrdersCreate = "orders:create";
     public const string OrdersUpdate = "orders:update";
     public const string OrdersCancel = "orders:cancel";
+    /// <summary>Add a one-off item with a custom name and price that is not on the menu.</summary>
+    public const string OrdersOpenItem = "orders:open_item";
     public const string KotRead = "kot:read";
     public const string KotCreate = "kot:create";
     public const string KotUpdateStatus = "kot:update_status";
@@ -98,6 +100,7 @@ public static class Permissions
         OrdersCreate,
         OrdersUpdate,
         OrdersCancel,
+        OrdersOpenItem,
         KotRead,
         KotCreate,
         KotUpdateStatus,

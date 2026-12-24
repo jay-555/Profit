@@ -7,7 +7,7 @@ import { catchError, firstValueFrom, forkJoin, of } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { PermissionService } from '../../core/auth/permission.service';
 import { AuthService } from '../../core/auth/auth.service';
-import { MenuCategory, MenuItem } from '../../core/models/menu.models';
+import { KitchenStation, MenuCategory, MenuItem } from '../../core/models/menu.models';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { DeliverySession, DiningCustomer, LiveTable, LiveTablesService, TakeawaySession, normalizeDeliveryAddress, validDelivery, validTakeaway } from '../../core/tenant/live-tables.service';
 import { normalizeDiningCustomer } from '../../core/tenant/dining-customer-rules';
@@ -21,7 +21,7 @@ import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
 import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
 import { EffectivePrices, browseMenu, browseWaiterMenu } from '../orders/order-menu';
-import { CartLine, MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, allergyOrderNote, lineFor, lineTotal, needsChoice, newId, parseOpenPrice } from './ticket-cart';
+import { CartLine, MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, allergyOrderNote, lineFor, lineTotal, needsChoice, newId, openItemLine, parseOpenPrice } from './ticket-cart';
 import { dishForEnter, rankSearchMatches } from './ticket-search';
 import { CANCEL_REASONS, CancelReason, TicketLine, TicketRound } from './ticket.models';
 import { TicketStore } from './ticket.store';
@@ -105,6 +105,10 @@ export class TicketComponent {
 
   /** The price dialog for an open price line already in the cart. */
   readonly priceDraft = signal<{ lineId: string; name: string; text: string } | null>(null);
+  /** The Open item dialog: custom name, price, quantity and kitchen station. */
+  readonly openItemDraft = signal<{ name: string; price: string; quantity: number; stationId: string } | null>(null);
+  readonly kitchenStations = signal<KitchenStation[]>([]);
+  readonly openItemError = signal('');
 
   readonly scope = computed(() => {
     const t = this.tenant.activeTenant(), o = this.outlets.selected(), u = this.auth.user();
@@ -113,6 +117,7 @@ export class TicketComponent {
 
   readonly canSee = computed(() => this.permissions.hasAllPermissions(['orders:read', 'menu:read', 'tables:read']));
   readonly canSend = computed(() => this.permissions.hasAllPermissions(['orders:create', 'kot:create']));
+  readonly canAddOpenItem = computed(() => this.canSend() && this.permissions.hasPermission('orders:open_item') && !this.store.locked());
   readonly canCancel = computed(() => this.permissions.hasPermission('orders:update') && !!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued);
   readonly canCancelAlone = computed(() => this.permissions.hasPermission('orders:cancel'));
   readonly canBill = computed(() => this.permissions.hasPermission('billing:read'));
@@ -470,7 +475,7 @@ export class TicketComponent {
     this.store.setQuantity(lineId, n);
   }
   /** True when staff set this line's price: it was typed, or the dish became open price after it was added. */
-  openPriceLine(line: CartLine) { return line.openPrice !== undefined || this.dishes().some(d => d.id === line.menuItemId && d.openPrice); }
+  openPriceLine(line: CartLine) { return !!line.openItem || line.openPrice !== undefined || this.dishes().some(d => d.id === line.menuItemId && d.openPrice); }
   editPrice(line: CartLine) { this.priceDraft.set({ lineId: line.lineId, name: line.name, text: line.openPrice === undefined ? '' : String(line.openPrice) }); }
   priceText(text: string) { this.priceDraft.update(d => d && { ...d, text }); }
   readonly priceValid = computed(() => parseOpenPrice(this.priceDraft()?.text ?? '') !== null);
@@ -480,8 +485,44 @@ export class TicketComponent {
     const line = this.store.cart().lines.find(l => l.lineId === d.lineId);
     const addOns = this.dishes().find(x => x.id === line?.menuItemId)?.groups.flatMap(g => g.options)
       .filter(o => line?.optionIds.includes(o.id)).reduce((sum, o) => sum + o.price, 0) ?? 0;
-    this.store.setOpenPrice(d.lineId, price, addOns);
+    if (line?.openItem) this.store.setOpenPrice(d.lineId, price, 0);
+    else this.store.setOpenPrice(d.lineId, price, addOns);
     this.priceDraft.set(null);
+  }
+  async openOpenItem() {
+    if (!this.canAddOpenItem()) return;
+    this.openItemError.set('');
+    this.openItemDraft.set({ name: '', price: '', quantity: 1, stationId: '' });
+    const scope = this.scope();
+    if (!scope) return;
+    try {
+      const stations = await firstValueFrom(this.http.get<KitchenStation[]>(
+        environment.apiBaseUrl + '/tenants/current/kitchen-stations',
+        { headers: { 'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId }, params: { outletId: scope.outletId } }));
+      this.kitchenStations.set(stations.filter(s => s.isActive && (!s.outletId || s.outletId === scope.outletId)));
+      if (!this.openItemDraft()?.stationId && this.kitchenStations()[0]) {
+        this.openItemDraft.update(d => d && { ...d, stationId: this.kitchenStations()[0].id });
+      }
+    } catch {
+      this.kitchenStations.set([]);
+      this.openItemError.set('Kitchen stations could not be loaded.');
+    }
+  }
+  patchOpenItem(part: Partial<{ name: string; price: string; quantity: number; stationId: string }>) {
+    this.openItemDraft.update(d => d && { ...d, ...part });
+  }
+  openItemQuantity(delta: number) {
+    this.openItemDraft.update(d => d && { ...d, quantity: Math.min(MAX_QUANTITY, Math.max(1, d.quantity + delta)) });
+  }
+  readonly openItemValid = computed(() => {
+    const d = this.openItemDraft();
+    return !!d && d.name.trim().length > 0 && d.name.trim().length <= 200 && parseOpenPrice(d.price) !== null && !!d.stationId;
+  });
+  saveOpenItem() {
+    const d = this.openItemDraft(), price = parseOpenPrice(d?.price ?? '');
+    if (!d || price === null || !this.openItemValid()) return;
+    this.store.add(openItemLine(d.name, price, d.quantity, d.stationId));
+    this.openItemDraft.set(null);
   }
   openNote(lineId: string | null, name = '') {
     const text = lineId === null ? (this.store.cart().orderNote ?? '') : (this.store.cart().lines.find(l => l.lineId === lineId)?.notes ?? '');

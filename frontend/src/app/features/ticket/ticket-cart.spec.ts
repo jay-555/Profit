@@ -1,7 +1,7 @@
 import { CustomDish } from '../orders/order-customization';
 import {
   Cart, CartStorage, addLine, cartKey, cartTotal, changeQuantity, emptyCart, lineFor, loadCart, needsChoice, repeatRound, roundSent,
-  saveCart, loadCartFromJson, sendBody, setNotes, setOpenPrice, setOrderNote, parseOpenPrice, allergyOrderNote } from './ticket-cart';
+  saveCart, loadCartFromJson, sendBody, setNotes, setOpenPrice, setOrderNote, parseOpenPrice, allergyOrderNote, openItemLine } from './ticket-cart';
 import { DiningTicket, TicketRound } from './ticket.models';
 
 const dish = (over: Partial<CustomDish> = {}): CustomDish => ({
@@ -132,6 +132,13 @@ describe('Table ticket cart', () => {
     expect(roundSent(ticket, 'r2')).toBeFalse();
     expect(roundSent(null, 'r1')).toBeFalse();
     expect(roundSent(ticket, null)).toBeFalse();
+  });
+  it('keeps an open item as its own line and sends the custom name, price and station', () => {
+    const cart = addLine(emptyCart(), openItemLine('Chef special', 180, 2, 'st1'));
+    expect(cart.lines[0]).toEqual(jasmine.objectContaining({ name: 'Chef special', openItem: true, stationId: 'st1', quantity: 2, unitPrice: 180 }));
+    const body = sendBody(cart, 'r1', false);
+    expect(body.lines[0]).toEqual(jasmine.objectContaining({ openItemName: 'Chef special', stationId: 'st1', unitPrice: 180, quantity: 2 }));
+    expect(loadCartFromJson(JSON.stringify(cart)).lines[0].openItem).toBeTrue();
   });
   it('repeats the last round and names the dishes that are gone or sold out', () => {
     const round = { lines: [

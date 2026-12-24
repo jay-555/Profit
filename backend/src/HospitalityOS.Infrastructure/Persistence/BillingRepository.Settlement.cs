@@ -159,6 +159,7 @@ public sealed partial class BillingRepository
             await using var rd = await itemsCmd.ExecuteReaderAsync(ct);
             while (await rd.ReadAsync(ct))
             {
+                if (rd.IsDBNull(0)) continue;
                 orderLines.Add(new OrderBomOrderLine(
                     rd.GetGuid(0),
                     rd.IsDBNull(1) ? null : rd.GetGuid(1),

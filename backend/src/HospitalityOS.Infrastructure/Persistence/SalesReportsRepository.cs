@@ -100,7 +100,7 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
 
             var categories = new List<SalesCategoryRow>();
             await using (var cmd = Sql(c, tx, tenant, outlet, """
-                SELECT COALESCE(NULLIF(btrim(c.name), ''), 'Uncategorised'), SUM(l.sold_quantity)::int, SUM(l.total_minor)::bigint
+                SELECT CASE WHEN coalesce((to_jsonb(oi)->>'is_open_item')::boolean,false) THEN 'Open items' ELSE COALESCE(NULLIF(btrim(c.name), ''), 'Uncategorised') END, SUM(l.sold_quantity)::int, SUM(l.total_minor)::bigint
                 FROM public.restaurant_bill_lines l
                 JOIN public.restaurant_bills b ON b.id=l.bill_id AND b.tenant_id=l.tenant_id AND b.outlet_id=l.outlet_id
                 LEFT JOIN public.restaurant_order_items oi ON oi.id=l.order_item_id AND oi.order_id=l.order_id AND oi.tenant_id=l.tenant_id AND oi.outlet_id=l.outlet_id

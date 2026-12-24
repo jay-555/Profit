@@ -61,6 +61,10 @@ export interface SendRoundLineBody {
   notes: string | null;
   /** Only for an open price dish: the price staff typed, before add-ons. */
   unitPrice?: number;
+  /** Custom name of an open item that is not on the menu. */
+  openItemName?: string;
+  /** Kitchen station for an open item. */
+  stationId?: string;
 }
 export interface SendRoundBody {
   roundId: string;

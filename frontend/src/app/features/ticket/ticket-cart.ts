@@ -16,7 +16,12 @@ export interface CartLine {
   notes: string;
   /** Set only on an open price dish: the price staff typed, before add-ons. `unitPrice` already includes it. */
   openPrice?: number;
+  /** True for a one-off item with a custom name that is not on the menu. */
+  openItem?: boolean;
+  /** Kitchen station chosen for an open item. */
+  stationId?: string;
 }
+export const EMPTY_MENU_ITEM = '00000000-0000-0000-0000-000000000000';
 /** The unsent items for one table on one device. `roundId` is set once a send starts, and kept until the server confirms it. */
 /** `orderNote` is one note for the whole order, shown on every kitchen slip of the send. */
 export interface Cart { lines: CartLine[]; roundId: string | null; orderNote?: string; }
@@ -57,6 +62,7 @@ export function cartCount(cart: Cart): number { return cart.lines.reduce((sum, l
 /** Two taps on the same dish with the same choices, note and typed price become one line. */
 function sameDish(a: CartLine, b: CartLine): boolean {
   return a.menuItemId === b.menuItemId && a.variantId === b.variantId && a.notes.trim() === b.notes.trim() && a.openPrice === b.openPrice &&
+    !!a.openItem === !!b.openItem && a.stationId === b.stationId && a.name === b.name && a.unitPrice === b.unitPrice &&
     [...a.optionIds].sort().join() === [...b.optionIds].sort().join();
 }
 
@@ -106,6 +112,15 @@ export function lineFor(dish: CustomDish, variantId: string | null, optionIds: s
   };
 }
 
+/** Builds a cart line for an open item: custom name, typed price, quantity and kitchen station. */
+export function openItemLine(name: string, price: number, quantity: number, stationId: string, notes = ''): CartLine {
+  return {
+    lineId: newId(), menuItemId: EMPTY_MENU_ITEM, name: name.trim(), variantId: null, variantName: null,
+    optionIds: [], optionNames: [], unitPrice: price, quantity: Math.min(Math.max(quantity, 1), MAX_QUANTITY), notes,
+    openItem: true, stationId, openPrice: price,
+  };
+}
+
 /** A dish that needs no choices can be added with one tap. */
 export function needsChoice(dish: CustomDish): boolean {
   return dish.openPrice || dish.variants.length > 0 || dish.groups.some(g => g.options.length > 0);
@@ -140,9 +155,10 @@ export function sendBody(cart: Cart, roundId: string, print: boolean): SendRound
   return {
     roundId, print, expectedSubtotal: cartTotal(cart),
     lines: cart.lines.map(l => ({
-      lineId: l.lineId, menuItemId: l.menuItemId, variantId: l.variantId, modifierOptionIds: l.optionIds,
+      lineId: l.lineId, menuItemId: l.openItem ? EMPTY_MENU_ITEM : l.menuItemId, variantId: l.variantId, modifierOptionIds: l.optionIds,
       quantity: l.quantity, notes: lineNote(l, orderNote),
       ...(l.openPrice === undefined ? {} : { unitPrice: l.openPrice }),
+      ...(l.openItem ? { openItemName: l.name, stationId: l.stationId } : {}),
     })),
   };
 }
@@ -166,7 +182,10 @@ const isLine = (l: unknown): l is CartLine => {
     Array.isArray(x.optionNames) && x.optionNames.every(i => typeof i === 'string') &&
     typeof x.unitPrice === 'number' && Number.isFinite(x.unitPrice) && x.unitPrice >= 0 &&
     Number.isInteger(x.quantity) && x.quantity >= 1 && x.quantity <= MAX_QUANTITY && typeof x.notes === 'string' && x.notes.length <= MAX_NOTE &&
-    (x.openPrice === undefined || isOpenPrice(x.openPrice));
+    (x.openPrice === undefined || isOpenPrice(x.openPrice)) &&
+    (x.openItem === undefined || x.openItem === true) &&
+    (x.stationId === undefined || typeof x.stationId === 'string') &&
+    (!x.openItem || (typeof x.stationId === 'string' && x.stationId.length > 0 && isOpenPrice(x.openPrice) && x.name.trim().length > 0));
 };
 /** Reads a cart from saved text. Damaged data gives an empty cart, never a half-trusted one. */
 export function loadCartFromJson(raw: string | null): Cart {
