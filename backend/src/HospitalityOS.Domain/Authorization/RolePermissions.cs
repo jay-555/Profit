@@ -67,6 +67,7 @@ public static class RolePermissions
                 Permissions.OrdersCreate,
                 Permissions.OrdersUpdate,
                 Permissions.OrdersCancel,
+                Permissions.OrdersOpenItem,
                 Permissions.KotRead,
                 Permissions.KotCreate,
                 Permissions.KotUpdateStatus,
@@ -97,6 +98,7 @@ public static class RolePermissions
                 Permissions.OrdersRead,
                 Permissions.OrdersCreate,
                 Permissions.OrdersUpdate,
+                Permissions.OrdersOpenItem,
                 Permissions.KotRead,
                 Permissions.KotCreate
             },

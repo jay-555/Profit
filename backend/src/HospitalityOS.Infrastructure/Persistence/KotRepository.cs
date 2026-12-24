@@ -52,7 +52,7 @@ public sealed partial class KotRepository(IConfiguration configuration) : IKotRe
         await using(var locks=Sql("LOCK TABLE public.menu_items,public.kitchen_stations IN SHARE MODE"))
             await locks.ExecuteNonQueryAsync(ct);
         const string scope="i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet";
-        const string route=" JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id AND m.archived_at IS NULL JOIN public.kitchen_stations s ON s.id=m.station_id AND s.tenant_id=i.tenant_id AND (s.outlet_id=i.outlet_id OR s.outlet_id IS NULL) AND s.is_active ";
+        const string route=" LEFT JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id AND m.archived_at IS NULL JOIN public.kitchen_stations s ON s.id=CASE WHEN coalesce((to_jsonb(i)->>'is_open_item')::boolean,false) THEN NULLIF(to_jsonb(i)->>'station_id','')::uuid ELSE m.station_id END AND s.tenant_id=i.tenant_id AND (s.outlet_id=i.outlet_id OR s.outlet_id IS NULL) AND s.is_active ";
         long count;
         await using(var total=Sql("SELECT count(*) FROM public.restaurant_order_items i WHERE "+scope))
             count=(long)(await total.ExecuteScalarAsync(ct))!;

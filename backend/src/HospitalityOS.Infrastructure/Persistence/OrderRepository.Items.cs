@@ -105,9 +105,9 @@ public sealed partial class OrderRepository
         return new(200,await Details(c,tx,tenant,outlet,header with {Version=version+1},ct));
     }
     /// <summary>Snapshots one priced line and its modifiers from the current catalog. Returns an error message when the item, variant or selection is not orderable.</summary>
-    private async Task<string?> InsertLineSnapshotAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,Guid item,Guid menuItem,Guid? variantId,int quantity,string? notes,Guid[] ids,CancellationToken ct)
+    private async Task<string?> InsertLineSnapshotAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,Guid item,Guid menuItem,Guid? variantId,int quantity,string? notes,Guid[] ids,CancellationToken ct,decimal? openPrice=null)
     {
-        var (insertCommand,snapshotCommand)=LineSnapshotCommands(c,tx,tenant,outlet,order,item,menuItem,variantId,quantity,notes,ids);
+        var (insertCommand,snapshotCommand)=LineSnapshotCommands(c,tx,tenant,outlet,order,item,menuItem,variantId,quantity,notes,ids,openPrice);
         await using var insert=insertCommand;
         await using var snapshot=snapshotCommand;
         if(await insert.ExecuteNonQueryAsync(ct)!=1){
@@ -132,6 +132,17 @@ public sealed partial class OrderRepository
     private async Task<string?> InsertLineSnapshotsAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,IReadOnlyList<SendRoundLine> lines,CancellationToken ct)
     {
         await using var batch=new NpgsqlBatch(c,tx);
+        if(lines.Any(SendRoundRules.IsOpenItem)){
+            foreach(var line in lines){
+                if(SendRoundRules.IsOpenItem(line)){
+                    if(await InsertOpenItemAsync(c,tx,tenant,outlet,order,line,ct) is { } openError) return openError;
+                    continue;
+                }
+                if(await InsertLineSnapshotAsync(c,tx,tenant,outlet,order,line.LineId,line.MenuItemId,line.VariantId,line.Quantity,line.Notes,line.ModifierOptionIds.ToArray(),ct,line.UnitPrice) is { } menuError)
+                    return menuError;
+            }
+            return null;
+        }
         foreach(var line in lines){
             var (insert,snapshot)=LineSnapshotCommands(c,tx,tenant,outlet,order,line.LineId,line.MenuItemId,line.VariantId,line.Quantity,line.Notes,line.ModifierOptionIds.ToArray(),line.UnitPrice);
             foreach(var cmd in new[]{insert,snapshot}){
@@ -211,6 +222,27 @@ public sealed partial class OrderRepository
         snapshot.Parameters.AddWithValue("ids",ids);
         return (insert,snapshot);
     }
+
+    /// <summary>Saves a one-off item with the name, price and station staff typed. Tax uses the default food category.</summary>
+    private async Task<string?> InsertOpenItemAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,SendRoundLine line,CancellationToken ct)
+    {
+        await using var insert=Scoped(c,tx,tenant,outlet,"""
+            INSERT INTO public.restaurant_order_items(id,order_id,tenant_id,outlet_id,menu_item_id,variant_id,item_name,variant_name,tax_category,unit_price,quantity,notes,is_open_item,station_id)
+            SELECT @item,@order,@tenant,@outlet,NULL,NULL,btrim(@name),NULL,'food',@price,@quantity,@notes,true,@station
+            WHERE EXISTS(
+                SELECT 1 FROM public.kitchen_stations s
+                WHERE s.id=@station AND s.tenant_id=@tenant AND (s.outlet_id=@outlet OR s.outlet_id IS NULL) AND s.is_active)
+              AND char_length(btrim(@name)) BETWEEN 1 AND 200 AND @price>0
+            """);
+        insert.Parameters.AddWithValue("order",order);
+        insert.Parameters.AddWithValue("item",line.LineId);
+        insert.Parameters.AddWithValue("name",line.OpenItemName!.Trim());
+        insert.Parameters.AddWithValue("price",line.UnitPrice!.Value);
+        insert.Parameters.AddWithValue("quantity",line.Quantity);
+        insert.Parameters.AddWithValue("notes",NpgsqlTypes.NpgsqlDbType.Text,(object?)line.Notes??DBNull.Value);
+        insert.Parameters.AddWithValue("station",line.StationId!.Value);
+        return await insert.ExecuteNonQueryAsync(ct)==1?null:"That kitchen station is not available for this outlet.";
+    }
     private async Task<OrderDataResult> Data(Guid tenant,Guid outlet,Guid actor,bool write,Func<NpgsqlConnection,NpgsqlTransaction,Task<OrderDataResult>> work,CancellationToken ct){
         // Reads take a repeatable-read snapshot, then lock the tenant row. A concurrent tenant update
         // makes that lock fail with a serialization error. The read changed nothing, so try it again.
@@ -250,7 +282,7 @@ public sealed partial class OrderRepository
             await using var rd=await cmd.ExecuteReaderAsync(ct);
             while(await rd.ReadAsync(ct)){
                 var id=rd.GetGuid(0);var list=new List<OrderModifier>();modifiers.Add(id,list);
-                lines.Add(id,new(id,rd.GetGuid(1),rd.IsDBNull(2)?null:rd.GetGuid(2),rd.GetString(3),rd.IsDBNull(4)?null:rd.GetString(4),rd.GetString(5),rd.GetDecimal(6),rd.GetInt32(7),rd.IsDBNull(8)?null:rd.GetString(8),list));
+                lines.Add(id,new(id,rd.IsDBNull(1)?Guid.Empty:rd.GetGuid(1),rd.IsDBNull(2)?null:rd.GetGuid(2),rd.GetString(3),rd.IsDBNull(4)?null:rd.GetString(4),rd.GetString(5),rd.GetDecimal(6),rd.GetInt32(7),rd.IsDBNull(8)?null:rd.GetString(8),list));
             }
         }
         await using(var cmd=Scoped(c,tx,tenant,outlet,"SELECT m.order_item_id,m.id,m.group_name,m.option_name,m.unit_price,m.modifier_option_id FROM public.restaurant_order_item_modifiers m JOIN public.restaurant_order_items i ON i.id=m.order_item_id AND i.tenant_id=m.tenant_id AND i.outlet_id=m.outlet_id WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet AND i.voided_at IS NULL ORDER BY m.id")){

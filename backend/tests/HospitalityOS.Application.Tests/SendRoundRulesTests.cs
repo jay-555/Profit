@@ -88,4 +88,20 @@ public sealed class SendRoundRulesTests
         // A bad price on an ordinary dish is ignored, not refused.
         Assert.True(SendRoundRules.TryApplyOpenPrices([Line(menu:normal) with {UnitPrice=-1m}],dishes,out _));
     }
+
+    [Fact]
+    public void OpenItemNeedsANamePriceAndStationAndKeepsItsTypedPrice()
+    {
+        var station=Guid.NewGuid();
+        SendRoundLine Open(string? name="Chef special",decimal? price=180m,Guid? at=null)=>
+            new(Guid.NewGuid(),Guid.Empty,null,[],1,null,price,name,at??station);
+        Assert.Null(SendRoundRules.Problem(Request(Open())));
+        Assert.NotNull(SendRoundRules.Problem(Request(Open(name:" "))));
+        Assert.NotNull(SendRoundRules.Problem(Request(Open(price:0m))));
+        Assert.NotNull(SendRoundRules.Problem(Request(Open() with {StationId=null})));
+        Assert.NotNull(SendRoundRules.Problem(Request(Open() with {MenuItemId=Guid.NewGuid()})));
+        Assert.True(SendRoundRules.TryApplyOpenPrices([Open()],new HashSet<Guid>(),out var priced));
+        Assert.Equal(180m,priced[0].UnitPrice);
+        Assert.NotEqual(SendRoundRules.Fingerprint([Open()]),SendRoundRules.Fingerprint([Open(name:"Other")]));
+    }
 }

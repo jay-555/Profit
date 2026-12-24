@@ -26,6 +26,7 @@ export type Permission =
   | 'orders:create'
   | 'orders:update'
   | 'orders:cancel'
+  | 'orders:open_item'
   | 'kot:read'
   | 'kot:create'
   | 'kot:update_status'
@@ -72,6 +73,7 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'orders:create',
     'orders:update',
     'orders:cancel',
+    'orders:open_item',
     'kot:read',
     'kot:create',
     'kot:update_status',
@@ -154,6 +156,7 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'orders:create',
     'orders:update',
     'orders:cancel',
+    'orders:open_item',
     'kot:read',
     'kot:create',
     'kot:update_status',
@@ -182,6 +185,7 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'orders:read',
     'orders:create',
     'orders:update',
+    'orders:open_item',
     'kot:read',
     'kot:create'
   ],

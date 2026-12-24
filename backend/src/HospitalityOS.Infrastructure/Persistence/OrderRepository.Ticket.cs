@@ -29,6 +29,8 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted,ct);
             await LiveDiningRepository.AuthorizeAll(c,tx,tenant,outlet,actor,[Permissions.OrdersCreate,Permissions.KotCreate],ct);
+            if(request.Lines.Any(SendRoundRules.IsOpenItem))
+                await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.OrdersOpenItem,ct);
             await CatalogTransactionLock.AcquireWithOutlet(c,tx,tenant,outlet,ct);
             if(table is not null){
                 // A retry of a round that already landed goes back to its own session, even if the table has been freed since.
@@ -83,7 +85,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
                 check.BatchCommands.Add(Step("SELECT 1 FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL FOR UPDATE"));
                 check.BatchCommands.Add(Step(BillIssuedSql));
                 var open=Step($"SELECT m.id FROM public.menu_items m WHERE m.tenant_id=@tenant AND m.id=ANY(@dishes) AND {IsOpenPriceSql}");
-                open.Parameters.AddWithValue("dishes",request.Lines.Select(l=>l.MenuItemId).Distinct().ToArray());
+                open.Parameters.AddWithValue("dishes",request.Lines.Where(l=>!SendRoundRules.IsOpenItem(l)).Select(l=>l.MenuItemId).Distinct().ToArray());
                 check.BatchCommands.Add(open);
                 await using var rd=await check.ExecuteReaderAsync(ct);
                 if(!await rd.ReadAsync(ct)) return new(409,Error:"This table is closed.",Code:"session_closed");
@@ -101,7 +103,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
                 await created.ExecuteNonQueryAsync(ct);
             }
             if(await InsertLineSnapshotsAsync(c,tx,tenant,outlet,order,lines,ct) is { } error)
-                return new(409,Error:$"{error} Check the dish and send again.",Code:"item_unavailable");
+                return new(409,Error:$"{error} Check the dish and send again.",Code:error.Contains("station",StringComparison.OrdinalIgnoreCase)?"no_station":"item_unavailable");
             var header=await LoadHeader(c,tx,tenant,outlet,order,true,ct)??throw new InvalidOperationException("Round was not saved.");
             var details=await Details(c,tx,tenant,outlet,header,ct);
             if(request.ExpectedSubtotal is { } expected && details.Subtotal!=expected)
@@ -130,6 +132,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             await tx.CommitAsync(ct);
             return new(201,ticketView);
         }catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Order schema unavailable.");}
+         catch(PostgresException e) when(e.SqlState is PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.NotNullViolation){return new(503,Error:"Open items need a database update.");}
          catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:$"Another send happened at the same moment. Send again. (database {e.SqlState} {e.ConstraintName ?? e.TableName})",Code:"round_conflict");}
     }
 
@@ -299,17 +302,19 @@ public sealed partial class OrderRepository : IDiningTicketRepository
     {
         await using var cmd=Scoped(c,tx,tenant,outlet,"""
             SELECT i.id,i.menu_item_id,i.variant_id,i.quantity+CASE WHEN i.voided_at IS NULL THEN coalesce((SELECT sum(x.quantity) FROM public.restaurant_order_item_cancellations x WHERE x.order_item_id=i.id AND x.outcome='no_charge'),0)::int ELSE 0 END,i.notes,
-                   coalesce(array_agg(m.modifier_option_id) FILTER (WHERE m.modifier_option_id IS NOT NULL),'{}')
+                   coalesce(array_agg(m.modifier_option_id) FILTER (WHERE m.modifier_option_id IS NOT NULL),'{}'),
+                   i.item_name, NULLIF(to_jsonb(i)->>'station_id','')::uuid
             FROM public.restaurant_order_items i
             LEFT JOIN public.restaurant_order_item_modifiers m ON m.order_item_id=i.id AND m.tenant_id=i.tenant_id AND m.outlet_id=i.outlet_id
             WHERE i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet
-            GROUP BY i.id,i.menu_item_id,i.variant_id,i.quantity,i.voided_at,i.notes
+            GROUP BY i.id,i.menu_item_id,i.variant_id,i.quantity,i.voided_at,i.notes,i.item_name
             """);
         cmd.Parameters.AddWithValue("order",order);
         var lines=new List<SendRoundLine>();
         await using var rd=await cmd.ExecuteReaderAsync(ct);
         while(await rd.ReadAsync(ct))
-            lines.Add(new(rd.GetGuid(0),rd.GetGuid(1),rd.IsDBNull(2)?null:rd.GetGuid(2),rd.GetFieldValue<Guid[]>(5),rd.GetInt32(3),rd.IsDBNull(4)?null:rd.GetString(4)));
+            lines.Add(new(rd.GetGuid(0),rd.IsDBNull(1)?Guid.Empty:rd.GetGuid(1),rd.IsDBNull(2)?null:rd.GetGuid(2),rd.GetFieldValue<Guid[]>(5),rd.GetInt32(3),rd.IsDBNull(4)?null:rd.GetString(4),
+                UnitPrice:null,OpenItemName:rd.IsDBNull(1)?rd.GetString(6):null,StationId:rd.IsDBNull(1) && !rd.IsDBNull(7)?rd.GetGuid(7):null));
         return SendRoundRules.Fingerprint(lines);
     }
 
@@ -322,8 +327,8 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             SELECT EXISTS(
                 SELECT 1 FROM unnest(@ids,@prices) AS sent(id,price)
                 JOIN public.restaurant_order_items i ON i.id=sent.id AND i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet
-                JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id
-                WHERE {IsOpenPriceSql} AND i.unit_price<>sent.price)
+                LEFT JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id
+                WHERE i.unit_price<>sent.price AND (coalesce((to_jsonb(i)->>'is_open_item')::boolean,false) OR (m.id IS NOT NULL AND {IsOpenPriceSql})))
             """);
         cmd.Parameters.AddWithValue("order",order);
         cmd.Parameters.AddWithValue("ids",typed.Select(l=>l.LineId).ToArray());
@@ -441,7 +446,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
         while(await rd.ReadAsync(ct)){
             var orderId=rd.GetGuid(0);var id=rd.GetGuid(1);var list=new List<OrderModifier>();modifiers.Add(id,list);
             if(!itemsByRound.TryGetValue(orderId,out var lines)) itemsByRound[orderId]=lines=[];
-            lines.Add(new(id,rd.GetGuid(2),rd.IsDBNull(3)?null:rd.GetGuid(3),rd.GetString(4),rd.IsDBNull(5)?null:rd.GetString(5),rd.GetString(6),rd.GetDecimal(7),rd.GetInt32(8),rd.IsDBNull(9)?null:rd.GetString(9),list));
+            lines.Add(new(id,rd.IsDBNull(2)?Guid.Empty:rd.GetGuid(2),rd.IsDBNull(3)?null:rd.GetGuid(3),rd.GetString(4),rd.IsDBNull(5)?null:rd.GetString(5),rd.GetString(6),rd.GetDecimal(7),rd.GetInt32(8),rd.IsDBNull(9)?null:rd.GetString(9),list));
         }
 
         await rd.NextResultAsync(ct);

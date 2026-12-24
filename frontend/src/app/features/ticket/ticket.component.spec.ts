@@ -536,4 +536,36 @@ describe('Table ticket screen', () => {
     fixture.componentInstance.returnAfterSettle();
     expect(go).toHaveBeenCalledWith(['/pos'], { queryParams: { mode: 'takeaway' } });
   });
+
+  it('adds an open item with a custom name, price, quantity and station', async () => {
+    grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read', 'orders:open_item']);
+    await open();
+    expect(button('Open item')).toBeTruthy();
+    button('Open item')!.click();
+    fixture.detectChanges();
+    await Promise.resolve();
+    http.expectOne(r => r.url.endsWith('/kitchen-stations')).flush([
+      { id: 'st1', tenantId: 't', outletId: 'o', name: 'Tandoor', sortOrder: 0, isActive: true, createdAt: '', updatedAt: '' }
+    ]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const name = q<HTMLInputElement>('app-modal input[maxlength="200"]');
+    name.value = 'Chef special'; name.dispatchEvent(new Event('input'));
+    const price = q<HTMLInputElement>('app-modal input[inputmode="decimal"]');
+    price.value = '180'; price.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    button('Add to order')!.click();
+    fixture.detectChanges();
+    expect(text()).toContain('Chef special');
+    expect(text()).toContain('Open item');
+    button('KOT')!.click();
+    const req = http.expectOne(r => r.url.endsWith('/dining/sessions/s1/rounds'));
+    expect(req.request.body.lines[0]).toEqual(jasmine.objectContaining({ openItemName: 'Chef special', stationId: 'st1', unitPrice: 180, quantity: 1 }));
+  });
+
+  it('hides Open item when the role cannot add one', async () => {
+    await open();
+    expect(button('Open item')).toBeUndefined();
+  });
 });

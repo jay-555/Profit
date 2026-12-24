@@ -144,10 +144,15 @@
       <section aria-labelledby="tk-new">
         <div class="tk-section-head">
           <h2 id="tk-new">New</h2>
-          @if (store.cart().lines.length) {
-            <button type="button" class="tk-quiet tk-note-icon" [class.on]="hasNote(store.cart().orderNote)" [disabled]="store.locked()" (click)="openNote(null)"
-              aria-label="Note for the whole order" title="Note for the whole order">📝</button>
-          }
+          <div class="tk-section-actions">
+            @if (canAddOpenItem()) {
+              <button type="button" class="tk-quiet" (click)="openOpenItem()" [disabled]="store.locked()">Open item</button>
+            }
+            @if (store.cart().lines.length) {
+              <button type="button" class="tk-quiet tk-note-icon" [class.on]="hasNote(store.cart().orderNote)" [disabled]="store.locked()" (click)="openNote(null)"
+                aria-label="Note for the whole order" title="Note for the whole order">📝</button>
+            }
+          </div>
         </div>
         @if (!store.cart().lines.length) { <p class="tk-muted">Tap a dish to add it.</p> }
         @if (hasNote(store.cart().orderNote)) { <p class="tk-order-note"><span class="tk-muted">Whole order:</span> <span class="tk-note-text">{{ store.cart().orderNote }}</span></p> }
@@ -161,6 +166,7 @@
               <button type="button" class="tk-x" [disabled]="store.locked()" (click)="store.remove(l.lineId)" [attr.aria-label]="'Remove ' + l.name">✕</button>
               <div class="tk-line-main">
                 <strong>{{ l.name }}@if (l.variantName) { · {{ l.variantName }} }</strong>
+                @if (l.openItem) { <span class="tk-muted">Open item</span> }
                 @if (l.optionNames.length) { <span class="tk-muted">{{ l.optionNames.join(', ') }}</span> }
                 @if (hasNote(l.notes)) { <span class="tk-note-text">{{ l.notes }}</span> }
               </div>
@@ -323,6 +329,37 @@
   <div modal-actions>
     <button type="button" class="tk-quiet" (click)="noteDraft.set(null)">Cancel</button>
     <button type="button" class="tk-primary" (click)="saveNote()">Done</button>
+  </div>
+</app-modal>
+
+<app-modal [open]="!!openItemDraft()" heading="Open item" (closed)="openItemDraft.set(null)">
+  @if (openItemDraft(); as d) {
+    <label class="tk-group">Name
+      <input type="text" maxlength="200" autocomplete="off" [value]="d.name" (input)="patchOpenItem({ name: $any($event.target).value })" />
+    </label>
+    <label class="tk-group">Price for one (₹)
+      <input type="text" inputmode="decimal" autocomplete="off" maxlength="10" [value]="d.price"
+        (input)="patchOpenItem({ price: $any($event.target).value })" (keydown.enter)="$event.preventDefault(); saveOpenItem()" />
+    </label>
+    @if (d.price.trim() && !validPrice(d.price)) { <p class="tk-notice" role="alert">Enter a price above zero, with at most two decimals.</p> }
+    <label class="tk-group">Kitchen station
+      <select [value]="d.stationId" (change)="patchOpenItem({ stationId: $any($event.target).value })" aria-label="Kitchen station">
+        <option value="">Choose a station…</option>
+        @for (s of kitchenStations(); track s.id) {
+          <option [value]="s.id" [selected]="d.stationId === s.id">{{ s.name }}</option>
+        }
+      </select>
+    </label>
+    <div class="tk-stepper" role="group" aria-label="Quantity">
+      <button type="button" (click)="openItemQuantity(-1)" aria-label="One less">−</button>
+      <output>{{ d.quantity }}</output>
+      <button type="button" (click)="openItemQuantity(1)" aria-label="One more">+</button>
+    </div>
+    @if (openItemError()) { <p class="tk-notice" role="alert">{{ openItemError() }}</p> }
+  }
+  <div modal-actions>
+    <button type="button" class="tk-quiet" (click)="openItemDraft.set(null)">Cancel</button>
+    <button type="button" class="tk-primary" [disabled]="!openItemValid()" (click)="saveOpenItem()">Add to order</button>
   </div>
 </app-modal>
 
