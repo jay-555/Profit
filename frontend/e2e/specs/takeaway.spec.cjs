@@ -17,7 +17,7 @@ test('takeaway: token, kitchen, bill, payment and close',async({context,page})=>
  await page.goto(ticketUrl.pathname.replace('/ticket/session/','/pos/session/')+ticketUrl.search+'&bill=1');
  await expect(page.locator('.takeaway-banner')).toContainText('Token 1');
  expect(f.takeawayOpenings).toHaveLength(1);
- const panel=page.getByRole('complementary',{name:'Session orders'});
+ const panel=page.getByRole('complementary',{name:'Visit orders'});
  await page.getByRole('button',{name:'Add Paneer',exact:true}).click();
  await panel.getByRole('button',{name:'Review cart'}).click();
  await page.getByRole('dialog').getByRole('button',{name:'Confirm order',exact:true}).click();

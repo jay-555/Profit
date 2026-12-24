@@ -1,10 +1,10 @@
-<section class="book-card" aria-label="Session billing" [attr.aria-busy]="busy()">
- <header><h2>Session billing</h2>
+<section class="book-card" aria-label="Visit billing" [attr.aria-busy]="busy()">
+ <header><h2>Visit billing</h2>
  @if(selected()){<button [disabled]="busy()" (click)="back()">Back to requests</button>}
  @else{<button [disabled]="busy()||offline()" (click)="load(offset())">{{rows()?'Refresh requests':autoLoad()?'Reload bill request':'View bill requests'}}</button>}
  </header>
  @if(message()){<p role="alert">{{message()}}</p>}
- @if(busy()){<p role="status">Verifying session?</p>}
+ @if(busy()){<p role="status">Checking visit…</p>}
  @if(selected();as row){
   <article>
    <h3>Tables {{row.tableLabels.join(' ? ')}}</h3>
@@ -25,7 +25,7 @@
     }@else if(l.status==='paid'){
      <p class="summary">Paid {{l.paidMinor/100|currency:'INR'}} ? All rounds must be completed together.</p>
      @if(settleAllowed()){<button class="primary" [disabled]="busy()" (click)="settle(row,l)">Settle all rounds</button>}
-     @else{<p>Ask an authorized cashier to settle this session.</p>}
+     @else{<p>Ask an authorized cashier to settle this visit.</p>}
     }@else{
      <app-payment-recording [sessionBill]="true" [scope]="scope()" [billId]="l.billId" [totalMinor]="l.totalMinor"
       [canCollect]="collect()" [disabled]="busy()" (ledgerVersion)="$event!==l.version && open(row)" />
@@ -40,7 +40,7 @@
      @case('waiting'){<p>Waiting ? {{row.blocker?.replaceAll('_',' ')}}</p>}
      @case('stale'){<p>Order changed. Ask the waiter for a new request.</p>}
      @case('ready'){<button class="primary" [disabled]="busy()" (click)="review(row)">Review invoice</button>}
-     @case('issued'){<button [disabled]="busy()" (click)="open(row)">{{row.settled?'View settled session':'Open invoice and payment'}}</button>}
+     @case('issued'){<button [disabled]="busy()" (click)="open(row)">{{row.settled?'View settled visit':'Open invoice and payment'}}</button>}
     }
    </article>
   }@empty{<p>{{sessionId()?'No bill request is open for this visit yet.':'No requests on this page.'}}</p>}

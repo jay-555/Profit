@@ -252,7 +252,7 @@ public sealed partial class LiveDiningRepository
             FOR UPDATE
             """, tenant, outlet, actor);
         active.Parameters.AddWithValue("session", session);
-        if (await active.ExecuteScalarAsync(ct) is not bool billing) return new(404, "Active session not found.");
+        if (await active.ExecuteScalarAsync(ct) is not bool billing) return new(404, "Active visit not found.");
         if (!billing) return null;
         await using var billed = Command(connection, transaction, """
             SELECT EXISTS (

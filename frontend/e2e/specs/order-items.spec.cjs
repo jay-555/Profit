@@ -4,7 +4,7 @@ test('create draft, edit items, reopen and remove',async({context,page})=>{
  const f=await installOrders(context);
  await openOrderWorkspace(page);
  await expect(page.getByRole('heading',{name:'Order workspace'})).toBeVisible();
- const panel=page.getByRole('complementary',{name:'Session orders'});
+ const panel=page.getByRole('complementary',{name:'Visit orders'});
  const add=page.getByRole('button',{name:'Add Paneer'});
  await expect(add).toBeDisabled();
  await page.getByRole('button',{name:'Mains',exact:true}).click();

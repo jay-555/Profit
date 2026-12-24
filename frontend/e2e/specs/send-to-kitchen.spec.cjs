@@ -3,7 +3,7 @@ const {installOrders,openOrderWorkspace}=require('../fixtures/orders.cjs');
 test('Send to kitchen confirms and dispatches the round in one tap',async({context,page})=>{
  const f=await installOrders(context);
  await openOrderWorkspace(page);
- const panel=page.getByRole('complementary',{name:'Session orders'});
+ const panel=page.getByRole('complementary',{name:'Visit orders'});
  await panel.getByRole('button',{name:'New draft order'}).click();
  await page.getByRole('button',{name:'Add Paneer'}).click();
  await expect(panel.locator('.order-line').filter({has:page.getByRole('button',{name:'Increase Paneer'})})).toBeVisible();

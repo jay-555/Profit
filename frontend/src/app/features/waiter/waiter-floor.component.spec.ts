@@ -46,7 +46,7 @@ describe('Waiter floor presentation', () => {
     }
     c.guests.set(4);c.continueToCustomer();fixture.detectChanges();
     expect(c.onboarding()).toBeTrue();
-    expect(fixture.nativeElement.textContent).toContain('No session has been created');
+    expect(fixture.nativeElement.textContent).toContain('No table has been opened');
     c.clearSelection();expect(c.selected()).toBeNull();
   });
   it('invalidates selection after version, capacity, availability or scope changes',()=>{

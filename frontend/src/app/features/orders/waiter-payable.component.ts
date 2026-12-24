@@ -39,9 +39,9 @@ export function validEstimate(value:unknown,session:string,now:number):value is 
   selector:'app-waiter-payable', standalone:true, imports:[CurrencyPipe,DatePipe,WaiterRequestComponent],
   changeDetection:ChangeDetectionStrategy.OnPush,
   template:`
-    <section aria-label="Session estimate" role="status" aria-atomic="true">
+    <section aria-label="Visit estimate" role="status" aria-atomic="true">
       @if(!connected()){<span>Live connection interrupted. Totals hidden until reconnection.</span>}
-      @else if(blocked()){<span>Waiting for verified session changes.</span>}
+      @else if(blocked()){<span>Waiting for verified visit changes.</span>}
       @else if(requests()&&(requestView()?.status()==='issued'||requestView()?.status()==='settled')){}
       @else if(estimate();as row){
         <div>Estimated payable
@@ -52,7 +52,7 @@ export function validEstimate(value:unknown,session:string,now:number):value is 
         <small>Confirmed rounds include tax · Updated {{ row.asOf | date:'HH:mm:ss' }}</small>
       } @else if(message()){
         <span>{{message()}}</span><button type="button" (click)="retry.update(increment)">Retry estimate</button>
-      } @else {<span>Updating session estimate…</span>}
+      } @else {<span>Updating visit estimate…</span>}
       @if(requests()&&connected()&&!blocked()){
         <app-waiter-request [context]="context()" [refresh]="revision()" [estimate]="estimate()?.revision??null"/>
       }
@@ -114,7 +114,7 @@ export class WaiterPayableComponent {
         },
         error:(error:HttpErrorResponse)=>{
           if(key!==this.request())return;
-          this.message.set(error.status===409?'Session closed or billed. Check with the cashier.':unavailable);
+          this.message.set(error.status===409?'Visit closed or billed. Check with the cashier.':unavailable);
         }
       });
       cleanup(()=>{sub.unsubscribe();clearTimeout(expiry);});

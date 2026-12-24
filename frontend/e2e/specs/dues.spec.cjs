@@ -15,8 +15,8 @@ test('Dues lists what customers owe and collects part of it in cash',async({cont
  });
  await page.setViewportSize({width:1440,height:900});
  await page.goto('/billing/dues');
- await expect(page.getByRole('heading',{name:'Dues'})).toBeVisible();
- await expect(page.getByRole('status').filter({hasText:'Total due'})).toContainText('₹1,500.00');
+ await expect(page.getByRole('heading',{name:'Due Amount'})).toBeVisible();
+ await expect(page.getByRole('status').filter({hasText:'Total Due Amount'})).toContainText('₹1,500.00');
  // Most owed first.
  const customers=page.locator('[data-customer]');
  await expect(customers.first()).toContainText('Ravi Kumar');

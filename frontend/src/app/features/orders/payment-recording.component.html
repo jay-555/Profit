@@ -4,7 +4,7 @@
   @if (loading()) { <p role="status">Checking payments…</p> }
   @if (ledger(); as l) {
     <div class="balance" [class.settled]="l.remainingMinor === 0" role="status" aria-atomic="true">
-      <span>{{ l.remainingMinor ? 'Balance due' : 'Paid in full' }}</span>
+      <span>{{ l.remainingMinor ? 'To collect' : 'Paid in full' }}</span>
       <strong>{{ l.remainingMinor / 100 | currency:'INR' }}</strong>
       <span>Recorded {{ l.paidMinor / 100 | currency:'INR' }} of {{ l.totalMinor / 100 | currency:'INR' }}</span>
     </div>

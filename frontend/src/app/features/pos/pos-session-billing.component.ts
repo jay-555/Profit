@@ -17,7 +17,7 @@ interface DeskEstimate {
   standalone: true,
   imports: [CurrencyPipe, SessionDeskComponent],
   template: `
-    <section class="pos-session-billing" aria-label="Session checkout">
+    <section class="pos-session-billing" aria-label="Visit checkout">
       @if (error()) { <p role="alert">{{ error() }}</p> }
       @if (!ready()) {
         @if (!kitchenReady()) {
@@ -98,7 +98,7 @@ export class PosSessionBillingComponent {
       if (seq !== this.generation) return;
       this.error.set(error instanceof HttpErrorResponse && error.status === 403
         ? 'Ask a cashier to issue and settle this bill.'
-        : 'Session bill status could not be verified. Refresh and retry.');
+        : 'Visit bill status could not be verified. Refresh and retry.');
     }
   }
 

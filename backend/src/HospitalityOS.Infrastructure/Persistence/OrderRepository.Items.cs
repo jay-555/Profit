@@ -7,7 +7,7 @@ public sealed partial class OrderRepository
 {
     public Task<OrderDataResult> ListAsync(Guid tenant,Guid outlet,Guid actor,Guid? session,int offset,int limit,CancellationToken ct)
     {
-        if(offset<0 || limit is <1 or >100 || session==Guid.Empty) return Task.FromResult(new OrderDataResult(400,Error:"Invalid paging or session."));
+        if(offset<0 || limit is <1 or >100 || session==Guid.Empty) return Task.FromResult(new OrderDataResult(400,Error:"Invalid paging or visit."));
         return Data(tenant,outlet,actor,false,async (c,tx)=>{
             string? billingMode = null;
             var atomicEntry = configuration.GetValue<bool>("Orders:AtomicFirstItemEnabled");
@@ -57,7 +57,7 @@ public sealed partial class OrderRepository
         }
         await using(var active=Sql("SELECT 1 FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL FOR UPDATE")){
             active.Parameters.AddWithValue("session",header.SessionId);
-            if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"Dining session is closed.");
+            if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"This visit is closed.");
         }
         if(action==OrderItemAction.Customize){
             await using var existing=Sql("SELECT menu_item_id FROM public.restaurant_order_items WHERE id=@item AND order_id=@order AND tenant_id=@tenant AND outlet_id=@outlet FOR UPDATE");

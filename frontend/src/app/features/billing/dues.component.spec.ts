@@ -68,7 +68,7 @@ describe('Dues', () => {
       http.expectOne(r => r.method === 'GET' && r.url.endsWith('/billing/dues')).flush({ dues: [due({ collectedMinor: 30000, outstandingMinor: 20000 })], outstandingMinor: 20000 });
       await settle();
       expect(text()).toContain('Return change 200.00');
-      expect(text()).toContain('200.00 is still due');
+      expect(text()).toContain('200.00 is still Due Amount');
     });
 
     it('keeps the same retry id when the server does not answer', async () => {

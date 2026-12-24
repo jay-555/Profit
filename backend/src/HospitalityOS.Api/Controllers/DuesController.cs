@@ -33,7 +33,7 @@ public sealed class DuesController(IDuesRepository repository, ITenantContext te
         {
             BillingOutcome.Success when result.Data is { } list => Ok(list),
             BillingOutcome.Forbidden => Forbid(),
-            _ => Problem(statusCode: 503, detail: "Dues are not available yet. Apply the tips and dues update to the database.")
+            _ => Problem(statusCode: 503, detail: "Due Amount is not available yet. Apply the tips and Due Amount update to the database.")
         };
     }
 
@@ -55,7 +55,7 @@ public sealed class DuesController(IDuesRepository repository, ITenantContext te
             BillingOutcome.Forbidden => Forbid(),
             BillingOutcome.NotFound => NotFound(),
             BillingOutcome.Conflict => Conflict(new { code = result.ErrorCode }),
-            _ => Problem(statusCode: 503, detail: "Dues are unavailable. Nothing was recorded; try again.")
+            _ => Problem(statusCode: 503, detail: "Due Amount is unavailable. Nothing was recorded; try again.")
         };
     }
 }

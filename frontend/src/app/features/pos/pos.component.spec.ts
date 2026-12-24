@@ -59,7 +59,7 @@ describe('Point of Sale', () => {
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('.live-grid')).toBeNull();
     expect(host.textContent).not.toContain('Table details');
-    expect(host.textContent).not.toContain('Open dining session');
+    expect(host.textContent).not.toContain('Open table');
   });
 
   it('opens the floor when Dine-in is tapped', () => {

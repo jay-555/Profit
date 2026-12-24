@@ -30,7 +30,7 @@ public sealed partial class OrderRepository
             return new(400,Error:"Waiter confirmation requires customer acknowledgment and the reviewed subtotal.");
         await using(var active=Sql("SELECT 1 FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL FOR UPDATE")){
             active.Parameters.AddWithValue("session",header.SessionId);
-            if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"Dining session is closed.");
+            if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"This visit is closed.");
         }
         var details=await Details(c,tx,tenant,outlet,header,ct);
         if(expectedSubtotal.HasValue&&details.Subtotal!=expectedSubtotal.Value)return new(409,Error:"Reviewed subtotal changed. Refresh and review the order again.");

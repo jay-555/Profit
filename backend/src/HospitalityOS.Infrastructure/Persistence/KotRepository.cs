@@ -47,7 +47,7 @@ public sealed partial class KotRepository(IConfiguration configuration) : IKotRe
             return new(200,existing);
         }
         await using(var active=Sql("SELECT 1 FROM public.restaurant_orders o JOIN public.dining_sessions s ON s.id=o.session_id AND s.tenant_id=o.tenant_id AND s.outlet_id=o.outlet_id WHERE o.id=@order AND o.tenant_id=@tenant AND o.outlet_id=@outlet AND o.status='confirmed' AND o.version=@version AND s.closed_at IS NULL FOR UPDATE OF s"))
-            if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"Order must be confirmed at the current version in an active session.");
+            if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"Order must be confirmed at the current version on an active visit.");
         // Freeze catalog routing for this transaction; existing catalog writers need not share advisory locks.
         await using(var locks=Sql("LOCK TABLE public.menu_items,public.kitchen_stations IN SHARE MODE"))
             await locks.ExecuteNonQueryAsync(ct);

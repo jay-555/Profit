@@ -69,7 +69,7 @@ public sealed partial class OrderRepository
                 """))
             {
                 if (await issued.ExecuteScalarAsync(ct) is true)
-                    return new(409, Error: "Session already invoiced.", ConflictCode: "session_billed");
+                    return new(409, Error: "This visit already has an invoice.", ConflictCode: "session_billed");
             }
 
             var drafts = new List<(Guid Id, long Version)>(2);

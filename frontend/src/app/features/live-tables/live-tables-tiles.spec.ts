@@ -95,6 +95,16 @@ describe('Floor tiles open the ticket', () => {
     discardPeriodicTasks();
   }));
 
+  it('counts two merged occupied tables as two open tables', fakeAsync(() => {
+    const root = mount([
+      row({ tableId: 't-a', label: 'T1', status: 'occupied', sessionId: 's-merged', guestCount: 4 }),
+      row({ tableId: 't-b', label: 'T2', status: 'occupied', sessionId: 's-merged', guestCount: 4 }),
+    ], all);
+    expect(root.querySelector('.floor-stats')?.textContent).toContain('2 open tables');
+    expect(root.querySelector('.floor-stats')?.textContent).not.toContain('1 open table');
+    discardPeriodicTasks();
+  }));
+
   it('reprints the issued bill from the floor and says when there is none', fakeAsync(() => {
     const root = mount([billed], cashier, true);
     const http = TestBed.inject(HttpTestingController);

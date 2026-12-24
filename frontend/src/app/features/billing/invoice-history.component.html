@@ -1,6 +1,6 @@
 <section class="ops-page history-page">
  <app-operations-header heading="Invoice history" [outlet]="scope() ? (outlets.selected()?.name || 'Billing') : 'Select an outlet'"
-   detail="Find invoices for open and closed dining sessions."
+   detail="Find invoices for open and closed visits."
    [action]="scope() ? 'Refresh invoices' : ''" [disabled]="!!current()?.loading" (refresh)="refresh()" />
  @if(!allowed()){<p class="desk-alert is-error" role="alert">Invoice access is unavailable.</p>}
  @else if(!scope()){<section class="book-card"><h2>Select an outlet</h2><p>Choose an accessible outlet in the restaurant header.</p></section>}
@@ -27,7 +27,7 @@
  @else if(current()?.error){<p class="desk-alert is-error" role="alert">{{current()?.error}}</p>}
  @if(current()?.loading && !page()){<app-page-state kind="loading" heading="Loading invoices…" />}
  @else if(page();as p){
- @for(b of p.bills;track b.id){<article class="invoice-row invoice-result"><div><a [routerLink]="['/billing/history',b.id]" [queryParams]="{outlet:outlets.selected()?.id}">{{b.billNumber}}</a><small>{{b.issuedAt | date:'dd MMM yyyy, h:mm a':'+0530'}} IST</small>@if(b.customerName || b.customerPhone){<small class="invoice-customer">{{b.customerName || 'Customer'}}@if(b.customerPhone){ · {{b.customerPhone}}}</small>}</div><div><strong>{{b.totalMinor/100 | currency:'INR'}}</strong><app-status-badge class="bill-status" [attr.data-status]="b.status" [status]="b.status" [label]="b.status==='partially_paid'?'Partially paid':b.status==='paid'?'Paid':'Issued'" /></div><div><small>{{b.sessionId?'Session orders':'Order'}}: {{b.orderStatus}}</small><small>{{b.sessionClosed?'Session closed':'Session active'}}</small></div></article>}
+ @for(b of p.bills;track b.id){<article class="invoice-row invoice-result"><div><a [routerLink]="['/billing/history',b.id]" [queryParams]="{outlet:outlets.selected()?.id}">{{b.billNumber}}</a><small>{{b.issuedAt | date:'dd MMM yyyy, h:mm a':'+0530'}} IST</small>@if(b.customerName || b.customerPhone){<small class="invoice-customer">{{b.customerName || 'Customer'}}@if(b.customerPhone){ · {{b.customerPhone}}}</small>}</div><div><strong>{{b.totalMinor/100 | currency:'INR'}}</strong><app-status-badge class="bill-status" [attr.data-status]="b.status" [status]="b.status" [label]="b.status==='partially_paid'?'Partially paid':b.status==='paid'?'Paid':'Issued'" /></div><div><small>{{b.sessionId?'Visit orders':'Order'}}: {{b.orderStatus}}</small><small>{{b.sessionClosed?'Visit closed':'Visit active'}}</small></div></article>}
  @empty{<app-page-state kind="empty" heading="No invoices found" detail="Try a different date range, status, mobile number or invoice number." />}
  <div class="book-actions pagination"><button type="button" [disabled]="p.offset===0" (click)="move(-1)">Previous page</button><span>Page {{p.offset/limit+1}}</span><button type="button" [disabled]="!p.hasMore" (click)="move(1)">Next page</button></div>
  }

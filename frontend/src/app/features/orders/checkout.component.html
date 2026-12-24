@@ -57,7 +57,7 @@
 <h4>Complete order</h4>
 @if(settlementError()){<p role="status">{{settlementError()}}</p>}
 @if(settlementReview()){
-<p>Confirm completion of this paid order? The dining session will stay open.</p>
+<p>Confirm completion of this paid order? The table will stay open.</p>
 <button type="button" class="book-primary" [disabled]="disabled()||busy()||settlementBusy()" (click)="completeOrder()">Confirm order completion</button>
 <button type="button" [disabled]="settlementBusy()" (click)="settlementReview.set(false)">Back</button>
 }@else{<button type="button" [disabled]="disabled()||busy()||settlementBusy()" (click)="settlementReview.set(true)">Review order completion</button>}

@@ -34,7 +34,7 @@ import { DiningCustomer, DiningCustomerScope, LiveTablesService } from '../../co
         <div class="book-actions"><button type="button" [disabled]="busy() || disabled() || !normalized()" (click)="useCustomer()">{{sessionId()?'Attach customer':'Use customer details'}}</button></div>
       }
       @if(selected()){
-        <p class="book-note" role="status">{{sessionId()?'Customer attached to this session.':'Customer details will be saved when the table opens.'}}</p>
+        <p class="book-note" role="status">{{sessionId()?'Customer attached to this visit.':'Customer details will be saved when the table opens.'}}</p>
       }
       @if(error()){<p class="desk-alert is-error" role="alert">{{error()}}</p>}
     </fieldset>
@@ -163,7 +163,7 @@ export class DiningCustomerComponent {
     if(status===429)return 'Too many customer lookups. Try again shortly.';
     if(status===401||status===403)return 'Customer access is not authorized.';
     if(status===400)return 'Enter a valid mobile number.';
-    if(status===409)return 'Customer details conflict with this session. Refresh and review.';
+    if(status===409)return 'Customer details conflict with this visit. Refresh and review.';
     return 'Customer lookup or attachment is unavailable. Please retry.';
   }
 }

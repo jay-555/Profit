@@ -3,7 +3,7 @@ const {installOrders,openOrderWorkspace}=require('../fixtures/orders.cjs');
 test('required selections, effective pricing and editing customization',async({context,page})=>{
  const f=await installOrders(context,{custom:true});
  await openOrderWorkspace(page);
- const panel=page.getByRole('complementary',{name:'Session orders'});
+ const panel=page.getByRole('complementary',{name:'Visit orders'});
  await panel.getByRole('button',{name:'New draft order'}).click();
  await expect(panel.getByRole('heading',{name:'Current order · draft'})).toBeVisible();
  await page.getByRole('button',{name:'Add Paneer'}).click();

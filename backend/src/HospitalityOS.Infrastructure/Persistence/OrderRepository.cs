@@ -15,7 +15,7 @@ public sealed partial class OrderRepository(IConfiguration configuration) : IOrd
     {
         if(order==Guid.Empty || (action=="create" && (session is null || session==Guid.Empty)) ||
             (action=="cancel" && (version is null or <0)))
-            return new(400,Error:"Invalid order, session, version or cancellation reason.");
+            return new(400,Error:"Invalid order, visit, version or cancellation reason.");
         if(action=="cancel"){
             if(!OrderCancellationRules.TryNormalize(reason,out var normalized))
                 return new(400,Error:"Cancellation reason must contain 1–500 characters without control characters.");
@@ -52,7 +52,7 @@ public sealed partial class OrderRepository(IConfiguration configuration) : IOrd
             var sessionId=session??current!.SessionId;
             await using(var active=Sql("SELECT 1 FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL FOR UPDATE")){
                 active.Parameters.AddWithValue("session",sessionId);
-                if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"No active scoped dining session.");
+                if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"No active visit in this outlet.");
             }
             if(action=="create"){
                 // Replay was resolved above. Only a genuinely new ID needs round eligibility.

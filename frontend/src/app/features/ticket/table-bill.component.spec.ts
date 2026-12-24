@@ -399,9 +399,9 @@ describe('Table bill step', () => {
       await openIssued();
       el<HTMLButtonElement>('[data-method="due"]')!.click(); await settle();
       await typeIn('[data-tender]', '1000');
-      expect(text()).toContain('Due from the customer');
+      expect(text()).toContain('Due Amount from the customer');
       expect(text()).toContain('₹240.00');
-      expect(action('settle')!.textContent).toContain('₹240.00 due');
+      expect(action('settle')!.textContent).toContain('₹240.00 Due Amount');
       action('settle')!.click(); await settle();
       const pay = http.expectOne(isPost('/sessions/s1/settle-cash'));
       const body = pay.request.body;
@@ -412,20 +412,20 @@ describe('Table bill step', () => {
       http.expectOne(isGet('/bills/b9/payments')).flush(ledger({ status: 'paid', version: 3, paidMinor: 124000, remainingMinor: 0, payments: [{ operationId: body.paymentOperationId }, { operationId: body.dueOperationId }] }));
       await settle();
       expect(fixture.componentInstance.stage()).toBe('paid');
-      expect(text()).toContain('Due ₹240.00 from the customer');
+      expect(text()).toContain('Due Amount ₹240.00 from the customer');
     });
 
     it('puts the whole bill on due, and says so when the table has no customer', async () => {
       rules = withDues(true);
       await openIssued();
       el<HTMLButtonElement>('[data-method="due"]')!.click(); await settle();
-      expect(action('settle')!.textContent).toContain('₹1,240.00 due');
+      expect(action('settle')!.textContent).toContain('₹1,240.00 Due Amount');
       action('settle')!.click(); await settle();
       const pay = http.expectOne(isPost('/sessions/s1/settle-cash'));
       expect(pay.request.body).toEqual(jasmine.objectContaining({ amountMinor: 0, cashTenderedMinor: 0, dueMinor: 124000, dueOperationId: null }));
       pay.flush({ code: 'customer_required_for_due' }, { status: 409, statusText: 'Conflict' }); await settle();
       http.expectOne(isGet('/bills/b9/payments')).flush(ledger()); await settle();
-      expect(text()).toContain('A due needs a customer on this table');
+      expect(text()).toContain('Due Amount needs a customer on this table');
       expect(localStorage.getItem('hos_payment_v1:u:t:o:b9')).toBeNull();
     });
 

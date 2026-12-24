@@ -112,7 +112,7 @@ public sealed partial class LiveDiningRepository
 
     public async Task<TakeawayResult> CloseTakeawayAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)
     {
-        if (session == Guid.Empty) return new(400, "A takeaway session is required.");
+        if (session == Guid.Empty) return new(400, "A takeaway visit is required.");
         try
         {
             await using var c = Connection(); await c.OpenAsync(ct); await using var tx = await c.BeginTransactionAsync(ct);
