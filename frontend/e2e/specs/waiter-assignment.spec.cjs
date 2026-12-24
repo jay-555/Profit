@@ -74,7 +74,8 @@ test('sales by waiter is listed on Reports',async({context,page})=>{
         gstCgstMinor:870,gstSgstMinor:870,gstIgstMinor:0,
         payments:[{method:'cash',count:1,amountMinor:36500}],paymentTotalMinor:36500,dueCollectedMinor:0,dueCollectedCount:0,
         corrections:[],correctionsReady:true,duesReady:true,
-        waiters:[{name:'Meera',count:1,amountMinor:36500}]
+        waiters:[{name:'Meera',count:1,amountMinor:36500}],
+        channels:[{name:'In-house',count:1,amountMinor:36500}]
       }}),true;
     }
   }});

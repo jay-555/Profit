@@ -279,6 +279,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     return send(null);
    }
   if(method==='GET'){
+   if(path===base+'/channel-orders')return send({orders:[],simulatedFeed:true});
    if(path===base+'/orders/active-bills'){
     const query=(url.searchParams.get('query')??'').toLowerCase().replace(/^#/,'');
     const reference=order?.id.replaceAll('-','').slice(0,12).toUpperCase();

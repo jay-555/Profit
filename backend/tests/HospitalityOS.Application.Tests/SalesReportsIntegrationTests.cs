@@ -103,6 +103,8 @@ public sealed class SalesReportsIntegrationTests
             Assert.Equal(1, report.DiscountedBillCount);
             Assert.Equal(36_500, report.PaymentTotalMinor);
             Assert.Equal(report.SettledBillTotalMinor, report.Waiters.Sum(w => w.AmountMinor));
+            Assert.Equal(report.SettledBillTotalMinor, report.Channels.Sum(c => c.AmountMinor));
+            Assert.Contains(report.Channels, c => c.Name == "In-house" && c.AmountMinor == 36_500);
             Assert.Contains(report.Payments, p => p.Method == "cash" && p.AmountMinor == 20_000);
             Assert.Contains(report.Payments, p => p.Method == "upi" && p.AmountMinor == 16_500);
             Assert.DoesNotContain(report.Payments, p => p.AmountMinor == 5_000);
@@ -121,6 +123,7 @@ public sealed class SalesReportsIntegrationTests
             Assert.Equal(0, empty.Report!.SettledBillCount);
             Assert.Empty(empty.Report.Items);
             Assert.Empty(empty.Report.Waiters);
+            Assert.Empty(empty.Report.Channels);
             Assert.Equal(0, empty.Report.IssuedTaxMinor);
 
             var inverted = await reports.ReadAsync(tenant, outlet, owner, paidDay, emptyDay, ct);

@@ -25,6 +25,10 @@
 .active-bills button[aria-pressed=true], .active-bill a:hover { background: var(--accent-tint); border-color: var(--accent-primary); }
 .bill-state { justify-self: start; padding: 4px 8px; border-radius: 6px; background: var(--accent-tint); color: var(--accent-ink); }
 .bill-state[data-due=true] { color: #6b4519; background: #faeedb; }
+.channel-alert { padding: 10px 12px; border-radius: 10px; background: #fff0d1; color: #8a5200; font-weight: 700; }
+.unmapped-flag { background: #fde8e8; color: #9b1c1c; }
+.active-bill[data-channel=swiggy] { border-left: 4px solid #fc8019; padding-left: 8px; }
+.active-bill[data-channel=zomato] { border-left: 4px solid #e23744; padding-left: 8px; }
 
 .bill-panel {
   display: grid; gap: 0; align-self: start; position: sticky; top: 76px;

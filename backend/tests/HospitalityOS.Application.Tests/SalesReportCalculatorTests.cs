@@ -37,7 +37,8 @@ public sealed class SalesReportCalculatorTests
             dueCollectedMinor: 0, dueCollectedCount: 0,
             corrections: [new("void", 1, 500)],
             correctionsReady: true, duesReady: true,
-            waiters: [new("Unassigned", 1, 36_500)]);
+            waiters: [new("Unassigned", 1, 36_500)],
+            channels: [new("In-house", 1, 36_500)]);
 
         Assert.Equal(36_540, report.SettledLineTotalMinor);
         Assert.Equal(36_500, report.SettledBillTotalMinor);

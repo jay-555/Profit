@@ -26,7 +26,8 @@ const baseline={
  'reports.spec.cjs':['Reports show item, category, GST, payment and correction totals for a date range','cashier without reporting access cannot open Reports'],
  'waiter-assignment.spec.cjs':['ticket header assigns a waiter and the floor bill panel shows the name','sales by waiter is listed on Reports'],
  'open-items.spec.cjs':['staff add an open item that appears on the KOT, bill and reports','a waiter without the open item grant cannot see the action'],
- 'split-bill.spec.cjs':['split bill choice is separate from payment shares','equal-portion split creates separate numbered bills','item split assigns quantities to separate bills','table stays occupied until every split bill is settled']
+ 'split-bill.spec.cjs':['split bill choice is separate from payment shares','equal-portion split creates separate numbered bills','item split assigns quantities to separate bills','table stays occupied until every split bill is settled'],
+ 'aggregator-orders.spec.cjs':['aggregator order appears in the queue with channel, alert, accept and unmapped flag','channel sales appear on Reports']
 };
 const report=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 assert.deepEqual(report.errors,[],'Runner errors');

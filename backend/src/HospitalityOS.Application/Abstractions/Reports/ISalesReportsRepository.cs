@@ -6,6 +6,7 @@ public sealed record GstRateRow(int RateBps, long TaxableMinor, long CgstMinor, 
 public sealed record PaymentMethodRow(string Method, int Count, long AmountMinor);
 public sealed record CorrectionKindRow(string Kind, int Count, long AmountMinor);
 public sealed record WaiterSalesRow(string Name, int Count, long AmountMinor);
+public sealed record ChannelSalesRow(string Name, int Count, long AmountMinor);
 
 public sealed record SalesReport(
     DateOnly From,
@@ -35,7 +36,8 @@ public sealed record SalesReport(
     IReadOnlyList<CorrectionKindRow> Corrections,
     bool CorrectionsReady,
     bool DuesReady,
-    IReadOnlyList<WaiterSalesRow> Waiters);
+    IReadOnlyList<WaiterSalesRow> Waiters,
+    IReadOnlyList<ChannelSalesRow> Channels);
 
 public sealed record SalesReportResult(int StatusCode, SalesReport? Report = null, string? Error = null, string? ErrorCode = null);
 

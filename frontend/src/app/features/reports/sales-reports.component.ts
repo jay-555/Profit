@@ -9,7 +9,7 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 
-export type ReportTab = 'items' | 'categories' | 'gst' | 'payments' | 'adjustments' | 'waiters';
+export type ReportTab = 'items' | 'categories' | 'gst' | 'payments' | 'adjustments' | 'waiters' | 'channels';
 
 export interface SalesItemRow { name: string; variantName: string | null; quantity: number; taxableMinor: number; taxMinor: number; amountMinor: number; }
 export interface SalesCategoryRow { name: string; quantity: number; amountMinor: number; }
@@ -17,6 +17,7 @@ export interface GstRateRow { rateBps: number; taxableMinor: number; cgstMinor: 
 export interface PaymentMethodRow { method: string; count: number; amountMinor: number; }
 export interface CorrectionKindRow { kind: string; count: number; amountMinor: number; }
 export interface WaiterSalesRow { name: string; count: number; amountMinor: number; }
+export interface ChannelSalesRow { name: string; count: number; amountMinor: number; }
 export interface SalesReport {
   from: string; to: string; outletId: string;
   settledBillCount: number; settledBillTotalMinor: number; settledLineTotalMinor: number; settledRoundingMinor: number;
@@ -28,6 +29,7 @@ export interface SalesReport {
   dueCollectedMinor: number; dueCollectedCount: number;
   corrections: CorrectionKindRow[]; correctionsReady: boolean; duesReady: boolean;
   waiters: WaiterSalesRow[];
+  channels: ChannelSalesRow[];
 }
 
 const money = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
@@ -94,6 +96,10 @@ export function reportCsv(tab: ReportTab, report: SalesReport): string {
     return ['Waiter,Bills,Amount', ...report.waiters.map(r =>
       [r.name, r.count, rupees(r.amountMinor)].map(csvCell).join(','))].join('\n');
   }
+  if (tab === 'channels') {
+    return ['Channel,Bills,Amount', ...report.channels.map(r =>
+      [r.name, r.count, rupees(r.amountMinor)].map(csvCell).join(','))].join('\n');
+  }
   const rows = [
     ['Discount', report.discountedBillCount, rupees(report.discountMinor)].map(csvCell).join(','),
     ...report.corrections.map(r => [r.kind, r.count, rupees(r.amountMinor)].map(csvCell).join(','))
@@ -142,7 +148,9 @@ export function validSalesReport(report: SalesReport | null | undefined): report
     && report.payments.reduce((sum, row) => sum + row.amountMinor, 0) === report.paymentTotalMinor
     && report.paymentTotalMinor === report.settledBillTotalMinor
     && Array.isArray(report.waiters)
-    && report.waiters.reduce((sum, row) => sum + row.amountMinor, 0) === report.settledBillTotalMinor;
+    && report.waiters.reduce((sum, row) => sum + row.amountMinor, 0) === report.settledBillTotalMinor
+    && Array.isArray(report.channels)
+    && report.channels.reduce((sum, row) => sum + row.amountMinor, 0) === report.settledBillTotalMinor;
 }
 
 @Component({
@@ -153,7 +161,7 @@ export function validSalesReport(report: SalesReport | null | undefined): report
   styleUrl: './sales-reports.component.css',
   template: `
 <section class="ops-page reports-page">
-  <app-operations-header heading="Reports" [outlet]="outletName()" detail="Item, category, GST, payment, waiter and correction totals for a date range." action="Refresh reports" [disabled]="loading()" (refresh)="load()" />
+  <app-operations-header heading="Reports" [outlet]="outletName()" detail="Item, category, GST, payment, waiter, channel and correction totals for a date range." action="Refresh reports" [disabled]="loading()" (refresh)="load()" />
   @if (!allowed()) { <p class="desk-alert is-error" role="alert">Reports need reporting and billing access.</p> }
   @else if (!scope()) { <p role="status">Select an outlet with reporting access.</p> }
   @else {
@@ -267,6 +275,18 @@ export function validSalesReport(report: SalesReport | null | undefined): report
         @if (!data.waiters.length) { <p role="status">No settled waiter sales in this date range.</p> }
         <p>Waiter total {{ data.settledBillTotalMinor / 100 | currency:'INR' }}</p>
       }
+      @if (tab() === 'channels') {
+        <table>
+          <thead><tr><th>Channel</th><th>Bills</th><th>Amount</th></tr></thead>
+          <tbody>
+            @for (row of data.channels; track row.name) {
+              <tr><td>{{ row.name }}</td><td>{{ row.count }}</td><td>{{ row.amountMinor / 100 | currency:'INR' }}</td></tr>
+            }
+          </tbody>
+        </table>
+        @if (!data.channels.length) { <p role="status">No settled channel sales in this date range.</p> }
+        <p>Channel total {{ data.settledBillTotalMinor / 100 | currency:'INR' }}</p>
+      }
     }
   }
 </section>`
@@ -282,7 +302,8 @@ export class SalesReportsComponent {
     { id: 'gst', label: 'GST summary' },
     { id: 'payments', label: 'Payments' },
     { id: 'adjustments', label: 'Discounts, voids and refunds' },
-    { id: 'waiters', label: 'Sales by waiter' }
+    { id: 'waiters', label: 'Sales by waiter' },
+    { id: 'channels', label: 'Channel sales' }
   ];
   readonly from = signal(istToday());
   readonly to = signal(istToday());
