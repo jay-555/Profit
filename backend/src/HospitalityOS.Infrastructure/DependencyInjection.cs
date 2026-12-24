@@ -66,6 +66,7 @@ public static class DependencyInjection
         services.AddScoped<IFinancialCorrectionRepository, FinancialCorrectionRepository>();
         services.AddScoped<IKotPrintRepository, KotPrintRepository>();
         services.AddScoped<IShiftCloseRepository, ShiftCloseRepository>();
+        services.AddScoped<ISalesReportsRepository, SalesReportsRepository>();
         services.AddScoped<IOutletVariantRepository, OutletVariantRepository>();
         services.AddScoped<IOutletModifierRepository, OutletModifierRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();

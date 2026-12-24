@@ -119,6 +119,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/billing/shift-close.component').then(m => m.ShiftCloseComponent)
       },
       {
+        path: 'reports',
+        canActivate: [permissionGuard('tenant:read', 'reports:read', 'billing:read')],
+        loadComponent: () => import('./features/reports/sales-reports.component').then(m => m.SalesReportsComponent)
+      },
+      {
         path: 'billing/history',
         canActivate: [permissionGuard(DESK_ACCESS.billingHistory)],
         loadComponent: () => import('./features/billing/invoice-history.component').then(m => m.InvoiceHistoryComponent)

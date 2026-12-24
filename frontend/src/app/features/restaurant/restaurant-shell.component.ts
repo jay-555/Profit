@@ -113,6 +113,11 @@ function readSidebarChoice(): 'full' | 'rail' | null {
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg><span class="platform-link-label">Shift close</span>
             </a>
           }
+          @if (!waiterNavigation() && permissionService.hasAllPermissions(['tenant:read', 'reports:read', 'billing:read'])) {
+            <a class="platform-link" routerLink="/reports" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page" aria-label="Reports" data-tooltip="Reports" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16M8 15v-4M12 15V8M16 15v-7"/></svg><span class="platform-link-label">Reports</span>
+            </a>
+          }
           @if (permissionService.hasPermission(access.menu) || (!waiterNavigation() && (permissionService.hasPermission(access.inventory) || permissionService.hasPermission(access.customers)))) { <span class="platform-nav-section" aria-hidden="true">Business</span> }
           @if (permissionService.hasPermission(access.menu)) {
             <a class="platform-link" routerLink="/menu" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Menu" data-tooltip="Menu" (click)="closeNav()">
