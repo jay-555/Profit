@@ -114,7 +114,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',"UPDATE public.outlet_variant_overrides SET price_override=190 WHERE variant_id='79100000-0000-0000-0000-000000000001'"]);
   console.log('[WTR acceptance] stale outlet price');
   await custom.getByRole('button',{name:'Cancel'}).click();
-  await page.getByRole('button',{name:'Refresh'}).click();
+  await page.getByRole('button',{name:'Refresh',exact:true}).click();
   await expect(coffee).toBeEnabled();await coffee.click();
   await custom.getByLabel(/Large/).check();await custom.getByLabel(/Extra milk/).check();
   await expect(custom).toContainText('₹190');
@@ -124,15 +124,15 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   console.log('[WTR acceptance] confirmation recovery');
   let confirmedId,waiterDispatch;
   await page.route('**/dining/sessions/*/rounds',async route=>{
-    const response=await route.fetch();expect(response.status()).toBe(200);
+    const response=await route.fetch();expect(response.status()).toBe(201);
     const body=await response.json();
     confirmedId=body.ticket.rounds.find(r=>r.status==='confirmed')?.orderId;
     waiterDispatch=body.ticket.rounds.flatMap(r=>r.kitchenTickets||[]);
     await route.abort('failed');
   },{times:1});
   await cart.getByRole('button',{name:'KOT',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Sends saved on this device'})).toBeVisible();
-  await page.getByRole('button',{name:'Send now'}).click();
+  await expect(page.getByRole('button',{name:'Check and retry'})).toBeVisible();
+  await page.getByRole('button',{name:'Check and retry'}).click();
   await expect(page.getByText('KOT #1')).toBeVisible({timeout:15000});
   const startRound=(actor,orderId)=>actor.context.request.post(orders,{
     headers:actor.headers,data:{orderId,sessionId:session}
