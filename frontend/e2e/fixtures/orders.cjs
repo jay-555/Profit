@@ -140,7 +140,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     const rows=ticket&&ticket.status===url.searchParams.get('status')?[ticket]:[];
     return send({tickets:rows.slice(offset,offset+limit),offset,limit,hasMore:rows.length>offset+limit});
    }
-   if(ticket&&method==='GET'&&path===root+'/'+ticketId)return send({ticket,orderId:order.id,sessionId:session,lines:items.map(i=>({id:i.id,itemName:i.itemName,variantName:i.variantName,quantity:i.quantity,notes:i.notes,modifiers:i.modifiers}))});
+   if(ticket&&method==='GET'&&path===root+'/'+ticketId)return send({ticket,orderId:order.id,sessionId:session,kotNumber:1,placeLabel:takeawaySession?'Token 1':table.label,sentAt:'2026-12-20T10:00:00Z',lines:items.map(i=>({id:i.id,itemName:i.itemName,variantName:i.variantName,quantity:i.quantity,notes:i.notes,modifiers:i.modifiers}))});
    if(ticket&&method==='POST'&&path===root+'/'+ticketId+'/print'){
     const body=route.request().postDataJSON();
     if(!body?.operationId||body.outcome!=='printed')return send({detail:'Provide a ticket, operation and a printed outcome.'},400);

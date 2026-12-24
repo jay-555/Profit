@@ -32,6 +32,9 @@ test('confirmed dispatch and kitchen lifecycle with conflict recovery',async({co
  const queued=page.getByRole('region',{name:'New',exact:true});
  await expect(queued).toContainText('2 × Paneer');
  await expect(queued).toContainText('Less spicy');
+ await expect(queued).toContainText('KOT #1 · Table T1');
+ await expect(queued).toContainText('waiting');
+ await expect(queued).not.toContainText(f.session.slice(0,8));
  await expect(queued.getByRole('button',{name:'Reprint ticket'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Simulate printer failure'})).toHaveCount(0);
  await queued.getByRole('button',{name:'Reprint ticket'}).click();

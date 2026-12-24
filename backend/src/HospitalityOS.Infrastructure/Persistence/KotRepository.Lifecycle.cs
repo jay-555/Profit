@@ -53,11 +53,11 @@ public sealed partial class KotRepository
                 await using(var rd=await cmd.ExecuteReaderAsync(ct)) while(await rd.ReadAsync(ct)) rows.Add(Ticket(rd));
                 await tx.CommitAsync(ct);return new(200,new KotPage(rows.Take(limit).ToArray(),offset,limit,rows.Count>limit));
             }
-            KotTicket current;Guid order;
-            await using(var cmd=Sql("SELECT "+columns+",order_id FROM public.restaurant_kot_tickets WHERE "+scope+" AND id=@ticket"+(write?" FOR UPDATE":"")))
+            KotTicket current;Guid order;DateTimeOffset sentAt=default;
+            await using(var cmd=Sql("SELECT "+columns+",order_id,created_at FROM public.restaurant_kot_tickets WHERE "+scope+" AND id=@ticket"+(write?" FOR UPDATE":"")))
             await using(var rd=await cmd.ExecuteReaderAsync(ct)){
                 if(!await rd.ReadAsync(ct)) return new(404);
-                current=Ticket(rd);order=rd.GetGuid(5);
+                current=Ticket(rd);order=rd.GetGuid(5);sentAt=rd.GetFieldValue<DateTimeOffset>(6);
             }
             if(write){
                 var next=KotLifecycle.Next(current.Status,action);
@@ -78,17 +78,21 @@ public sealed partial class KotRepository
             }
             Guid session;
             string? placeLabel=null;
+            int kotNumber=0;
             await using(var cmd=Sql("""
                 SELECT o.session_id,
                        CASE WHEN to_jsonb(s)->>'service_mode'='takeaway'
-                         THEN 'Takeaway '||COALESCE(to_jsonb(s)->>'token_number','')
+                         THEN 'Token '||COALESCE(to_jsonb(s)->>'token_number','')
                          ELSE COALESCE((
                            SELECT string_agg(d.label, ', ' ORDER BY d.label)
                            FROM public.dining_session_table_assignments a
                            JOIN public.dining_tables d ON d.id=a.table_id AND d.outlet_id=a.outlet_id
                            WHERE a.session_id=o.session_id AND a.tenant_id=o.tenant_id AND a.outlet_id=o.outlet_id AND a.released_at IS NULL
                          ), 'Dine-in')
-                       END
+                       END,
+                       (SELECT count(*) FROM public.restaurant_orders x
+                         WHERE x.session_id=o.session_id AND x.tenant_id=o.tenant_id AND x.outlet_id=o.outlet_id
+                           AND x.status<>'draft' AND (x.created_at,x.id)<=(o.created_at,o.id))::int
                 FROM public.restaurant_orders o
                 JOIN public.dining_sessions s ON s.id=o.session_id AND s.tenant_id=o.tenant_id AND s.outlet_id=o.outlet_id
                 WHERE o.tenant_id=@tenant AND o.outlet_id=@outlet AND o.id=@order
@@ -98,6 +102,7 @@ public sealed partial class KotRepository
                 if(!await visit.ReadAsync(ct)) return new(404);
                 session=visit.GetGuid(0);
                 placeLabel=visit.IsDBNull(1)?null:visit.GetString(1);
+                kotNumber=visit.GetInt32(2);
             }
             var lines=new List<KotLine>();
             await using(var cmd=Sql("SELECT id,item_name,variant_name,quantity,notes,modifiers::text FROM public.restaurant_kot_lines WHERE "+scope+" AND ticket_id=@ticket ORDER BY id"))
@@ -105,7 +110,7 @@ public sealed partial class KotRepository
                 using var json=System.Text.Json.JsonDocument.Parse(rd.GetString(5));
                 lines.Add(new(rd.GetGuid(0),rd.GetString(1),rd.IsDBNull(2)?null:rd.GetString(2),rd.GetInt32(3),rd.IsDBNull(4)?null:rd.GetString(4),json.RootElement.Clone()));
             }
-            await tx.CommitAsync(ct);return new(200,new KotDetail(current,order,session,lines,placeLabel));
+            await tx.CommitAsync(ct);return new(200,new KotDetail(current,order,session,lines,placeLabel,kotNumber,sentAt));
         } catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Kitchen schema unavailable.");}
           catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:"Concurrent ticket conflict.");}
     }
