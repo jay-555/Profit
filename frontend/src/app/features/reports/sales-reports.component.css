@@ -1,0 +1,22 @@
+.reports-page { display: grid; gap: 1rem; min-width: 0; font-variant-numeric: tabular-nums; }
+.report-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; align-items: end; }
+.report-filters label { display: grid; gap: .35rem; font-size: .85rem; font-weight: 600; }
+.report-filters input, .report-filters button, .report-toolbar button, .report-tabs button { min-height: 44px; }
+.report-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .85rem; }
+.report-summary > div { background: var(--accent-tint); color: var(--accent-ink); padding: 1rem; border-radius: 12px; }
+.report-summary strong { display: block; font-size: 1.35rem; margin-top: .4rem; }
+.report-tabs { display: flex; flex-wrap: wrap; gap: .5rem; }
+.report-filters button, .report-toolbar button { border: 0; border-radius: var(--radius-md); background: var(--accent-primary); color: var(--ink-inverse); font: inherit; font-weight: 600; padding: 0 1rem; cursor: pointer; }
+.report-tabs button { border: 1px solid var(--border-control); background: var(--bg-surface); color: var(--ink-primary); border-radius: var(--radius-md); padding: 0 1rem; cursor: pointer; transition: none; }
+.report-tabs button.is-active, .report-tabs button[aria-selected="true"] { background: var(--accent-primary); color: var(--ink-inverse); border-color: var(--accent-primary); }
+.report-toolbar { display: flex; justify-content: space-between; gap: .75rem; align-items: center; flex-wrap: wrap; }
+.report-toolbar h2 { margin: 0; font-size: 1.1rem; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .7rem .4rem; border-bottom: 1px solid var(--border-hairline); overflow-wrap: anywhere; }
+th:not(:first-child), td:not(:first-child) { text-align: right; }
+@media (max-width: 600px) {
+  table, thead, tbody, th, td, tr { display: block; }
+  thead { display: none; }
+  tr { padding: .75rem 0; border-bottom: 1px solid var(--border-hairline); }
+  td { display: flex; justify-content: space-between; gap: 1rem; border: 0; padding: .2rem 0; text-align: left; }
+}

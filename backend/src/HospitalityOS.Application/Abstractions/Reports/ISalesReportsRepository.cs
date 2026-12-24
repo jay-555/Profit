@@ -1,0 +1,43 @@
+namespace HospitalityOS.Application.Abstractions.Reports;
+
+public sealed record SalesItemRow(string Name, string? VariantName, int Quantity, long TaxableMinor, long TaxMinor, long AmountMinor);
+public sealed record SalesCategoryRow(string Name, int Quantity, long AmountMinor);
+public sealed record GstRateRow(int RateBps, long TaxableMinor, long CgstMinor, long SgstMinor, long IgstMinor, long TaxMinor);
+public sealed record PaymentMethodRow(string Method, int Count, long AmountMinor);
+public sealed record CorrectionKindRow(string Kind, int Count, long AmountMinor);
+
+public sealed record SalesReport(
+    DateOnly From,
+    DateOnly To,
+    Guid OutletId,
+    int SettledBillCount,
+    long SettledBillTotalMinor,
+    long SettledLineTotalMinor,
+    long SettledRoundingMinor,
+    int IssuedBillCount,
+    long IssuedTaxableMinor,
+    long IssuedTaxMinor,
+    long IssuedRoundingMinor,
+    long IssuedTotalMinor,
+    long DiscountMinor,
+    int DiscountedBillCount,
+    IReadOnlyList<SalesItemRow> Items,
+    IReadOnlyList<SalesCategoryRow> Categories,
+    IReadOnlyList<GstRateRow> Gst,
+    long GstCgstMinor,
+    long GstSgstMinor,
+    long GstIgstMinor,
+    IReadOnlyList<PaymentMethodRow> Payments,
+    long PaymentTotalMinor,
+    long DueCollectedMinor,
+    int DueCollectedCount,
+    IReadOnlyList<CorrectionKindRow> Corrections,
+    bool CorrectionsReady,
+    bool DuesReady);
+
+public sealed record SalesReportResult(int StatusCode, SalesReport? Report = null, string? Error = null, string? ErrorCode = null);
+
+public interface ISalesReportsRepository
+{
+    Task<SalesReportResult> ReadAsync(Guid tenant, Guid outlet, Guid actor, DateOnly from, DateOnly to, CancellationToken ct);
+}

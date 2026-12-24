@@ -22,7 +22,8 @@ const baseline={
  'ticket-floor-usability.spec.cjs':['ticket opens on Favourites when the outlet has favourites','ticket opens on All dishes when the outlet has no favourites','each sent KOT shows whether it was printed','floor tiles show days after 24 hours and keep bill-printed, food-ready and running distinct'],
  'coupons.spec.cjs':['ticket bill dialog applies a valid coupon and shows the code on the bill','ticket bill dialog names invalid, inactive and below-minimum coupons','cashier discount limit does not block an owner coupon','owner can create, disable and list coupons for an outlet','cashier cannot open coupon management'],
  'corrections.spec.cjs':['manager can start a void from the bill dialog of an issued bill','invoice detail reprints the same bill number and accepts a correction request','a different manager can approve a pending correction'],
- 'part-payment.spec.cjs':['ticket bill records mixed part payments and shows the remaining balance','split into equal parts shows each share and records one share per payment','a partially paid bill shows as partially paid on the floor and in Active bills']
+ 'part-payment.spec.cjs':['ticket bill records mixed part payments and shows the remaining balance','split into equal parts shows each share and records one share per payment','a partially paid bill shows as partially paid on the floor and in Active bills'],
+ 'reports.spec.cjs':['Reports show item, category, GST, payment and correction totals for a date range','cashier without reporting access cannot open Reports']
 };
 const report=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 assert.deepEqual(report.errors,[],'Runner errors');
