@@ -41,8 +41,8 @@
               <article class="ops-panel">
                 <div class="ops-panel-head">
                   <h3>{{ d.ticket.stationName }}</h3>
-                  <strong>#{{ d.ticket.id.slice(0,8) }}</strong>
-                  <p class="ops-panel-sub">{{ d.placeLabel || ('Session ' + d.sessionId.slice(0,8)) }} · Order {{ d.orderId.slice(0,8) }}</p>
+                  <strong>{{ cardTitle(d) }}</strong>
+                  <p class="ops-panel-sub">Sent {{ d.sentAt | date:'shortTime' }} · {{ waitingLabel(d) }} waiting</p>
                 </div>
                 <div class="ops-panel-body">
                   @for (i of d.lines; track i.id) {

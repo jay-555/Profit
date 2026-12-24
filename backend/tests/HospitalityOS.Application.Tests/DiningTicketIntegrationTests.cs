@@ -70,6 +70,11 @@ public sealed class DiningTicketIntegrationTests
             var round=Assert.Single(sent.Ticket!.Rounds);
             Assert.Equal(1,round.KotNumber);Assert.Equal("confirmed",round.Status);Assert.Equal(actor,round.SentBy);Assert.NotNull(round.SentAt);
             Assert.Equal(2,round.KitchenTickets.Count);
+            var kitchenDetail=Assert.IsType<KotDetail>((await new KotRepository(config).DetailAsync(tenant,outlet,actor,round.KitchenTickets[0].Id,ct)).Data);
+            Assert.Equal(round.KotNumber,kitchenDetail.KotNumber);
+            Assert.Equal("T4",kitchenDetail.PlaceLabel);
+            Assert.NotNull(kitchenDetail.SentAt);
+            Assert.True(kitchenDetail.SentAt>=round.SentAt);
             Assert.All(round.Lines,l=>Assert.Equal("queued",l.KitchenStatus));
             Assert.Equal("Less spicy",round.Lines.Single(l=>l.MenuItemId==naan).Notes);
             Assert.Equal(170m,sent.Ticket.Subtotal);

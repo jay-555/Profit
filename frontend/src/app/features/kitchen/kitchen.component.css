@@ -14,7 +14,7 @@ h2 span { float: right; color: var(--lane-color); }
 article, .ops-empty { margin: .85rem 0; }
 .ops-panel-head { gap: .45rem; }
 .ops-panel-head p { flex-basis: 100%; }
-.ops-panel-head strong { font: 600 .88rem var(--font-mono); }
+.ops-panel-head strong { font: 700 1.05rem var(--font-sans); }
 h3 { font-size: 1rem; margin: 0; }
 .dish + .dish { margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--border-hairline); }
 .dish p { margin: .35rem 0 0; font-size: .9rem; }

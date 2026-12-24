@@ -7,7 +7,7 @@ import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
-import { KitchenComponent } from './kitchen.component';
+import { KitchenComponent, kitchenCardTitle, kitchenPlaceHeading } from './kitchen.component';
 
 describe('Kitchen access and tickets', () => {
   const grants = signal<string[]>([]);
@@ -17,7 +17,9 @@ describe('Kitchen access and tickets', () => {
     id: '00000000-1234-4321-8000-000000000001', stationId: '00000000-1234-4321-8000-000000000002',
     stationName: 'Grill', version: 1, status: 'queued'
   };
-  const detail = { ticket, orderId: 'order', sessionId: 'session',
+  const sentAt = new Date(Date.now() - 5 * 60000).toISOString();
+  const detail = { ticket, orderId: 'aaaaaaaa-1234-4321-8000-0000000000aa', sessionId: 'bbbbbbbb-1234-4321-8000-0000000000bb',
+    kotNumber: 3, placeLabel: 'T4', sentAt,
     lines: [{ id: 'line', itemName: 'Paneer', quantity: 2, modifiers: [] }] };
   let fixture: ComponentFixture<KitchenComponent>;
   let kitchen: KitchenComponent;
@@ -63,6 +65,29 @@ describe('Kitchen access and tickets', () => {
     expect(fixture.nativeElement.querySelector('article button')).toBeNull();
     await kitchen.transition(kitchen.rows()[0]);
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it('shows the KOT number, table, time sent and minutes waiting on each card', async () => {
+    const card = fixture.nativeElement.querySelector('article') as HTMLElement;
+    expect(card.textContent).toContain('KOT #3 · Table T4');
+    expect(card.textContent).toContain('Sent');
+    expect(card.textContent).toContain('5 min waiting');
+    expect(card.textContent).not.toContain(ticket.id.slice(0, 8));
+    expect(card.textContent).not.toContain(detail.orderId.slice(0, 8));
+    expect(card.textContent).not.toContain(detail.sessionId.slice(0, 8));
+    expect(card.textContent).not.toContain('Session');
+    expect(card.textContent).not.toContain('Order ');
+  });
+
+  it('shows a takeaway token instead of a table on the kitchen card', async () => {
+    get.and.callFake((url: string, options: { params?: { status?: string } }) => of(url.endsWith(ticket.id)
+      ? { ...detail, placeLabel: 'Token 12' }
+      : { tickets: options.params?.status === 'queued' ? [ticket] : [], hasMore: false, offset: 0, limit: 20 }));
+    await kitchen.refresh();
+    await settle();
+    const card = fixture.nativeElement.querySelector('article') as HTMLElement;
+    expect(card.textContent).toContain('KOT #3 · Token 12');
+    expect(card.textContent).not.toContain('Table Token');
   });
 
   it('sends station and outlet filters to every queue page', async () => {
@@ -114,5 +139,16 @@ describe('Kitchen access and tickets', () => {
     await kitchen.transition(row);
     expect(post).toHaveBeenCalledOnceWith(jasmine.stringMatching(/\/start$/), { version: 1 },
       { headers: { 'X-Tenant-Id': 'brand', 'X-Outlet-Id': 'east' } });
+  });
+});
+
+describe('Kitchen card headings', () => {
+  it('formats dine-in tables and takeaway tokens without shortened ids', () => {
+    expect(kitchenPlaceHeading('T4')).toBe('Table T4');
+    expect(kitchenPlaceHeading('T4, T5')).toBe('Table T4, T5');
+    expect(kitchenPlaceHeading('Token 12')).toBe('Token 12');
+    expect(kitchenPlaceHeading('Takeaway 12')).toBe('Token 12');
+    expect(kitchenCardTitle(3, 'T4')).toBe('KOT #3 · Table T4');
+    expect(kitchenCardTitle(1, 'Token 7')).toBe('KOT #1 · Token 7');
   });
 });
