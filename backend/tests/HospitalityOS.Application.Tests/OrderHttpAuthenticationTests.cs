@@ -518,7 +518,7 @@ public sealed class OrderHttpAuthenticationTests
         var repository = Stub<IOrderRepository>((method, args) =>
         {
             Assert.Equal("CreateAsync", method.Name);
-            return Task.FromResult(new OrderResult(409, Error: "Session already invoiced.", ConflictCode: "session_billed"));
+            return Task.FromResult(new OrderResult(409, Error: "This visit already has an invoice.", ConflictCode: "session_billed"));
         });
         using var factory = new Factory(orders: repository);
         using var client = ScopedClient(factory);
@@ -2158,7 +2158,7 @@ public sealed class OrderHttpAuthenticationTests
         var repository = Stub<IOrderRepository>((method, args) =>
         {
             Assert.Equal("VisitContextAsync", method.Name);
-            return Task.FromResult(new OrderDataResult(409, Error: "This dining session is no longer active in the selected outlet."));
+            return Task.FromResult(new OrderDataResult(409, Error: "This visit is no longer active in the selected outlet."));
         });
         using var factory = new Factory(orders: repository);
         using var client = ScopedClient(factory);

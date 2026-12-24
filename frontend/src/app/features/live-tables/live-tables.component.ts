@@ -64,6 +64,8 @@ export class LiveTablesComponent {
  private readonly ordersApi=inject(OrdersService);
  private readonly summaryResult=signal<{floor:NonNullable<ReturnType<LiveTablesComponent['current']>>;scope:NonNullable<ReturnType<LiveTablesComponent['scope']>>;rows:SessionOrderSummary[];state:'loading'|'ready'|'unavailable'}|null>(null);
  readonly sessionIds=computed(()=>uniqueSessions(this.rows()));
+ /** Occupied table tiles, including each table in a merged group. */
+ readonly occupiedTableCount=computed(()=>this.rows().filter(t=>t.status==='occupied').length);
  readonly summaries=computed(()=>{const r=this.summaryResult();return r&&r.floor===this.current()&&r.scope===this.scope()?r:null;});
  readonly tileState=tileState;
  private readonly clock=signal(Date.now());
@@ -107,11 +109,11 @@ export class LiveTablesComponent {
  }
  private applyOpeningResult(result:OpenResult,key:string){
    if(this.destroyed || this.waiterScopeKey()!==key || result.outcome==='obsolete' || result.outcome==='busy' || result.outcome==='disabled')return;
-   const message=result.outcome==='confirmed'?'Dining session verified. Refreshing the floor.':
-     result.outcome==='denied'?'Session opening is not authorized. Review the floor; an earlier attempt may have committed.':
+   const message=result.outcome==='confirmed'?'Table opening verified. Refreshing the floor.':
+     result.outcome==='denied'?'Table opening is not authorized. Review the floor; an earlier attempt may have committed.':
      result.outcome==='invalid'?'Customer or table details are invalid.':
-     result.outcome==='recoverable'?'Opening outcome is unresolved. Use Recover opening before starting another session.':
-     'Session could not be verified. Review the refreshed floor before selecting again.';
+     result.outcome==='recoverable'?'Opening outcome is unresolved. Use Recover opening before opening another table.':
+     'Table could not be verified. Review the refreshed floor before selecting again.';
    this.feedback.set({key,message,error:result.outcome!=='confirmed'});
    this.refreshCount.update(n=>n+1);
  }
@@ -174,7 +176,7 @@ export class LiveTablesComponent {
      if(!this.waiterSession()){this.closeWaiterSession();this.refreshCount.update(n=>n+1);}
    }else{
      this.closeWaiterSession();
-     this.feedback.set({key,error:true,message:result.outcome==='denied'?'Session access is not authorized.':'Session could not be verified. Refresh the floor and select again.'});
+     this.feedback.set({key,error:true,message:result.outcome==='denied'?'Table access is not authorized.':'Table could not be verified. Refresh the floor and select again.'});
      this.refreshCount.update(n=>n+1);
    }
  }
@@ -386,7 +388,7 @@ export class LiveTablesComponent {
            this.requestedSession=null;
            const table=rows.find(t=>t.status==='occupied' && t.sessionId===session);
            if(table && s.outlet===this.route?.snapshot.queryParamMap.get('outlet')) this.select(table.tableId);
-           else this.feedback.set({key,message:'This session is no longer open in the selected outlet. Check the floor before continuing.',error:true});
+           else this.feedback.set({key,message:'This table is no longer open in the selected outlet. Check the floor before continuing.',error:true});
          }
          if(!rows.some(t=>t.tableId===this.selectedId()))this.selectedId.set(null);if(this.area()&&!rows.some(t=>t.areaId===this.area()))this.area.set('');}},
        error:(e:unknown)=>{if(this.scope()===s)this.result.set({key,rows:[],error:extractApiErrorMessage(e),loading:false});}

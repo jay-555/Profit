@@ -142,7 +142,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     fixture.detectChanges();
     expect(api.list.calls.count()).toBe(prior);
     expect(fixture.nativeElement.querySelector('#pos-menu-search')).toBe(menu);
-    expect(fixture.nativeElement.textContent).not.toContain('Loading session and menu');
+    expect(fixture.nativeElement.textContent).not.toContain('Loading visit and menu');
     fixture.destroy();
     discardPeriodicTasks();
   }));
@@ -172,7 +172,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     realtime.invalidate();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('#pos-menu-search')).toBe(menu);
-    expect(fixture.nativeElement.textContent).not.toContain('Loading session and menu');
+    expect(fixture.nativeElement.textContent).not.toContain('Loading visit and menu');
     tick();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('#pos-menu-search')).toBe(menu);
@@ -226,7 +226,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     api.list.and.returnValue(NEVER);
     const fixture=TestBed.createComponent(OrderWorkspaceComponent);
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Loading session and menu');
+    expect(fixture.nativeElement.textContent).toContain('Loading visit and menu');
     expect(fixture.nativeElement.querySelector('#pos-menu-search')).toBeNull();
     fixture.destroy();
     discardPeriodicTasks();
@@ -245,7 +245,7 @@ describe('OrderWorkspaceComponent checkout gate', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('#pos-menu-search')).toBe(menu);
     expect(fixture.nativeElement.textContent).toContain('Unable to reach the server');
-    expect(fixture.nativeElement.textContent).not.toContain('Loading session and menu');
+    expect(fixture.nativeElement.textContent).not.toContain('Loading visit and menu');
     fixture.destroy();
     discardPeriodicTasks();
   }));

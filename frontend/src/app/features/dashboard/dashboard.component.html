@@ -51,7 +51,7 @@
       <div class="ops-kpi">
         <div class="ops-kpi-label">Tables occupied</div>
         <div class="ops-kpi-value">{{ s.occupiedTables }} / {{ s.totalTables }}</div>
-        <p class="ops-kpi-meta">{{ s.openSessions }} open dining sessions</p>
+        <p class="ops-kpi-meta">{{ s.openSessions }} open visits</p>
         @if (s.totalTables) { <progress aria-label="Table occupancy" [value]="s.occupiedTables" [max]="s.totalTables"></progress> }
       </div>
       <div class="ops-kpi">

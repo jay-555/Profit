@@ -276,7 +276,7 @@ export class PaymentRecordingComponent {
   }
 
   methodLabel(i: number) {
-    return i === 4 ? 'Due' : labels[methods[i]];
+    return i === 4 ? 'Due Amount' : labels[methods[i]];
   }
 
   choose(m: Method) {

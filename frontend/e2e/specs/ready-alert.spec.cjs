@@ -24,7 +24,7 @@ test('floor staff get a live alert when the kitchen marks an order ready',async(
   await expect(kitchenLink).not.toContainText('ready');
 
   await openOrderWorkspace(page);
-  const panel=page.getByRole('complementary',{name:'Session orders'});
+  const panel=page.getByRole('complementary',{name:'Visit orders'});
   await panel.getByRole('button',{name:'New draft order'}).click();
   await page.getByRole('button',{name:'Add Paneer'}).click();
   await panel.getByRole('button',{name:/^Send to kitchen/}).click();

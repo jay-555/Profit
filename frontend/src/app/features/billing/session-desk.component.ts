@@ -67,7 +67,7 @@ export class SessionDeskComponent {
    if(!live())return;
    this.reset();this.rows.set(null);
    const status=e instanceof HttpErrorResponse?e.status:0;
-   this.message.set(status===409?'Session changed. Refresh requests and review again.':
+   this.message.set(status===409?'Visit changed. Refresh requests and review again.':
     status===401||status===403?'Access changed. Check your outlet and permissions.':
     'Unable to verify the result. Refresh requests before retrying. Do not collect again.');
   }finally{if(live())this.busy.set(false);}

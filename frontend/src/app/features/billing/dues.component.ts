@@ -53,21 +53,21 @@ const COLLECT_ERRORS: Record<string, string> = {
     <section class="dues" aria-labelledby="dues-title">
       <header class="dues-head">
         <div>
-          <h1 id="dues-title">Dues</h1>
+          <h1 id="dues-title">Due Amount</h1>
           <p class="dues-muted">Bills settled with part left to pay later. Collect cash when the customer pays.</p>
         </div>
         @if (list(); as l) {
-          <div class="dues-total" role="status"><span>Total due</span><strong>{{ l.outstandingMinor / 100 | currency:'INR' }}</strong></div>
+          <div class="dues-total" role="status"><span>Total Due Amount</span><strong>{{ l.outstandingMinor / 100 | currency:'INR' }}</strong></div>
         }
       </header>
       <div class="dues-tools">
-        <input class="dues-search" type="search" placeholder="Search name, phone or bill" aria-label="Search dues" [value]="search()" (input)="search.set($any($event.target).value)" />
+        <input class="dues-search" type="search" placeholder="Search name, phone or bill" aria-label="Search Due Amount" [value]="search()" (input)="search.set($any($event.target).value)" />
         <label class="dues-check"><input type="checkbox" data-filter="cleared" [checked]="showCleared()" (change)="toggleCleared($any($event.target).checked)" /> Show cleared</label>
         <button type="button" class="dues-btn" (click)="load()" [disabled]="loading()">Refresh</button>
       </div>
       @if (error()) { <p class="dues-note" role="alert">{{ error() }}</p> }
       @if (notice()) { <p class="dues-ok" role="status">{{ notice() }}</p> }
-      @if (loading() && !list()) { <p class="dues-muted" role="status">Loading dues…</p> }
+      @if (loading() && !list()) { <p class="dues-muted" role="status">Loading Due Amount…</p> }
       @else if (list()) {
         @for (c of customers(); track c.customerId) {
           <article class="dues-customer" [attr.data-customer]="c.customerId">
@@ -82,7 +82,7 @@ const COLLECT_ERRORS: Record<string, string> = {
                   <small class="dues-muted">{{ d.recordedAt | date:'dd MMM yyyy, h:mm a':'+0530' }}</small>
                 </div>
                 <div class="dues-amounts">
-                  <span>Due {{ d.dueMinor / 100 | currency:'INR' }}</span>
+                  <span>Due Amount {{ d.dueMinor / 100 | currency:'INR' }}</span>
                   @if (d.collectedMinor) { <span class="dues-muted">Paid {{ d.collectedMinor / 100 | currency:'INR' }}</span> }
                   <strong>{{ d.outstandingMinor ? 'Left ' : 'Cleared' }}@if (d.outstandingMinor) { {{ d.outstandingMinor / 100 | currency:'INR' }} }</strong>
                 </div>
@@ -106,7 +106,7 @@ const COLLECT_ERRORS: Record<string, string> = {
             }
           </article>
         } @empty {
-          <p class="dues-muted" role="status">{{ search() ? 'No dues match this search.' : 'No dues. Every bill is paid.' }}</p>
+          <p class="dues-muted" role="status">{{ search() ? 'No Due Amount matches this search.' : 'No Due Amount. Every bill is paid.' }}</p>
         }
       }
     </section>
@@ -188,8 +188,8 @@ export class DuesComponent {
     } catch (e) {
       if (seq !== this.generation) return;
       this.error.set(e instanceof HttpErrorResponse && e.status === 503
-        ? 'Dues are not switched on yet. The owner needs to apply the tips and dues database update.'
-        : e instanceof HttpErrorResponse && e.status === 403 ? 'Your role cannot see dues.' : 'Could not load dues. Try again.');
+        ? 'Due Amount is not switched on yet. The owner needs to apply the tips and Due Amount database update.'
+        : e instanceof HttpErrorResponse && e.status === 403 ? 'Your role cannot see Due Amount.' : 'Could not load Due Amount. Try again.');
     } finally { if (seq === this.generation) this.loading.set(false); }
   }
 
@@ -225,7 +225,7 @@ export class DuesComponent {
       this.collecting.set(null);
       this.notice.set(`Collected ${(r.amountMinor / 100).toFixed(2)} from ${d.customerName || 'the customer'}` +
         (r.changeMinor ? `. Return change ${(r.changeMinor / 100).toFixed(2)}.` : '.') +
-        (r.outstandingMinor ? ` ${(r.outstandingMinor / 100).toFixed(2)} is still due on this bill.` : ' This bill is now cleared.'));
+        (r.outstandingMinor ? ` ${(r.outstandingMinor / 100).toFixed(2)} is still Due Amount on this bill.` : ' This bill is now cleared.'));
       await this.load();
     } catch (e) {
       if (e instanceof HttpErrorResponse && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {

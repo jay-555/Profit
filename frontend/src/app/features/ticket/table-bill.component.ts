@@ -38,10 +38,10 @@ export const RETURN_AFTER_SETTLE_MS = 4000;
 /** Words for the reasons the server will not make a table bill yet. */
 /** Why the server refused a one-step settle. Nothing was recorded in each case. */
 export const SETTLE_REFUSALS: Record<string, string> = {
-  customer_required_for_due: 'A due needs a customer on this table. Add one with the Customer button at the top of the ticket, then settle again.',
-  dues_disabled: 'Dues are switched off for this restaurant. Take the full amount in cash, or ask the owner to allow dues.',
-  tips_dues_unavailable: 'Tips and dues need a database update first. Remove the tip or choose Cash, then settle.',
-  not_fully_paid: 'This does not cover the bill. Check the cash and the due amount.',
+  customer_required_for_due: 'Due Amount needs a customer on this table. Add one with the Customer button at the top of the ticket, then settle again.',
+  dues_disabled: 'Due Amount is switched off for this restaurant. Take the full amount in cash, or ask the owner to allow Due Amount.',
+  tips_dues_unavailable: 'Tips and Due Amount need a database update first. Remove the tip or choose Cash, then settle.',
+  not_fully_paid: 'This does not cover the bill. Check the cash and the Due Amount.',
 };
 
 export const BILL_BLOCKERS: Record<string, string> = {
@@ -145,7 +145,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
                   <strong>Paid @if (paidTotal() !== null) { {{ paidTotal()! / 100 | currency:'INR' }} }</strong>
                   @if (lastChange() !== null) { <span>Change {{ lastChange()! / 100 | currency:'INR' }}</span> }
                   @if (lastTip()) { <span>Tip {{ lastTip() / 100 | currency:'INR' }}</span> }
-                  @if (lastDue()) { <span class="tb-owed">Due {{ lastDue() / 100 | currency:'INR' }} from the customer</span> }
+                  @if (lastDue()) { <span class="tb-owed">Due Amount {{ lastDue() / 100 | currency:'INR' }} from the customer</span> }
                   @if (view()?.billNumber; as no) { <span>Bill {{ no }}</span> }
                 </div>
                 @if (freeNote()) { <p class="tb-muted" role="status">{{ freeNote() }}</p> }
@@ -241,7 +241,7 @@ export class TableBillComponent implements OnInit {
   readonly creditEnabled = computed(() => cardMethods(this.payPrefs()).includes('credit_card'));
   readonly cardChoice = computed(() => this.payMethod() === 'card' && this.debitEnabled() && this.creditEnabled());
   readonly digitalSelected = computed(() => (this.payMethod() === 'upi' || this.payMethod() === 'card') && (this.dueMinor() > 0 || !!this.digital.recovery()));
-  methodLabel(m: PayMethod) { return m === 'cash' ? 'Cash' : m === 'card' ? 'Card' : m === 'upi' ? 'UPI' : 'Due'; }
+  methodLabel(m: PayMethod) { return m === 'cash' ? 'Cash' : m === 'card' ? 'Card' : m === 'upi' ? 'UPI' : 'Due Amount'; }
   readonly receiptNote = signal('');
   readonly freeNote = signal('');
   readonly lastChange = signal<number | null>(null);
@@ -612,7 +612,7 @@ export class TableBillComponent implements OnInit {
           else if (outcome.kind === 'unknown') this.message.set('No answer from the server. Tap Settle again to finish this same payment; it will not be recorded twice. Do not collect cash again.');
           else if (outcome.kind === 'storage') this.message.set('This device cannot save the payment safely, so nothing was sent. Free some browser storage and try again.');
           else this.message.set(extras && (this.oneStepMissing() || !this.canSettle())
-            ? 'Tips and dues need settle rights and the updated server. Remove the tip or choose Cash, then settle.'
+            ? 'Tips and Due Amount need settle rights and the updated server. Remove the tip or choose Cash, then settle.'
             : 'Check the amounts and try again.');
           return;
         }

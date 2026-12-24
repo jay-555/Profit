@@ -24,7 +24,7 @@ public sealed partial class OrderRepository
                 """);
             issued.Parameters.AddWithValue("session", sessionId);
             if (await issued.ExecuteScalarAsync(ct) is true)
-                return new(409, Error: "Session already invoiced.", ConflictCode: "session_billed");
+                return new(409, Error: "This visit already has an invoice.", ConflictCode: "session_billed");
         }
 
         // Consolidated visits and waiters use the same rule even when callers omit the UI flag.
@@ -46,7 +46,7 @@ public sealed partial class OrderRepository
                     """);
                 issued.Parameters.AddWithValue("session",sessionId);
                 return await issued.ExecuteScalarAsync(ct) is true
-                    ? new(409, Error: "Session already invoiced.", ConflictCode: "session_billed")
+                    ? new(409, Error: "This visit already has an invoice.", ConflictCode: "session_billed")
                     : null;
             }
         }

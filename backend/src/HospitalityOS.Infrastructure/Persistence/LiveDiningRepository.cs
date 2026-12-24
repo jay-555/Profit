@@ -330,7 +330,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,"Version conflict.");
             await tx.CommitAsync(ct); return receipt is null ? new(204) : new(200,Receipt:receipt);
         } catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable) { throw new LiveDiningUnavailableException(); }
-          catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure) { return new(409,"Concurrent session conflict."); }
+          catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure) { return new(409,"Concurrent visit conflict."); }
     }
 
     private bool IsEnabled(string key) => string.Equals(configuration[key], "true", StringComparison.OrdinalIgnoreCase);
@@ -367,7 +367,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                 FOR UPDATE OF s
                 """))
             await using(var rd=await cmd.ExecuteReaderAsync(ct)){
-                if(!await rd.ReadAsync(ct)) return new(409,"No active scoped session.");
+                if(!await rd.ReadAsync(ct)) return new(409,"No active visit on this table.");
                 session=rd.GetGuid(0); guests=rd.GetInt32(1);
             }
             NpgsqlCommand GroupSql(string sql){var cmd=Sql(sql);cmd.Parameters.AddWithValue("session",session);return cmd;}
@@ -394,11 +394,11 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                 cmd.Parameters.AddWithValue("ids",ids);
                 await using var rd=await cmd.ExecuteReaderAsync(ct);while(await rd.ReadAsync(ct)) states.Add(rd.GetGuid(0),(rd.GetString(1),rd.GetInt64(2),rd.GetBoolean(3)));
             }
-            if(states.Count!=ids.Length || members.Any(id=>states[id].Status!="occupied" || !states[id].Assigned) || states[source].Version!=version) return new(409,"Session or version changed.");
+            if(states.Count!=ids.Length || members.Any(id=>states[id].Status!="occupied" || !states[id].Assigned) || states[source].Version!=version) return new(409,"Visit or version changed.");
             if(destination is Guid d && (states[d].Status!="available" || states[d].Assigned || states[d].Version!=destinationVersion)) return new(409,"Destination changed.");
             var capacity=members.Sum(id=>(long)seats[id]);
             var remaining=capacity-(action is "release" or "transfer"?seats[source]:0)+(destination.HasValue?seats[destination.Value]:0);
-            if(action=="release" && members.Count==1) return new(409,"Cannot release final table; close session instead.");
+            if(action=="release" && members.Count==1) return new(409,"Cannot release final table; close the visit instead.");
             if(action!="close" && remaining<guests) return new(400,"Remaining capacity is insufficient.");
             if(action=="close"){
                 // Before schema activation no order writer can succeed. Once present, fail closed on unresolved orders.
@@ -412,9 +412,9 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                         """);
                     await using var counts=await unresolved.ExecuteReaderAsync(ct);
                     await counts.ReadAsync(ct);
-                    if(counts.GetInt64(2)>0) return new(409,"Session contains an unsupported order status.");
+                    if(counts.GetInt64(2)>0) return new(409,"Visit contains an unsupported order status.");
                     if(counts.GetInt64(0)>0 || counts.GetInt64(1)>0)
-                        return new(409,$"Resolve outstanding orders before closing the session: {counts.GetInt64(0)} draft, {counts.GetInt64(1)} confirmed.");
+                        return new(409,$"Resolve outstanding orders before closing the visit: {counts.GetInt64(0)} draft, {counts.GetInt64(1)} confirmed.");
                 }
                 else if(string.Equals(configuration["Orders:Enabled"],"true",StringComparison.OrdinalIgnoreCase))
                     throw new LiveDiningUnavailableException();
@@ -424,10 +424,10 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                 {
                     await using var verified=GroupSql("SELECT public.session_ready_to_close(@session)");
                     if (await verified.ExecuteScalarAsync(ct) is not true)
-                        return new(409,"Verify payment and settle all rounds before closing the session.");
+                        return new(409,"Verify payment and settle all rounds before closing the visit.");
                 }
                 await using var close=GroupSql("UPDATE public.dining_sessions SET closed_at=now(),closed_by=@actor WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL");
-                if(await close.ExecuteNonQueryAsync(ct)!=1) return new(409,"Session conflict.");
+                if(await close.ExecuteNonQueryAsync(ct)!=1) return new(409,"Visit conflict.");
             }
             if(action!="merge"){
                 await using var release=GroupSql("UPDATE public.dining_session_table_assignments SET released_at=now(),released_by=@actor WHERE session_id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND released_at IS NULL"+(action=="close"?"":" AND table_id=@table"));
@@ -446,6 +446,6 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             }
             await tx.CommitAsync(ct);return new(204);
         } catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable) { throw new LiveDiningUnavailableException(); }
-          catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure) { return new(409,"Concurrent session conflict."); }
+          catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure) { return new(409,"Concurrent visit conflict."); }
     }
 }

@@ -22,7 +22,7 @@
  @for(p of l.payments;track p.id){<article class="invoice-row"><strong>{{methods[p.method]}}</strong><span>{{p.amountMinor/100|currency:'INR'}}</span><small>{{p.recordedAt|date:'dd MMM yyyy, h:mm a':'+0530'}} IST</small>@if(p.cashTenderedMinor!==null){<small>Cash received {{p.cashTenderedMinor/100|currency:'INR'}} · Change {{p.changeMinor/100|currency:'INR'}}</small>}</article>}@empty{<p>No recorded payments.</p>}}
  </section>
  @if(scope();as ctx){<app-bill-receipt [scope]="ctx" [billId]="b.id" [totalMinor]="b.totals.totalMinor" [billStatus]="b.status" [paidMinor]="current()?.ledger?.paidMinor ?? null" [disabled]="!current()?.ledger" />}
- <p class="book-note">Historical view only. Reprinting does not reopen a session, create a bill or record a payment.</p>
+ <p class="book-note">Historical view only. Reprinting does not reopen a visit, create a bill or record a payment.</p>
  }
  </section>
  }

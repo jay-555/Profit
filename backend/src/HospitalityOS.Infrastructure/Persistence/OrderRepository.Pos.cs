@@ -48,7 +48,7 @@ public sealed partial class OrderRepository
 
     public Task<OrderDataResult> VisitContextAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)
     {
-        if (session == Guid.Empty) return Task.FromResult(new OrderDataResult(400, Error: "A valid session is required."));
+        if (session == Guid.Empty) return Task.FromResult(new OrderDataResult(400, Error: "A valid visit is required."));
         return Data(tenant, outlet, actor, false, async (connection, transaction) =>
         {
             await using var command = Scoped(connection, transaction, tenant, outlet, """
@@ -62,7 +62,7 @@ public sealed partial class OrderRepository
             int guests;
             await using (var reader = await command.ExecuteReaderAsync(ct))
             {
-                if (!await reader.ReadAsync(ct)) return new(404, Error: "Active session not found.");
+                if (!await reader.ReadAsync(ct)) return new(404, Error: "Active visit not found.");
                 kind = reader.GetString(1) is "takeaway" ? "takeaway" : "dine-in";
                 token = reader.IsDBNull(2) ? null : reader.GetString(2);
                 guests = reader.GetInt32(3);
@@ -86,7 +86,7 @@ public sealed partial class OrderRepository
             }
 
             if (kind == "dine-in" && tables.Count == 0)
-                return new(409, Error: "This dining session is no longer active in the selected outlet.");
+                return new(409, Error: "This visit is no longer active in the selected outlet.");
             return new(200, new VisitContext(session, kind, token, guests, tables));
         }, ct);
     }

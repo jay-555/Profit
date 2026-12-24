@@ -18,7 +18,7 @@
     @if(canReadBilling()){
       <div class="bill-filters" role="group" aria-label="Bill status">
         <button type="button" [attr.aria-pressed]="!paymentDue()" (click)="filter(false)">All active</button>
-        <button type="button" [attr.aria-pressed]="paymentDue()" (click)="filter(true)">Payment due</button>
+        <button type="button" [attr.aria-pressed]="paymentDue()" (click)="filter(true)">To collect</button>
       </div>
     }
     @let result=current();
@@ -36,7 +36,7 @@
             </button>
             <span class="bill-state" [attr.data-due]="paymentAction(row)">{{label(row.status)}}</span>
             <div>
-              @if(row.amount!==null){<strong>{{row.amount | currency:'INR'}}</strong><small>{{row.amountKind==='due'?'Balance due':'Estimate before tax'}}</small>}
+              @if(row.amount!==null){<strong>{{row.amount | currency:'INR'}}</strong><small>{{row.amountKind==='due'?'To collect':'Estimate before tax'}}</small>}
             </div>
             <a [routerLink]="['/pos/session',row.sessionId]"
               [queryParams]="{outlet:scope().outletId, order:row.orderId, section:paymentAction(row)?'billing':'cart', bill:1}">
@@ -54,7 +54,7 @@
         </div>
       }
     }
-    <p class="book-note"><a routerLink="/reports/shift-close">Shift close and settled bills</a> · <a routerLink="/billing/history">Invoice history</a> · <a routerLink="/billing/dues">Dues</a></p>
+    <p class="book-note"><a routerLink="/reports/shift-close">Shift close and settled bills</a> · <a routerLink="/billing/history">Invoice history</a> · <a routerLink="/billing/dues">Due Amount</a></p>
   </section>
   <aside class="bill-panel" aria-label="Selected bill">
     @if(selected(); as row){
@@ -89,7 +89,7 @@
       <div class="bill-totals">
         <div><span>Subtotal</span><span>{{panelSubtotal() | currency:'INR'}}</span></div>
         @if(row.amount!==null){
-          <div class="bill-total"><span>{{row.amountKind==='due'?'Due':'Estimate'}}</span><span>{{row.amount | currency:'INR'}}</span></div>
+          <div class="bill-total"><span>{{row.amountKind==='due'?'To collect':'Estimate'}}</span><span>{{row.amount | currency:'INR'}}</span></div>
         }
       </div>
       <div class="bill-links">

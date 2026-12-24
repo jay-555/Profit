@@ -383,7 +383,7 @@ export class OrderWorkspaceComponent {
     if(this.storageError()||this.confirmationStorageFailed()||this.confirmationPending()||this.store.recoveryRequired())
       return 'Recover the previous action before starting a round.';
     if(this.remoteDirty()||this.workspaceLoading()||!this.current()||!totals)
-      return 'Waiting for session details. Refresh if this continues.';
+      return 'Waiting for visit details. Refresh if this continues.';
     if(!this.permissions.hasAllPermissions(['orders:create','orders:update']))
       return 'You do not have access to start a cart.';
     if(totals.completedCount>0)return 'Billing has started. Check with the cashier.';
@@ -697,7 +697,7 @@ export class OrderWorkspaceComponent {
         const listed=tables.length?null:(Array.isArray(r.takeaways)?r.takeaways:[]).find(t=>validTakeaway(t)&&t.sessionId===ctx.session)??null;
         const visitTakeaway=!tables.length&&visit?.kind==='takeaway';
         const closedToken=this.lastTakeaway()?.sessionId===ctx.session?this.lastTakeaway()!.tokenNumber:null;
-        if(!tables.length&&!listed&&!visitTakeaway){this.result.set(null);this.failure.set({context:ctx,message:closedToken!==null?`Token ${closedToken} is complete and closed. Start the next takeaway from the POS.`:'This dining session is no longer active in the selected outlet.'});return;}
+        if(!tables.length&&!listed&&!visitTakeaway){this.result.set(null);this.failure.set({context:ctx,message:closedToken!==null?`Token ${closedToken} is complete and closed. Start the next takeaway from the POS.`:'This visit is no longer active in the selected outlet.'});return;}
         if(listed)this.lastTakeaway.set(listed);
         const token=listed?String(listed.tokenNumber):visit?.pickupToken??null;
         try{

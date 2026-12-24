@@ -1,6 +1,6 @@
 import type { Receipt, ReceiptLayout } from './bill-receipt.component';
 
-const METHODS = ['Cash', 'UPI', 'Debit card', 'Credit card', 'Due'];
+const METHODS = ['Cash', 'UPI', 'Debit card', 'Credit card', 'Due Amount'];
 /** What a thermal printer can really print on: the roll is wider than its print head. */
 const PRINTABLE_MM: Record<number, number> = { 58: 48, 80: 72 };
 const TEXT_PX: Record<ReceiptLayout['textSize'], number> = { small: 11, normal: 12, large: 14 };
@@ -118,7 +118,7 @@ export function renderBill(doc: Document, r: Receipt, width: number, statusLabel
       if (p.changeMinor) row('Change', amount(p.changeMinor));
     }
   }
-  if (r.dueMinor) row('Due (to pay later)', amount(r.dueMinor));
+  if (r.dueMinor) row('Due Amount', amount(r.dueMinor));
   if (r.remainingMinor && r.paidMinor) { row('Paid', amount(r.paidMinor)); row('Balance', amount(r.remainingMinor)); }
   row('Status', statusLabel);
   if (r.footer) add('p', 'foot center', r.footer);

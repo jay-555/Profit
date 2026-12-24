@@ -82,7 +82,7 @@ describe('Active bills', () => {
     }));
     fixture.componentInstance.filter(true);
     await render();
-    expect(fixture.nativeElement.textContent).toContain('Payment due');
+    expect(fixture.nativeElement.textContent).toContain('To collect');
     expect(fixture.nativeElement.textContent).toContain('Continue payment');
     expect(api.activeBills).toHaveBeenCalledWith(scope, '', true, null);
   });

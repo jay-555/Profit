@@ -21,7 +21,7 @@ public sealed class SessionPayableController(ISessionPayableRepository repositor
         if (sessionId == Guid.Empty) return BadRequest();
         if (new[] { "Orders:Enabled", "Kot:Enabled", "Billing:Enabled", "Billing:SessionEstimatesEnabled" }
             .Any(key => !string.Equals(configuration[key], "true", StringComparison.OrdinalIgnoreCase)))
-            return Problem(statusCode: 503, title: "Session estimates disabled");
+            return Problem(statusCode: 503, title: "Visit estimates disabled");
 
         var result = await repository.EstimateAsync(new(t, o, u), sessionId, ct);
         return result.Outcome switch
@@ -33,8 +33,8 @@ public sealed class SessionPayableController(ISessionPayableRepository repositor
             }),
             BillingOutcome.Forbidden => Forbid(),
             BillingOutcome.NotFound => NotFound(),
-            BillingOutcome.Conflict => Problem(statusCode: 409, title: "Session no longer eligible for an estimate"),
-            _ => Problem(statusCode: 503, title: "Session estimate unavailable")
+            BillingOutcome.Conflict => Problem(statusCode: 409, title: "Visit no longer eligible for an estimate"),
+            _ => Problem(statusCode: 503, title: "Visit estimate unavailable")
         };
     }
 }

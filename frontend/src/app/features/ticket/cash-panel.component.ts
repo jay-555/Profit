@@ -20,13 +20,13 @@ import { CashDesk } from './bill-settle';
           <p class="cp-note" role="alert">A payment was started and may not have reached the server:
             @if (a.amountMinor) { cash {{ a.amountMinor / 100 | currency:'INR' }} (received {{ a.cashTenderedMinor / 100 | currency:'INR' }}) }
             @if (a.tipMinor) { with a tip of {{ a.tipMinor / 100 | currency:'INR' }} }
-            @if (a.dueMinor) { {{ a.amountMinor ? 'and' : '' }} {{ a.dueMinor / 100 | currency:'INR' }} left due }.
+            @if (a.dueMinor) { {{ a.amountMinor ? 'and' : '' }} {{ a.dueMinor / 100 | currency:'INR' }} left as Due Amount }.
             Tap Settle to finish it; it will not be recorded twice. Do not collect cash again.</p>
         }
         @if (showModes() && dues() && !desk().recovery()) {
           <div class="cp-modes" role="radiogroup" aria-label="Payment type">
             <button type="button" role="radio" data-mode="cash" [attr.aria-checked]="desk().mode() === 'cash'" [disabled]="locked()" (click)="mode('cash')">Cash</button>
-            <button type="button" role="radio" data-mode="due" [attr.aria-checked]="desk().mode() === 'due'" [disabled]="locked()" (click)="mode('due')">Due</button>
+            <button type="button" role="radio" data-mode="due" [attr.aria-checked]="desk().mode() === 'due'" [disabled]="locked()" (click)="mode('due')">Due Amount</button>
           </div>
         }
         @if (desk().mode() === 'due' && !desk().recovery()) {
@@ -35,8 +35,8 @@ import { CashDesk } from './bill-settle';
               (input)="desk().tender.set($any($event.target).value)" (keydown.enter)="$event.preventDefault(); settle.emit()" />
           </label>
           @if (desk().owedMinor(); as owed) {
-            <p class="cp-owed" role="status">Due from the customer <strong>{{ owed / 100 | currency:'INR' }}</strong></p>
-            <p class="cp-muted">Kept against the customer on this table. Collect it later from Billing, Dues.</p>
+            <p class="cp-owed" role="status">Due Amount from the customer <strong>{{ owed / 100 | currency:'INR' }}</strong></p>
+            <p class="cp-muted">Kept against the customer on this table. Collect it later from Billing, Due Amount.</p>
           } @else {
             <p class="cp-short" role="alert">Cash paid now must be less than {{ desk().dueMinor() / 100 | currency:'INR' }}. To take it all in cash, choose Cash.</p>
           }
@@ -73,7 +73,7 @@ import { CashDesk } from './bill-settle';
       @if (!canCollect()) { <p class="cp-note">Your role can view this bill but cannot take cash.</p> }
       <label class="cp-check"><input type="checkbox" [checked]="desk().printOnSettle()" (change)="desk().setPrintOnSettle($any($event.target).checked)" /> Print receipt</label>
       <button type="button" class="cp-primary" data-action="settle" [disabled]="!ready()" (click)="settle.emit()">
-        @if (busy()) { Settling… } @else if (desk().dueMinor() && desk().owedMinor()) { {{ verb() }}, {{ desk().owedMinor()! / 100 | currency:'INR' }} due } @else if (desk().dueMinor()) { {{ verb() }} {{ desk().dueMinor() / 100 | currency:'INR' }} } @else { {{ closeLabel() }} }
+        @if (busy()) { Settling… } @else if (desk().dueMinor() && desk().owedMinor()) { {{ verb() }}, {{ desk().owedMinor()! / 100 | currency:'INR' }} Due Amount } @else if (desk().dueMinor()) { {{ verb() }} {{ desk().dueMinor() / 100 | currency:'INR' }} } @else { {{ closeLabel() }} }
         <kbd>F8</kbd>
       </button>
     } @else { <p class="cp-muted" role="status">Checking payments…</p> }

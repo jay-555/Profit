@@ -41,9 +41,9 @@ export class LiveTablesRealtimeService {
    const connection=this.buildHub()
      .withUrl(environment.apiBaseUrl.replace(/\/api\/?$/,'')+'/hubs/live-tables',{
        accessTokenFactory:async()=>{
-         if(!valid())throw new Error('Session changed');
+         if(!valid())throw new Error('Visit changed');
          const token=await this.auth.getAccessToken();
-         if(!valid()||!token)throw new Error('Session unavailable');
+         if(!valid()||!token)throw new Error('Live updates unavailable');
          return token;
        }
      })

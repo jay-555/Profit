@@ -35,7 +35,7 @@ test('two terminals synchronize orders and recover missed updates after reconnec
  async function open(p){
   await openOrderWorkspace(p);
   await expect(p.getByRole('heading',{name:'Order workspace'})).toBeVisible();
-  return p.getByRole('complementary',{name:'Session orders'});
+  return p.getByRole('complementary',{name:'Visit orders'});
  }
  const a=await open(page);
  // Drain initial subscription invalidations before creating or selecting an order.
@@ -121,7 +121,7 @@ test('remote order updates preserve unsaved notes and reject stale saves',async(
  async function open(p){
   await openOrderWorkspace(p);
   await expect(p.getByRole('heading',{name:'Order workspace'})).toBeVisible();
-  return p.getByRole('complementary',{name:'Session orders'});
+  return p.getByRole('complementary',{name:'Visit orders'});
  }
  const a=await open(page);
  // Drain initial subscription invalidations before creating or selecting an order.
@@ -208,7 +208,7 @@ test('live order updates keep the workspace mounted',async({context,page,browser
  async function open(p){
   await openOrderWorkspace(p);
   await expect(p.getByRole('heading',{name:'Order workspace'})).toBeVisible();
-  return p.getByRole('complementary',{name:'Session orders'});
+  return p.getByRole('complementary',{name:'Visit orders'});
  }
  const a=await open(page);
  await expect(page.getByText(/^Live connection: subscribed\./)).toBeVisible();
@@ -231,13 +231,13 @@ test('live order updates keep the workspace mounted',async({context,page,browser
  await expect.poll(()=>[...peers.values()].filter(p=>p.subscribed).length).toBe(2);
  const menu=second.locator('#pos-menu-search');
  await expect(menu).toBeVisible();
- await expect(second.getByText('Loading session and menu…')).toHaveCount(0);
+ await expect(second.getByText('Loading visit and menu…')).toHaveCount(0);
  const menuHandle=await menu.elementHandle();
  await lineA.getByRole('button',{name:'Increase Paneer'}).click();
  await expect(lineA).toContainText('₹250.00');
  notify();
  await expect(lineB).toContainText('₹250.00');
- await expect(second.getByText('Loading session and menu…')).toHaveCount(0);
+ await expect(second.getByText('Loading visit and menu…')).toHaveCount(0);
  await expect(menu).toBeVisible();
  expect(await menuHandle.evaluate(el=>el.isConnected)).toBeTruthy();
  } finally { await secondContext.close(); }

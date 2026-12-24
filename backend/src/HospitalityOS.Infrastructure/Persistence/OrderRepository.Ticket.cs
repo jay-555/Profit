@@ -20,7 +20,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
 
     private async Task<SendRoundResult> SendCoreAsync(Guid tenant,Guid outlet,Guid actor,Guid session,Guid? table,SendRoundRequest request,CancellationToken ct)
     {
-        if(table is null && session==Guid.Empty) return new(400,Error:"A dining session is required.",Code:"invalid_round");
+        if(table is null && session==Guid.Empty) return new(400,Error:"A table or takeaway visit is required.",Code:"invalid_round");
         if(table==Guid.Empty) return new(400,Error:"A table is required.",Code:"invalid_round");
         if(SendRoundRules.Problem(request) is { } problem) return new(400,Error:problem,Code:"invalid_round");
         var order=request.RoundId;
@@ -217,7 +217,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
 
     public async Task<TicketResult> TicketAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct)
     {
-        if(session==Guid.Empty) return new(400,Error:"A dining session is required.");
+        if(session==Guid.Empty) return new(400,Error:"A table or takeaway visit is required.");
         try{
             await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
             await c.OpenAsync(ct);

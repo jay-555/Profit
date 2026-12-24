@@ -6,7 +6,7 @@ public sealed partial class OrderRepository
     public Task<OrderDataResult> SessionSummariesAsync(Guid tenant,Guid outlet,Guid actor,IReadOnlyList<Guid> sessions,CancellationToken ct)
     {
         if(sessions.Count is <1 or >100 || sessions.Contains(Guid.Empty))
-            return Task.FromResult(new OrderDataResult(400,Error:"Provide 1–100 valid session IDs."));
+            return Task.FromResult(new OrderDataResult(400,Error:"Provide 1–100 valid visit IDs."));
         var ids=sessions.Distinct().ToArray();
         return Data(tenant,outlet,actor,false,async(c,tx)=>{
             await using var cmd=Scoped(c,tx,tenant,outlet,"""
@@ -45,11 +45,11 @@ public sealed partial class OrderRepository
             var rows=new List<SessionOrderSummary>();
             await using(var rd=await cmd.ExecuteReaderAsync(ct)){
                 while(await rd.ReadAsync(ct)){
-                    if(rd.GetInt64(7)>0)return new(409,Error:"Unsupported session currency or order status.");
+                    if(rd.GetInt64(7)>0)return new(409,Error:"Unsupported visit currency or order status.");
                     rows.Add(new(rd.GetGuid(0),"INR",rd.GetInt64(1),rd.GetInt64(2),rd.GetInt64(3),rd.GetInt64(4),rd.GetDecimal(5),rd.GetDecimal(6),rd.GetInt64(8),rd.GetBoolean(9),rd.GetFieldValue<DateTimeOffset>(10)));
                 }
             }
-            return rows.Count!=ids.Length?new(404,Error:"Active session not found."):new(200,rows);
+            return rows.Count!=ids.Length?new(404,Error:"Active visit not found."):new(200,rows);
         },ct);
     }
 }

@@ -3,7 +3,7 @@ const {installOrders,openOrderWorkspace}=require('../fixtures/orders.cjs');
 async function draft(context,page){
  const f=await installOrders(context);
  await openOrderWorkspace(page);
- const panel=page.getByRole('complementary',{name:'Session orders'});
+ const panel=page.getByRole('complementary',{name:'Visit orders'});
  await panel.getByRole('button',{name:'New draft order'}).click();
  await expect(panel.getByRole('heading',{name:'Current order · draft'})).toBeVisible();
  await expect(panel.getByRole('button',{name:'Review and confirm'})).toBeDisabled();
@@ -46,7 +46,7 @@ test('cancel requires reason and acknowledgement and preserves history',async({c
  await submit.click();
  await expect(panel.getByRole('heading',{name:'Current order · cancelled'})).toBeVisible();
  await expect(panel.getByText('Historical subtotal')).toContainText('₹125.00');
- await expect(panel.getByText('Active session subtotal contribution:')).toContainText('₹0.00');
+ await expect(panel.getByText('Active visit subtotal contribution:')).toContainText('₹0.00');
  await expect(panel.getByText('Draft subtotal')).toContainText('₹0.00');
  await expect(page.getByRole('button',{name:'Add Paneer'})).toBeDisabled();
  const audit=panel.getByRole('region',{name:'Order activity history'});

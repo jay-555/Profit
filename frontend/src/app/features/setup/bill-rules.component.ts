@@ -57,8 +57,8 @@ export function readRules(d: Draft): Omit<BillRules, 'configured'> | string {
           @if (d.dues !== null && d.dues !== undefined) {
             <label class="desk-checkbox">
               <input type="checkbox" data-rule="dues" [checked]="d.dues" [disabled]="!canEdit() || saving()" (change)="edit({ dues: $any($event.target).checked })" />
-              <strong>Allow dues (credit) on bills</strong>
-              <span class="book-note">A cashier can settle a bill with part or all of it left due against the table's customer. Collect it later from Billing, Dues.</span>
+              <strong>Allow Due Amount on bills</strong>
+              <span class="book-note">A cashier can settle a bill with part or all of it left as Due Amount against the table's customer. Collect it later from Billing, Due Amount.</span>
             </label>
           }
           @if (problem(); as p) { <p role="alert">{{ p }}</p> }

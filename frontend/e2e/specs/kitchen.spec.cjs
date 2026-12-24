@@ -3,7 +3,7 @@ const {installOrders,openOrderWorkspace}=require('../fixtures/orders.cjs');
 async function confirmed(context,page,options={}){
  const f=await installOrders(context,options);
  await openOrderWorkspace(page);
- const panel=page.getByRole('complementary',{name:'Session orders'});
+ const panel=page.getByRole('complementary',{name:'Visit orders'});
  await panel.getByRole('button',{name:'New draft order'}).click();
  await page.getByRole('button',{name:'Add Paneer'}).click();
  const line=panel.locator('.order-line').filter({has:page.getByRole('button',{name:'Increase Paneer'})});

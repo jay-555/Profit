@@ -46,9 +46,9 @@ async function open(page){
   await page.goto('/live-tables');
   await select(page,'T1','available');
   await page.getByLabel('Number of guests').fill('5');
-  await expect(page.getByRole('button',{name:'Open dining session'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Open table'})).toBeDisabled();
   await page.getByLabel('Number of guests').fill('2');
-  await page.getByRole('button',{name:'Open dining session'}).click();
+  await page.getByRole('button',{name:'Open table'}).click();
   await expect(tile(page,'T1')).toHaveAttribute('data-status','occupied');
 }
 test('floor filters and dining lifecycle',async({context,page})=>{
@@ -61,7 +61,7 @@ test('floor filters and dining lifecycle',async({context,page})=>{
   await page.getByLabel('Area',{exact:true}).selectOption('');
   await select(page,'T1','occupied');
   await expect(page.getByRole('link',{name:'Open ticket'})).toHaveAttribute('href',new RegExp('/ticket/session/'+session));
-  await page.getByRole('button',{name:'Close dining session'}).click();
+  await page.getByRole('button',{name:'Close table'}).click();
   await page.getByRole('button',{name:'Confirm close'}).click();
   await select(page,'T1','cleaning');
   await page.getByRole('button',{name:'Mark table ready'}).click();

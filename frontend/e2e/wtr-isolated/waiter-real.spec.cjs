@@ -41,7 +41,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await expect(page.getByRole('button',{name:'Continue to customer details'})).toBeDisabled();
   await page.getByLabel('Number of guests').fill('2');
   await page.getByRole('button',{name:'Continue to customer details'}).click();
-  await expect(page.getByRole('button',{name:'Start dining session'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Open table'})).toBeDisabled();
   await page.getByLabel('Phone number').fill('9876543210');
   await expect(page.getByText('New customer',{exact:true})).toBeVisible();
   await page.getByLabel('Name (optional)').fill('Browser Guest');
@@ -53,7 +53,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
     lostPayload=route.request().postDataJSON();lostReceipt=await response.json();
     await route.abort('failed');
   },{times:1});
-  await page.getByRole('button',{name:'Start dining session'}).click();
+  await page.getByRole('button',{name:'Open table'}).click();
   await expect(page.getByRole('button',{name:'Recover opening'})).toBeVisible();
   const opened=page.waitForResponse(x=>x.url().endsWith('/open-scoped')&&x.request().method()==='POST');
   await page.getByRole('button',{name:'Recover opening'}).click();
@@ -64,14 +64,14 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
   const replay=await status(await w.context.request.post(live+'/'+table+'/open-scoped',{headers:w.headers,data:payload}),200);
   expect(replay.sessionId).toBe(session);
-  const review=page.getByRole('button',{name:'Review session for table WTR-01'});
+  const review=page.getByRole('button',{name:'Review table WTR-01'});
   await expect(review).toBeVisible();
   await review.click();
-  const panel=page.getByRole('region',{name:'Verified dining session'});
+  const panel=page.getByRole('region',{name:'Verified table'});
   await expect(panel).toContainText('Browser Guest');
   await expect(panel).toContainText('+919876543210');
-  await expect(panel).toContainText('No orders on this session yet.');
-  await page.getByRole('button',{name:'Close session details'}).click();
+  await expect(panel).toContainText('No orders on this table yet.');
+  await page.getByRole('button',{name:'Close table details'}).click();
   const pos=await p.context.newPage();
   await pos.goto('/live-tables');
   await expect(pos.locator('.live-grid .live-table').filter({hasText:'WTR-01'})).toHaveAttribute('data-status','occupied');
@@ -84,7 +84,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const shortcuts=page.getByRole('navigation',{name:'Waiter shortcuts'});
   await expect(shortcuts).toBeVisible();
   await shortcuts.getByRole('button',{name:'Rounds'}).click();
-  await expect(page.getByRole('heading',{name:'Session rounds'})).toBeFocused();
+  await expect(page.getByRole('heading',{name:'Visit rounds'})).toBeFocused();
   await shortcuts.getByRole('button',{name:'Menu',exact:true}).click();
   await expect(page.getByLabel('Search dishes')).toBeFocused();
   await page.getByRole('button',{name:'Browser menu',exact:true}).click();
@@ -93,7 +93,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await page.getByLabel('Search dishes').fill('Browser Tea');
   const add=page.getByRole('button',{name:'Add Browser Tea',exact:true});
   await expect(add).toBeEnabled();await add.click();
-  const cart=page.getByRole('complementary',{name:'Session orders'});
+  const cart=page.getByRole('complementary',{name:'Visit orders'});
   // A notification during creation may require a deliberate second selection.
   const increase=cart.getByRole('button',{name:'Increase Browser Tea'});
   await expect(cart.getByText('Current order · draft')).toBeVisible();
@@ -134,7 +134,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const draftEstimate=await status(await readEstimate(),200);
   expect(draftEstimate).toMatchObject({sessionId:session,currency:'INR',issued:false,draftSubtotalMinor:20000});
   expect(draftEstimate.confirmedPayableMinor).toBeNull();
-  const estimatePanel=page.getByRole('status',{name:'Session estimate'});
+  const estimatePanel=page.getByRole('status',{name:'Visit estimate'});
   await expect(estimatePanel).toContainText('No confirmed items');
   await expect(estimatePanel).toContainText('₹200.00');
   expect((await w.context.request.get(estimatePath,{headers:{...w.headers,'X-Outlet-Id':other}})).status()).toBe(403);
@@ -257,7 +257,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
     const freshPage=await freshDevice.context.newPage();
     await freshPage.setViewportSize({width:390,height:844});
     await freshPage.goto(page.url());
-    const freshCart=freshPage.getByRole('complementary',{name:'Session orders'});
+    const freshCart=freshPage.getByRole('complementary',{name:'Visit orders'});
     const freshChoice=freshCart.locator('button.order-choice').filter({hasText:confirmedId.slice(0,8)});
     await expect(freshChoice).toBeVisible();await freshChoice.click();
     await expect(freshCart.getByText('Kitchen dispatch already recorded for this order.')).toBeVisible();
@@ -399,7 +399,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
    for(const [version,action] of ['start','ready','serve'].entries())
     await status(await post(p,kot+'/tickets/'+ticket+'/'+action,{version}),200);
    await pos.goto('/billing/history?outlet='+outlet);
-   const desk=pos.getByRole('region',{name:'Session billing'});
+   const desk=pos.getByRole('region',{name:'Visit billing'});
    await desk.getByRole('button',{name:'View bill requests'}).click();
    await desk.getByRole('button',{name:'Review invoice'}).click();
    await expect(desk).toContainText('620.00');
