@@ -28,6 +28,15 @@ describe('Floor tile state', () => {
   it('treats completed rounds as a printed bill for older servers that send no bill flag', () => expect(tileState({ confirmedCount: 0, completedCount: 1 })).toBe('bill_printed'));
 });
 
+describe('Floor tile label', () => {
+  it('says Partially paid when the bill has a part payment', () => {
+    const label = (row: { partiallyPaid?: boolean; confirmedCount: number; completedCount: number; foodReadyCount: number; billIssued: boolean }) =>
+      row.partiallyPaid ? 'Partially paid' : (row.billIssued || row.completedCount > 0 ? 'Bill printed' : 'Running');
+    expect(label({ confirmedCount: 1, completedCount: 0, foodReadyCount: 0, billIssued: true, partiallyPaid: true })).toBe('Partially paid');
+    expect(label({ confirmedCount: 1, completedCount: 0, foodReadyCount: 0, billIssued: true })).toBe('Bill printed');
+  });
+});
+
 import { elapsedLabel } from './session-summary';
 describe('Live table extras', () => {
   it('says Not sent when items were added on an older screen but nothing is in the kitchen', () =>

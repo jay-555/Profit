@@ -21,12 +21,12 @@ describe('Floor tiles open the ticket', () => {
   const row = (over: Partial<LiveTable>): LiveTable => ({ tableId: 't-free', areaId: 'a1', areaName: 'Ground', label: 'T1', seats: 4, status: 'available', version: 1, sessionId: null, guestCount: null, ...over } as LiveTable);
   let printer: { open: jasmine.Spy; print: jasmine.Spy; close: jasmine.Spy };
   let mounted: ComponentFixture<LiveTablesComponent>;
-  function mount(rows: LiveTable[], grants: string[], billIssued = false) {
+  function mount(rows: LiveTable[], grants: string[], billIssued = false, partiallyPaid = false) {
     printer = { open: jasmine.createSpy('open').and.returnValue({ window: {} }), print: jasmine.createSpy('print'), close: jasmine.createSpy('close') };
     const api = jasmine.createSpyObj('LiveTablesService', ['get', 'getOne']);
     api.get.and.returnValue(of(rows));
     const orders = jasmine.createSpyObj('OrdersService', ['list', 'sessionSummaries']);
-    orders.sessionSummaries.and.returnValue(of(rows.filter(r => r.sessionId).map(r => ({ sessionId: r.sessionId, currency: 'INR', draftCount: 0, confirmedCount: 1, cancelledCount: 0, completedCount: 0, draftSubtotal: 0, confirmedSubtotal: 100, billIssued }))));
+    orders.sessionSummaries.and.returnValue(of(rows.filter(r => r.sessionId).map(r => ({ sessionId: r.sessionId, currency: 'INR', draftCount: 0, confirmedCount: 1, cancelledCount: 0, completedCount: 0, draftSubtotal: 0, confirmedSubtotal: 100, billIssued, partiallyPaid }))));
     TestBed.configureTestingModule({ imports: [LiveTablesComponent], providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting(), { provide: ReceiptPrinter, useValue: printer },
       { provide: ActivatedRoute, useValue: { snapshot: { data: {} } } },
       { provide: TenantService, useValue: { activeTenant: signal({ tenantId: tenant }), accessRevision: signal(0) } },
@@ -92,6 +92,13 @@ describe('Floor tiles open the ticket', () => {
     eye.click(); flushMicrotasks();
     mounted.detectChanges();
     expect(root.querySelector('app-table-bill-view')).not.toBeNull();
+    discardPeriodicTasks();
+  }));
+
+  it('labels a part-paid table as Partially paid', fakeAsync(() => {
+    const root = mount([billed], cashier, true, true);
+    expect(root.textContent).toContain('Partially paid');
+    expect((root.querySelector('a.live-open') as HTMLAnchorElement).getAttribute('href')).toContain('bill=1');
     discardPeriodicTasks();
   }));
 

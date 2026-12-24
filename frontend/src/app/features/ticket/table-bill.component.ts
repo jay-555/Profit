@@ -7,8 +7,8 @@ import { environment } from '../../../environments/environment';
 import { PermissionService } from '../../core/auth/permission.service';
 import { LiveTablesService } from '../../core/tenant/live-tables.service';
 import { Receipt, validReceipt } from '../orders/bill-receipt.component';
-import { Ledger } from '../orders/payment-recording.component';
-import { BillView, CashAttempt, CashDesk, CashLedger, PrintTarget, ReceiptPrinter, billView, cashAttemptKey, validCashLedger } from './bill-settle';
+import { Ledger, equalShares } from '../orders/payment-recording.component';
+import { BillView, CashAttempt, CashDesk, CashLedger, PrintTarget, ReceiptPrinter, billView, cashAttemptKey, paymentMethodLabel, validCashLedger } from './bill-settle';
 import { CashPanelComponent } from './cash-panel.component';
 import { BillSheetComponent } from './bill-sheet.component';
 import { BillRules, BillRulesService } from '../../core/tenant/bill-rules.service';
@@ -90,7 +90,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
         <div class="tb-layout">
           <section class="tb-bill" aria-label="Bill">
             <header class="tb-head">
-              <span class="tb-chip" [attr.data-state]="stage()">{{ stage() === 'review' ? 'Running' : stage() === 'pay' ? 'Bill printed' : 'Paid' }}</span>
+              <span class="tb-chip" [attr.data-state]="stage()">{{ stage() === 'review' ? 'Running' : stage() === 'pay' ? (partiallyPaid() ? 'Partially paid' : 'Bill printed') : 'Paid' }}</span>
               @if (view()?.billNumber; as no) { <span class="tb-billno">{{ no }}</span> }
               @if (view()?.issuedAt; as at) { <span class="tb-muted">{{ at | date:'dd MMM, HH:mm':'+0530' }}</span> }
             </header>
@@ -136,6 +136,17 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 }
               }
               @case ('pay') {
+                @if (ledger(); as payLedger) {
+                  @if (payLedger.payments.length) {
+                    <div class="tb-recorded" aria-label="Recorded payments">
+                      <strong>Recorded payments</strong>
+                      @for (p of payLedger.payments; track p.operationId) {
+                        <p>{{ paymentLabel(p.method) }} · {{ (p.amountMinor ?? 0) / 100 | currency:'INR' }}
+                          @if (p.remainingMinor !== undefined) { · To collect {{ p.remainingMinor / 100 | currency:'INR' }} }</p>
+                      }
+                    </div>
+                  }
+                }
                 @if (dueMinor() && canCollect() && payMethods().length) {
                   <div class="tb-methods" role="radiogroup" aria-label="Payment method">
                     @for (m of payMethods(); track m) {
@@ -144,14 +155,35 @@ export const BILL_BLOCKERS: Record<string, string> = {
                     }
                   </div>
                 }
+                @if (dueMinor() && payMethod() !== 'due' && canCollect()) {
+                  <label class="tb-split">Split into equal parts
+                    <select data-split [value]="splitCount()" [disabled]="busy() || !!recovery() || !!digital.recovery()"
+                      (change)="selectShares(+$any($event.target).value)">
+                      <option value="1">Full or custom amount</option>
+                      @for (count of shareCounts; track count) {
+                        @if (count <= dueMinor()) {
+                          <option [value]="count">{{ count }} equal parts</option>
+                        }
+                      }
+                    </select>
+                  </label>
+                  @if (shares().length) {
+                    <ol class="tb-shares" aria-label="Equal shares">
+                      @for (share of shares(); track $index) {
+                        <li>Share {{ $index + 1 }} · {{ share / 100 | currency:'INR' }}</li>
+                      }
+                    </ol>
+                    <p class="tb-muted">Record one share at a time. {{ splitCount() }} left.</p>
+                  }
+                }
                 @if (digitalSelected()) {
                   <app-digital-pay-panel [desk]="digital" [busy]="busy()" [canCollect]="canCollect()" [ready]="canRecordDigital()" [message]="message()"
                     [label]="payMethod() === 'upi' ? 'UPI' : 'Card'" [cardChoice]="cardChoice()" [debit]="debitEnabled()" [credit]="creditEnabled()"
                     [cardKind]="cardKind()" [printOnSettle]="cash.printOnSettle()" (pickCard)="cardKind.set($event)"
-                    (printChange)="cash.setPrintOnSettle($event)" (record)="recordDigital()" />
+                    (printChange)="cash.setPrintOnSettle($event)" (amountEdited)="clearSplit()" (record)="recordDigital()" />
                 } @else {
                   <app-cash-panel [desk]="cash" [busy]="busy()" [canCollect]="canCollect()" [ready]="canSettleNow()" [message]="message()"
-                    [dues]="duesAllowed()" [tips]="tipsAllowed()" [showModes]="false" (settle)="settleCash()" />
+                    [dues]="duesAllowed()" [tips]="tipsAllowed()" [showModes]="false" (amountEdited)="clearSplit()" (settle)="settleCash()" />
                 }
                 @if (receiptNote()) { <p class="tb-muted" role="status">{{ receiptNote() }}</p> }
                 @if (ledger()) { <button type="button" class="tb-link" data-action="reprint" [disabled]="busy()" (click)="reprint()">Print bill again</button> }
@@ -207,6 +239,11 @@ export const BILL_BLOCKERS: Record<string, string> = {
     .tb-methods button { min-height: 44px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
     .tb-methods button[aria-checked='true'] { background: var(--accent-primary, #3B3FB0); color: #fff; border-color: transparent; }
     .tb-methods button:disabled { opacity: .55; cursor: not-allowed; }
+    .tb-recorded { display: grid; gap: 4px; }
+    .tb-recorded p { margin: 0; }
+    .tb-split { display: grid; gap: 4px; font-weight: 600; }
+    .tb-split select { min-height: 44px; font: inherit; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 10px; }
+    .tb-shares { margin: 0; padding-left: 1.2rem; }
   `],
 })
 export class TableBillComponent implements OnInit {
@@ -260,7 +297,15 @@ export class TableBillComponent implements OnInit {
   readonly creditEnabled = computed(() => cardMethods(this.payPrefs()).includes('credit_card'));
   readonly cardChoice = computed(() => this.payMethod() === 'card' && this.debitEnabled() && this.creditEnabled());
   readonly digitalSelected = computed(() => (this.payMethod() === 'upi' || this.payMethod() === 'card') && (this.dueMinor() > 0 || !!this.digital.recovery()));
+  readonly splitCount = signal(1);
+  readonly shareCounts = Array.from({ length: 11 }, (_, index) => index + 2);
+  readonly shares = computed(() => equalShares(this.dueMinor(), this.splitCount()));
+  readonly partiallyPaid = computed(() => {
+    const l = this.ledger();
+    return !!l && l.paidMinor > 0 && l.remainingMinor > 0;
+  });
   methodLabel(m: PayMethod) { return m === 'cash' ? 'Cash' : m === 'card' ? 'Card' : m === 'upi' ? 'UPI' : 'Due Amount'; }
+  paymentLabel(method: number | string | undefined) { return paymentMethodLabel(method); }
   readonly receiptNote = signal('');
   readonly freeNote = signal('');
   readonly lastChange = signal<number | null>(null);
@@ -369,13 +414,46 @@ export class TableBillComponent implements OnInit {
     this.message.set('');
     if (method === 'cash' || method === 'due') {
       this.cash.setMode(method);
-      this.focus('[data-tender]');
+      if (method === 'cash') this.prefillShare();
+      this.focus(method === 'cash' ? '[data-cash-amount]' : '[data-tender]');
       return;
     }
     this.digital.ledger.set(this.ledger());
-    this.digital.prefill(this.dueMinor());
+    this.prefillShare();
     if (method === 'card') this.syncCardKind();
     this.focus(method === 'card' && this.cardChoice() && !this.cardKind() ? '[data-card]' : '[data-amount]');
+  }
+
+  selectShares(count: number) {
+    if (this.busy() || this.recovery() || this.digital.recovery() || !this.canCollect()) return;
+    const remaining = this.dueMinor();
+    const next = count === 1 ? remaining : equalShares(remaining, count)[0];
+    if (!next) return;
+    this.splitCount.set(count);
+    this.cash.prefillAmount(next);
+    this.digital.prefill(next);
+    this.cash.setTender(next);
+  }
+
+  clearSplit() {
+    if (this.recovery() || this.digital.recovery()) return;
+    this.splitCount.set(1);
+  }
+
+  private nextShareMinor() {
+    const remaining = this.dueMinor();
+    return this.splitCount() > 1 ? (equalShares(remaining, this.splitCount())[0] ?? remaining) : remaining;
+  }
+
+  private prefillShare() {
+    const next = this.nextShareMinor();
+    this.cash.prefillAmount(next);
+    this.digital.prefill(next);
+  }
+
+  private afterPartPayment() {
+    this.splitCount.set(this.dueMinor() > 0 ? Math.max(1, this.splitCount() - 1) : 1);
+    this.prefillShare();
   }
 
   private syncCardKind() {
@@ -403,7 +481,7 @@ export class TableBillComponent implements OnInit {
   private applyLedger(ledger: CashLedger) {
     this.ledger.set(ledger);
     this.digital.ledger.set(ledger);
-    if (ledger.remainingMinor > 0) this.digital.prefill(ledger.remainingMinor);
+    if (ledger.remainingMinor > 0) this.prefillShare();
   }
 
   // ---- reading the table ----
@@ -445,7 +523,7 @@ export class TableBillComponent implements OnInit {
     const key = cashAttemptKey(this.scope(), billId);
     this.cash.restore(key, ledger as CashLedger); this.digital.restore(key, ledger as CashLedger);
     this.restorePayMethod();
-    this.stage.set('pay'); this.focus(this.digital.recovery() ? '[data-amount]' : '[data-tender]');
+    this.stage.set('pay'); this.focus(this.digital.recovery() ? '[data-amount]' : this.payMethod() === 'cash' ? '[data-cash-amount]' : '[data-tender]');
     void this.loadDetails(billId); void this.loadRules(); void this.loadPayMethods();
   }
 
@@ -604,7 +682,7 @@ export class TableBillComponent implements OnInit {
     try {
       const ledger = await firstValueFrom(this.http.get<Ledger>(this.billUrl(billId, 'payments'), this.options).pipe(timeout(15000)));
       if (!this.alive) return;
-      this.applyLedger(ledger as CashLedger); this.focus('[data-tender]');
+      this.applyLedger(ledger as CashLedger); this.focus('[data-cash-amount]');
       void this.loadPayMethods();
     } catch {
       if (this.alive) this.message.set('Could not read the bill balance. Close and reopen Bill to take cash.');
@@ -659,7 +737,8 @@ export class TableBillComponent implements OnInit {
         // One step: the server records the cash and settles together, so a dropped connection never leaves the bill paid but open.
         // A payment this device started the old way (no settle id) is finished the old way.
         const pending = this.recovery();
-        const oneStep = this.canSettle() && !this.oneStepMissing() && (!pending || !!pending.settleOperationId);
+        const partCash = this.cash.mode() === 'cash' && (pending ? pending.amountMinor < current.remainingMinor && !pending.settleOperationId : this.cash.partPayment());
+        const oneStep = !partCash && this.canSettle() && !this.oneStepMissing() && (!pending || !!pending.settleOperationId);
         const extras = this.cash.mode() === 'due' || !!this.cash.tipMinor();
         this.refusal = null;
         const together = (a: CashAttempt) => firstValueFrom(this.http.post(this.url('settle-cash'), {
@@ -690,6 +769,12 @@ export class TableBillComponent implements OnInit {
         current = outcome.ledger; change = outcome.changeMinor;
         this.applyLedger(current);
         this.lastTip.set(outcome.tipMinor ?? 0); this.lastDue.set(outcome.dueMinor ?? 0);
+        if (current.remainingMinor > 0) {
+          this.printer.close(target);
+          this.afterPartPayment();
+          this.focus('[data-cash-amount]');
+          return;
+        }
       }
       paid = true;
       await this.closePaidBill(billId, current, change, target, settledWithCash, 'Cash recorded. Someone with settle rights needs to close this bill.');
@@ -732,7 +817,7 @@ export class TableBillComponent implements OnInit {
       this.applyLedger(outcome.ledger);
       if (outcome.ledger.remainingMinor > 0) {
         this.printer.close(target);
-        this.digital.prefill(outcome.ledger.remainingMinor);
+        this.afterPartPayment();
         this.focus('[data-amount]');
         return;
       }

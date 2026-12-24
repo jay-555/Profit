@@ -79,6 +79,11 @@ export class DigitalDesk {
     this.amount.set(remainingMinor > 0 ? (remainingMinor / 100).toFixed(remainingMinor % 100 ? 2 : 0) : '');
   }
 
+  setAmount(amountMinor: number) {
+    if (this.recovery()) return;
+    this.amount.set((amountMinor / 100).toFixed(amountMinor % 100 ? 2 : 0));
+  }
+
   restore(key: string, ledger: CashLedger) {
     this.ledger.set(ledger);
     let a: DigitalAttempt | null = null;

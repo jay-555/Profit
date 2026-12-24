@@ -87,6 +87,17 @@ describe('Active bills', () => {
     expect(api.activeBills).toHaveBeenCalledWith(scope, '', true, null);
   });
 
+  it('shows a partially paid bill as Partially paid', async () => {
+    api.activeBills.and.returnValue(of({
+      rows: [{ ...page.rows[0], status: 'partially-paid', amount: 400, amountKind: 'due', invoiceNumber: 'INV-0187' }],
+      nextCursor: null
+    }));
+    fixture.componentInstance.refresh();
+    await render();
+    expect(fixture.nativeElement.textContent).toContain('Partially paid');
+    expect(fixture.nativeElement.textContent).toContain('Continue payment');
+  });
+
   it('filters takeaway bills and shows the selected bill panel', async () => {
     api.activeBills.and.returnValue(of({
       rows: [
