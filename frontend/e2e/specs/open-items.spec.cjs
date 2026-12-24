@@ -73,7 +73,8 @@ test('staff add an open item that appears on the KOT, bill and reports',async({c
         gst:[{rateBps:500,taxableMinor:18000,cgstMinor:450,sgstMinor:450,igstMinor:0,taxMinor:900}],
         gstCgstMinor:450,gstSgstMinor:450,gstIgstMinor:0,
         payments:[{method:'cash',count:1,amountMinor:18900}],paymentTotalMinor:18900,dueCollectedMinor:0,dueCollectedCount:0,
-        corrections:[],correctionsReady:true,duesReady:true,waiters:[{name:'Unassigned',count:1,amountMinor:18900}]
+        corrections:[],correctionsReady:true,duesReady:true,waiters:[{name:'Unassigned',count:1,amountMinor:18900}],
+        channels:[{name:'In-house',count:1,amountMinor:18900}]
       }});
     }
     return false;

@@ -16,7 +16,8 @@ const report={
   payments:[{method:'cash',count:1,amountMinor:20000},{method:'upi',count:1,amountMinor:16500}],
   paymentTotalMinor:36500,dueCollectedMinor:0,dueCollectedCount:0,
   corrections:[{kind:'void',count:1,amountMinor:500}],correctionsReady:true,duesReady:true,
-  waiters:[{name:'Unassigned',count:1,amountMinor:36500}]
+  waiters:[{name:'Unassigned',count:1,amountMinor:36500}],
+  channels:[{name:'In-house',count:1,amountMinor:36500}]
 };
 
 async function openReports(context,page,handler){
@@ -77,6 +78,10 @@ test('Reports show item, category, GST, payment and correction totals for a date
   await expect(page.getByRole('tab',{name:'Sales by waiter'})).toHaveAttribute('aria-selected','true');
   await expect(page.getByRole('cell',{name:'Unassigned'})).toBeVisible();
   await page.screenshot({path:'/opt/cursor/artifacts/reports-sales-by-waiter.png',fullPage:true});
+
+  await page.getByRole('tab',{name:'Channel sales'}).click();
+  await expect(page.getByRole('tab',{name:'Channel sales'})).toHaveAttribute('aria-selected','true');
+  await expect(page.getByRole('cell',{name:'In-house'})).toBeVisible();
 });
 
 test('cashier without reporting access cannot open Reports',async({context,page})=>{

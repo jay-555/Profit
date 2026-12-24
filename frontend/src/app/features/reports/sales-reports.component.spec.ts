@@ -23,7 +23,8 @@ const sample = (): SalesReport => ({
   payments: [{ method: 'cash', count: 1, amountMinor: 20000 }, { method: 'upi', count: 1, amountMinor: 16500 }],
   paymentTotalMinor: 36500, dueCollectedMinor: 0, dueCollectedCount: 0,
   corrections: [{ kind: 'void', count: 1, amountMinor: 500 }], correctionsReady: true, duesReady: true,
-  waiters: [{ name: 'Unassigned', count: 1, amountMinor: 36500 }]
+  waiters: [{ name: 'Unassigned', count: 1, amountMinor: 36500 }],
+  channels: [{ name: 'In-house', count: 1, amountMinor: 36500 }]
 });
 
 describe('Sales report helpers', () => {
@@ -45,6 +46,7 @@ describe('Sales report helpers', () => {
     expect(reportCsv('payments', report)).toContain('Due Amount collected');
     expect(reportCsv('adjustments', report)).toContain('void');
     expect(reportCsv('waiters', report)).toContain('Unassigned');
+    expect(reportCsv('channels', report)).toContain('In-house');
   });
 
   it('explains access and schema failures in plain words', () => {
@@ -100,6 +102,8 @@ describe('Sales reports screen', () => {
     click('Discounts, voids and refunds'); fixture.detectChanges();
     expect(text()).toContain('void');
     expect(text()).toContain('Discount');
+    click('Channel sales'); fixture.detectChanges();
+    expect(text()).toContain('In-house');
   });
 
   it('does not request reports without reporting access', async () => {

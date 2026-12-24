@@ -17,6 +17,11 @@ export interface ActiveBill {
   readyCount?: number;
   sentCount?: number;
   pickupToken?: string | null;
+  channel?: 'swiggy' | 'zomato' | null;
+  externalOrderId?: string | null;
+  channelStatus?: string | null;
+  channelOrderId?: string | null;
+  unmappedCount?: number;
 }
 export interface ActiveBillPage { rows: ActiveBill[]; nextCursor: string | null; }
 export interface OpenBillMatch {

@@ -5,6 +5,7 @@ import { ActiveBillPage } from '../../core/models/order.models';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { LiveTablesService } from '../../core/tenant/live-tables.service';
 import { PermissionService } from '../../core/auth/permission.service';
+import { ChannelOrdersService } from '../../core/tenant/channel-orders.service';
 import { ActiveBillsComponent } from './active-bills.component';
 
 describe('Active bills', () => {
@@ -26,6 +27,8 @@ describe('Active bills', () => {
     fixture.detectChanges();
   };
 
+  afterEach(() => fixture?.destroy());
+
   beforeEach(async () => {
     api = jasmine.createSpyObj('OrdersService', ['activeBills', 'list', 'details', 'events', 'coupon', 'mergeTakeaway', 'kitchenTickets', 'serveTicket']);
     api.activeBills.and.returnValue(of(page));
@@ -39,7 +42,8 @@ describe('Active bills', () => {
         provideRouter([]),
         { provide: OrdersService, useValue: api },
         { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: { name: 'Kavya', phone: '98765 11234' } }) } },
-        { provide: PermissionService, useValue: { hasPermission: () => true, hasAllPermissions: () => true } }
+        { provide: PermissionService, useValue: { hasPermission: () => true, hasAllPermissions: () => true } },
+        { provide: ChannelOrdersService, useValue: { list: () => of({ orders: [], simulatedFeed: true }), simulate: () => of({}), mapItem: () => of({}), accept: () => of({}), reject: () => of({}), ready: () => of({}), menuItems: () => of([]) } }
       ]
     }).compileComponents();
     fixture = TestBed.createComponent(ActiveBillsComponent);
@@ -180,7 +184,8 @@ describe('Active bills', () => {
         provideRouter([]),
         { provide: OrdersService, useValue: api },
         { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: { name: 'Kavya', phone: '98765 11234' } }) } },
-        { provide: PermissionService, useValue: { hasPermission: (key: string) => key !== 'tables:manage' && key !== 'billing:checkout', hasAllPermissions: () => false } }
+        { provide: PermissionService, useValue: { hasPermission: (key: string) => key !== 'tables:manage' && key !== 'billing:checkout', hasAllPermissions: () => false } },
+        { provide: ChannelOrdersService, useValue: { list: () => of({ orders: [], simulatedFeed: false }), simulate: () => of({}), mapItem: () => of({}), accept: () => of({}), reject: () => of({}), ready: () => of({}), menuItems: () => of([]) } }
       ]
     }).compileComponents();
     fixture = TestBed.createComponent(ActiveBillsComponent);
@@ -241,7 +246,8 @@ describe('Active bills', () => {
         provideRouter([]),
         { provide: OrdersService, useValue: api },
         { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: null }) } },
-        { provide: PermissionService, useValue: { hasPermission: (key: string) => key !== 'orders:cancel', hasAllPermissions: () => true } }
+        { provide: PermissionService, useValue: { hasPermission: (key: string) => key !== 'orders:cancel', hasAllPermissions: () => true } },
+        { provide: ChannelOrdersService, useValue: { list: () => of({ orders: [], simulatedFeed: false }), simulate: () => of({}), mapItem: () => of({}), accept: () => of({}), reject: () => of({}), ready: () => of({}), menuItems: () => of([]) } }
       ]
     }).compileComponents();
     fixture = TestBed.createComponent(ActiveBillsComponent);
@@ -254,5 +260,43 @@ describe('Active bills', () => {
     expect(panel.textContent).toContain('Not sent');
     expect(panel.textContent).toContain('1 × Paneer');
     expect(panel.querySelector('.bill-cancel')).toBeNull();
+  });
+
+  it('shows a waiting Swiggy order with channel, alert and unmapped flag', async () => {
+    TestBed.resetTestingModule();
+    api = jasmine.createSpyObj('OrdersService', ['activeBills', 'list', 'details', 'events', 'coupon', 'mergeTakeaway', 'kitchenTickets', 'serveTicket']);
+    api.activeBills.and.returnValue(of({ rows: [], nextCursor: null }));
+    const incoming = {
+      id: 'channel-1', channel: 'swiggy' as const, externalOrderId: 'SW-1001', status: 'received' as const, adapter: 'simulated',
+      sessionId: null, customerName: 'Riya Shah', customerPhone: '9876543210', deliveryAddress: '12 MG Road, Jaipur',
+      receivedAt: '2026-12-24T10:00:00Z', unmappedCount: 1,
+      items: [
+        { id: 'line-1', externalName: 'Paneer', externalCode: 'PN', quantity: 1, unitPrice: 125, menuItemId: 'dish', menuItemName: 'Paneer', mapped: true },
+        { id: 'line-2', externalName: 'Chef special', externalCode: null, quantity: 1, unitPrice: 180, menuItemId: null, menuItemName: null, mapped: false }
+      ]
+    };
+    await TestBed.configureTestingModule({
+      imports: [ActiveBillsComponent],
+      providers: [
+        provideRouter([]),
+        { provide: OrdersService, useValue: api },
+        { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: null }) } },
+        { provide: PermissionService, useValue: { hasPermission: () => true, hasAllPermissions: () => true } },
+        { provide: ChannelOrdersService, useValue: { list: () => of({ orders: [incoming], simulatedFeed: true }), simulate: () => of(incoming), mapItem: () => of(incoming), accept: () => of(incoming), reject: () => of(incoming), ready: () => of(incoming), menuItems: () => of([{ id: 'dish', name: 'Paneer' }]) } }
+      ]
+    }).compileComponents();
+    fixture = TestBed.createComponent(ActiveBillsComponent);
+    fixture.componentRef.setInput('scope', scope);
+    await render();
+    await fixture.componentInstance.loadChannels();
+    fixture.componentInstance.channelAlert.set('New Swiggy order SW-1001');
+    await fixture.componentInstance.select(fixture.componentInstance.visibleRows()[0]);
+    await render();
+    expect(fixture.nativeElement.textContent).toContain('Swiggy');
+    expect(fixture.nativeElement.textContent).toContain('SW-1001');
+    expect(fixture.nativeElement.textContent).toContain('New Swiggy order SW-1001');
+    expect(fixture.nativeElement.textContent).toContain('Unmapped item');
+    expect(fixture.nativeElement.textContent).toContain('Accept');
+    expect(fixture.nativeElement.textContent).toContain('Reject');
   });
 });

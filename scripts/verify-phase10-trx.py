@@ -25,6 +25,7 @@ required = {
     "SettledSalesGstAndPaymentsReconcileForADateRange",
     "WaiterAssignmentShowsOnTheFloorAndInSales",
     "OpenItemSendsToTheChosenStationAndAppearsInSales",
+    "SimulatedAggregatorOrderIsAcceptedMappedAndReported",
 }
 root = ET.parse(sys.argv[1]).getroot()
 rows = root.findall(".//{*}UnitTestResult")

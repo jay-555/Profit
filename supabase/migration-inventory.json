@@ -167,6 +167,12 @@
       "files": ["open_items.sql"],
       "requires": ["waiter-assignment"],
       "runner": "scripts/rehearse-open-items-ci.sh"
+    },
+    {
+      "id": "aggregator-orders",
+      "files": ["aggregator_orders.sql"],
+      "requires": ["open-items", "delivery"],
+      "runner": "scripts/rehearse-aggregator-orders-ci.sh"
     }
   ],
   "excluded": [

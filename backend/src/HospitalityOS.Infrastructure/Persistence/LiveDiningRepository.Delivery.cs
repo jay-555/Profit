@@ -31,8 +31,16 @@ public sealed partial class LiveDiningRepository
         return value;
     }
 
-    public async Task<DeliveryResult> OpenDeliveryAsync(Guid tenant, Guid outlet, Guid actor, Guid operationId,
+    public Task<DeliveryResult> OpenDeliveryAsync(Guid tenant, Guid outlet, Guid actor, Guid operationId,
         DiningCustomerInput? customer, string? address, CancellationToken ct)
+        => OpenDeliveryCoreAsync(tenant, outlet, actor, operationId, customer, address, Permissions.TablesManage, ct);
+
+    public Task<DeliveryResult> OpenChannelDeliveryAsync(Guid tenant, Guid outlet, Guid actor, Guid operationId,
+        DiningCustomerInput? customer, string? address, CancellationToken ct)
+        => OpenDeliveryCoreAsync(tenant, outlet, actor, operationId, customer, address, Permissions.OrdersCreate, ct);
+
+    private async Task<DeliveryResult> OpenDeliveryCoreAsync(Guid tenant, Guid outlet, Guid actor, Guid operationId,
+        DiningCustomerInput? customer, string? address, string openPermission, CancellationToken ct)
     {
         if (operationId == Guid.Empty) return new(400, "An operation ID is required.");
         if (customer is null || DiningCustomerRules.Normalize(customer) is not { } normalized)
@@ -44,7 +52,9 @@ public sealed partial class LiveDiningRepository
         try
         {
             await using var c = Connection(); await c.OpenAsync(ct); await using var tx = await c.BeginTransactionAsync(ct);
-            await Authorize(c, tx, tenant, outlet, actor, Permissions.TablesManage, ct);
+            await Authorize(c, tx, tenant, outlet, actor, openPermission, ct);
+            if (openPermission == Permissions.OrdersCreate)
+                await Authorize(c, tx, tenant, outlet, actor, Permissions.KotCreate, ct);
             await Authorize(c, tx, tenant, outlet, actor, Permissions.GuestsManage, ct);
             await LockOutlet(c, tx, tenant, outlet, actor, ct);
             NpgsqlCommand Sql(string sql)

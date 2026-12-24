@@ -65,6 +65,9 @@ public interface ILiveDiningRepository
         => Task.FromException<TakeawayResult>(new LiveDiningUnavailableException());
     Task<DeliveryResult> OpenDeliveryAsync(Guid tenant, Guid outlet, Guid actor, Guid operationId, DiningCustomerInput? customer, string? address, CancellationToken ct)
         => Task.FromException<DeliveryResult>(new LiveDiningUnavailableException());
+    /// <summary>Opens a delivery visit for an accepted aggregator order. Staff who can take orders may do this.</summary>
+    Task<DeliveryResult> OpenChannelDeliveryAsync(Guid tenant, Guid outlet, Guid actor, Guid operationId, DiningCustomerInput? customer, string? address, CancellationToken ct)
+        => Task.FromException<DeliveryResult>(new LiveDiningUnavailableException());
     Task<IReadOnlyList<DeliveryDto>> ReadDeliveriesAsync(Guid tenant, Guid outlet, Guid actor, CancellationToken ct)
         => Task.FromException<IReadOnlyList<DeliveryDto>>(new LiveDiningUnavailableException());
     Task<DeliveryResult> CloseDeliveryAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CancellationToken ct)
