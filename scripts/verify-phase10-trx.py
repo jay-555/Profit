@@ -13,6 +13,7 @@ required = {
     "DispatchRoutingSnapshotsAndConcurrentRetries",
     "TenantIsolation_IdempotentRestock_Concurrency_And_AppendOnlyLedger",
     "TokensReplayOrdersAndClosure",
+    "OpensWithCustomerAndAddressThenClosesLikeTakeaway",
     "TableTicketSendsRetriesAndRefusals",
     "SentItemsAreCancelledBillCorrectlyWithApproval",
     "OneBillCoversEveryKotOnTheTableThenIsPaidAndSettled",
