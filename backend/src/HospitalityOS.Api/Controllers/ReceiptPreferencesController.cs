@@ -31,7 +31,7 @@ public sealed class ReceiptPreferencesController(ReceiptPreferencesService servi
                 request.PaperWidth.Value, request.Footer, request.ShowPayment.Value,
                 request.ShowGstin, request.ShowFssai, request.ShowAddress, request.ShowPhone, request.ShowLegalName,
                 request.Header, request.HeaderAlign, request.TextSize, request.ShowItemRate, request.ShowModifiers, request.ShowItemTax,
-                request.ShowCustomer, request.ShowDeliveryAddress), ct);
+                request.ShowCustomer, request.ShowDeliveryAddress, request.ShowWaiter), ct);
             return value is null ? NotFound() : Ok(value);
         }
         catch (ArgumentException error) { return Problem(statusCode: 400, detail: error.Message); }
@@ -54,4 +54,5 @@ public sealed record ReceiptPreferencesRequest(
     bool? ShowModifiers = null,
     bool? ShowItemTax = null,
     bool? ShowCustomer = null,
-    bool? ShowDeliveryAddress = null);
+    bool? ShowDeliveryAddress = null,
+    bool? ShowWaiter = null);

@@ -15,7 +15,8 @@ const report={
   gstCgstMinor:1370,gstSgstMinor:1370,gstIgstMinor:0,
   payments:[{method:'cash',count:1,amountMinor:20000},{method:'upi',count:1,amountMinor:16500}],
   paymentTotalMinor:36500,dueCollectedMinor:0,dueCollectedCount:0,
-  corrections:[{kind:'void',count:1,amountMinor:500}],correctionsReady:true,duesReady:true
+  corrections:[{kind:'void',count:1,amountMinor:500}],correctionsReady:true,duesReady:true,
+  waiters:[{name:'Unassigned',count:1,amountMinor:36500}]
 };
 
 async function openReports(context,page,handler){
@@ -71,6 +72,11 @@ test('Reports show item, category, GST, payment and correction totals for a date
   const download=await downloadPromise;
   expect(download.suggestedFilename()).toContain('reports-adjustments-2026-12-22-to-2026-12-22.csv');
   expect(seen.at(-1)).toEqual(expect.objectContaining({from:'2026-12-22',to:'2026-12-22',outlet:'30000000-0000-0000-0000-000000000001'}));
+
+  await page.getByRole('tab',{name:'Sales by waiter'}).click();
+  await expect(page.getByRole('tab',{name:'Sales by waiter'})).toHaveAttribute('aria-selected','true');
+  await expect(page.getByRole('cell',{name:'Unassigned'})).toBeVisible();
+  await page.screenshot({path:'/opt/cursor/artifacts/reports-sales-by-waiter.png',fullPage:true});
 });
 
 test('cashier without reporting access cannot open Reports',async({context,page})=>{

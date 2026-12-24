@@ -27,8 +27,8 @@ describe('Waiter floor realtime integration',()=>{
    let floorChanged=()=>{},ordersChanged=()=>{},kitchenChanged=()=>{};
    const stop=jasmine.createSpy('stop');
    const realtime={state,connect:jasmine.createSpy('connect').and.callFake((_t:string,_o:string,_u:string,f:()=>void,o:()=>void,k:()=>void)=>{floorChanged=f;ordersChanged=o;kitchenChanged=k;return stop;})};
-   const api=jasmine.createSpyObj('LiveTablesService',['get','getOne']);
-   api.get.and.callFake(()=>of([row]));api.getOne.and.callFake(()=>of(row));
+   const api=jasmine.createSpyObj('LiveTablesService',['get','getOne','listWaiters']);
+   api.get.and.callFake(()=>of([row]));api.getOne.and.callFake(()=>of(row));api.listWaiters.and.returnValue(of([]));
    const orders=jasmine.createSpyObj('OrdersService',['list','sessionSummaries']);
    orders.list.and.callFake(()=>of(page));orders.sessionSummaries.and.callFake(()=>of([{sessionId:table.sessionId,currency:'INR',draftCount:0,confirmedCount:page.orders.length,cancelledCount:0,completedCount:0,draftSubtotal:0,confirmedSubtotal:subtotal}]));
    TestBed.configureTestingModule({imports:[LiveTablesComponent],providers:[provideRouter([]),

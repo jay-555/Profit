@@ -22,7 +22,8 @@ const sample = (): SalesReport => ({
   gstCgstMinor: 1370, gstSgstMinor: 1370, gstIgstMinor: 0,
   payments: [{ method: 'cash', count: 1, amountMinor: 20000 }, { method: 'upi', count: 1, amountMinor: 16500 }],
   paymentTotalMinor: 36500, dueCollectedMinor: 0, dueCollectedCount: 0,
-  corrections: [{ kind: 'void', count: 1, amountMinor: 500 }], correctionsReady: true, duesReady: true
+  corrections: [{ kind: 'void', count: 1, amountMinor: 500 }], correctionsReady: true, duesReady: true,
+  waiters: [{ name: 'Unassigned', count: 1, amountMinor: 36500 }]
 });
 
 describe('Sales report helpers', () => {
@@ -43,6 +44,7 @@ describe('Sales report helpers', () => {
     expect(reportCsv('gst', report)).toContain('CGST');
     expect(reportCsv('payments', report)).toContain('Due Amount collected');
     expect(reportCsv('adjustments', report)).toContain('void');
+    expect(reportCsv('waiters', report)).toContain('Unassigned');
   });
 
   it('explains access and schema failures in plain words', () => {

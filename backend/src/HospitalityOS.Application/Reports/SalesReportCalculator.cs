@@ -40,8 +40,10 @@ public static class SalesReportCalculator
         int dueCollectedCount,
         IReadOnlyList<CorrectionKindRow> corrections,
         bool correctionsReady,
-        bool duesReady)
+        bool duesReady,
+        IReadOnlyList<WaiterSalesRow>? waiters = null)
     {
+        waiters ??= [];
         if (settledBillCount < 0 || issuedBillCount < 0 || discountedBillCount < 0 || dueCollectedCount < 0)
             throw new ArgumentOutOfRangeException(nameof(settledBillCount));
         if (dueCollectedMinor < 0) throw new ArgumentOutOfRangeException(nameof(dueCollectedMinor));
@@ -51,6 +53,7 @@ public static class SalesReportCalculator
         var gstRows = gst.OrderBy(g => g.RateBps).ToArray();
         var paymentRows = payments.OrderBy(p => p.Method, StringComparer.Ordinal).ToArray();
         var correctionRows = corrections.OrderBy(c => c.Kind, StringComparer.Ordinal).ToArray();
+        var waiterRows = waiters.OrderByDescending(w => w.AmountMinor).ThenBy(w => w.Name, StringComparer.Ordinal).ToArray();
 
         foreach (var item in itemRows)
         {
@@ -76,6 +79,11 @@ public static class SalesReportCalculator
         {
             if (correction.Count < 1 || correction.AmountMinor < 0) throw new ArgumentOutOfRangeException(nameof(corrections));
         }
+        foreach (var waiter in waiterRows)
+        {
+            if (waiter.Count < 1 || waiter.AmountMinor < 0 || string.IsNullOrWhiteSpace(waiter.Name))
+                throw new ArgumentOutOfRangeException(nameof(waiters));
+        }
 
         var settledLineTotal = itemRows.Sum(i => i.AmountMinor);
         var categoryTotal = categoryRows.Sum(c => c.AmountMinor);
@@ -95,6 +103,10 @@ public static class SalesReportCalculator
             throw new InvalidOperationException("Issued bill taxable amount, tax and round-off must match issued totals.");
         if (paymentTotal != settledBillTotalMinor)
             throw new InvalidOperationException("Payment method totals must match settled bill totals.");
+        if (waiterRows.Sum(w => w.AmountMinor) != settledBillTotalMinor && waiterRows.Length > 0)
+            throw new InvalidOperationException("Waiter sales must match settled bill totals.");
+        if (waiterRows.Length == 0 && settledBillCount > 0)
+            throw new InvalidOperationException("Waiter sales must match settled bill totals.");
 
         return new(
             from, to, outletId,
@@ -104,6 +116,6 @@ public static class SalesReportCalculator
             itemRows, categoryRows, gstRows,
             gstRows.Sum(g => g.CgstMinor), gstRows.Sum(g => g.SgstMinor), gstRows.Sum(g => g.IgstMinor),
             paymentRows, paymentTotal, dueCollectedMinor, dueCollectedCount,
-            correctionRows, correctionsReady, duesReady);
+            correctionRows, correctionsReady, duesReady, waiterRows);
     }
 }

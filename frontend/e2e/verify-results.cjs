@@ -24,6 +24,7 @@ const baseline={
  'corrections.spec.cjs':['manager can start a void from the bill dialog of an issued bill','invoice detail reprints the same bill number and accepts a correction request','a different manager can approve a pending correction'],
  'part-payment.spec.cjs':['ticket bill records mixed part payments and shows the remaining balance','split into equal parts shows each share and records one share per payment','a partially paid bill shows as partially paid on the floor and in Active bills'],
  'reports.spec.cjs':['Reports show item, category, GST, payment and correction totals for a date range','cashier without reporting access cannot open Reports'],
+ 'waiter-assignment.spec.cjs':['ticket header assigns a waiter and the floor bill panel shows the name','sales by waiter is listed on Reports'],
  'split-bill.spec.cjs':['split bill choice is separate from payment shares','equal-portion split creates separate numbered bills','item split assigns quantities to separate bills','table stays occupied until every split bill is settled']
 };
 const report=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));

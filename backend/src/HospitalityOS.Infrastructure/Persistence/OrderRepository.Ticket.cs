@@ -215,6 +215,41 @@ public sealed partial class OrderRepository : IDiningTicketRepository
         }catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Order schema unavailable.");}
     }
 
+    /// <summary>Names, changes or clears the waiter on a running table that does not yet have a printed bill.</summary>
+    public async Task<TicketResult> SetWaiterAsync(Guid tenant,Guid outlet,Guid actor,Guid session,Guid? waiterMemberId,CancellationToken ct)
+    {
+        if(session==Guid.Empty) return new(400,Error:"A table or takeaway visit is required.");
+        try{
+            await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
+            await c.OpenAsync(ct);
+            await using var tx=await c.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted,ct);
+            await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.OrdersCreate,ct);
+            await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);
+            if(waiterMemberId is { } waiter && !await WaiterAssignmentSql.AllowedAsync(c,tx,tenant,outlet,waiter,ct))
+                return new(400,Error:"Choose a waiter or captain who works at this outlet.");
+            if(await BillIssued(c,tx,tenant,outlet,session,ct)) return new(409,Error:"The bill is already printed. Ask a cashier to reopen the table first.");
+            await using(var update=Scoped(c,tx,tenant,outlet,"UPDATE public.dining_sessions SET waiter_member_id=@waiter WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL")){
+                update.Parameters.AddWithValue("session",session);
+                update.Parameters.AddWithValue("waiter",NpgsqlDbType.Uuid,(object?)waiterMemberId??DBNull.Value);
+                if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,Error:"This table is closed.");
+            }
+            var ticket=await ReadTicket(c,tx,tenant,outlet,session,ct);
+            await tx.CommitAsync(ct);
+            return ticket is null?new(404,Error:"Table not found."):new(200,ticket);
+        }catch(PostgresException e) when(e.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn){return new(503,Error:"Waiter assignment needs a database update.");}
+    }
+
+    public async Task<IReadOnlyList<FloorWaiter>> ListWaitersAsync(Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
+    {
+        await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
+        await c.OpenAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.OrdersRead,ct);
+        var rows=await WaiterAssignmentSql.ListAsync(c,tx,tenant,outlet,ct);
+        await tx.CommitAsync(ct);
+        return rows;
+    }
+
     public async Task<TicketResult> TicketAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct)
     {
         if(session==Guid.Empty) return new(400,Error:"A table or takeaway visit is required.");
@@ -350,6 +385,14 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             WHERE o.session_id=@session AND i.tenant_id=@tenant AND i.outlet_id=@outlet AND i.voided_at IS NULL ORDER BY m.id
             """);
         Add(BillIssuedSql);
+        Add("""
+            SELECT NULLIF(to_jsonb(s)->>'waiter_member_id','')::uuid,
+                   CASE WHEN NULLIF(to_jsonb(s)->>'waiter_member_id','') IS NULL THEN NULL
+                        ELSE (SELECT COALESCE(NULLIF(btrim(pr.full_name),''), NULLIF(btrim(pr.email),''), initcap(replace(m.role,'_',' ')))
+                              FROM public.tenant_members m LEFT JOIN public.profiles pr ON pr.id=m.user_id
+                              WHERE m.id=NULLIF(to_jsonb(s)->>'waiter_member_id','')::uuid AND m.tenant_id=@tenant) END
+            FROM public.dining_sessions s WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet
+            """);
 
         await using var rd=await batch.ExecuteReaderAsync(ct);
         if(!await rd.ReadAsync(ct) || rd.IsDBNull(0)) return null;
@@ -408,6 +451,13 @@ public sealed partial class OrderRepository : IDiningTicketRepository
         await rd.ReadAsync(ct);
         var billIssued=rd.GetBoolean(0);
 
+        Guid? waiterMemberId=null; string? waiterName=null;
+        await rd.NextResultAsync(ct);
+        if(await rd.ReadAsync(ct) && !rd.IsDBNull(0)){
+            waiterMemberId=rd.GetGuid(0);
+            waiterName=rd.IsDBNull(1)?null:rd.GetString(1);
+        }
+
         var result=new List<TicketRound>();
         decimal subtotal=0;
         long version=rounds.Count;
@@ -424,6 +474,6 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             if(round.Status is "confirmed" or "completed") subtotal+=details.Subtotal;
             version+=round.Version+kitchen.Sum(k=>k.Ticket.Version+1)+(cancelled.TryGetValue(round.Id,out var cancels)?cancels.Count:0)+(prints.TryGetValue(round.Id,out var jobs)?jobs.Sum(p=>p.Jobs):0);
         }
-        return new(session,open,billIssued,version,subtotal,drafts,result);
+        return new(session,open,billIssued,version,subtotal,drafts,result,waiterMemberId,waiterName);
     }
 }

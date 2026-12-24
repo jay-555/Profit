@@ -12,7 +12,7 @@ import { CART_STORAGE, cartKey, loadCart } from '../ticket/ticket-cart';
 import { DiningTicket, TicketKitchenTicket, TicketRound, normaliseTicket } from '../ticket/ticket.models';
 import { TicketService } from '../ticket/ticket.service';
 
-export interface BillViewTable { tableId: string; sessionId: string; label: string; areaName: string; guestCount: number | null; }
+export interface BillViewTable { tableId: string; sessionId: string; label: string; areaName: string; guestCount: number | null; waiterName?: string | null; }
 
 const KITCHEN: Record<string, string> = { not_sent: 'Not sent', queued: 'Sent to kitchen', preparing: 'Preparing', ready: 'Ready', served: 'Served' };
 

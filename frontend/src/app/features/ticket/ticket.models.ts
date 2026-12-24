@@ -47,6 +47,8 @@ export interface DiningTicket {
   subtotal: number;
   unsentDraftCount: number;
   rounds: TicketRound[];
+  waiterMemberId?: string | null;
+  waiterName?: string | null;
 }
 export interface SendRoundResponse { replayed: boolean; ticket: DiningTicket; }
 

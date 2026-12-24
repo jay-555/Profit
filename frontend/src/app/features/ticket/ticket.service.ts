@@ -27,6 +27,13 @@ export class TicketService {
   setGuests(scope: OrderScope, session: string, guests: number) {
     return this.http.put<DiningTicket>(this.url(session) + '/guests', { guests }, this.options(scope));
   }
+  setWaiter(scope: OrderScope, session: string, memberId: string | null) {
+    return this.http.put<DiningTicket>(this.url(session) + '/waiter', { memberId }, this.options(scope));
+  }
+  listWaiters(scope: OrderScope) {
+    return this.http.get<{ memberId: string; name: string; role: string }[]>(
+      environment.apiBaseUrl + '/tenants/current/dining/waiters', this.options(scope));
+  }
   sendDraft(scope: OrderScope, session: string, orderId: string, print: boolean) {
     return this.http.post<SendRoundResponse>(this.url(session) + '/rounds/' + encodeURIComponent(orderId) + '/send', { print }, { ...this.options(scope), observe: 'response' });
   }

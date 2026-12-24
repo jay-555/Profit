@@ -222,6 +222,30 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
                 correctionsReady = false;
             }
 
+            var waiters = new List<WaiterSalesRow>();
+            await using (var cmd = Sql(c, tx, tenant, outlet, """
+                SELECT COALESCE(
+                         NULLIF(btrim(pr.full_name), ''),
+                         NULLIF(btrim(pr.email), ''),
+                         'Unassigned'),
+                       COUNT(*)::int,
+                       COALESCE(SUM(b.total_minor), 0)::bigint
+                FROM public.restaurant_bills b
+                LEFT JOIN public.restaurant_orders o ON o.id=b.order_id AND o.tenant_id=b.tenant_id AND o.outlet_id=b.outlet_id
+                LEFT JOIN public.dining_sessions s ON s.id=COALESCE(b.session_id, o.session_id) AND s.tenant_id=b.tenant_id AND s.outlet_id=b.outlet_id
+                LEFT JOIN public.tenant_members m ON m.id=NULLIF(to_jsonb(s)->>'waiter_member_id','')::uuid AND m.tenant_id=b.tenant_id
+                LEFT JOIN public.profiles pr ON pr.id=m.user_id
+                WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.status='paid'
+                  AND b.superseded_at IS NULL
+                  AND b.issued_at>=@start AND b.issued_at<@end
+                GROUP BY 1
+                """, ("start", start), ("end", end)))
+            await using (var reader = await cmd.ExecuteReaderAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                    waiters.Add(new(reader.GetString(0), reader.GetInt32(1), reader.GetInt64(2)));
+            }
+
             await tx.CommitAsync(ct);
             var report = SalesReportCalculator.Assemble(
                 from, to, outlet,
@@ -229,7 +253,7 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
                 issuedBillCount, issuedTaxable, issuedTax, issuedRounding, issuedTotal,
                 discountMinor, discountedBillCount,
                 items, categories, gst, payments,
-                dueCollectedMinor, dueCollectedCount, corrections, correctionsReady, duesReady);
+                dueCollectedMinor, dueCollectedCount, corrections, correctionsReady, duesReady, waiters);
             return new(200, report);
         }
         catch (LiveDiningAccessException)
