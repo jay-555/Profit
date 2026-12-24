@@ -96,6 +96,15 @@ describe('Kitchen access and tickets', () => {
     expect(kitchen.scope()).toBeNull();
   });
 
+  it('shows reprint on a kitchen card and hides simulate printer failure', async () => {
+    grants.set(['kot:read', 'kot:update_status']);
+    await settle();
+    const card = fixture.nativeElement.querySelector('article') as HTMLElement;
+    expect(card.textContent).toContain('Reprint ticket');
+    expect(card.textContent).not.toContain('Simulate printer failure');
+    expect(card.textContent).not.toContain('Retry failed print');
+  });
+
   it('sends a versioned start action only for a current ticket', async () => {
     grants.set(['kot:read', 'kot:update_status']);
     await settle();

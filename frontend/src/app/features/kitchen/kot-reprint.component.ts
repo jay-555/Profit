@@ -17,7 +17,6 @@ interface PrintJob { id: string; ticketId: string; status: string; attempt: numb
     <p role="status">{{ printed.status === 'failed' ? 'Printer failed. Retry this same ticket.' : 'Printed' }} · attempt {{ printed.attempt }}</p>
   }
   <button type="button" [disabled]="busy()" (click)="print(false)">Reprint ticket</button>
-  <button type="button" [disabled]="busy()" (click)="print(false, true)">Simulate printer failure</button>
   @if (job()?.status === 'failed') {
     <button type="button" [disabled]="busy()" (click)="print(true)">Retry failed print</button>
   }
@@ -33,16 +32,15 @@ export class KotReprintComponent {
   readonly error = signal('');
   private operationId: string = crypto.randomUUID();
 
-  async print(retry: boolean, fail = false) {
+  async print(retry: boolean) {
     this.busy.set(true);
     this.error.set('');
     const headers = { 'X-Tenant-Id': this.tenantId(), 'X-Outlet-Id': this.outletId() };
-    const outcome = fail ? 'failed' : 'printed';
     try {
       const current = this.job();
       const job = retry && current
-        ? await firstValueFrom(this.http.post<PrintJob>(`${environment.apiBaseUrl}/tenants/current/kot/print-jobs/${current.id}/retry`, { outcome }, { headers }).pipe(timeout(15000)))
-        : await firstValueFrom(this.http.post<PrintJob>(`${environment.apiBaseUrl}/tenants/current/kot/tickets/${this.ticketId()}/print`, { operationId: this.operationId, outcome }, { headers }).pipe(timeout(15000)));
+        ? await firstValueFrom(this.http.post<PrintJob>(`${environment.apiBaseUrl}/tenants/current/kot/print-jobs/${current.id}/retry`, { outcome: 'printed' }, { headers }).pipe(timeout(15000)))
+        : await firstValueFrom(this.http.post<PrintJob>(`${environment.apiBaseUrl}/tenants/current/kot/tickets/${this.ticketId()}/print`, { operationId: this.operationId, outcome: 'printed' }, { headers }).pipe(timeout(15000)));
       this.job.set(job);
       if (!retry) this.operationId = job.operationId || this.operationId;
     } catch (e) {
