@@ -235,8 +235,12 @@ export class ActiveBillsComponent {
       }
       sessionStorage.setItem(this.couponKey(), JSON.stringify(offer));
       this.couponNotice.set(`Coupon ${offer.code} is ready. Open billing to preview the discounted total.`);
-    } catch {
-      this.couponNotice.set('Coupon code was not found for this outlet.');
+    } catch (error) {
+      const detail = error && typeof error === 'object' && 'error' in error ? (error as { error?: { detail?: string; code?: string } }).error : null;
+      if (detail?.code === 'coupon_inactive' || detail?.detail === 'This coupon is no longer active.')
+        this.couponNotice.set('This coupon is no longer active.');
+      else if (detail?.detail) this.couponNotice.set(detail.detail);
+      else this.couponNotice.set('Coupon code was not found for this outlet.');
     }
   }
   async moveSelected(destinationId: string) {

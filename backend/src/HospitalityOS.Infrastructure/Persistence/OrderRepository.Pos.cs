@@ -1,4 +1,5 @@
 using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Application.Billing;
 using HospitalityOS.Domain.Constants;
 using Npgsql;
 
@@ -220,20 +221,21 @@ public sealed partial class OrderRepository
 
     public Task<OrderDataResult> ResolveCouponAsync(Guid tenant, Guid outlet, Guid actor, string code, CancellationToken ct)
     {
-        var normalized = code?.Trim().ToUpperInvariant() ?? "";
-        if (normalized.Length is < 2 or > 32 || normalized.Any(c => !char.IsAsciiLetterOrDigit(c)))
+        if (CouponCodes.Normalize(code) is not { } normalized)
             return Task.FromResult(new OrderDataResult(400, Error: "Enter a valid coupon code."));
         return Data(tenant, outlet, actor, false, async (connection, transaction) =>
         {
             await LiveDiningRepository.Authorize(connection, transaction, tenant, outlet, actor, Permissions.BillingCheckout, ct);
             await using var command = Scoped(connection, transaction, tenant, outlet, """
-                SELECT code, kind, value, min_subtotal_minor
+                SELECT code, kind, value, min_subtotal_minor, active
                 FROM public.restaurant_coupons
-                WHERE tenant_id=@tenant AND outlet_id=@outlet AND active AND upper(code)=@code
+                WHERE tenant_id=@tenant AND outlet_id=@outlet AND upper(code)=@code
                 """);
             command.Parameters.AddWithValue("code", normalized);
             await using var reader = await command.ExecuteReaderAsync(ct);
             if (!await reader.ReadAsync(ct)) return new(404, Error: "Coupon code was not found for this outlet.");
+            if (!reader.GetBoolean(4))
+                return new(409, Error: "This coupon is no longer active.", ConflictCode: "coupon_inactive");
             return new(200, new CouponOffer(reader.GetString(0), reader.GetString(1), reader.GetInt64(2), reader.GetInt64(3)));
         }, ct);
     }

@@ -102,11 +102,26 @@ public sealed class TableBillIntegrationTests
             // A request made against an old amount is refused.
             Assert.Equal("stale_revision",(await billing.CashierRequestAsync(scope with {ActorId=cashier},session,new(Guid.NewGuid(),new string('A',64)),ct)).ErrorCode);
 
+            // Coupons: a cashier cannot give a 10% manual discount when the owner limit is 0, but an owner coupon still applies.
+            await Sql("INSERT INTO public.restaurant_coupons(tenant_id,outlet_id,code,kind,value,min_subtotal_minor,active) VALUES(@t,@o,'SAVE10','percentage',1000,0,true),(@t,@o,'OLD10','percentage',1000,0,false),(@t,@o,'BIGMIN','fixed',5000,99999900,true)",
+                ("t",tenant),("o",outlet));
+            var cashierScope=scope with {ActorId=cashier};
+            Assert.Equal("discount_over_limit",(await billing.PreviewSessionAsync(cashierScope,session,new(receipt.RequestId,estimate.Revision,new(DiscountKind.Percentage,1000)),ct)).ErrorCode);
+            Assert.Equal("coupon_inactive",(await billing.PreviewSessionAsync(cashierScope,session,new(receipt.RequestId,estimate.Revision,new(DiscountKind.Percentage,1000),"OLD10"),ct)).ErrorCode);
+            Assert.Equal("coupon_below_minimum",(await billing.PreviewSessionAsync(cashierScope,session,new(receipt.RequestId,estimate.Revision,new(DiscountKind.Fixed,5000),"BIGMIN"),ct)).ErrorCode);
+            Assert.Equal("coupon_not_found",(await billing.PreviewSessionAsync(cashierScope,session,new(receipt.RequestId,estimate.Revision,new(DiscountKind.Percentage,1000),"NOPE"),ct)).ErrorCode);
+            var couponOffer=await orders.ResolveCouponAsync(tenant,outlet,cashier, "SAVE10", ct);
+            Assert.Equal(200,couponOffer.StatusCode);
+            Assert.Equal(409,(await orders.ResolveCouponAsync(tenant,outlet,cashier,"OLD10",ct)).StatusCode);
+            Assert.Equal("coupon_inactive",(await orders.ResolveCouponAsync(tenant,outlet,cashier,"OLD10",ct)).ConflictCode);
+
             // One preview and one issued bill cover all three KOT lines.
-            var preview=Assert.IsType<SessionInvoice>((await billing.PreviewSessionAsync(scope,session,new(receipt.RequestId,estimate.Revision),ct)).Data);
+            var preview=Assert.IsType<SessionInvoice>((await billing.PreviewSessionAsync(cashierScope,session,new(receipt.RequestId,estimate.Revision,new(DiscountKind.Percentage,1000),"SAVE10"),ct)).Data);
             Assert.Equal(3,preview.Lines.Count);
             Assert.Equal(2,preview.Coverage.Count);
-            var issued=await billing.IssueSessionAsync(scope,session,new(receipt.RequestId,Guid.NewGuid(),preview.PreviewFingerprint),ct);
+            Assert.Equal("SAVE10",preview.CouponCode);
+            Assert.True(preview.Totals.DiscountMinor>0);
+            var issued=await billing.IssueSessionAsync(cashierScope,session,new(receipt.RequestId,Guid.NewGuid(),preview.PreviewFingerprint,new(DiscountKind.Percentage,1000),"SAVE10"),ct);
             Assert.Equal(BillingOutcome.Created,issued.Outcome);
             var billId=issued.Data!.BillId!.Value;
             Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bills WHERE outlet_id=@o",("o",outlet)))!);
@@ -118,7 +133,8 @@ public sealed class TableBillIntegrationTests
 
             // Settle with cash in one step. Cash that does not cover the bill keeps nothing, so the cashier can correct it.
             var total=preview.Totals.TotalMinor;
-            var cashierScope=scope with {ActorId=cashier};
+            var billed=Assert.IsType<BillReceipt>((await billing.ReceiptAsync(scope,billId,ct)).Data);
+            Assert.Equal("SAVE10",billed.Bill.CouponCode);
             var ledger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,billId,ct)).Data);
             var shortCash=await billing.SettleCashAsync(cashierScope,session,new(billId,ledger.Version,Guid.NewGuid(),total-100,total-100,Guid.NewGuid()),ct);
             Assert.Equal(("not_fully_paid",BillingOutcome.Conflict),(shortCash.ErrorCode,shortCash.Outcome));

@@ -51,7 +51,7 @@ public sealed class OrderHttpAuthenticationTests
         };
     }
 
-    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null, string? fingerprintKey = null, IDiningTicketRepository? tickets = null, IApprovalPinVerifier? approvals = null, bool atomicFirstItem = false, bool unifiedDispatch = false) : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null, string? fingerprintKey = null, IDiningTicketRepository? tickets = null, IApprovalPinVerifier? approvals = null, bool atomicFirstItem = false, bool unifiedDispatch = false, IOutletCouponRepository? coupons = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -67,6 +67,11 @@ public sealed class OrderHttpAuthenticationTests
                 {
                     services.RemoveAll<IOrderRepository>();
                     services.AddSingleton(orders);
+                }
+                if (coupons is not null)
+                {
+                    services.RemoveAll<IOutletCouponRepository>();
+                    services.AddSingleton(coupons);
                 }
                 if (live is not null)
                 {
@@ -2223,6 +2228,75 @@ public sealed class OrderHttpAuthenticationTests
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal("SAVE10", json.RootElement.GetProperty("code").GetString());
         Assert.Equal(1000, json.RootElement.GetProperty("value").GetInt64());
+    }
+
+    [Fact]
+    public async Task Coupon_Reports_An_Inactive_Code()
+    {
+        var repository = Stub<IOrderRepository>((method, args) =>
+        {
+            Assert.Equal("ResolveCouponAsync", method.Name);
+            return Task.FromResult(new OrderDataResult(409, Error: "This coupon is no longer active.", ConflictCode: "coupon_inactive"));
+        });
+        using var factory = new Factory(orders: repository);
+        using var client = ScopedClient(factory);
+        using var response = await client.GetAsync(Route + "/coupons/SAVE10");
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("coupon_inactive", json.RootElement.GetProperty("code").GetString());
+        Assert.Equal("This coupon is no longer active.", json.RootElement.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task Coupon_Management_Requires_Owner_Permission()
+    {
+        var coupons = Stub<IOutletCouponRepository>((method, args) => throw new InvalidOperationException(method.Name));
+        using var factory = new Factory(membershipRole: "cashier", coupons: coupons,
+            assignedOutlets: () => [Outlet],
+            effectiveGrants: () => ["billing:read", "billing:checkout", "payments:collect"]);
+        using var client = ScopedClient(factory);
+        using var list = await client.GetAsync("/api/tenants/current/billing/coupons");
+        Assert.Equal(HttpStatusCode.Forbidden, list.StatusCode);
+        using var create = await client.PostAsJsonAsync("/api/tenants/current/billing/coupons",
+            new { code = "SAVE10", kind = "percentage", value = 1000, minSubtotalMinor = 0 });
+        Assert.Equal(HttpStatusCode.Forbidden, create.StatusCode);
+    }
+
+    [Fact]
+    public async Task Owner_Can_List_Create_And_Disable_Outlet_Coupons()
+    {
+        var id = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001");
+        var saved = new OutletCoupon(id, "SAVE10", "percentage", 1000, 0, true, DateTimeOffset.Parse("2026-12-24T00:00:00Z"));
+        var coupons = Stub<IOutletCouponRepository>((method, args) =>
+        {
+            if (method.Name == "ListAsync")
+                return Task.FromResult(new OutletCouponList(true, [saved]));
+            if (method.Name == "CreateAsync")
+            {
+                var request = Assert.IsType<CreateOutletCoupon>(args![2]);
+                Assert.Equal("SAVE10", request.Code);
+                return Task.FromResult(new CouponWriteResult(CouponWriteOutcome.Saved, saved));
+            }
+            if (method.Name == "DisableAsync")
+            {
+                Assert.Equal(id, (Guid)args![2]!);
+                return Task.FromResult(new CouponWriteResult(CouponWriteOutcome.Saved, saved with { Active = false }));
+            }
+            throw new InvalidOperationException(method.Name);
+        });
+        using var factory = new Factory(coupons: coupons);
+        using var client = ScopedClient(factory);
+        using var list = await client.GetAsync("/api/tenants/current/billing/coupons");
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        using var listed = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+        Assert.Equal("SAVE10", listed.RootElement.GetProperty("coupons")[0].GetProperty("code").GetString());
+        using var create = await client.PostAsJsonAsync("/api/tenants/current/billing/coupons",
+            new { code = "SAVE10", kind = "percentage", value = 1000, minSubtotalMinor = 0 });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        using var disable = await client.PostAsJsonAsync($"/api/tenants/current/billing/coupons/{id}/disable", new { });
+        Assert.Equal(HttpStatusCode.OK, disable.StatusCode);
+        using var disabled = JsonDocument.Parse(await disable.Content.ReadAsStringAsync());
+        Assert.False(disabled.RootElement.GetProperty("active").GetBoolean());
     }
 
     [Fact]

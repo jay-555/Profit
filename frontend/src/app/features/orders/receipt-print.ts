@@ -94,7 +94,7 @@ export function renderBill(doc: Document, r: Receipt, width: number, statusLabel
   rule();
 
   row('Subtotal', amount(t.subtotalMinor));
-  if (t.discountMinor) row('Discount', '-' + amount(t.discountMinor));
+  if (t.discountMinor) row(r.bill.couponCode ? 'Coupon ' + r.bill.couponCode : 'Discount', '-' + amount(t.discountMinor));
   if (t.serviceMinor) row('Service charge', amount(t.serviceMinor));
   if (t.taxMinor) {
     row('Taxable value', amount(t.taxableMinor));

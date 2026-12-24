@@ -232,6 +232,11 @@ export const routes: Routes = [
               import('./features/setup/billing-setup.component').then(m => m.BillingSetupComponent)
           },
           {
+            path: 'coupons',
+            loadComponent: () =>
+              import('./features/setup/coupons.component').then(m => m.CouponsSetupComponent)
+          },
+          {
             path: 'tables',
             loadComponent: () =>
               import('./features/setup/table-setup.component').then((m) => m.TableSetupComponent)

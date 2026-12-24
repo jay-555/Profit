@@ -631,6 +631,57 @@ describe('Table bill step', () => {
       rules = { roundToRupee: true, cashierDiscountLimitBps: 0, cashierDiscountCapMinor: null, configured: true };
       await toReview();
       expect(el('app-bill-discount')).toBeNull();
+      expect(text()).toContain('Coupon code');
+    });
+
+    it('applies a valid coupon, reduces the total, and issues the bill with the coupon code', async () => {
+      perms = ['payments:collect', 'billing:settle', 'billing:checkout'];
+      rules = { roundToRupee: true, cashierDiscountLimitBps: 0, cashierDiscountCapMinor: null, configured: true };
+      await toReview();
+      type('[data-coupon="code"]', 'SAVE10');
+      action('apply-coupon')!.click();
+      await settle();
+      http.expectOne(r => r.method === 'GET' && r.url.endsWith('/orders/coupons/SAVE10'))
+        .flush({ code: 'SAVE10', kind: 'percentage', value: 1000, minSubtotalMinor: 0 });
+      await settle();
+      const preview = http.expectOne(url('/preview'));
+      expect(preview.request.body).toEqual({ requestId: 'rq1', expectedRevision: 'REV', discount: { kind: 1, value: 1000 }, couponCode: 'SAVE10' });
+      preview.flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp2', couponCode: 'SAVE10', totals: totals(90000, 10000), lines });
+      await settle();
+      expect(text()).toContain('Coupon SAVE10 applied');
+      expect(text()).toContain('Coupon SAVE10');
+      expect(text()).toContain('900.00');
+      action('issue-only')!.click();
+      const issue = http.expectOne(url('/issue'));
+      expect(issue.request.body).toEqual(jasmine.objectContaining({ previewFingerprint: 'fp2', couponCode: 'SAVE10', discount: { kind: 1, value: 1000 } }));
+      issue.flush({ billId: 'b1', couponCode: 'SAVE10', totals: totals(90000, 10000), lines, requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp2' });
+      await settle();
+      http.expectOne(url('/bills/b1/payments')).flush({ billId: 'b1', version: 0, status: 'issued', totalMinor: 90000, paidMinor: 0, remainingMinor: 90000, payments: [] });
+      await settle();
+      http.expectOne(url('/payment-preferences/collection')).flush({ cash: true, upi: true, debitCard: true, creditCard: true });
+      await settle();
+    });
+
+    it('shows a specific message for an invalid, inactive or below-minimum coupon', async () => {
+      perms = ['payments:collect', 'billing:settle', 'billing:checkout'];
+      rules = { roundToRupee: true, cashierDiscountLimitBps: 0, cashierDiscountCapMinor: null, configured: true };
+      await toReview();
+      type('[data-coupon="code"]', 'NOPE');
+      action('apply-coupon')!.click(); await settle();
+      http.expectOne(r => r.url.endsWith('/orders/coupons/NOPE')).flush({ detail: 'Coupon code was not found for this outlet.' }, { status: 404, statusText: 'Not Found' });
+      await settle();
+      expect(text()).toContain('Coupon code was not found for this outlet.');
+      type('[data-coupon="code"]', 'OLD10');
+      action('apply-coupon')!.click(); await settle();
+      http.expectOne(r => r.url.endsWith('/orders/coupons/OLD10')).flush({ detail: 'This coupon is no longer active.', code: 'coupon_inactive' }, { status: 409, statusText: 'Conflict' });
+      await settle();
+      expect(text()).toContain('This coupon is no longer active.');
+      type('[data-coupon="code"]', 'BIGMIN');
+      action('apply-coupon')!.click(); await settle();
+      http.expectOne(r => r.url.endsWith('/orders/coupons/BIGMIN')).flush({ code: 'BIGMIN', kind: 'fixed', value: 5000, minSubtotalMinor: 500000 });
+      await settle();
+      expect(text()).toContain('This bill is below the coupon minimum.');
+      http.expectNone(url('/preview'));
     });
 
     it('checks the typed discount before asking the server', async () => {

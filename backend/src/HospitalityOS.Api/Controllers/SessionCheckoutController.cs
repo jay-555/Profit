@@ -45,7 +45,9 @@ public sealed class SessionCheckoutController(ISessionCheckout repository, ITena
         BillingOutcome.Forbidden => Forbid(),
         BillingOutcome.NotFound => NotFound(),
         BillingOutcome.Conflict => Conflict(new { code = result.ErrorCode }),
-        BillingOutcome.Invalid => BadRequest(),
+        BillingOutcome.Invalid => BadRequest(new { code = result.ErrorCode }),
+        BillingOutcome.Unavailable when result.ErrorCode is "coupons_unavailable" =>
+            StatusCode(503, new { code = "coupons_unavailable" }),
         _ => StatusCode(503)
     };
 }
