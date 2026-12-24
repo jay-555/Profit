@@ -21,6 +21,7 @@ import { ToastService } from '../../shared/ui/toast.service';
 import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
 import { EffectivePrices, browseMenu, browseWaiterMenu } from '../orders/order-menu';
 import { CartLine, MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, allergyOrderNote, lineFor, lineTotal, needsChoice, newId, parseOpenPrice } from './ticket-cart';
+import { dishForEnter, rankSearchMatches } from './ticket-search';
 import { CANCEL_REASONS, CancelReason, TicketLine, TicketRound } from './ticket.models';
 import { TicketStore } from './ticket.store';
 
@@ -142,6 +143,8 @@ export class TicketComponent {
   readonly favouriteCount = computed(() => this.dishes().filter(d => this.favouriteIds().has(d.id)).length);
   private readonly savingFavourites = new Set<string>();
   readonly search = signal('');
+  /** Enter opened a size, options or price dialog; clear the search after that dish is added. */
+  private pendingSearchAdd = false;
   readonly choice = signal<Choice | null>(null);
   readonly cancelDraft = signal<CancelDraft | null>(null);
   readonly cancelReasons = CANCEL_REASONS;
@@ -156,7 +159,8 @@ export class TicketComponent {
     const q = this.search().trim().toLowerCase(), c = this.category();
     // A search looks through the whole menu, so a dish is found whichever category is picked.
     if (!q && c === FAVOURITES) return this.dishes().filter(d => this.favouriteIds().has(d.id));
-    return this.dishes().filter(d => q ? d.name.toLowerCase().includes(q) : !c || d.categoryId === c);
+    if (q) return rankSearchMatches(this.dishes(), q);
+    return this.dishes().filter(d => !c || d.categoryId === c);
   });
   readonly sentRounds = computed(() => (this.store.ticket()?.rounds ?? []).filter(r => r.status !== 'draft'));
   /** Older items left on this table by the previous screens that were never sent to the kitchen. */
@@ -202,6 +206,7 @@ export class TicketComponent {
   kitchenLabel = (status: string) => KITCHEN_LABEL[status] ?? status;
 
   private readonly priceInput = viewChild<ElementRef<HTMLInputElement>>('priceInput');
+  private readonly searchInput = viewChild<ElementRef<HTMLInputElement>>('searchInput');
 
   constructor() {
     // Staff can type the price as soon as its dialog opens; a suggested price is selected so typing replaces it.
@@ -331,6 +336,26 @@ export class TicketComponent {
     if (needsChoice(dish)) { this.openChoice(dish); return; }
     this.store.add(lineFor(dish, null, []));
   }
+  /** Enter adds the exact short-code hit, or the only name match, then clears the search for the next code. */
+  addFromSearch(event: Event) {
+    event.preventDefault();
+    if (this.editingFavourites() || !this.canSend() || this.store.locked()) return;
+    const dish = dishForEnter(this.visible(), this.search());
+    if (!dish?.available) return;
+    this.pendingSearchAdd = true;
+    this.tapDish(dish);
+    if (!this.choice()) this.finishSearchAdd();
+  }
+  closeChoice() {
+    this.choice.set(null);
+    this.pendingSearchAdd = false;
+  }
+  private finishSearchAdd() {
+    this.pendingSearchAdd = false;
+    this.search.set('');
+    // Wait until a choice dialog has closed; the native dialog restores focus to its last control otherwise.
+    setTimeout(() => this.searchInput()?.nativeElement.focus());
+  }
   openChoice(dish: CustomDish) {
     const variant = dish.variants.find(v => v.isAvailable)?.id ?? null;
     this.choice.set({ dish, variantId: dish.variants.length ? variant : null, optionIds: [], quantity: 1, notes: '',
@@ -360,6 +385,7 @@ export class TicketComponent {
     if (!c || !this.choiceValid()) return;
     this.store.add(lineFor(c.dish, c.variantId, c.optionIds, c.quantity, c.notes, parseOpenPrice(c.price) ?? undefined));
     this.choice.set(null);
+    if (this.pendingSearchAdd) this.finishSearchAdd();
   }
 
   // ---- the new items ----

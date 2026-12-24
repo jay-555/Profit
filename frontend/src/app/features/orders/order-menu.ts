@@ -13,7 +13,7 @@ export function browseMenu(categories:MenuCategory[],items:MenuItem[],scope:Orde
   const ids=new Set(active.map(c=>c.id));
   return {categories:active,items:items.filter(i=>i.tenantId===scope.tenantId&&!i.archivedAt&&ids.has(i.categoryId)).map(i=>{
     const override=i.outletOverrides.find(o=>o.tenantId===scope.tenantId&&o.outletId===scope.outletId&&o.menuItemId===i.id);
-    return {id:i.id,name:i.name,categoryId:i.categoryId,description:i.description,dietaryType:i.dietaryType,
+    return {id:i.id,name:i.name,shortCode:i.shortCode?.trim()||null,categoryId:i.categoryId,description:i.description,dietaryType:i.dietaryType,
       price:override?.priceOverride??i.basePrice,
       /** The price is not fixed: staff enter it when adding the dish. `price` is then only a suggestion. */
       openPrice:i.isOpenPrice===true,
