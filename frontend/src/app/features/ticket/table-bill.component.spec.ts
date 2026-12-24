@@ -169,13 +169,14 @@ describe('Table bill step', () => {
       input.value = value; input.dispatchEvent(new Event('input')); await settle();
     };
 
-    async function openIssued(tableId?: string) {
+    async function openIssued(tableId?: string, prefs: object = { cash: true, upi: true, debitCard: true, creditCard: true }) {
       const done = open(0, { tableId });
       http.expectOne(isGet('/bill-request')).flush({ status: 'issued', revision: 'R', billId: 'b9' });
       await settle();
       http.expectOne(isGet('/bills/b9/payments')).flush(ledger());
       await done; await settle();
       http.expectOne(isGet('/bills/b9/receipt')).flush(null, { status: 503, statusText: 'x' });
+      http.expectOne(isGet('/payment-preferences/collection')).flush(prefs);
       await settle();
     }
 
@@ -358,6 +359,7 @@ describe('Table bill step', () => {
       http.expectOne(isGet('/bills/b9/payments')).flush(ledger());
       await done; await settle();
       http.expectOne(isGet('/bills/b9/receipt')).flush(null, { status: 503, statusText: 'x' });
+      http.expectOne(isGet('/payment-preferences/collection')).flush({ cash: true, upi: true, debitCard: true, creditCard: true });
       await settle(); await settle();
       fixture.componentInstance.setPrintOnSettle(false);
     }
@@ -394,7 +396,7 @@ describe('Table bill step', () => {
     it('leaves what the cash does not cover due against the customer', async () => {
       rules = withDues(true);
       await openIssued();
-      el<HTMLButtonElement>('[data-mode="due"]')!.click(); await settle();
+      el<HTMLButtonElement>('[data-method="due"]')!.click(); await settle();
       await typeIn('[data-tender]', '1000');
       expect(text()).toContain('Due from the customer');
       expect(text()).toContain('₹240.00');
@@ -415,7 +417,7 @@ describe('Table bill step', () => {
     it('puts the whole bill on due, and says so when the table has no customer', async () => {
       rules = withDues(true);
       await openIssued();
-      el<HTMLButtonElement>('[data-mode="due"]')!.click(); await settle();
+      el<HTMLButtonElement>('[data-method="due"]')!.click(); await settle();
       expect(action('settle')!.textContent).toContain('₹1,240.00 due');
       action('settle')!.click(); await settle();
       const pay = http.expectOne(isPost('/sessions/s1/settle-cash'));
@@ -429,15 +431,136 @@ describe('Table bill step', () => {
     it('offers Due only when the owner allows dues and the role can settle', async () => {
       rules = withDues(false);
       await openIssued();
-      expect(el('[data-mode="due"]')).toBeNull();
+      expect(el('[data-method="due"]')).toBeNull();
     });
 
     it('offers no Due to a role that cannot settle', async () => {
       rules = withDues(true);
       perms = ['payments:collect'];
       await openIssued();
-      expect(el('[data-mode="due"]')).toBeNull();
+      expect(el('[data-method="due"]')).toBeNull();
       expect(el('[data-tip]')).toBeNull();
+    });
+  });
+
+  describe('direct UPI and card buttons', () => {
+    const ledger = (over: object = {}) => ({ billId: 'b9', currency: 'INR', status: 'issued', version: 1, totalMinor: 124000, paidMinor: 0, remainingMinor: 124000, payments: [] as object[], ...over });
+    const isPost = (tail: string) => (r: { method: string; url: string }) => r.method === 'POST' && r.url.endsWith(tail);
+    const isGet = (tail: string) => (r: { method: string; url: string }) => r.method === 'GET' && r.url.endsWith(tail);
+    const el = <T extends HTMLElement>(sel: string) => (fixture.nativeElement as HTMLElement).querySelector(sel) as T | null;
+    const typeIn = async (sel: string, value: string) => { const i = el<HTMLInputElement>(sel)!; i.value = value; i.dispatchEvent(new Event('input')); await settle(); };
+    async function openIssued(prefs: object = { cash: true, upi: true, debitCard: true, creditCard: true }) {
+      const done = open();
+      http.expectOne(isGet('/bill-request')).flush({ status: 'issued', revision: 'R', billId: 'b9' });
+      await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger());
+      await done; await settle();
+      http.expectOne(isGet('/bills/b9/receipt')).flush(null, { status: 503, statusText: 'x' });
+      http.expectOne(isGet('/payment-preferences/collection')).flush(prefs);
+      await settle(); await settle();
+      fixture.componentInstance.setPrintOnSettle(false);
+    }
+
+    it('shows Cash, Card, UPI and Due as buttons and hides the old other-method link', async () => {
+      rules = { roundToRupee: true, cashierDiscountLimitBps: 0, cashierDiscountCapMinor: null, configured: true, duesEnabled: true };
+      await openIssued();
+      expect(el('[data-method="cash"]')).toBeTruthy();
+      expect(el('[data-method="card"]')).toBeTruthy();
+      expect(el('[data-method="upi"]')).toBeTruthy();
+      expect(el('[data-method="due"]')).toBeTruthy();
+      expect(text()).not.toContain('Other payment method');
+    });
+
+    it('hides methods the outlet turned off', async () => {
+      await openIssued({ cash: true, upi: false, debitCard: false, creditCard: false });
+      expect(el('[data-method="cash"]')).toBeTruthy();
+      expect(el('[data-method="upi"]')).toBeNull();
+      expect(el('[data-method="card"]')).toBeNull();
+    });
+
+    it('records a full UPI payment in one tap after choosing UPI, then closes the bill', async () => {
+      await openIssued();
+      el<HTMLButtonElement>('[data-method="upi"]')!.click(); await settle();
+      expect(text()).toContain('confirmed outside this app');
+      expect(el<HTMLInputElement>('[data-amount]')!.value).toBe('1240');
+      expect(el('[data-reference]')).toBeTruthy();
+      action('record-payment')!.click(); await settle();
+      const pay = http.expectOne(isPost('/bills/b9/payments'));
+      expect(pay.request.body).toEqual(jasmine.objectContaining({ method: 'upi', amountMinor: 124000, cashTenderedMinor: null, expectedVersion: 1 }));
+      const op = pay.request.body.operationId;
+      expect(JSON.parse(localStorage.getItem('hos_payment_v1:u:t:o:b9')!).operationId).toBe(op);
+      pay.flush({}); await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({ status: 'paid', version: 2, paidMinor: 124000, remainingMinor: 0, payments: [{ operationId: op }] }));
+      await settle();
+      http.expectOne(isPost('/sessions/s1/settle')).flush({});
+      await settle();
+      expect(fixture.componentInstance.stage()).toBe('paid');
+      expect(localStorage.getItem('hos_payment_v1:u:t:o:b9')).toBeNull();
+    });
+
+    it('leaves the remaining balance after a part UPI payment, then takes the rest in cash', async () => {
+      await openIssued();
+      el<HTMLButtonElement>('[data-method="upi"]')!.click(); await settle();
+      await typeIn('[data-amount]', '400');
+      expect(text()).toContain('Balance after this payment');
+      action('record-payment')!.click(); await settle();
+      const pay = http.expectOne(isPost('/bills/b9/payments'));
+      expect(pay.request.body.amountMinor).toBe(40000);
+      pay.flush({}); await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({ status: 'partially_paid', version: 2, paidMinor: 40000, remainingMinor: 84000, payments: [{ operationId: pay.request.body.operationId }] }));
+      await settle();
+      expect(fixture.componentInstance.stage()).toBe('pay');
+      expect(fixture.componentInstance.dueMinor()).toBe(84000);
+      el<HTMLButtonElement>('[data-method="cash"]')!.click(); await settle();
+      await typeIn('[data-tender]', '840');
+      action('settle')!.click(); await settle();
+      const cash = http.expectOne(isPost('/sessions/s1/settle-cash'));
+      expect(cash.request.body).toEqual(jasmine.objectContaining({ amountMinor: 84000, cashTenderedMinor: 84000, expectedBillVersion: 2 }));
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+      await settle();
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+    });
+
+    it('retries a lost UPI response with the same operation id', async () => {
+      await openIssued();
+      el<HTMLButtonElement>('[data-method="upi"]')!.click(); await settle();
+      action('record-payment')!.click(); await settle();
+      const first = http.expectOne(isPost('/bills/b9/payments'));
+      const op = first.request.body.operationId;
+      first.error(new ProgressEvent('error')); await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger()); await settle();
+      expect(text()).toContain('it will not be recorded twice');
+      action('record-payment')!.click(); await settle();
+      expect(http.expectOne(isPost('/bills/b9/payments')).request.body.operationId).toBe(op);
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+      await settle();
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+    });
+
+    it('asks for debit or credit when both card types are enabled, then records the card payment', async () => {
+      await openIssued();
+      el<HTMLButtonElement>('[data-method="card"]')!.click(); await settle();
+      expect(el('[data-card="debit_card"]')).toBeTruthy();
+      expect(el('[data-card="credit_card"]')).toBeTruthy();
+      expect(action('record-payment')!.disabled).toBeTrue();
+      el<HTMLButtonElement>('[data-card="credit_card"]')!.click(); await settle();
+      action('record-payment')!.click(); await settle();
+      expect(http.expectOne(isPost('/bills/b9/payments')).request.body.method).toBe('credit_card');
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+      await settle();
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+    });
+
+    it('records UPI from the keyboard with Enter on the amount', async () => {
+      await openIssued();
+      el<HTMLButtonElement>('[data-method="upi"]')!.focus();
+      el<HTMLButtonElement>('[data-method="upi"]')!.click(); await settle();
+      const amount = el<HTMLInputElement>('[data-amount]')!;
+      amount.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); await settle();
+      expect(http.expectOne(isPost('/bills/b9/payments')).request.body.method).toBe('upi');
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
+      await settle();
+      http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
     });
   });
 
@@ -479,6 +602,8 @@ describe('Table bill step', () => {
       issue.flush({ billId: 'b1', totals: totals(90000, 10000), lines, requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp2' });
       await settle();
       http.expectOne(url('/bills/b1/payments')).flush({ billId: 'b1', version: 0, status: 'issued', totalMinor: 90000, paidMinor: 0, remainingMinor: 90000, payments: [] });
+      await settle();
+      http.expectOne(url('/payment-preferences/collection')).flush({ cash: true, upi: true, debitCard: true, creditCard: true });
       await settle();
     });
 

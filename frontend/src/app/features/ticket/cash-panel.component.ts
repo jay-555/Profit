@@ -23,7 +23,7 @@ import { CashDesk } from './bill-settle';
             @if (a.dueMinor) { {{ a.amountMinor ? 'and' : '' }} {{ a.dueMinor / 100 | currency:'INR' }} left due }.
             Tap Settle to finish it; it will not be recorded twice. Do not collect cash again.</p>
         }
-        @if (dues() && !desk().recovery()) {
+        @if (showModes() && dues() && !desk().recovery()) {
           <div class="cp-modes" role="radiogroup" aria-label="Payment type">
             <button type="button" role="radio" data-mode="cash" [attr.aria-checked]="desk().mode() === 'cash'" [disabled]="locked()" (click)="mode('cash')">Cash</button>
             <button type="button" role="radio" data-mode="due" [attr.aria-checked]="desk().mode() === 'due'" [disabled]="locked()" (click)="mode('due')">Due</button>
@@ -114,6 +114,8 @@ export class CashPanelComponent {
   readonly closeLabel = input('Close bill');
   /** Show Cash / Due (owner allows dues and this cashier can settle). */
   readonly dues = input(false);
+  /** Ticket bill dialog puts Cash and Due on the method row, so the inner radios stay off there. */
+  readonly showModes = input(true);
   /** Show the tip box (needs the one-step settle). */
   readonly tips = input(false);
   readonly settle = output<void>();
