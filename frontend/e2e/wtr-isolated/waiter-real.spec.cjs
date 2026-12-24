@@ -324,6 +324,9 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const detailFor=t=>p.context.request.get('/api/tenants/current/kot/tickets/'+t.id,{headers:p.headers}).then(r=>status(r,200));
   const teaDetail=await detailFor(teaTicket),coffeeDetail=await detailFor(coffeeTicket);
   expect(teaDetail.orderId).toBe(confirmedId);expect(coffeeDetail.orderId).toBe(confirmedId);
+  expect(teaDetail.kotNumber).toBeGreaterThan(0);expect(coffeeDetail.kotNumber).toBe(teaDetail.kotNumber);
+  expect(teaDetail.placeLabel).toBeTruthy();expect(coffeeDetail.placeLabel).toBe(teaDetail.placeLabel);
+  expect(teaDetail.sentAt).toBeTruthy();expect(coffeeDetail.sentAt).toBeTruthy();
   expect(teaDetail.lines).toHaveLength(1);expect(coffeeDetail.lines).toHaveLength(1);
   expect(teaDetail.lines[0]).toMatchObject({itemName:'Browser Tea',quantity:2,notes:'Waiter browser note',modifiers:[]});
   expect(coffeeDetail.lines[0]).toMatchObject({itemName:'Browser Coffee',variantName:'Large',quantity:1,modifiers:[{groupName:'Extras',optionName:'Extra milk'}]});
@@ -331,9 +334,11 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   const kitchenPage=await p.context.newPage();
   await kitchenPage.goto('/kitchen');
   await expect(kitchenPage.getByRole('heading',{name:'Kitchen display'})).toBeVisible();
-  const teaCard=kitchenPage.locator('article.ops-panel').filter({hasText:'#'+teaTicket.id.slice(0,8)});
-  const coffeeCard=kitchenPage.locator('article.ops-panel').filter({hasText:'#'+coffeeTicket.id.slice(0,8)});
+  const teaCard=kitchenPage.locator('article.ops-panel').filter({hasText:'Browser kitchen'}).filter({hasText:'Browser Tea'});
+  const coffeeCard=kitchenPage.locator('article.ops-panel').filter({hasText:'Browser drinks'}).filter({hasText:'Browser Coffee'});
+  await expect(teaCard).toContainText('KOT #'+teaDetail.kotNumber);
   await expect(teaCard).toContainText('Waiter browser note');
+  await expect(teaCard).not.toContainText(teaTicket.id.slice(0,8));
   await expect(coffeeCard).toContainText('Large');
   await expect(coffeeCard).toContainText('Extras · Extra milk');
   await kitchenPage.getByLabel('Kitchen station').selectOption(coffeeTicket.stationId);
@@ -342,7 +347,7 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   await kitchenPage.getByLabel('Kitchen station').selectOption('');
   await expect(kitchenPage.getByText('Live updates on')).toBeVisible();
   await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+teaTicket.id+'/start',{headers:p.headers,data:{version:0}}),200);
-  await expect(kitchenPage.getByRole('region',{name:'Cooking',exact:true}).locator('article.ops-panel').filter({hasText:'#'+teaTicket.id.slice(0,8)})).toBeVisible({timeout:10000});
+  await expect(kitchenPage.getByRole('region',{name:'Cooking',exact:true}).locator('article.ops-panel').filter({hasText:'Browser Tea'})).toBeVisible({timeout:10000});
   await kitchenPage.close();
   for(const t of waiterDispatch){
     if(t.id!==teaTicket.id)await status(await p.context.request.post('/api/tenants/current/kot/tickets/'+t.id+'/start',{headers:p.headers,data:{version:0}}),200);
