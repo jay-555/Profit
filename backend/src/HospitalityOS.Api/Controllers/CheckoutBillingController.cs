@@ -65,7 +65,7 @@ public sealed class CheckoutBillingController(IBillingRepository repository, ITe
         if (input.Preview is null || input.Preview.ExpectedOrderVersion is null || input.Preview.ItemDiscounts is null || input.PreviewFingerprint is null)
             return Problem(statusCode: 400, title: "Invalid billing request", detail: "Provide complete order preview details, order version, and preview fingerprint.");
         var p = input.Preview;
-        var result = await repository.IssueAsync(new(t, o, u), new(new(p.OrderId, p.ExpectedOrderVersion.Value, p.ItemDiscounts, p.BillDiscount), input.OperationId, input.PreviewFingerprint), ct);
+        var result = await repository.IssueAsync(new(t, o, u), new(new(p.OrderId, p.ExpectedOrderVersion.Value, p.ItemDiscounts, p.BillDiscount, p.CouponCode), input.OperationId, input.PreviewFingerprint), ct);
         if(result.Outcome==BillingOutcome.Created) await notifier.BillingAfterCommitAsync(t,o);
         return result.Outcome switch
         {
@@ -87,7 +87,7 @@ public sealed class CheckoutBillingController(IBillingRepository repository, ITe
             return Problem(statusCode: 503, title: "Billing unavailable", detail: "Checkout is disabled.");
         if (input.ExpectedOrderVersion is null || input.ItemDiscounts is null)
             return Problem(statusCode: 400, title: "Invalid preview request", detail: "Order version and discount items are required.");
-        var result = await repository.PreviewAsync(new(t, o, u), new(input.OrderId, input.ExpectedOrderVersion.Value, input.ItemDiscounts, input.BillDiscount), ct);
+        var result = await repository.PreviewAsync(new(t, o, u), new(input.OrderId, input.ExpectedOrderVersion.Value, input.ItemDiscounts, input.BillDiscount, input.CouponCode), ct);
         return result.Outcome switch
         {
             BillingOutcome.Success => Ok(result.Data),
@@ -142,6 +142,6 @@ public sealed class CheckoutBillingController(IBillingRepository repository, ITe
         return StatusCode(statusCode, problem);
     }
 }
-public sealed record CheckoutPreviewInput(Guid OrderId,long? ExpectedOrderVersion,IReadOnlyList<RequestedItemDiscount>? ItemDiscounts,RequestedDiscount? BillDiscount);
+public sealed record CheckoutPreviewInput(Guid OrderId,long? ExpectedOrderVersion,IReadOnlyList<RequestedItemDiscount>? ItemDiscounts,RequestedDiscount? BillDiscount,string? CouponCode = null);
 
 public sealed record CheckoutIssueInput(CheckoutPreviewInput? Preview,Guid OperationId,string? PreviewFingerprint);

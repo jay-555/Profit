@@ -56,28 +56,59 @@ public sealed partial class BillingRepository
     private static async Task<bool> CouponMatchesAsync(NpgsqlConnection c, NpgsqlTransaction tx, BillingScope scope,
         string? code, DiscountRule discount, long subtotalMinor, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(code) || code.Length > 32) return false;
+        if (CouponCodes.Normalize(code) is not { } normalized) return false;
         await using (var exists = new NpgsqlCommand("SELECT to_regclass('public.restaurant_coupons') IS NOT NULL", c, tx))
             if (await exists.ExecuteScalarAsync(ct) is not true) return false;
         await using var cmd = new NpgsqlCommand("""
             SELECT 1 FROM public.restaurant_coupons
-            WHERE tenant_id=@tenant AND outlet_id=@outlet AND upper(code)=upper(btrim(@code)) AND active
+            WHERE tenant_id=@tenant AND outlet_id=@outlet AND upper(code)=@code AND active
               AND kind=@kind AND value=@value AND min_subtotal_minor<=@subtotal
             """, c, tx);
         cmd.Parameters.AddWithValue("tenant", scope.TenantId);
         cmd.Parameters.AddWithValue("outlet", scope.OutletId);
-        cmd.Parameters.AddWithValue("code", code);
+        cmd.Parameters.AddWithValue("code", normalized);
         cmd.Parameters.AddWithValue("kind", discount.Kind == DiscountKind.Fixed ? "fixed" : "percentage");
         cmd.Parameters.AddWithValue("value", discount.Value);
         cmd.Parameters.AddWithValue("subtotal", subtotalMinor);
         return await cmd.ExecuteScalarAsync(ct) is not null;
     }
 
+    /// <summary>
+    /// When a coupon code is sent, it must be an active outlet coupon that matches the discount and the bill minimum.
+    /// Owner coupons skip the cashier limit. Null when the discount may be given, else the error code.
+    /// </summary>
+    private static async Task<string?> CouponBlockerAsync(NpgsqlConnection c, NpgsqlTransaction tx, BillingScope scope,
+        string? couponCode, DiscountRule? discount, long subtotalMinor, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(couponCode)) return null;
+        if (CouponCodes.Normalize(couponCode) is not { } normalized) return "coupon_invalid";
+        if (discount is null) return "coupon_mismatch";
+        await using (var exists = new NpgsqlCommand("SELECT to_regclass('public.restaurant_coupons') IS NOT NULL", c, tx))
+            if (await exists.ExecuteScalarAsync(ct) is not true) return "coupons_unavailable";
+        await using var cmd = new NpgsqlCommand("""
+            SELECT kind, value, min_subtotal_minor, active FROM public.restaurant_coupons
+            WHERE tenant_id=@tenant AND outlet_id=@outlet AND upper(code)=@code
+            """, c, tx);
+        cmd.Parameters.AddWithValue("tenant", scope.TenantId);
+        cmd.Parameters.AddWithValue("outlet", scope.OutletId);
+        cmd.Parameters.AddWithValue("code", normalized);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return "coupon_not_found";
+        if (!reader.GetBoolean(3)) return "coupon_inactive";
+        if (reader.GetInt64(2) > subtotalMinor) return "coupon_below_minimum";
+        var kind = discount.Kind == DiscountKind.Fixed ? "fixed" : "percentage";
+        if (reader.GetString(0) != kind || reader.GetInt64(1) != discount.Value) return "coupon_mismatch";
+        return null;
+    }
+
     /// <summary>Null when the discount may be given, else the error code for the cashier.</summary>
     private static async Task<string?> DiscountBlockerAsync(NpgsqlConnection c, NpgsqlTransaction tx, BillingScope scope,
         BillingRules rules, DiscountRule? discount, CheckoutCalculation checkout, string? couponCode, CancellationToken ct)
     {
+        if (await CouponBlockerAsync(c, tx, scope, couponCode, discount, checkout.EnteredSubtotalMinor, ct) is { } coupon)
+            return coupon;
         if (discount is null || checkout.DiscountMinor == 0) return null;
+        if (!string.IsNullOrWhiteSpace(couponCode)) return null;
         if (DiscountLimitPolicy.WithinCashierLimit(rules, checkout.DiscountMinor, checkout.EnteredSubtotalMinor)) return null;
         if (await CouponMatchesAsync(c, tx, scope, couponCode, discount, checkout.EnteredSubtotalMinor, ct)) return null;
         return await MayGiveAnyDiscountAsync(c, tx, scope, ct) ? null : "discount_over_limit";

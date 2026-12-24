@@ -41,6 +41,13 @@ describe('Printed bill', () => {
     for (const word of ['Discount', 'Service charge', 'Round-off', 'Balance', 'GSTIN']) expect(t).not.toContain(word);
   });
 
+  it('prints the coupon code and amount when a coupon was applied', () => {
+    const billed = receipt();
+    billed.bill = { ...billed.bill, couponCode: 'SAVE10', totals: { ...billed.bill.totals, discountMinor: 5000, totalMinor: 47500 } };
+    expect(text(billed)).toContain('Coupon SAVE10');
+    expect(text(billed)).toContain('50.00');
+  });
+
   it('applies the text size and header position', () => {
     const bill = renderBill(document, receipt({ textSize: 'large', headerAlign: 'left' }), 58);
     expect(bill.style.fontSize).toBe('14px');

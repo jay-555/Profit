@@ -13,6 +13,9 @@ import { CashPanelComponent } from './cash-panel.component';
 import { BillSheetComponent } from './bill-sheet.component';
 import { BillRules, BillRulesService } from '../../core/tenant/bill-rules.service';
 import { BillDiscountComponent, TableDiscount } from './bill-discount.component';
+import { BillCouponComponent } from './bill-coupon.component';
+import { couponDiscount, couponLookupMessage, couponPreviewMessage, couponCodeOk } from './bill-coupon';
+import { OrdersService } from '../../core/tenant/orders.service';
 import { PaymentPreferences } from '../../core/tenant/payment-preferences.service';
 import { DigitalDesk, DigitalMethod, PayMethod, cardMethods, enabledPayMethods } from './digital-pay';
 import { DigitalPayPanelComponent } from './digital-pay-panel.component';
@@ -29,7 +32,7 @@ export interface BillPreview {
   requestId: string; revision: string; previewFingerprint: string;
   totals: { totalMinor: number; taxableMinor: number; taxMinor: number; roundingMinor: number; subtotalMinor?: number; discountMinor?: number; serviceMinor?: number };
   lines: { orderId: string; line: PreviewLine }[];
-  billNumber?: string | null; issuedAt?: string | null;
+  billNumber?: string | null; issuedAt?: string | null; couponCode?: string | null;
 }
 export type BillStage = 'loading' | 'blocked' | 'review' | 'pay' | 'paid' | 'old' | 'error';
 /** How long the paid confirmation stays on screen before returning to the floor or takeaway list. */
@@ -64,7 +67,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
 @Component({
   selector: 'app-table-bill',
   standalone: true,
-  imports: [CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, DigitalPayPanelComponent],
+  imports: [CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, BillCouponComponent, DigitalPayPanelComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
@@ -108,8 +111,10 @@ export const BILL_BLOCKERS: Record<string, string> = {
                   <div class="tb-due"><span>Bill total</span><strong>{{ p.totals.totalMinor / 100 | currency:'INR' }}</strong></div>
                   @if (p.totals.roundingMinor) { <span class="tb-muted">Includes round-off of {{ p.totals.roundingMinor / 100 | currency:'INR' }}</span> }
                   @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
+                  <app-bill-coupon [applied]="couponCode()" [busy]="busy()" [message]="couponNote()"
+                    (apply)="applyCoupon($event)" (remove)="removeCoupon()" />
                   @if (canDiscount()) {
-                    <app-bill-discount [current]="discount()" [rules]="rules()" [unlimited]="unlimitedDiscount()" [busy]="busy()"
+                    <app-bill-discount [current]="couponCode() ? null : discount()" [rules]="rules()" [unlimited]="unlimitedDiscount()" [busy]="busy()"
                       [message]="discountNote()" (changed)="applyDiscount($event)" />
                   }
                   <p class="tb-muted">After you print the bill, items can no longer be added or cancelled on this table.</p>
@@ -210,6 +215,7 @@ export class TableBillComponent implements OnInit {
   private readonly tables = inject(LiveTablesService);
   private readonly printer = inject(ReceiptPrinter);
   private readonly billRules = inject(BillRulesService);
+  private readonly orders = inject(OrdersService);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly base = environment.apiBaseUrl + '/tenants/current/billing/';
   private alive = true;
@@ -260,6 +266,8 @@ export class TableBillComponent implements OnInit {
   /** The discount on the bill being reviewed; sent again with Print bill so the issued bill matches what was shown. */
   readonly discount = signal<TableDiscount | null>(null);
   readonly discountNote = signal('');
+  readonly couponCode = signal<string | null>(null);
+  readonly couponNote = signal('');
   readonly rules = signal<BillRules | null>(null);
   readonly unlimitedDiscount = computed(() => { const p = this.permissions.permissions() as readonly string[]; return p.includes('tenant:manage') || p.includes('discounts:apply'); });
   /** The box is shown to anyone who may give a discount: everyone without a limit, and cashiers whose owner set one. */
@@ -429,7 +437,7 @@ export class TableBillComponent implements OnInit {
     try {
       const r = await this.fetchReceipt(billId);
       if (!this.alive) return;
-      this.view.set(billView(r.bill.lines, r.bill.totals, r.bill.billNumber, r.bill.issuedAt));
+      this.view.set(billView(r.bill.lines, r.bill.totals, r.bill.billNumber, r.bill.issuedAt, r.bill.couponCode ?? null));
       if (this.stage() === 'paid' && this.paidTotal() === null) this.paidTotal.set(r.paidMinor);
     } catch { if (this.alive) this.detailsNote.set('Bill details could not be loaded. The amount to collect above is correct.'); }
   }
@@ -447,11 +455,11 @@ export class TableBillComponent implements OnInit {
       const receipt = await this.post<Receipt0>('bill-request', { operationId: this.requestOp, expectedRevision: estimate.revision });
       this.requestId = receipt.requestId;
       if (receipt.status === 'waiting') { this.message.set(BILL_BLOCKERS['unserved']); this.stage.set('blocked'); return; }
-      this.discount.set(null); this.discountNote.set('');
+      this.discount.set(null); this.discountNote.set(''); this.couponCode.set(null); this.couponNote.set('');
       void this.loadRules();
       const preview = await this.post<BillPreview>('preview', { requestId: receipt.requestId, expectedRevision: estimate.revision });
       if (!this.alive) return;
-      this.preview.set(preview); this.view.set(billView(preview.lines.map(l => l.line), preview.totals));
+      this.preview.set(preview); this.view.set(billView(preview.lines.map(l => l.line), preview.totals, null, null, preview.couponCode ?? null));
       this.focus('[data-action="print-bill"]');
     } catch (e) {
       if (!this.alive) return;
@@ -487,18 +495,55 @@ export class TableBillComponent implements OnInit {
 
   /** Previews the same bill again with the new discount (or none). The bill is not issued until Print bill. */
   async applyDiscount(next: TableDiscount | null) {
+    await this.previewDiscount(next, null, 'discount');
+  }
+
+  async applyCoupon(raw: string) {
+    const estimate = this.estimate();
+    const preview = this.preview();
+    if (this.stage() !== 'review' || !estimate || !preview || !this.requestId || this.busy()) return;
+    this.couponNote.set(''); this.discountNote.set('');
+    if (!couponCodeOk(raw)) { this.couponNote.set('Enter a valid coupon code.'); return; }
+    this.busy.set(true);
+    try {
+      const offer = await firstValueFrom(this.orders.coupon(this.scope(), raw).pipe(timeout(15000)));
+      if (!this.alive) return;
+      const subtotal = preview.totals.subtotalMinor ?? preview.totals.taxableMinor;
+      if (offer.minSubtotalMinor > subtotal) { this.couponNote.set('This bill is below the coupon minimum.'); return; }
+      this.busy.set(false);
+      await this.previewDiscount(couponDiscount(offer), offer.code, 'coupon');
+    } catch (e) {
+      if (this.alive) this.couponNote.set(couponLookupMessage(e));
+    } finally { if (this.alive) this.busy.set(false); }
+  }
+
+  async removeCoupon() {
+    await this.previewDiscount(null, null, 'coupon');
+  }
+
+  private previewBody(discount: TableDiscount | null, couponCode: string | null) {
+    const estimate = this.estimate()!;
+    return couponCode
+      ? { requestId: this.requestId, expectedRevision: estimate.revision, discount, couponCode }
+      : { requestId: this.requestId, expectedRevision: estimate.revision, discount };
+  }
+
+  private async previewDiscount(next: TableDiscount | null, coupon: string | null, source: 'discount' | 'coupon') {
     const estimate = this.estimate();
     if (this.stage() !== 'review' || !estimate || !this.requestId || this.busy()) return;
-    this.busy.set(true); this.discountNote.set(''); this.message.set('');
+    this.busy.set(true);
+    if (source === 'discount') { this.discountNote.set(''); this.message.set(''); this.couponNote.set(''); }
     try {
-      const preview = await this.post<BillPreview>('preview', { requestId: this.requestId, expectedRevision: estimate.revision, discount: next });
+      const preview = await this.post<BillPreview>('preview', this.previewBody(next, coupon));
       if (!this.alive) return;
-      this.discount.set(next); this.issueOp = crypto.randomUUID();
-      this.preview.set(preview); this.view.set(billView(preview.lines.map(l => l.line), preview.totals));
+      this.discount.set(next); this.couponCode.set(coupon); this.couponNote.set(''); this.issueOp = crypto.randomUUID();
+      this.preview.set(preview); this.view.set(billView(preview.lines.map(l => l.line), preview.totals, null, null, preview.couponCode ?? coupon));
     } catch (e) {
       if (!this.alive) return;
       const code = e instanceof HttpErrorResponse ? (e.error as { code?: unknown } | null)?.code : null;
-      if (code === 'discount_over_limit') this.discountNote.set('This discount is above your limit. Ask the owner, or someone with discount rights, to give it.');
+      const couponCode = typeof code === 'string' ? code : null;
+      if (source === 'coupon' || (couponCode && couponCode.startsWith('coupon'))) this.couponNote.set(couponPreviewMessage(couponCode, couponLookupMessage(e)));
+      else if (code === 'discount_over_limit') this.discountNote.set('This discount is above your limit. Ask the owner, or someone with discount rights, to give it.');
       else if (e instanceof HttpErrorResponse && e.status === 400) this.discountNote.set('This discount cannot be applied. It may be larger than the bill.');
       else if (e instanceof HttpErrorResponse && e.status === 409) { this.message.set(this.fail(e, 'The table changed. Check it again.')); this.preview.set(null); this.view.set(null); this.stage.set('blocked'); }
       else this.discountNote.set(this.fail(e, 'Could not apply the discount. Try again.'));
@@ -513,11 +558,14 @@ export class TableBillComponent implements OnInit {
     const target = print ? this.printer.open() : null;
     this.busy.set(true); this.message.set(''); this.receiptNote.set('');
     try {
-      const bill = await this.post<BillPreview & { billId: string }>('issue', { requestId: this.requestId, operationId: this.issueOp, previewFingerprint: preview.previewFingerprint, discount: this.discount() });
+      const issueBody = this.couponCode()
+        ? { requestId: this.requestId, operationId: this.issueOp, previewFingerprint: preview.previewFingerprint, discount: this.discount(), couponCode: this.couponCode() }
+        : { requestId: this.requestId, operationId: this.issueOp, previewFingerprint: preview.previewFingerprint, discount: this.discount() };
+      const bill = await this.post<BillPreview & { billId: string }>('issue', issueBody);
       if (!this.alive) return;
       this.billId.set(bill.billId);
-      this.view.set(billView((bill.lines ?? []).map(l => l.line), bill.totals ?? preview.totals, bill.billNumber ?? null, bill.issuedAt ?? null));
-      if (!(bill.lines ?? []).length) this.view.set(billView(preview.lines.map(l => l.line), preview.totals, bill.billNumber ?? null, bill.issuedAt ?? null));
+      this.view.set(billView((bill.lines ?? []).map(l => l.line), bill.totals ?? preview.totals, bill.billNumber ?? null, bill.issuedAt ?? null, bill.couponCode ?? this.couponCode()));
+      if (!(bill.lines ?? []).length) this.view.set(billView(preview.lines.map(l => l.line), preview.totals, bill.billNumber ?? null, bill.issuedAt ?? null, preview.couponCode ?? this.couponCode()));
       this.ledger.set(null); this.stage.set('pay');
       void this.afterIssue(bill.billId, target, print);
     } catch (e) {

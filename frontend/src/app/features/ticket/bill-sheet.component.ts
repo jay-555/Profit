@@ -22,7 +22,7 @@ import { BillView } from './bill-settle';
     </ul>
     <dl class="bs-totals">
       @if (v.subtotalMinor) { <div><dt>Subtotal</dt><dd>{{ v.subtotalMinor / 100 | currency:'INR' }}</dd></div> }
-      @if (v.discountMinor) { <div><dt>Discount</dt><dd>−{{ v.discountMinor / 100 | currency:'INR' }}</dd></div> }
+      @if (v.discountMinor) { <div><dt>{{ v.couponCode ? 'Coupon ' + v.couponCode : 'Discount' }}</dt><dd>−{{ v.discountMinor / 100 | currency:'INR' }}</dd></div> }
       @if (v.serviceMinor) { <div><dt>Service charge</dt><dd>{{ v.serviceMinor / 100 | currency:'INR' }}</dd></div> }
       <div><dt>Taxable</dt><dd>{{ v.taxableMinor / 100 | currency:'INR' }}</dd></div>
       @for (t of v.taxes; track t.label) { <div><dt>{{ t.label }}</dt><dd>{{ t.amountMinor / 100 | currency:'INR' }}</dd></div> }
