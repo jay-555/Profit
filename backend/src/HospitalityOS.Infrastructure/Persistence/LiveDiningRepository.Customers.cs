@@ -258,6 +258,7 @@ public sealed partial class LiveDiningRepository
             SELECT EXISTS (
                 SELECT 1 FROM public.restaurant_bills b
                 WHERE b.tenant_id = @tenant AND b.outlet_id = @outlet
+                  AND b.superseded_at IS NULL
                   AND (b.session_id = @session OR b.order_id IN (
                         SELECT o.id FROM public.restaurant_orders o
                         WHERE o.session_id = @session AND o.tenant_id = @tenant AND o.outlet_id = @outlet)))

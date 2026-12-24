@@ -45,7 +45,7 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
         }
 
         const string scopeFilter = "tenant_id = @tenant AND (@outlet IS NULL OR outlet_id = @outlet) AND (@allowed IS NULL OR outlet_id = ANY(@allowed))";
-        const string istTodayBills = "(issued_at AT TIME ZONE 'Asia/Kolkata')::date = (now() AT TIME ZONE 'Asia/Kolkata')::date";
+        const string istTodayBills = "(issued_at AT TIME ZONE 'Asia/Kolkata')::date = (now() AT TIME ZONE 'Asia/Kolkata')::date AND superseded_at IS NULL";
 
         long grossRevenueMinor = 0;
         var ticketCount = 0;

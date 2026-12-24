@@ -20,7 +20,7 @@ public sealed partial class BillingRepository
                 IssuedBy: Guid actor, IssuedAt: DateTimeOffset at, Coverage.Count: > 0, Lines.Count: > 0 } invoice)
             return null;
         var orders = invoice.Coverage.Select(o => o.OrderId).ToHashSet();
-        if (orders.Count != invoice.Coverage.Count || !orders.SetEquals(invoice.Lines.Select(l => l.OrderId)))
+        if (orders.Count != invoice.Coverage.Count || invoice.Lines.Any(l => !orders.Contains(l.OrderId)))
             return null;
         return new(id, null, null, number, invoice.Currency, "issued", 0, invoice.CalculationVersion,
             invoice.Totals, invoice.Lines.Select(l => l.Line with { SourceOrderId = l.OrderId }).ToArray(),
@@ -74,7 +74,7 @@ public sealed partial class BillingRepository
 
     public Task<BillingResult<IssuedBill>> ByOrderAsync(BillingScope scope,Guid orderId,CancellationToken ct)
         => ReadBillAsync<IssuedBill>(scope,orderId,async (c,tx,sql)=>{
-            await using var cmd=sql("SELECT id,policy_snapshot::text,status,version FROM public.restaurant_bills WHERE id IN (SELECT bill_id FROM public.restaurant_bill_orders WHERE order_id=@bill AND tenant_id=@tenant AND outlet_id=@outlet) AND tenant_id=@tenant AND outlet_id=@outlet");
+            await using var cmd=sql("SELECT id,policy_snapshot::text,status,version FROM public.restaurant_bills WHERE id IN (SELECT bill_id FROM public.restaurant_bill_orders WHERE order_id=@bill AND tenant_id=@tenant AND outlet_id=@outlet) AND tenant_id=@tenant AND outlet_id=@outlet AND superseded_at IS NULL ORDER BY issued_at DESC LIMIT 1");
             await using var rd=await cmd.ExecuteReaderAsync(ct);
             if(!await rd.ReadAsync(ct)) return new(BillingOutcome.NotFound,ErrorCode:"bill_not_found");
             var id=rd.GetGuid(0);

@@ -63,7 +63,7 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
                     WHERE sc.tenant_id = rc.tenant_id AND sc.customer_id = rc.id) v
                 CROSS JOIN LATERAL (
                     SELECT COALESCE(sum(b.total_minor), 0)::bigint AS spend FROM public.restaurant_bills b
-                    WHERE b.tenant_id = rc.tenant_id AND b.customer_id = rc.id) s
+                    WHERE b.tenant_id = rc.tenant_id AND b.customer_id = rc.id AND b.superseded_at IS NULL) s
                 CROSS JOIN LATERAL (
                     SELECT array_agg(t.id ORDER BY lower(t.name)) AS tag_ids, array_agg(t.name ORDER BY lower(t.name)) AS tag_names,
                            array_agg(t.kind ORDER BY lower(t.name)) AS tag_kinds
@@ -365,7 +365,7 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
                     WHERE sc.tenant_id = rc.tenant_id AND sc.customer_id = rc.id) v
                 CROSS JOIN LATERAL (
                     SELECT COALESCE(sum(b.total_minor), 0)::bigint AS spend FROM public.restaurant_bills b
-                    WHERE b.tenant_id = rc.tenant_id AND b.customer_id = rc.id) s
+                    WHERE b.tenant_id = rc.tenant_id AND b.customer_id = rc.id AND b.superseded_at IS NULL) s
                 CROSS JOIN LATERAL (
                     SELECT string_agg(t.name, '; ' ORDER BY lower(t.name)) AS names
                     FROM public.customer_tag_links l JOIN public.customer_tags t ON t.id = l.tag_id AND t.tenant_id = l.tenant_id

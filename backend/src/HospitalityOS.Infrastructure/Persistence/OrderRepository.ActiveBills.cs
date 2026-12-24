@@ -93,7 +93,12 @@ public sealed partial class OrderRepository
                     FROM checks c JOIN estimates e ON e.check_id=c.check_id
                     JOIN public.dining_sessions s ON s.id=c.session_id AND s.tenant_id=@tenant AND s.outlet_id=@outlet
                     LEFT JOIN public.restaurant_bills b ON b.tenant_id=@tenant AND b.outlet_id=@outlet
-                        AND ((c.consolidated AND b.session_id=c.session_id) OR
+                        AND b.superseded_at IS NULL
+                        AND ((c.consolidated AND b.session_id=c.session_id AND b.id=(
+                              SELECT x.id FROM public.restaurant_bills x
+                              WHERE x.session_id=c.session_id AND x.tenant_id=@tenant AND x.outlet_id=@outlet
+                                AND x.superseded_at IS NULL
+                              ORDER BY (x.status='paid'), x.split_index NULLS FIRST, x.issued_at LIMIT 1)) OR
                              (NOT c.consolidated AND b.order_id=c.order_id AND b.session_id IS NULL))
                     LEFT JOIN LATERAL (
                         SELECT sum(p.amount_minor) AS paid,max(p.recorded_at) AS last_payment

@@ -25,7 +25,8 @@ public sealed partial class BillingRepository : ISessionPayableRepository
         )
         SELECT statement_timestamp(), s.closed_at IS NULL,
             EXISTS (SELECT 1 FROM public.restaurant_bill_orders b JOIN rounds billed ON billed.id=b.order_id
-                    WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet),
+                    JOIN public.restaurant_bills h ON h.id=b.bill_id
+                    WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND h.superseded_at IS NULL),
             (SELECT count(*) FROM rounds), (SELECT count(*) FROM items),
             r.id, r.version, r.status, r.currency, i.id, i.unit_price, i.quantity, i.tax_category,
             coalesce((SELECT sum(m.unit_price) FROM public.restaurant_order_item_modifiers m

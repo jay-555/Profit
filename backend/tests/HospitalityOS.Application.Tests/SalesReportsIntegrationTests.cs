@@ -131,6 +131,28 @@ public sealed class SalesReportsIntegrationTests
             Assert.Equal(200, other.StatusCode);
             Assert.Equal(6_300, other.Report!.SettledBillTotalMinor);
             Assert.DoesNotContain(other.Report.Items, i => i.Name == "Dal Makhani");
+
+            // Split bills: superseded parent is ignored; child bills add up without dropping or doubling sales.
+            var parent = await SeedBill(Run, tenant, outlet, owner, "paid", "2026-12-22T15:00:00+05:30",
+                naan, dal, discount: false, rounding: 0, payments: [("cash", 36_540)]);
+            await Sql("UPDATE public.restaurant_bills SET superseded_at=now(), split_role='parent', split_kind='equal', split_count=2 WHERE id=@b", ("b", parent.BillId));
+            var childA = await SeedBill(Run, tenant, outlet, owner, "paid", "2026-12-22T15:01:00+05:30",
+                naan, null, discount: false, rounding: 0, payments: [("cash", 6_300)], naanOnly: true);
+            var childB = await SeedBill(Run, tenant, outlet, owner, "paid", "2026-12-22T15:02:00+05:30",
+                tea, null, discount: false, rounding: 0, payments: [("upi", 10_500)], teaOnly: true);
+            await Sql("UPDATE public.restaurant_bills SET split_role='child', split_kind='item', split_index=1, split_count=2 WHERE id=@b", ("b", childA.BillId));
+            await Sql("UPDATE public.restaurant_bills SET split_role='child', split_kind='item', split_index=2, split_count=2 WHERE id=@b", ("b", childB.BillId));
+            await Sql("UPDATE public.restaurant_bill_lines SET sold_quantity=1 WHERE bill_id=@b", ("b", childA.BillId));
+            var afterSplit = await reports.ReadAsync(tenant, outlet, owner, paidDay, paidDay, ct);
+            Assert.Equal(200, afterSplit.StatusCode);
+            Assert.Equal(3, afterSplit.Report!.SettledBillCount);
+            Assert.Equal(36_500 + 6_300 + 10_500, afterSplit.Report.SettledBillTotalMinor);
+            Assert.Equal(afterSplit.Report.SettledLineTotalMinor + afterSplit.Report.SettledRoundingMinor, afterSplit.Report.SettledBillTotalMinor);
+            Assert.Equal(afterSplit.Report.PaymentTotalMinor, afterSplit.Report.SettledBillTotalMinor);
+            Assert.Contains(afterSplit.Report.Items, i => i.Name == "Butter Naan" && i.Quantity == 3);
+            Assert.Contains(afterSplit.Report.Items, i => i.Name == "Tea" && i.Quantity == 1);
+            Assert.Equal(5, afterSplit.Report.IssuedBillCount);
+            Assert.Equal(afterSplit.Report.Gst.Sum(g => g.TaxMinor), afterSplit.Report.IssuedTaxMinor);
         }
         finally
         {

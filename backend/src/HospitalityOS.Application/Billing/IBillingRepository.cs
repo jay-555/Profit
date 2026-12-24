@@ -14,7 +14,8 @@ public sealed record BillLineSnapshot(Guid OrderItemId, string ItemName, string?
     int Quantity, long UnitMinor, long ModifierMinor, IReadOnlyList<BillModifierSnapshot> Modifiers,
     long GrossMinor, long ItemDiscountMinor, long BillDiscountMinor, bool BillDiscountEligible,
     long ServiceMinor, long TaxableMinor, long TaxMinor, long TotalMinor,
-    GstPolicy Policy, IReadOnlyList<GstComponent> TaxComponents, Guid? SourceOrderId = null);
+    GstPolicy Policy, IReadOnlyList<GstComponent> TaxComponents, Guid? SourceOrderId = null,
+    int? SoldQuantity = null, bool SplitShare = false);
 public sealed record BillPreview(Guid OrderId, long OrderVersion, string Currency,
     string CalculationVersion, string PreviewFingerprint, BillTotals Totals,
     IReadOnlyList<BillLineSnapshot> Lines);

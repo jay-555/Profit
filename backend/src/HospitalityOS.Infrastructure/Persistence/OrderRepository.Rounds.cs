@@ -20,7 +20,7 @@ public sealed partial class OrderRepository
         {
             await using var issued = sql("""
                 SELECT EXISTS (SELECT FROM public.restaurant_bills b
-                 WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.session_id=@session)
+                 WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.session_id=@session AND b.superseded_at IS NULL)
                 """);
             issued.Parameters.AddWithValue("session", sessionId);
             if (await issued.ExecuteScalarAsync(ct) is true)
@@ -42,7 +42,7 @@ public sealed partial class OrderRepository
                 // Preserve independent legacy POS drafts, but freeze issued session visits.
                 await using var issued = sql("""
                     SELECT EXISTS (SELECT FROM public.restaurant_bills b
-                     WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.session_id=@session)
+                     WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.session_id=@session AND b.superseded_at IS NULL)
                     """);
                 issued.Parameters.AddWithValue("session",sessionId);
                 return await issued.ExecuteScalarAsync(ct) is true

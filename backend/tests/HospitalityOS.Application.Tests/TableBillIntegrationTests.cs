@@ -225,6 +225,54 @@ public sealed class TableBillIntegrationTests
             Assert.DoesNotContain(Assert.IsType<DueList>((await dues.ListAsync(cashierScope,false,ct)).Data).Dues,d=>d.BillId==quickBill);
             Assert.Contains(Assert.IsType<DueList>((await dues.ListAsync(cashierScope,true,ct)).Data).Dues,d=>d.BillId==quickBill&&d.OutstandingMinor==0);
             async Task<(string?,BillingOutcome)> Collect(DueCollectRequest r){var x=await dues.CollectAsync(cashierScope,entry.PaymentId,r,ct);return (x.ErrorCode,x.Outcome);}
+
+            // P3-03: split bill by equal portions or items. Payment shares on one bill stay separate.
+            var splitTable=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'S1',4) RETURNING id",("o",outlet),("a",area)))!;
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,owner,splitTable,LiveTableAction.Open,0,2,ct)).StatusCode);
+            var splitSession=(await dining.ReadAsync(tenant,outlet,owner,ct)).Single(x=>x.TableId==splitTable).SessionId!.Value;
+            Assert.Equal(201,(await tickets.SendRoundAsync(tenant,outlet,waiter,splitSession,new(Guid.NewGuid(),[Line(naan,2),Line(dal,1)],null,false),ct)).StatusCode);
+            foreach(var kitchenTicket in (await tickets.TicketAsync(tenant,outlet,owner,splitSession,ct)).Ticket!.Rounds.SelectMany(r=>r.KitchenTickets)){
+                var version=kitchenTicket.Version;
+                foreach(var step in new[]{"start","ready","serve"})
+                    Assert.Equal(200,(await kot.TransitionAsync(tenant,outlet,owner,kitchenTicket.Id,version++,step,ct)).StatusCode);
+            }
+            var splitEstimate=Assert.IsType<SessionEstimate>((await billing.CashierEstimateAsync(cashierScope,splitSession,ct)).Data);
+            var splitAsk=Assert.IsType<BillRequestReceipt>((await billing.CashierRequestAsync(cashierScope,splitSession,new(Guid.NewGuid(),splitEstimate.Revision),ct)).Data);
+            var splitPreview=Assert.IsType<SessionInvoice>((await billing.PreviewSessionAsync(cashierScope,splitSession,new(splitAsk.RequestId,splitEstimate.Revision),ct)).Data);
+            var equal=await billing.SplitSessionAsync(cashierScope,splitSession,new(Guid.NewGuid(),"equal",2,splitAsk.RequestId,splitEstimate.Revision),ct);
+            Assert.True(equal.Outcome==BillingOutcome.Created,$"equal split {equal.Outcome} {equal.ErrorCode}");
+            Assert.Equal(2,equal.Data!.Bills.Count);
+            Assert.Equal(splitPreview.Totals.TotalMinor,equal.Data.Bills.Sum(b=>b.TotalMinor));
+            Assert.Equal(2,equal.Data.Bills.Select(b=>b.BillNumber).Distinct().Count());
+            Assert.True(equal.Data.CanUndo);
+            var splitStatus=Assert.IsType<WaiterBillStatus>((await billing.CashierStatusAsync(cashierScope,splitSession,ct)).Data);
+            Assert.Equal(2,splitStatus.SplitBills!.Count);
+            Assert.True((await tickets.TicketAsync(tenant,outlet,owner,splitSession,ct)).Ticket!.BillIssued);
+            var undone=await billing.UndoSplitAsync(cashierScope,splitSession,new(Guid.NewGuid()),ct);
+            Assert.Equal(BillingOutcome.Success,undone.Outcome);
+            var restored=Assert.IsType<WaiterBillStatus>((await billing.CashierStatusAsync(cashierScope,splitSession,ct)).Data);
+            Assert.Null(restored.SplitBills);
+            Assert.Equal("issued",restored.Status);
+            var parentId=restored.BillId!.Value;
+            var naanItem=splitPreview.Lines.Single(l=>l.Line.ItemName=="Butter Naan").Line.OrderItemId;
+            var dalItem=splitPreview.Lines.Single(l=>l.Line.ItemName=="Dal Makhani").Line.OrderItemId;
+            var items=await billing.SplitSessionAsync(cashierScope,splitSession,new(Guid.NewGuid(),"item",2,BillId:parentId,Assignments:[new(naanItem,0,1),new(naanItem,1,1),new(dalItem,1,1)]),ct);
+            Assert.True(items.Outcome==BillingOutcome.Created,$"item split {items.Outcome} {items.ErrorCode}");
+            Assert.Equal(splitPreview.Totals.TotalMinor,items.Data!.Bills.Sum(b=>b.TotalMinor));
+            var firstSplit=items.Data.Bills[0];
+            var firstLedger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,firstSplit.BillId,ct)).Data);
+            var firstPay=await billing.SettleCashAsync(cashierScope,splitSession,new(firstSplit.BillId,firstLedger.Version,Guid.NewGuid(),firstSplit.TotalMinor,firstSplit.TotalMinor,Guid.NewGuid()),ct);
+            Assert.True(firstPay.Outcome==BillingOutcome.Success,$"first split settle {firstPay.Outcome} {firstPay.ErrorCode}");
+            Assert.Equal(0L,(long)(await Sql("SELECT count(*) FROM public.restaurant_orders WHERE session_id=@s AND status='completed'",("s",splitSession)))!);
+            Assert.Equal("occupied",await Sql("SELECT status FROM public.live_dining_tables WHERE table_id=@t",("t",splitTable)));
+            Assert.Equal("split_already_paid",(await billing.UndoSplitAsync(cashierScope,splitSession,new(Guid.NewGuid()),ct)).ErrorCode);
+            var secondSplit=items.Data.Bills[1];
+            var secondLedger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,secondSplit.BillId,ct)).Data);
+            var secondPay=await billing.SettleCashAsync(cashierScope,splitSession,new(secondSplit.BillId,secondLedger.Version,Guid.NewGuid(),secondSplit.TotalMinor,secondSplit.TotalMinor,Guid.NewGuid()),ct);
+            Assert.True(secondPay.Outcome==BillingOutcome.Success,$"second split settle {secondPay.Outcome} {secondPay.ErrorCode}");
+            Assert.Equal(0L,(long)(await Sql("SELECT count(*) FROM public.restaurant_orders WHERE session_id=@s AND status<>'completed'",("s",splitSession)))!);
+            Assert.Equal(BillingOutcome.Success,(await billing.ReceiptAsync(scope,firstSplit.BillId,ct)).Outcome);
+            Assert.Equal(BillingOutcome.Success,(await billing.ReceiptAsync(scope,secondSplit.BillId,ct)).Outcome);
         }finally{
             await using var cleanup=db.CreateCommand();
             cleanup.CommandText="""

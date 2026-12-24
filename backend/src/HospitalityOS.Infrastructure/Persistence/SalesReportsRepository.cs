@@ -41,6 +41,7 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
                        COUNT(*) FILTER (WHERE discount_minor > 0)::int
                 FROM public.restaurant_bills
                 WHERE tenant_id=@tenant AND outlet_id=@outlet AND status='paid'
+                  AND superseded_at IS NULL
                   AND issued_at>=@start AND issued_at<@end
                 """, ("start", start), ("end", end)))
             await using (var reader = await cmd.ExecuteReaderAsync(ct))
@@ -65,6 +66,7 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
                        COALESCE(SUM(total_minor), 0)::bigint
                 FROM public.restaurant_bills
                 WHERE tenant_id=@tenant AND outlet_id=@outlet
+                  AND superseded_at IS NULL
                   AND issued_at>=@start AND issued_at<@end
                 """, ("start", start), ("end", end)))
             await using (var reader = await cmd.ExecuteReaderAsync(ct))
@@ -81,11 +83,12 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
 
             var items = new List<SalesItemRow>();
             await using (var cmd = Sql(c, tx, tenant, outlet, """
-                SELECT l.item_name, l.variant_name, SUM(l.quantity)::int,
+                SELECT l.item_name, l.variant_name, SUM(l.sold_quantity)::int,
                        SUM(l.taxable_minor)::bigint, SUM(l.tax_minor)::bigint, SUM(l.total_minor)::bigint
                 FROM public.restaurant_bill_lines l
                 JOIN public.restaurant_bills b ON b.id=l.bill_id AND b.tenant_id=l.tenant_id AND b.outlet_id=l.outlet_id
                 WHERE l.tenant_id=@tenant AND l.outlet_id=@outlet AND b.status='paid'
+                  AND b.superseded_at IS NULL
                   AND b.issued_at>=@start AND b.issued_at<@end
                 GROUP BY l.item_name, l.variant_name
                 """, ("start", start), ("end", end)))
@@ -97,13 +100,14 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
 
             var categories = new List<SalesCategoryRow>();
             await using (var cmd = Sql(c, tx, tenant, outlet, """
-                SELECT COALESCE(NULLIF(btrim(c.name), ''), 'Uncategorised'), SUM(l.quantity)::int, SUM(l.total_minor)::bigint
+                SELECT COALESCE(NULLIF(btrim(c.name), ''), 'Uncategorised'), SUM(l.sold_quantity)::int, SUM(l.total_minor)::bigint
                 FROM public.restaurant_bill_lines l
                 JOIN public.restaurant_bills b ON b.id=l.bill_id AND b.tenant_id=l.tenant_id AND b.outlet_id=l.outlet_id
                 LEFT JOIN public.restaurant_order_items oi ON oi.id=l.order_item_id AND oi.order_id=l.order_id AND oi.tenant_id=l.tenant_id AND oi.outlet_id=l.outlet_id
                 LEFT JOIN public.menu_items mi ON mi.id=oi.menu_item_id AND mi.tenant_id=l.tenant_id
                 LEFT JOIN public.menu_categories c ON c.id=mi.category_id AND c.tenant_id=l.tenant_id
                 WHERE l.tenant_id=@tenant AND l.outlet_id=@outlet AND b.status='paid'
+                  AND b.superseded_at IS NULL
                   AND b.issued_at>=@start AND b.issued_at<@end
                 GROUP BY 1
                 """, ("start", start), ("end", end)))
@@ -120,6 +124,7 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
                   FROM public.restaurant_bill_lines l
                   JOIN public.restaurant_bills b ON b.id=l.bill_id AND b.tenant_id=l.tenant_id AND b.outlet_id=l.outlet_id
                   WHERE l.tenant_id=@tenant AND l.outlet_id=@outlet
+                    AND b.superseded_at IS NULL
                     AND b.issued_at>=@start AND b.issued_at<@end
                 ),
                 line_tax AS (
@@ -154,6 +159,7 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
                 FROM public.restaurant_bill_payments p
                 JOIN public.restaurant_bills b ON b.id=p.bill_id AND b.tenant_id=p.tenant_id AND b.outlet_id=p.outlet_id
                 WHERE p.tenant_id=@tenant AND p.outlet_id=@outlet AND b.status='paid'
+                  AND b.superseded_at IS NULL
                   AND b.issued_at>=@start AND b.issued_at<@end
                 GROUP BY p.method
                 """, ("start", start), ("end", end)))

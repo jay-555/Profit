@@ -922,6 +922,27 @@ describe('Table bill step', () => {
       expect(left).toBe(1);
     });
 
+    it('offers Split bill separately from payment shares and lists the new bills', async () => {
+      const done = open();
+      http.expectOne(isGet('/bill-request')).flush({ status: 'none', revision: null, billId: null });
+      await settle();
+      http.expectOne(isGet('/estimate')).flush({ revision: 'REV', confirmedPayableMinor: 108150, draftSubtotalMinor: 0 });
+      await settle();
+      http.expectOne(r => r.method === 'POST' && r.url.endsWith('/bill-request')).flush({ requestId: 'rq1', status: 'ready' });
+      await settle();
+      http.expectOne(url('/preview')).flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp',
+        totals: { totalMinor: 108150, taxableMinor: 103000, taxMinor: 5150, roundingMinor: 0 },
+        lines: [{ orderId: 'a', line: { orderItemId: 'i1', itemName: 'Dal Makhani', quantity: 1, totalMinor: 24000 } }] });
+      await done; await settle();
+      expect(text()).toContain('Split bill');
+      expect(text()).not.toContain('Split into equal parts');
+      action('split-bill')!.click();
+      fixture.detectChanges();
+      expect(text()).toContain('Equal portions');
+      expect(text()).toContain('Split by item');
+      expect(text()).toContain('Split into equal parts on the payment step');
+    });
+
     it('does not auto-leave when a bill that was already settled is reopened', async () => {
       const done = open();
       http.expectOne(isGet('/bill-request')).flush({ status: 'settled', revision: 'R', billId: 'b9' });

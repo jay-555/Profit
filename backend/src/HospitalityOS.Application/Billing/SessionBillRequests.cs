@@ -5,7 +5,9 @@ public sealed record BillRequestReceipt(Guid RequestId, Guid SessionId, string R
     DateTimeOffset RequestedAt, string Status);
 public sealed record BillQueueItem(BillRequestReceipt Request, Guid[] TableIds, string? Blocker,
     string[] TableLabels, Guid? BillId, bool Settled);
-public sealed record WaiterBillStatus(Guid SessionId, string Status, string? Revision, Guid? BillId = null);
+public sealed record SplitBillStatus(Guid BillId, string BillNumber, int Index, long TotalMinor, string Status, bool Settled);
+public sealed record WaiterBillStatus(Guid SessionId, string Status, string? Revision, Guid? BillId = null,
+    IReadOnlyList<SplitBillStatus>? SplitBills = null, bool CanUndoSplit = false, string? SplitKind = null);
 public sealed record BillQueuePage(IReadOnlyList<BillQueueItem> Items, int Offset, int Limit);
 
 public interface ISessionBillRequests
