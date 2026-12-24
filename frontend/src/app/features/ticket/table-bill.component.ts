@@ -700,7 +700,7 @@ export class TableBillComponent implements OnInit {
   private async finish(billId: string, target: PrintTarget | null) {
     if (target) await this.printReceipt(billId, target);
     await this.freeTable();
-    if (this.alive && this.justSettled()) this.armLeave();
+    if (this.alive && this.justSettled()) { this.settled.emit(); this.armLeave(); }
   }
 
   private armLeave() {
