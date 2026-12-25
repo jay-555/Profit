@@ -6,6 +6,7 @@ using Npgsql;
 using Xunit;
 
 /// <summary>The Bill step of the table ticket against a disposable database: one bill for every KOT on a table, paid and settled.</summary>
+[Collection(TenantBillSettings.Collection)]
 public sealed class TableBillIntegrationTests
 {
     [OrderDisposableFact]

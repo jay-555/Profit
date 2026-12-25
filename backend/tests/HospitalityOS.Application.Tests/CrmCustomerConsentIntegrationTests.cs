@@ -6,6 +6,7 @@ using Npgsql;
 using Xunit;
 
 /// <summary>CRM phase 4 against a disposable database with crm_customer_consent.sql applied: consent, export and erasure.</summary>
+[Collection(TenantBillSettings.Collection)]
 public sealed class CrmCustomerConsentIntegrationTests
 {
     [OrderDisposableFact]
