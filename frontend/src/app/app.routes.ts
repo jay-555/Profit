@@ -11,6 +11,13 @@ import { tenantGuard } from './core/tenant/tenant.guard';
 
 export const routes: Routes = [
   {
+    // Opened by guests from a table's QR code. No sign-in and no staff shell.
+    path: 'q/:token',
+    title: 'Menu',
+    loadComponent: () =>
+      import('./features/guest-order/guest-order.component').then((m) => m.GuestOrderComponent)
+  },
+  {
     path: 'login',
     canActivate: [guestGuard],
     loadComponent: () =>

@@ -34,7 +34,7 @@ import { QrCard, guestLink, opensOnGuestPhones, qrImage, qrSheetHtml } from './t
             <input type="checkbox" data-action="qr-enabled" [checked]="current.enabled" [disabled]="busy()" (change)="setEnabled($any($event.target))" />
             Let guests order from QR codes at this outlet
           </label>
-          <p class="book-note" role="note">The guest menu page arrives in the next update. Until then, a scanned code does not open a menu, so wait before putting codes on tables.</p>
+          <p class="book-note" role="note">Guests can see the menu and send orders, but the screen where staff accept them arrives in the next update. Wait for it before putting codes on tables.</p>
           <p class="book-note">Codes open {{ origin }}. If this address changes, print the codes again.</p>
           @if (!reachable) {
             <p class="desk-alert" role="status">Guests' phones cannot open this address. Open the app at its public web address before printing codes.</p>

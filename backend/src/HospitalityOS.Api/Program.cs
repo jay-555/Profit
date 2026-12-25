@@ -31,6 +31,8 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("pin", http => RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit=30, Window=TimeSpan.FromMinutes(1) }));
+    options.AddPolicy(GuestRateLimits.Read, http => GuestRateLimits.PerTable(http, permitsPerMinute: 120));
+    options.AddPolicy(GuestRateLimits.Order, http => GuestRateLimits.PerTable(http, permitsPerMinute: 10));
 });
 builder.Services.AddSingleton<HospitalityOS.Api.Authorization.CustomerLookupThrottle>();
 builder.Services.AddSignalR(options => {

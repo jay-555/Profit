@@ -27,4 +27,7 @@ public static class TableQrToken
     /// <summary>128 random bits as 22 characters that are safe in a web address.</summary>
     public static string New() =>
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(16)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    public static bool Valid(string? token) =>
+        token is { Length: 22 } && token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 }

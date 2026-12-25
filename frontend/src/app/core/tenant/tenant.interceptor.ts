@@ -1,13 +1,14 @@
 import { HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { environment } from '../../../environments/environment';
+import { isStaffApiUrl } from '../http/public-api';
 import { TenantService } from './tenant.service';
 
 /**
  * Attaches X-Tenant-Id to outgoing .NET API requests when an active tenant is selected.
  */
 export const tenantInterceptor: HttpInterceptorFn = (req, next) => {
-  if (!req.url.startsWith(environment.apiBaseUrl)) {
+  if (!isStaffApiUrl(req.url)) {
     return next(req);
   }
 

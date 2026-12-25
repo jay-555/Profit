@@ -47,6 +47,7 @@ public static class DependencyInjection
         services.AddScoped<IReceiptPreferencesRepository, ReceiptPreferencesRepository>();
         services.AddScoped<HospitalityOS.Application.Abstractions.Menu.IOutletFavouritesRepository, OutletFavouritesRepository>();
         services.AddScoped<HospitalityOS.Application.Abstractions.Tenancy.ITableQrRepository, TableQrRepository>();
+        services.AddScoped<HospitalityOS.Application.Abstractions.Tenancy.IGuestOrderRepository, GuestOrderRepository>();
         services.AddScoped<IOutletCouponRepository, OutletCouponRepository>();
         services.AddScoped<IDiningSetupRepository, DiningSetupRepository>();
         services.AddScoped<ILiveDiningRepository, LiveDiningRepository>();
