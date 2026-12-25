@@ -1,4 +1,4 @@
-import { DESK_ACCESS, POS_ACCESS } from './core/auth/desk-access';
+import { DESK_ACCESS, GUEST_ORDER_ACCESS, POS_ACCESS } from './core/auth/desk-access';
 import { Routes } from '@angular/router';
 import { platformAdminGuard } from './core/admin/platform-admin.guard';
 import { authGuard } from './core/auth/auth.guard';
@@ -179,6 +179,11 @@ export const routes: Routes = [
         runGuardsAndResolvers: 'always',
         canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
         loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
+      },
+      {
+        path: 'guest-orders',
+        canActivate: [permissionGuard(...GUEST_ORDER_ACCESS), setupRequiredGuard],
+        loadComponent: () => import('./features/guest-orders/guest-orders.component').then(m => m.GuestOrdersComponent)
       },
       {
         path: 'print-station',

@@ -17,6 +17,9 @@ export const DESK_ACCESS = {
   team: 'members:read'
 } as const satisfies Record<string, Permission>;
 
+/** Accepting a guest's QR order sends it to the kitchen, so it needs the same rights as sending a KOT. */
+export const GUEST_ORDER_ACCESS = [DESK_ACCESS.orders, 'orders:create', 'kot:create'] as const satisfies readonly Permission[];
+
 export const POS_ACCESS = [DESK_ACCESS.orders, DESK_ACCESS.menu, DESK_ACCESS.liveTables] as const;
 
 // Waiter presentation is intentionally focused. This is not a route authorization rule.

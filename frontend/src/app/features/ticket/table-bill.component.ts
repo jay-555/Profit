@@ -15,6 +15,7 @@ import { BillRules, BillRulesService } from '../../core/tenant/bill-rules.servic
 import { BillDiscountComponent, TableDiscount } from './bill-discount.component';
 import { BillCouponComponent } from './bill-coupon.component';
 import { couponDiscount, couponLookupMessage, couponPreviewMessage, couponCodeOk } from './bill-coupon';
+import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { PaymentPreferences } from '../../core/tenant/payment-preferences.service';
 import { DigitalDesk, DigitalMethod, PayMethod, cardMethods, enabledPayMethods } from './digital-pay';
@@ -130,6 +131,10 @@ export const BILL_BLOCKERS: Record<string, string> = {
                   @if (canDiscount()) {
                     <app-bill-discount [current]="couponCode() ? null : discount()" [rules]="rules()" [unlimited]="unlimitedDiscount()" [busy]="busy()"
                       [message]="discountNote()" (changed)="applyDiscount($event)" />
+                  }
+                  @if (waitingGuestOrders(); as waiting) {
+                    <p class="tb-note" role="alert" data-note="guest-orders">{{ waiting === 1 ? '1 guest order' : waiting + ' guest orders' }} from this table still {{ waiting === 1 ? 'waits' : 'wait' }} for staff and will not be on this bill. Accept or decline {{ waiting === 1 ? 'it' : 'them' }} before you print.
+                      @if (guestOrders.canDecide()) { <a routerLink="/guest-orders">Review guest orders</a> }</p>
                   }
                   <p class="tb-muted">After you print the bill, items can no longer be added or cancelled on this table.</p>
                   <button type="button" class="tb-btn tb-primary" data-action="print-bill" [disabled]="busy()" (click)="printBill(true)">
@@ -293,6 +298,10 @@ export class TableBillComponent implements OnInit {
   readonly pendingItems = input(0);
   /** The table this session sits on, freed once the bill is settled. */
   readonly tableId = input<string | null>(null);
+  readonly guestOrders = inject(GuestOrdersService);
+  /** Orders these guests sent from the table's QR code that nobody has accepted yet. */
+  readonly waitingGuestOrders = computed(() => this.guestOrders.orders().filter(order =>
+    order.sessionId ? order.sessionId === this.session() : !!order.tableId && order.tableId === this.tableId()).length);
   /** A takeaway token is closed instead of a table once settled. */
   readonly takeaway = input(false);
   /** A delivery order is closed instead of a table once settled. */
@@ -618,6 +627,7 @@ export class TableBillComponent implements OnInit {
       if (receipt.status === 'waiting') { this.message.set(BILL_BLOCKERS['unserved']); this.stage.set('blocked'); return; }
       this.discount.set(null); this.discountNote.set(''); this.couponCode.set(null); this.couponNote.set('');
       void this.loadRules();
+      if (this.guestOrders.enabled()) void this.guestOrders.refresh();
       const preview = await this.post<BillPreview>('preview', { requestId: receipt.requestId, expectedRevision: estimate.revision });
       if (!this.alive) return;
       this.preview.set(preview); this.view.set(billView(preview.lines.map(l => l.line), preview.totals, null, null, preview.couponCode ?? null));

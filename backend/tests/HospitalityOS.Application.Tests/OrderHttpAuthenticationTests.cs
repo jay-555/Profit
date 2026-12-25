@@ -51,7 +51,7 @@ public sealed class OrderHttpAuthenticationTests
         };
     }
 
-    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null, string? fingerprintKey = null, IDiningTicketRepository? tickets = null, IApprovalPinVerifier? approvals = null, bool atomicFirstItem = false, bool unifiedDispatch = false, IOutletCouponRepository? coupons = null) : WebApplicationFactory<Program>
+    private sealed class Factory(string membershipRole = "owner", ILiveDiningRepository? live = null, IOrderRepository? orders = null, string? database = null, Func<bool>? accessAllowed = null, bool realtime = false, IKotRepository? kot = null, bool kotEnabled = false, bool? ordersEnabled = null, IBillingRepository? billing = null, bool billingEnabled = false, bool issuanceEnabled = false, IBillPaymentRepository? payments = null, bool paymentsEnabled = false, Func<Guid[]>? assignedOutlets = null, Func<IReadOnlyCollection<string>>? effectiveGrants = null, string? fingerprintKey = null, IDiningTicketRepository? tickets = null, IApprovalPinVerifier? approvals = null, bool atomicFirstItem = false, bool unifiedDispatch = false, IOutletCouponRepository? coupons = null, IGuestOrderDeskRepository? guestDesk = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -62,6 +62,7 @@ public sealed class OrderHttpAuthenticationTests
                 if (billing is not null) { services.RemoveAll<IBillingRepository>(); services.AddSingleton(billing); }
                 if (kot is not null) { services.RemoveAll<IKotRepository>(); services.AddSingleton(kot); }
                 if (tickets is not null) { services.RemoveAll<IDiningTicketRepository>(); services.AddSingleton(tickets); }
+                if (guestDesk is not null) { services.RemoveAll<IGuestOrderDeskRepository>(); services.AddSingleton(guestDesk); }
                 if (approvals is not null) { services.RemoveAll<IApprovalPinVerifier>(); services.AddSingleton(approvals); }
                 if (orders is not null)
                 {
@@ -1831,6 +1832,56 @@ public sealed class OrderHttpAuthenticationTests
         using var response=await client.PostAsJsonAsync(TicketRoute(Table)+"/rounds",SendBody(Guid.NewGuid(),true));
         Assert.Equal((HttpStatusCode)expected,response.StatusCode);
         Assert.Empty(tickets.Sends);
+    }
+
+    private sealed class RecordingGuestDesk(GuestDecisionResult? result = null) : IGuestOrderDeskRepository
+    {
+        public List<string> Calls { get; } = [];
+        public Task<GuestOrderDesk> WaitingAsync(Guid tenant, Guid outlet, Guid actor, CancellationToken ct)
+        { Calls.Add("list"); return Task.FromResult(new GuestOrderDesk(true, [])); }
+        public Task<GuestDecisionResult> AcceptAsync(Guid tenant, Guid outlet, Guid actor, Guid request, bool print, CancellationToken ct)
+        { Assert.Equal((Tenant, Outlet, Actor), (tenant, outlet, actor)); Calls.Add($"accept {request} {print}"); return Task.FromResult(result!); }
+        public Task<GuestDecisionResult> DeclineAsync(Guid tenant, Guid outlet, Guid actor, Guid request, string reason, CancellationToken ct)
+        { Assert.Equal((Tenant, Outlet, Actor), (tenant, outlet, actor)); Calls.Add($"decline {request} {reason}"); return Task.FromResult(result!); }
+    }
+    private const string GuestOrdersRoute = "/api/tenants/current/guest-orders";
+
+    [Fact]
+    public async Task GuestOrderDecisionsPassTheOrderAndAnswerWithTheVisitOrTheReason()
+    {
+        Guid order = Guid.NewGuid(), visit = Guid.NewGuid();
+        var desk = new RecordingGuestDesk(new(201, visit));
+        using var factory = new Factory("owner", ordersEnabled: true, kotEnabled: true, guestDesk: desk);
+        using var client = ScopedClient(factory);
+        using var accepted = await client.PostAsJsonAsync($"{GuestOrdersRoute}/{order}/accept", new { print = true });
+        Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
+        Assert.Equal(visit, (await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sessionId").GetGuid());
+        using var blank = await client.PostAsJsonAsync($"{GuestOrdersRoute}/{order}/decline", new { reason = "  " });
+        Assert.Equal(HttpStatusCode.BadRequest, blank.StatusCode);
+        Assert.Equal([$"accept {order} True"], desk.Calls);
+
+        var refusing = new RecordingGuestDesk(new(409, Error: "This order was already accepted.", Code: "already_accepted"));
+        using var other = new Factory("owner", ordersEnabled: true, kotEnabled: true, guestDesk: refusing);
+        using var otherClient = ScopedClient(other);
+        using var refused = await otherClient.PostAsJsonAsync($"{GuestOrdersRoute}/{order}/decline", new { reason = " Sold out " });
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("already_accepted", (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.Equal([$"decline {order} Sold out"], refusing.Calls);
+    }
+
+    [Theory]
+    [InlineData("viewer", true, 403, 403)]
+    [InlineData("owner", false, 503, 200)]
+    public async Task GuestOrdersAreRefusedBeforeTheRepository(string role, bool kotEnabled, int accept, int list)
+    {
+        var desk = new RecordingGuestDesk();
+        using var factory = new Factory(role, ordersEnabled: true, kotEnabled: kotEnabled, guestDesk: desk);
+        using var client = ScopedClient(factory);
+        using var accepted = await client.PostAsJsonAsync($"{GuestOrdersRoute}/{Guid.NewGuid()}/accept", new { print = false });
+        Assert.Equal((HttpStatusCode)accept, accepted.StatusCode);
+        using var listed = await client.GetAsync(GuestOrdersRoute);
+        Assert.Equal((HttpStatusCode)list, listed.StatusCode);
+        Assert.Empty(desk.Calls);
     }
 
     private sealed class FixedApprover(Guid? approver) : IApprovalPinVerifier

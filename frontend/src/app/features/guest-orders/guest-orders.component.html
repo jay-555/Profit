@@ -1,0 +1,61 @@
+<app-operations-header [outlet]="outletName()" heading="Guest orders" detail="Orders guests sent from the QR code on their table. Accept an order to send it to the kitchen."
+  action="Refresh" (refresh)="desk.refresh()" />
+@if (desk.failed()) {
+  <p class="desk-alert is-error" role="alert">Guest orders could not be checked. {{ desk.checkedAt() ? 'This list may be out of date.' : '' }} Trying again shortly.</p>
+}
+@if (desk.checkedAt() === null) {
+  @if (!desk.failed()) { <app-page-state kind="loading" heading="Loading guest orders…" /> }
+} @else if (!desk.enabled()) {
+  <app-page-state kind="empty" heading="QR ordering is off at this outlet" detail="An owner can turn it on in Setup, under Tables." />
+} @else if (!desk.orders().length) {
+  <app-page-state kind="empty" heading="No guest orders waiting" detail="New orders appear here on their own." />
+} @else {
+  <ul class="go-list">
+    @for (order of desk.orders(); track order.id) {
+      <li class="go-card" [attr.data-order]="order.id">
+        <header>
+          <h2>Table {{ order.tableLabel }}</h2>
+          <p>{{ order.sessionId ? 'Running table' : 'Accepting opens the table' }}</p>
+          <p class="go-wait" [class.is-late]="waitedMinutes(order) >= 5">{{ order.createdAt | date:'HH:mm':'+0530' }} · {{ waitedMinutes(order) ? waitedMinutes(order) + ' min ago' : 'just now' }}</p>
+        </header>
+        <ul class="go-lines">
+          @for (line of order.lines; track $index) {
+            <li>
+              <span><b>{{ line.quantity }} ×</b> {{ dish(line) }}
+                @if (line.optionNames.length) { <small>{{ line.optionNames.join(', ') }}</small> }
+                @if (line.notes) { <small class="go-note">Note: {{ line.notes }}</small> }
+              </span>
+              <span>{{ line.unitPrice * line.quantity | currency:'INR' }}</span>
+            </li>
+          }
+        </ul>
+        <p class="go-total"><span>Total before tax</span><strong>{{ order.subtotal | currency:'INR' }}</strong></p>
+        @if (order.problem) { <p class="desk-alert is-warning" role="note">{{ order.problem }}</p> }
+        @if (errors()[order.id]; as message) { <p class="desk-alert is-error" role="alert">{{ message }}</p> }
+        @if (declining() === order.id) {
+          <fieldset class="go-decline" [disabled]="busy() === order.id">
+            <legend>Tell the guest why</legend>
+            <div class="go-reasons">
+              @for (text of reasons; track text) {
+                <button type="button" class="ui-button" [attr.aria-pressed]="reason() === text" (click)="reason.set(text)">{{ text }}</button>
+              }
+            </div>
+            <label>Reason shown on the guest's phone
+              <input type="text" maxlength="300" [value]="reason()" (input)="reason.set($any($event.target).value)" />
+            </label>
+            <div class="go-actions">
+              <button type="button" class="ui-button" (click)="declining.set(null)">Back</button>
+              <button type="button" class="book-primary ui-danger" data-action="confirm-decline" [disabled]="!reason().trim()" (click)="decline(order)">Decline order</button>
+            </div>
+          </fieldset>
+        } @else {
+          <div class="go-actions">
+            <button type="button" class="ui-button" data-action="decline" [disabled]="!!busy()" (click)="startDecline(order)">Decline</button>
+            <button type="button" class="ui-button" data-action="accept-print" [disabled]="!!busy() || !!order.problem" (click)="accept(order, true)">Accept &amp; print KOT</button>
+            <button type="button" class="book-primary" data-action="accept" [disabled]="!!busy() || !!order.problem" (click)="accept(order, false)">{{ busy() === order.id ? 'Sending…' : 'Accept' }}</button>
+          </div>
+        }
+      </li>
+    }
+  </ul>
+}

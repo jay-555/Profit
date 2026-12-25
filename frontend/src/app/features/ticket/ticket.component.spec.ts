@@ -1,4 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
+import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -35,6 +36,7 @@ describe('Table ticket screen', () => {
     TestBed.configureTestingModule({
       imports: [TicketComponent],
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+        { provide: GuestOrdersService, useValue: { enabled: () => false, canDecide: () => false, orders: () => [] } },
         { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ sessionId: 's1' }), queryParamMap: convertToParamMap(query) }, paramMap: of(convertToParamMap({ sessionId: 's1' })), queryParamMap: of(convertToParamMap(query)) } },
         { provide: PermissionService, useValue: { hasAllPermissions: (p: string[]) => p.every(x => grants().includes(x)), hasPermission: (p: string) => grants().includes(p) } },
         { provide: TenantService, useValue: { activeTenant: () => ({ tenantId: 't' }) } },
