@@ -1,6 +1,7 @@
 export const environment = {
   production: true,
-  apiBaseUrl: 'https://api.hospitality-os.example.com/api',
+  // The API serves the app, so both share one address.
+  apiBaseUrl: '/api',
   supabase: {
     url: 'https://zrewafkyzkcprytihcpv.supabase.co',
     anonKey: 'YOUR_SUPABASE_ANON_KEY'
