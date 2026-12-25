@@ -4,6 +4,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DiningFloor } from '../../core/models/dining-setup.models';
 import { DiningSetupService } from '../../core/tenant/dining-setup.service';
+import { TableQrService } from '../../core/tenant/table-qr.service';
 import { TableSetupComponent } from './table-setup.component';
 
 describe('TableSetupComponent', () => {
@@ -35,6 +36,7 @@ describe('TableSetupComponent', () => {
       providers: [
         provideRouter([]),
         { provide: DiningSetupService, useValue: dining },
+        { provide: TableQrService, useValue: { get: () => Promise.resolve({ available: true, enabled: false, codes: [] }) } },
         {
           provide: OutletSelectionService,
           useValue: {
@@ -196,5 +198,13 @@ describe('TableSetupComponent', () => {
     dining.get.and.resolveTo(floor);
     await component.reload();
     expect(component.ready()).toBeTrue();
+  });
+
+  it('offers the QR code from the table menu once QR ordering is available', async () => {
+    dining.get.and.resolveTo(floor);
+    fixture.detectChanges();
+    for (let pass = 0; pass < 3; pass++) { await fixture.whenStable(); fixture.detectChanges(); }
+    const actions = Array.from(fixture.nativeElement.querySelectorAll('.table-card button')) as HTMLButtonElement[];
+    expect(actions.filter(action => action.textContent === 'QR code').length).toBe(2);
   });
 });

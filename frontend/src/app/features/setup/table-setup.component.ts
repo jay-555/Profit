@@ -6,6 +6,7 @@ import { FormsModule } from '@angular/forms';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { DiningArea, bulkPreview, floorTotals } from '../../core/models/dining-setup.models';
 import { DiningSetupService } from '../../core/tenant/dining-setup.service';
+import { TableQrSetupComponent } from './table-qr-setup.component';
 
 type SetupDialog =
   | { type: 'add-area' }
@@ -19,7 +20,7 @@ type SetupDialog =
 @Component({
   selector: 'app-table-setup',
   standalone: true,
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, TableQrSetupComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="book-page">
@@ -81,6 +82,7 @@ type SetupDialog =
           <p class="book-note">Add an area such as Ground Floor or Rooftop, then add the tables in it.</p>
         </section>
       } @else {
+        <app-table-qr-setup #qr [outletId]="outletId()" [outletName]="outletName()" [areas]="areas()" />
         <h2 class="desk-section-title">Dining areas</h2>
         <label>Find dining areas or tables
           <input class="desk-input" type="search" [ngModel]="search()" (ngModelChange)="search.set($event)" placeholder="Area name or table number" />
@@ -125,6 +127,7 @@ type SetupDialog =
                     <summary [attr.aria-label]="'Actions for table ' + table.label">···</summary>
                     <div class="table-menu-panel">
                       <button type="button" (click)="openEditTable(area.id, table)">Edit</button>
+                      @if (qr.setup()?.available) { <button type="button" (click)="qr.openTable(table)">QR code</button> }
                       <button type="button" (click)="openDeleteTable(table)">Delete</button>
                     </div>
                   </details>
@@ -311,6 +314,7 @@ export class TableSetupComponent implements OnInit {
       area.tables.some(table => table.label.toLowerCase().includes(query)));
   });
   readonly totals = computed(() => floorTotals(this.areas()));
+  readonly outletName = computed(() => this.outlets().find(outlet => outlet.id === this.outletId())?.name ?? '');
 
   areaName = '';
   tableAreaId = '';

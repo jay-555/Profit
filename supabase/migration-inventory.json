@@ -173,6 +173,12 @@
       "files": ["aggregator_orders.sql"],
       "requires": ["open-items", "delivery"],
       "runner": "scripts/rehearse-aggregator-orders-ci.sh"
+    },
+    {
+      "id": "qr-ordering",
+      "files": ["qr_ordering.sql"],
+      "requires": ["aggregator-orders"],
+      "runner": "scripts/rehearse-qr-ordering-ci.sh"
     }
   ],
   "excluded": [
