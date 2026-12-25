@@ -5,7 +5,6 @@ using HospitalityOS.Application.Employees;
 using HospitalityOS.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Npgsql;
 
 namespace HospitalityOS.Api.Controllers;
 
@@ -35,12 +34,7 @@ public sealed class EmployeeInvitationsController(ITenantContext tenant,ICurrent
         if(tenant.TenantId is not Guid id)return BadRequest();
         if(!config.GetValue<bool>("EmployeeInvitations:IntentEnabled"))
             return Problem(statusCode:503,detail:"Employee invitation preparation is not enabled.");
-        try{return StatusCode(201,await service.CreateAsync(id,actor,input,ct));}
-        catch(EmployeeInvitationException e){return Problem(statusCode:e.Status,detail:e.Message);}
-        catch(PostgresException e) when(e.SqlState=="42P01" || e.SqlState=="3F000")
-        {return Problem(statusCode:503,detail:"Employee invitation schema is not installed.");}
-        catch(PostgresException e) when(e.SqlState=="23505")
-        {return Problem(statusCode:409,detail:"An invitation already exists. Refresh before retrying.");}
+        return StatusCode(201,await service.CreateAsync(id,actor,input,ct));
     }
 
     [HttpGet]
@@ -50,10 +44,7 @@ public sealed class EmployeeInvitationsController(ITenantContext tenant,ICurrent
         if(tenant.TenantId is not Guid id)return BadRequest();
         if(!config.GetValue<bool>("EmployeeInvitations:IntentEnabled"))
             return Problem(statusCode:503,detail:"Employee invitation preparation is not enabled.");
-        try{return Ok(await service.ListAsync(id,actor,offset,limit,ct));}
-        catch(EmployeeInvitationException e){return Problem(statusCode:e.Status,detail:e.Message);}
-        catch(PostgresException e) when(e.SqlState=="42P01" || e.SqlState=="3F000")
-        {return Problem(statusCode:503,detail:"Employee invitation schema is not installed.");}
+        return Ok(await service.ListAsync(id,actor,offset,limit,ct));
     }
 
     public sealed record SendRequest(long Version);
@@ -66,12 +57,7 @@ public sealed class EmployeeInvitationsController(ITenantContext tenant,ICurrent
         if(!config.GetValue<bool>("EmployeeInvitations:IntentEnabled") ||
            !config.GetValue<bool>("EmployeeInvitations:DeliveryEnabled"))
             return Problem(statusCode:503,detail:"Employee invitation delivery is not enabled.");
-        try{return Ok(await delivery.SendAsync(tenantId,actor,id,request.Version,ct));}
-        catch(EmployeeInvitationException e){return Problem(statusCode:e.Status,detail:e.Message);}
-        catch(RoleMutationException e){return Problem(statusCode:e.Status,detail:e.Message);}
-        catch(MembershipMutationConflictException){return Problem(statusCode:409,detail:"Tenant changed. Reconcile invitation status.");}
-        catch(PostgresException e) when(e.SqlState=="42P01" || e.SqlState=="3F000")
-        {return Problem(statusCode:503,detail:"Employee invitation schema is not installed.");}
+        return Ok(await delivery.SendAsync(tenantId,actor,id,request.Version,ct));
     }
 
     [HttpPost("{id:guid}/cancel")]
@@ -84,11 +70,7 @@ public sealed class EmployeeInvitationsController(ITenantContext tenant,ICurrent
         if(tenant.TenantId is not Guid tenantId)return BadRequest();
         if(!config.GetValue<bool>("EmployeeInvitations:IntentEnabled"))return Problem(statusCode:503,detail:"Employee invitations are disabled.");
         var action=Request.Path.Value?.Split('/').LastOrDefault()??"";
-        try{return Ok(await lifecycle.ChangeInvitationAsync(tenantId,actor,id,request.Version,action,ct));}
-        catch(EmployeeInvitationException e){return Problem(statusCode:e.Status,detail:e.Message);}
-        catch(RoleMutationException){return Problem(statusCode:409,detail:"Invitation role changed.");}
-        catch(PostgresException e) when(e.SqlState=="42P01"||e.SqlState=="3F000")
-        {return Problem(statusCode:503,detail:"Employee invitation schema is not installed.");}
+        return Ok(await lifecycle.ChangeInvitationAsync(tenantId,actor,id,request.Version,action,ct));
     }
 
     [HttpGet("{id:guid}/history")]
@@ -97,9 +79,6 @@ public sealed class EmployeeInvitationsController(ITenantContext tenant,ICurrent
         if(!user.IsAuthenticated||user.UserId is not Guid actor)return Unauthorized();
         if(tenant.TenantId is not Guid tenantId)return BadRequest();
         if(!config.GetValue<bool>("EmployeeInvitations:IntentEnabled"))return Problem(statusCode:503,detail:"Employee invitations are disabled.");
-        try{return Ok(await lifecycle.InvitationHistoryAsync(tenantId,actor,id,ct));}
-        catch(EmployeeInvitationException e){return Problem(statusCode:e.Status,detail:e.Message);}
-        catch(PostgresException e) when(e.SqlState=="42P01"||e.SqlState=="3F000")
-        {return Problem(statusCode:503,detail:"Employee invitation schema is not installed.");}
+        return Ok(await lifecycle.InvitationHistoryAsync(tenantId,actor,id,ct));
     }
 }

@@ -8,6 +8,7 @@ using HospitalityOS.Application.Migrations;
 using HospitalityOS.Infrastructure;
 using HospitalityOS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -20,7 +21,26 @@ if (!string.IsNullOrWhiteSpace(databaseConnection)
         databaseConnection + ";Maximum Pool Size=8;Timeout=15;Connection Idle Lifetime=20";
 }
 
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .ConfigureApiBehaviorOptions(options =>
+    {
+        options.InvalidModelStateResponseFactory = context =>
+        {
+            var problem = new ValidationProblemDetails(context.ModelState)
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "Validation failed",
+                Detail = "One or more fields are invalid. Check your input and try again.",
+                Instance = context.HttpContext.Request.Path
+            };
+            problem.Extensions["errorCode"] = "validation_failed";
+            problem.Extensions["traceId"] = System.Diagnostics.Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
+            return new BadRequestObjectResult(problem)
+            {
+                ContentTypes = { "application/problem+json" }
+            };
+        };
+    });
 builder.Services.AddAuthentication().AddScheme<AuthenticationSchemeOptions,StaffPinHandler>(StaffPinHandler.NameKey,_=>{});
 builder.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
     options.ForwardDefaultSelector = http => StaffPinHandler.Bearer(http).StartsWith("Bearer pin_",StringComparison.Ordinal)
@@ -28,6 +48,31 @@ builder.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.Authenticatio
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode=429;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        var problem = new Microsoft.AspNetCore.Mvc.ProblemDetails
+        {
+            Status = StatusCodes.Status429TooManyRequests,
+            Title = "Too many requests",
+            Detail = "Too many requests. Please wait a moment and try again.",
+            Instance = context.HttpContext.Request.Path
+        };
+        problem.Extensions["errorCode"] = "rate_limited";
+        var problemService = context.HttpContext.RequestServices.GetService<IProblemDetailsService>();
+        if (problemService is not null)
+        {
+            await problemService.TryWriteAsync(new ProblemDetailsContext
+            {
+                HttpContext = context.HttpContext,
+                ProblemDetails = problem
+            });
+        }
+        else
+        {
+            await context.HttpContext.Response.WriteAsJsonAsync(problem, cancellationToken: cancellationToken);
+        }
+    };
     options.AddPolicy("pin", http => RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit=30, Window=TimeSpan.FromMinutes(1) }));
@@ -65,6 +110,49 @@ builder.Services.AddProblemDetails(options =>
     options.CustomizeProblemDetails = ctx =>
     {
         ctx.ProblemDetails.Extensions.TryAdd("traceId", System.Diagnostics.Activity.Current?.Id ?? ctx.HttpContext.TraceIdentifier);
+        var status = ctx.ProblemDetails.Status ?? ctx.HttpContext.Response.StatusCode;
+        if (status >= 400)
+        {
+            if (string.IsNullOrWhiteSpace(ctx.ProblemDetails.Type))
+            {
+                ctx.ProblemDetails.Type = $"https://httpstatuses.io/{status}";
+            }
+            if (!ctx.ProblemDetails.Extensions.ContainsKey("errorCode"))
+            {
+                ctx.ProblemDetails.Extensions["errorCode"] = status switch
+                {
+                    StatusCodes.Status400BadRequest => "bad_request",
+                    StatusCodes.Status401Unauthorized => "authentication_required",
+                    StatusCodes.Status403Forbidden => "access_denied",
+                    StatusCodes.Status404NotFound => "not_found",
+                    StatusCodes.Status405MethodNotAllowed => "method_not_allowed",
+                    StatusCodes.Status409Conflict => "conflict",
+                    StatusCodes.Status415UnsupportedMediaType => "unsupported_media_type",
+                    StatusCodes.Status422UnprocessableEntity => "validation_failed",
+                    StatusCodes.Status429TooManyRequests => "rate_limited",
+                    StatusCodes.Status503ServiceUnavailable => "service_unavailable",
+                    _ when status >= 500 => "unexpected_error",
+                    _ => "request_error"
+                };
+            }
+            if (string.IsNullOrWhiteSpace(ctx.ProblemDetails.Detail))
+            {
+                ctx.ProblemDetails.Detail = status switch
+                {
+                    StatusCodes.Status400BadRequest => "The request could not be processed. Check your input and try again.",
+                    StatusCodes.Status401Unauthorized => "Your session has expired or you are not signed in. Please sign in again.",
+                    StatusCodes.Status403Forbidden => "You do not have permission to perform this action.",
+                    StatusCodes.Status404NotFound => "The requested resource could not be found.",
+                    StatusCodes.Status405MethodNotAllowed => "This action is not supported for this endpoint.",
+                    StatusCodes.Status409Conflict => "This request conflicts with the current state. Refresh and try again.",
+                    StatusCodes.Status415UnsupportedMediaType => "The request content type is not supported.",
+                    StatusCodes.Status429TooManyRequests => "Too many requests. Please wait a moment and try again.",
+                    StatusCodes.Status503ServiceUnavailable => "The service is temporarily unavailable. Please try again shortly.",
+                    _ when status >= 500 => "Something went wrong on our end. Please try again.",
+                    _ => null
+                };
+            }
+        }
     };
 });
 
@@ -124,6 +212,7 @@ if (builder.Configuration.GetValue("Database:AutoMigrate", false))
 }
 
 app.UseExceptionHandler();
+app.UseStatusCodePages();
 
 if (app.Environment.IsDevelopment())
 {
@@ -141,7 +230,11 @@ app.Use(async (context,next) =>
 {
     if (context.Items.ContainsKey(StaffPinHandler.ScopeDenied))
     {
-        await Results.Problem(statusCode:403, detail:"Choose an assigned restaurant and outlet.").ExecuteAsync(context);
+        await Results.Problem(
+            statusCode: 403,
+            title: "Access denied",
+            detail: "Choose an assigned restaurant and outlet.",
+            extensions: new Dictionary<string, object?> { ["errorCode"] = "outlet_scope_denied" }).ExecuteAsync(context);
         return;
     }
     await next(context);

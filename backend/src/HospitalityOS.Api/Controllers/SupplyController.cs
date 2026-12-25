@@ -5,7 +5,6 @@ using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Npgsql;
 
 namespace HospitalityOS.Api.Controllers;
 
@@ -27,7 +26,7 @@ public sealed class SupplyController(ITenantContext tenant, IOutletContext outle
         Run(async scope =>
         {
             if (request.OperationId == Guid.Empty || request.Reference?.Length > 120 ||
-                !Valid(request, scope.OutletId)) return BadRequest(new { detail = "Check the supplier, items, quantities and destination." });
+                !Valid(request, scope.OutletId)) return Problem(statusCode: 400, detail: "Check the supplier, items, quantities and destination.");
             await repository.Apply(scope, request, ct);
             return NoContent();
         });
@@ -51,12 +50,6 @@ public sealed class SupplyController(ITenantContext tenant, IOutletContext outle
     private async Task<IActionResult> Run(Func<SupplyScope, Task<IActionResult>> operation)
     {
         if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
-        try { return await operation(new(t, o, u)); }
-        catch (LiveDiningAccessException) { return Forbid(); }
-        catch (SupplyConflict e) { return Problem(statusCode: 409, detail: e.Message); }
-        catch (PostgresException e) when (e.SqlState is "42P01" or "42703" or "42883")
-        {
-            return Problem(statusCode: 503, detail: "Purchasing is not installed in this environment.");
-        }
+        return await operation(new(t, o, u));
     }
 }

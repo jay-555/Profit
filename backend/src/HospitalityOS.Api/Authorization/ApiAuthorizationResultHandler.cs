@@ -29,16 +29,15 @@ public sealed class ApiAuthorizationResultHandler : IAuthorizationMiddlewareResu
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             context.Response.Headers.TryAdd("WWW-Authenticate", "Bearer");
-            await context.Response.WriteAsJsonAsync(
-                new ProblemDetails
-                {
-                    Status = StatusCodes.Status401Unauthorized,
-                    Title = "Session expired or missing",
-                    Detail = "Your session has expired or you are not signed in. Please sign in again.",
-                    Instance = context.Request.Path,
-                    Extensions = { ["errorCode"] = "authentication_required" }
-                },
-                cancellationToken: context.RequestAborted);
+            var problem = new ProblemDetails
+            {
+                Status = StatusCodes.Status401Unauthorized,
+                Title = "Session expired or missing",
+                Detail = "Your session has expired or you are not signed in. Please sign in again.",
+                Instance = context.Request.Path,
+                Extensions = { ["errorCode"] = "authentication_required" }
+            };
+            await WriteProblemAsync(context, problem);
             return;
         }
 
@@ -56,19 +55,33 @@ public sealed class ApiAuthorizationResultHandler : IAuthorizationMiddlewareResu
             };
 
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            await context.Response.WriteAsJsonAsync(
-                new ProblemDetails
-                {
-                    Status = StatusCodes.Status403Forbidden,
-                    Title = "Access denied",
-                    Detail = detail,
-                    Instance = context.Request.Path,
-                    Extensions = { ["errorCode"] = errorCode }
-                },
-                cancellationToken: context.RequestAborted);
+            var problem = new ProblemDetails
+            {
+                Status = StatusCodes.Status403Forbidden,
+                Title = "Access denied",
+                Detail = detail,
+                Instance = context.Request.Path,
+                Extensions = { ["errorCode"] = errorCode }
+            };
+            await WriteProblemAsync(context, problem);
             return;
         }
 
         await _fallback.HandleAsync(next, context, policy, authorizeResult);
+    }
+
+    private static async Task WriteProblemAsync(HttpContext context, ProblemDetails problem)
+    {
+        var problemService = context.RequestServices.GetService<IProblemDetailsService>();
+        if (problemService is not null)
+        {
+            await problemService.TryWriteAsync(new ProblemDetailsContext
+            {
+                HttpContext = context,
+                ProblemDetails = problem
+            });
+            return;
+        }
+        await context.Response.WriteAsJsonAsync(problem, cancellationToken: context.RequestAborted);
     }
 }

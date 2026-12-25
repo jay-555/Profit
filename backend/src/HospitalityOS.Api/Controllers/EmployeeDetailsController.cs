@@ -5,7 +5,6 @@ using HospitalityOS.Application.Employees;
 using HospitalityOS.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Npgsql;
 
 namespace HospitalityOS.Api.Controllers;
 [ApiController]
@@ -20,9 +19,7 @@ public sealed class EmployeeDetailsController(ITenantContext tenant,ICurrentUser
         if(!user.IsAuthenticated||user.UserId is not Guid actor)return Unauthorized();
         if(tenant.TenantId is not Guid id)return BadRequest();
         if(!config.GetValue<bool>("EmployeeInvitations:IntentEnabled"))return Problem(statusCode:503,detail:"Employee history is not enabled.");
-        try{return Ok(await repository.MemberHistoryAsync(id,actor,memberId,ct));}
-        catch(EmployeeInvitationException e){return Problem(statusCode:e.Status,detail:e.Message);}
-        catch(PostgresException e) when(e.SqlState=="42P01"||e.SqlState=="3F000"){return Problem(statusCode:503,detail:"Employee history schema is not installed.");}
+        return Ok(await repository.MemberHistoryAsync(id,actor,memberId,ct));
     }
     [HttpGet]
     public Task<IActionResult> Get(Guid memberId,CancellationToken ct)=>Execute(memberId,null,ct);
@@ -33,8 +30,6 @@ public sealed class EmployeeDetailsController(ITenantContext tenant,ICurrentUser
         if(!user.IsAuthenticated||user.UserId is not Guid actor)return Unauthorized();
         if(tenant.TenantId is not Guid id)return BadRequest();
         if(!config.GetValue<bool>("EmployeeInvitations:IntentEnabled"))return Problem(statusCode:503,detail:"Employee details are not enabled.");
-        try{return Ok(input is null?await repository.GetDetailsAsync(id,actor,memberId,ct):await repository.UpdateDetailsAsync(id,actor,memberId,input,ct));}
-        catch(EmployeeInvitationException e){return Problem(statusCode:e.Status,detail:e.Message);}
-        catch(PostgresException e) when(e.SqlState=="42P01"||e.SqlState=="3F000"){return Problem(statusCode:503,detail:"Employee details schema is not installed.");}
+        return Ok(input is null?await repository.GetDetailsAsync(id,actor,memberId,ct):await repository.UpdateDetailsAsync(id,actor,memberId,input,ct));
     }
 }

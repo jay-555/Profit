@@ -24,7 +24,7 @@ public sealed class OutletResolutionMiddleware(RequestDelegate next)
 
         if (http.User.Identity?.IsAuthenticated != true)
         {
-            await Reject(http, 401, "Authentication required.");
+            await Reject(http, 401, "Session expired or missing", "Your session has expired or you are not signed in. Please sign in again.", "authentication_required");
             return;
         }
         var headerValues = http.Request.Headers[HeaderName].ToArray();
@@ -36,12 +36,12 @@ public sealed class OutletResolutionMiddleware(RequestDelegate next)
         var isOwner = tenant.MembershipRole == AppRoles.Owner;
         if (!tenant.HasTenant || (!isOwner && (!requirement.AllowAssigned || user.UserId is null)))
         {
-            await Reject(http, 403, "Outlet access denied.");
+            await Reject(http, 403, "Access denied", "You do not have access to this outlet workspace.", "outlet_access_denied");
             return;
         }
         if (!OutletSelection.TryParse(headerValues, out var id))
         {
-            await Reject(http, 400, "Select a valid outlet.");
+            await Reject(http, 400, "Invalid outlet", "Select a valid outlet.", "invalid_outlet_header");
             return;
         }
 
@@ -49,7 +49,7 @@ public sealed class OutletResolutionMiddleware(RequestDelegate next)
             await menu.GetOutletsAsync(tenant.TenantId.Value, http.RequestAborted));
         if (!available.Any(o => o.Id == id))
         {
-            await Reject(http, 403, "Outlet access denied.");
+            await Reject(http, 403, "Access denied", "You do not have access to this outlet workspace.", "outlet_access_denied");
             return;
         }
 
@@ -59,7 +59,7 @@ public sealed class OutletResolutionMiddleware(RequestDelegate next)
                 tenant.TenantId.Value, user.UserId!.Value, id, http.RequestAborted);
             if (access is null)
             {
-                await Reject(http, 403, "Outlet access denied.");
+                await Reject(http, 403, "Access denied", "You do not have access to this outlet workspace.", "outlet_access_denied");
                 return;
             }
             tenant.SetEffectivePermissions(requirement.RequireTenantGrant
@@ -71,10 +71,27 @@ public sealed class OutletResolutionMiddleware(RequestDelegate next)
         await next(http);
     }
 
-    private static Task Reject(HttpContext http, int status, string detail)
+    private static async Task Reject(HttpContext http, int status, string title, string detail, string errorCode)
     {
         http.Response.StatusCode = status;
-        return http.Response.WriteAsJsonAsync(new ProblemDetails { Status = status, Detail = detail },
-            cancellationToken: http.RequestAborted);
+        var problem = new ProblemDetails
+        {
+            Status = status,
+            Title = title,
+            Detail = detail,
+            Instance = http.Request.Path,
+            Extensions = { ["errorCode"] = errorCode }
+        };
+        var problemService = http.RequestServices.GetService<IProblemDetailsService>();
+        if (problemService is not null)
+        {
+            await problemService.TryWriteAsync(new ProblemDetailsContext
+            {
+                HttpContext = http,
+                ProblemDetails = problem
+            });
+            return;
+        }
+        await http.Response.WriteAsJsonAsync(problem, cancellationToken: http.RequestAborted);
     }
 }

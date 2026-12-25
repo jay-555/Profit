@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Text.Json;
 using HospitalityOS.Application.Abstractions.Admin;
+using HospitalityOS.Application.Abstractions.Inventory;
 using HospitalityOS.Application.Abstractions.Tenancy;
+using HospitalityOS.Application.DTOs.Menu;
+using HospitalityOS.Application.Employees;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Npgsql;
@@ -75,7 +78,9 @@ public sealed class ApiExceptionHandler(
     public static (int Status, string Title, string Detail, string ErrorCode, bool IsServerFault) MapException(Exception exception) =>
         exception switch
         {
-            PostgresException pg when pg.SqlState == PostgresErrorCodes.UndefinedTable || pg.SqlState == PostgresErrorCodes.UndefinedColumn =>
+            PostgresException pg when pg.SqlState is PostgresErrorCodes.UndefinedTable
+                or PostgresErrorCodes.UndefinedColumn
+                or PostgresErrorCodes.InvalidSchemaName =>
                 (StatusCodes.Status503ServiceUnavailable,
                  "Database schema unavailable",
                  "Required database tables or columns are missing. Ensure pending migrations are applied and retry.",
@@ -94,6 +99,13 @@ public sealed class ApiExceptionHandler(
                  "Invalid reference",
                  "The referenced record does not exist or cannot be removed while other records depend on it.",
                  "reference_constraint",
+                 false),
+
+            PostgresException pg when pg.SqlState == PostgresErrorCodes.NotNullViolation =>
+                (StatusCodes.Status400BadRequest,
+                 "Missing required value",
+                 "A required field is missing. Please check your input and try again.",
+                 "missing_required_value",
                  false),
 
             PostgresException pg when pg.SqlState == PostgresErrorCodes.CheckViolation || pg.SqlState == PostgresErrorCodes.InvalidTextRepresentation =>
@@ -131,6 +143,13 @@ public sealed class ApiExceptionHandler(
                  "malformed_request",
                  false),
 
+            ArgumentException =>
+                (StatusCodes.Status400BadRequest,
+                 "Invalid request",
+                 "One or more request values are invalid. Check your input and try again.",
+                 "invalid_request",
+                 false),
+
             LiveDiningAccessException =>
                 (StatusCodes.Status403Forbidden,
                  "Access denied",
@@ -145,24 +164,52 @@ public sealed class ApiExceptionHandler(
                  "live_dining_unavailable",
                  true),
 
+            EmployeeInvitationException invEx =>
+                (invEx.Status,
+                 "Invitation error",
+                 SafeDetail(invEx.Message, "Unable to process the employee invitation. Please try again."),
+                 "invitation_error",
+                 invEx.Status >= 500),
+
+            SupplyConflict supplyEx =>
+                (StatusCodes.Status409Conflict,
+                 "Supply conflict",
+                 SafeDetail(supplyEx.Message, "This supply operation conflicts with the current inventory state. Refresh and try again."),
+                 "supply_conflict",
+                 false),
+
+            CatalogIdentityException =>
+                (StatusCodes.Status409Conflict,
+                 "Catalog conflict",
+                 "This menu item or modifier could not be matched. Refresh and try again.",
+                 "catalog_identity_conflict",
+                 false),
+
+            OpenPriceUnavailableException =>
+                (StatusCodes.Status503ServiceUnavailable,
+                 "Feature unavailable",
+                 "Open-price items are not available yet. Please try again later.",
+                 "open_price_unavailable",
+                 true),
+
             RoleMutationException roleEx =>
                 (roleEx.Status,
                  "Role update rejected",
-                 roleEx.Message,
+                 SafeDetail(roleEx.Message, "The role update could not be completed."),
                  "role_mutation_error",
-                 false),
+                 roleEx.Status >= 500),
 
             MembershipMutationConflictException conflictEx =>
                 (StatusCodes.Status409Conflict,
                  "Membership conflict",
-                 conflictEx.Message,
+                 SafeDetail(conflictEx.Message, "Membership changed. Refresh and try again."),
                  "membership_conflict",
                  false),
 
             SupabaseAdminException authEx =>
                 (authEx.StatusCode,
                  "Account provisioning failed",
-                 authEx.Message,
+                 SafeDetail(authEx.Message, "Unable to complete account provisioning right now. Please try again."),
                  "auth_provisioning_error",
                  authEx.StatusCode >= 500),
 
@@ -173,4 +220,7 @@ public sealed class ApiExceptionHandler(
                  "unexpected_error",
                  true)
         };
+
+    private static string SafeDetail(string? message, string fallback) =>
+        string.IsNullOrWhiteSpace(message) ? fallback : message;
 }

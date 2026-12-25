@@ -5,8 +5,11 @@ using HospitalityOS.Api.Controllers;
 using HospitalityOS.Api.Middleware;
 using HospitalityOS.Application.Abstractions.Admin;
 using HospitalityOS.Application.Abstractions.Authentication;
+using HospitalityOS.Application.Abstractions.Inventory;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Application.Billing;
+using HospitalityOS.Application.DTOs.Menu;
+using HospitalityOS.Application.Employees;
 using HospitalityOS.Domain.Constants;
 using HospitalityOS.Infrastructure.Authentication;
 using HospitalityOS.Infrastructure.Options;
@@ -25,8 +28,10 @@ public class ApiExceptionHandlerTests
     [Theory]
     [InlineData(PostgresErrorCodes.UndefinedTable, 503, "schema_unavailable")]
     [InlineData(PostgresErrorCodes.UndefinedColumn, 503, "schema_unavailable")]
+    [InlineData(PostgresErrorCodes.InvalidSchemaName, 503, "schema_unavailable")]
     [InlineData(PostgresErrorCodes.UniqueViolation, 409, "duplicate_record")]
     [InlineData(PostgresErrorCodes.ForeignKeyViolation, 400, "reference_constraint")]
+    [InlineData(PostgresErrorCodes.NotNullViolation, 400, "missing_required_value")]
     [InlineData(PostgresErrorCodes.CheckViolation, 400, "invalid_value")]
     [InlineData(PostgresErrorCodes.SerializationFailure, 409, "concurrent_conflict")]
     [InlineData("55000", 409, "immutable_record")]
@@ -54,6 +59,29 @@ public class ApiExceptionHandlerTests
         Assert.Equal(500, unknown.Status);
         Assert.Equal("Something went wrong on our end. Please try again.", unknown.Detail);
         Assert.DoesNotContain("secret", unknown.Detail);
+
+        var arg = ApiExceptionHandler.MapException(new ArgumentOutOfRangeException("internalParamName", "raw range failure"));
+        Assert.Equal(400, arg.Status);
+        Assert.Equal("invalid_request", arg.ErrorCode);
+        Assert.DoesNotContain("internalParamName", arg.Detail);
+
+        var invite = ApiExceptionHandler.MapException(new EmployeeInvitationException(409, "An invitation is already active."));
+        Assert.Equal(409, invite.Status);
+        Assert.Equal("invitation_error", invite.ErrorCode);
+        Assert.Equal("An invitation is already active.", invite.Detail);
+
+        var supply = ApiExceptionHandler.MapException(new SupplyConflict("Purchase order has already been received."));
+        Assert.Equal(409, supply.Status);
+        Assert.Equal("supply_conflict", supply.ErrorCode);
+        Assert.Equal("Purchase order has already been received.", supply.Detail);
+
+        var catalog = ApiExceptionHandler.MapException(new CatalogIdentityException());
+        Assert.Equal(409, catalog.Status);
+        Assert.Equal("catalog_identity_conflict", catalog.ErrorCode);
+
+        var openPrice = ApiExceptionHandler.MapException(new OpenPriceUnavailableException());
+        Assert.Equal(503, openPrice.Status);
+        Assert.Equal("open_price_unavailable", openPrice.ErrorCode);
     }
 
     [Fact]

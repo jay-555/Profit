@@ -36,7 +36,8 @@ public sealed class TenantResolutionMiddleware
                     context,
                     StatusCodes.Status400BadRequest,
                     "Invalid Tenant Header",
-                    $"Header '{TenantHeaderName}' must be a valid UUID.");
+                    $"Header '{TenantHeaderName}' must be a valid UUID.",
+                    "invalid_tenant_header");
                 return;
             }
 
@@ -51,7 +52,8 @@ public sealed class TenantResolutionMiddleware
                     context,
                     StatusCodes.Status403Forbidden,
                     "Tenant Access Denied",
-                    "You do not have active membership in the requested tenant.");
+                    "You do not have active membership in the requested tenant.",
+                    "tenant_access_denied");
                 return;
             }
 
@@ -66,18 +68,32 @@ public sealed class TenantResolutionMiddleware
         await _next(context);
     }
 
-    private static Task WriteProblemAsync(
+    private static async Task WriteProblemAsync(
         HttpContext context,
         int statusCode,
         string title,
-        string detail)
+        string detail,
+        string errorCode)
     {
         context.Response.StatusCode = statusCode;
-        return context.Response.WriteAsJsonAsync(new ProblemDetails
+        var problem = new ProblemDetails
         {
             Status = statusCode,
             Title = title,
-            Detail = detail
-        });
+            Detail = detail,
+            Instance = context.Request.Path,
+            Extensions = { ["errorCode"] = errorCode }
+        };
+        var problemService = context.RequestServices.GetService<IProblemDetailsService>();
+        if (problemService is not null)
+        {
+            await problemService.TryWriteAsync(new ProblemDetailsContext
+            {
+                HttpContext = context,
+                ProblemDetails = problem
+            });
+            return;
+        }
+        await context.Response.WriteAsJsonAsync(problem, cancellationToken: context.RequestAborted);
     }
 }
