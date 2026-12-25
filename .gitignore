@@ -88,3 +88,6 @@ Profit-*-logins.txt
 *.tfstate.*
 *.tfvars
 *.tfvars.json
+
+# Live server settings
+deploy/.env
