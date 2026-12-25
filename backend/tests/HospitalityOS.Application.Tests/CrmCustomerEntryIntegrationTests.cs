@@ -6,6 +6,7 @@ using Npgsql;
 using Xunit;
 
 /// <summary>CRM phase 1 against a disposable database with crm_customer_entry.sql applied: the customer on the ticket and on the bill.</summary>
+[Collection(TenantBillSettings.Collection)]
 public sealed class CrmCustomerEntryIntegrationTests
 {
     [OrderDisposableFact]

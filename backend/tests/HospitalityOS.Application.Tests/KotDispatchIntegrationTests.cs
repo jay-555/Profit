@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Xunit;
 
+[Collection(TenantBillSettings.Collection)]
 public sealed class KotDispatchIntegrationTests
 {
     [OrderDisposableFact]

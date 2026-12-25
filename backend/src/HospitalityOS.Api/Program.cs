@@ -103,7 +103,8 @@ builder.Services
     .AddApplication()
     .AddInfrastructure(builder.Configuration)
     .AddApiAuthorization()
-    .AddFrontendCors(builder.Configuration);
+    .AddFrontendCors(builder.Configuration)
+    .AddHostedApp();
 
 var app = builder.Build();
 
@@ -134,6 +135,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseHostedAppFiles();
 app.UseRouting();
 app.UseCors(CorsExtensions.FrontendPolicyName);
 app.UseRateLimiter();
@@ -164,6 +166,7 @@ app.Use(async (context,next) =>
         await context.RequestServices.GetRequiredService<HospitalityOS.Api.Realtime.LiveTableNotifier>().RefreshAccessAsync(id);
 });
 app.MapControllers();
+app.MapHostedApp();
 app.MapHub<HospitalityOS.Api.Realtime.LiveTablesHub>("/hubs/live-tables", options =>
 {
     options.CloseOnAuthenticationExpiration = true;

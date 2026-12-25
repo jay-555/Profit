@@ -6,6 +6,7 @@ using Npgsql;
 using Xunit;
 
 /// <summary>CRM phase 2 against a disposable database with crm_customer_profiles.sql applied: the Customers page, profile, bills and edits.</summary>
+[Collection(TenantBillSettings.Collection)]
 public sealed class CrmCustomerProfilesIntegrationTests
 {
     [OrderDisposableFact]

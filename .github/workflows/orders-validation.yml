@@ -45,6 +45,7 @@ jobs:
           if-no-files-found: error
       - run: npm run build
       - run: npm test
+      - run: node --test scripts/set-supabase-key.test.mjs
   backend:
     runs-on: ubuntu-latest
     defaults:
@@ -64,3 +65,15 @@ jobs:
           name: backend-test-results
           path: backend/**/TestResults/*.trx
           if-no-files-found: warn
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the release image and check that it serves the app and the API
+        run: |
+          key="e30.$(printf '{"role":"anon"}' | base64 -w0 | tr -d '=').fixture"
+          docker build --build-arg SUPABASE_ANON_KEY="$key" -t hospitality-os .
+          docker run -d --name app -p 8080:8080 -e ConnectionStrings__DefaultConnection="Host=127.0.0.1;Port=1;Database=fixture;Username=fixture" hospitality-os
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8080/health
+          curl -fsS http://localhost:8080/login | grep -q '<app-root>'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/tenants/current/guest-orders)" = 401
