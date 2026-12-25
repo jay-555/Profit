@@ -82,6 +82,17 @@ public sealed class GuestOrderDeskIntegrationTests
             Assert.Equal("occupied", await Sql("SELECT status FROM public.live_dining_tables WHERE table_id=@d", ("d", seven)));
             Assert.Equal("Less spicy", await Sql("SELECT notes FROM public.restaurant_order_items WHERE order_id=@r AND menu_item_id=@n", ("r", first), ("n", naan)));
             Assert.Equal("accepted", await GuestSees(seven, first));
+
+            // The kitchen screen and the slip say it came from a table code. A round staff type in does not.
+            var kitchen = new KotRepository(configuration);
+            async Task<bool> MarkedInKitchen(Guid order) => Assert.IsType<KotDetail>((await kitchen.DetailAsync(tenant, outlet, owner,
+                (Guid)(await Sql("SELECT id FROM public.restaurant_kot_tickets WHERE order_id=@r", ("r", order)))!, ct)).Data).GuestQr;
+            Assert.True(await MarkedInKitchen(first));
+            Assert.True(Assert.Single((await new KotPrintRepository(configuration).QueueAsync(tenant, outlet, owner, 10, ct)).Slips!).GuestQr);
+            var typed = Guid.NewGuid();
+            Assert.Equal(201, (await ((IDiningTicketRepository)desk).SendRoundAsync(tenant, outlet, owner, visit,
+                new(typed, [new(Guid.NewGuid(), dal, null, [], 1, null)], 240m, false), ct)).StatusCode);
+            Assert.False(await MarkedInKitchen(typed));
             Assert.Empty((await desk.WaitingAsync(tenant, outlet, owner, ct)).Orders);
             Assert.Equal("already_accepted", (await desk.DeclineAsync(tenant, outlet, owner, first, "Too late", ct)).Code);
 
@@ -106,7 +117,7 @@ public sealed class GuestOrderDeskIntegrationTests
             await Sql("UPDATE public.menu_items SET base_price=60,is_available=false WHERE id=@n", ("n", naan));
             Assert.Equal("item_unavailable", (await Accept(stale)).Code);
             await Sql("UPDATE public.menu_items SET is_available=true WHERE id=@n", ("n", naan));
-            Assert.Equal(2L, await Count("restaurant_orders"));
+            Assert.Equal(3L, await Count("restaurant_orders"));
 
             // Declining tells the guest why. It cannot be accepted afterwards.
             Assert.Equal(200, (await desk.DeclineAsync(tenant, outlet, manager, stale, "Naan is sold out", ct)).StatusCode);
@@ -144,7 +155,7 @@ public sealed class GuestOrderDeskIntegrationTests
             await Assert.ThrowsAsync<LiveDiningAccessException>(() => desk.DeclineAsync(tenant, outlet, viewer, late, "No", ct));
             await Assert.ThrowsAsync<LiveDiningAccessException>(() => desk.WaitingAsync(tenant, outlet, viewer, ct));
             Assert.Equal(404, (await Accept(Guid.NewGuid())).StatusCode);
-            Assert.Equal((2L, 2L), (await Count("restaurant_orders"), await Count("restaurant_kot_tickets")));
+            Assert.Equal((3L, 3L), (await Count("restaurant_orders"), await Count("restaurant_kot_tickets")));
         }
         finally
         {

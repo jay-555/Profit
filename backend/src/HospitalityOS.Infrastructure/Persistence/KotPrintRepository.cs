@@ -18,8 +18,8 @@ public sealed class KotPrintRepository(IConfiguration configuration) : IKotPrint
             await c.OpenAsync(ct);
             await using var tx = await c.BeginTransactionAsync(ct);
             await LiveDiningRepository.Authorize(c, tx, tenant, outlet, actor, Permissions.KotRead, ct);
-            var heads = new List<(Guid Job, string Kind, int Attempt, Guid Ticket, DateTimeOffset At, string Station, int Number, string Tables, Guid Operation, string? Waiter)>();
-            await using (var cmd = Sql(c, tx, tenant, outlet, """
+            var heads = new List<(Guid Job, string Kind, int Attempt, Guid Ticket, DateTimeOffset At, string Station, int Number, string Tables, Guid Operation, string? Waiter, bool GuestQr)>();
+            await using (var cmd = Sql(c, tx, tenant, outlet, $"""
                 SELECT j.id,j.kind,j.attempt,j.ticket_id,j.created_at,t.station_name,
                   (SELECT count(*) FROM public.restaurant_orders x WHERE x.session_id=o.session_id AND x.tenant_id=o.tenant_id AND x.outlet_id=o.outlet_id
                      AND x.status<>'draft' AND (x.created_at,x.id)<=(o.created_at,o.id))::int,
@@ -38,7 +38,8 @@ public sealed class KotPrintRepository(IConfiguration configuration) : IKotPrint
                     (SELECT COALESCE(NULLIF(btrim(pr.full_name),''), NULLIF(btrim(pr.email),''), initcap(replace(m.role,'_',' ')))
                      FROM public.tenant_members m LEFT JOIN public.profiles pr ON pr.id=m.user_id
                      WHERE m.id=NULLIF(to_jsonb(s)->>'waiter_member_id','')::uuid AND m.tenant_id=s.tenant_id)
-                  ELSE NULL END
+                  ELSE NULL END,
+                  {OrderRepository.FromGuestQrSql("o")}
                 FROM public.restaurant_kot_print_jobs j
                 JOIN public.restaurant_kot_tickets t ON t.id=j.ticket_id AND t.tenant_id=j.tenant_id AND t.outlet_id=j.outlet_id
                 JOIN public.restaurant_orders o ON o.id=t.order_id AND o.tenant_id=t.tenant_id AND o.outlet_id=t.outlet_id
@@ -51,7 +52,7 @@ public sealed class KotPrintRepository(IConfiguration configuration) : IKotPrint
                 """, ("limit", Math.Clamp(limit, 1, 50))))
             await using (var rd = await cmd.ExecuteReaderAsync(ct))
                 while (await rd.ReadAsync(ct))
-                    heads.Add((rd.GetGuid(0), rd.GetString(1), rd.GetInt32(2), rd.GetGuid(3), rd.GetFieldValue<DateTimeOffset>(4), rd.GetString(5), rd.GetInt32(6), rd.GetString(7), rd.GetGuid(8), rd.IsDBNull(9) ? null : rd.GetString(9)));
+                    heads.Add((rd.GetGuid(0), rd.GetString(1), rd.GetInt32(2), rd.GetGuid(3), rd.GetFieldValue<DateTimeOffset>(4), rd.GetString(5), rd.GetInt32(6), rd.GetString(7), rd.GetGuid(8), rd.IsDBNull(9) ? null : rd.GetString(9), rd.GetBoolean(10)));
             var slips = new List<PrintSlip>();
             foreach (var h in heads)
             {
@@ -71,7 +72,7 @@ public sealed class KotPrintRepository(IConfiguration configuration) : IKotPrint
                 await using var rd = await cmd.ExecuteReaderAsync(ct);
                 while (await rd.ReadAsync(ct))
                     lines.Add(new(rd.GetInt32(0), rd.GetString(1), rd.IsDBNull(2) ? null : rd.GetString(2), rd.IsDBNull(3) ? null : rd.GetString(3), Modifiers(rd.GetString(4))));
-                slips.Add(new(h.Job, h.Kind, h.Attempt, h.Ticket, h.Number, h.Station, h.Tables, h.At, lines, h.Waiter));
+                slips.Add(new(h.Job, h.Kind, h.Attempt, h.Ticket, h.Number, h.Station, h.Tables, h.At, lines, h.Waiter, h.GuestQr));
             }
             return new(200, slips);
         }

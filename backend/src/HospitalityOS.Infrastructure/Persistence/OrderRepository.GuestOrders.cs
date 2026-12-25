@@ -8,6 +8,18 @@ namespace HospitalityOS.Infrastructure.Persistence;
 /// <summary>Staff side of table QR orders. An accepted order is sent exactly like a round staff typed in themselves.</summary>
 public sealed partial class OrderRepository : IGuestOrderDeskRepository
 {
+    /// <summary>Reason kept on the confirmed event of a round that a guest ordered from a table code.</summary>
+    private const string GuestQrReason = "guest_qr";
+
+    /// <summary>
+    /// True when the order in <paramref name="order"/> came from a table QR code. It reads the order's own history,
+    /// so the kitchen keeps working on a database without the QR ordering tables.
+    /// </summary>
+    internal static string FromGuestQrSql(string order) => $"""
+        EXISTS (SELECT 1 FROM public.restaurant_order_events e WHERE e.order_id = {order}.id AND e.tenant_id = {order}.tenant_id
+                AND e.outlet_id = {order}.outlet_id AND e.event_type = 'confirmed' AND e.reason = '{GuestQrReason}')
+        """;
+
     private sealed record GuestRequest(string Status, Guid? Session, Guid? Table, decimal Subtotal, string? Problem);
 
     /// <summary>
@@ -100,7 +112,7 @@ public sealed partial class OrderRepository : IGuestOrderDeskRepository
             // The guest agreed to these prices, so the round is refused if the menu now gives another total.
             var round = new SendRoundRequest(request, await GuestLinesAsync(c, tx, tenant, outlet, request, ct), order.Subtotal, print);
             var result = await SendInTransactionAsync(c, tx, tenant, outlet, actor, order.Session ?? Guid.Empty,
-                order.Session is null ? order.Table : null, round, ct);
+                order.Session is null ? order.Table : null, round, ct, GuestQrReason);
             if (result.StatusCode != 201 || result.Ticket is not { } ticket) return GuestRefusal(result);
 
             await using var accept = Scoped(c, tx, tenant, outlet, """

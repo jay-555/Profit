@@ -152,5 +152,6 @@ describe('Kitchen card headings', () => {
     expect(kitchenCardTitle(1, 'Token 7')).toBe('KOT #1 · Token 7');
     expect(kitchenPlaceHeading('Delivery 3')).toBe('Delivery 3');
     expect(kitchenCardTitle(2, 'Delivery 3')).toBe('KOT #2 · Delivery 3');
+    expect(kitchenCardTitle(4, '7', true)).toBe('KOT #4 · Table 7 · QR');
   });
 });
