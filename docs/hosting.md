@@ -31,6 +31,25 @@ Without the forwarded headers setting, the server sees every visitor as the prox
 - Allow WebSockets for `/hubs/` if live updates are switched on.
 - After the first release, add the web address in Supabase under Authentication, URL Configuration, so that password reset links open the live app.
 
+## On a VPS
+
+`deploy/` holds everything for a single server: `compose.yml` runs the app behind Caddy, which gets and renews the `https` certificate, and `release.sh` builds and releases. The server needs Docker with the Compose plugin, git, and ports 80 and 443 free. 4 GB of memory is the size to plan for, because the build runs on the server too.
+
+1. Point the domain's A record at the server.
+2. Clone the repository and copy `deploy/.env.example` to `deploy/.env`. Fill it in, then run `chmod 600 deploy/.env`.
+3. Run `deploy/release.sh`.
+
+| Command | What it does |
+|---|---|
+| `deploy/release.sh` | Pulls the current branch, builds and releases it. Goes back by itself if the new release does not start |
+| `deploy/release.sh back` | Goes back to the release before. It does not undo database changes |
+| `docker compose -f deploy/compose.yml logs -f app` | Shows the server's log |
+| `docker compose -f deploy/compose.yml up -d` | Applies a changed `deploy/.env` |
+
+A release restarts the app, so expect a short break. Release outside service hours.
+
+If the server already runs another web server on ports 80 and 443, leave Caddy out and have that web server pass the domain to the app instead.
+
 ## Local development
 
 Nothing changes. Without a built app in `wwwroot`, the API serves only the API.

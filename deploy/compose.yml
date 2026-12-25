@@ -1,0 +1,32 @@
+# The live server: the app and API behind Caddy, which gets and renews the https certificate. See docs/hosting.md.
+name: hospitality-os
+services:
+  app:
+    image: hospitality-os:${IMAGE_TAG:-current}
+    build:
+      context: ..
+      args:
+        SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?Set it in deploy/.env}
+    env_file: .env
+    environment:
+      # Only Caddy can reach the app, so its record of the visitor's address can be trusted.
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      Database__AutoMigrate: "false"
+    # No published port: Docker opens published ports past the server's own firewall.
+    expose: ["8080"]
+    restart: unless-stopped
+    logging: &logging
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+
+  caddy:
+    image: caddy:2
+    command: caddy reverse-proxy --from ${APP_DOMAIN:?Set it in deploy/.env} --to app:8080
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy-data:/data"]
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  # Holds the certificate. Deleting it makes Caddy ask for a new one, and the number of requests is limited.
+  caddy-data:
