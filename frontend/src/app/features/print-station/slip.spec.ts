@@ -15,6 +15,10 @@ describe('Kitchen slip', () => {
     expect(slipHtml(slip({ tables: 'Delivery 1 · Asha Verma · 12 MG Road, Jaipur' }))).toContain('Delivery 1 · Asha Verma · 12 MG Road, Jaipur');
     expect(slipHtml(slip({ tables: 'Delivery 1 · Asha Verma · 12 MG Road, Jaipur' }))).not.toContain('Table Delivery');
   });
+  it('says when guests ordered from the table QR code', () => {
+    expect(slipHtml(slip({ guestQr: true }))).toContain('QR order');
+    expect(slipHtml(slip())).not.toContain('QR order');
+  });
   it('is loud about a cancelled slip', () => {
     const html = slipHtml(slip({ kind: 'cancelled' }));
     expect(html).toContain('CANCELLED - DO NOT MAKE');

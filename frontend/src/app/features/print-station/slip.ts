@@ -2,7 +2,7 @@
 export interface SlipLine { quantity: number; name: string; variant: string | null; notes: string | null; modifiers: string[]; }
 export interface PrintSlip {
   jobId: string; kind: 'kot' | 'cancelled' | string; attempt: number; ticketId: string; kotNumber: number;
-  stationName: string; tables: string; createdAt: string; lines: SlipLine[]; waiterName?: string | null;
+  stationName: string; tables: string; createdAt: string; lines: SlipLine[]; waiterName?: string | null; guestQr?: boolean;
 }
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
@@ -46,6 +46,7 @@ export function slipHtml(slip: PrintSlip, time: Date = new Date(slip.createdAt))
     <h1>${escapeHtml(slip.stationName)}</h1>
     ${cancelled ? '<div class="banner">*** CANCELLED - DO NOT MAKE ***</div>' : ''}
     <div class="meta"><span>KOT #${slip.kotNumber}</span><span>${escapeHtml(slipPlace(slip.tables))}</span><span>${escapeHtml(stamp)}</span></div>
+    ${slip.guestQr === true ? '<div class="sub">QR order</div>' : ''}
     ${slip.waiterName ? `<div class="sub">Waiter ${escapeHtml(slip.waiterName)}</div>` : ''}
     ${lines}
     <div class="foot">${slip.attempt > 1 ? 'REPRINT · ' : ''}${cancelled ? 'Cancelled items' : 'Kitchen order'}</div>

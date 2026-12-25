@@ -48,7 +48,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
     }
 
     /// <summary>Opens the table if needed and sends the round. The caller holds the catalog and outlet locks and commits.</summary>
-    private async Task<SendRoundResult> SendInTransactionAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,Guid session,Guid? table,SendRoundRequest request,CancellationToken ct)
+    private async Task<SendRoundResult> SendInTransactionAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,Guid session,Guid? table,SendRoundRequest request,CancellationToken ct,string reason="sent_round")
     {
         var order=request.RoundId;
         if(table is not null){
@@ -129,7 +129,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
 
         await using(var confirm=new NpgsqlBatch(c,tx)){
             confirm.BatchCommands.Add(Step("UPDATE public.restaurant_orders SET status='confirmed',version=1,updated_at=now() WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND status='draft' AND version=0"));
-            confirm.BatchCommands.Add(EventStep(1,"confirmed","sent_round"));
+            confirm.BatchCommands.Add(EventStep(1,"confirmed",reason));
             await confirm.ExecuteNonQueryAsync(ct);
             // The event row is discarded with the transaction when the update missed.
             if(confirm.BatchCommands[0].RecordsAffected!=1) return new(409,Error:"This round changed while sending. Send again.",Code:"round_conflict");

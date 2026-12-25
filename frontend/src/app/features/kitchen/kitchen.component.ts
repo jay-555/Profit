@@ -17,7 +17,7 @@ import { elapsedLabel } from '../live-tables/session-summary';
 type Status='queued'|'preparing'|'ready'|'served';
 export const KITCHEN_LANE_LABELS:Record<Status,string>={queued:'New',preparing:'Cooking',ready:'Ready',served:'Served'};
 type Line={id:string;itemName:string;variantName:string|null;quantity:number;notes:string|null;modifiers:{groupName:string;optionName:string}[]};
-export type KitchenDetail={ticket:KitchenTicket;orderId:string;sessionId:string;lines:Line[];placeLabel?:string|null;kotNumber:number;sentAt:string};
+export type KitchenDetail={ticket:KitchenTicket;orderId:string;sessionId:string;lines:Line[];placeLabel?:string|null;kotNumber:number;sentAt:string;guestQr?:boolean};
 /** Table name or takeaway token, in the words staff use on the KOT slip. */
 export function kitchenPlaceHeading(placeLabel:string|null|undefined):string{
   const raw=(placeLabel??'').trim();
@@ -29,9 +29,9 @@ export function kitchenPlaceHeading(placeLabel:string|null|undefined):string{
   if(/^table\s+/i.test(raw)||raw.toLowerCase()==='dine-in')return raw.replace(/^table/i,'Table');
   return 'Table '+raw;
 }
-export function kitchenCardTitle(kotNumber:number,placeLabel:string|null|undefined):string{
+export function kitchenCardTitle(kotNumber:number,placeLabel:string|null|undefined,guestQr=false):string{
   const place=kitchenPlaceHeading(placeLabel);
-  return place?`KOT #${kotNumber} · ${place}`:`KOT #${kotNumber}`;
+  return [`KOT #${kotNumber}`,place,guestQr?'QR':''].filter(Boolean).join(' · ');
 }
 type Page={tickets:KitchenTicket[];hasMore:boolean;offset:number;limit:number};
 @Component({
@@ -105,7 +105,7 @@ export class KitchenComponent {
  }
  laneLabel(lane:Status):string{return KITCHEN_LANE_LABELS[lane];}
  visible(lane:Status){return this.rows().filter(d=>d.ticket.status===lane&&(!this.station()||d.ticket.stationId===this.station()));}
- cardTitle(d:KitchenDetail){return kitchenCardTitle(d.kotNumber,d.placeLabel);}
+ cardTitle(d:KitchenDetail){return kitchenCardTitle(d.kotNumber,d.placeLabel,d.guestQr===true);}
  waitingLabel(d:KitchenDetail){return elapsedLabel(d.sentAt,this.clock());}
  private headers(s:NonNullable<ReturnType<typeof this.scope>>){return {'X-Tenant-Id':s.tenantId,'X-Outlet-Id':s.outletId};}
  async page(lane:Status,delta:number){if(this.busy()||this.loading()||(delta>0&&!this.more()[lane]))return;this.rows.set([]);this.offsets.update(o=>({...o,[lane]:Math.max(0,o[lane]+delta*20)}));await this.refresh();}

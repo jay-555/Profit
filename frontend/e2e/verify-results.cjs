@@ -29,7 +29,8 @@ const baseline={
  'split-bill.spec.cjs':['split bill choice is separate from payment shares','equal-portion split creates separate numbered bills','item split assigns quantities to separate bills','table stays occupied until every split bill is settled'],
  'aggregator-orders.spec.cjs':['aggregator order appears in the queue with channel, alert, accept and unmapped flag','channel sales appear on Reports'],
  'table-qr.spec.cjs':['owner turns on QR ordering, views, replaces and prints table codes','a cashier cannot open Table Setup'],
- 'guest-order.spec.cjs':['guest scans a table code, orders without signing in and sees staff accept','a changed menu asks the guest to check the order again','a signed-in owner opening a guest link sends no staff details, and an unknown code is explained']
+ 'guest-order.spec.cjs':['guest scans a table code, orders without signing in and sees staff accept','a changed menu asks the guest to check the order again','a signed-in owner opening a guest link sends no staff details, and an unknown code is explained'],
+ 'guest-orders-desk.spec.cjs':['staff are alerted to a guest order, accept it and see it marked in the kitchen','staff decline a guest order with a reason, and a bill already printed leaves only Decline','the bill warns a cashier about guest orders nobody has accepted']
 };
 const report=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 assert.deepEqual(report.errors,[],'Runner errors');
