@@ -239,7 +239,8 @@ BEGIN
   RETURN result;
  END IF;
  IF NOT EXISTS(SELECT FROM public.dining_sessions WHERE id=visit AND closed_at IS NULL)
-  OR NOT EXISTS(SELECT FROM public.dining_session_table_assignments WHERE session_id=visit AND released_at IS NULL)
+  OR (NOT EXISTS(SELECT FROM public.dining_session_table_assignments WHERE session_id=visit AND released_at IS NULL)
+   AND NOT EXISTS(SELECT FROM public.dining_sessions WHERE id=visit AND service_mode IN ('takeaway','delivery')))
   OR EXISTS(SELECT FROM public.session_settlements WHERE bill_id=invoice) THEN RETURN NULL; END IF;
  PERFORM 1 FROM public.restaurant_orders WHERE session_id=visit ORDER BY id FOR UPDATE;
  PERFORM 1 FROM public.restaurant_bills WHERE id=invoice AND session_id=visit AND superseded_at IS NULL FOR UPDATE;
