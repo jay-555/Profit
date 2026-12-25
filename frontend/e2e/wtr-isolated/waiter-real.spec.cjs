@@ -114,7 +114,10 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   execFileSync('psql',['-X','-v','ON_ERROR_STOP=1','-c',"UPDATE public.outlet_variant_overrides SET price_override=190 WHERE variant_id='79100000-0000-0000-0000-000000000001'"]);
   console.log('[WTR acceptance] stale outlet price');
   await custom.getByRole('button',{name:'Cancel'}).click();
-  await page.getByRole('button',{name:'Refresh',exact:true}).click();
+  // Dishes stay tappable with the old prices while the menu reloads, so wait for the new prices first.
+  const refresh=page.getByRole('button',{name:'Refresh',exact:true});
+  const newPrices=page.waitForResponse(response=>response.url().endsWith('/orders/effective-prices'));
+  await refresh.click();await newPrices;await expect(refresh).toBeEnabled();
   await expect(coffee).toBeEnabled();await coffee.click();
   await custom.getByLabel(/Large/).check();await custom.getByLabel(/Extra milk/).check();
   await expect(custom).toContainText('₹190');
