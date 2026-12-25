@@ -1,7 +1,7 @@
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { catchError, from, switchMap, throwError } from 'rxjs';
-import { environment } from '../../../environments/environment';
+import { isStaffApiUrl } from '../http/public-api';
 import { AuthService } from './auth.service';
 
 /**
@@ -9,7 +9,7 @@ import { AuthService } from './auth.service';
  * and signs out on 401 Unauthorized responses.
  */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
-  if (!req.url.startsWith(environment.apiBaseUrl)) {
+  if (!isStaffApiUrl(req.url)) {
     return next(req);
   }
 

@@ -2,7 +2,7 @@ import { HttpContextToken, HttpErrorResponse, HttpInterceptorFn } from '@angular
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { catchError, finalize, throwError } from 'rxjs';
-import { environment } from '../../../environments/environment';
+import { isStaffApiUrl } from './public-api';
 import { LoadingService } from './loading.service';
 
 export interface ApiErrorInfo {
@@ -178,7 +178,7 @@ export function apiFailureReason(error: unknown): string {
  * Tracks global loading state for API requests and handles 403 unauthorized responses.
  */
 export const errorInterceptor: HttpInterceptorFn = (req, next) => {
-  if (!req.url.startsWith(environment.apiBaseUrl)) {
+  if (!isStaffApiUrl(req.url)) {
     return next(req);
   }
 

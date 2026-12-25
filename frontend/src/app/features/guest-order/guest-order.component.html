@@ -1,0 +1,119 @@
+<main class="guest">
+  @if (menu(); as menu) {
+    <header class="guest-head">
+      <div>
+        <h1>{{ menu.restaurantName }}</h1>
+        @if (menu.outletName !== menu.restaurantName) { <p>{{ menu.outletName }}</p> }
+      </div>
+      <p class="guest-table">Table {{ menu.tableLabel }}</p>
+    </header>
+  }
+
+  @if (orders().length) {
+    <section aria-labelledby="guest-orders">
+      <h2 id="guest-orders">Your orders</h2>
+      <ul class="guest-orders" aria-live="polite">
+        @for (order of orders(); track order.id) {
+          <li [attr.data-status]="order.status">
+            <p class="guest-status">{{ statusText[order.status] }}
+              @if (order.declineReason) { {{ order.declineReason }} }</p>
+            <p>
+              @for (line of order.lines; track $index) {
+                <span>{{ line.quantity }} × {{ line.itemName }}@if (choices(line); as text) { ({{ text }})}</span>
+              }
+            </p>
+            <p>Total {{ order.subtotal | currency: (menu()?.currency ?? 'INR') }}</p>
+          </li>
+        }
+      </ul>
+    </section>
+  }
+
+  @if (loadError(); as error) {
+    <section class="guest-note" role="alert">
+      <p>{{ error }}</p>
+      <button type="button" class="ui-button" (click)="loadMenu()">Try again</button>
+    </section>
+  } @else if (!menu()) {
+    <p class="guest-note" role="status">Loading the menu…</p>
+  }
+  @if (notice(); as text) { <p class="guest-note" role="status">{{ text }}</p> }
+
+  @if (menu(); as menu) {
+    @if (menu.orderingNote) { <p class="guest-note" role="status">{{ menu.orderingNote }}</p> }
+    @if (!menu.categories.length) {
+      <p class="guest-note">No dishes are available right now. Please ask a staff member.</p>
+    } @else {
+      <div class="guest-tools">
+        <input type="search" aria-label="Search the menu" placeholder="Search the menu" [value]="search()" (input)="search.set($any($event.target).value)" />
+        <label><input type="checkbox" [checked]="vegOnly()" (change)="vegOnly.set($any($event.target).checked)" /> Veg only</label>
+      </div>
+      <nav class="guest-categories" aria-label="Menu sections">
+        @for (category of categories(); track category.id) {
+          <button type="button" (click)="showCategory(category.id)">{{ category.name }}</button>
+        }
+      </nav>
+      @for (category of categories(); track category.id) {
+        <section class="guest-category" [id]="'guest-category-' + category.id" [attr.aria-labelledby]="'guest-heading-' + category.id">
+          <h2 [id]="'guest-heading-' + category.id">{{ category.name }}</h2>
+          <ul>
+            @for (item of category.items; track item.id) {
+              <li>
+                <div>
+                  <h3><i class="guest-diet" [attr.data-diet]="item.dietaryType" role="img" [attr.aria-label]="dietLabel(item.dietaryType)"></i>{{ item.name }}</h3>
+                  @if (item.isBestseller) { <p class="guest-best">Bestseller</p> }
+                  @if (item.description) { <p>{{ item.description }}</p> }
+                  <p class="guest-price">
+                    @if (item.variants.length > 1) { From }
+                    {{ (item.variants.length ? lowestPrice(item) : item.price) | currency: menu.currency }}
+                  </p>
+                </div>
+                <button type="button" class="ui-button" [disabled]="!canOrder()" [attr.aria-label]="'Add ' + item.name" (click)="pick(item)">
+                  Add @if (inCart().get(item.id); as count) { <b>{{ count }}</b> }
+                </button>
+              </li>
+            }
+          </ul>
+        </section>
+      } @empty {
+        <p class="guest-note">No dishes match. Clear the search or the veg filter.</p>
+      }
+      <p class="guest-foot">Taxes are added to the bill where they apply.</p>
+    }
+  }
+</main>
+
+@if (count()) {
+  <button type="button" class="guest-bar" (click)="openCart()">
+    <span>{{ count() }} {{ count() === 1 ? 'item' : 'items' }} · {{ total() | currency: menu()!.currency }}</span>
+    <b>View order</b>
+  </button>
+}
+
+<app-guest-dish [item]="choosing()" [currency]="menu()?.currency ?? 'INR'" (added)="add($event)" (closed)="choosing.set(null)" />
+
+<app-modal [open]="cartOpen()" heading="Your order" (closed)="closeCart()">
+  @if (sendError(); as error) { <p class="guest-error" role="alert">{{ error }}</p> }
+  <ul class="guest-cart">
+    @for (row of lines(); track $index) {
+      <li>
+        <div class="guest-cart-line">
+          <div><b>{{ row.name }}</b> @if (row.choices) { <small>{{ row.choices }}</small> }</div>
+          <div class="guest-stepper" role="group" [attr.aria-label]="'Quantity of ' + row.name">
+            <button type="button" [attr.aria-label]="'One less ' + row.name" [disabled]="sending()" (click)="changeQuantity(row.line, row.line.quantity - 1)">−</button>
+            <span>{{ row.line.quantity }}</span>
+            <button type="button" [attr.aria-label]="'One more ' + row.name" [disabled]="sending() || row.line.quantity >= maxQuantity" (click)="changeQuantity(row.line, row.line.quantity + 1)">+</button>
+          </div>
+          <span class="guest-cart-total">{{ row.total | currency: menu()!.currency }}</span>
+        </div>
+        <input type="text" [attr.aria-label]="'Note for ' + row.name" placeholder="Note for the kitchen (optional)" [attr.maxlength]="maxNotes"
+          [value]="row.line.notes ?? ''" [disabled]="sending()" (change)="changeNotes(row.line, $any($event.target).value)" />
+      </li>
+    }
+  </ul>
+  <p class="guest-sum"><span>Total</span><b>{{ total() | currency: (menu()?.currency ?? 'INR') }}</b></p>
+  <p>Taxes are added to the bill where they apply. Staff accept your order before it goes to the kitchen.</p>
+  <button modal-actions type="button" class="book-primary" [disabled]="sending() || !lines().length || !canOrder()" (click)="send()">
+    {{ sending() ? 'Sending…' : 'Send order' }}
+  </button>
+</app-modal>

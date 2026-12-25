@@ -27,6 +27,7 @@ required = {
     "OpenItemSendsToTheChosenStationAndAppearsInSales",
     "SimulatedAggregatorOrderIsAcceptedMappedAndReported",
     "TableCodesAreCreatedOnceReplacedAndScopedToTheOutlet",
+    "GuestSeesTheOutletMenuAndSendsAnOrderForStaffToAccept",
 }
 root = ET.parse(sys.argv[1]).getroot()
 rows = root.findall(".//{*}UnitTestResult")
