@@ -7,6 +7,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { RestaurantShellComponent } from './restaurant-shell.component';
+import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
 import { ReadyAlertsService } from '../../core/tenant/ready-alerts.service';
 
 @Component({ standalone: true, changeDetection: ChangeDetectionStrategy.Eager, template: '' })
@@ -15,6 +16,7 @@ class RouteStubComponent {}
 describe('RestaurantShellComponent', () => {
   const choiceKey = 'hospitality_os_sidebar_mode';
   const readyCount = signal<number | null>(null);
+  const guestOrders = { enabled: signal(false), canDecide: signal(true), orders: signal<{ tableLabel: string }[]>([]) };
 
   function setWidth(width: number): void {
     const getter = Object.getOwnPropertyDescriptor(window, 'innerWidth')?.get as jasmine.Spy | undefined;
@@ -35,6 +37,7 @@ describe('RestaurantShellComponent', () => {
     TestBed.configureTestingModule({
       imports: [RestaurantShellComponent],
       providers: [
+        { provide: GuestOrdersService, useValue: guestOrders },
         { provide: ReadyAlertsService, useValue: { readyCount: readyCount, readyMore: signal(false) } },
         provideRouter([{ path: 'live-tables', component: RouteStubComponent }, { path: 'pos', component: RouteStubComponent }, { path: 'ticket/session/:id', component: RouteStubComponent }, { path: 'setup', component: RouteStubComponent }, { path: 'setup/general', component: RouteStubComponent }]),
         PermissionService,
@@ -95,6 +98,22 @@ describe('RestaurantShellComponent', () => {
     fixture.detectChanges();
     expect(kitchen.querySelector('.nav-pill')?.textContent?.trim()).toBe('2 ready');
     readyCount.set(null);
+  });
+
+  it('tells staff on every page that guest orders are waiting, and only those who can accept them', () => {
+    const fixture = render('waiter', 1440, {id:'main', name:'YatriDeskMain'});
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('a[aria-label="Guest orders"]')).toBeNull();
+    guestOrders.enabled.set(true);
+    guestOrders.orders.set([{ tableLabel: '7' }, { tableLabel: '7' }, { tableLabel: '9' }]);
+    fixture.detectChanges();
+    expect(root.querySelector('a[aria-label="Guest orders"] .nav-pill')?.textContent).toBe('3 new');
+    expect(root.querySelector('.guest-order-alert')?.textContent).toContain('3 guest orders are waiting · Table 7, 9');
+    guestOrders.canDecide.set(false);
+    fixture.detectChanges();
+    expect(root.querySelector('.guest-order-alert')).toBeNull();
+    expect(root.querySelector('a[aria-label="Guest orders"]')).toBeNull();
+    guestOrders.enabled.set(false); guestOrders.canDecide.set(true); guestOrders.orders.set([]);
   });
 
   it('does not poll access on pages that never connected live updates', () => {

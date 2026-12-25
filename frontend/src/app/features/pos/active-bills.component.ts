@@ -1,4 +1,5 @@
 import { CurrencyPipe } from '@angular/common';
+import { playAlertTone } from '../../shared/alert-tone';
 import { Component, computed, effect, inject, input, NgZone, OnDestroy, signal, untracked } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
@@ -158,17 +159,7 @@ export class ActiveBillsComponent implements OnDestroy {
       this.channelOrders.set([]);
     }
   }
-  playAlert() {
-    try {
-      const audio = new AudioContext();
-      const tone = audio.createOscillator();
-      const gain = audio.createGain();
-      tone.frequency.value = 880;
-      gain.gain.value = 0.04;
-      tone.connect(gain); gain.connect(audio.destination);
-      tone.start(); tone.stop(audio.currentTime + 0.18);
-    } catch { /* Visual alert still shows when sound is blocked. */ }
-  }
+  playAlert() { playAlertTone(); }
   async simulate(channel: 'swiggy' | 'zomato') {
     if (!this.canHandleChannel()) return;
     this.channelBusy.set(true); this.channelError.set('');

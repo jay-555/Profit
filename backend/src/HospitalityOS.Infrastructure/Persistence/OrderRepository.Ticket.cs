@@ -23,117 +23,131 @@ public sealed partial class OrderRepository : IDiningTicketRepository
         if(table is null && session==Guid.Empty) return new(400,Error:"A table or takeaway visit is required.",Code:"invalid_round");
         if(table==Guid.Empty) return new(400,Error:"A table is required.",Code:"invalid_round");
         if(SendRoundRules.Problem(request) is { } problem) return new(400,Error:problem,Code:"invalid_round");
-        var order=request.RoundId;
+        return await InSendTransactionAsync(tenant,outlet,actor,async(c,tx)=>{
+            if(request.Lines.Any(SendRoundRules.IsOpenItem))
+                await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.OrdersOpenItem,ct);
+            await CatalogTransactionLock.AcquireWithOutlet(c,tx,tenant,outlet,ct);
+            return await SendInTransactionAsync(c,tx,tenant,outlet,actor,session,table,request,ct);
+        },ct);
+    }
+
+    /// <summary>Runs a send for staff who may order and use the kitchen. It is saved only when the send succeeds; any refusal leaves nothing behind.</summary>
+    private async Task<SendRoundResult> InSendTransactionAsync(Guid tenant,Guid outlet,Guid actor,Func<NpgsqlConnection,NpgsqlTransaction,Task<SendRoundResult>> send,CancellationToken ct)
+    {
         try{
             await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
             await c.OpenAsync(ct);
             await using var tx=await c.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted,ct);
             await LiveDiningRepository.AuthorizeAll(c,tx,tenant,outlet,actor,[Permissions.OrdersCreate,Permissions.KotCreate],ct);
-            if(request.Lines.Any(SendRoundRules.IsOpenItem))
-                await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.OrdersOpenItem,ct);
-            await CatalogTransactionLock.AcquireWithOutlet(c,tx,tenant,outlet,ct);
-            if(table is not null){
-                // A retry of a round that already landed goes back to its own session, even if the table has been freed since.
-                await using(var prior=Scoped(c,tx,tenant,outlet,"SELECT session_id FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet")){
-                    prior.Parameters.AddWithValue("order",order);
-                    if(await prior.ExecuteScalarAsync(ct) is Guid landed) session=landed;
-                }
-            }
-            if(table is { } tableId && session==Guid.Empty){
-                await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.TablesRead,ct);
-                var consolidated=string.Equals(configuration[$"Billing:Policies:{tenant:D}:{outlet:D}:TableBillEnabled"],"true",StringComparison.OrdinalIgnoreCase);
-                var ensured=await LiveDiningRepository.EnsureTableSessionAsync(c,tx,tenant,outlet,actor,tableId,consolidated,ct);
-                if(ensured.Code is not null) return new(ensured.Code=="table_not_found"?404:409,Error:ensured.Error,Code:ensured.Code);
-                session=ensured.Session;
-            }
-            NpgsqlCommand Sql(string sql){
-                var cmd=Scoped(c,tx,tenant,outlet,sql);
-                cmd.Parameters.AddWithValue("order",order);cmd.Parameters.AddWithValue("session",session);cmd.Parameters.AddWithValue("actor",actor);
-                return cmd;
-            }
-            NpgsqlBatchCommand Step(string sql){
-                var cmd=new NpgsqlBatchCommand(sql);
-                cmd.Parameters.AddWithValue("tenant",tenant);cmd.Parameters.AddWithValue("outlet",outlet);
-                cmd.Parameters.AddWithValue("order",order);cmd.Parameters.AddWithValue("session",session);cmd.Parameters.AddWithValue("actor",actor);
-                return cmd;
-            }
-            NpgsqlBatchCommand EventStep(long version,string type,string? reason){
-                var cmd=Step(EventSql);
-                cmd.Parameters.AddWithValue("version",version);cmd.Parameters.AddWithValue("event",type);
-                cmd.Parameters.AddWithValue("reason",NpgsqlDbType.Text,(object?)reason??DBNull.Value);
-                return cmd;
-            }
-
-            var existing=await LoadHeader(c,tx,tenant,outlet,order,true,ct);
-            if(existing is not null){
-                // The round id is the retry key: only the same person, table and items count as a retry.
-                await using(var owner=Sql("SELECT 1 FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND created_by=@actor AND session_id=@session")){
-                    if(await owner.ExecuteScalarAsync(ct) is null) return new(409,Error:"This round id is already used.",Code:"round_conflict");
-                }
-                if(existing.Status is not ("confirmed" or "completed") || await StoredFingerprint(c,tx,tenant,outlet,order,ct)!=SendRoundRules.Fingerprint(request.Lines))
-                    return new(409,Error:"This round id was already sent with different items.",Code:"round_conflict");
-                if(await OpenPriceDiffers(c,tx,tenant,outlet,order,request.Lines,ct))
-                    return new(409,Error:"This round id was already sent with a different price.",Code:"round_conflict");
-                var replay=await ReadTicket(c,tx,tenant,outlet,session,ct);
-                await tx.CommitAsync(ct);
-                return new(200,replay,Replayed:true);
-            }
-
-            // Lock the open session, check for an issued bill and find the open price dishes: three statements in order, one round trip.
-            var openPriceDishes=new HashSet<Guid>();
-            await using(var check=new NpgsqlBatch(c,tx)){
-                check.BatchCommands.Add(Step("SELECT 1 FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL FOR UPDATE"));
-                check.BatchCommands.Add(Step(BillIssuedSql));
-                var open=Step($"SELECT m.id FROM public.menu_items m WHERE m.tenant_id=@tenant AND m.id=ANY(@dishes) AND {IsOpenPriceSql}");
-                open.Parameters.AddWithValue("dishes",request.Lines.Where(l=>!SendRoundRules.IsOpenItem(l)).Select(l=>l.MenuItemId).Distinct().ToArray());
-                check.BatchCommands.Add(open);
-                await using var rd=await check.ExecuteReaderAsync(ct);
-                if(!await rd.ReadAsync(ct)) return new(409,Error:"This table is closed.",Code:"session_closed");
-                await rd.NextResultAsync(ct);await rd.ReadAsync(ct);
-                if(rd.GetBoolean(0)) return new(409,Error:"The bill for this table is already issued. Ask the cashier before adding items.",Code:"bill_issued");
-                await rd.NextResultAsync(ct);
-                while(await rd.ReadAsync(ct)) openPriceDishes.Add(rd.GetGuid(0));
-            }
-            if(!SendRoundRules.TryApplyOpenPrices(request.Lines,openPriceDishes,out var lines))
-                return new(400,Error:"Enter a price above zero for each open price dish, then send again.",Code:"price_required");
-
-            await using(var created=new NpgsqlBatch(c,tx)){
-                created.BatchCommands.Add(Step("INSERT INTO public.restaurant_orders(id,tenant_id,outlet_id,session_id,created_by) VALUES(@order,@tenant,@outlet,@session,@actor)"));
-                created.BatchCommands.Add(EventStep(0,"created",null));
-                await created.ExecuteNonQueryAsync(ct);
-            }
-            if(await InsertLineSnapshotsAsync(c,tx,tenant,outlet,order,lines,ct) is { } error)
-                return new(409,Error:$"{error} Check the dish and send again.",Code:error.Contains("station",StringComparison.OrdinalIgnoreCase)?"no_station":"item_unavailable");
-            var header=await LoadHeader(c,tx,tenant,outlet,order,true,ct)??throw new InvalidOperationException("Round was not saved.");
-            var details=await Details(c,tx,tenant,outlet,header,ct);
-            if(request.ExpectedSubtotal is { } expected && details.Subtotal!=expected)
-                return new(409,Error:$"Prices changed. The new total for these items is {details.Subtotal:0.00}. Check and send again.",Code:"price_changed");
-
-            await using(var confirm=new NpgsqlBatch(c,tx)){
-                confirm.BatchCommands.Add(Step("UPDATE public.restaurant_orders SET status='confirmed',version=1,updated_at=now() WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND status='draft' AND version=0"));
-                confirm.BatchCommands.Add(EventStep(1,"confirmed","sent_round"));
-                await confirm.ExecuteNonQueryAsync(ct);
-                // The event row is discarded with the transaction when the update missed.
-                if(confirm.BatchCommands[0].RecordsAffected!=1) return new(409,Error:"This round changed while sending. Send again.",Code:"round_conflict");
-            }
-
-            var dispatch=await KotRepository.DispatchInTransactionAsync(c,tx,tenant,outlet,actor,order,order,1,ct);
-            if(dispatch.StatusCode!=201 || dispatch.Tickets is null)
-                return new(409,Error:dispatch.Error??"The kitchen ticket could not be created.",Code:"no_station");
-            if(request.Print){
-                foreach(var ticket in dispatch.Tickets){
-                    await using var job=Sql("INSERT INTO public.restaurant_kot_print_jobs(id,tenant_id,outlet_id,ticket_id,operation_id,status,created_by) VALUES(gen_random_uuid(),@tenant,@outlet,@ticket,@operation,'queued',@actor)");
-                    job.Parameters.AddWithValue("ticket",ticket.Id);
-                    job.Parameters.AddWithValue("operation",SendRoundRules.PrintOperationId(order,ticket.StationId));
-                    await job.ExecuteNonQueryAsync(ct);
-                }
-            }
-            var ticketView=await ReadTicket(c,tx,tenant,outlet,session,ct);
-            await tx.CommitAsync(ct);
-            return new(201,ticketView);
+            var result=await send(c,tx);
+            if(result.StatusCode is 200 or 201) await tx.CommitAsync(ct);
+            return result;
         }catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Order schema unavailable.");}
          catch(PostgresException e) when(e.SqlState is PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.NotNullViolation){return new(503,Error:"Open items need a database update.");}
          catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:$"Another send happened at the same moment. Send again. (database {e.SqlState} {e.ConstraintName ?? e.TableName})",Code:"round_conflict");}
+    }
+
+    /// <summary>Opens the table if needed and sends the round. The caller holds the catalog and outlet locks and commits.</summary>
+    private async Task<SendRoundResult> SendInTransactionAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid actor,Guid session,Guid? table,SendRoundRequest request,CancellationToken ct)
+    {
+        var order=request.RoundId;
+        if(table is not null){
+            // A retry of a round that already landed goes back to its own session, even if the table has been freed since.
+            await using(var prior=Scoped(c,tx,tenant,outlet,"SELECT session_id FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet")){
+                prior.Parameters.AddWithValue("order",order);
+                if(await prior.ExecuteScalarAsync(ct) is Guid landed) session=landed;
+            }
+        }
+        if(table is { } tableId && session==Guid.Empty){
+            await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.TablesRead,ct);
+            var consolidated=string.Equals(configuration[$"Billing:Policies:{tenant:D}:{outlet:D}:TableBillEnabled"],"true",StringComparison.OrdinalIgnoreCase);
+            var ensured=await LiveDiningRepository.EnsureTableSessionAsync(c,tx,tenant,outlet,actor,tableId,consolidated,ct);
+            if(ensured.Code is not null) return new(ensured.Code=="table_not_found"?404:409,Error:ensured.Error,Code:ensured.Code);
+            session=ensured.Session;
+        }
+        NpgsqlCommand Sql(string sql){
+            var cmd=Scoped(c,tx,tenant,outlet,sql);
+            cmd.Parameters.AddWithValue("order",order);cmd.Parameters.AddWithValue("session",session);cmd.Parameters.AddWithValue("actor",actor);
+            return cmd;
+        }
+        NpgsqlBatchCommand Step(string sql){
+            var cmd=new NpgsqlBatchCommand(sql);
+            cmd.Parameters.AddWithValue("tenant",tenant);cmd.Parameters.AddWithValue("outlet",outlet);
+            cmd.Parameters.AddWithValue("order",order);cmd.Parameters.AddWithValue("session",session);cmd.Parameters.AddWithValue("actor",actor);
+            return cmd;
+        }
+        NpgsqlBatchCommand EventStep(long version,string type,string? reason){
+            var cmd=Step(EventSql);
+            cmd.Parameters.AddWithValue("version",version);cmd.Parameters.AddWithValue("event",type);
+            cmd.Parameters.AddWithValue("reason",NpgsqlDbType.Text,(object?)reason??DBNull.Value);
+            return cmd;
+        }
+
+        var existing=await LoadHeader(c,tx,tenant,outlet,order,true,ct);
+        if(existing is not null){
+            // The round id is the retry key: only the same person, table and items count as a retry.
+            await using(var owner=Sql("SELECT 1 FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND created_by=@actor AND session_id=@session")){
+                if(await owner.ExecuteScalarAsync(ct) is null) return new(409,Error:"This round id is already used.",Code:"round_conflict");
+            }
+            if(existing.Status is not ("confirmed" or "completed") || await StoredFingerprint(c,tx,tenant,outlet,order,ct)!=SendRoundRules.Fingerprint(request.Lines))
+                return new(409,Error:"This round id was already sent with different items.",Code:"round_conflict");
+            if(await OpenPriceDiffers(c,tx,tenant,outlet,order,request.Lines,ct))
+                return new(409,Error:"This round id was already sent with a different price.",Code:"round_conflict");
+            var replay=await ReadTicket(c,tx,tenant,outlet,session,ct);
+            return new(200,replay,Replayed:true);
+        }
+
+        // Lock the open session, check for an issued bill and find the open price dishes: three statements in order, one round trip.
+        var openPriceDishes=new HashSet<Guid>();
+        await using(var check=new NpgsqlBatch(c,tx)){
+            check.BatchCommands.Add(Step("SELECT 1 FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL FOR UPDATE"));
+            check.BatchCommands.Add(Step(BillIssuedSql));
+            var open=Step($"SELECT m.id FROM public.menu_items m WHERE m.tenant_id=@tenant AND m.id=ANY(@dishes) AND {IsOpenPriceSql}");
+            open.Parameters.AddWithValue("dishes",request.Lines.Where(l=>!SendRoundRules.IsOpenItem(l)).Select(l=>l.MenuItemId).Distinct().ToArray());
+            check.BatchCommands.Add(open);
+            await using var rd=await check.ExecuteReaderAsync(ct);
+            if(!await rd.ReadAsync(ct)) return new(409,Error:"This table is closed.",Code:"session_closed");
+            await rd.NextResultAsync(ct);await rd.ReadAsync(ct);
+            if(rd.GetBoolean(0)) return new(409,Error:"The bill for this table is already issued. Ask the cashier before adding items.",Code:"bill_issued");
+            await rd.NextResultAsync(ct);
+            while(await rd.ReadAsync(ct)) openPriceDishes.Add(rd.GetGuid(0));
+        }
+        if(!SendRoundRules.TryApplyOpenPrices(request.Lines,openPriceDishes,out var lines))
+            return new(400,Error:"Enter a price above zero for each open price dish, then send again.",Code:"price_required");
+
+        await using(var created=new NpgsqlBatch(c,tx)){
+            created.BatchCommands.Add(Step("INSERT INTO public.restaurant_orders(id,tenant_id,outlet_id,session_id,created_by) VALUES(@order,@tenant,@outlet,@session,@actor)"));
+            created.BatchCommands.Add(EventStep(0,"created",null));
+            await created.ExecuteNonQueryAsync(ct);
+        }
+        if(await InsertLineSnapshotsAsync(c,tx,tenant,outlet,order,lines,ct) is { } error)
+            return new(409,Error:$"{error} Check the dish and send again.",Code:error.Contains("station",StringComparison.OrdinalIgnoreCase)?"no_station":"item_unavailable");
+        var header=await LoadHeader(c,tx,tenant,outlet,order,true,ct)??throw new InvalidOperationException("Round was not saved.");
+        var details=await Details(c,tx,tenant,outlet,header,ct);
+        if(request.ExpectedSubtotal is { } expected && details.Subtotal!=expected)
+            return new(409,Error:$"Prices changed. The new total for these items is {details.Subtotal:0.00}. Check and send again.",Code:"price_changed");
+
+        await using(var confirm=new NpgsqlBatch(c,tx)){
+            confirm.BatchCommands.Add(Step("UPDATE public.restaurant_orders SET status='confirmed',version=1,updated_at=now() WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND status='draft' AND version=0"));
+            confirm.BatchCommands.Add(EventStep(1,"confirmed","sent_round"));
+            await confirm.ExecuteNonQueryAsync(ct);
+            // The event row is discarded with the transaction when the update missed.
+            if(confirm.BatchCommands[0].RecordsAffected!=1) return new(409,Error:"This round changed while sending. Send again.",Code:"round_conflict");
+        }
+
+        var dispatch=await KotRepository.DispatchInTransactionAsync(c,tx,tenant,outlet,actor,order,order,1,ct);
+        if(dispatch.StatusCode!=201 || dispatch.Tickets is null)
+            return new(409,Error:dispatch.Error??"The kitchen ticket could not be created.",Code:"no_station");
+        if(request.Print){
+            foreach(var ticket in dispatch.Tickets){
+                await using var job=Sql("INSERT INTO public.restaurant_kot_print_jobs(id,tenant_id,outlet_id,ticket_id,operation_id,status,created_by) VALUES(gen_random_uuid(),@tenant,@outlet,@ticket,@operation,'queued',@actor)");
+                job.Parameters.AddWithValue("ticket",ticket.Id);
+                job.Parameters.AddWithValue("operation",SendRoundRules.PrintOperationId(order,ticket.StationId));
+                await job.ExecuteNonQueryAsync(ct);
+            }
+        }
+        var ticketView=await ReadTicket(c,tx,tenant,outlet,session,ct);
+        return new(201,ticketView);
     }
 
     /// <summary>Sends a table's older not-yet-sent items (made on the previous screens) to the kitchen in one step. Sending one that is already out answers 200 with the ticket.</summary>
@@ -283,10 +297,12 @@ public sealed partial class OrderRepository : IDiningTicketRepository
         await evt.ExecuteNonQueryAsync(ct);
     }
 
-    private const string BillIssuedSql = """
-        WITH rounds AS (SELECT id,status FROM public.restaurant_orders WHERE tenant_id=@tenant AND outlet_id=@outlet AND session_id=@session)
+    private static readonly string BillIssuedSql = BillIssuedFor("@session");
+
+    private static string BillIssuedFor(string session) => $"""
+        WITH rounds AS (SELECT id,status FROM public.restaurant_orders WHERE tenant_id=@tenant AND outlet_id=@outlet AND session_id={session})
         SELECT EXISTS(SELECT 1 FROM rounds WHERE status='completed')
-            OR EXISTS(SELECT 1 FROM public.restaurant_bills b WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.session_id=@session AND b.superseded_at IS NULL)
+            OR EXISTS(SELECT 1 FROM public.restaurant_bills b WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.session_id={session} AND b.superseded_at IS NULL)
             OR EXISTS(SELECT 1 FROM public.restaurant_bills b JOIN rounds r ON r.id=b.order_id WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.superseded_at IS NULL)
             OR EXISTS(SELECT 1 FROM public.restaurant_bill_orders b JOIN public.restaurant_bills h ON h.id=b.bill_id JOIN rounds r ON r.id=b.order_id WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND h.superseded_at IS NULL)
         """;

@@ -1,6 +1,7 @@
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { RealtimeAccess } from '../../core/tenant/live-tables-realtime.service';
 import { ReadyAlertsService } from '../../core/tenant/ready-alerts.service';
+import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
 import { effect, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { AppRole, ROLE_LABELS } from '../../core/models/rbac.models';
 import { DESK_ACCESS, POS_ACCESS } from '../../core/auth/desk-access';
@@ -39,6 +40,8 @@ function readSidebarChoice(): 'full' | 'rail' | null {
   standalone: true,
   styles: [`.outlet-prompt{max-width:38rem;margin:clamp(1rem,8vh,6rem) auto;padding:clamp(1rem,4vw,2rem);display:grid;gap:1rem}
     .outlet-prompt h1,.outlet-prompt p{margin:0}.outlet-prompt .book-actions{display:flex;flex-wrap:wrap;gap:.75rem}
+    .guest-order-alert{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;margin:0;padding:4px 20px;background:var(--status-warning-bg);border-bottom:1px solid var(--status-warning-border);color:var(--status-warning-ink);font-weight:600}
+    .guest-order-alert span{min-width:0;overflow-wrap:anywhere}.guest-order-alert a{display:inline-flex;align-items:center;min-height:40px;color:inherit;text-decoration:underline}
     .outlet-prompt button{min-height:48px;flex:1 1 12rem;overflow-wrap:anywhere}`],
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent],
@@ -96,6 +99,11 @@ function readSidebarChoice(): 'full' | 'rail' | null {
           @if (!waiterNavigation() && permissionService.hasAllPermissions(posAccess)) {
             <a class="platform-link" routerLink="/pos" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Take order" data-tooltip="Take order" (click)="closeNav()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8M12 16v5M7 7h10M7 11h4"/></svg><span class="platform-link-label">Take order</span>
+            </a>
+          }
+          @if (guestOrders.enabled() && guestOrders.canDecide()) {
+            <a class="platform-link" routerLink="/guest-orders" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Guest orders" data-tooltip="Guest orders" (click)="closeNav()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2"/></svg><span class="platform-link-label">Guest orders</span>@if (guestOrders.orders().length; as waiting) {<span class="nav-pill" [attr.title]="waiting + ' waiting for staff'">{{ waiting }} new</span>}
             </a>
           }
           @if (!waiterNavigation() && permissionService.hasPermission(access.kitchen)) {
@@ -240,6 +248,11 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             }
           </div>
         </header>
+        <div role="status">
+          @if (guestOrderAlert(); as alert) {
+            <p class="guest-order-alert"><span>{{ alert }}</span> <a routerLink="/guest-orders">Review</a></p>
+          }
+        </div>
         <main class="restaurant-viewport" tabindex="-1">
           @if (accessReady() && needsOutlet && !outlets.selected()) {
             <section class="book-card outlet-prompt" aria-labelledby="choose-outlet">
@@ -296,6 +309,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly tenantService = inject(TenantService);
   readonly permissionService = inject(PermissionService);
   readonly readyAlerts = inject(ReadyAlertsService);
+  readonly guestOrders = inject(GuestOrdersService);
   readonly access = DESK_ACCESS;
   readonly posAccess = POS_ACCESS;
   // Role selects presentation only; each visible link still requires effective grants.
@@ -342,6 +356,13 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
     this.router.events.pipe(filter(e => e instanceof NavigationEnd), map(e => e.urlAfterRedirects)),
     { initialValue: this.router.url }
   );
+  /** Guests are waiting at their table, so this stays on every page until staff accept or decline. */
+  readonly guestOrderAlert = computed(() => {
+    const orders = this.guestOrders.orders();
+    if (!orders.length || !this.guestOrders.canDecide() || this.url().startsWith('/guest-orders')) return '';
+    const tables = [...new Set(orders.map(order => order.tableLabel))].join(', ');
+    return `${orders.length === 1 ? '1 guest order is' : orders.length + ' guest orders are'} waiting · Table ${tables}`;
+  });
   readonly onPos = computed(() => POS_PAGE.test(this.url().split(/[?#]/)[0]));
   readonly mode = computed<PlatformSidebarMode>(() => {
     const viewport = this.viewport();

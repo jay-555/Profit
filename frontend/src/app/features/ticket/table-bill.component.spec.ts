@@ -1,5 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
+import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { PermissionService } from '../../core/auth/permission.service';
@@ -20,6 +22,7 @@ describe('Table bill step', () => {
   let printer: { open: jasmine.Spy; print: jasmine.Spy; close: jasmine.Spy };
   let perms: string[];
   let rules: BillRules | null;
+  const guestDesk = { enabled: signal(false), canDecide: signal(true), orders: signal<{ sessionId: string | null; tableId: string }[]>([]), refresh: jasmine.createSpy('refresh') };
 
   async function open(pending = 0, inputs: { tableId?: string; takeaway?: boolean } = {}) {
     printer = { open: jasmine.createSpy('open').and.returnValue({ window: {} }), print: jasmine.createSpy('print'), close: jasmine.createSpy('close') };
@@ -27,6 +30,7 @@ describe('Table bill step', () => {
     TestBed.configureTestingModule({
       imports: [TableBillComponent],
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+        { provide: GuestOrdersService, useValue: guestDesk },
         { provide: ReceiptPrinter, useValue: printer },
         { provide: BillRulesService, useValue: { get: () => rules ? Promise.resolve(rules) : Promise.reject(new Error('off')) } },
         { provide: PermissionService, useValue: { hasPermission: (p: string) => perms.includes(p), hasAllPermissions: (required: string[]) => required.every(p => perms.includes(p)), permissions: () => perms } }],
@@ -121,6 +125,27 @@ describe('Table bill step', () => {
     http.match(() => true).forEach(r => r.flush({}, { status: 500, statusText: 'x' }));
     await settle();
     expect(printer.close).toHaveBeenCalled();
+  });
+
+  it('warns about guest orders from this table that staff have not accepted yet', async () => {
+    guestDesk.enabled.set(true);
+    guestDesk.orders.set([{ sessionId: 's1', tableId: 't9' }, { sessionId: null, tableId: 't1' }, { sessionId: 'other', tableId: 't1' }]);
+    const done = open(0, { tableId: 't1' });
+    http.expectOne(url('/bill-request')).flush({ status: 'none', revision: null, billId: null });
+    await settle();
+    http.expectOne(url('/estimate')).flush({ revision: 'REV', confirmedPayableMinor: 5000, draftSubtotalMinor: 0 });
+    await settle();
+    http.expectOne(r => r.method === 'POST' && r.url.endsWith('/bill-request')).flush({ requestId: 'rq1', status: 'ready' });
+    await settle();
+    http.expectOne(url('/preview')).flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp',
+      totals: { totalMinor: 5000, taxableMinor: 5000, taxMinor: 0, roundingMinor: 0 }, lines: [] });
+    await done; await settle();
+    expect(guestDesk.refresh).toHaveBeenCalled();
+    expect(text()).toContain('2 guest orders from this table still wait');
+    guestDesk.orders.set([]);
+    await settle();
+    expect(text()).not.toContain('guest order');
+    guestDesk.enabled.set(false);
   });
 
   it('says why when the outlet needs a customer on the bill, and checks again after one is added', async () => {

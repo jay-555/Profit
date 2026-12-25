@@ -19,7 +19,7 @@ import { QrCard, guestLink, opensOnGuestPhones, qrImage, qrSheetHtml } from './t
       <div class="table-area-head">
         <div>
           <h2 id="qr-ordering">QR ordering</h2>
-          <p class="table-area-meta">Guests scan the code on their table to order. Staff accept each order before it goes to the kitchen.</p>
+          <p class="table-area-meta">Guests scan the code on their table to order. Staff accept each order under Guest orders before it goes to the kitchen.</p>
         </div>
         @if (setup()?.available) {
           <div class="book-row-actions">
@@ -34,7 +34,6 @@ import { QrCard, guestLink, opensOnGuestPhones, qrImage, qrSheetHtml } from './t
             <input type="checkbox" data-action="qr-enabled" [checked]="current.enabled" [disabled]="busy()" (change)="setEnabled($any($event.target))" />
             Let guests order from QR codes at this outlet
           </label>
-          <p class="book-note" role="note">Guests can see the menu and send orders, but the screen where staff accept them arrives in the next update. Wait for it before putting codes on tables.</p>
           <p class="book-note">Codes open {{ origin }}. If this address changes, print the codes again.</p>
           @if (!reachable) {
             <p class="desk-alert" role="status">Guests' phones cannot open this address. Open the app at its public web address before printing codes.</p>
