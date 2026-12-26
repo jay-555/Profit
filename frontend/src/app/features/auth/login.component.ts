@@ -7,13 +7,18 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { deskLandingPath } from '../../core/auth/desk-access';
 import { lastEmployeeId } from '../../core/auth/last-sign-in';
 import { TenantService } from '../../core/tenant/tenant.service';
+import { TillService } from '../../core/auth/till.service';
+import { TillSignInComponent } from './till-sign-in.component';
 
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, TillSignInComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
+    @if (tills.till() && !otherWay()) {
+      <app-till-sign-in (otherWay)="otherWay.set(true)" />
+    } @else {
     <main class="auth-page auth-account">
       <div class="auth-container">
         <div class="auth-brand">
@@ -99,9 +104,11 @@ import { TenantService } from '../../core/tenant/tenant.service';
             <span>New here? Ask your owner to add you.</span>
           </div>
           }
+          @if (tills.till()) { <button type="button" (click)="otherWay.set(false)">Back to till names</button> }
         </section>
       </div>
     </main>
+    }
   `
 })
 export class LoginComponent implements OnInit {
@@ -111,6 +118,8 @@ export class LoginComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
+  readonly tills = inject(TillService);
+  readonly otherWay = signal(false);
   employeeId=lastEmployeeId();
   staff=!!this.employeeId;
   first=false;

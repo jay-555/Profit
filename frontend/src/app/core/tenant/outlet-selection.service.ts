@@ -72,6 +72,11 @@ export class OutletSelectionService {
       untracked(() => void this.load(tenant, user, role));
     });
   }
+  /** A shared till belongs to one outlet, so whoever signs in on it is never asked. */
+  private usable(items: OutletChoice[], tenant: string): OutletChoice[] {
+    const till = this.auth.tillOutletId?.();
+    return items.filter(o => o.tenantId === tenant && o.isActive && (!till || o.id === till));
+  }
   private key(tenant: string, user: string) { return 'hos_outlet_' + user + '_' + tenant; }
   private read(key: string) { try { return localStorage.getItem(key); } catch { return null; } }
   private write(key: string, id: string) { try { if (id) localStorage.setItem(key, id); else localStorage.removeItem(key); } catch {} }
@@ -88,7 +93,7 @@ export class OutletSelectionService {
     try {
       const items = await firstValueFrom(this.http.get<OutletChoice[]>(this.url + '/available'));
       if (!this.current(generation, tenant, user)) return false;
-      const allowed = items.filter(o => o.tenantId === tenant && o.isActive);
+      const allowed = this.usable(items, tenant);
       this.choices.set(allowed);
       this.loaded.set(true);
       if (previous && !allowed.some(o => o.id === previous)) {
@@ -141,7 +146,7 @@ export class OutletSelectionService {
     try {
       const items = await firstValueFrom(this.http.get<OutletChoice[]>(this.url + '/available'));
       if (!this.current(generation, tenant, user)) return;
-      const allowed = items.filter(o => o.tenantId === tenant && o.isActive);
+      const allowed = this.usable(items, tenant);
       this.choices.set(allowed);
       this.loaded.set(true);
       const saved = this.read(this.key(tenant, user));

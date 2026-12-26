@@ -7,6 +7,7 @@
           <button type="button" [attr.aria-pressed]="panel()==='directory'" (click)="panel.set('directory')" [disabled]="saving()">Staff · {{members().length}}</button>
           @if (canRegister()) {
             <button type="button" [attr.aria-pressed]="panel()==='pin'" (click)="panel.set('pin')" [disabled]="saving() || !!editing()">Staff PIN</button>
+            <button type="button" [attr.aria-pressed]="panel()==='tills'" (click)="panel.set('tills')" [disabled]="saving() || !!editing()">Tills</button>
           }
           @if (permissionService.hasTenantPermission('members:manage')) {
             <button type="button" [attr.aria-pressed]="panel()==='invite'" (click)="panel.set('invite')" [disabled]="saving() || !!editing()">Invitations</button>
@@ -35,6 +36,7 @@
           <app-staff-pin [canManage]="permissionService.hasTenantPermission('members:manage')" [directory]="panel()==='pin'" (changed)="loadMembers()"/>
         }
       }
+      @if (canRegister() && panel()==='tills') { <app-tills /> }
       @if (permissionService.hasTenantPermission('members:manage')) {
         <app-employee-invitations [hidden]="panel()!=='invite'"/>
         <section class="book-card" [hidden]="panel()!=='existing'">

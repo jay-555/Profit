@@ -1,0 +1,74 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
+import { AuthService } from '../../core/auth/auth.service';
+import { TILL_KEY, TillService } from '../../core/auth/till.service';
+import { TenantService } from '../../core/tenant/tenant.service';
+import { environment } from '../../../environments/environment';
+import { TillSignInComponent } from './till-sign-in.component';
+
+describe('Till sign-in', () => {
+  const base = environment.apiBaseUrl + '/tills';
+  const screen = { id: 't1', name: 'Front desk', outletId: 'main', outletName: 'Main hall', restaurantName: 'Amber House', idleMinutes: 5,
+    staff: [{ memberId: 'm1', name: 'Asha', firstSignIn: false }] };
+  let auth: { signInAtTill: jasmine.Spy };
+  let router: { navigateByUrl: jasmine.Spy };
+
+  const settle = () => new Promise(resolve => setTimeout(resolve));
+  afterEach(() => localStorage.removeItem(TILL_KEY));
+
+  async function render() {
+    localStorage.setItem(TILL_KEY, JSON.stringify({ id: 't1', token: 'till_token', outletId: 'main', name: 'Front desk', idleMinutes: 5 }));
+    auth = { signInAtTill: jasmine.createSpy('signInAtTill') };
+    router = { navigateByUrl: jasmine.createSpy('navigate').and.resolveTo(true) };
+    TestBed.configureTestingModule({
+      imports: [TillSignInComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting(),
+        { provide: AuthService, useValue: auth }, { provide: Router, useValue: router },
+        { provide: TenantService, useValue: { loadUserTenants: () => Promise.resolve([{ role: 'waiter', permissions: [] }]), activeTenant: () => null } }]
+    });
+    const fixture = TestBed.createComponent(TillSignInComponent);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    const request = http.expectOne(base + '/current');
+    expect(request.request.headers.get('X-Till-Token')).toBe('till_token');
+    return { fixture, component: fixture.componentInstance, http, request };
+  }
+
+  it('shows the outlet’s names and signs in on the sixth digit', async () => {
+    const { fixture, component, http, request } = await render();
+    request.flush(screen);
+    await settle();
+    fixture.detectChanges();
+    const name = [...fixture.nativeElement.querySelectorAll('.names button')] as HTMLButtonElement[];
+    expect(name.map(button => button.textContent?.trim())).toEqual(['Asha']);
+    name[0].click();
+    component.typed('48291');
+    http.expectNone(base + '/sign-in');
+    component.typed('482915');
+    const signIn = http.expectOne(base + '/sign-in');
+    expect(signIn.request.body).toEqual({ memberId: 'm1', pin: '482915', setupCode: null, newPin: null });
+    signIn.flush({ userId: 'u1', token: 'pin_x', employeeId: 'W01' });
+    await settle();
+    expect(auth.signInAtTill).toHaveBeenCalledWith({ userId: 'u1', token: 'pin_x', employeeId: 'W01' }, 'main');
+    expect(router.navigateByUrl).toHaveBeenCalled();
+  });
+
+  it('forgets a removed till and offers the ordinary sign-in', async () => {
+    const { fixture, component, request } = await render();
+    const other = jasmine.createSpy('otherWay');
+    component.otherWay.subscribe(other);
+    request.flush({ detail: 'This till was removed.' }, { status: 410, statusText: 'Gone' });
+    await settle();
+    expect(TestBed.inject(TillService).till()).toBeNull();
+    expect(other).toHaveBeenCalled();
+  });
+
+  it('keeps the till when shared tills are switched off', async () => {
+    const { request } = await render();
+    request.flush({ detail: 'Shared tills are switched off.' }, { status: 404, statusText: 'Not Found' });
+    await settle();
+    expect(TestBed.inject(TillService).till()?.id).toBe('t1');
+  });
+});

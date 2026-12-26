@@ -8,7 +8,7 @@ using Npgsql;
 
 namespace HospitalityOS.Api.Realtime;
 
-public sealed class LiveTableSubscriptionAccess(ITenantMembershipService membership, IMenuService menu, IStaffOutletAssignments assignments, IStaffOutletRoleService roles, IDbConnectionFactory db)
+public sealed class LiveTableSubscriptionAccess(ITenantMembershipService membership, IMenuService menu, IStaffOutletAssignments assignments, IStaffOutletRoleService roles, IDbConnectionFactory db, IConfiguration configuration)
 {
     public async Task<bool> CanSubscribeAsync(Guid user, Guid tenant, Guid outlet, CancellationToken ct, string? requiredPermission = null, string? pinSession = null)
         => Allows(await GrantsAsync(user, tenant, outlet, ct, pinSession), requiredPermission);
@@ -33,10 +33,13 @@ public sealed class LiveTableSubscriptionAccess(ITenantMembershipService members
             await using var cmd=new NpgsqlCommand($"""
                 SELECT 1 FROM hospitality_private.staff_device s JOIN hospitality_private.staff_pin p ON p.member_id=s.member_id
                 {StaffPinHandler.Active} AND m.user_id=@user AND p.tenant_id=@tenant
-                  AND s.session_hash=@session AND s.expires_at>now()
+                  AND s.session_hash=@session AND s.expires_at>now() AND {StaffPinHandler.LiveDevice}
+                  AND NOT EXISTS (SELECT FROM hospitality_private.till k WHERE k.id=s.till_id AND k.outlet_id<>@outlet)
                 """,c);
             cmd.Parameters.AddWithValue("user",user);
             cmd.Parameters.AddWithValue("tenant",tenant);
+            cmd.Parameters.AddWithValue("outlet",outlet);
+            cmd.Parameters.AddWithValue("tills",configuration.GetValue("SharedTill:Enabled",true));
             cmd.Parameters.AddWithValue("session",Convert.FromHexString(pinSession));
             if (await cmd.ExecuteScalarAsync(ct) is null) return null;
         }
