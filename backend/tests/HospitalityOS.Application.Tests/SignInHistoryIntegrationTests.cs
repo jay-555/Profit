@@ -37,9 +37,9 @@ public sealed class SignInHistoryIntegrationTests
         }
     }
 
-    private static string Jwt(Guid user,string session,DateTime issued)=>new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+    private static string Jwt(Guid user,string session,DateTime issued,string level="aal1")=>new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
         issuer:"https://fixture.invalid/auth/v1",audience:"authenticated",
-        claims:[new Claim("sub",user.ToString()),new Claim("role","authenticated"),new Claim("session_id",session),
+        claims:[new Claim("sub",user.ToString()),new Claim("role","authenticated"),new Claim("session_id",session),new Claim("aal",level),
             new Claim("iat",new DateTimeOffset(issued).ToUnixTimeSeconds().ToString(),ClaimValueTypes.Integer64)],
         notBefore:DateTime.UtcNow.AddMinutes(-5),expires:DateTime.UtcNow.AddMinutes(10),
         signingCredentials:new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Key)),SecurityAlgorithms.HmacSha256)));
@@ -136,6 +136,22 @@ public sealed class SignInHistoryIntegrationTests
         staff=(await again.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
         Assert.Equal(HttpStatusCode.NoContent,(await Send(HttpMethod.Post,"/api/staff-pin/sign-out-everywhere",staff)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized,(await Send(HttpMethod.Post,"/api/staff-pin/logout",staff)).StatusCode);
+
+        // With the second step on, a password-only session reads but can't change who gets in.
+        var strong=Jwt(owner,Guid.NewGuid().ToString(),DateTime.UtcNow,"aal2");
+        Assert.Equal(HttpStatusCode.Forbidden,(await Send(HttpMethod.Put,"/api/second-step",ownerToken,new {enabled=true})).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,(await Send(HttpMethod.Put,"/api/second-step",strong,new {enabled=true})).StatusCode);
+        var refused=await Send(HttpMethod.Post,$"/api/staff-pin/{member}/device-code",ownerToken);
+        Assert.Equal(HttpStatusCode.Forbidden,refused.StatusCode);
+        Assert.Equal("second_step_required",(await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+        Assert.Equal(HttpStatusCode.Forbidden,(await Send(HttpMethod.Delete,$"/api/tenants/current/members/{member}",ownerToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,(await Send(HttpMethod.Get,"/api/sign-ins",ownerToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,(await Send(HttpMethod.Post,$"/api/staff-pin/{member}/device-code",strong)).StatusCode);
+        // Only someone who has entered the code can switch it off again.
+        Assert.Equal(HttpStatusCode.Forbidden,(await Send(HttpMethod.Put,"/api/second-step",ownerToken,new {enabled=false})).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,(await Send(HttpMethod.Put,"/api/second-step",strong,new {enabled=false})).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,(await Send(HttpMethod.Post,$"/api/staff-pin/{member}/device-code",ownerToken)).StatusCode);
+        Assert.Contains(await History(),r=>r.Kind=="second_step_on");
 
         // The owner signs out everywhere: passes issued before then stop working, new ones work.
         Assert.Equal(HttpStatusCode.NoContent,(await Send(HttpMethod.Post,"/api/sign-ins/sign-out-everywhere",ownerToken)).StatusCode);

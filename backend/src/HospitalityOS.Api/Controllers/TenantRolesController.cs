@@ -11,6 +11,7 @@ namespace HospitalityOS.Api.Controllers;
 [ApiController]
 [Authorize(Policy = PolicyNames.RequireTenant)]
 [Route("api/tenants/current/roles")]
+[HospitalityOS.Api.Authorization.RequiresSecondStep]
 public sealed class TenantRolesController(ITenantContext tenant, ICurrentUserService user, ITenantRoleRepository roles) : ControllerBase
 {
     public sealed record CreateRoleRequest(

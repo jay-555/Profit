@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { catchError, finalize, throwError } from 'rxjs';
 import { isStaffApiUrl } from './public-api';
 import { LoadingService } from './loading.service';
+import { SecondStepService } from '../auth/second-step.service';
 
 export interface ApiErrorInfo {
   status: number;
@@ -184,11 +185,15 @@ export const errorInterceptor: HttpInterceptorFn = (req, next) => {
 
   const loadingService = inject(LoadingService);
   const router = inject(Router);
+  const secondStep = inject(SecondStepService);
 
   loadingService.start();
 
   return next(req).pipe(
     catchError((error: unknown) => {
+      if (error instanceof HttpErrorResponse && error.status === 403 && error.error?.errorCode === 'second_step_required') {
+        secondStep.asking.set(true);
+      }
       if (
         error instanceof HttpErrorResponse &&
         error.status === 403 &&

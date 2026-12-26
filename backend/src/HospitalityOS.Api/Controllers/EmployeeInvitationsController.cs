@@ -13,6 +13,7 @@ namespace HospitalityOS.Api.Controllers;
 [Authorize(Policy=PolicyNames.RequireTenant)]
 [RequirePermission(Permissions.MembersManage)]
 [Route("api/tenants/current/members/invitations")]
+[HospitalityOS.Api.Authorization.RequiresSecondStep]
 public sealed class EmployeeInvitationsController(ITenantContext tenant,ICurrentUserService user,EmployeeInvitationService service,EmployeeInvitationDeliveryService delivery,IConfiguration config,ITenantRoleRepository roles,IEmployeeInvitationLifecycleRepository lifecycle):ControllerBase
 {
     [HttpGet("options")]

@@ -1,3 +1,4 @@
+import { SecondStepComponent } from '../auth/second-step.component';
 import { ConfirmService } from '../../shared/ui/confirm.service';
 import { ToastService } from '../../shared/ui/toast.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
@@ -49,7 +50,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
     .guest-order-alert span{min-width:0;overflow-wrap:anywhere}.guest-order-alert a{display:inline-flex;align-items:center;min-height:40px;color:inherit;text-decoration:underline}
     .outlet-prompt button{min-height:48px;flex:1 1 12rem;overflow-wrap:anywhere}`],
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent, ChangePinComponent],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent, ChangePinComponent, SecondStepComponent],
   template: `
     <div
       class="platform-shell restaurant-shell"
@@ -259,6 +260,9 @@ function readSidebarChoice(): 'full' | 'rail' | null {
                 }
                 <button type="button" class="desk-menu-row" (click)="logout()">Sign out</button>
                 <button type="button" class="desk-menu-row" (click)="signOutEverywhere()">Sign out everywhere</button>
+                @if (!authService.isStaffSession() && permissionService.hasTenantPermission('members:manage')) {
+                  <button type="button" class="desk-menu-row" (click)="managingSecondStep.set(true)">Second sign-in step</button>
+                }
               </div>
             }
           </div>
@@ -302,6 +306,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
       </div>
     </div>
     @if (changingPin()) { <app-change-pin (closed)="changingPin.set(false)" /> }
+    @if (managingSecondStep()) { <app-second-step [manage]="true" (closed)="managingSecondStep.set(false)" /> }
   `,
   host: {
     '(mouseover)': 'showTip($event)',
@@ -393,6 +398,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly navOpen = signal(false);
   readonly accountOpen = signal(false);
   readonly changingPin = signal(false);
+  readonly managingSecondStep = signal(false);
   readonly tills = inject(TillService);
   readonly tillLock = inject(TillLockService);
   private readonly confirm = inject(ConfirmService);
