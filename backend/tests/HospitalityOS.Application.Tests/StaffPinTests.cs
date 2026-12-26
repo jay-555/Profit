@@ -43,6 +43,28 @@ public class StaffPinTests
     [InlineData("482915",false)]
     public void Easy_pins_are_recognised(string pin,bool easy)=>Assert.Equal(easy,StaffPinController.IsEasyPin(pin));
 
+    [Theory]
+    [InlineData("waiter","W01,W03","W04")]
+    [InlineData("cashier","W01","C01")]
+    [InlineData("kitchen_staff","","K01")]
+    [InlineData("waiter","EMP0000ABCDEF,WASEEM","W01")]
+    [InlineData("waiter","W99","W100")]
+    public void The_next_free_code_follows_the_role(string role,string taken,string expected)=>
+        Assert.Equal(expected,StaffPinController.NextCode(role,taken.Split(',',StringSplitOptions.RemoveEmptyEntries)));
+
+    [Theory]
+    [InlineData("AB",true)]
+    [InlineData("ravi",true)]
+    [InlineData("EMP0000ABCDEF",true)]
+    [InlineData("A",false)]
+    [InlineData("ABCDEFGHIJKLM",false)]
+    [InlineData("RA VI",false)]
+    public void Sign_in_accepts_custom_and_older_codes(string code,bool expected)
+    {
+        var login=new StaffPinController.Login {EmployeeId=code,Pin="482915",Device="test"};
+        Assert.Equal(expected,Validator.TryValidateObject(login,new ValidationContext(login),null,true));
+    }
+
     [Fact]
     public async Task Missing_tenant_or_actor_cannot_list_create_or_reset_staff_pins()
     {

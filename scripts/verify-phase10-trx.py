@@ -7,6 +7,7 @@ required = {
     "EmployeeInvitationLifecycleAndIsolation",
     "EmployeeHttpAuthorizationAndRevocation",
     "Only_the_paired_browser_can_lock_a_person_out_and_easy_pins_are_refused",
+    "Codes_are_unique_per_restaurant_changeable_and_approval_tries_count_separately",
     "LifecycleConcurrencyAndIsolation",
     "LifecyclePricingIsolationAndRaces",
     "DatabaseBackedAuthenticatedHttpLifecycle",

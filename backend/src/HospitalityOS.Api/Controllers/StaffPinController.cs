@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Security.Cryptography;
 using HospitalityOS.Api.Authorization;
 using HospitalityOS.Application.Abstractions.Admin;
@@ -20,6 +21,91 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     ISupabaseAuthAdminClient admin) : ControllerBase
 {
     private readonly PasswordHasher<string> hasher=new();
+    public const string CodePattern="^[A-Za-z0-9]{2,12}$";
+    /// <summary>Custom codes, plus the older generated EMP codes.</summary>
+    public const string SignInCodePattern="^([A-Za-z0-9]{2,12}|[Ee][Mm][Pp][A-Fa-f0-9]{10})$";
+    public static string NormalizeCode(string code)=>code.Trim().ToUpperInvariant();
+
+    /// <summary>The next free code for a role, such as W04 after W03.</summary>
+    public static string NextCode(string role,IEnumerable<string> taken)
+    {
+        var prefix=role switch {"waiter"=>"W","cashier"=>"C","kitchen_staff"=>"K","manager"=>"M","accountant"=>"A",_=>"S"};
+        var used=taken.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var highest=used.Select(code=>code.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(code.AsSpan(prefix.Length),NumberStyles.None,CultureInfo.InvariantCulture,out var n) && n<1_000_000?n:0)
+            .DefaultIfEmpty().Max();
+        var next=highest+1;
+        while(used.Contains(prefix+next.ToString("D2",CultureInfo.InvariantCulture)))next++;
+        return prefix+next.ToString("D2",CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>One code change or registration at a time per restaurant, so two people can't claim one code.</summary>
+    private static async Task<List<(Guid Member,string Code)>> LockCodes(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenantId,CancellationToken ct)
+    {
+        await using var cmd=new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended('staff_code:'||@t::text,0))",c,tx);
+        cmd.Parameters.AddWithValue("t",tenantId);
+        await cmd.ExecuteNonQueryAsync(ct);
+        return await ReadCodes(c,tx,tenantId,ct);
+    }
+
+    private static async Task<List<(Guid Member,string Code)>> ReadCodes(NpgsqlConnection c,NpgsqlTransaction? tx,Guid tenantId,CancellationToken ct)
+    {
+        await using var cmd=new NpgsqlCommand("SELECT member_id,employee_id FROM hospitality_private.staff_pin WHERE tenant_id=@t",c,tx);
+        cmd.Parameters.AddWithValue("t",tenantId);
+        await using var r=await cmd.ExecuteReaderAsync(ct);
+        var codes=new List<(Guid,string)>();
+        while(await r.ReadAsync(ct))codes.Add((r.GetGuid(0),r.GetString(1)));
+        return codes;
+    }
+
+    private ObjectResult CodeTaken(string code)=>Problem(statusCode:409,detail:$"Another person in this restaurant already uses {code}. Choose a different code.");
+
+    [HttpGet("next-code"),Authorize(Policy=PolicyNames.RequireTenant)]
+    public async Task<IActionResult> SuggestCode([FromQuery] string role,CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid tid || !AssignableRoles(tenant.EffectivePermissions).Contains(role))return Forbid();
+        await using var c=await db.OpenConnectionAsync(ct);
+        return Ok(new {employeeCode=NextCode(role,(await ReadCodes(c,null,tid,ct)).Select(x=>x.Code))});
+    }
+
+    public sealed class CodeChange
+    {
+        [Required,RegularExpression(CodePattern)] public string EmployeeCode {get;set;}="";
+    }
+
+    [HttpPut("{memberId:guid}/code"),Authorize(Policy=PolicyNames.RequireTenant),RequirePermission(Permissions.MembersManage)]
+    public async Task<IActionResult> ChangeCode(Guid memberId,CodeChange input,CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
+        var code=NormalizeCode(input.EmployeeCode);
+        await using var c=await db.OpenConnectionAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        var codes=await LockCodes(c,tx,tid,ct);
+        if(codes.Any(x=>x.Code==code && x.Member!=memberId))return CodeTaken(code);
+        await using var cmd=new NpgsqlCommand("""
+            WITH previous AS (
+                SELECT p.member_id,p.employee_id FROM hospitality_private.staff_pin p
+                JOIN public.tenant_members m ON m.id=p.member_id AND m.tenant_id=p.tenant_id
+                WHERE p.tenant_id=@t AND p.member_id=@member AND m.role<>'owner'
+                  AND EXISTS (SELECT 1 FROM public.tenant_members a WHERE a.tenant_id=@t AND a.user_id=@actor AND a.is_active
+                      AND 'members:manage'=ANY(hospitality_private.effective_permissions(a.id)))
+                FOR UPDATE OF p
+            ), changed AS (
+                UPDATE hospitality_private.staff_pin p SET employee_id=@code,changed_by=@actor,changed_at=now()
+                FROM previous WHERE p.member_id=previous.member_id RETURNING p.member_id,previous.employee_id AS old_code
+            )
+            INSERT INTO public.tenant_role_audit(tenant_id,actor_id,action,target,details)
+            SELECT @t,@actor,'member.code_changed',member_id::text,jsonb_build_object('from',old_code,'to',@code::text) FROM changed
+            """,c,tx);
+        cmd.Parameters.AddWithValue("t",tid);
+        cmd.Parameters.AddWithValue("actor",uid);
+        cmd.Parameters.AddWithValue("member",memberId);
+        cmd.Parameters.AddWithValue("code",code);
+        if(await cmd.ExecuteNonQueryAsync(ct)==0)return Problem(statusCode:409,detail:"Select a PIN account in this restaurant.");
+        await tx.CommitAsync(ct);
+        return Ok(new {employeeId=code});
+    }
+
     public sealed class Provision
     {
         [Required,RegularExpression("^[0-9]{6}$")] public string Pin {get;set;}="";
@@ -28,6 +114,8 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         public Guid? MemberId {get;set;}
         public Guid OutletId {get;set;}
         public string? Role {get;set;}
+        /// <summary>Chosen by an owner or admin. Left empty, the next free code for the role is used.</summary>
+        [RegularExpression(CodePattern)] public string? EmployeeCode {get;set;}
     }
 
     [HttpGet,Authorize(Policy=PolicyNames.RequireTenant),RequirePermission(Permissions.MembersManage)]
@@ -114,6 +202,9 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             return Forbid();
         cmd.Parameters.AddWithValue("actorMember",actorMember);
         cmd.Parameters.AddWithValue("anyOutlet",allowed==StaffRoles);
+        var chosen=input.MemberId is null && !string.IsNullOrWhiteSpace(input.EmployeeCode)?NormalizeCode(input.EmployeeCode):null;
+        if(chosen is not null && allowed!=StaffRoles)
+            return Problem(statusCode:403,detail:"Only an owner or admin can choose an employee code.");
         var code=Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
         cmd.Parameters.AddWithValue("pair",Digest(code));
         cmd.Parameters.AddWithValue("hash",hasher.HashPassword("",input.Pin));
@@ -123,7 +214,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             cmd.CommandText="""
                 UPDATE hospitality_private.staff_pin p SET pin_hash=@hash,pairing_hash=@pair,temporary=true,
                     pair_until=now()+interval '24 hours',session_hash=NULL,expires_at=NULL,failures=0,
-                    locked_until=NULL,changed_by=@actor,changed_at=now()
+                    locked_until=NULL,approval_failures=0,approval_locked_until=NULL,changed_by=@actor,changed_at=now()
                 FROM public.tenant_members m WHERE m.id=p.member_id AND m.tenant_id=p.tenant_id
                     AND p.tenant_id=@t AND p.member_id=@member AND m.is_active AND m.role<>'owner'
                 RETURNING p.employee_id
@@ -147,7 +238,9 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
                 """;
             if(await cmd.ExecuteScalarAsync(ct) is not true)
                 return Problem(statusCode:403,detail:"You can only register staff at your own outlets.");
-            var employee="EMP"+Convert.ToHexString(RandomNumberGenerator.GetBytes(5));
+            var codes=(await LockCodes(c,tx,tid,ct)).Select(x=>x.Code).ToList();
+            var employee=chosen??NextCode(input.Role!,codes);
+            if(codes.Contains(employee))return CodeTaken(employee);
             // Never bind an owner-provided email to a verified Supabase identity.
             var user=await admin.CreateConfirmedUserAsync(employee.ToLowerInvariant()+"."+Guid.NewGuid().ToString("N")+"@staff.invalid",
                 Secret()+"a#9",input.Name.Trim(),ct);
@@ -184,9 +277,11 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
 
     public sealed class Login
     {
-        [Required,RegularExpression("^EMP[A-F0-9]{10}$")] public string EmployeeId {get;set;}="";
+        [Required,RegularExpression(SignInCodePattern)] public string EmployeeId {get;set;}="";
         [Required,RegularExpression("^[0-9]{6}$")] public string Pin {get;set;}="";
         [Required,MaxLength(64)] public string Device {get;set;}="";
+        /// <summary>Other pairings this browser holds. Codes repeat between restaurants and can change.</summary>
+        [MaxLength(20)] public string[]? OtherDevices {get;set;}
         [RegularExpression("^[0-9]{6}$")] public string? NewPin {get;set;}
     }
 
@@ -212,29 +307,34 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         await using var c=await db.OpenConnectionAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
         await using var cmd=new NpgsqlCommand($"""
-            SELECT m.user_id,p.pin_hash,p.pairing_hash,p.temporary FROM hospitality_private.staff_pin p
-            {Active} AND p.employee_id=@id AND (p.locked_until IS NULL OR p.locked_until<=now())
+            SELECT m.user_id,p.pin_hash,p.pairing_hash,p.temporary,p.member_id FROM hospitality_private.staff_pin p
+            {Active} AND p.employee_id=@id AND p.pairing_hash=ANY(@devices) AND (p.locked_until IS NULL OR p.locked_until<=now())
             AND (NOT p.temporary OR p.pair_until>now()) FOR UPDATE OF p
             """,c,tx);
-        cmd.Parameters.AddWithValue("id",input.EmployeeId);
-        Guid user;
-        string hash;
-        bool temporary,paired;
+        // The pairing picks the person, because two restaurants may use the same code. It also means only a
+        // paired browser can guess a PIN, so tries from anywhere else never lock its owner out.
+        var devices=new[]{input.Device}.Concat(input.OtherDevices??[]).Where(d=>d is {Length:>0 and <=64}).ToArray();
+        cmd.Parameters.AddWithValue("id",NormalizeCode(input.EmployeeId));
+        cmd.Parameters.AddWithValue("devices",NpgsqlTypes.NpgsqlDbType.Array|NpgsqlTypes.NpgsqlDbType.Bytea,devices.Select(Digest).ToArray());
+        Guid user,signingIn;
+        string hash,matched;
+        bool temporary;
         await using(var r=await cmd.ExecuteReaderAsync(ct))
         {
             if(!await r.ReadAsync(ct))return Denied();
             user=r.GetGuid(0);
             hash=r.GetString(1);
-            paired=CryptographicOperations.FixedTimeEquals(r.GetFieldValue<byte[]>(2),Digest(input.Device));
+            var pairing=r.GetFieldValue<byte[]>(2);
+            matched=devices.First(d=>CryptographicOperations.FixedTimeEquals(pairing,Digest(d)));
             temporary=r.GetBoolean(3);
+            signingIn=r.GetGuid(4);
         }
-        // Only the paired browser can guess a PIN, so tries from anywhere else must not lock its owner out.
-        if(!paired)return Denied();
+        cmd.Parameters.AddWithValue("member",signingIn);
         if(hasher.VerifyHashedPassword("",hash,input.Pin)==PasswordVerificationResult.Failed)
         {
             cmd.CommandText="""
                 UPDATE hospitality_private.staff_pin SET failures=CASE WHEN failures>=4 THEN 0 ELSE failures+1 END,
-                locked_until=CASE WHEN failures>=4 THEN now()+interval '15 minutes' ELSE NULL END WHERE employee_id=@id
+                locked_until=CASE WHEN failures>=4 THEN now()+interval '15 minutes' ELSE NULL END WHERE member_id=@member
                 """;
             await cmd.ExecuteNonQueryAsync(ct);
             await tx.CommitAsync(ct);
@@ -244,7 +344,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             return Problem(statusCode:400,detail:"Choose a new six-digit PIN different from the temporary PIN.");
         if(temporary && IsEasyPin(input.NewPin!))
             return Problem(statusCode:400,detail:"That PIN is too easy to guess. Avoid repeats like 111111 and runs like 123456.");
-        var device=temporary?Secret():input.Device;
+        var device=temporary?Secret():matched;
         var token="pin_"+Secret();
         cmd.Parameters.AddWithValue("pin",temporary?hasher.HashPassword("",input.NewPin!):hash);
         cmd.Parameters.AddWithValue("session",Digest(token));
@@ -252,7 +352,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         cmd.CommandText="""
             UPDATE hospitality_private.staff_pin SET pin_hash=@pin,temporary=false,pairing_hash=@device,
                 failures=0,locked_until=NULL,session_hash=@session,expires_at=now()+interval '8 hours'
-            WHERE employee_id=@id
+            WHERE member_id=@member
             """;
         await cmd.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);

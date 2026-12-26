@@ -7,7 +7,7 @@ namespace HospitalityOS.Api.Authorization;
 
 /// <summary>
 /// Verifies a manager's staff PIN for one-off approvals. It follows the same rules as sign-in: only a set (not temporary) PIN
-/// counts, five wrong tries lock it for 15 minutes, and it never signs anyone in.
+/// counts, five wrong tries lock approvals for 15 minutes (never the manager's own sign-in), and it never signs anyone in.
 /// </summary>
 public sealed class ApprovalPinVerifier(IDbConnectionFactory db) : IApprovalPinVerifier
 {
@@ -19,27 +19,28 @@ public sealed class ApprovalPinVerifier(IDbConnectionFactory db) : IApprovalPinV
         await using var c=await db.OpenConnectionAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
         await using var cmd=new NpgsqlCommand($"""
-            SELECT m.user_id,p.pin_hash FROM hospitality_private.staff_pin p
+            SELECT m.user_id,p.pin_hash,p.member_id FROM hospitality_private.staff_pin p
             {Active} AND p.tenant_id=@tenant AND p.employee_id=@id AND NOT p.temporary
-            AND (p.locked_until IS NULL OR p.locked_until<=now()) FOR UPDATE OF p
+            AND (p.approval_locked_until IS NULL OR p.approval_locked_until<=now()) FOR UPDATE OF p
             """,c,tx);
         cmd.Parameters.AddWithValue("tenant",tenant);
-        cmd.Parameters.AddWithValue("id",employeeId);
-        Guid user;string hash;
+        cmd.Parameters.AddWithValue("id",employeeId.Trim().ToUpperInvariant());
+        Guid user,member;string hash;
         await using(var r=await cmd.ExecuteReaderAsync(ct)){
             if(!await r.ReadAsync(ct)) return null;
-            user=r.GetGuid(0);hash=r.GetString(1);
+            user=r.GetGuid(0);hash=r.GetString(1);member=r.GetGuid(2);
         }
+        cmd.Parameters.AddWithValue("member",member);
         if(hasher.VerifyHashedPassword("",hash,pin)==PasswordVerificationResult.Failed){
             cmd.CommandText="""
-                UPDATE hospitality_private.staff_pin SET failures=CASE WHEN failures>=4 THEN 0 ELSE failures+1 END,
-                locked_until=CASE WHEN failures>=4 THEN now()+interval '15 minutes' ELSE NULL END WHERE employee_id=@id
+                UPDATE hospitality_private.staff_pin SET approval_failures=CASE WHEN approval_failures>=4 THEN 0 ELSE approval_failures+1 END,
+                approval_locked_until=CASE WHEN approval_failures>=4 THEN now()+interval '15 minutes' ELSE NULL END WHERE member_id=@member
                 """;
             await cmd.ExecuteNonQueryAsync(ct);
             await tx.CommitAsync(ct);
             return null;
         }
-        cmd.CommandText="UPDATE hospitality_private.staff_pin SET failures=0,locked_until=NULL WHERE employee_id=@id";
+        cmd.CommandText="UPDATE hospitality_private.staff_pin SET approval_failures=0,approval_locked_until=NULL WHERE member_id=@member";
         await cmd.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);
         return user;

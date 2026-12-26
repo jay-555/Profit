@@ -49,6 +49,7 @@ describe('AuthService session', () => {
     sessionStorage.removeItem('profit.staff.session');
     localStorage.removeItem('profit.staff.last-employee');
     localStorage.removeItem('profit.staff.device.EMP0123456789');
+    localStorage.removeItem('profit.staff.devices');
   });
 
   it('uses the current token while it is valid', async () => {
@@ -112,6 +113,20 @@ describe('AuthService session', () => {
     expect(lastEmployeeId()).toBe('EMP0123456789');
     expect(await service.renewAccessToken('pin_token')).toBeNull();
     expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it('offers every pairing on this browser, because a code can change or repeat', async () => {
+    localStorage.setItem('profit.staff.device.W01', 'own-device');
+    localStorage.setItem('profit.staff.devices', JSON.stringify(['other-device']));
+    const pending = service.loginStaff('W01', '482915', '', '');
+    const request = TestBed.inject(HttpTestingController).expectOne(environment.apiBaseUrl + '/staff-pin/login');
+    expect(request.request.body.device).toBe('own-device');
+    expect(request.request.body.otherDevices).toContain('other-device');
+    request.flush({ token: 'pin_token', userId: 'staff', device: 'other-device' });
+    await pending;
+    expect(localStorage.getItem('profit.staff.device.W01')).toBe('other-device');
+    localStorage.removeItem('profit.staff.device.W01');
+    localStorage.removeItem('profit.staff.devices');
   });
 
   it('forgets the employee ID after an email sign-in', async () => {
