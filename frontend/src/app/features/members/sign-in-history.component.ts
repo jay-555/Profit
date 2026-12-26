@@ -86,7 +86,8 @@ export class SignInHistoryComponent implements OnInit {
   }
 
   details(entry: Entry): string {
-    const how = HOW.get(entry.method);
+    // An email sign-in recorded without a password is a passkey.
+    const how = entry.kind === 'signed_in' && entry.method === 'account' ? 'Passkey' : HOW.get(entry.method);
     return [how, entry.device, entry.outlet, entry.by ? 'by ' + entry.by : '']
       .filter((part, i, all) => part && all.indexOf(part) === i).map(part => ' · ' + part).join('');
   }

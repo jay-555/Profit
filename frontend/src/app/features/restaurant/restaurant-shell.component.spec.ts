@@ -1,3 +1,4 @@
+import { PasskeyService } from '../../core/auth/passkey.service';
 import { TillService } from '../../core/auth/till.service';
 import { TillLockService } from '../../core/auth/till-lock.service';
 import { AppRole, Permission, ROLE_PERMISSIONS } from '../../core/models/rbac.models';
@@ -52,6 +53,7 @@ describe('RestaurantShellComponent', () => {
         { provide: ReadyAlertsService, useValue: { readyCount: readyCount, readyMore: signal(false) } },
         provideRouter([{ path: 'live-tables', component: RouteStubComponent }, { path: 'pos', component: RouteStubComponent }, { path: 'ticket/session/:id', component: RouteStubComponent }, { path: 'setup', component: RouteStubComponent }, { path: 'setup/general', component: RouteStubComponent }]),
         PermissionService,
+        { provide: PasskeyService, useValue: { available: () => Promise.resolve(false) } },
         { provide: TillService, useValue: { till: () => onTill } },
         { provide: TillLockService, useValue: { lock: switchUser } },
         {

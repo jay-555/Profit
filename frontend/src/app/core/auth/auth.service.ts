@@ -10,6 +10,7 @@ import { ApiMeResponse, AuthActionResult, AuthCredentials } from '../models/auth
 import { TenantService } from '../tenant/tenant.service';
 import { forgetEmployeeId, rememberEmployeeId } from './last-sign-in';
 import { pairedDevices, rememberDevice } from './paired-devices';
+import { passkeyProblem } from './passkey.service';
 import { TILL_ACTIVE_KEY } from './till.service';
 
 /** Renew slightly early so a token cannot expire on its way to the server. */
@@ -103,8 +104,19 @@ export class AuthService {
         (error.status === 0 ? 'Cannot reach sign-in. Check your connection and try again.' : error.message) };
     }
 
+    return this.signedInByEmail(data.session);
+  }
+
+  /** Fingerprint, face or screen lock instead of typing email and password. */
+  async loginWithPasskey(): Promise<AuthActionResult> {
+    const { data, error } = await supabaseAuth.signInWithPasskey();
+    if (error) return { success: false, error: passkeyProblem(error) };
+    return this.signedInByEmail(data.session);
+  }
+
+  private signedInByEmail(session: Session | null): AuthActionResult {
     this.clearStaff();
-    this.applySession(data.session);
+    this.applySession(session);
     forgetEmployeeId();
     // For the restaurant's sign-in history. Signing in must not wait for it or fail with it.
     void firstValueFrom(this.http.post(`${environment.apiBaseUrl}/sign-ins`, {})).catch(() => undefined);
