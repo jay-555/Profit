@@ -33,7 +33,7 @@ function setup(granted: string[], service: Partial<Record<keyof CustomersService
       { provide: TenantService, useValue: { activeTenantId: () => 'tenant-1' } },
       { provide: AuthService, useValue: { user: () => ({ id: 'user-1' }) } },
       { provide: OutletSelectionService, useValue: { selected: signal({ id: outletA, tenantId: 'tenant-1', isActive: true, name: 'Main' }) } },
-      { provide: CustomersService, useValue: service }
+      { provide: CustomersService, useValue: { points: async () => ({ ready: false, enabled: false, balance: 0, entries: [], offset: 0, limit: 10, hasMore: false }), ...service } }
     ]
   });
 }
@@ -314,6 +314,50 @@ describe('Customer consent, export and erasure', () => {
     expect(text).not.toContain('Edit details');
     expect(text).not.toContain('Erase this customer');
     expect(c.canManage()).toBeFalse();
+  });
+
+  it('shows the points balance and history, and pages through it', async () => {
+    const entry = (points: number, kind: string, billNumber: string | null) => ({ kind, points, at: '2026-12-20T08:00:00Z', billNumber, outletName: billNumber ? 'Main' : null });
+    const points = jasmine.createSpy('points').and.returnValues(
+      Promise.resolve({ ready: true, enabled: true, balance: 6, entries: [entry(-2, 'taken_back', 'INV-7'), ...Array.from({ length: 9 }, () => entry(1, 'earned', 'INV-7'))], offset: 0, limit: 10, hasMore: true }),
+      Promise.resolve({ ready: true, enabled: true, balance: 6, entries: [entry(8, 'earned', 'INV-6')], offset: 10, limit: 10, hasMore: false }));
+    setup(['customers:read'], { profile: jasmine.createSpy('profile').and.resolveTo(profile()), bills: noBills(), points });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    const section = () => (fixture.nativeElement as HTMLElement).querySelector('[aria-label="Loyalty points"]')!.textContent!;
+    expect(section()).toContain('6 points');
+    expect(section()).toContain('Taken back after a void, comp or refund');
+    expect(section()).toContain('INV-7 · Main');
+    fixture.componentInstance.movePoints(1);
+    await settle(fixture);
+    expect(points).toHaveBeenCalledWith({ tenantId: 'tenant-1', outletId: outletA }, id, 10, 10);
+    expect(section()).toContain('+8');
+  });
+
+  it('explains a balance below zero and points that are turned off', async () => {
+    setup(['customers:read'], { profile: jasmine.createSpy('profile').and.resolveTo(profile()), bills: noBills(),
+      points: jasmine.createSpy('points').and.resolveTo({ ready: true, enabled: false, balance: -20, entries: [], offset: 0, limit: 10, hasMore: false }) });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('-20 points');
+    expect(text).toContain('A bill was refunded after its points were used');
+    expect(text).toContain('Points are turned off');
+  });
+
+  it('hides points until the restaurant uses them, and reports a failed load without hiding the profile', async () => {
+    setup(['customers:read'], { profile: jasmine.createSpy('profile').and.resolveTo(profile()), bills: noBills(),
+      points: jasmine.createSpy('points').and.resolveTo({ ready: true, enabled: false, balance: 0, entries: [], offset: 0, limit: 10, hasMore: false }) });
+    const hidden = TestBed.createComponent(CustomerProfileComponent);
+    await settle(hidden);
+    expect(hidden.nativeElement.querySelector('[aria-label="Loyalty points"]')).toBeNull();
+    TestBed.resetTestingModule();
+    setup(['customers:read'], { profile: jasmine.createSpy('profile').and.resolveTo(profile()), bills: noBills(),
+      points: jasmine.createSpy('points').and.rejectWith(new HttpErrorResponse({ status: 500 })) });
+    const failed = TestBed.createComponent(CustomerProfileComponent);
+    await settle(failed);
+    expect(failed.nativeElement.querySelector('[aria-label="Loyalty points"] [role="alert"]')).not.toBeNull();
+    expect(failed.nativeElement.textContent).toContain('Customer since');
   });
 
   it('hides erase and export without the owner permissions', async () => {

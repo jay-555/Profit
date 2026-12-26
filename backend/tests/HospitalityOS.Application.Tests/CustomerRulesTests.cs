@@ -125,8 +125,8 @@ public sealed class CustomerRulesTests
         Assert.True(type.GetCustomAttribute<RequireOutletAttribute>()?.AllowAssigned);
         var actions = type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any()).ToArray();
-        Assert.Equal(14, actions.Length);
-        string[] reads = [nameof(CustomersController.List), nameof(CustomersController.Profile), nameof(CustomersController.Bills), nameof(CustomersController.Tags)];
+        Assert.Equal(15, actions.Length);
+        string[] reads = [nameof(CustomersController.List), nameof(CustomersController.Profile), nameof(CustomersController.Bills), nameof(CustomersController.Points), nameof(CustomersController.Tags)];
         Assert.All(actions, action => Assert.Equal(
             action.Name == nameof(CustomersController.Export) ? Permissions.CustomersExport
             : action.Name == nameof(CustomersController.SetTagDiscount) ? Permissions.TenantManage

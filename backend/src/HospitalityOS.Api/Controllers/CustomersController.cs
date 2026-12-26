@@ -25,6 +25,10 @@ public sealed class CustomersController(ICustomerRepository repository, ITenantC
     public Task<IActionResult> Bills(Guid id, CancellationToken ct, int offset = 0, int limit = 20)
         => Run((t, o, u) => repository.BillsAsync(t, o, u, id, offset, limit, ct));
 
+    [HttpGet("{id:guid}/points")] [RequirePermission(Permissions.CustomersRead)]
+    public Task<IActionResult> Points(Guid id, CancellationToken ct, int offset = 0, int limit = 20)
+        => Run((t, o, u) => repository.PointsAsync(t, o, u, id, offset, limit, ct));
+
     [HttpPatch("{id:guid}")] [RequirePermission(Permissions.CustomersManage)]
     public Task<IActionResult> Update(Guid id, CustomerUpdate request, CancellationToken ct)
         => Run((t, o, u) => repository.UpdateAsync(t, o, u, id, request, ct));

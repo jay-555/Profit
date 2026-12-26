@@ -120,6 +120,7 @@ public sealed partial class BillingRepository
                 await close.ExecuteNonQueryAsync(ct);
             }
 
+            await LoyaltyLedger.EarnAsync(tx, scope, bill, ct);
             await tx.CommitAsync(ct);
             return new(BillingOutcome.Success, new(orderId, bill, version + 1, "completed"));
         }

@@ -37,6 +37,10 @@ export interface CustomerProfile {
 export const ERASE_CONFIRMATION = 'ERASE';
 export interface CustomerBill { billId: string; billNumber: string; outletId: string; outletName: string; issuedAt: string; totalMinor: number; status: string }
 export interface CustomerBillPage { bills: CustomerBill[]; offset: number; limit: number; hasMore: boolean }
+/** One change to a customer's loyalty points. */
+export interface CustomerPointsEntry { kind: 'earned' | 'taken_back' | 'used' | 'returned' | 'erased'; points: number; at: string; billNumber: string | null; outletName: string | null }
+/** ready is false until the server's customer_loyalty database update is applied. The balance can be below zero. */
+export interface CustomerPointsPage { ready: boolean; enabled: boolean; balance: number; entries: CustomerPointsEntry[]; offset: number; limit: number; hasMore: boolean }
 export interface CustomerEdit { name: string; email: string; birthday: string; anniversary: string; notes: string; allergyNote: string }
 export interface CustomerScope { tenantId: string; outletId: string }
 
@@ -110,6 +114,11 @@ export function validCustomerBillPage(p: CustomerBillPage, offset: number, limit
   return !!p && Array.isArray(p.bills) && validPaging(p, p.bills, offset, limit) &&
     p.bills.every(b => !!b && uuid.test(b.billId) && uuid.test(b.outletId) && typeof b.billNumber === 'string' && count(b.totalMinor) && time(b.issuedAt));
 }
+export function validCustomerPointsPage(p: CustomerPointsPage, offset: number, limit: number): boolean {
+  return !!p && typeof p.ready === 'boolean' && typeof p.enabled === 'boolean' && Number.isSafeInteger(p.balance) && Array.isArray(p.entries) &&
+    validPaging(p, p.entries, offset, limit) &&
+    p.entries.every(e => !!e && ['earned', 'taken_back', 'used', 'returned', 'erased'].includes(e.kind) && Number.isSafeInteger(e.points) && typeof e.at === 'string' && time(e.at));
+}
 
 @Injectable({ providedIn: 'root' })
 export class CustomersService {
@@ -130,6 +139,10 @@ export class CustomersService {
   bills(s: CustomerScope, id: string, offset: number, limit: number): Promise<CustomerBillPage> {
     const params = new HttpParams().set('offset', offset).set('limit', limit);
     return firstValueFrom(this.http.get<CustomerBillPage>(`${this.base}/${id}/bills`, { params, headers: this.headers(s) }).pipe(timeout(15000)));
+  }
+  points(s: CustomerScope, id: string, offset: number, limit: number): Promise<CustomerPointsPage> {
+    const params = new HttpParams().set('offset', offset).set('limit', limit);
+    return firstValueFrom(this.http.get<CustomerPointsPage>(`${this.base}/${id}/points`, { params, headers: this.headers(s) }).pipe(timeout(15000)));
   }
   update(s: CustomerScope, id: string, edit: CustomerEdit, version: number): Promise<CustomerProfile> {
     const body = {
