@@ -179,6 +179,12 @@
       "files": ["qr_ordering.sql"],
       "requires": ["aggregator-orders"],
       "runner": "scripts/rehearse-qr-ordering-ci.sh"
+    },
+    {
+      "id": "customer-gstin",
+      "files": ["customer_gstin.sql"],
+      "requires": ["qr-ordering"],
+      "runner": "scripts/rehearse-customer-gstin-ci.sh"
     }
   ],
   "excluded": [

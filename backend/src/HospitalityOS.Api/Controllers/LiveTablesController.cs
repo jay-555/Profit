@@ -155,7 +155,7 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
         try
         {
             var result=await repository.ReadSessionCustomerAsync(t,o,u,sessionId,ct);
-            return result.SessionExists?Ok(new{customer=result.Customer,tags=result.Tags??[],allergyNote=result.AllergyNote,marketingConsent=result.MarketingConsent}):NotFound();
+            return result.SessionExists?Ok(new{customer=result.Customer,tags=result.Tags??[],allergyNote=result.AllergyNote,marketingConsent=result.MarketingConsent,business=result.Business}):NotFound();
         }
         catch(LiveDiningAccessException){return Forbid();}
         catch(LiveDiningUnavailableException){return Problem(statusCode:503,detail:"Customer records are unavailable.");}
@@ -206,6 +206,19 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
     }
 
     public sealed record CustomerConsentInput(bool? Consent);
+
+    [HttpPut("sessions/{sessionId:guid}/customer/business")] [RequirePermission(Permissions.GuestsManage)]
+    public async Task<IActionResult> SetCustomerBusiness(Guid sessionId, CustomerBusiness request, CancellationToken ct)
+    {
+        if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        try
+        {
+            var result = await repository.SetSessionCustomerBusinessAsync(t, o, u, sessionId, request, ct);
+            return result.StatusCode == 204 ? NoContent() : Problem(statusCode: result.StatusCode, detail: result.Error);
+        }
+        catch (LiveDiningAccessException) { return Forbid(); }
+        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "GST details need the customer_gstin database update."); }
+    }
 
     [HttpDelete("sessions/{sessionId:guid}/customer")] [RequirePermission(Permissions.GuestsManage)]
     public async Task<IActionResult> DetachCustomer(Guid sessionId, CancellationToken ct)

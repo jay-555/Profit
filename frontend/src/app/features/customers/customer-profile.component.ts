@@ -12,6 +12,8 @@ import {
   CUSTOMER_ALLERGY_MAX, CUSTOMER_NOTES_MAX, CUSTOMER_TAGS_PER_CUSTOMER, CustomerBillPage, CustomerEdit, CustomerProfile, CustomerScope,
   CustomerTagRow, CustomersService, ERASE_CONFIRMATION, customerEditError, customerEditFrom, validCustomerBillPage, validCustomerProfile, validCustomerTags
 } from '../../core/tenant/customers.service';
+import { CustomerBusiness, readBusiness } from '../../core/tenant/customer-business';
+import { GstDetailsFormComponent } from '../../shared/ui/gst-details-form.component';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { customerFailure } from './customers.component';
 
@@ -21,7 +23,7 @@ const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 
 @Component({
   selector: 'app-customer-profile',
   standalone: true,
-  imports: [RouterLink, CurrencyPipe, DatePipe, PageStateComponent],
+  imports: [RouterLink, CurrencyPipe, DatePipe, PageStateComponent, GstDetailsFormComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrls: ['./customers.component.css', './customer-extras.css'],
   template: `
@@ -74,6 +76,22 @@ const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 
     @if (tagError()) { <p class="desk-alert is-error" role="alert">{{ tagError() }}</p> }
     @if (p.notes) { <p class="notes-text">{{ p.notes }}</p> } @else { <p class="profile-note">No notes.</p> }
   </section>
+
+  @if (business(); as b) {
+  <section class="book-card" aria-label="GST details">
+    <div class="profile-head">
+      <div>
+        <h2>GST details for bills</h2>
+        @if (b.gstin) { <p class="profile-meta">{{ b.name }} · GSTIN {{ b.gstin }}</p><p class="profile-meta">{{ b.address }}</p> }
+        @else { <p class="profile-meta">Add these when the customer needs a GST bill for their business.</p> }
+      </div>
+      @if (canManage() && !editingBusiness()) { <button type="button" (click)="startBusiness()">{{ b.gstin ? 'Edit GST details' : 'Add GST details' }}</button> }
+    </div>
+    @if (editingBusiness()) {
+      <app-gst-details-form [value]="b" [busy]="savingBusiness()" [error]="businessError()" (saved)="saveBusiness($event)" (cancelled)="editingBusiness.set(false)" />
+    } @else if (businessError()) { <p class="desk-alert is-error" role="alert">{{ businessError() }}</p> }
+  </section>
+  }
 
   <section class="book-card" aria-label="Marketing consent">
     <div class="profile-head">
@@ -133,7 +151,7 @@ const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 
   @if (canErase() && !p.erasedAt) {
   <section class="book-card erase-card" aria-label="Erase customer">
     <h2>Erase customer</h2>
-    <p class="profile-note">Use this when the customer asks you to delete their data. Their name, number, email, dates, notes, tags and consent are removed for good. Bills and visit counts stay, with the number replaced by a code that cannot be read back.</p>
+    <p class="profile-note">Use this when the customer asks you to delete their data. Their name, number, email, dates, notes, tags, GST details and consent are removed for good. Bills and visit counts stay, with the number replaced by a code that cannot be read back. Bills made out to their business keep its GSTIN, name and address, as tax records need.</p>
     @if (!confirmingErase()) { <div class="book-actions"><button type="button" class="danger" (click)="startErase()">Erase this customer…</button></div> }
     @else {
       <label class="erase-confirm">Type {{ eraseWord }} to confirm
@@ -188,6 +206,10 @@ export class CustomerProfileComponent {
   readonly eraseWord = ERASE_CONFIRMATION;
   readonly savingConsent = signal(false);
   readonly consentError = signal('');
+  readonly business = computed(() => readBusiness(this.profile()?.business));
+  readonly editingBusiness = signal(false);
+  readonly savingBusiness = signal(false);
+  readonly businessError = signal('');
   readonly confirmingErase = signal(false);
   readonly eraseText = signal('');
   readonly erasing = signal(false);
@@ -226,6 +248,7 @@ export class CustomerProfileComponent {
       untracked(() => {
         this.profile.set(null); this.bills.set(null); this.error.set(''); this.billsError.set('');
         this.editing.set(false); this.saved.set(false); this.pickingTags.set(false); this.tagError.set(''); this.allTags.set([]);
+        this.editingBusiness.set(false); this.businessError.set('');
         void this.loadProfile(); void this.loadBills(0); void this.loadTags();
       });
     });
@@ -299,6 +322,29 @@ export class CustomerProfileComponent {
         void this.loadTags();
       } else this.tagError.set(customerFailure(e, 'Tags'));
     } finally { this.savingTags.set(false); }
+  }
+
+  startBusiness() { this.businessError.set(''); this.saved.set(false); this.editingBusiness.set(true); }
+  async saveBusiness(business: CustomerBusiness) {
+    const p = this.profile(), s = this.current();
+    if (!p || !s || this.savingBusiness()) return;
+    const seq = this.generation;
+    this.savingBusiness.set(true); this.businessError.set('');
+    try {
+      const updated = await this.service.setBusiness(s.scope, p.id, business, p.version);
+      if (seq !== this.generation) return;
+      if (!validCustomerProfile(updated, p.id)) throw Error('Invalid customer');
+      this.profile.set(updated); this.editingBusiness.set(false);
+    } catch (e) {
+      if (seq !== this.generation) return;
+      if (e instanceof HttpErrorResponse && e.status === 409) {
+        this.businessError.set('Someone else changed this customer. The latest details are loaded; check and try again.');
+        this.editingBusiness.set(false);
+        await this.loadProfile();
+      } else if (e instanceof HttpErrorResponse && e.status === 400) {
+        this.businessError.set(typeof e.error?.detail === 'string' ? e.error.detail : 'Check the GST details and try again.');
+      } else this.businessError.set(customerFailure(e, 'GST details'));
+    } finally { this.savingBusiness.set(false); }
   }
 
   async setConsent(consent: boolean) {

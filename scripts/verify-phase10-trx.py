@@ -29,6 +29,7 @@ required = {
     "TableCodesAreCreatedOnceReplacedAndScopedToTheOutlet",
     "GuestSeesTheOutletMenuAndSendsAnOrderForStaffToAccept",
     "StaffAcceptGuestOrdersOnceOrDeclineThemWithAReason",
+    "GstinSavedFromTheTicketPrintsOnTheBillAndStaysWithIt",
 }
 root = ET.parse(sys.argv[1]).getroot()
 rows = root.findall(".//{*}UnitTestResult")

@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { environment } from '../../../environments/environment';
 import { firstValueFrom } from 'rxjs';
+import { CustomerBusiness } from './customer-business';
 export type LiveTableStatus = 'available' | 'occupied' | 'cleaning';
 export type LiveTableAction = 'open' | 'close' | 'ready';
 export type GroupAction = 'merge' | 'transfer' | 'release';
@@ -10,7 +11,7 @@ export interface DiningCustomerScope { tenantId: string; outletId: string; }
 /** A known customer from the phone lookup. visits counts the table and takeaway visits they were linked to. */
 export interface DiningCustomerTag { name: string; kind: 'general' | 'vip' | 'allergy'; }
 /** Tags and the allergy note the ticket shows. Empty on servers without the CRM tags update. */
-export interface DiningCustomerFlags { tags?: DiningCustomerTag[]; allergyNote?: string | null; marketingConsent?: boolean | null; }
+export interface DiningCustomerFlags { tags?: DiningCustomerTag[]; allergyNote?: string | null; marketingConsent?: boolean | null; business?: CustomerBusiness | null; }
 export interface DiningCustomerMatch extends DiningCustomerFlags { name: string | null; visits?: number; lastVisitAt?: string | null; }
 /** Per outlet: hide the Customer button, show it, or require a customer before the bill. */
 export type CustomerCaptureMode = 'off' | 'optional' | 'required_before_bill';
@@ -110,6 +111,10 @@ export class LiveTablesService {
      customer, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
  }
  /** Records whether the linked customer agrees to offers. */
+ setCustomerBusiness(scope: DiningCustomerScope, sessionId: string, business: CustomerBusiness) {
+   return this.http.put<void>(environment.apiBaseUrl + '/tenants/current/live-tables/sessions/' + encodeURIComponent(sessionId) + '/customer/business',
+     business, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
+ }
  setCustomerConsent(scope: DiningCustomerScope, sessionId: string, consent: boolean) {
    return this.http.put<void>(environment.apiBaseUrl + '/tenants/current/live-tables/sessions/' + encodeURIComponent(sessionId) + '/customer/consent',
      {consent}, {headers:{'X-Tenant-Id':scope.tenantId,'X-Outlet-Id':scope.outletId}});
