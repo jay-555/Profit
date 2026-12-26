@@ -11,8 +11,8 @@ export function receiptStatus(status: string): string {
 }
 
 /** What the bill calls its discount: the coupon code, the customer's tag, or just Discount. */
-export function discountLabel(couponCode?: string | null, tagName?: string | null): string {
-  return couponCode ? 'Coupon ' + couponCode : tagName ? tagName + ' discount' : 'Discount';
+export function discountLabel(couponCode?: string | null, tagName?: string | null, pointsUsed?: number | null): string {
+  return typeof pointsUsed === 'number' ? 'Loyalty points' + (pointsUsed ? ` (${pointsUsed} used)` : '') : couponCode ? 'Coupon ' + couponCode : tagName ? tagName + ' discount' : 'Discount';
 }
 
 /** Bills issued before the layout was kept print their seller details in full, as they did then. */
@@ -113,7 +113,7 @@ export function renderBill(doc: Document, r: Receipt, width: number, statusLabel
   rule();
 
   row('Subtotal', amount(t.subtotalMinor));
-  if (t.discountMinor) row(discountLabel(r.bill.couponCode, r.bill.customerTagName), '-' + amount(t.discountMinor));
+  if (t.discountMinor) row(discountLabel(r.bill.couponCode, r.bill.customerTagName, r.bill.pointsUsed), '-' + amount(t.discountMinor));
   if (t.serviceMinor) row('Service charge', amount(t.serviceMinor));
   if (t.taxMinor) {
     row('Taxable value', amount(t.taxableMinor));
@@ -139,6 +139,7 @@ export function renderBill(doc: Document, r: Receipt, width: number, statusLabel
   }
   if (r.dueMinor) row('Due Amount', amount(r.dueMinor));
   if (r.remainingMinor && r.paidMinor) { row('Paid', amount(r.paidMinor)); row('Balance', amount(r.remainingMinor)); }
+  if (r.pointsEarned) row(r.bill.status === 'paid' ? 'Points earned' : 'Points on full payment', String(r.pointsEarned));
   row('Status', statusLabel);
   if (r.footer) add('p', 'foot center', r.footer);
   return root;

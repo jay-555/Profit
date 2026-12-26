@@ -40,7 +40,8 @@ public sealed record SalesReport(
     bool DuesReady,
     IReadOnlyList<WaiterSalesRow> Waiters,
     IReadOnlyList<ChannelSalesRow> Channels,
-    IReadOnlyList<TagDiscountRow> TagDiscounts);
+    IReadOnlyList<TagDiscountRow> TagDiscounts,
+    int PointsDiscountCount = 0, long PointsDiscountMinor = 0);
 
 public sealed record SalesReportResult(int StatusCode, SalesReport? Report = null, string? Error = null, string? ErrorCode = null);
 

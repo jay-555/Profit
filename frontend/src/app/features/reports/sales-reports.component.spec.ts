@@ -48,6 +48,7 @@ describe('Sales report helpers', () => {
     expect(reportCsv('adjustments', report)).toContain('void');
     expect(reportCsv('adjustments', report)).toContain('Of which VIP customers');
     expect(reportCsv('adjustments', { ...report, tagDiscounts: undefined })).not.toContain('Of which');
+    expect(reportCsv('adjustments', { ...report, pointsDiscountCount: 2, pointsDiscountMinor: 18000 })).toContain('Of which loyalty points');
     expect(reportCsv('waiters', report)).toContain('Unassigned');
     expect(reportCsv('channels', report)).toContain('In-house');
   });

@@ -20,7 +20,7 @@ import { customerFailure } from './customers.component';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 'Partially paid', paid: 'Paid', void: 'Void' };
 const pointsLabel: Record<string, string> = {
-  earned: 'Earned', taken_back: 'Taken back after a void, comp or refund', used: 'Used on a bill', returned: 'Given back', erased: 'Cleared when the customer was erased'
+  earned: 'Earned', taken_back: 'Taken back after a void, comp or refund', used: 'Used on a bill', returned: 'Given back after a void, comp or refund', erased: 'Cleared when the customer was erased'
 };
 
 @Component({

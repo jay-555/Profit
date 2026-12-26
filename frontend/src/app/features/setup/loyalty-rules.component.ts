@@ -3,18 +3,25 @@ import { PermissionService } from '../../core/auth/permission.service';
 import { LoyaltyRules, LoyaltyRulesService } from '../../core/tenant/loyalty-rules.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 
-interface Draft { enabled: boolean; spend: string; }
+interface Draft { enabled: boolean; spend: string; value: string; minimum: string; share: string; }
 
-function toDraft(r: LoyaltyRules): Draft { return { enabled: r.enabled, spend: String(r.spendPerPointMinor / 100) }; }
+function toDraft(r: LoyaltyRules): Draft { 
+  return { enabled: r.enabled, spend: String(r.spendPerPointMinor / 100), value: String(r.pointValueMinor / 100), minimum: String(r.minRedeemPoints), share: String(r.maxRedeemBps / 100) };
+ }
 
 /** Reads the form into rules the API accepts, or the reason it cannot. */
 export function readLoyaltyRules(d: Draft): Omit<LoyaltyRules, 'configured'> | string {
-  const spend = /^\d{1,7}(\.\d{1,2})?$/.test(d.spend.trim()) ? Math.round(Number(d.spend.trim()) * 100) : 0;
+  const hundredths = (text: string) => /^\d{1,7}(\.\d{1,2})?$/.test(text.trim()) ? Math.round(Number(text.trim()) * 100) : 0;
+  const spend = hundredths(d.spend), value = hundredths(d.value), share = hundredths(d.share);
+  const minimum = /^\d{1,7}$/.test(d.minimum.trim()) ? Number(d.minimum.trim()) : 0;
   if (spend < 100 || spend > 100_000_000) return 'Enter the spend for one point in rupees, from 1 to 10,00,000.';
-  return { enabled: d.enabled, spendPerPointMinor: spend };
+  if (value < 1 || value > 1_000_000) return 'Enter what one point is worth in rupees, from 0.01 to 10,000.';
+  if (minimum < 1 || minimum > 1_000_000) return 'Enter the fewest points that can be used, as a whole number from 1.';
+  if (share < 1 || share > 10_000) return 'Enter the share of a bill points can pay, from 0.01 to 100.';
+  return { enabled: d.enabled, spendPerPointMinor: spend, pointValueMinor: value, minRedeemPoints: minimum, maxRedeemBps: share };
 }
 
-/** Billing settings card: whether customers earn loyalty points, and how much spend gives one. Only the owner edits it. */
+/** Billing settings card: whether customers earn loyalty points, how much spend gives one, and how they can be used. Only the owner edits it. */
 @Component({
   selector: 'app-loyalty-rules',
   standalone: true,
@@ -39,6 +46,16 @@ export function readLoyaltyRules(d: Draft): Omit<LoyaltyRules, 'configured'> | s
             <input class="desk-input" data-rule="spend" inputmode="decimal" [value]="d.spend" [disabled]="!canEdit() || saving()" (input)="edit({ spend: $any($event.target).value })" />
           </label>
           <p class="book-note">Counts the bill after discount and before GST. Any amount left as Due Amount earns nothing, and neither do Swiggy and Zomato orders. An approved void, comp or refund takes points back.</p>
+          <label>1 point is worth (₹)
+            <input class="desk-input" data-rule="value" inputmode="decimal" [value]="d.value" [disabled]="!canEdit() || saving()" (input)="edit({ value: $any($event.target).value })" />
+          </label>
+          <label>Fewest points a customer can use at once
+            <input class="desk-input" data-rule="minimum" inputmode="numeric" [value]="d.minimum" [disabled]="!canEdit() || saving()" (input)="edit({ minimum: $any($event.target).value })" />
+          </label>
+          <label>Most of a bill that points can pay (%)
+            <input class="desk-input" data-rule="share" inputmode="decimal" [value]="d.share" [disabled]="!canEdit() || saving()" (input)="edit({ share: $any($event.target).value })" />
+          </label>
+          <p class="book-note">Points come off the bill before GST and are its only discount. They do not expire.</p>
           @if (problem(); as p) { <p role="alert">{{ p }}</p> }
           @if (canEdit()) {
             <div class="book-actions">

@@ -24,7 +24,7 @@ public sealed partial class BillingRepository
             return null;
         return new(id, null, null, number, invoice.Currency, "issued", 0, invoice.CalculationVersion,
             invoice.Totals, invoice.Lines.Select(l => l.Line with { SourceOrderId = l.OrderId }).ToArray(),
-            actor, at, invoice.SessionId, invoice.Coverage, invoice.CouponCode, invoice.CustomerTagName);
+            actor, at, invoice.SessionId, invoice.Coverage, invoice.CouponCode, invoice.CustomerTagName, invoice.PointsUsed);
     }
 
     public Task<BillingResult<HistoricalBillPage>> HistoryAsync(BillingScope scope,string? number,DateTimeOffset? from,DateTimeOffset? to,string? status,int offset,int limit,CancellationToken ct,string? customerPhone=null)

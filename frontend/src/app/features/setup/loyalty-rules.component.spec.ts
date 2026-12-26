@@ -4,7 +4,7 @@ import { LoyaltyRules, LoyaltyRulesService } from '../../core/tenant/loyalty-rul
 import { LoyaltyRulesComponent, readLoyaltyRules } from './loyalty-rules.component';
 
 describe('Loyalty points settings', () => {
-  const saved: LoyaltyRules = { enabled: false, spendPerPointMinor: 5000, configured: true };
+  const saved: LoyaltyRules = { enabled: false, spendPerPointMinor: 5000, pointValueMinor: 100, minRedeemPoints: 50, maxRedeemBps: 5000, configured: true };
   function setup(perms: string[], value: LoyaltyRules = saved) {
     const api = { get: jasmine.createSpy('get').and.resolveTo(value), save: jasmine.createSpy('save').and.callFake(async (v: Omit<LoyaltyRules, 'configured'>) => ({ ...v, configured: true })) };
     TestBed.configureTestingModule({ imports: [LoyaltyRulesComponent], providers: [
@@ -24,10 +24,13 @@ describe('Loyalty points settings', () => {
     const spend = el.querySelector('[data-rule="spend"]') as HTMLInputElement;
     expect(spend.value).toBe('50');
     spend.value = '100'; spend.dispatchEvent(new Event('input'));
+    const share = el.querySelector('[data-rule="share"]') as HTMLInputElement;
+    expect(share.value).toBe('50');
+    share.value = '25'; share.dispatchEvent(new Event('input'));
     fixture.detectChanges();
     (el.querySelector('[data-action="save-loyalty"]') as HTMLButtonElement).click();
     await ready(fixture);
-    expect(api.save).toHaveBeenCalledWith({ enabled: true, spendPerPointMinor: 10000 });
+    expect(api.save).toHaveBeenCalledWith({ enabled: true, spendPerPointMinor: 10000, pointValueMinor: 100, minRedeemPoints: 50, maxRedeemBps: 2500 });
     expect(el.textContent).toContain('Loyalty points saved.');
   });
 
@@ -56,8 +59,11 @@ describe('Loyalty points settings', () => {
     expect(fixture.componentInstance.draft()!.enabled).toBeTrue();
   });
 
-  it('rejects a spend it cannot save', () => {
-    for (const spend of ['', '0', '0.5', 'abc', '-5', '1000001']) expect(typeof readLoyaltyRules({ enabled: true, spend })).toBe('string');
-    expect(readLoyaltyRules({ enabled: true, spend: '1000000' })).toEqual({ enabled: true, spendPerPointMinor: 100000000 });
+  it('rejects rules it cannot save', () => {
+    const draft = { enabled: true, spend: '50', value: '1', minimum: '50', share: '50' };
+    for (const spend of ['', '0', '0.5', 'abc', '-5', '1000001']) expect(typeof readLoyaltyRules({ ...draft, spend })).toBe('string');
+    for (const bad of [{ value: '0' }, { value: '10001' }, { minimum: '0' }, { minimum: '1.5' }, { share: '0' }, { share: '101' }])
+      expect(typeof readLoyaltyRules({ ...draft, ...bad })).toBe('string');
+    expect(readLoyaltyRules({ ...draft, spend: '1000000', value: '0.5' })).toEqual({ enabled: true, spendPerPointMinor: 100000000, pointValueMinor: 50, minRedeemPoints: 50, maxRedeemBps: 5000 });
   });
 });
