@@ -44,12 +44,12 @@ public sealed class StaffPinHandler(IOptionsMonitor<AuthenticationSchemeOptions>
         var ct=Context.RequestAborted;
         await using var c=await db.OpenConnectionAsync(ct);
         await using var cmd=new NpgsqlCommand($"""
-            SELECT m.user_id,p.employee_id,p.tenant_id,p.expires_at,
+            SELECT m.user_id,p.employee_id,p.tenant_id,s.expires_at,
                 (@outlet='' OR EXISTS (SELECT FROM public.staff_outlet_assignments a
               JOIN public.outlets o ON o.id=a.outlet_id AND o.tenant_id=a.tenant_id
               WHERE a.member_id=m.id AND a.tenant_id=m.tenant_id AND o.is_active AND a.outlet_id::text=@outlet)) AS outlet_allowed
-            FROM hospitality_private.staff_pin p
-            {Active} AND NOT p.temporary AND p.session_hash=@hash AND p.expires_at>now()
+            FROM hospitality_private.staff_device s JOIN hospitality_private.staff_pin p ON p.member_id=s.member_id
+            {Active} AND NOT p.temporary AND s.session_hash=@hash AND s.expires_at>now() AND s.till_id IS NULL
             """,c);
         cmd.Parameters.AddWithValue("hash",Digest(header[7..]));
         cmd.Parameters.AddWithValue("outlet",Request.Headers["X-Outlet-Id"].ToString().ToLowerInvariant());

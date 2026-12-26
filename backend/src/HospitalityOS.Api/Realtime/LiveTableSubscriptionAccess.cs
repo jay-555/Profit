@@ -31,9 +31,9 @@ public sealed class LiveTableSubscriptionAccess(ITenantMembershipService members
         {
             await using var c=await db.OpenConnectionAsync(ct);
             await using var cmd=new NpgsqlCommand($"""
-                SELECT 1 FROM hospitality_private.staff_pin p
+                SELECT 1 FROM hospitality_private.staff_device s JOIN hospitality_private.staff_pin p ON p.member_id=s.member_id
                 {StaffPinHandler.Active} AND m.user_id=@user AND p.tenant_id=@tenant
-                  AND p.session_hash=@session AND p.expires_at>now()
+                  AND s.session_hash=@session AND s.expires_at>now()
                 """,c);
             cmd.Parameters.AddWithValue("user",user);
             cmd.Parameters.AddWithValue("tenant",tenant);

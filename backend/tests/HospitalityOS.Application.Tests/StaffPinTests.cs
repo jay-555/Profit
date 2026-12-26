@@ -171,3 +171,13 @@ public class StaffPinTests
         public string? Role=>null;
     }
 }
+public class StaffDeviceLabelTests
+{
+    [Xunit.Theory]
+    [Xunit.InlineData("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36","Chrome on Android")]
+    [Xunit.InlineData("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1 Version/18.0 Mobile Safari/604.1","Safari on iPhone")]
+    [Xunit.InlineData("Mozilla/5.0 (Windows NT 10.0) Chrome/130.0 Safari/537.36 Edg/130.0","Edge on Windows")]
+    [Xunit.InlineData(null,"Browser")]
+    public void Devices_get_a_readable_name(string? agent,string expected)=>
+        Xunit.Assert.Equal(expected,HospitalityOS.Api.Controllers.StaffPinController.DeviceLabel(agent));
+}

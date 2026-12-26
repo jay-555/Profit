@@ -24,7 +24,8 @@
     "20261222000001_open_price_items.sql",
     "20261223000001_receipt_layout.sql",
     "20261224000001_outlet_favourites.sql",
-    "20261226000001_employee_codes.sql"
+    "20261226000001_employee_codes.sql",
+    "20261227000001_shared_till.sql"
   ],
   "stages": [
     {

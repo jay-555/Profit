@@ -123,7 +123,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     /// cashiers and kitchen staff who work only at the caller's outlets and hold no extra role or grant there,
     /// because whoever resets a PIN can sign in as that person.
     /// </summary>
-    private const string Resettable="""
+    internal const string Resettable="""
         (@anyOutlet OR (m.role=ANY(@frontline) AND m.user_id<>@actor
           AND EXISTS (SELECT FROM public.staff_outlet_assignments x WHERE x.tenant_id=m.tenant_id AND x.member_id=m.id)
           AND NOT EXISTS (SELECT FROM public.staff_outlet_assignments x
@@ -136,6 +136,48 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
               WHERE g.member_id=m.id AND g.allowed AND (g.expires_at IS NULL OR g.expires_at>now()))))
         """;
 
+    /// <summary>
+    /// The caller's membership and the roles they may manage, read live rather than from the request snapshot.
+    /// Adds the parameters <see cref="Resettable"/> needs. False when they may manage nobody.
+    /// </summary>
+    internal static async Task<(Guid Member,string[] Roles)?> LiveActor(NpgsqlCommand cmd,Guid tenantId,Guid userId,bool share,CancellationToken ct)
+    {
+        cmd.Parameters.AddWithValue("t",tenantId);
+        cmd.Parameters.AddWithValue("actor",userId);
+        cmd.CommandText="""
+            SELECT id,hospitality_private.effective_permissions(id) FROM public.tenant_members
+            WHERE tenant_id=@t AND user_id=@actor AND is_active
+            """+(share?" FOR SHARE":"");
+        (Guid,string[]) found;
+        await using(var r=await cmd.ExecuteReaderAsync(ct))
+        {
+            if(!await r.ReadAsync(ct))return null;
+            found=(r.GetGuid(0),AssignableRoles(r.IsDBNull(1)?[]:r.GetFieldValue<string[]>(1)));
+        }
+        if(found.Item2.Length==0)return null;
+        cmd.Parameters.AddWithValue("actorMember",found.Item1);
+        cmd.Parameters.AddWithValue("anyOutlet",found.Item2==StaffRoles);
+        cmd.Parameters.AddWithValue("frontline",FrontlineRoles);
+        return found;
+    }
+
+    /// <summary>Counts a wrong PIN. The fifth locks the person for 15 minutes.</summary>
+    internal const string CountFailure="""
+        UPDATE hospitality_private.staff_pin SET failures=CASE WHEN failures>=4 THEN 0 ELSE failures+1 END,
+        locked_until=CASE WHEN failures>=4 THEN now()+interval '15 minutes' ELSE NULL END WHERE member_id=@member
+        """;
+
+    /// <summary>A name people recognise in their device list, such as "Chrome on Android".</summary>
+    public static string DeviceLabel(string? userAgent)
+    {
+        var agent=userAgent??"";
+        var browser=agent.Contains("Edg/")?"Edge":agent.Contains("Firefox/")?"Firefox":agent.Contains("Chrome/")||agent.Contains("CriOS/")?"Chrome"
+            :agent.Contains("Safari/")?"Safari":"Browser";
+        var system=agent.Contains("Android")?"Android":agent.Contains("iPhone")?"iPhone":agent.Contains("iPad")?"iPad"
+            :agent.Contains("Windows")?"Windows":agent.Contains("Mac OS")?"Mac":agent.Contains("Linux")?"Linux":"";
+        return system.Length==0?browser:browser+" on "+system;
+    }
+
     [HttpGet,Authorize(Policy=PolicyNames.RequireTenant)]
     public async Task<IActionResult> Directory(CancellationToken ct)
     {
@@ -143,24 +185,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         if(AssignableRoles(tenant.EffectivePermissions).Length==0)return Forbid();
         await using var c=await db.OpenConnectionAsync(ct);
         await using var cmd=new NpgsqlCommand("",c);
-        cmd.Parameters.AddWithValue("t",tid);
-        cmd.Parameters.AddWithValue("actor",uid);
-        cmd.CommandText="""
-            SELECT id,hospitality_private.effective_permissions(id) FROM public.tenant_members
-            WHERE tenant_id=@t AND user_id=@actor AND is_active
-            """;
-        Guid actorMember;
-        string[] allowed;
-        await using(var live=await cmd.ExecuteReaderAsync(ct))
-        {
-            if(!await live.ReadAsync(ct))return Forbid();
-            actorMember=live.GetGuid(0);
-            allowed=AssignableRoles(live.IsDBNull(1)?[]:live.GetFieldValue<string[]>(1));
-        }
-        if(allowed.Length==0)return Forbid();
-        cmd.Parameters.AddWithValue("actorMember",actorMember);
-        cmd.Parameters.AddWithValue("anyOutlet",allowed==StaffRoles);
-        cmd.Parameters.AddWithValue("frontline",FrontlineRoles);
+        if(await LiveActor(cmd,tid,uid,false,ct) is null)return Forbid();
         cmd.CommandText=$"""
             SELECT p.member_id,p.employee_id,pr.full_name,p.contact_email,m.role,p.temporary,m.is_active
             FROM hospitality_private.staff_pin p JOIN public.tenant_members m ON m.id=p.member_id
@@ -219,25 +244,9 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         await using var c=await db.OpenConnectionAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
         await using var cmd=new NpgsqlCommand("",c,tx);
-        cmd.Parameters.AddWithValue("t",tid);
-        cmd.Parameters.AddWithValue("actor",uid);
         // Re-check the caller's live grants inside the transaction rather than trusting the request snapshot.
-        cmd.CommandText="""
-            SELECT id,hospitality_private.effective_permissions(id) FROM public.tenant_members
-            WHERE tenant_id=@t AND user_id=@actor AND is_active FOR SHARE
-            """;
-        Guid actorMember;
-        string[] allowed;
-        await using(var r=await cmd.ExecuteReaderAsync(ct))
-        {
-            if(!await r.ReadAsync(ct))return Forbid();
-            actorMember=r.GetGuid(0);
-            allowed=AssignableRoles(r.IsDBNull(1)?[]:r.GetFieldValue<string[]>(1));
-        }
-        if(allowed.Length==0 || (input.MemberId is null && !allowed.Contains(input.Role!)))
-            return Forbid();
-        cmd.Parameters.AddWithValue("actorMember",actorMember);
-        cmd.Parameters.AddWithValue("anyOutlet",allowed==StaffRoles);
+        if(await LiveActor(cmd,tid,uid,true,ct) is not { Roles: var allowed })return Forbid();
+        if(input.MemberId is null && !allowed.Contains(input.Role!))return Forbid();
         var chosen=input.MemberId is null && !string.IsNullOrWhiteSpace(input.EmployeeCode)?NormalizeCode(input.EmployeeCode):null;
         if(chosen is not null && allowed!=StaffRoles)
             return Problem(statusCode:403,detail:"Only an owner or admin can choose an employee code.");
@@ -247,7 +256,6 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         if(input.MemberId is Guid member)
         {
             cmd.Parameters.AddWithValue("member",member);
-            cmd.Parameters.AddWithValue("frontline",FrontlineRoles);
             cmd.CommandText=$"""
                 UPDATE hospitality_private.staff_pin p SET pin_hash=@hash,pairing_hash=@pair,temporary=true,
                     pair_until=now()+interval '24 hours',session_hash=NULL,expires_at=NULL,failures=0,
@@ -299,6 +307,12 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         if(await cmd.ExecuteScalarAsync(ct) is not string employeeId)
             return Problem(statusCode:409,detail:"Select an active PIN account that you can manage.");
         cmd.Parameters.AddWithValue("employeeId",employeeId);
+        if(input.MemberId is not null)
+        {
+            // A reset signs the person out everywhere and forgets their devices.
+            cmd.CommandText="DELETE FROM hospitality_private.staff_device WHERE member_id=@member";
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
         cmd.Parameters.AddWithValue("action",input.MemberId is null?"member.pin_registered":"member.pin_reset");
         cmd.Parameters.AddWithValue("details",NpgsqlTypes.NpgsqlDbType.Jsonb,System.Text.Json.JsonSerializer.Serialize(
             input.MemberId is null?new {employeeId,role=input.Role,outletId=(Guid?)input.OutletId}:new {employeeId,role=(string?)null,outletId=(Guid?)null}));
@@ -306,6 +320,83 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             INSERT INTO public.tenant_role_audit(tenant_id,actor_id,action,target,details)
             SELECT @t,@actor,@action,p.member_id::text,@details FROM hospitality_private.staff_pin p
             WHERE p.tenant_id=@t AND p.employee_id=@employeeId
+            """;
+        await cmd.ExecuteNonQueryAsync(ct);
+        await tx.CommitAsync(ct);
+        return Ok(new {employeeId,setupCode=code});
+    }
+
+    [HttpGet("{memberId:guid}/devices"),Authorize(Policy=PolicyNames.RequireTenant)]
+    public async Task<IActionResult> Devices(Guid memberId,CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
+        await using var c=await db.OpenConnectionAsync(ct);
+        await using var cmd=new NpgsqlCommand("",c);
+        if(await LiveActor(cmd,tid,uid,false,ct) is null)return Forbid();
+        cmd.Parameters.AddWithValue("member",memberId);
+        cmd.CommandText=$"""
+            SELECT d.id,d.label,d.created_at,d.last_used_at,d.session_hash IS NOT NULL AND d.expires_at>now()
+            FROM hospitality_private.staff_device d JOIN hospitality_private.staff_pin p ON p.member_id=d.member_id
+            JOIN public.tenant_members m ON m.id=p.member_id
+            WHERE p.tenant_id=@t AND p.member_id=@member AND d.till_id IS NULL AND {Resettable}
+            ORDER BY d.created_at DESC
+            """;
+        await using var r=await cmd.ExecuteReaderAsync(ct);
+        var rows=new List<object>();
+        while(await r.ReadAsync(ct))rows.Add(new {id=r.GetGuid(0),label=r.GetString(1),addedAt=r.GetDateTime(2),
+            lastUsedAt=r.IsDBNull(3)?(DateTime?)null:r.GetDateTime(3),signedIn=r.GetBoolean(4)});
+        return Ok(rows);
+    }
+
+    [HttpDelete("{memberId:guid}/devices/{deviceId:guid}"),Authorize(Policy=PolicyNames.RequireTenant)]
+    public async Task<IActionResult> RemoveDevice(Guid memberId,Guid deviceId,CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
+        await using var c=await db.OpenConnectionAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        await using var cmd=new NpgsqlCommand("",c,tx);
+        if(await LiveActor(cmd,tid,uid,true,ct) is null)return Forbid();
+        cmd.Parameters.AddWithValue("member",memberId);
+        cmd.Parameters.AddWithValue("device",deviceId);
+        cmd.CommandText=$"""
+            WITH removed AS (
+                DELETE FROM hospitality_private.staff_device d USING hospitality_private.staff_pin p, public.tenant_members m
+                WHERE d.id=@device AND d.member_id=@member AND d.till_id IS NULL AND p.member_id=d.member_id
+                  AND p.tenant_id=@t AND m.id=p.member_id AND {Resettable}
+                RETURNING d.member_id,d.label
+            )
+            INSERT INTO public.tenant_role_audit(tenant_id,actor_id,action,target,details)
+            SELECT @t,@actor,'member.device_removed',member_id::text,jsonb_build_object('device',label) FROM removed
+            """;
+        if(await cmd.ExecuteNonQueryAsync(ct)==0)return Problem(statusCode:409,detail:"That device is already gone or isn't yours to remove.");
+        await tx.CommitAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>A one-time code that pairs one more device. The person still needs their own PIN.</summary>
+    [HttpPost("{memberId:guid}/device-code"),Authorize(Policy=PolicyNames.RequireTenant)]
+    public async Task<IActionResult> AddDeviceCode(Guid memberId,CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
+        await using var c=await db.OpenConnectionAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        await using var cmd=new NpgsqlCommand("",c,tx);
+        if(await LiveActor(cmd,tid,uid,true,ct) is null)return Forbid();
+        var code=Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
+        cmd.Parameters.AddWithValue("member",memberId);
+        cmd.Parameters.AddWithValue("pair",Digest(code));
+        cmd.CommandText=$"""
+            UPDATE hospitality_private.staff_pin p SET pairing_hash=@pair,pair_until=now()+interval '24 hours',
+                changed_by=@actor,changed_at=now()
+            FROM public.tenant_members m WHERE m.id=p.member_id AND m.tenant_id=p.tenant_id AND p.tenant_id=@t
+                AND p.member_id=@member AND m.is_active AND m.role<>'owner' AND NOT p.temporary AND {Resettable}
+            RETURNING p.employee_id
+            """;
+        if(await cmd.ExecuteScalarAsync(ct) is not string employeeId)
+            return Problem(statusCode:409,detail:"Add a device after their first sign-in, or reset the PIN instead.");
+        cmd.CommandText="""
+            INSERT INTO public.tenant_role_audit(tenant_id,actor_id,action,target,details)
+            VALUES(@t,@actor,'member.device_code_issued',@member::text,'{}'::jsonb)
             """;
         await cmd.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);
@@ -343,36 +434,41 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         IActionResult Denied()=>Problem(statusCode:400,detail:"Check your employee ID, PIN and device setup. After five failed attempts wait 15 minutes or contact the owner.");
         await using var c=await db.OpenConnectionAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
-        await using var cmd=new NpgsqlCommand($"""
-            SELECT m.user_id,p.pin_hash,p.pairing_hash,p.temporary,p.member_id FROM hospitality_private.staff_pin p
-            {Active} AND p.employee_id=@id AND p.pairing_hash=ANY(@devices) AND (p.locked_until IS NULL OR p.locked_until<=now())
-            AND (NOT p.temporary OR p.pair_until>now()) FOR UPDATE OF p
-            """,c,tx);
         // The pairing picks the person, because two restaurants may use the same code. It also means only a
         // paired browser can guess a PIN, so tries from anywhere else never lock its owner out.
         var devices=new[]{input.Device}.Concat(input.OtherDevices??[]).Where(d=>d is {Length:>0 and <=64}).ToArray();
+        await using var cmd=new NpgsqlCommand($"""
+            SELECT m.user_id,p.pin_hash,p.temporary,p.member_id,d.id,d.device_hash
+            FROM hospitality_private.staff_pin p
+            LEFT JOIN hospitality_private.staff_device d ON d.member_id=p.member_id AND d.device_hash=ANY(@devices)
+            {Active} AND p.employee_id=@id AND (p.locked_until IS NULL OR p.locked_until<=now())
+            AND ((d.id IS NOT NULL AND NOT p.temporary) OR (p.pairing_hash=ANY(@devices) AND p.pair_until>now()))
+            ORDER BY d.id IS NULL LIMIT 1 FOR UPDATE OF p
+            """,c,tx);
         cmd.Parameters.AddWithValue("id",NormalizeCode(input.EmployeeId));
         cmd.Parameters.AddWithValue("devices",NpgsqlTypes.NpgsqlDbType.Array|NpgsqlTypes.NpgsqlDbType.Bytea,devices.Select(Digest).ToArray());
         Guid user,signingIn;
-        string hash,matched;
+        Guid? paired;
+        string hash,matched="";
         bool temporary;
         await using(var r=await cmd.ExecuteReaderAsync(ct))
         {
             if(!await r.ReadAsync(ct))return Denied();
             user=r.GetGuid(0);
             hash=r.GetString(1);
-            var pairing=r.GetFieldValue<byte[]>(2);
-            matched=devices.First(d=>CryptographicOperations.FixedTimeEquals(pairing,Digest(d)));
-            temporary=r.GetBoolean(3);
-            signingIn=r.GetGuid(4);
+            temporary=r.GetBoolean(2);
+            signingIn=r.GetGuid(3);
+            paired=r.IsDBNull(4)?null:r.GetGuid(4);
+            if(paired is not null)
+            {
+                var pairing=r.GetFieldValue<byte[]>(5);
+                matched=devices.First(d=>CryptographicOperations.FixedTimeEquals(pairing,Digest(d)));
+            }
         }
         cmd.Parameters.AddWithValue("member",signingIn);
         if(hasher.VerifyHashedPassword("",hash,input.Pin)==PasswordVerificationResult.Failed)
         {
-            cmd.CommandText="""
-                UPDATE hospitality_private.staff_pin SET failures=CASE WHEN failures>=4 THEN 0 ELSE failures+1 END,
-                locked_until=CASE WHEN failures>=4 THEN now()+interval '15 minutes' ELSE NULL END WHERE member_id=@member
-                """;
+            cmd.CommandText=CountFailure;
             await cmd.ExecuteNonQueryAsync(ct);
             await tx.CommitAsync(ct);
             return Denied();
@@ -381,16 +477,39 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             return Problem(statusCode:400,detail:"Choose a new six-digit PIN different from the temporary PIN.");
         if(temporary && IsEasyPin(input.NewPin!))
             return Problem(statusCode:400,detail:"That PIN is too easy to guess. Avoid repeats like 111111 and runs like 123456.");
-        var device=temporary?Secret():matched;
+        var device=paired is null?Secret():matched;
         var token="pin_"+Secret();
         cmd.Parameters.AddWithValue("pin",temporary?hasher.HashPassword("",input.NewPin!):hash);
         cmd.Parameters.AddWithValue("session",Digest(token));
         cmd.Parameters.AddWithValue("device",Digest(device));
+        // A setup code is spent once used; an ordinary sign-in leaves a waiting code alone.
+        cmd.Parameters.AddWithValue("spend",paired is null);
         cmd.CommandText="""
-            UPDATE hospitality_private.staff_pin SET pin_hash=@pin,temporary=false,pairing_hash=@device,
-                failures=0,locked_until=NULL,session_hash=@session,expires_at=now()+interval '8 hours'
+            UPDATE hospitality_private.staff_pin SET pin_hash=@pin,temporary=false,failures=0,locked_until=NULL,
+                pair_until=CASE WHEN @spend THEN now() ELSE pair_until END
             WHERE member_id=@member
             """;
+        await cmd.ExecuteNonQueryAsync(ct);
+        if(paired is Guid existing)
+        {
+            cmd.Parameters.AddWithValue("row",existing);
+            cmd.CommandText="""
+                UPDATE hospitality_private.staff_device SET session_hash=@session,expires_at=now()+interval '8 hours',
+                    last_used_at=now() WHERE id=@row
+                """;
+        }
+        else
+        {
+            cmd.Parameters.AddWithValue("label",DeviceLabel(HttpContext?.Request.Headers.UserAgent.ToString()));
+            // Ten devices is plenty for one person; the longest unused one makes room.
+            cmd.CommandText="""
+                DELETE FROM hospitality_private.staff_device WHERE id IN (
+                    SELECT id FROM hospitality_private.staff_device WHERE member_id=@member AND till_id IS NULL
+                    ORDER BY COALESCE(last_used_at,created_at) DESC OFFSET 9);
+                INSERT INTO hospitality_private.staff_device(member_id,device_hash,label,session_hash,expires_at,last_used_at)
+                VALUES(@member,@device,@label,@session,now()+interval '8 hours',now())
+                """;
+        }
         await cmd.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);
         return Ok(new {userId=user,token,device});
@@ -411,7 +530,8 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         await using var cmd=new NpgsqlCommand("""
             SELECT p.member_id,p.tenant_id,m.user_id,p.pin_hash,COALESCE(p.locked_until>now(),false)
             FROM hospitality_private.staff_pin p JOIN public.tenant_members m ON m.id=p.member_id
-            WHERE p.session_hash=@hash FOR UPDATE OF p
+            JOIN hospitality_private.staff_device d ON d.member_id=p.member_id
+            WHERE d.session_hash=@hash FOR UPDATE OF p
             """,c,tx);
         cmd.Parameters.AddWithValue("hash",Digest(Request.Headers.Authorization.ToString()[7..]));
         Guid member,tenantId,user;
@@ -426,10 +546,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         cmd.Parameters.AddWithValue("member",member);
         if(hasher.VerifyHashedPassword("",hash,input.CurrentPin)==PasswordVerificationResult.Failed)
         {
-            cmd.CommandText="""
-                UPDATE hospitality_private.staff_pin SET failures=CASE WHEN failures>=4 THEN 0 ELSE failures+1 END,
-                locked_until=CASE WHEN failures>=4 THEN now()+interval '15 minutes' ELSE NULL END WHERE member_id=@member
-                """;
+            cmd.CommandText=CountFailure;
             await cmd.ExecuteNonQueryAsync(ct);
             await tx.CommitAsync(ct);
             return Problem(statusCode:400,detail:"That isn't your current PIN.");
@@ -455,7 +572,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     public async Task<IActionResult> Logout(CancellationToken ct)
     {
         await using var c=await db.OpenConnectionAsync(ct);
-        await using var cmd=new NpgsqlCommand("UPDATE hospitality_private.staff_pin SET session_hash=NULL WHERE session_hash=@hash",c);
+        await using var cmd=new NpgsqlCommand("UPDATE hospitality_private.staff_device SET session_hash=NULL,expires_at=NULL WHERE session_hash=@hash",c);
         cmd.Parameters.AddWithValue("hash",Digest(Request.Headers.Authorization.ToString()[7..]));
         await cmd.ExecuteNonQueryAsync(ct);
         return NoContent();

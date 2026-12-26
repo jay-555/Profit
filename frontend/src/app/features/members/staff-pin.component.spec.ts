@@ -100,6 +100,30 @@ describe('Staff PIN registration dialog', () => {
     expect(fixture.componentInstance.renaming).toBeNull();
   });
 
+  it('lists a person’s devices, removes one and issues a code for another', async () => {
+    const base = environment.apiBaseUrl + '/staff-pin/m1';
+    const person = { memberId: 'm1', employeeId: 'W01', name: 'Ravi', role: 'waiter', active: true, temporary: false, email: null };
+    const shown = fixture.componentInstance.showDevices(person);
+    const phone = { id: 'd1', label: 'Chrome on Android', addedAt: '2026-12-01T10:00:00Z', lastUsedAt: null, signedIn: true };
+    http.expectOne(base + '/devices').flush([phone]);
+    await shown;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Chrome on Android');
+    const code = fixture.componentInstance.addDevice();
+    http.expectOne(base + '/device-code').flush({ employeeId: 'W01', setupCode: 'ABCD1234ABCD1234' });
+    await code;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('ABCD1234ABCD1234');
+    const removed = fixture.componentInstance.removeDevice(phone);
+    const request = http.expectOne(base + '/devices/d1');
+    expect(request.request.method).toBe('DELETE');
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    await Promise.resolve();
+    http.expectOne(base + '/devices').flush([]);
+    await removed;
+    expect(fixture.componentInstance.devices()).toEqual([]);
+  });
+
   it('still loads outlets when the PIN directory is unavailable', async () => {
     const pending = fixture.componentInstance.loadDirectory();
     http.expectOne(environment.apiBaseUrl + '/staff-pin').flush({ detail: 'This service is temporarily unavailable. Please try again shortly.' }, { status: 503, statusText: 'Unavailable' });
@@ -139,7 +163,7 @@ describe('Staff PIN registration dialog', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     const buttons = [...fixture.nativeElement.querySelectorAll('article button')].map(button => (button as HTMLElement).textContent?.trim());
-    expect(buttons).toEqual(['Reset PIN']);
+    expect(buttons).toEqual(['Devices', 'Reset PIN']);
   });
 
   it('lets a manager register without showing the PIN directory on the staff list', async () => {

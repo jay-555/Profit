@@ -45,15 +45,15 @@ import { TenantService } from '../../core/tenant/tenant.service';
               <label class="auth-field">{{first ? 'Temporary PIN' : 'PIN'}}
                 <input class="auth-input" name="pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required autocomplete="current-password" [(ngModel)]="pin"/>
               </label>
-              <label><input type="checkbox" name="first" [(ngModel)]="first"/> First sign-in or PIN reset</label>
+              <label><input type="checkbox" name="first" [(ngModel)]="first"/> First sign-in, new device or PIN reset</label>
               @if(first){
                 <label class="auth-field">One-time setup code
                   <input class="auth-input" name="code" required autocomplete="off" [(ngModel)]="code"/>
                 </label>
                 <label class="auth-field">Choose your own six-digit PIN
-                  <input class="auth-input" name="newPin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required autocomplete="new-password" [(ngModel)]="newPin"/>
+                  <input class="auth-input" name="newPin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="new-password" [(ngModel)]="newPin"/>
                 </label>
-                <p class="auth-sub">Use a different PIN from the temporary one, and avoid easy ones like 111111 or 123456. Only pair a trusted browser.</p>
+                <p class="auth-sub">Adding a device? Enter your usual PIN above and leave the new PIN empty. Otherwise choose a PIN that differs from the temporary one, avoiding easy ones like 111111. Only pair a trusted browser.</p>
               }
             } @else {
             <label class="auth-field">
