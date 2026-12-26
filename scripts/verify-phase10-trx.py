@@ -8,6 +8,7 @@ required = {
     "EmployeeHttpAuthorizationAndRevocation",
     "Only_the_paired_browser_can_lock_a_person_out_and_easy_pins_are_refused",
     "Managers_reset_only_their_own_frontline_staff_and_people_change_their_own_pin",
+    "A_till_lists_its_outlets_staff_signs_one_in_at_a_time_and_stops_when_removed",
     "A_person_keeps_several_devices_until_one_is_removed_or_the_pin_is_reset",
     "Codes_are_unique_per_restaurant_changeable_and_approval_tries_count_separately",
     "LifecycleConcurrencyAndIsolation",

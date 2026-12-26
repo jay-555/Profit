@@ -34,6 +34,9 @@ export class AuthService {
   readonly isAuthenticated = computed(() => !!this.staffToken() || this._session() !== null);
   /** Signed in with an employee ID and PIN rather than an email. */
   readonly isStaffSession = computed(() => !!this.staffToken());
+  private readonly _tillOutletId = signal<string | null>(null);
+  /** The outlet of the till this person signed in on, or null on their own device. */
+  readonly tillOutletId = this._tillOutletId.asReadonly();
 
   initialize(): Promise<void> {
     if (this.initPromise) {
@@ -101,11 +104,12 @@ export class AuthService {
     return { success: true };
   }
 
-  private applyStaff(staff: {token:string; userId:string; employeeId:string}) {
+  private applyStaff(staff: {token:string; userId:string; employeeId:string; tillOutletId?:string}) {
     if(!staff.token.startsWith('pin_') || !staff.userId) throw Error('Invalid staff session');
     this.tenantService.clear();
     this._session.set(null);
     this.staffToken.set(staff.token);
+    this._tillOutletId.set(staff.tillOutletId ?? null);
     this._user.set({id:staff.userId, email:staff.employeeId, aud:'authenticated',
       created_at:'', app_metadata:{}, user_metadata:{}});
   }
@@ -123,6 +127,13 @@ export class AuthService {
     return {success:true};
   }
 
+  /** Starts the session a till handed out. The till's outlet is the only one it works at. */
+  signInAtTill(session: {token:string; userId:string; employeeId:string}, outletId: string): void {
+    const staff = {...session, tillOutletId: outletId};
+    sessionStorage.setItem(this.staffKey, JSON.stringify(staff));
+    this.applyStaff(staff);
+  }
+
   async logout(redirectTo = '/login'): Promise<void> {
     if (this.staffToken()) {
       if (!redirectTo.includes('reason=expired')) {
@@ -131,6 +142,7 @@ export class AuthService {
       }
       sessionStorage.removeItem(this.staffKey);
       this.staffToken.set(null);
+      this._tillOutletId.set(null);
     } else await supabaseAuth.signOut({ scope: 'local' }); // Other devices stay signed in.
     this.applySession(null);
     this.tenantService.clear();
