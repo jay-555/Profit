@@ -368,9 +368,10 @@ public sealed class TableBillIntegrationTests
                 INSERT INTO public.restaurant_bill_events(bill_id,tenant_id,outlet_id,version,event_type,actor_id,operation_id)
                 VALUES(@b,@t,@o,1,'payment_recorded',@u,@op)
                 """, ("b", bill), ("t", tenant), ("o", outlet), ("u", owner), ("op", paymentOp));
+            // Shift close groups tenders by payment time. Do not default to the CI runner's current day.
             await Exec("""
-                INSERT INTO public.restaurant_bill_payments(bill_id,tenant_id,outlet_id,operation_id,request_hash,method,amount_minor,recorded_by,cash_tendered_minor,cash_change_minor,resulting_bill_version,remaining_minor)
-                VALUES(@b,@t,@o,@op,repeat('b',64),'cash',100,@u,100,0,1,0)
+                INSERT INTO public.restaurant_bill_payments(bill_id,tenant_id,outlet_id,operation_id,request_hash,method,amount_minor,recorded_by,cash_tendered_minor,cash_change_minor,resulting_bill_version,remaining_minor,recorded_at)
+                VALUES(@b,@t,@o,@op,repeat('b',64),'cash',100,@u,100,0,1,0,timestamptz '2026-12-22 12:05:00+05:30')
                 """, ("b", bill), ("t", tenant), ("o", outlet), ("op", paymentOp), ("u", owner));
             await Exec("UPDATE public.restaurant_orders SET status='completed',version=1 WHERE id=@r", ("r", order));
             await tx.CommitAsync(ct);
