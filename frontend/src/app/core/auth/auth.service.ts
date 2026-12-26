@@ -106,6 +106,8 @@ export class AuthService {
     this.clearStaff();
     this.applySession(data.session);
     forgetEmployeeId();
+    // For the restaurant's sign-in history. Signing in must not wait for it or fail with it.
+    void firstValueFrom(this.http.post(`${environment.apiBaseUrl}/sign-ins`, {})).catch(() => undefined);
     return { success: true };
   }
 
@@ -175,6 +177,27 @@ export class AuthService {
     this.applySession(null);
     this.tenantService.clear();
     await this.router.navigateByUrl(redirectTo);
+  }
+
+  /** Ends every sign-in of this person, on this device and all others. */
+  async signOutEverywhere(): Promise<AuthActionResult> {
+    const staff = !!this.staffToken();
+    try {
+      await firstValueFrom(this.http.post(
+        environment.apiBaseUrl + (staff ? '/staff-pin' : '/sign-ins') + '/sign-out-everywhere', {}));
+    } catch {
+      return { success: false, error: 'Could not sign out everywhere. Check your connection and try again.' };
+    }
+    if (staff) this.clearStaff();
+    else {
+      // Stops the other devices renewing their sessions.
+      const { error } = await supabaseAuth.signOut({ scope: 'global' });
+      if (error) await supabaseAuth.signOut({ scope: 'local' });
+    }
+    this.applySession(null);
+    this.tenantService.clear();
+    await this.router.navigateByUrl('/login');
+    return { success: true };
   }
 
   async requestPasswordReset(email: string): Promise<AuthActionResult> {

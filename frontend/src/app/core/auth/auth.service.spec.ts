@@ -148,4 +148,34 @@ describe('AuthService session', () => {
     await service.login({ email: 'owner@example.invalid', password: '' });
     expect(lastEmployeeId()).toBe('');
   });
+
+  it('signs a PIN account out everywhere, and stays signed in when that cannot be done', async () => {
+    const http = TestBed.inject(HttpTestingController);
+    getSession.and.resolveTo({ data: { session: null }, error: null });
+    await service.initialize();
+    service.signInAtTill({ token: 'pin_token', userId: 'u1', employeeId: 'W01' }, 'outlet');
+
+    const failed = service.signOutEverywhere();
+    http.expectOne('/api/staff-pin/sign-out-everywhere').flush({}, { status: 500, statusText: 'Error' });
+    expect((await failed).success).toBeFalse();
+    expect(service.isStaffSession()).toBeTrue();
+
+    const done = service.signOutEverywhere();
+    http.expectOne('/api/staff-pin/sign-out-everywhere').flush(null);
+    expect((await done).success).toBeTrue();
+    expect(service.isAuthenticated()).toBeFalse();
+    http.verify();
+  });
+
+  it('tells the server to refuse an email account\'s old passes before ending every session', async () => {
+    const http = TestBed.inject(HttpTestingController);
+    const signOut = spyOn(supabaseAuth, 'signOut').and.resolveTo({ error: null });
+    await signedInWith(session('owner-token', 3600));
+
+    const done = service.signOutEverywhere();
+    expect(signOut).not.toHaveBeenCalled();
+    http.expectOne('/api/sign-ins/sign-out-everywhere').flush(null);
+    expect((await done).success).toBeTrue();
+    expect(signOut).toHaveBeenCalledWith({ scope: 'global' });
+  });
 });

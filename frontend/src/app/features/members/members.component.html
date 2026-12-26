@@ -10,6 +10,9 @@
             <button type="button" [attr.aria-pressed]="panel()==='tills'" (click)="panel.set('tills')" [disabled]="saving() || !!editing()">Tills</button>
           }
           @if (permissionService.hasTenantPermission('members:manage')) {
+            <button type="button" [attr.aria-pressed]="panel()==='history'" (click)="panel.set('history')" [disabled]="saving() || !!editing()">Sign-in history</button>
+          }
+          @if (permissionService.hasTenantPermission('members:manage')) {
             <button type="button" [attr.aria-pressed]="panel()==='invite'" (click)="panel.set('invite')" [disabled]="saving() || !!editing()">Invitations</button>
             <button type="button" [attr.aria-pressed]="panel()==='existing'" (click)="panel.set('existing')" [disabled]="saving() || !!editing()">Existing account</button>
           }
@@ -37,6 +40,7 @@
         }
       }
       @if (canRegister() && panel()==='tills') { <app-tills /> }
+      @if (permissionService.hasTenantPermission('members:manage') && panel()==='history') { <app-sign-in-history /> }
       @if (permissionService.hasTenantPermission('members:manage')) {
         <app-employee-invitations [hidden]="panel()!=='invite'"/>
         <section class="book-card" [hidden]="panel()!=='existing'">

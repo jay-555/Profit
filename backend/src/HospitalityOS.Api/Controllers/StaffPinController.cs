@@ -165,7 +165,17 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     internal const string CountFailure="""
         UPDATE hospitality_private.staff_pin SET failures=CASE WHEN failures>=4 THEN 0 ELSE failures+1 END,
         locked_until=CASE WHEN failures>=4 THEN now()+interval '15 minutes' ELSE NULL END WHERE member_id=@member
+        RETURNING locked_until IS NOT NULL
         """;
+
+    /// <summary>Counts a wrong PIN and puts it in the history, with the lockout if this try caused one.</summary>
+    internal static async Task WrongPinAsync(NpgsqlCommand cmd,Guid member,string method,string device,Guid? outlet,CancellationToken ct)
+    {
+        cmd.CommandText=CountFailure;
+        var locked=await cmd.ExecuteScalarAsync(ct) is true;
+        await SignInLog.AddAsync(cmd.Connection!,cmd.Transaction,member,"wrong_pin",method,device,outlet,ct);
+        if(locked)await SignInLog.AddAsync(cmd.Connection!,cmd.Transaction,member,"locked",method,device,outlet,ct);
+    }
 
     /// <summary>A name people recognise in their device list, such as "Chrome on Android".</summary>
     public static string DeviceLabel(string? userAgent)
@@ -468,8 +478,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         cmd.Parameters.AddWithValue("member",signingIn);
         if(hasher.VerifyHashedPassword("",hash,input.Pin)==PasswordVerificationResult.Failed)
         {
-            cmd.CommandText=CountFailure;
-            await cmd.ExecuteNonQueryAsync(ct);
+            await WrongPinAsync(cmd,signingIn,"pin",DeviceLabel(HttpContext?.Request.Headers.UserAgent.ToString()),null,ct);
             await tx.CommitAsync(ct);
             return Denied();
         }
@@ -511,6 +520,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
                 """;
         }
         await cmd.ExecuteNonQueryAsync(ct);
+        await SignInLog.AddAsync(c,tx,signingIn,"signed_in","pin",DeviceLabel(HttpContext?.Request.Headers.UserAgent.ToString()),null,ct);
         await tx.CommitAsync(ct);
         return Ok(new {userId=user,token,device});
     }
@@ -546,8 +556,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         cmd.Parameters.AddWithValue("member",member);
         if(hasher.VerifyHashedPassword("",hash,input.CurrentPin)==PasswordVerificationResult.Failed)
         {
-            cmd.CommandText=CountFailure;
-            await cmd.ExecuteNonQueryAsync(ct);
+            await WrongPinAsync(cmd,member,"account",DeviceLabel(HttpContext?.Request.Headers.UserAgent.ToString()),null,ct);
             await tx.CommitAsync(ct);
             return Problem(statusCode:400,detail:"That isn't your current PIN.");
         }
@@ -564,6 +573,48 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             VALUES(@t,@actor,'member.pin_changed',@member::text,'{}'::jsonb);
             """;
         await cmd.ExecuteNonQueryAsync(ct);
+        await tx.CommitAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>Ends a person's PIN sign-ins on every device and till. Their devices stay paired.</summary>
+    [HttpPost("{memberId:guid}/sign-out"),Authorize(Policy=PolicyNames.RequireTenant)]
+    public async Task<IActionResult> SignOutStaff(Guid memberId,CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
+        await using var c=await db.OpenConnectionAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        await using var cmd=new NpgsqlCommand("",c,tx);
+        if(await LiveActor(cmd,tid,uid,true,ct) is null)return Forbid();
+        cmd.Parameters.AddWithValue("member",memberId);
+        cmd.CommandText=$"""
+            SELECT p.member_id FROM hospitality_private.staff_pin p JOIN public.tenant_members m ON m.id=p.member_id
+            WHERE p.tenant_id=@t AND p.member_id=@member AND {Resettable} FOR UPDATE OF p
+            """;
+        if(await cmd.ExecuteScalarAsync(ct) is not Guid)return Problem(statusCode:409,detail:"Select a PIN account that you can manage.");
+        cmd.CommandText="""
+            UPDATE hospitality_private.staff_device SET session_hash=NULL,expires_at=NULL WHERE member_id=@member;
+            INSERT INTO public.tenant_role_audit(tenant_id,actor_id,action,target,details)
+            VALUES(@t,@actor,'member.signed_out',@member::text,'{}'::jsonb);
+            """;
+        await cmd.ExecuteNonQueryAsync(ct);
+        await tx.CommitAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>Signed-in staff end their own sign-ins everywhere, including this one.</summary>
+    [HttpPost("sign-out-everywhere"),Authorize(AuthenticationSchemes=NameKey)]
+    public async Task<IActionResult> SignOutEverywhere(CancellationToken ct)
+    {
+        await using var c=await db.OpenConnectionAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        await using var cmd=new NpgsqlCommand("SELECT member_id FROM hospitality_private.staff_device WHERE session_hash=@hash",c,tx);
+        cmd.Parameters.AddWithValue("hash",Digest(Request.Headers.Authorization.ToString()[7..]));
+        if(await cmd.ExecuteScalarAsync(ct) is not Guid member)return NoContent();
+        cmd.Parameters.AddWithValue("member",member);
+        cmd.CommandText="UPDATE hospitality_private.staff_device SET session_hash=NULL,expires_at=NULL WHERE member_id=@member";
+        await cmd.ExecuteNonQueryAsync(ct);
+        await SignInLog.AddAsync(c,tx,member,"signed_out_everywhere","account",DeviceLabel(HttpContext?.Request.Headers.UserAgent.ToString()),null,ct);
         await tx.CommitAsync(ct);
         return NoContent();
     }

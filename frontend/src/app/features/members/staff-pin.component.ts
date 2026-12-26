@@ -106,6 +106,7 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
               <button type="button" [disabled]="busy()" (click)="removeDevice(d)">Remove</button>
             </article>
           } @empty {<p class="book-note">No paired devices.</p>}
+          @if(signedOut()){<p class="book-note" role="status">Signed out on every device and till. They can sign in again with their PIN; remove a device to stop that too.</p>}
           @if(deviceCode();as added){
             <div class="setup" role="status">
               <strong>Share this privately with {{person.name}}</strong>
@@ -116,6 +117,7 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
           }
           <div class="book-actions">
             <button type="button" [disabled]="busy()" (click)="showDevices(null)">Close</button>
+            <button type="button" [disabled]="busy() || person.temporary" (click)="signOutEverywhere()">Sign out everywhere</button>
             <button type="button" class="book-primary" [disabled]="busy() || person.temporary || !person.active" (click)="addDevice()">Add a device</button>
           </div>
         </section>
@@ -171,6 +173,7 @@ export class StaffPinComponent implements OnInit {
   readonly devicesOf=signal<Staff|null>(null);
   readonly devices=signal<Device[]>([]);
   readonly deviceCode=signal<Setup|null>(null);
+  readonly signedOut=signal(false);
   renaming:Staff|null=null;
   employeeCode='';newCode='';
   private suggested='';
@@ -201,7 +204,7 @@ export class StaffPinComponent implements OnInit {
   dismiss(event:Event){if(this.busy())event.preventDefault();else this.registerOpen.set(false);}
   close(){if(this.busy())return;this.registerDialog()?.nativeElement.close();this.registerOpen.set(false);}
   finish(){this.setup.set(null);if(this.registerOpen())this.close();}
-  edit(row:Staff|null){this.reset=row;this.renaming=null;this.devicesOf.set(null);this.deviceCode.set(null);this.pin='';this.error.set('');}
+  edit(row:Staff|null){this.reset=row;this.renaming=null;this.devicesOf.set(null);this.deviceCode.set(null);this.signedOut.set(false);this.pin='';this.error.set('');}
   rename(row:Staff|null){this.edit(null);this.renaming=row;this.newCode='';}
   /** Fills in the next free ID for the role, unless someone has typed their own. */
   async suggestCode(role:string){
@@ -230,6 +233,18 @@ export class StaffPinComponent implements OnInit {
     try {
       const code=await firstValueFrom(this.http.post<Setup>(this.api+'/'+person.memberId+'/device-code',{}));
       if(this.devicesOf()===person)this.deviceCode.set(code);
+    } catch(e){this.error.set(extractApiErrorMessage(e));}
+    finally{this.busy.set(false);}
+  }
+  async signOutEverywhere(){
+    const person=this.devicesOf();
+    if(this.busy() || !person)return;
+    this.busy.set(true);this.error.set('');this.signedOut.set(false);
+    try {
+      await firstValueFrom(this.http.post(this.api+'/'+person.memberId+'/sign-out',{}));
+      if(this.devicesOf()!==person)return;
+      this.signedOut.set(true);
+      await this.loadDevices(person);
     } catch(e){this.error.set(extractApiErrorMessage(e));}
     finally{this.busy.set(false);}
   }

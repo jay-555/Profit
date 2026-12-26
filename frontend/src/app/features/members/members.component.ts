@@ -3,6 +3,7 @@ import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { ConfirmService } from '../../shared/ui/confirm.service';
 import { StaffPinComponent } from './staff-pin.component';
 import { TillsComponent } from './tills.component';
+import { SignInHistoryComponent } from './sign-in-history.component';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { EmployeeDetailsComponent } from './employee-details.component';
 import { EmployeeInvitationsComponent } from './employee-invitations.component';
@@ -19,7 +20,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 @Component({
   selector: 'app-members',
   standalone: true,
-  imports: [PageStateComponent, StaffPinComponent, TillsComponent, OperationsHeaderComponent, FormsModule, RouterLink, EmployeeInvitationsComponent, EmployeeDetailsComponent],
+  imports: [PageStateComponent, StaffPinComponent, TillsComponent, SignInHistoryComponent, OperationsHeaderComponent, FormsModule, RouterLink, EmployeeInvitationsComponent, EmployeeDetailsComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './members.component.css',
   templateUrl: './members.component.html'
@@ -43,7 +44,7 @@ export class MembersComponent {
       ? [member.fullName, member.email.split('.')[0].toUpperCase()].filter(Boolean).join(' · ')
       : member.email;
   }
-  readonly panel = signal<'directory' | 'pin' | 'tills' | 'invite' | 'existing'>('directory');
+  readonly panel = signal<'directory' | 'pin' | 'tills' | 'history' | 'invite' | 'existing'>('directory');
   readonly search = signal('');
   readonly statusFilter = signal('all');
   readonly activeCount = computed(() => this.members().filter(member => member.isActive).length);

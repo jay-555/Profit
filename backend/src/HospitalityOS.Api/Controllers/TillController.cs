@@ -224,8 +224,7 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
             return Problem(statusCode:400,detail:"Enter the setup code you were given. It works for 24 hours.");
         if(hasher.VerifyHashedPassword("",hash,input.Pin)==PasswordVerificationResult.Failed)
         {
-            cmd.CommandText=StaffPinController.CountFailure;
-            await cmd.ExecuteNonQueryAsync(ct);
+            await StaffPinController.WrongPinAsync(cmd,input.MemberId,"till",till.Name,till.Outlet,ct);
             await tx.CommitAsync(ct);
             return Denied();
         }
@@ -250,6 +249,7 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
             UPDATE hospitality_private.till SET last_used_at=now() WHERE id=@till;
             """;
         await cmd.ExecuteNonQueryAsync(ct);
+        await SignInLog.AddAsync(c,tx,input.MemberId,"signed_in","till",till.Name,till.Outlet,ct);
         await tx.CommitAsync(ct);
         return Ok(new {userId=user,token,employeeId=employee});
     }
