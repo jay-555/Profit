@@ -16,11 +16,19 @@
  <section aria-label="Historical payment history"><h3>Payment history</h3>
  @if(current()?.ledgerError){<p class="desk-alert is-error" role="alert">{{current()?.ledgerError}}</p>}
  @if(current()?.ledger;as l){<div class="ledger-summary">
-   <div>Paid<strong>{{l.paidMinor/100|currency:'INR'}}</strong></div>
+   <div>Allocated<strong>{{l.paidMinor/100|currency:'INR'}}</strong></div>
    <div [class.outstanding]="l.remainingMinor>0">Balance<strong>{{l.remainingMinor/100|currency:'INR'}}</strong></div>
  </div>
  @for(p of l.payments;track p.id){<article class="invoice-row"><strong>{{methods[p.method]}}</strong><span>{{p.amountMinor/100|currency:'INR'}}</span><small>{{p.recordedAt|date:'dd MMM yyyy, h:mm a':'+0530'}} IST</small>@if(p.cashTenderedMinor!==null){<small>Cash received {{p.cashTenderedMinor/100|currency:'INR'}} · Change {{p.changeMinor/100|currency:'INR'}}</small>}</article>}@empty{<p>No recorded payments.</p>}}
  </section>
+ @if(current()?.ledger;as ledger){
+   @if(ledger.receivedMinor != null){
+     <p>Received {{ledger.receivedMinor/100|currency:'INR'}}
+       @if(ledger.creditMinor){ · Credit due {{ledger.creditMinor/100|currency:'INR'}} }
+       @if(ledger.refundedMinor){ · Refunded {{ledger.refundedMinor/100|currency:'INR'}} }
+     </p>
+   }
+ }
  @if(scope();as ctx){
   <div class="book-actions">
    <button type="button" class="book-primary" data-action="reprint" [disabled]="!current()?.ledger" (click)="reprint()">Reprint</button>

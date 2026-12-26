@@ -85,6 +85,9 @@ public sealed partial class BillingRepository : IDuesRepository
                     return new(BillingOutcome.Success, new(rd.GetGuid(0), paymentId, request.OperationId, rd.GetInt64(3), rd.GetInt64(4),
                         rd.GetInt64(5), amount - collected, scope.ActorId, rd.GetFieldValue<DateTimeOffset>(7)));
                 }
+            await using var support=Sql("SELECT to_regclass('public.restaurant_payment_attempts') IS NOT NULL");
+            if(await support.ExecuteScalarAsync(ct) is true && !(await PolicyAsync(tx,scope,ct)).Cash)
+                return new(BillingOutcome.Conflict,ErrorCode:"outlet_cash_disabled");
             if (collected < 0 || collected > amount) return new(BillingOutcome.Unavailable, ErrorCode: "due_ledger_invalid");
             if (request.AmountMinor > amount - collected) return new(BillingOutcome.Conflict, ErrorCode: "more_than_due");
             await using (var cmd = Sql("INSERT INTO public.restaurant_due_collections(due_payment_id,tenant_id,outlet_id,operation_id,request_hash,method,amount_minor,cash_tendered_minor,cash_change_minor,collected_by) VALUES(@payment,@tenant,@outlet,@op,@hash,'cash',@amount,@tender,@change,@actor) RETURNING " + columns))

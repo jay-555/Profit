@@ -19,6 +19,8 @@ public static class DependencyInjection
         services.AddScoped<IPlatformAdminService, PlatformAdminService>();
         services.AddScoped<IRestaurantSetupService, RestaurantSetupService>();
         services.AddScoped<PaymentPreferencesService>();
+        services.AddScoped<HospitalityOS.Application.Billing.CashfreeOnboardingService>();
+        services.AddScoped<HospitalityOS.Application.Billing.CashfreeOAuthService>();
         services.AddScoped<ReceiptPreferencesService>();
         services.AddScoped<IDiningSetupService, DiningSetupService>();
 

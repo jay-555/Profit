@@ -525,8 +525,8 @@ describe('Table bill step', () => {
     const isGet = (tail: string) => (r: { method: string; url: string }) => r.method === 'GET' && r.url.endsWith(tail);
     const el = <T extends HTMLElement>(sel: string) => (fixture.nativeElement as HTMLElement).querySelector(sel) as T | null;
     const typeIn = async (sel: string, value: string) => { const i = el<HTMLInputElement>(sel)!; i.value = value; i.dispatchEvent(new Event('input')); await settle(); };
-    async function openIssued(prefs: object = { cash: true, upi: true, debitCard: true, creditCard: true }) {
-      const done = open();
+    async function openIssued(prefs: object = { cash: true, upi: true, debitCard: true, creditCard: true }, tableId?: string) {
+      const done = open(0, { tableId });
       http.expectOne(isGet('/bill-request')).flush({ status: 'issued', revision: 'R', billId: 'b9' });
       await settle();
       http.expectOne(isGet('/bills/b9/payments')).flush(ledger());
@@ -536,6 +536,108 @@ describe('Table bill step', () => {
       await settle(); await settle();
       fixture.componentInstance.setPrintOnSettle(false);
     }
+
+    it('resumes a dismissed Cashfree checkout and closes the table only after the ledger confirms payment', async () => {
+      const prefs = { available: true, testMode: true, cash: true, upi: false, debitCard: false, creditCard: false,
+        policy: { online: true, gateway: 'cashfree' } };
+      const attempts = '/bills/b9/payment-attempts';
+      const order = { id: 'attempt', provider: 'cashfree', paymentSessionId: 'test_session', orderId: 'bd_test', amountMinor: 124000 };
+      const browser = window as Window & { Cashfree?: unknown };
+      const original = browser.Cashfree;
+      const checkout = jasmine.createSpy('checkout').and.returnValues(
+        Promise.resolve({ error: { message: 'closed' } }), Promise.resolve({ paymentDetails: {} }));
+      const sdk = jasmine.createSpy('Cashfree').and.returnValue({ checkout });
+      browser.Cashfree = sdk;
+      async function loadPanel(pending: object[]) {
+        http.expectOne(isGet('/bills/b9/payments')).flush(ledger({ reservedMinor: pending.length ? 124000 : 0 }));
+        await settle();
+        http.expectOne(isGet('/payment-preferences/collection')).flush(prefs);
+        await settle();
+        http.expectOne(isGet(attempts)).flush(pending);
+        await settle();
+      }
+      try {
+        await openIssued(prefs, 't1');
+        action('other-pay')!.click();
+        await settle();
+        await loadPanel([]);
+        await typeIn('app-verified-payment input[type="tel"]', '9999999999');
+        button('Online payment')!.click();
+        await settle();
+        const create = http.expectOne(isPost(attempts));
+        const operationId = create.request.body.operationId;
+        expect(create.request.body).toEqual(jasmine.objectContaining({
+          method: 'gateway', amountMinor: 124000, expectedGateway: 'cashfree', customerPhone: '9999999999'
+        }));
+        create.flush(order);
+        await settle();
+        expect(sdk).toHaveBeenCalledOnceWith({ mode: 'sandbox' });
+        expect(checkout).toHaveBeenCalledOnceWith({ paymentSessionId: order.paymentSessionId, redirectTarget: '_modal' });
+        http.expectOne(isPost(attempts + '/attempt/checkout-result')).flush(null, { status: 202, statusText: 'Accepted' });
+        await settle();
+        await loadPanel([{ ...order, method: 'gateway', providerOrder: order.orderId, operationId, version: 1 }]);
+        expect(button('Online payment')).toBeUndefined();
+        expect(action('split-bill')).toBeNull();
+        expect(fixture.componentInstance.canSettleNow()).toBeFalse();
+        button('Resume Checkout')!.click();
+        await settle();
+        const resume = http.expectOne(isPost(attempts));
+        expect(resume.request.body.operationId).toBe(operationId);
+        resume.flush(order);
+        await settle();
+        expect(checkout).toHaveBeenCalledTimes(2);
+        const verify = http.expectOne(isPost(attempts + '/attempt/checkout-result'));
+        expect(verify.request.body).toEqual({ orderId: order.orderId });
+        verify.flush({});
+        await settle();
+        http.expectNone(isPost('/sessions/s1/settle'));
+        http.expectOne(isGet('/bills/b9/payments')).flush(ledger({
+          status: 'paid', version: 2, paidMinor: 124000, remainingMinor: 0, reservedMinor: 0,
+          payments: [{ id: crypto.randomUUID(), billId: 'b9', operationId, recordedBy: crypto.randomUUID(),
+            recordedAt: new Date().toISOString(), method: 9, amountMinor: 124000, remainingMinor: 0,
+            changeMinor: 0, cashTenderedMinor: null, resultingBillVersion: 2 }]
+        }));
+        await settle();
+        action('settle')!.click();
+        await settle();
+        const settlement = http.expectOne(isPost('/sessions/s1/settle'));
+        expect(settlement.request.body).toEqual(jasmine.objectContaining({ billId: 'b9', expectedBillVersion: 2 }));
+        http.expectNone(isPost('/live-tables/t1/close'));
+        settlement.flush({});
+        await settle();
+        expect(fixture.componentInstance.stage()).toBe('paid');
+        http.expectOne(isGet('/live-tables/t1')).flush({ tableId: 't1', status: 'occupied', sessionId: 's1', version: 7 });
+        await settle();
+        const close = http.expectOne(isPost('/live-tables/t1/close'));
+        expect(close.request.body).toEqual({ version: 7 });
+        close.flush(null);
+        await settle();
+        expect(text()).toContain('Table freed');
+      } finally {
+        if (original === undefined) delete browser.Cashfree;
+        else browser.Cashfree = original;
+      }
+    });
+
+    it('routes verified payments through the ledger and prevents splitting while a payment is reserved', async () => {
+      const prefs = { available: true, cash: true, upi: true, debitCard: true, creditCard: true };
+      await openIssued(prefs);
+      expect(el('[data-method="upi"]')).toBeNull();
+      expect(el('[data-method="card"]')).toBeNull();
+      expect(el('[data-method="cash"]')).toBeTruthy();
+      action('other-pay')!.click();
+      await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({ reservedMinor: 5000 }));
+      await settle();
+      http.expectOne(isGet('/payment-preferences/collection')).flush(prefs);
+      await settle();
+      http.expectOne(isGet('/bills/b9/payment-attempts')).flush([]);
+      await settle();
+      expect(el('app-verified-payment')).toBeTruthy();
+      expect(action('split-bill')).toBeNull();
+      expect(action('cash-pay')).toBeNull();
+      expect(fixture.componentInstance.canSettleNow()).toBeFalse();
+    });
 
     it('shows Cash, Card, UPI and Due as buttons and hides the old other-method link', async () => {
       rules = { roundToRupee: true, cashierDiscountLimitBps: 0, cashierDiscountCapMinor: null, configured: true, duesEnabled: true };

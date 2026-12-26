@@ -51,10 +51,15 @@ environment.*.local.ts
 appsettings.[Ll]ocal.json
 appsettings.*.Local.json
 appsettings.[Ss]ecrets.json
+appsettings.*.[Ss]ecrets.json
 secrets.json
 secrets.*.json
 credentials.json
 credentials.*.json
+*[-_.]credentials.json
+*[-_.]secrets.json
+*.log
+*.log.*
 service-account*.json
 *-firebase-adminsdk-*.json
 .secrets/

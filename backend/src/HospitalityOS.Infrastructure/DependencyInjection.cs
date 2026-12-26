@@ -10,6 +10,7 @@ using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Infrastructure.Channels;
 using HospitalityOS.Infrastructure.Authentication;
 using HospitalityOS.Infrastructure.Options;
+using HospitalityOS.Infrastructure.Payments;
 using HospitalityOS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Configuration;
@@ -80,6 +81,20 @@ public static class DependencyInjection
         services.AddScoped<IMenuRepository, MenuRepository>();
         services.AddScoped<IInventoryRepository, InventoryRepository>();
         services.AddScoped<ISupplyRepository, SupplyRepository>();
+        services.AddScoped<ICashfreeOnboardingRepository, CashfreeOnboardingRepository>();
+        services.AddScoped<ICashfreeOAuthRepository, CashfreeOAuthRepository>();
+        services.AddSingleton<ICashfreeGrantProtector, CashfreeGrantProtector>();
+        services.Configure<CashfreePartnerOptions>(configuration.GetSection(CashfreePartnerOptions.SectionName));
+        services.AddHttpClient<ICashfreePartnerClient, CashfreePartnerClient>(client =>
+        {
+            client.BaseAddress = new Uri(CashfreePartnerOptions.SandboxBaseUrl, UriKind.Absolute);
+            client.Timeout = TimeSpan.FromSeconds(15);
+        });
+        services.AddHttpClient<ICashfreeOAuthClient, CashfreeOAuthClient>(client =>
+        {
+            client.BaseAddress = new Uri(CashfreePartnerOptions.SandboxBaseUrl, UriKind.Absolute);
+            client.Timeout = TimeSpan.FromSeconds(15);
+        });
         services.AddHttpClient<ISupabaseAuthAdminClient, SupabaseAuthAdminClient>();
 
         var supabaseOptions = configuration

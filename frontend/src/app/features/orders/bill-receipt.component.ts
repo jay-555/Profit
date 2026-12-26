@@ -1,3 +1,4 @@
+import { paymentLabels } from './payment-labels';
 import { apiFailureReason } from '../../core/http/error.interceptor';
 import { validTotals } from '../billing/bill-totals.component';
 import { Component, ChangeDetectionStrategy, computed, effect, inject, input, signal, untracked } from '@angular/core';
@@ -23,7 +24,7 @@ const money=(n:number)=>Number.isSafeInteger(n)&&n>=0&&n<=100000000000;
 export function validReceipt(r:Receipt,id:string,total:number):boolean{
  return !!r&&!!r.bill&&r.bill.id===id&&r.bill.currency==='INR'&&['issued','partially_paid','paid'].includes(r.bill.status)&&typeof r.bill.billNumber==='string'&&!!r.bill.billNumber.trim()&&Number.isFinite(Date.parse(r.bill.issuedAt))&&[r.sellerLegalName,r.sellerAddress,r.gstin].every(s=>typeof s==='string'&&!!s.trim())&&[58,80].includes(r.paperWidth)&&typeof r.footer==='string'&&r.footer.length<=200&&typeof r.showPayment==='boolean'&&validTotals(r.bill.totals)&&r.bill.totals.totalMinor===total&&money(total)&&money(r.paidMinor)&&money(r.remainingMinor)&&r.paidMinor+r.remainingMinor===total&&((r.bill.status==='paid'&&r.remainingMinor===0)||(r.bill.status==='issued'&&r.paidMinor===0)||(r.bill.status==='partially_paid'&&r.paidMinor>0&&r.remainingMinor>0))&&Array.isArray(r.bill.lines)&&r.bill.lines.length>0&&r.bill.lines.length<=1000&&r.bill.lines.every(l=>!!l&&typeof l.itemName==='string'&&Number.isInteger(l.quantity)&&l.quantity>0&&money(l.unitMinor)&&money(l.totalMinor)&&money(l.taxableMinor)&&money(l.taxMinor)&&l.totalMinor===l.taxableMinor+l.taxMinor&&Array.isArray(l.modifiers)&&Array.isArray(l.taxComponents)&&l.taxComponents.every(t=>['CGST','SGST','IGST'].includes(t.code)&&money(t.amountMinor)&&Number.isInteger(t.rateBps)))&&
    r.bill.lines.reduce((sum,line)=>sum+line.totalMinor,0)+r.bill.totals.roundingMinor===total&&
-   Array.isArray(r.payments)&&new Set(r.payments.map(p=>p.id)).size===r.payments.length&&r.payments.every(p=>Number.isInteger(p.method)&&p.method>=0&&p.method<5&&money(p.amountMinor)&&money(p.changeMinor)&&money(p.tipMinor??0)&&p.amountMinor>0&&(p.method===0
+   Array.isArray(r.payments)&&new Set(r.payments.map(p=>p.id)).size===r.payments.length&&r.payments.every(p=>Number.isInteger(p.method)&&p.method>=0&&p.method<paymentLabels.length&&money(p.amountMinor)&&money(p.changeMinor)&&money(p.tipMinor??0)&&p.amountMinor>0&&(p.method===0
      ? money(p.cashTenderedMinor!)&&p.cashTenderedMinor===p.amountMinor+p.changeMinor+(p.tipMinor??0)
      : p.cashTenderedMinor===null&&p.changeMinor===0))&&(!r.showPayment?r.payments.length===0:r.payments.reduce((n,p)=>n+p.amountMinor,0)===r.paidMinor);
 }

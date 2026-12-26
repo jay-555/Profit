@@ -1,3 +1,4 @@
+import { paymentLabels } from '../orders/payment-labels';
 import { Injectable, computed, signal } from '@angular/core';
 import type { Receipt } from '../orders/bill-receipt.component';
 import { discountLabel, writeReceipt } from '../orders/receipt-print';
@@ -130,10 +131,11 @@ export interface CashPaymentLine {
   recordedAt?: string;
 }
 /** What the cash desk needs from a bill's payment ledger. */
-export interface CashLedger { billId: string; status: string; version: number; totalMinor: number; paidMinor: number; remainingMinor: number; payments: CashPaymentLine[]; }
+export interface CashLedger { reservedMinor?: number; cashEnabled?: boolean; billId: string; status: string; version: number; totalMinor: number; paidMinor: number; remainingMinor: number; payments: CashPaymentLine[]; }
 
 /** Staff-facing name for a ledger payment method. */
 export function paymentMethodLabel(method: number | string | undefined): string {
+  if (typeof method === 'number' && paymentLabels[method]) return paymentLabels[method];
   if (method === 0 || method === 'cash') return 'Cash';
   if (method === 1 || method === 'upi') return 'UPI';
   if (method === 2 || method === 'debit_card') return 'Debit card';

@@ -9,6 +9,24 @@ namespace HospitalityOS.Infrastructure.Persistence;
 
 public sealed partial class BillingRepository
 {
+    // Caller holds the same outlet lock as payment creation. A pending attempt
+    // can still be captured even if the customer has closed Checkout.
+    private static async Task<bool> HasSessionReservationAsync(NpgsqlTransaction tx, BillingScope scope, Guid session, CancellationToken ct)
+    {
+        await using var check = ScopedCommand(tx, scope, "SELECT to_regclass('public.restaurant_payment_attempts') IS NOT NULL");
+        if (await check.ExecuteScalarAsync(ct) is not true) return false;
+
+        await using var pending = ScopedCommand(tx, scope, """
+            SELECT EXISTS (
+              SELECT FROM public.restaurant_bills b
+              JOIN public.restaurant_payment_attempts a ON a.bill_id=b.id AND a.tenant_id=b.tenant_id AND a.outlet_id=b.outlet_id
+              WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.session_id=@session
+                AND b.superseded_at IS NULL AND a.status IN ('pending','creating','review'))
+            """);
+        pending.Parameters.AddWithValue("session", session);
+        return await pending.ExecuteScalarAsync(ct) is true;
+    }
+
     public async Task<BillingResult<SessionSplitResult>> SplitSessionAsync(BillingScope scope, Guid session,
         SessionSplitRequest request, CancellationToken ct)
     {
@@ -92,6 +110,9 @@ public sealed partial class BillingRepository
             }
             if (source is null || source.Lines.Count == 0)
                 return new(BillingOutcome.Unavailable, ErrorCode: "snapshot_unavailable");
+
+            if (await HasSessionReservationAsync(tx, scope, session, ct))
+                return new(BillingOutcome.Conflict, ErrorCode: "payment_reserved");
 
             IReadOnlyList<SplitPortion> portions;
             try
@@ -219,6 +240,9 @@ public sealed partial class BillingRepository
                 kind = reader.GetString(2);
                 count = reader.GetInt32(3);
             }
+
+            if (await HasSessionReservationAsync(tx, scope, session, ct))
+                return new(BillingOutcome.Conflict, ErrorCode: "payment_reserved");
 
             await using (var paid = Sql("""
                 SELECT EXISTS(

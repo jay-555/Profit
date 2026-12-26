@@ -1,4 +1,6 @@
 import { Component, ChangeDetectionStrategy, computed, effect, ElementRef, DestroyRef, inject, input, output, signal, untracked } from '@angular/core';
+import { paymentLabels } from './payment-labels';
+import { VerifiedPaymentComponent } from './verified-payment.component';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -20,6 +22,7 @@ interface Attempt {
   cashTenderedMinor: number | null;
 }
 export interface Payment {
+  tipMinor?: number;
   id: string;
   billId: string;
   operationId: string;
@@ -33,6 +36,11 @@ export interface Payment {
   recordedAt: string;
 }
 export interface Ledger {
+  reservedMinor?: number;
+  receivedMinor?: number | null;
+  creditMinor?: number;
+  refundedMinor?: number;
+  refundsEnabled?: boolean;
   billId: string;
   currency: string;
   status: string;
@@ -67,7 +75,7 @@ function validPayment(p: Payment, id: string): boolean {
     uuid.test(p.operationId) &&
     Number.isInteger(p.method) &&
     p.method >= 0 &&
-    p.method < 4 &&
+    p.method < paymentLabels.length &&
     minor(p.amountMinor) &&
     p.amountMinor > 0 &&
     minor(p.changeMinor) &&
@@ -78,7 +86,7 @@ function validPayment(p: Payment, id: string): boolean {
     typeof p.recordedAt === 'string' &&
     Number.isFinite(Date.parse(p.recordedAt)) &&
     (p.method === 0
-      ? minor(p.cashTenderedMinor) && p.cashTenderedMinor >= p.amountMinor && p.changeMinor === p.cashTenderedMinor - p.amountMinor
+      ? minor(p.cashTenderedMinor) && p.cashTenderedMinor >= p.amountMinor && minor(p.tipMinor ?? 0) && p.changeMinor === p.cashTenderedMinor - p.amountMinor - (p.tipMinor ?? 0)
       : p.cashTenderedMinor === null && p.changeMinor === 0);
 }
 function matches(p: Payment, a: Attempt, id: string, actor: string): boolean {
@@ -116,7 +124,7 @@ export function validLedger(l: Ledger, id: string, total: number): boolean {
     l.totalMinor === total &&
     minor(l.totalMinor) &&
     minor(l.paidMinor) &&
-    minor(l.remainingMinor) &&
+    minor(l.remainingMinor) && minor(l.reservedMinor ?? 0) && (l.reservedMinor ?? 0) <= l.remainingMinor &&
     l.paidMinor + l.remainingMinor === total &&
     Number.isSafeInteger(l.version) &&
     l.version >= 0 &&
@@ -133,14 +141,14 @@ export function validLedger(l: Ledger, id: string, total: number): boolean {
 @Component({
   selector: 'app-payment-recording',
   standalone: true,
-  imports: [CurrencyPipe, DatePipe],
+  imports: [CurrencyPipe, DatePipe, VerifiedPaymentComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './payment-recording.component.html',
   styleUrl: './payment-recording.component.css'
 })
 export class PaymentRecordingComponent {
   readonly splitCount = signal(1);
-  readonly shares = computed(() => equalShares(this.ledger()?.remainingMinor ?? 0, this.splitCount()));
+  readonly shares = computed(() => equalShares(this.available(), this.splitCount()));
   readonly counts = Array.from({length: 11}, (_, index) => index + 2);
   readonly locked = computed(() => this.review() || this.busy() || this.disabled() || this.loading() || this.staleTotal());
   readonly staleTotal = signal(false);
@@ -155,7 +163,7 @@ export class PaymentRecordingComponent {
   selectShares(count: number) {
     const ledger = this.ledger();
     if (!ledger || this.locked() || !this.eligible()) return;
-    const next = count === 1 ? ledger.remainingMinor : equalShares(ledger.remainingMinor, count)[0];
+    const next = count === 1 ? this.available() : equalShares(this.available(), count)[0];
     if (!next) return;
     this.splitCount.set(count);
     this.amountText.set((next / 100).toFixed(2));
@@ -233,6 +241,7 @@ export class PaymentRecordingComponent {
 
   readonly enabled = computed(() => {
     const p = this.preferences();
+    if (p?.available) return methods.filter(m=>m==='cash' && p.cash);
     return p ? methods.filter((_, i) => [p.cash, p.upi, p.debitCard, p.creditCard][i]) : [];
   });
 
@@ -244,14 +253,14 @@ export class PaymentRecordingComponent {
       !this.loading() &&
       !!l &&
       (l.status === 'issued' || (l.status === 'partially_paid' && (this.sessionBill() || l.paidMinor > 0))) &&
-      l.remainingMinor > 0 &&
+      this.available() > 0 &&
       this.enabled().length > 0;
   });
 
   readonly requestedAmountMinor = computed(() => {
     const l = this.ledger();
     const parsed = parseTender(this.amountText());
-    if (!l || parsed === null || parsed <= 0 || parsed > l.remainingMinor) return null;
+    if (!l || parsed === null || parsed <= 0 || parsed > this.available()) return null;
     return parsed;
   });
 
@@ -276,7 +285,7 @@ export class PaymentRecordingComponent {
   }
 
   methodLabel(i: number) {
-    return i === 4 ? 'Due Amount' : labels[methods[i]];
+    return paymentLabels[i];
   }
 
   choose(m: Method) {
@@ -286,10 +295,14 @@ export class PaymentRecordingComponent {
     }
   }
 
-  private headers() {
+  headers() {
     const s = this.scope();
     return { 'X-Tenant-Id': s.tenantId, 'X-Outlet-Id': s.outletId };
   }
+
+  attemptUrl() { return this.base + '/billing/bills/' + this.billId() + '/payment-attempts'; }
+
+  readonly available = computed(() => Math.max(0,(this.ledger()?.remainingMinor ?? 0) - (this.ledger()?.reservedMinor ?? 0)));
 
   private url() {
     return this.base + '/billing/bills/' + this.billId() + '/payments';
@@ -387,8 +400,8 @@ export class PaymentRecordingComponent {
       const keptMethod = this.method();
       const keptAmount = this.amountText();
       const keptTender = this.tender();
-      const next = this.shares()[0] ?? l.remainingMinor;
-      if (!keptAmount) this.amountText.set(next > 0 ? (next / 100).toFixed(2) : '');
+      const next = this.shares()[0] ?? this.available();
+      if (!keptAmount || l.reservedMinor) this.amountText.set(next > 0 ? (next / 100).toFixed(2) : '');
       if (keptMethod !== 'cash') this.tender.set('');
       if (['issued', 'partially_paid'].includes(l.status) && l.remainingMinor > 0 && !this.blocked() && this.canCollect()) {
         const p = await firstValueFrom(this.http.get<PaymentPreferences>(this.base + '/payment-preferences/collection', { headers }).pipe(timeout(15000)));

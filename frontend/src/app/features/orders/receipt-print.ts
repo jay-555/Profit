@@ -1,6 +1,7 @@
+import { paymentLabels } from './payment-labels';
 import type { Receipt, ReceiptLayout } from './bill-receipt.component';
 
-const METHODS = ['Cash', 'UPI', 'Debit card', 'Credit card', 'Due Amount'];
+const METHODS = paymentLabels;
 /** What a thermal printer can really print on: the roll is wider than its print head. */
 const PRINTABLE_MM: Record<number, number> = { 58: 48, 80: 72 };
 const TEXT_PX: Record<ReceiptLayout['textSize'], number> = { small: 11, normal: 12, large: 14 };

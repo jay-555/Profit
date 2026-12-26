@@ -1,3 +1,4 @@
+import { paymentLabels } from '../orders/payment-labels';
 import { apiFailureReason } from '../../core/http/error.interceptor';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 import { BillTotalsComponent } from './bill-totals.component';
@@ -37,7 +38,7 @@ export class InvoiceDetailComponent {
  private readonly state=signal<{key:string;bill:BillDetail|null;ledger:Ledger|null;error:string;ledgerError:string;loading:boolean}|null>(null);
  private readonly key=computed(()=>{const s=this.scope();return s?JSON.stringify([s.tenantId,s.outletId,s.userId,this.billId()]):null;});
  readonly current=computed(()=>{const s=this.state();return s?.key===this.key()?s:null;});
- readonly methods=['Cash','UPI','Debit card','Credit card'];private generation=0;
+ readonly methods=paymentLabels;private generation=0;
  private readonly receiptView=viewChild(BillReceiptComponent);
  async reprint(){
   const view=this.receiptView();

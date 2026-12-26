@@ -13,6 +13,7 @@ export class RealtimeAccess {
  readonly revision=signal(0);
  /** Bumps on every kitchen change notification, resubscribe or offline poll, so app-wide watchers can react without opening a second hub connection. */
  readonly kitchenEvents=signal(0);
+ readonly billingEvents=signal<{tenant:string;outlet:string;user:string}|null>(null);
 }
 
 @Injectable()
@@ -99,7 +100,10 @@ export class LiveTablesRealtimeService {
    connection.on('FloorChanged',()=>{if(valid()&&subscribed)changed();});
    connection.on('OrdersChanged',queueOrders);
    connection.on('KitchenChanged',()=>{if(valid()&&subscribed)this.access.kitchenEvents.update(n=>n+1);queueKitchen();});
-   connection.on('BillingChanged',queueBilling);
+   connection.on('BillingChanged',()=>{
+     if(valid() && subscribed)this.access.billingEvents.set({tenant,outlet,user});
+     queueBilling();
+   });
    connection.onreconnecting(()=>{disconnected();if(valid()){this.lastError.set('Live sync interrupted. Reconnecting...');this.state.set('reconnecting');}});
    connection.onreconnected(async()=>{
      if(!valid())return;

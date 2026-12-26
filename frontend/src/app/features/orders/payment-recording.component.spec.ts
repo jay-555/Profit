@@ -18,3 +18,17 @@ describe('POS payment validation',()=>{
   expect(validLedger({...paid,payments:[{...first,remainingMinor:0},second]},billId,61950)).toBeFalse();
  });
 });
+
+describe('Verified payment ledger compatibility',()=>{
+  for(const method of [4,5,6,7,8,9]) {
+    it('reads payment method '+method,()=>{
+      const billId=crypto.randomUUID();
+      const payment={id:crypto.randomUUID(),billId,operationId:crypto.randomUUID(),recordedBy:crypto.randomUUID(),
+        recordedAt:new Date().toISOString(),method,amountMinor:100,cashTenderedMinor:null,changeMinor:0,
+        remainingMinor:0,resultingBillVersion:1};
+      const ledger={billId,currency:'INR',status:'paid',version:1,totalMinor:100,paidMinor:100,remainingMinor:0,payments:[payment]};
+      expect(validLedger(ledger,billId,100)).toBeTrue();
+      expect(validLedger({...ledger,payments:[{...payment,method:99}]},billId,100)).toBeFalse();
+    });
+  }
+});

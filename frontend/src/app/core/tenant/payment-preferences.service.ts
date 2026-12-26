@@ -4,6 +4,9 @@ import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 
 export interface PaymentPreferences {
+  available?: boolean;
+  testMode?: boolean;
+  policy?: { gateway?: 'cashfree' | 'razorpay'; bankTransfer: boolean; online: boolean; payee: string; terminal: string };
   cash: boolean;
   upi: boolean;
   debitCard: boolean;

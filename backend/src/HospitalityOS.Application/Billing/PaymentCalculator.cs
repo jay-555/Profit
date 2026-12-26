@@ -1,8 +1,8 @@
 namespace HospitalityOS.Application.Billing;
 
 /// <summary>Due (appended last, so stored numbers keep their meaning) is the part of a bill left owing by the table's customer.</summary>
-public enum PaymentMethod { Cash, Upi, DebitCard, CreditCard, Due }
-public sealed record PaymentPreferences(bool Cash, bool Upi, bool DebitCard, bool CreditCard, bool Due = false);
+public enum PaymentMethod { Cash, Upi, DebitCard, CreditCard, Due, BankTransfer, Card, NetBanking, Wallet, OtherGateway }
+public sealed record PaymentPreferences(bool Cash, bool Upi, bool DebitCard, bool CreditCard, bool Due = false, bool Verified = false);
 public sealed record PaymentAmounts(long AmountMinor, long? CashTenderedMinor, long ChangeMinor, long RemainingMinor);
 
 public static class PaymentCalculator
@@ -60,6 +60,8 @@ public static class PaymentCalculator
             PaymentMethod.DebitCard => preferences.DebitCard,
             PaymentMethod.CreditCard => preferences.CreditCard,
             PaymentMethod.Due => preferences.Due,
+            PaymentMethod.BankTransfer or PaymentMethod.Card or PaymentMethod.NetBanking or
+                PaymentMethod.Wallet or PaymentMethod.OtherGateway => preferences.Verified,
             _ => false
         };
         if (!enabled) throw new ArgumentException("Payment method is invalid or disabled.");

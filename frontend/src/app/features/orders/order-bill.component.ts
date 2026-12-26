@@ -77,14 +77,14 @@ export type OrderBillStage = 'loading' | 'waiting' | 'review' | 'recover' | 'pay
             } @else { <p class="ob-muted" role="status">Preparing the bill…</p> }
           }
           @case ('pay') {
-            @if (otherPay() && bill() && ledger(); as l) {
+            @if ((otherPay() || (ledger()?.remainingMinor && canCollect() && (ledger()?.cashEnabled === false || ledger()?.reservedMinor))) && bill() && ledger(); as l) {
               <app-payment-recording [scope]="scope()" [billId]="bill()!.id" [totalMinor]="l.totalMinor"
                 [canCollect]="canCollect()" [disabled]="busy()" (ledgerChanged)="otherLedger($event)" />
-              <button type="button" class="ob-link" data-action="cash-pay" (click)="otherPay.set(false)">Back to cash</button>
+              <button type="button" [hidden]="ledger()?.cashEnabled === false || !!ledger()?.reservedMinor" class="ob-link" data-action="cash-pay" (click)="otherPay.set(false)">Back to cash</button>
             } @else {
               <app-cash-panel [desk]="cash" [busy]="busy()" [canCollect]="canCollect()" [ready]="canSettleNow()" [message]="message()"
                 closeLabel="Complete order" (settle)="settleCash()" />
-              @if (cash.dueMinor() && canCollect()) { <button type="button" class="ob-link" data-action="other-pay" [disabled]="busy() || !!cash.recovery()" (click)="otherPay.set(true)">Other payment method (UPI, card)</button> }
+              @if (cash.dueMinor() && canCollect()) { <button type="button" class="ob-link" data-action="other-pay" [disabled]="busy() || !!cash.recovery()" (click)="otherPay.set(true)">Split or pay another way</button> }
             }
             @if (receiptNote()) { <p class="ob-muted" role="status">{{ receiptNote() }}</p> }
             @if (bill()) { <button type="button" class="ob-link" data-action="reprint" [disabled]="busy()" (click)="reprint()">Print bill again</button> }
