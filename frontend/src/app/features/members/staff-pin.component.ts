@@ -1,6 +1,7 @@
 import { Component, ElementRef, inject, input, output, OnInit, signal, DestroyRef, ChangeDetectorRef, viewChild } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
+import { DatePipe } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
 import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
@@ -8,9 +9,10 @@ import { environment } from '../../../environments/environment';
 
 interface Staff { memberId:string; employeeId:string; name:string; role:string; active:boolean; temporary:boolean; email:string|null }
 interface Setup { employeeId:string; setupCode:string }
+interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|null; signedIn:boolean }
 
 @Component({
-  selector:'app-staff-pin',standalone:true,imports:[FormsModule],
+  selector:'app-staff-pin',standalone:true,imports:[FormsModule,DatePipe],
   styles:[`
     :host,form,label {display:grid;gap:.75rem;min-width:0}
     form {grid-template-columns:1fr;align-items:end}
@@ -72,7 +74,7 @@ interface Setup { employeeId:string; setupCode:string }
       @if(reset){
         <section class="book-card">
           <h2>Reset PIN for {{reset.name}} · {{reset.employeeId}}</h2>
-          <p class="book-note">This signs them out and removes their paired browser.</p>
+          <p class="book-note">This signs them out everywhere and removes their paired devices.</p>
           <form #resetForm="ngForm" aria-label="Reset PIN" (ngSubmit)="resetForm.valid && save()">
             <label>Temporary PIN · 6 digits<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" required name="resetPin" pattern="[0-9]{6}" maxlength="6" [(ngModel)]="pin" [disabled]="busy()"/></label>
             <div class="book-actions">
@@ -95,6 +97,29 @@ interface Setup { employeeId:string; setupCode:string }
           </form>
         </section>
       }
+      @if(devicesOf();as person){
+        <section class="book-card">
+          <h2>Devices for {{person.name}} · {{person.employeeId}}</h2>
+          @for(d of devices();track d.id){
+            <article><div><strong>{{d.label || 'Device'}}</strong>
+              <span>Added {{d.addedAt | date:'d MMM y'}}{{d.lastUsedAt ? ' · last used ' + (d.lastUsedAt | date:'d MMM, h:mm a') : ''}}{{d.signedIn ? ' · signed in' : ''}}</span></div>
+              <button type="button" [disabled]="busy()" (click)="removeDevice(d)">Remove</button>
+            </article>
+          } @empty {<p class="book-note">No paired devices.</p>}
+          @if(deviceCode();as added){
+            <div class="setup" role="status">
+              <strong>Share this privately with {{person.name}}</strong>
+              <span>Employee ID <code>{{added.employeeId}}</code></span>
+              <span>Setup code <code>{{added.setupCode}}</code></span>
+              <span>Valid for 24 hours, once. On the new device they choose Staff PIN, tick the new device box and use their usual PIN.</span>
+            </div>
+          }
+          <div class="book-actions">
+            <button type="button" [disabled]="busy()" (click)="showDevices(null)">Close</button>
+            <button type="button" class="book-primary" [disabled]="busy() || person.temporary || !person.active" (click)="addDevice()">Add a device</button>
+          </div>
+        </section>
+      }
       @if(setup() && !registerOpen()){
         @if(setup();as result){
           <section class="setup" role="status">
@@ -113,6 +138,7 @@ interface Setup { employeeId:string; setupCode:string }
             <span>{{s.role}} · {{!s.active?'Inactive':s.temporary?'Awaiting first sign-in':'Paired'}} {{s.email}}</span></div>
             <span class="book-actions">
               @if(canManage()){<button type="button" [disabled]="busy() || !!setup()" (click)="rename(s)">Change ID</button>}
+              <button type="button" [disabled]="busy() || !!setup()" (click)="showDevices(s)">Devices</button>
               <button class="book-primary" [disabled]="!s.active || busy() || !!setup()" (click)="edit(s)">Reset PIN</button>
             </span>
           </article>
@@ -142,6 +168,9 @@ export class StaffPinComponent implements OnInit {
   readonly registerOpen=signal(false);
   name='';email='';role='';outlet='';pin='';savedName='';
   reset:Staff|null=null;
+  readonly devicesOf=signal<Staff|null>(null);
+  readonly devices=signal<Device[]>([]);
+  readonly deviceCode=signal<Setup|null>(null);
   renaming:Staff|null=null;
   employeeCode='';newCode='';
   private suggested='';
@@ -172,7 +201,7 @@ export class StaffPinComponent implements OnInit {
   dismiss(event:Event){if(this.busy())event.preventDefault();else this.registerOpen.set(false);}
   close(){if(this.busy())return;this.registerDialog()?.nativeElement.close();this.registerOpen.set(false);}
   finish(){this.setup.set(null);if(this.registerOpen())this.close();}
-  edit(row:Staff|null){this.reset=row;this.renaming=null;this.pin='';this.error.set('');}
+  edit(row:Staff|null){this.reset=row;this.renaming=null;this.devicesOf.set(null);this.deviceCode.set(null);this.pin='';this.error.set('');}
   rename(row:Staff|null){this.edit(null);this.renaming=row;this.newCode='';}
   /** Fills in the next free ID for the role, unless someone has typed their own. */
   async suggestCode(role:string){
@@ -183,6 +212,36 @@ export class StaffPinComponent implements OnInit {
       this.employeeCode=this.suggested=next.employeeCode;
       this.changes.markForCheck();
     } catch { /* The server still assigns the next free ID. */ }
+  }
+  async showDevices(row:Staff|null){
+    this.edit(null);this.devices.set([]);this.devicesOf.set(row);
+    if(row)await this.loadDevices(row);
+  }
+  private async loadDevices(person:Staff){
+    try {
+      const rows=await firstValueFrom(this.http.get<Device[]>(this.api+'/'+person.memberId+'/devices'));
+      if(!this.destroy.destroyed && this.devicesOf()===person)this.devices.set(rows);
+    } catch(e){this.error.set(extractApiErrorMessage(e));}
+  }
+  async addDevice(){
+    const person=this.devicesOf();
+    if(this.busy() || !person)return;
+    this.busy.set(true);this.error.set('');
+    try {
+      const code=await firstValueFrom(this.http.post<Setup>(this.api+'/'+person.memberId+'/device-code',{}));
+      if(this.devicesOf()===person)this.deviceCode.set(code);
+    } catch(e){this.error.set(extractApiErrorMessage(e));}
+    finally{this.busy.set(false);}
+  }
+  async removeDevice(device:Device){
+    const person=this.devicesOf();
+    if(this.busy() || !person)return;
+    this.busy.set(true);this.error.set('');
+    try {
+      await firstValueFrom(this.http.delete(this.api+'/'+person.memberId+'/devices/'+device.id));
+      await this.loadDevices(person);
+    } catch(e){this.error.set(extractApiErrorMessage(e));}
+    finally{this.busy.set(false);}
   }
   async changeCode(){
     const person=this.renaming;

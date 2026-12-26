@@ -78,7 +78,7 @@ public sealed class StaffPinSelfServiceIntegrationTests
 
         // Change my PIN: the current PIN is required, easy PINs are refused and the session survives.
         var token="pin_"+StaffPinHandler.Secret();
-        await Sql("UPDATE hospitality_private.staff_pin SET session_hash=@hash,expires_at=now()+interval '1 hour' WHERE member_id=@member",
+        await Sql("INSERT INTO hospitality_private.staff_device(member_id,device_hash,session_hash,expires_at) VALUES(@member,@hash,@hash,now()+interval '1 hour')",
             ("hash",StaffPinHandler.Digest(token)),("member",elsewhere.Member));
         var self=new StaffPinController(factory,null!,null!,null!) {ControllerContext=new ControllerContext {HttpContext=new DefaultHttpContext()}};
         self.Request.Headers.Authorization="Bearer "+token;

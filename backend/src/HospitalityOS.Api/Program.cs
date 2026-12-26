@@ -160,7 +160,7 @@ app.Use(async (context,next) =>
     var path=context.Request.Path;
     if (!path.StartsWithSegments("/api/tenants/current/members") &&
         !path.StartsWithSegments("/api/tenants/current/roles") &&
-        !path.StartsWithSegments("/api/tenants/current/outlets") && path!="/api/staff-pin") return;
+        !path.StartsWithSegments("/api/tenants/current/outlets") && !path.StartsWithSegments("/api/staff-pin")) return;
     var tenant=context.RequestServices.GetRequiredService<HospitalityOS.Application.Abstractions.Tenancy.ITenantContext>();
     if (tenant.TenantId is Guid id)
         await context.RequestServices.GetRequiredService<HospitalityOS.Api.Realtime.LiveTableNotifier>().RefreshAccessAsync(id);
