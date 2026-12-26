@@ -789,6 +789,57 @@ describe('Table bill step', () => {
       expect(button('Check again')).toBeTruthy();
     });
 
+    const offer = { balance: 240, usable: 120, discountMinor: 12000, minRedeemPoints: 50 };
+    const used = { pointsUsed: 120, pointsOffer: offer, totals: totals(88000, 12000) };
+
+    it('uses the points the customer has, in place of the tag discount, and issues with them', async () => {
+      await toReview({ ...vip, pointsOffer: offer });
+      expect(text()).toContain('This customer has 240 points. They replace the discount applied');
+      action('use-points')!.click();
+      const preview = http.expectOne(url('/preview'));
+      expect(preview.request.body).toEqual({ requestId: 'rq1', expectedRevision: 'REV', discount: null, redeemPoints: 120 });
+      preview.flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp2', ...used, lines });
+      await settle();
+      expect(fixture.componentInstance.tag()).toBeNull();
+      expect(text()).toContain('120 loyalty points used');
+      action('issue-only')!.click();
+      const issue = http.expectOne(url('/issue'));
+      expect(issue.request.body).toEqual({ requestId: 'rq1', operationId: jasmine.any(String), previewFingerprint: 'fp2', redeemPoints: 120 });
+      issue.flush({ billId: 'b1', ...used, lines, requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp2' });
+      await finishIssue();
+      expect(text()).toContain('Loyalty points (120 used)');
+    });
+
+    it('takes points off again and explains a refusal', async () => {
+      await toReview(used);
+      action('remove-points')!.click();
+      const off = http.expectOne(url('/preview'));
+      expect(off.request.body.redeemPoints).toBeUndefined();
+      off.flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp3', pointsOffer: offer, totals: totals(100000), lines });
+      await settle();
+      expect(fixture.componentInstance.points()).toBeNull();
+      action('use-points')!.click();
+      http.expectOne(url('/preview')).flush({ code: 'points_changed' }, { status: 409, statusText: 'Conflict' });
+      await settle();
+      expect(text()).toContain('The points this customer can use changed');
+      expect(fixture.componentInstance.stage()).toBe('review');
+    });
+
+    it('says why points cannot be used yet, and shows nothing when points are off', async () => {
+      await toReview({ pointsOffer: { balance: 20, usable: 0, discountMinor: 0, minRedeemPoints: 50 } });
+      expect(text()).toContain('This customer has 20 points. They can be used from 50 points.');
+      expect(action('use-points')).toBeNull();
+    });
+
+    it('keeps the points when the bill is split before it is printed', async () => {
+      await toReview(used);
+      void fixture.componentInstance.splitEqual(2);
+      const split = http.expectOne(url('/split'));
+      expect(split.request.body.redeemPoints).toBe(120);
+      split.flush({}, { status: 409, statusText: 'Conflict' });
+      await settle();
+    });
+
     it('lets the owner give a percentage discount, previews it, and issues the bill with the same discount', async () => {
       perms = ['payments:collect', 'billing:settle', 'tenant:manage'];
       rules = { roundToRupee: true, cashierDiscountLimitBps: 0, cashierDiscountCapMinor: null, configured: true };

@@ -23,7 +23,7 @@ public sealed record IssuedBill(Guid Id, Guid? OrderId, long? OrderVersion, stri
     string Currency, string Status, long Version, string CalculationVersion,
     BillTotals Totals, IReadOnlyList<BillLineSnapshot> Lines, Guid IssuedBy, DateTimeOffset IssuedAt,
     Guid? SessionId = null, IReadOnlyList<CoveredOrder>? Coverage = null, string? CouponCode = null,
-    string? CustomerTagName = null);
+    string? CustomerTagName = null, long? PointsUsed = null);
 public sealed record BillAuditEvent(long Version, string EventType, Guid ActorId, DateTimeOffset OccurredAt);
 public sealed record BillAuditPage(IReadOnlyList<BillAuditEvent> Events, int Offset, int Limit, bool HasMore);
 public enum BillingOutcome { Success, Created, Invalid, Forbidden, NotFound, Conflict, Unavailable }

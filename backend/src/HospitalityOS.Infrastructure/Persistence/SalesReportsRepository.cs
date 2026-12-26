@@ -287,6 +287,19 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
                     tagDiscounts.Add(new(reader.GetString(0), reader.GetInt32(1), reader.GetInt64(2)));
             }
 
+            var pointsCount = 0;
+            var pointsMinor = 0L;
+            await using (var cmd = Sql(c, tx, tenant, outlet, """
+                SELECT COUNT(*)::int, COALESCE(SUM(discount_minor), 0)::bigint
+                FROM public.restaurant_bills
+                WHERE tenant_id=@tenant AND outlet_id=@outlet AND status='paid'
+                  AND superseded_at IS NULL AND discount_minor > 0
+                  AND policy_snapshot->'SessionInvoice'->>'PointsUsed' IS NOT NULL
+                  AND issued_at>=@start AND issued_at<@end
+                """, ("start", start), ("end", end)))
+            await using (var reader = await cmd.ExecuteReaderAsync(ct))
+                if (await reader.ReadAsync(ct)) (pointsCount, pointsMinor) = (reader.GetInt32(0), reader.GetInt64(1));
+
             await tx.CommitAsync(ct);
             var report = SalesReportCalculator.Assemble(
                 from, to, outlet,
@@ -294,7 +307,7 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
                 issuedBillCount, issuedTaxable, issuedTax, issuedRounding, issuedTotal,
                 discountMinor, discountedBillCount,
                 items, categories, gst, payments,
-                dueCollectedMinor, dueCollectedCount, corrections, correctionsReady, duesReady, waiters, channels, tagDiscounts);
+                dueCollectedMinor, dueCollectedCount, corrections, correctionsReady, duesReady, waiters, channels, tagDiscounts, pointsCount, pointsMinor);
             return new(200, report);
         }
         catch (LiveDiningAccessException)

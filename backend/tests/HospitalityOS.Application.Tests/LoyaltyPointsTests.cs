@@ -44,13 +44,47 @@ public sealed class LoyaltyPointsTests
     }
 
     [Fact]
+    public void Usable_Points_Stop_At_The_Balance_The_Bill_Share_And_The_Minimum()
+    {
+        var rules = new LoyaltyRules(true, 5000);
+        Assert.Equal(120, rules.Usable(120, 60000));
+        Assert.Equal(300, rules.Usable(1000, 60000));
+        Assert.Equal(0, rules.Usable(49, 60000));
+        Assert.Equal(50, rules.Usable(200, 10000));
+        Assert.Equal(0, rules.Usable(200, 9900));
+        Assert.Equal(0, rules.Usable(-20, 60000));
+        Assert.Equal(0, (rules with { Enabled = false }).Usable(120, 60000));
+    }
+
+    [Fact]
+    public void Used_Points_Return_In_Step_With_The_Money()
+    {
+        Assert.Equal(0, LoyaltyPoints.Returned(18, 0, 44100));
+        Assert.Equal(9, LoyaltyPoints.Returned(18, 22050, 44100));
+        Assert.Equal(18, LoyaltyPoints.Returned(18, 44100, 44100));
+        Assert.Equal(0, LoyaltyPoints.Returned(0, 100, 100));
+    }
+
+    [Fact]
+    public void Split_Bills_Share_Every_Used_Point_Once()
+    {
+        Assert.Equal([33, 33, 34], LoyaltyPoints.Share(100, [3333, 3333, 3334]));
+        Assert.Equal([0, 100], LoyaltyPoints.Share(100, [0, 10000]));
+        Assert.Equal([0, 0], LoyaltyPoints.Share(100, [0, 0]));
+    }
+
+    [Fact]
     public void Rules_Accept_One_Rupee_To_Ten_Lakh_Per_Point()
     {
         Assert.True(new LoyaltyRules(true, 100).Valid);
         Assert.True(new LoyaltyRules(true, 100_000_000).Valid);
         Assert.False(new LoyaltyRules(true, 99).Valid);
         Assert.False(new LoyaltyRules(true, 100_000_001).Valid);
+        Assert.False(new LoyaltyRules(true, 5000, 0).Valid);
+        Assert.False(new LoyaltyRules(true, 5000, 100, 0).Valid);
+        Assert.False(new LoyaltyRules(true, 5000, 100, 50, 10001).Valid);
         Assert.False(LoyaltyRules.Unavailable.Enabled);
+        Assert.False(LoyaltyRules.Unavailable.Configured);
     }
 
     [Fact]

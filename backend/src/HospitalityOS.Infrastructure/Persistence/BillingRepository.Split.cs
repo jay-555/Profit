@@ -23,10 +23,10 @@ public sealed partial class BillingRepository
         {
             if (request.RequestId is not Guid pendingRequest || request.ExpectedRevision is not { Length: 64 } revision)
                 return new(BillingOutcome.Invalid, ErrorCode: "invalid_split");
-            var preview = await PreviewSessionAsync(scope, session, new(pendingRequest, revision, request.Discount, request.CouponCode, request.CustomerTagId), ct);
+            var preview = await PreviewSessionAsync(scope, session, new(pendingRequest, revision, request.Discount, request.CouponCode, request.CustomerTagId, RedeemPoints: request.RedeemPoints), ct);
             if (preview.Data is null) return new(preview.Outcome, ErrorCode: preview.ErrorCode ?? "estimate_unavailable");
             var issued = await IssueSessionAsync(scope, session,
-                new(pendingRequest, Guid.NewGuid(), preview.Data.PreviewFingerprint, request.Discount, request.CouponCode, request.CustomerTagId), ct);
+                new(pendingRequest, Guid.NewGuid(), preview.Data.PreviewFingerprint, request.Discount, request.CouponCode, request.CustomerTagId, RedeemPoints: request.RedeemPoints), ct);
             if (issued.Data?.BillId is not Guid issuedId)
                 return new(issued.Outcome, ErrorCode: issued.ErrorCode ?? "issue_failed");
             request = request with { BillId = issuedId };
@@ -124,6 +124,7 @@ public sealed partial class BillingRepository
             }
 
             var bills = new List<SessionSplitBill>();
+            var usedPoints = source.PointsUsed is long used ? LoyaltyPoints.Share(used, portions.Select(p => p.Totals.DiscountMinor).ToArray()) : null;
             foreach (var portion in portions)
             {
                 var number = await AllocateNumberAsync(c, tx, scope.TenantId, scope.OutletId, receipt.Series, ct);
@@ -137,6 +138,7 @@ public sealed partial class BillingRepository
                     Coverage = coverage,
                     Lines = portion.Lines,
                     Totals = portion.Totals,
+                    PointsUsed = usedPoints?[bills.Count],
                     BillId = id,
                     BillNumber = number,
                     IssuedBy = scope.ActorId,

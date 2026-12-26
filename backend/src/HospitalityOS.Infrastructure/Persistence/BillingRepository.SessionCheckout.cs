@@ -13,18 +13,19 @@ public sealed partial class BillingRepository : ISessionCheckout
     public Task<BillingResult<SessionInvoice>> PreviewSessionAsync(BillingScope scope, Guid session,
         SessionPreviewRequest request, CancellationToken ct) =>
         CheckoutSessionAsync(scope, session, request.RequestId, request.ExpectedRevision, null, request.Discount, request.CouponCode,
-            request.CustomerTagId, request.AutoTagDiscount, ct);
+            request.CustomerTagId, request.AutoTagDiscount, request.RedeemPoints, ct);
 
     public Task<BillingResult<SessionInvoice>> IssueSessionAsync(BillingScope scope, Guid session,
         SessionIssueRequest request, CancellationToken ct) =>
         CheckoutSessionAsync(scope, session, request.RequestId, null, request, request.Discount, request.CouponCode,
-            request.CustomerTagId, false, ct);
+            request.CustomerTagId, false, request.RedeemPoints, ct);
 
     private Task<BillingResult<SessionInvoice>> CheckoutSessionAsync(BillingScope scope, Guid session,
         Guid requestId, string? expected, SessionIssueRequest? issue, SessionDiscount? discount, string? couponCode,
-        Guid? tagId, bool autoTag, CancellationToken ct)
+        Guid? tagId, bool autoTag, long? redeem, CancellationToken ct)
     {
-        if ((tagId is not null || autoTag) && (discount is not null || !string.IsNullOrWhiteSpace(couponCode)))
+        var tagged = tagId is not null || autoTag;
+        if ((tagged || redeem is not null) && (discount is not null || !string.IsNullOrWhiteSpace(couponCode)) || (tagged && redeem is not null))
             return Task.FromResult(new BillingResult<SessionInvoice>(BillingOutcome.Invalid, ErrorCode: "one_discount_only"));
         if (discount is not null && ToRule(discount) is null)
             return Task.FromResult(new BillingResult<SessionInvoice>(BillingOutcome.Invalid, ErrorCode: "invalid_discount"));
@@ -117,7 +118,7 @@ public sealed partial class BillingRepository : ISessionCheckout
                 return new(BillingOutcome.Conflict, ErrorCode: "coupon_mismatch");
 
             TagOffer? tag = null;
-            if (tagId is not null || autoTag)
+            if (tagged)
             {
                 foreach (var offer in await TagOffersAsync(c, tx, scope, session, tagId, checkout.EnteredSubtotalMinor, ct))
                 {
@@ -128,6 +129,18 @@ public sealed partial class BillingRepository : ISessionCheckout
                 // The cashier limit does not apply: the owner set this discount, as with coupons.
                 if (tag is not null) (discount, rule) = (tag.Discount, ToRule(tag.Discount));
                 else if (tagId is not null) return new(BillingOutcome.Conflict, ErrorCode: "tag_discount_changed");
+            }
+
+            var loyalty = issue is null || redeem is not null ? await LoyaltyLedger.VisitAsync(tx, scope, session, issue is not null, ct) : null;
+            var usable = loyalty?.Rules.Usable(loyalty.Value.Balance, checkout.EnteredSubtotalMinor) ?? 0;
+            if (redeem is long points)
+            {
+                if (loyalty is null || points > usable || points < loyalty.Value.Rules.MinRedeemPoints)
+                    return new(BillingOutcome.Conflict, ErrorCode: "points_changed");
+                // Like a tag, points skip the cashier limit: the owner set what they are worth.
+                discount = new(DiscountKind.Fixed, points * loyalty.Value.Rules.PointValueMinor);
+                rule = ToRule(discount);
+                checkout = SessionPayableCalculator.Checkout(rounds, rule, rules.Rounding);
             }
 
             // ReadEstimate rejects previously covered rounds. The blocker checked all locked tickets.
@@ -146,9 +159,14 @@ public sealed partial class BillingRepository : ISessionCheckout
             var draft = new SessionInvoice(session, requestId, revision, "INR", CheckoutCalculator.CalculationVersion,
                 coverage.Data, lines, totals, "", Discount: rule is null ? null : discount! with { Reason = discount!.Reason?.Trim() },
                 CouponCode: rule is null ? null : normalizedCoupon,
-                CustomerTagId: tag?.Id, CustomerTagName: tag?.Name);
+                CustomerTagId: tag?.Id, CustomerTagName: tag?.Name, PointsUsed: redeem);
             var preview = draft with { PreviewFingerprint = Digest(new { scope, mode = "session", ready = true, draft, receipt }) };
-            if (issue is null) return new(BillingOutcome.Success, preview);
+            // The offer stays out of the fingerprint: earning points elsewhere must not make this bill stale.
+            if (issue is null)
+                return new(BillingOutcome.Success, loyalty is not { } offer ? preview : preview with
+                {
+                    PointsOffer = new(offer.Balance, usable, usable * offer.Rules.PointValueMinor, offer.Rules.MinRedeemPoints)
+                });
             if (issue.PreviewFingerprint != preview.PreviewFingerprint)
                 return new(BillingOutcome.Conflict, ErrorCode: "stale_preview");
 
@@ -168,6 +186,9 @@ public sealed partial class BillingRepository : ISessionCheckout
                 ("tax", totals.TaxMinor), ("rounding", totals.RoundingMinor), ("total", totals.TotalMinor),
                 ("actor", scope.ActorId), ("at", issued.IssuedAt!.Value)))
                 await header.ExecuteNonQueryAsync(ct);
+
+            if (redeem is long used)
+                await LoyaltyLedger.UseAsync(tx, scope, id, loyalty!.Value.Customer, used, totals.DiscountMinor, ct);
 
             var persisted = new List<CoveredOrder>();
             await using (var verify = Sql("SELECT order_id,order_version FROM public.restaurant_bill_orders WHERE bill_id=@id", ("id", id)))

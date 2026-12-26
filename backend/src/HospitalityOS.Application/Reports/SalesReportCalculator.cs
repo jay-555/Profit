@@ -43,7 +43,8 @@ public static class SalesReportCalculator
         bool duesReady,
         IReadOnlyList<WaiterSalesRow>? waiters = null,
         IReadOnlyList<ChannelSalesRow>? channels = null,
-        IReadOnlyList<TagDiscountRow>? tagDiscounts = null)
+        IReadOnlyList<TagDiscountRow>? tagDiscounts = null,
+        int pointsDiscountCount = 0, long pointsDiscountMinor = 0)
     {
         waiters ??= [];
         channels ??= [];
@@ -122,8 +123,8 @@ public static class SalesReportCalculator
             throw new InvalidOperationException("Channel sales must match settled bill totals.");
 
         var tagRows = (tagDiscounts ?? []).OrderByDescending(t => t.AmountMinor).ThenBy(t => t.Name, StringComparer.Ordinal).ToArray();
-        if (tagRows.Sum(t => t.AmountMinor) > discountMinor)
-            throw new InvalidOperationException("Tag discounts cannot be more than all discounts.");
+        if (tagRows.Sum(t => t.AmountMinor) + pointsDiscountMinor > discountMinor)
+            throw new InvalidOperationException("Tag and points discounts cannot be more than all discounts.");
 
         return new(
             from, to, outletId,
@@ -133,6 +134,6 @@ public static class SalesReportCalculator
             itemRows, categoryRows, gstRows,
             gstRows.Sum(g => g.CgstMinor), gstRows.Sum(g => g.SgstMinor), gstRows.Sum(g => g.IgstMinor),
             paymentRows, paymentTotal, dueCollectedMinor, dueCollectedCount,
-            correctionRows, correctionsReady, duesReady, waiterRows, channelRows, tagRows);
+            correctionRows, correctionsReady, duesReady, waiterRows, channelRows, tagRows, pointsDiscountCount, pointsDiscountMinor);
     }
 }

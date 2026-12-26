@@ -71,6 +71,17 @@ describe('Printed bill', () => {
     expect(text(billed)).toContain('VIP discount');
   });
 
+  it('shows the loyalty points used and earned', () => {
+    const billed = receipt();
+    billed.pointsEarned = 8;
+    billed.bill = { ...billed.bill, pointsUsed: 120, totals: { ...billed.bill.totals, discountMinor: 12000 } };
+    expect(text(billed)).toContain('Loyalty points (120 used)');
+    billed.bill.status = 'issued';
+    expect(text(billed)).toContain('Points on full payment');
+    billed.bill.status = 'paid';
+    expect(text(billed)).toContain('Points earned');
+  });
+
   it('applies the text size and header position', () => {
     const bill = renderBill(document, receipt({ textSize: 'large', headerAlign: 'left' }), 58);
     expect(bill.style.fontSize).toBe('14px');

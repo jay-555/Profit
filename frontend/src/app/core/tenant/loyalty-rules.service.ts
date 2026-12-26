@@ -8,6 +8,12 @@ export interface LoyaltyRules {
   enabled: boolean;
   /** Bill amount after discount and before GST that gives one point. */
   spendPerPointMinor: number;
+  /** What one point takes off a bill. */
+  pointValueMinor: number;
+  /** The fewest points that can be used at once. */
+  minRedeemPoints: number;
+  /** The largest share of a bill points may pay, in basis points (5000 = half). */
+  maxRedeemBps: number;
   /** False until the customer_loyalty database update is applied; points then stay hidden. */
   configured: boolean;
 }
