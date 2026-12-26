@@ -1,0 +1,52 @@
+const {test,expect}=require('@playwright/test');
+const {installOrders,openOrderWorkspace,openTicketBill}=require('../fixtures/orders.cjs');
+async function setup(context,page,options={}){
+ const f=await installOrders(context,options);
+ await openOrderWorkspace(page);
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await page.getByRole('button',{name:'KOT',exact:true}).click();
+ await expect(page.getByText('KOT #1')).toBeVisible();
+ await page.getByRole('button',{name:'Bill',exact:true}).click();
+ const checkout=page.getByRole('dialog',{name:/Bill/});
+ await expect(checkout).toContainText('every KOT as served');
+ const orderUrl=page.url();
+ await page.goto('/kitchen');
+ await page.getByRole('region',{name:'New',exact:true}).getByRole('button',{name:'Start cooking'}).click();
+ await page.getByRole('region',{name:'Cooking',exact:true}).getByRole('button',{name:'Mark ready'}).click();
+ await page.getByRole('region',{name:'Ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
+ await page.getByRole('button',{name:'Show served history'}).click();
+ await expect(page.getByRole('region',{name:'Served',exact:true})).toContainText('Paneer');
+ await page.goto(orderUrl);
+ await page.getByRole('button',{name:'Bill',exact:true}).click();
+ await expect(checkout.getByRole('region',{name:'Bill'})).toContainText('CGST');
+ await expect(checkout).toContainText('SGST');
+ await expect(checkout).toContainText('₹131.26');
+ return {f,checkout};
+}
+test('checkout previews GST and issues only after explicit confirmation',async({context,page})=>{
+ test.setTimeout(60000);
+ const {f,checkout}=await setup(context,page);
+ expect(f.billAttempts).toHaveLength(0);
+ await checkout.getByRole('button',{name:'Issue without printing'}).click();
+ await expect(checkout).toContainText('TEST/000000001');
+ expect(f.billAttempts).toHaveLength(1);
+ await page.keyboard.press('Escape');
+ await openTicketBill(page);
+ await expect(page.getByRole('dialog',{name:/Bill/})).toContainText('TEST/000000001');
+ expect(f.billAttempts).toHaveLength(1);
+});
+test('lost bill response recovers identical issuance after reload',async({context,page})=>{
+ test.setTimeout(60000);
+ const {f,checkout}=await setup(context,page,{loseBill:true});
+ await checkout.getByRole('button',{name:'Issue without printing'}).click();
+ await expect(checkout.getByRole('alert')).toContainText('will not issue twice');
+ expect(f.billAttempts).toHaveLength(1);
+ await checkout.getByRole('button',{name:'Issue without printing'}).click();
+ await expect(checkout).toContainText('TEST/000000001');
+ expect(f.billAttempts).toHaveLength(2);
+ expect(f.billAttempts[1].operationId).toEqual(f.billAttempts[0].operationId);
+ await page.reload();
+ await page.getByRole('button',{name:'Bill',exact:true}).click();
+ await expect(page.getByRole('dialog',{name:/Bill/})).toContainText('TEST/000000001');
+ expect(f.billAttempts).toHaveLength(2);
+});

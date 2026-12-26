@@ -1,0 +1,71 @@
+/* Categories stay in view on the left; the ticket sits beside the dishes, or below them on a narrow screen. */
+.tk-body { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 12px; align-items: start; }
+.tk-ticket { grid-column: 1 / -1; }
+.tk-cats { position: sticky; top: 72px; display: flex; flex-direction: column; gap: 2px; max-height: calc(100dvh - 84px); overflow-y: auto; padding: 6px; border: 1px solid var(--border-hairline); border-radius: 14px; background: var(--bg-surface, #fff); }
+.tk-cats button { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; padding: 4px 8px; border: 0; border-left: 3px solid transparent; border-radius: 8px; background: transparent; color: var(--ink-secondary); font: inherit; font-size: .85rem; font-weight: 600; text-align: left; cursor: pointer; }
+.tk-cats button span { min-width: 0; overflow-wrap: anywhere; }
+.tk-cats button small { display: none; color: var(--ink-tertiary, #5E6480); font-weight: 500; }
+.tk-cats button:hover { background: var(--bg-canvas); }
+.tk-cats button.on { border-left-color: var(--accent-primary, #3B3FB0); background: var(--accent-tint, #ECECFA); color: var(--accent-ink, #2C2E80); }
+@media (min-width: 900px) {
+  .tk-body { grid-template-columns: 140px minmax(0, 1fr) clamp(320px, 36%, 440px); }
+  .tk-ticket { grid-column: auto; position: sticky; top: 72px; }
+  .tk-cats button small { display: inline; }
+}
+@media (min-width: 1200px) { .tk-body { grid-template-columns: 176px minmax(0, 1fr) clamp(320px, 36%, 440px); gap: 16px; } .tk-cats button { font-size: .95rem; } }
+.tk-cats button.tk-fav-edit { margin-top: 4px; justify-content: center; border: 1px dashed var(--border-strong); font-size: .8rem; text-align: center; }
+.tk-cats button.tk-fav-edit[aria-pressed="true"] { border-style: solid; background: var(--accent-primary, #3B3FB0); color: #fff; }
+.tk-dish.starred { border-color: var(--accent-primary, #3B3FB0); background: var(--accent-tint, #ECECFA); }
+.tk-star { margin-right: 3px; color: var(--accent-ink, #2C2E80); }
+.tk-search { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 10px; font: inherit; }
+.tk-dishes { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 6px; }
+.tk-dishes li { display: flex; }
+.tk-dish { width: 100%; min-height: 58px; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 2px; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 9px; background: #fff; font: inherit; font-size: .875rem; line-height: 1.25; text-align: left; cursor: pointer; }
+.tk-dish:hover:not(:disabled) { border-color: var(--accent-primary, #3B3FB0); }
+.tk-dish:disabled { opacity: .55; cursor: not-allowed; }
+.tk-dish-name { font-weight: 600; overflow-wrap: anywhere; }
+.tk-code { display: block; font-weight: 500; font-size: .75rem; color: var(--ink-tertiary, #5E6480); letter-spacing: .02em; }
+.tk-dish-meta { font-size: .8rem; color: var(--ink-tertiary, #5E6480); }
+.tk-diet { display: inline-block; width: 11px; height: 11px; margin-right: 3px; border: 1.5px solid currentColor; border-radius: 2px; vertical-align: -1px; background: radial-gradient(currentColor 38%, transparent 42%); }
+.tk-diet[data-diet="veg"], .tk-diet[data-diet="vegan"] { color: var(--food-veg); }
+.tk-diet[data-diet="non_veg"] { color: var(--food-nonveg); }
+/* A narrow ticket column puts the quantity and price under the dish name. */
+.tk-ticket { container-type: inline-size; }
+@container (max-width: 400px) {
+  .tk-line { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  .tk-line-main { grid-column: 2 / -1; }
+  .tk-stepper { grid-column: 2; justify-self: start; }
+}
+.tk-type { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; padding: 4px; border-radius: 10px; background: var(--bg-muted); }
+.tk-type button { min-height: 40px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-weight: 600; cursor: pointer; }
+.tk-type button[aria-pressed="true"] { background: var(--accent-primary, #3B3FB0); color: #fff; }
+.tk-type button:disabled { opacity: .45; cursor: not-allowed; }
+.tk-table { width: 100%; min-height: 44px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 10px; font: inherit; background: #fff; }
+.tk-delivery { display: grid; gap: 8px; }
+.tk-delivery label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; }
+.tk-delivery input, .tk-delivery textarea { min-height: 44px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 10px; font: inherit; font-weight: 400; }
+.tk-sheet-head, .tk-bar, .tk-backdrop { display: none; }
+/* The floor, takeaway and bill links sit beside the title, or on their own row on a phone. */
+.tk-links { display: inline-flex; gap: 14px; }
+@media (min-width: 601px) and (max-width: 899px) { .tk-body { grid-template-columns: 124px minmax(0, 1fr); } }
+/* Phones and small tablets: the menu has the whole screen; the order is a sheet opened from the bar at the bottom. */
+@media (max-width: 899px) {
+  :host { display: block; padding-bottom: 72px; }
+  .tk-bar { position: fixed; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 40; min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 18px; border: 0; border-radius: 14px; background: var(--accent-primary, #3B3FB0); color: #fff; font: inherit; font-size: 1.05rem; cursor: pointer; box-shadow: 0 6px 18px rgb(20 20 60 / 30%); }
+  .tk-backdrop { display: block; position: fixed; inset: 0; z-index: 89; border: 0; background: rgb(20 20 50 / 45%); }
+  .tk-ticket { display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 90; max-height: 88dvh; overflow-y: auto; overscroll-behavior: contain; border-radius: 18px 18px 0 0; box-shadow: 0 -8px 30px rgb(20 20 60 / 25%); }
+  .tk-ticket.open { display: flex; }
+  .tk-sheet-head { display: flex; align-items: center; justify-content: space-between; }
+}
+/* Phones: categories become one swipeable row above the dishes, so dishes get the full width. */
+@media (max-width: 600px) {
+  .tk-body { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+  .tk-cats { flex-direction: row; top: 0; gap: 6px; max-height: none; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; margin: 0 -12px; padding: 6px 12px; border: 0; border-radius: 0; background: var(--bg-canvas); z-index: 5; }
+  .tk-cats button { min-height: 40px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 999px; background: #fff; white-space: nowrap; }
+  .tk-cats button span { overflow-wrap: normal; }
+  .tk-cats button.tk-fav-edit { margin-top: 0; }
+  .tk-cats button.on { background: var(--accent-primary, #3B3FB0); border-color: var(--accent-primary, #3B3FB0); color: #fff; }
+  .tk-dishes { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .tk-dish { min-height: 72px; font-size: .95rem; padding: 10px; }
+  .tk-links, .tk-guests { order: 5; flex-basis: 100%; }
+}

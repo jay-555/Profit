@@ -1,0 +1,43 @@
+<section class="ops-page history-page invoice-detail">
+ <app-operations-header heading="Invoice details" [outlet]="scope() ? (outlets.selected()?.name || 'Billing') : 'Select an outlet'"
+   detail="Review issued items, recorded payments and the receipt."
+   [action]="scope() ? 'Refresh invoice' : ''" [disabled]="!!current()?.loading" (refresh)="load()" />
+ <div class="book-actions"><a routerLink="/billing/history">Back to invoice history</a></div>
+ @if(!scope()){<p class="desk-alert is-error" role="alert">Invoice access is unavailable. Select the original authorized outlet and reopen the invoice.</p>}
+ @else{
+ <section class="book-card">
+ @if(current()?.loading){<p role="status">Loading invoice…</p>}
+ @if(current()?.error){<p class="desk-alert is-error" role="alert">{{current()?.error}}</p>}
+ @if(current()?.bill;as b){
+ <h2>{{b.billNumber}}</h2><p>{{b.issuedAt|date:'dd MMM yyyy, h:mm a':'+0530'}} IST · <span class="bill-status" [attr.data-status]="b.status">{{ b.status === 'partially_paid' ? 'Partially paid' : b.status === 'paid' ? 'Paid' : 'Issued' }}</span></p>
+ <h3>Invoice items</h3>
+ @for(l of b.lines;track l.orderItemId){<article class="invoice-row"><div><strong>{{l.itemName}}</strong><small>{{l.quantity}} × {{l.unitMinor/100|currency:'INR'}}</small></div><div>@for(t of l.taxComponents;track $index){<small>{{t.code}} {{t.rateBps/100}}% · {{t.amountMinor/100|currency:'INR'}}</small>}</div><strong>{{l.totalMinor/100|currency:'INR'}}</strong></article>}
+ <app-bill-totals [totals]="b.totals" />
+ <section aria-label="Historical payment history"><h3>Payment history</h3>
+ @if(current()?.ledgerError){<p class="desk-alert is-error" role="alert">{{current()?.ledgerError}}</p>}
+ @if(current()?.ledger;as l){<div class="ledger-summary">
+   <div>Allocated<strong>{{l.paidMinor/100|currency:'INR'}}</strong></div>
+   <div [class.outstanding]="l.remainingMinor>0">Balance<strong>{{l.remainingMinor/100|currency:'INR'}}</strong></div>
+ </div>
+ @for(p of l.payments;track p.id){<article class="invoice-row"><strong>{{methods[p.method]}}</strong><span>{{p.amountMinor/100|currency:'INR'}}</span><small>{{p.recordedAt|date:'dd MMM yyyy, h:mm a':'+0530'}} IST</small>@if(p.cashTenderedMinor!==null){<small>Cash received {{p.cashTenderedMinor/100|currency:'INR'}} · Change {{p.changeMinor/100|currency:'INR'}}</small>}</article>}@empty{<p>No recorded payments.</p>}}
+ </section>
+ @if(current()?.ledger;as ledger){
+   @if(ledger.receivedMinor != null){
+     <p>Received {{ledger.receivedMinor/100|currency:'INR'}}
+       @if(ledger.creditMinor){ · Credit due {{ledger.creditMinor/100|currency:'INR'}} }
+       @if(ledger.refundedMinor){ · Refunded {{ledger.refundedMinor/100|currency:'INR'}} }
+     </p>
+   }
+ }
+ @if(scope();as ctx){
+  <div class="book-actions">
+   <button type="button" class="book-primary" data-action="reprint" [disabled]="!current()?.ledger" (click)="reprint()">Reprint</button>
+  </div>
+  <app-bill-receipt [scope]="ctx" [billId]="b.id" [totalMinor]="b.totals.totalMinor" [billStatus]="b.status" [paidMinor]="current()?.ledger?.paidMinor ?? null" [disabled]="!current()?.ledger" />
+  <app-bill-correction [scope]="ctx" [billId]="b.id" [lines]="b.lines" />
+ }
+ <p class="book-note">Reprinting keeps the same bill number. It does not reopen a visit, create a bill or record a payment. A settled bill cannot be cancelled; use void, comp or refund with a reason and a different manager's approval.</p>
+ }
+ </section>
+ }
+</section>

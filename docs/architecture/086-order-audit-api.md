@@ -1,0 +1,2 @@
+# Phase 9.7b
+Read-only GET orders/{id}/events with existing owner scope and feature gate. Repeatable-read scoped header and event query, version ascending, limit 1–100, nonnegative offset, limit+1 sentinel. Closed sessions supported. Actor UUID only, no profile lookup. Generic edited events are not item diffs. Added disposable historical cancellation and scope/paging assertions plus Angular HTTP test. Tests and builds not executed; audit tamper protection and prior release gates remain. No schema changes or activation.

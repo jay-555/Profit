@@ -1,0 +1,46 @@
+#!/bin/sh
+set -eu
+scanner=$(git rev-parse --git-path gitleaks/gitleaks.exe)
+if [ ! -x "$scanner" ]; then
+    scanner=gitleaks
+    command -v "$scanner" >/dev/null || {
+        echo "Install Gitleaks before committing or pushing. See .githooks/README.md." >&2
+        exit 1
+    }
+fi
+
+scan() {
+    "$scanner" git --config .gitleaks.toml --no-banner --redact=100 --ignore-gitleaks-allow "$@" .
+}
+
+check_names() {
+    if printf '%s\n' "$1" | grep -Eiv '(^|/)\.env\.(example|sample|template)$' |
+        grep -Ei '(^|/)(\.env(\..*)?|.*\.env(\..*)?|environment\.(development|([^/]+\.)?local)\.ts|appsettings\.(.*\.)?(local|secrets)\.json|(credentials|secrets)(\..*)?\.json|service-account.*\.json|.*-firebase-adminsdk-.*\.json|\.(secrets|credentials|aws|ssh)/.*|\.netrc|\.pgpass|pgpass\.conf|.*\.(pem|key|pfx|p12|jks|keystore|pubxml|publishsettings)|id_(rsa|ed25519|ecdsa)|Profit-.*-logins\.txt)$' >&2
+    then
+        echo "Blocked local credential files. Unstage them and use a template." >&2
+        exit 1
+    fi
+}
+
+if [ "$1" = staged ]; then
+    paths=$(git diff --cached --no-renames --name-only --diff-filter=AMT)
+    check_names "$paths"
+    scan --staged
+    exit
+fi
+
+remote=$1
+while read -r local_ref local_oid remote_ref remote_oid; do
+    case "$local_oid" in *[!0]*) ;; *) continue ;; esac
+    tip=$(git rev-parse --verify "$local_oid^{commit}") || exit 1
+    if base=$(git rev-parse --verify -q "$remote_oid^{commit}"); then
+        set -- "$base..$tip"
+    elif [ "$remote" = origin ]; then
+        set -- "$tip" --not --remotes=origin
+    else
+        set -- "$tip"
+    fi
+    paths=$(git log --format= --no-renames --name-only --diff-filter=AMT --diff-merges=first-parent "$@")
+    check_names "$paths"
+    scan --log-opts="--diff-merges=first-parent --no-renames $*"
+done

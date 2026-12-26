@@ -1,0 +1,2 @@
+# Phase 6E.4 — read-only role catalog
+Team section toggle guarded by existing members:read; no new routes or API calls. Active grants reuse frontend ROLE_PERMISSIONS; planned grants mirror backend RestaurantRoleTemplates as display-only metadata (manual synchronization required). Compare union of listed grants, label proposed separately. No mutation controls. Existing Team editor blocks section switching while editing/saving. Responsive CSS and component scenarios added; build/tests not executed. Role activation and database security remain blocked. No deployment.

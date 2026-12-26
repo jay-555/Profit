@@ -1,0 +1,52 @@
+<section class="book-card" aria-label="Visit billing" [attr.aria-busy]="busy()">
+ <header><h2>Visit billing</h2>
+ @if(selected()){<button [disabled]="busy()" (click)="back()">Back to requests</button>}
+ @else{<button [disabled]="busy()||offline()" (click)="load(offset())">{{rows()?'Refresh requests':autoLoad()?'Reload bill request':'View bill requests'}}</button>}
+ </header>
+ @if(message()){<p role="alert">{{message()}}</p>}
+ @if(busy()){<p role="status">Checking visit…</p>}
+ @if(selected();as row){
+  <article>
+   <h3>Tables {{row.tableLabels.join(' ? ')}}</h3>
+   @if(preview();as p){
+    <small>Review {{p.coverage.length}} round(s) before issuing one invoice</small>
+    @for(item of p.lines;track item.line.orderItemId){
+     <div class="line"><span>{{item.line.quantity}} ? {{item.line.itemName}}</span><strong>{{item.line.totalMinor/100|currency:'INR'}}</strong></div>
+    }
+    <div class="line"><span>GST</span>{{p.totals.taxMinor/100|currency:'INR'}}</div>
+    <div class="line summary"><strong>Invoice total</strong><strong>{{p.totals.totalMinor/100|currency:'INR'}}</strong></div>
+    <button class="primary" [disabled]="busy()||p.totals.totalMinor===0" (click)="issue(row,p)">Confirm and issue invoice</button>
+   }
+   @if(ledger();as l){
+    <a [routerLink]="['/billing/history',l.billId]" [queryParams]="{outlet:scope().outletId}">Invoice details and receipt</a>
+    @if(row.settled){
+     <p class="summary" role="status">Settled. Ask a manager to close tables {{row.tableLabels.join(' ? ')}} in Live Tables.</p>
+     @if(manage()){<a routerLink="/live-tables">Open Live Tables</a>}
+    }@else if(l.status==='paid'){
+     <p class="summary">Paid {{l.paidMinor/100|currency:'INR'}} ? All rounds must be completed together.</p>
+     @if(settleAllowed()){<button class="primary" [disabled]="busy()" (click)="settle(row,l)">Settle all rounds</button>}
+     @else{<p>Ask an authorized cashier to settle this visit.</p>}
+    }@else{
+     <app-payment-recording [sessionBill]="true" [scope]="scope()" [billId]="l.billId" [totalMinor]="l.totalMinor"
+      [canCollect]="collect()" [disabled]="busy()" (ledgerVersion)="$event!==l.version && open(row)" />
+    }
+   }
+  </article>
+ }@else if(rows();as entries){
+  @for(row of entries;track row.request.requestId){
+   <article>
+    <header><strong>Tables {{row.tableLabels.join(' ? ')||'unassigned'}}</strong><small>{{row.request.requestedAt|date:'dd MMM, HH:mm':'+0530'}} IST</small></header>
+    @switch(row.request.status){
+     @case('waiting'){<p>Waiting ? {{row.blocker?.replaceAll('_',' ')}}</p>}
+     @case('stale'){<p>Order changed. Ask the waiter for a new request.</p>}
+     @case('ready'){<button class="primary" [disabled]="busy()" (click)="review(row)">Review invoice</button>}
+     @case('issued'){<button [disabled]="busy()" (click)="open(row)">{{row.settled?'View settled visit':'Open invoice and payment'}}</button>}
+    }
+   </article>
+  }@empty{<p>{{sessionId()?'No bill request is open for this visit yet.':'No requests on this page.'}}</p>}
+  <header>
+   @if(offset()>0){<button [disabled]="busy()" (click)="load(offset()-20)">Previous</button>}
+   @if(entries.length===20){<button [disabled]="busy()" (click)="load(offset()+20)">Next</button>}
+  </header>
+ }
+</section>

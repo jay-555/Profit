@@ -1,0 +1,225 @@
+<section class="ops-page">
+ <app-operations-header heading="Live tables" [compact]="true" [outlet]="scope()?.name || 'Select an outlet'"
+   detail="Select a table to view guests, orders and seating options."
+   [status]="!scope() ? '' : realtime.state()==='subscribed' ? 'Live updates on' : realtime.state()==='connecting' ? 'Connecting…' : realtime.state()==='reconnecting' ? 'Reconnecting…' : 'Refreshing periodically'"
+   [action]="scope() ? 'Refresh floor' : ''"
+   [disabled]="!!(busy() || waiterOpening() || waiterRetrieving() || !current() || current()?.loading)"
+   (refresh)="refresh()" />
+ @if (notice(); as n) { <p class="desk-alert" [attr.role]="n.error ? 'alert' : 'status'">{{ n.message }}</p> }
+ @if(waiterRecovery(); as recovery){
+   <section class="book-card desk-form" aria-label="Unresolved table opening">
+     <h2>Opening confirmation needed · {{ recovery.label }}</h2>
+     <p role="status">{{ recovery.committed ? 'Opening receipt received. Verify the current table.' : 'The previous opening request may have committed. Recover the original operation before opening another table.' }}</p>
+     <small>Operation: {{ recovery.operationId }}</small>
+     <button type="button" class="book-primary" [disabled]="waiterOpening() || waiterRetrieving() || busy()" (click)="recoverWaiterOpening()">{{ waiterOpening() ? 'Verifying…' : 'Recover opening' }}</button>
+   </section>
+ }
+ @if (busy()) { <p role="status">Updating table. Please wait…</p> }
+ @let loadError = $safeNavigationMigration(current()?.error);
+ @if (!scope()) {
+   <app-page-state kind="empty" heading="Select an outlet" detail="Choose an accessible outlet in the restaurant header." />
+ } @else if (!current() || (current()?.loading && !rows().length)) {
+   <app-page-state kind="loading" heading="Loading restaurant floor…" />
+ } @else if (loadError) {
+   <app-page-state kind="error" heading="Unable to load live tables" [detail]="loadError" actionLabel="Try again" (action)="refresh()" />
+ } @else if (!rows().length) {
+   <app-page-state kind="empty" heading="No tables configured" detail="Add dining areas and tables for this outlet." />
+   @if(permissions.hasPermission('tenant:manage')) { <a routerLink="/setup/tables">Configure tables</a> }
+ } @else if (waiterPresentation) {
+   <app-waiter-floor [customerScope]="customerScope()" [lookupAllowed]="waiterCustomerLookupReady" [retrieving]="waiterRetrieving()" [canReadSession]="waiterCanReadSession()" (sessionRequested)="retrieveWaiterSession($event)" [opening]="waiterOpening() || !!waiterRecovery()" (openRequested)="openWaiterSession($event)" [scopeKey]="waiterScopeKey()" [tables]="rows()" [summaries]="permissions.hasPermission('orders:read') && summaries()?.state==='ready' ? (summaries()?.rows ?? []) : []" [loading]="!!current()?.loading" />
+   @if(waiterUpdating()){<p role="status">Updating table…</p><button type="button" (click)="closeWaiterSession()">Close table review</button>}
+   @if(waiterSession(); as session){
+     <section class="book-card desk-form" aria-label="Verified table">
+       <h2>Table {{ session.table.label }} · Running table</h2>
+       <p>{{ session.table.guestCount }} guests · {{ waiterLinkedTables().length }} linked table(s)</p>
+       @if(waiterLinkedTables().length>1){<p>Tables: @for(t of waiterLinkedTables();track t.tableId){<span>{{ t.label }} · </span>}</p>}
+       @if(session.customer!==undefined && waiterCustomerLookupReady){
+         <section aria-label="Table customer"><h3>Customer</h3>
+           @if(session.customer;as linked){<p>{{linked.name||'Name not provided'}}</p><small>{{linked.phone}}</small>}
+           @else {<p>No customer linked to this table.</p>}
+         </section>
+       }
+       <app-waiter-session-summary [sessionId]="session.table.sessionId!" [summary]="waiterActiveSummary()" [state]="waiterSummaryState()" />
+       <h3>Existing orders</h3>
+       @if(session.previews;as previews){
+         @for(preview of previews;track preview.details.order.id){
+           <article class="book-card">
+             <h4>Order {{preview.details.order.id.slice(0,8)}} · {{preview.details.order.status}}</h4>
+             @for(item of preview.details.items;track item.id){
+               <div><strong>{{item.quantity}} × {{item.itemName}}</strong>
+                 @if(item.variantName){<p>{{item.variantName}}</p>}
+                 @for(modifier of item.modifiers;track modifier.id){<small>{{modifier.groupName}}: {{modifier.optionName}}</small>}
+                 @if(item.notes){<p>Note: {{item.notes}}</p>}
+                 <p>{{item.lineTotal | currency:'INR':'symbol':'1.2-2'}}</p>
+               </div>
+             }@empty{<p>No items recorded.</p>}
+             <p>Order subtotal: {{preview.details.subtotal | currency:'INR':'symbol':'1.2-2'}}</p>
+             <h5>Kitchen tickets (order level)</h5>
+             @for(ticket of preview.tickets;track ticket.id){<p>{{ticket.stationName}} · {{ticket.status}}</p>}
+             @empty{<p>No kitchen tickets recorded.</p>}
+           </article>
+         }@empty{<p>No orders on this table yet.</p>}
+       }@else{
+         @for(order of session.page.orders;track order.id){<p>Order {{ $any(order.id).slice(0,8) }} · {{ order.status }}</p>}
+         @empty {<p>No orders on this table yet.</p>}
+       }
+       <p>Orders {{session.page.orders.length ? session.page.offset+1 : 0}}–{{session.page.offset+session.page.orders.length}} · subtotal covers all eligible orders.</p>
+       <div class="book-actions" aria-label="Order pages">
+         <button type="button" [disabled]="session.page.offset===0 || waiterRetrieving()" (click)="changeWaiterOrderPage(-1)">Previous orders</button>
+         <button type="button" [disabled]="!session.page.hasMore || waiterRetrieving()" (click)="changeWaiterOrderPage(1)">Next orders</button>
+       </div>
+       <button type="button" class="book-primary" [disabled]="!waiterWorkspaceReady" (click)="openExistingWaiterSession()">Open this table</button>
+       @if(!waiterWorkspaceReady){<small>Order workspace is not enabled yet.</small>}
+       <button type="button" (click)="closeWaiterSession()">Close table details</button>
+     </section>
+   }
+ } @else {
+
+   <div class="floor-split" [class.has-bill]="!!billTable()">
+   <div class="floor-tables">
+   <div class="floor-bar">
+   @if(permissions.hasPermission('orders:read')) {
+   <p class="floor-stats" role="status" title="All areas. Excludes tax, discounts and payments.">
+     <span><strong>{{ occupiedTableCount() }}</strong> open {{ occupiedTableCount() === 1 ? 'table' : 'tables' }}</span>
+     @if(orderTotals(); as totals){
+       <span><strong>{{ totals.orders }}</strong> active {{ totals.orders === 1 ? 'order' : 'orders' }}</span>
+       <span><strong>{{ totals.subtotal | currency:'INR':'symbol':'1.0-2' }}</strong> before tax</span>
+     }
+     @else if(summaries()?.state==='unavailable'){<span>Order totals unavailable. Refresh floor to retry.</span>}
+     @else {<span>Loading order totals…</span>}
+   </p>
+   }
+   <ul class="floor-legend" aria-label="Table colours">
+     <li data-key="available"><i></i>Available <strong>{{ legend().available }}</strong></li>
+     <li data-key="running"><i></i>Running <strong>{{ legend().running }}</strong></li>
+     @if (legend().not_sent) { <li data-key="not_sent"><i></i>Not sent <strong>{{ legend().not_sent }}</strong></li> }
+     <li data-key="food_ready"><i></i>Food ready <strong>{{ legend().food_ready }}</strong></li>
+     <li data-key="bill_printed"><i></i>Bill printed <strong>{{ legend().bill_printed }}</strong></li>
+     <li data-key="cleaning"><i></i>Cleaning <strong>{{ legend().cleaning }}</strong></li>
+   </ul>
+   </div>
+   <app-floor-filter [tables]="areaRows()" [disabled]="!!(busy() || current()?.loading)"
+     [status]="status()" (statusChange)="status.set($event); select(null)"
+     [query]="query()" (queryChange)="query.set($event); select(null)">
+     <label class="area-filter">Area
+       <select aria-label="Area" [disabled]="busy() || current()?.loading" class="desk-input" [value]="area()"
+         (change)="area.set($any($event.target).value); select(null)">
+         <option value="">All areas</option>
+         @for (a of areas(); track a.id) { <option [value]="a.id">{{ a.name }}</option> }
+       </select>
+     </label>
+   </app-floor-filter>
+   <app-send-queue-floor />
+   @for (group of groups(); track group.id) {
+     <section class="floor-area"><h2 class="ops-panel-title">{{ group.name }}</h2><div class="live-grid">
+       @for (t of group.tables; track t.tableId) {
+         @let quick = t.status==='occupied' && !!t.sessionId && permissions.hasAllPermissions(['orders:read','menu:read']);
+         @let sum = t.sessionId ? summaryMap().get(t.sessionId) : undefined;
+         <div class="live-tile" [attr.data-state]="t.status==='occupied' ? (sum ? tileState(sum) : 'empty') : t.status">
+         @let quickFree = t.status==='available' && !t.sessionId && permissions.hasAllPermissions(['orders:create','kot:create','menu:read','tables:read']);
+         @if (quickFree) {
+           <a class="live-table live-open" [attr.data-status]="t.status" [routerLink]="['/ticket/table', t.tableId]" [queryParams]="{outlet: scope()?.outlet}" [attr.aria-label]="'Start order on table ' + t.label">
+             <strong>{{ t.label }}</strong>
+             <span class="tile-state" data-state="available">Available</span>
+             <span class="tile-meta">{{ t.seats }} seats</span>
+           </a>
+           @if (permissions.hasPermission('tables:manage')) { <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label" title="Manage">⋮</button> }
+         } @else if (quick) {
+           @let billed = !!sum && tileState(sum)==='bill_printed' && canCollect();
+           <a class="live-table live-open" [attr.data-status]="t.status" [routerLink]="['/ticket/session', t.sessionId]" [queryParams]="billed ? {outlet: scope()?.outlet, bill: 1} : {outlet: scope()?.outlet}" [attr.aria-label]="(billed ? 'Collect payment for table ' : 'Open table ') + t.label">
+             <strong>{{ t.label }}</strong>
+             @if (sum) {
+               <span class="tile-state" [attr.data-state]="tileState(sum)">{{ tileLabel(sum) }}</span>
+               <strong class="tile-amount">{{ sum.draftSubtotal + sum.confirmedSubtotal | currency:'INR':'symbol':'1.0-2' }}</strong>
+               <span class="tile-meta">{{ elapsed(sum) }}@if (t.guestCount !== null) { · {{ t.guestCount }} guests }@if (t.waiterName) { · {{ t.waiterName }} }</span>
+             } @else { <span class="tile-meta">{{ summaries()?.state==='unavailable'?'Orders unavailable':'Loading orders…' }}</span> }
+             @if (linkedCount(t)>1) {<span class="tile-meta">Linked · {{ linkedCount(t) }} tables</span>}
+           </a>
+           <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label" title="Manage">⋮</button>
+           @if (billed) { <button type="button" class="tile-icon tile-reprint" data-action="reprint" [disabled]="!!reprinting()" (click)="reprint(t)" [attr.aria-label]="'Reprint bill for table ' + t.label" title="Reprint bill">
+             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 18H4v-7h16v7h-3M7 15h10v6H7z"/></svg></button> }
+           <button type="button" class="tile-icon tile-view" data-action="view-bill" (click)="viewBill(t)" [attr.aria-pressed]="billTable()?.sessionId===t.sessionId" [attr.aria-label]="'View bill for table ' + t.label" title="View bill">
+             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
+         } @else {
+         <button type="button" class="live-table" [attr.data-status]="t.status" aria-haspopup="dialog" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)">
+           <strong>{{ t.label }}</strong><span>{{ t.seats }} seats</span><span class="live-status">{{ t.status }}</span>
+           @if (t.guestCount !== null) {<span>{{ t.guestCount }} guests</span>}
+           @if (t.waiterName) {<span>{{ t.waiterName }}</span>}
+           @if(t.status==='occupied' && t.sessionId && permissions.hasPermission('orders:read')){
+             @if(sum; as summary){
+               <span class="tile-state" [attr.data-state]="tileState(summary)">{{ tileLabel(summary) }}</span>
+               <strong>{{ summary.draftSubtotal + summary.confirmedSubtotal | currency:'INR':'symbol':'1.2-2' }}</strong>
+               <span>{{ linkedCount(t)>1?'Shared total':'Total' }}</span>
+             } @else {<span>{{ summaries()?.state==='unavailable'?'Orders unavailable':'Loading orders…' }}</span>}
+           }
+           @if (linkedCount(t)>1) {<span>Linked · {{ linkedCount(t) }} tables</span>}
+         </button>
+        @if (t.status==='occupied' && t.sessionId && permissions.hasPermission('orders:read')) {
+          <button type="button" class="tile-icon tile-view" data-action="view-bill" (click)="viewBill(t)" [attr.aria-pressed]="billTable()?.sessionId===t.sessionId" [attr.aria-label]="'View bill for table ' + t.label" title="View bill">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
+        }
+         }
+         </div>
+       }
+     </div></section>
+   } @empty { <app-page-state kind="empty" heading="No matching tables" actionLabel="Clear filters" (action)="clearFilters()" /> }
+   </div>
+   @if (billTable(); as b) {
+     @for (open of [b]; track open.sessionId) {
+       <app-table-bill-view class="floor-bill" [scope]="billScope()!" [table]="open" [stamp]="summaryMap().get(open.sessionId)" (closed)="closeBill()" (settled)="floorChanged()" />
+     }
+   }
+   </div>
+   @if (selected(); as t) {
+     <dialog #tableDrawer class="book-card live-drawer" aria-labelledby="table-drawer-title" (cancel)="closeDrawer($event)"><div class="book-bar"><h2 id="table-drawer-title">Table {{ t.label }} in {{ t.areaName }}</h2><div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="closeDrawer()">Close details</button></div></div>
+       @if (notice(); as feedback) {
+         <p class="desk-alert" [class.is-error]="feedback.error" [attr.role]="feedback.error ? 'alert' : 'status'">{{ feedback.message }}</p>
+       }
+       <p class="book-note">Status: {{ t.status }} · Capacity: {{ t.seats }} seats</p>
+       @if(t.sessionId){<p>Running table · {{ t.guestCount }} guests across {{ members().length }} table(s) · {{ capacity() }} combined seats</p>
+       <div class="live-grid">@for(m of members();track m.tableId){<button type="button" class="live-table" data-status="occupied" [disabled]="busy() || current()?.loading" [attr.aria-pressed]="m.tableId===t.tableId" (click)="select(m.tableId)"><strong>{{ m.label }}</strong><span>{{ m.areaName }} · {{ m.seats }} seats</span></button>}</div>}
+       <div class="desk-form">
+       @if(t.status==='available' && !t.sessionId){
+         @if(permissions.hasPermission('tables:manage')) {
+         <label>Number of guests <input class="desk-input" type="number" min="1" [max]="t.seats" step="1" [disabled]="busy() || current()?.loading" [value]="guests()" (input)="guests.set($any($event.target).valueAsNumber)" /></label>
+         <label>Waiter / captain <select class="desk-input" [disabled]="busy() || current()?.loading" [value]="waiterMemberId()" (change)="waiterMemberId.set($any($event.target).value)" aria-label="Waiter or captain">
+           <option value="">No waiter</option>
+           @for (w of waiters(); track w.memberId) { <option [value]="w.memberId">{{ w.name }}</option> }
+         </select></label>
+         @if (permissions.hasAllPermissions(['guests:read', 'guests:manage'])) {
+         @if (customerScope(); as customerContext) {
+           <app-dining-customer [scope]="customerContext" [disabled]="busy() || !!current()?.loading" (customerChange)="customer.set($event)" />
+         }
+         }
+         <div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || current()?.loading || !canChange(t,'open',guests())" (click)="change('open')">Open table</button></div>
+         }
+       } @else if(t.status==='occupied' && t.sessionId){
+         @if(permissions.hasAllPermissions(['orders:read', 'menu:read'])) {
+         <div class="book-actions"><a class="book-primary" [routerLink]="['/ticket/session',t.sessionId]" [queryParams]="{outlet:$safeNavigationMigration(scope()?.outlet)}">Open ticket</a></div>
+         }
+         @if(permissions.hasPermission('tables:manage')) {
+         @if(groupAction(); as a){
+           <h3>{{ a === 'merge' ? 'Merge table' : a === 'transfer' ? 'Transfer table' : 'Release table' }}</h3>
+           @if(a!=='release'){
+             <label>Destination <select class="desk-input" [disabled]="busy() || current()?.loading" [value]="destinationId()" (change)="destinationId.set($any($event.target).value)"><option value="">Select available table</option>@for(d of destinations();track d.tableId){<option [value]="d.tableId">{{ d.areaName }} · {{ d.label }} · {{ d.seats }} seats</option>}</select></label>
+             @if(!destinations().length){<p>No eligible destination tables.</p>}
+           }
+           @if(a==='release'){<p>Release {{ t.label }} for cleaning while keeping the visit open.</p>}
+           @if(a==='transfer'){<p>Move this assignment to the destination and mark {{ t.label }} for cleaning.</p>}
+           @if(a==='merge'){<p>Attach the destination to this visit.</p>}
+           <div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="resetGroup()">Cancel</button><button type="button" class="book-primary" [disabled]="busy() || !groupAllowed()" (click)="submitGroup()">Confirm {{ a }}</button></div>
+         } @else if(confirming()){
+           <p>Confirm closing this visit and moving all {{ members().length }} assigned table(s) to cleaning. Unresolved orders may prevent the visit from closing.</p>
+           <div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="confirming.set(false)">Cancel</button><button type="button" class="book-primary" [disabled]="busy() || current()?.loading" (click)="change('close')">Confirm close</button></div>
+         } @else {<div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="beginGroup('transfer')">Transfer table</button><button type="button" [disabled]="busy() || current()?.loading" (click)="beginGroup('merge')">Merge table</button><button type="button" [disabled]="busy() || !canRelease()" (click)="beginGroup('release')">Release table</button><button type="button" [disabled]="busy() || current()?.loading" (click)="confirming.set(true)">Close table</button></div>}
+         }
+       } @else if(t.status==='cleaning' && !t.sessionId){
+         @if(permissions.hasPermission('tables:manage')) {
+         <div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || !canChange(t,'ready',guests())" (click)="change('ready')">Mark table ready</button></div>
+         }
+       } @else {<p role="alert">Table status is inconsistent. Refresh and contact your administrator if this persists.</p>}
+       </div>
+     </dialog>
+   }
+ }
+</section>

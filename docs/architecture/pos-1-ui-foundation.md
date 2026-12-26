@@ -1,0 +1,5 @@
+# POS-1 — UI-only workspace
+
+Implemented /pos with shared POS_ACCESS route/sidebar checks. Uses existing restaurant shell and outlet context; catalog, table references, cart and KOT simulation are synthetic and ephemeral. No business API calls, persistence, billing, payment or hosted flags. Selecting an outlet is real context navigation only; sample order state resets on scope change. Read-only users with POS entry grants can interact with the simulation, not real orders. Actual action-level permissions will be enforced in POS-2/3 integration.
+
+Layout uses existing warm BhookDesk tokens, desktop categories/menu/cart, tablet horizontal categories and mobile collapsible in-flow cart with sticky toggle (not a modal yet; avoid claiming focus trapping). Sample tax and checkout intentionally disabled. Tests cover immutable cart calculation, variants, availability, owner/custom-role access, viewer denial, no outlet, responsive mobile and no business writes. CI is required; actual 768/1280 visual inspection and keyboard review remain manual acceptance tasks. Next: POS-2, connect table/session context without duplicating order engine.

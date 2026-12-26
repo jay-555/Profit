@@ -1,0 +1,80 @@
+<section class="ops-page kitchen-board">
+  <app-operations-header [compact]="true" heading="Kitchen display" [outlet]="scope()?.name || 'Select an outlet'"
+    [detail]="history() ? 'Served tickets by station' : permissions.hasPermission('kot:update_status')
+      ? 'Start cooking, mark dishes ready and confirm service.' : 'View kitchen tickets by station.'"
+    [status]="!scope() ? '' : realtime.state() === 'subscribed' ? 'Live updates on' : 'Checking for new tickets every 30 seconds'"
+    [disabled]="busy() || loading()" [action]="scope() ? 'Refresh kitchen' : ''" (refresh)="refresh()" />
+
+  @if (!scope()) {
+    <p role="status" class="ops-panel ops-empty">Select an outlet with kitchen access.</p>
+  } @else {
+    <div class="toolbar">
+      <label>Kitchen station
+        <select class="desk-input" [value]="station()" [disabled]="busy() || loading()" (change)="changeStation($any($event.target).value)">
+          <option value="">All stations</option>
+          @for (s of stations(); track s.id) { <option [value]="s.id">{{ s.name }}</option> }
+        </select>
+      </label>
+      @if (!history()) {
+        <div class="lane-switch" role="group" aria-label="Focus on ticket status">
+          <button type="button" [attr.aria-pressed]="focusLane()===null" (click)="focusLane.set(null)">All</button>
+          @for (status of lanes(); track status) {
+            <button type="button" [attr.aria-pressed]="focusLane()===status" (click)="focusLane.set(status)">{{laneLabel(status)}} · {{visible(status).length}}{{more()[status]?'+':''}}</button>
+          }
+        </div>
+      }
+      <div class="book-actions">
+        <button type="button" [disabled]="busy() || loading()" (click)="toggleHistory()">
+          {{ history() ? 'Show active tickets' : 'Show served history' }}
+        </button>
+      </div>
+    </div>
+    @if (error()) { <app-page-state kind="error" heading="Kitchen tickets could not load" [detail]="error()" actionLabel="Try again" (action)="refresh()" /> }
+    @else if (loading() && !rows().length) { <app-page-state kind="loading" heading="Loading kitchen tickets…" /> }
+    @else {
+      <div class="lanes" [class.history]="history() || !!focusLane()" [attr.aria-busy]="loading()">
+        @for (lane of displayedLanes(); track lane) {
+          @let tickets = visible(lane);
+          <section class="lane" [attr.aria-label]="laneLabel(lane)" [attr.data-status]="lane">
+            <h2 class="ops-panel-title">{{ laneLabel(lane) }} <span>{{ tickets.length }}{{ more()[lane] ? '+' : '' }}</span></h2>
+            @for (d of tickets; track d.ticket.id) {
+              <article class="ops-panel">
+                <div class="ops-panel-head">
+                  <h3>{{ d.ticket.stationName }}</h3>
+                  <strong>{{ cardTitle(d) }}</strong>
+                  <p class="ops-panel-sub">Sent {{ d.sentAt | date:'shortTime' }} · {{ waitingLabel(d) }} waiting</p>
+                </div>
+                <div class="ops-panel-body">
+                  @for (i of d.lines; track i.id) {
+                    <div class="dish">
+                      <strong><span class="portion">{{ i.quantity }} ×</span> {{ i.itemName }}</strong>
+                      @if (i.variantName) { <p>{{ i.variantName }}</p> }
+                      @for (m of i.modifiers; track $index) { <p>{{ m.groupName }} · {{ m.optionName }}</p> }
+                      @if (i.notes) { <p class="instructions">{{ i.notes }}</p> }
+                    </div>
+                  }
+                  @if (scope(); as kitchenScope) {
+                    @if (permissions.hasPermission('kot:update_status')) {
+                      <app-kot-reprint [ticketId]="d.ticket.id" [tenantId]="kitchenScope.tenantId" [outletId]="kitchenScope.outletId" />
+                    }
+                  }
+                  @if (lane !== 'served' && permissions.hasPermission('kot:update_status')) {
+                    <button class="book-primary" type="button" [disabled]="busy() || loading()" (click)="transition(d)">
+                      {{ lane === 'queued' ? 'Start cooking' : lane === 'preparing' ? 'Mark ready' : 'Mark served' }}
+                    </button>
+                  }
+                </div>
+              </article>
+            } @empty { <p class="ops-panel ops-empty">No {{ laneLabel(lane).toLowerCase() }} tickets on this page.</p> }
+            @if (offsets()[lane] || more()[lane]) {
+              <div class="book-actions">
+                <button type="button" [disabled]="busy() || offsets()[lane] === 0" (click)="page(lane,-1)">Previous</button>
+                <button type="button" [disabled]="busy() || !more()[lane]" (click)="page(lane,1)">Next</button>
+              </div>
+            }
+          </section>
+        }
+      </div>
+    }
+  }
+</section>

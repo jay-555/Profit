@@ -1,0 +1,33 @@
+<section class="book-card desk-form" aria-labelledby="billing-preview">
+  <h2 id="billing-preview">GST &amp; billing preview</h2>
+  <p class="book-note">Illustrative single-rate, intra-state restaurant service in an Indian state. Uses the saved GST scheme and menu pricing mode. Not an invoice. Excludes alcohol, mixed rates, Union Territory tax and platform orders.</p>
+  <fieldset [disabled]="busy()">
+    <div class="desk-grid">
+      @if (scheme() === 'regular') {
+        <label>Applicable restaurant classification
+          <select class="desk-input" [(ngModel)]="classification" (ngModelChange)="clear()">
+            <option value="">Confirm classification</option>
+            <option value="ordinary">Other than specified premises — 5% (no ITC)</option>
+            <option value="specified">Specified premises — 18%</option>
+          </select>
+        </label>
+      } @else { <p class="book-note">Composition scheme: no GST collected from the customer.</p> }
+      <label>Order amount (₹)<input class="desk-input" type="number" min="0" step="0.01" [(ngModel)]="amount" (ngModelChange)="clear()" /></label>
+      <label>Discount type<select class="desk-input" [(ngModel)]="discountKind" (ngModelChange)="clear()"><option value="percent">Percentage</option><option value="fixed">Fixed amount (₹)</option></select></label>
+      <label>Eligible discount value<input class="desk-input" type="number" min="0" step="0.01" [(ngModel)]="discountValue" (ngModelChange)="clear()" /></label>
+    </div>
+  </fieldset>
+  <p class="book-note">Only discounts granted before or at supply and recorded on the invoice are modeled. Confirm classification with your tax adviser.</p>
+  <div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || (scheme() === 'regular' && !classification)" (click)="calculate()">{{ busy() ? 'Calculating…' : 'Calculate preview' }}</button></div>
+  @if (error()) { <p role="alert" class="desk-alert is-error">{{ error() }}</p> }
+  @if (result(); as bill) {
+    <dl class="desk-grid">
+      <div><dt>Order amount</dt><dd>{{ money(bill.amount) }}</dd></div>
+      <div><dt>Discount</dt><dd>{{ money(bill.discount) }}</dd></div>
+      <div><dt>Net amount before customer GST</dt><dd>{{ money(bill.netAmount) }}</dd></div>
+      <div><dt>CGST</dt><dd>{{ money(bill.cgst) }}</dd></div>
+      <div><dt>SGST</dt><dd>{{ money(bill.sgst) }}</dd></div>
+      <div><dt>Total payable</dt><dd><strong>{{ money(bill.total) }}</strong></dd></div>
+    </dl>
+  }
+</section>

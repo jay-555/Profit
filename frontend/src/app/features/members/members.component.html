@@ -1,0 +1,197 @@
+<div class="ops-page team">
+      <app-operations-header [compact]="true" heading="Team" [outlet]="tenant.activeTenant()?.name || 'Restaurant team'"
+        detail="Manage staff, roles and outlet access."
+        action="Refresh" [disabled]="loading() || saving() || !!editing()" (refresh)="loadMembers()" />
+      <div class="toolbar">
+        <div class="switcher" role="group" aria-label="Team view">
+          <button type="button" [attr.aria-pressed]="panel()==='directory'" (click)="panel.set('directory')" [disabled]="saving()">Staff · {{members().length}}</button>
+          @if (canRegister()) {
+            <button type="button" [attr.aria-pressed]="panel()==='pin'" (click)="panel.set('pin')" [disabled]="saving() || !!editing()">Staff PIN</button>
+            <button type="button" [attr.aria-pressed]="panel()==='tills'" (click)="panel.set('tills')" [disabled]="saving() || !!editing()">Tills</button>
+          }
+          @if (permissionService.hasTenantPermission('members:manage')) {
+            <button type="button" [attr.aria-pressed]="panel()==='history'" (click)="panel.set('history')" [disabled]="saving() || !!editing()">Sign-in history</button>
+          }
+          @if (permissionService.hasTenantPermission('members:manage')) {
+            <button type="button" [attr.aria-pressed]="panel()==='invite'" (click)="panel.set('invite')" [disabled]="saving() || !!editing()">Invitations</button>
+            <button type="button" [attr.aria-pressed]="panel()==='existing'" (click)="panel.set('existing')" [disabled]="saving() || !!editing()">Existing account</button>
+          }
+        </div>
+        <strong>{{ activeCount() }} active · {{ members().length - activeCount() }} inactive</strong>
+        @if (canRegister()) {
+          <button type="button" class="book-primary" [disabled]="saving() || !!editing()" (click)="pins()?.openRegister()">Register New Member</button>
+        }
+        <div class="book-actions">
+          @if (permissionService.hasTenantPermission('roles:read')) {
+            <a routerLink="/settings/roles" [class.disabled]="saving() || !!editing()">Roles &amp; permissions</a>
+          }
+          
+        </div>
+      </div>
+
+      @if (saved()) { <p role="status" class="desk-alert is-info">{{ saved() }}</p> }
+      @if (errorMessage()) {
+        <div role="alert" class="alert-error">{{ errorMessage() }}</div>
+      }
+
+      @if (canRegister()) {
+        @for(id of [tenant.activeTenantId()];track id){
+          <app-staff-pin [canManage]="permissionService.hasTenantPermission('members:manage')" [directory]="panel()==='pin'" (changed)="loadMembers()"/>
+        }
+      }
+      @if (canRegister() && panel()==='tills') { <app-tills /> }
+      @if (permissionService.hasTenantPermission('members:manage') && panel()==='history') { <app-sign-in-history /> }
+      @if (permissionService.hasTenantPermission('members:manage')) {
+        <app-employee-invitations [hidden]="panel()!=='invite'"/>
+        <section class="book-card" [hidden]="panel()!=='existing'">
+          <h2>Link an existing account</h2>
+          <p class="book-note">They keep their current password. For a first-time login, use Invitations.</p>
+          <form class="book-filters" (ngSubmit)="addMember()" style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: flex-end;">
+            <div style="flex: 2 1 13rem; min-width: 0;">
+              <label for="memberEmail">User Email</label>
+              <input
+                class="desk-input" id="memberEmail"
+                name="memberEmail"
+                type="email"
+                required
+                [(ngModel)]="newMemberEmail"
+                placeholder="user@example.com" />
+            </div>
+
+            <div style="flex: 1 1 9rem; min-width: 0;">
+              <label for="memberRole">Role</label>
+              <select class="desk-input" id="memberRole" name="memberRole" [(ngModel)]="newMemberRole">
+                <option value="" disabled>Choose a role</option>
+                @for (role of assignableRoles(); track role.id) {
+                  <option [ngValue]="role.id">{{ role.label }}</option>
+                }
+              </select>
+            </div>
+
+            <button class="book-primary" type="submit" [disabled]="saving() || !!editing() || !newMemberRole">
+              {{ saving() ? 'Adding...' : 'Add Member' }}
+            </button>
+          </form>
+        </section>
+      }
+
+      <section class="book-card directory" [hidden]="panel()!=='directory'">
+        <div class="directory-filters">
+          <label>Search members
+          <input id="team-search" class="desk-input" [ngModel]="search()" (ngModelChange)="search.set($event)" placeholder="Email or role" /></label>
+          <label>Default role
+            <select class="desk-input" [ngModel]="roleFilter()" (ngModelChange)="roleFilter.set($event)">
+              <option value="">All roles</option>
+              @for (role of memberRoles(); track role) { <option [value]="role">{{ roleLabel(role) }}</option> }
+            </select>
+          </label>
+          <label>Status
+          <select id="team-status" class="desk-input" [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event)"><option value="all">All</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+        </div>
+        @if (loading()) {
+          <app-page-state kind="loading" heading="Loading team members…" />
+        } @else {
+          <div class="book-table-wrap"><table class="book-table">
+            <thead>
+              <tr style="text-align: left; border-bottom: 1px solid var(--border-hairline);">
+                <th style="padding: 0.5rem;">Email</th>
+                <th style="padding: 0.5rem;">Role</th>
+                <th style="padding: 0.5rem;">Status</th>
+                @if (permissionService.hasTenantPermission('members:manage')) {
+                  <th style="padding: 0.5rem;">Actions</th>
+                }
+              </tr>
+            </thead>
+            <tbody>
+              @for (member of visibleMembers(); track member.memberId) {
+                <tr>
+                  <td><div class="identity"><span aria-hidden="true">{{identity(member).charAt(0).toUpperCase()}}</span>{{identity(member)}}</div></td>
+                  <td style="padding: 0.5rem;">
+                    @if (permissionService.hasTenantPermission('members:manage') && roleIsAssignable(member.role)) {
+                      <select class="desk-input" [attr.aria-label]="'Role for ' + identity(member)"
+                        [ngModel]="member.role"
+                        (ngModelChange)="changeRole(member, $event)"
+                        [disabled]="saving() || !!editing()">
+                        @for (role of assignableRoles(); track role.id) {
+                          <option [ngValue]="role.id">{{ role.label }}</option>
+                        }
+                      </select>
+                    } @else {
+                      {{ roleLabel(member.role) }}
+                    }
+                  </td>
+                  <td style="padding: 0.5rem;"><span class="state" [class.active]="member.isActive">{{ member.isActive ? 'Active' : 'Inactive' }}</span></td>
+                  @if (permissionService.hasTenantPermission('members:manage')) {
+                    <td><details class="manage"><summary>Manage</summary><div class="book-row-actions">
+                      @if (permissionService.hasTenantPermission('roles:read') && permissionService.hasTenantPermission('roles:manage') && member.role !== 'owner' && !isOwnMembership(member)) {
+                        <a [routerLink]="['/members', member.memberId, 'access']">Staff access</a>
+                      }
+                      @if (permissionService.isTenantOwner() && member.role !== 'owner') {
+                        <button type="button" [disabled]="saving() || !!editing()" (click)="openAssignments(member)">Manage outlets</button>
+                        @if (!saving() && !editing()) { <app-employee-details [memberId]="member.memberId"/> }
+                      }
+                      @if (permissionService.isTenantOwner() && member.role !== 'owner') {
+                        <button type="button" [disabled]="saving() || !!editing()" (click)="changeActivation(member)">{{member.isActive ? 'Deactivate' : 'Reactivate'}}</button>
+                      }
+                      <button
+                        class="member-remove"
+                        type="button"
+                        (click)="removeMember(member)"
+                        [disabled]="saving() || !!editing()">
+                        Remove
+                      </button>
+                    </div></details></td>
+                  }
+                </tr>
+              }
+            </tbody>
+          </table></div>
+          @if (!visibleMembers().length) { <p class="book-note">No matching team members.</p> }
+        }
+      </section>
+      @if (editing(); as member) {
+        <section class="book-card" style="margin-top:1rem;" aria-labelledby="assignment-heading">
+          <h2 id="assignment-heading">Outlet access · {{identity(member)}}</h2>
+          <p class="book-note">Default role · {{roleLabel(member.role)}}. Choose an override only where responsibilities differ.</p>
+          @if (assignmentError()) { <p role="alert" class="alert-error">{{assignmentError()}}</p> }
+          @if (assignmentBusy()) { <p role="status">Loading or saving assignments…</p> }
+          @if (assignmentReady()) {
+            @for (outlet of outletChoices(); track outlet.id) {
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin:0.5rem 0;">
+                <label style="display:flex;align-items:center;gap:.5rem;margin:0;">
+                  <input type="checkbox" [checked]="assigned().includes(outlet.id)" [disabled]="assignmentBusy() || !member.isActive" (change)="toggleOutlet(outlet.id,$any($event.target).checked)" />
+                  <span>{{outlet.name}}</span>
+                </label>
+                @if (assigned().includes(outlet.id) && nonOwnerAssignableRoles().length) {
+                  <select class="desk-input" style="width:auto;min-height:36px;"
+                    [attr.aria-label]="'Outlet role for ' + outlet.name"
+                    [ngModel]="outletRoleFor(outlet.id)"
+                    (ngModelChange)="setOutletRole(outlet.id, $event)"
+                    [disabled]="assignmentBusy() || !member.isActive">
+                    <option value="">Default ({{ roleLabel(member.role) }})</option>
+                    @for (role of nonOwnerAssignableRoles(); track role.id) {
+                      <option [ngValue]="role.id">{{ role.label }}</option>
+                    }
+                  </select>
+                }
+              </div>
+            }
+            @if (!outletChoices().length) { <p>No active outlets.</p> }
+            <p role="status">{{ assigned().length }} of {{ outletChoices().length }} active outlets selected</p>
+            @if (changes().length) {
+              <h3>Changes to save</h3>
+              <ul>@for (change of changes(); track $index) { <li>{{ change }}</li> }</ul>
+            }
+            @if (hiddenAssignments()) {
+              <label class="removal"><input type="checkbox" [checked]="acknowledgeRemoval()"
+                (change)="acknowledgeRemoval.set($any($event.target).checked)" />
+                Remove assignments for inactive or unavailable outlets when saving
+              </label>
+            }
+            @if (!assigned().length) { <p class="book-note">No outlet access will be assigned.</p> }
+            @if (!member.isActive) { <p class="book-note">Reactivate this member before editing assignments.</p> }
+          }
+          <div class="book-actions"><button type="button" [disabled]="assignmentBusy()" (click)="closeAssignments()">Close</button><button type="button" class="book-primary" [disabled]="!assignmentReady() || assignmentBusy() || !member.isActive || (hiddenAssignments() && !acknowledgeRemoval()) || (!hiddenAssignments() && !changes().length)" (click)="saveAssignments()">Save assignments</button></div>
+        </section>
+      }
+    </div>

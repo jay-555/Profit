@@ -1,0 +1,53 @@
+.ops-page { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.live-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 165px), 1fr));
+  gap: .75rem;
+}
+.live-tile { display: flex; flex-direction: column; gap: .35rem; min-width: 0; }
+.live-tile > a { font-size: .82rem; font-weight: 600; color: var(--accent-ink); padding-left: .25rem; }
+.live-table {
+  --tone: var(--status-success-dot); --tone-bg: var(--status-success-bg); --tone-ink: var(--status-success-ink);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .3rem;
+  text-align: left;
+  min-height: 124px;
+  padding: 1rem 1rem .9rem;
+  border: 1px solid var(--border-hairline);
+  border-top: 4px solid var(--tone);
+  border-radius: 14px;
+  color: var(--ink-primary);
+  background: linear-gradient(180deg, var(--tone-bg) 0, var(--bg-surface) 70%);
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: .85rem;
+  cursor: pointer;
+  transition: box-shadow .15s, transform .15s;
+}
+.live-table[data-status=occupied] { --tone: var(--status-warning-dot); --tone-bg: var(--status-warning-bg); --tone-ink: var(--status-warning-ink); background: var(--status-warning-bg); border-color: var(--status-warning-border); }
+.live-table[data-status=cleaning] { --tone: var(--ink-muted); --tone-bg: var(--bg-muted); --tone-ink: var(--ink-secondary); }
+.live-table > strong:first-child { font-family: var(--font-display, inherit); font-size: 1.35rem; line-height: 1.1; }
+.live-table > span { color: var(--ink-secondary); }
+.live-table > strong:not(:first-child) { font-size: 1.05rem; color: var(--ink-primary); }
+.live-table:hover:not(:disabled) { box-shadow: 0 6px 18px rgba(16, 24, 40, .1); transform: translateY(-1px); }
+.live-table:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.live-table[aria-pressed=true] { box-shadow: 0 0 0 2px var(--tone); }
+.live-table:disabled { cursor: default; }
+.live-status {
+  display: inline-flex; align-items: center; gap: .35rem;
+  padding: .2rem .55rem;
+  border-radius: 1rem;
+  text-transform: capitalize;
+  font-weight: 600;
+  font-size: .75rem;
+}
+.live-table > span.live-status { color: var(--tone-ink); background: var(--bg-surface); border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent); }
+.live-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
+@media (max-width: 600px) {
+  .ops-page { gap: 1rem; }
+  .live-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+  .live-table { padding: .75rem; }
+}

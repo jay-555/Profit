@@ -1,0 +1,11 @@
+<section aria-label="Receipt printing" class="receipt-controls">
+<h3>Receipt</h3>
+<button type="button" [disabled]="busy()||disabled()" (click)="load()">{{busy() ? 'Checking receipt…' : receipt() ? 'Refresh receipt' : 'Preview receipt'}}</button>
+@if(error()){<p class="desk-alert is-error" role="alert">{{error()}}</p>}
+@if(receipt();as r){
+<button type="button" [disabled]="busy()" (click)="receipt.set(null)">Close preview</button>
+<label>Paper width <select [value]="width()" (change)="width.set($any($event.target).value==='58'?58:80)"><option value="58">58 mm</option><option value="80">80 mm</option></select></label>
+<article class="receipt-paper" aria-label="Receipt preview"><app-bill-paper [receipt]="r" [width]="width()" [statusLabel]="statusLabel()" /></article>
+<button class="book-primary" type="button" [disabled]="disabled()||busy()" (click)="print()">Print {{ width() }} mm receipt</button><p class="book-note">Choose {{ width() }} mm paper in the print dialog. Reprinting keeps the same invoice number.</p>
+}
+</section>

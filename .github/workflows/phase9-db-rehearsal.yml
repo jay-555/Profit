@@ -1,0 +1,120 @@
+name: Phase 9 database rehearsal
+on:
+  pull_request:
+    branches: [feature/phase-9-orders, dev]
+  push:
+    branches: [dev]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    strategy:
+      fail-fast: false
+      matrix:
+        billing: [legacy, session]
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 54322:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 54322
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Rehearse schema and rollback
+        run: bash scripts/rehearse-phase9-ci.sh
+      - name: Rehearse employee invitation schema and security gate
+        run: bash scripts/rehearse-emp1-ci.sh
+      - name: Rehearse KOT schema and security gate
+        run: bash scripts/rehearse-phase10-ci.sh
+      - name: Rehearse billing schema and security gate
+        run: bash scripts/rehearse-phase11-ci.sh
+      - name: Rehearse service corrections and print jobs
+        run: bash scripts/rehearse-service-corrections-ci.sh
+      - name: Rehearse takeaway sessions
+        run: bash scripts/rehearse-takeaway-ci.sh
+      - name: Rehearse item cancellations
+        run: bash scripts/rehearse-item-cancellations-ci.sh
+      - name: Rehearse CRM customer entry
+        run: bash scripts/rehearse-crm-customer-entry-ci.sh
+      - name: Rehearse CRM customer profiles
+        run: bash scripts/rehearse-crm-customer-profiles-ci.sh
+      - name: Rehearse CRM customer tags
+        run: bash scripts/rehearse-crm-customer-tags-ci.sh
+      - name: Rehearse CRM customer consent and erasure
+        run: bash scripts/rehearse-crm-customer-consent-ci.sh
+      - name: Rehearse POS coupons and order type
+        run: bash scripts/rehearse-pos-coupons-ci.sh
+      - name: Rehearse delivery orders
+        run: bash scripts/rehearse-delivery-ci.sh
+      - name: Rehearse bill tips and dues
+        run: bash scripts/rehearse-bill-tips-dues-ci.sh
+      - name: Rehearse split bills
+        run: bash scripts/rehearse-split-bills-ci.sh
+      - name: Rehearse waiter assignment
+        run: bash scripts/rehearse-waiter-assignment-ci.sh
+      - name: Rehearse open items
+        run: bash scripts/rehearse-open-items-ci.sh
+      - name: Rehearse aggregator orders
+        run: bash scripts/rehearse-aggregator-orders-ci.sh
+      - name: Rehearse QR ordering
+        run: bash scripts/rehearse-qr-ordering-ci.sh
+      - name: Rehearse customer GSTIN
+        run: bash scripts/rehearse-customer-gstin-ci.sh
+      - name: Rehearse customer tag discounts
+        run: bash scripts/rehearse-customer-tag-discounts-ci.sh
+      - name: Rehearse customer loyalty
+        run: bash scripts/rehearse-customer-loyalty-ci.sh
+      - name: Verify reconciled POS schema contract
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/pos_schema_reconciliation_gate.sql
+      - name: Rehearse POS security hardening
+        run: bash scripts/rehearse-pos-security-ci.sh
+      - name: Execute repository and authenticated HTTP integration fixtures
+        env:
+          HOS_ORDER_TEST_OUTLET_PRICING: YES
+          HOS_ORDER_TEST_DISPOSABLE: YES
+          HOS_LIVE_TEST_DISPOSABLE: YES
+          HOS_ORDER_TEST_CONNECTION: Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable
+          HOS_LIVE_TEST_CONNECTION: Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable
+          HOS_ORDER_TEST_TENANT: 10000000-0000-0000-0000-000000000001
+          HOS_LIVE_TEST_TENANT: 10000000-0000-0000-0000-000000000001
+          HOS_ORDER_TEST_OWNER: 20000000-0000-0000-0000-000000000001
+          HOS_LIVE_TEST_OWNER: 20000000-0000-0000-0000-000000000001
+        run: |
+          dotnet test backend/tests/HospitalityOS.Application.Tests/HospitalityOS.Application.Tests.csproj --filter 'FullyQualifiedName~LiveDiningIntegrationTests|FullyQualifiedName~OrderTransactionIntegrationTests|FullyQualifiedName~DatabaseBackedAuthenticatedHttpLifecycle|FullyQualifiedName~DatabaseBackedConcurrentOrdersAndDiningNotifications|FullyQualifiedName~KotDispatchIntegrationTests|FullyQualifiedName~InventoryIntegrationTests|FullyQualifiedName~EmployeeLifecycleIntegrationTests|FullyQualifiedName~EmployeeHttpSecurityTests|FullyQualifiedName~StaffPinLockoutIntegrationTests|FullyQualifiedName~EmployeeCodeIntegrationTests|FullyQualifiedName~StaffDeviceIntegrationTests|FullyQualifiedName~StaffTillIntegrationTests|FullyQualifiedName~SignInHistoryIntegrationTests|FullyQualifiedName~StaffPinSelfServiceIntegrationTests|FullyQualifiedName~TakeawayIntegrationTests|FullyQualifiedName~DeliveryIntegrationTests|FullyQualifiedName~DiningTicketIntegrationTests|FullyQualifiedName~ItemCancellationIntegrationTests|FullyQualifiedName~TableBillIntegrationTests|FullyQualifiedName~SalesReportsIntegrationTests|FullyQualifiedName~WaiterAssignmentIntegrationTests|FullyQualifiedName~OpenItemsIntegrationTests|FullyQualifiedName~AggregatorOrdersIntegrationTests|FullyQualifiedName~TableQrIntegrationTests|FullyQualifiedName~GuestOrderIntegrationTests|FullyQualifiedName~GuestOrderDeskIntegrationTests|FullyQualifiedName~CrmCustomerEntryIntegrationTests|FullyQualifiedName~CrmCustomerProfilesIntegrationTests|FullyQualifiedName~CrmCustomerTagsIntegrationTests|FullyQualifiedName~CrmCustomerConsentIntegrationTests|FullyQualifiedName~CustomerGstinIntegrationTests|FullyQualifiedName~CustomerTagDiscountIntegrationTests|FullyQualifiedName~CustomerLoyaltyIntegrationTests' --results-directory "$RUNNER_TEMP/phase9-results" --logger 'trx;LogFileName=phase9.trx'
+          python3 scripts/verify-phase10-trx.py "$RUNNER_TEMP/phase9-results/phase9.trx"
+      - name: Rehearse scoped waiter opening in isolated activation build
+        run: bash scripts/rehearse-wtr-opening-ci.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run isolated waiter browser acceptance against disposable database
+        env:
+          WTR_BILLING_MODE: ${{ matrix.billing }}
+        run: bash scripts/rehearse-wtr-browser-ci.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase9-rehearsal-results-${{ matrix.billing }}
+          path: |
+            ${{ runner.temp }}/phase9-results
+            ${{ runner.temp }}/wtr-results
+            ${{ runner.temp }}/wtr-browser-results

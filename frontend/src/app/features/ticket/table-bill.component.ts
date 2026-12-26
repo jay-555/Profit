@@ -1,0 +1,1158 @@
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { CurrencyPipe, DatePipe } from '@angular/common';
+import { RouterLink } from '@angular/router';
+import { firstValueFrom, timeout } from 'rxjs';
+import { environment } from '../../../environments/environment';
+import { PermissionService } from '../../core/auth/permission.service';
+import { LiveTablesService } from '../../core/tenant/live-tables.service';
+import { Receipt, validReceipt } from '../orders/bill-receipt.component';
+import { Ledger, PaymentRecordingComponent, equalShares } from '../orders/payment-recording.component';
+import { BillView, CashAttempt, CashDesk, CashLedger, PrintTarget, ReceiptPrinter, billView, cashAttemptKey, paymentMethodLabel, validCashLedger } from './bill-settle';
+import { CashPanelComponent } from './cash-panel.component';
+import { BillSheetComponent } from './bill-sheet.component';
+import { BillRules, BillRulesService } from '../../core/tenant/bill-rules.service';
+import { BillDiscountComponent, TableDiscount } from './bill-discount.component';
+import { BillCouponComponent } from './bill-coupon.component';
+import { couponDiscount, couponLookupMessage, couponPreviewMessage, couponCodeOk } from './bill-coupon';
+import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
+import { OrdersService } from '../../core/tenant/orders.service';
+import { PaymentPreferences } from '../../core/tenant/payment-preferences.service';
+import { DigitalDesk, DigitalMethod, PayMethod, cardMethods, enabledPayMethods } from './digital-pay';
+import { DigitalPayPanelComponent } from './digital-pay-panel.component';
+import { BillCorrectionComponent } from '../orders/bill-correction.component';
+import { OlderTableBillComponent } from './older-table-bill.component';
+import { BillSplitComponent, SplitAssignment, SplitChoiceLine } from './bill-split.component';
+
+export interface TableBillScope { tenantId: string; outletId: string; userId: string; }
+interface Estimate { revision: string; confirmedPayableMinor: number | null; draftSubtotalMinor: number; }
+interface SplitBillRow { billId: string; billNumber: string; index: number; totalMinor: number; status: string; settled: boolean; }
+interface Status { status: 'none' | 'ready' | 'waiting' | 'issued' | 'stale' | 'settled'; revision: string | null; billId: string | null; splitBills?: SplitBillRow[] | null; canUndoSplit?: boolean; splitKind?: string | null; }
+interface Receipt0 { requestId: string; status: string; }
+interface PreviewLine {
+  orderItemId: string; itemName: string; variantName?: string | null; quantity: number; unitMinor?: number; totalMinor: number;
+  modifiers?: { groupName: string; optionName: string }[]; taxComponents?: { code: string | number; rateBps: number; amountMinor: number }[];
+}
+/** What the customer could use on this bill. Left out when points are off or the bill has no customer. */
+export interface PointsOffer { balance: number; usable: number; discountMinor: number; minRedeemPoints: number; }
+export interface BillPreview {
+  requestId: string; revision: string; previewFingerprint: string;
+  totals: { totalMinor: number; taxableMinor: number; taxMinor: number; roundingMinor: number; subtotalMinor?: number; discountMinor?: number; serviceMinor?: number };
+  lines: { orderId: string; line: PreviewLine }[];
+  billNumber?: string | null; issuedAt?: string | null; couponCode?: string | null; customerTagId?: string | null; customerTagName?: string | null;
+  pointsUsed?: number | null; pointsOffer?: PointsOffer | null;
+}
+export type BillStage = 'loading' | 'blocked' | 'review' | 'pay' | 'paid' | 'split' | 'old' | 'error';
+/** How long the paid confirmation stays on screen before returning to the floor or takeaway list. */
+export const RETURN_AFTER_SETTLE_MS = 4000;
+
+/** Words for the reasons the server will not make a table bill yet. */
+/** Why the server refused a one-step settle. Nothing was recorded in each case. */
+export const SETTLE_REFUSALS: Record<string, string> = {
+  customer_required_for_due: 'Due Amount needs a customer on this table. Add one with the Customer button at the top of the ticket, then settle again.',
+  dues_disabled: 'Due Amount is switched off for this restaurant. Take the full amount in cash, or ask the owner to allow Due Amount.',
+  tips_dues_unavailable: 'Tips and Due Amount need a database update first. Remove the tip or choose Cash, then settle.',
+  not_fully_paid: 'This does not cover the bill. Check the cash and the Due Amount.',
+};
+
+export const BILL_BLOCKERS: Record<string, string> = {
+  payment_reserved: 'A payment is pending. Check the payment ledger before changing the split.',
+  draft: 'Some items on this table were not sent to the kitchen yet. Send them or remove them first.',
+  empty: 'There is nothing to bill on this table yet.',
+  unserved: 'The kitchen has not marked every KOT as served yet. Mark them served, then check again.',
+  missing_ticket: 'Some items have no kitchen ticket. Ask a manager to check the KOTs.',
+  unmapped_session: 'This table is not linked to a seat. Refresh the floor and try again.',
+  stale_revision: 'The table changed while you were billing. Check the new total.',
+  stale_request: 'The table changed while you were billing. Check the new total.',
+  tag_discount_changed: 'The discount for this customer changed. Check the new total.',
+  points_changed: 'The points this customer can use changed. Check the new total.',
+  stale_preview: 'The table changed while you were billing. Check the new total.',
+  customer_required: 'This outlet needs a customer on every bill. Add one with the Customer button at the top of the ticket.',
+};
+
+/**
+ * The Bill & Settle screen of the ticket. Left: the itemised bill. Right: one action at a time.
+ * Print bill issues the bill and prints it in one tap; Settle records the cash handed over, closes the bill, prints the
+ * receipt and frees the table. Every server call keeps its retry id, so tapping again never issues or collects twice.
+ */
+@Component({
+  selector: 'app-table-bill',
+  standalone: true,
+  imports: [PaymentRecordingComponent, CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, BillCouponComponent, DigitalPayPanelComponent, BillCorrectionComponent, BillSplitComponent, OlderTableBillComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(document:keydown)': 'onKey($event)' },
+  template: `
+    @switch (stage()) {
+      @case ('loading') { <p class="tb-muted" role="status">Checking the table…</p> }
+      @case ('old') {
+        <app-older-table-bill [scope]="scope()" [session]="session()" [takeaway]="takeaway() || delivery()" (changed)="settled.emit()" />
+      }
+      @case ('blocked') {
+        <p class="tb-note" role="alert">{{ message() }}</p>
+        <button type="button" class="tb-btn" [disabled]="busy()" (click)="load()">Check again</button>
+      }
+      @case ('error') {
+        <p class="tb-note" role="alert">{{ message() }}</p>
+        <button type="button" class="tb-btn" [disabled]="busy()" (click)="load()">Try again</button>
+      }
+      @default {
+        <div class="tb-layout">
+          <section class="tb-bill" aria-label="Bill">
+            <header class="tb-head">
+              <span class="tb-chip" [attr.data-state]="stage()">{{ stage() === 'review' ? 'Running' : stage() === 'split' ? 'Split bills' : stage() === 'pay' ? (partiallyPaid() ? 'Partially paid' : 'Bill printed') : 'Paid' }}</span>
+              @if (view()?.billNumber; as no) { <span class="tb-billno">{{ no }}</span> }
+              @if (view()?.issuedAt; as at) { <span class="tb-muted">{{ at | date:'dd MMM, HH:mm':'+0530' }}</span> }
+            </header>
+            @if (view(); as v) {
+              <app-bill-sheet [view]="v" />
+            } @else if (stage() === 'review') {
+              @if (busy() || !message()) { <p class="tb-muted" role="status">Preparing the bill…</p> }
+              @else {
+                <p class="tb-note" role="alert">{{ message() }}</p>
+                <button type="button" class="tb-btn" (click)="review()">Try again</button>
+              }
+            } @else if (detailsNote()) { <p class="tb-muted">{{ detailsNote() }}</p> }
+            @if (billId(); as issuedId) {
+              @if (stage() === 'pay' || stage() === 'paid') {
+                <details class="tb-more" (toggle)="onCorrectionToggle($any($event.target).open)">
+                  <summary>Bill correction</summary>
+                  @if (correctionOpen()) {
+                    <app-bill-correction [scope]="scope()" [billId]="issuedId" [lines]="correctionLines()" />
+                  }
+                </details>
+              }
+            }
+          </section>
+
+          <section class="tb-cash" aria-label="Payment">
+            @switch (stage()) {
+              @case ('review') {
+                @if (preview(); as p) {
+                  <div class="tb-due"><span>Bill total</span><strong>{{ p.totals.totalMinor / 100 | currency:'INR' }}</strong></div>
+                  @if (p.totals.roundingMinor) { <span class="tb-muted">Includes round-off of {{ p.totals.roundingMinor / 100 | currency:'INR' }}</span> }
+                  @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
+                  @if (tagOffer(); as tagName) {
+                    <div class="tb-tag" role="group" aria-label="Customer discount">
+                      @if (tag()) {
+                        <span role="status">{{ tagName }} discount applied</span>
+                        <button type="button" class="tb-btn" data-action="remove-tag" [disabled]="busy()" (click)="removeTagDiscount()">Remove</button>
+                      } @else {
+                        <span>This customer gets the {{ tagName }} discount{{ couponCode() || discount() || points() ? ' instead of the one applied' : '' }}</span>
+                        <button type="button" class="tb-btn" data-action="apply-tag" [disabled]="busy()" (click)="applyTagDiscount()">Use {{ tagName }} discount</button>
+                      }
+                      @if (tagNote()) { <p class="tb-note" role="alert">{{ tagNote() }}</p> }
+                    </div>
+                  }
+                  @if (pointsOffer(); as offer) {
+                    <div class="tb-tag" role="group" aria-label="Loyalty points">
+                      @if (points(); as used) {
+                        <span role="status">{{ used }} loyalty points used</span>
+                        <button type="button" class="tb-btn" data-action="remove-points" [disabled]="busy()" (click)="removePoints()">Remove</button>
+                      } @else if (offer.usable) {
+                        <span>This customer has {{ offer.balance }} points{{ couponCode() || discount() || tag() ? '. They replace the discount applied' : '' }}</span>
+                        <button type="button" class="tb-btn" data-action="use-points" [disabled]="busy()" (click)="usePoints(offer.usable)">Use {{ offer.usable }} points for {{ offer.discountMinor / 100 | currency:'INR' }} off</button>
+                      } @else {
+                        <span class="tb-muted">This customer has {{ offer.balance }} points. {{ offer.balance < offer.minRedeemPoints ? 'They can be used from ' + offer.minRedeemPoints + ' points.' : 'This bill is too small to use them.' }}</span>
+                      }
+                      @if (pointsNote()) { <p class="tb-note" role="alert">{{ pointsNote() }}</p> }
+                    </div>
+                  }
+                  <app-bill-coupon [applied]="couponCode()" [busy]="busy()" [message]="couponNote()"
+                    (apply)="applyCoupon($event)" (remove)="removeCoupon()" />
+                  @if (canDiscount()) {
+                    <app-bill-discount [current]="couponCode() ? null : discount()" [rules]="rules()" [unlimited]="unlimitedDiscount()" [busy]="busy()"
+                      [message]="discountNote()" (changed)="applyDiscount($event)" />
+                  }
+                  @if (waitingGuestOrders(); as waiting) {
+                    <p class="tb-note" role="alert" data-note="guest-orders">{{ waiting === 1 ? '1 guest order' : waiting + ' guest orders' }} from this table still {{ waiting === 1 ? 'waits' : 'wait' }} for staff and will not be on this bill. Accept or decline {{ waiting === 1 ? 'it' : 'them' }} before you print.
+                      @if (guestOrders.canDecide()) { <a routerLink="/guest-orders">Review guest orders</a> }</p>
+                  }
+                  <p class="tb-muted">After you print the bill, items can no longer be added or cancelled on this table.</p>
+                  <button type="button" class="tb-btn tb-primary" data-action="print-bill" [disabled]="busy()" (click)="printBill(true)">
+                    {{ busy() ? 'Printing…' : 'Print bill' }} <kbd>F7</kbd>
+                  </button>
+                  <button type="button" class="tb-link" data-action="issue-only" [disabled]="busy()" (click)="printBill(false)">Issue without printing</button>
+                  <button type="button" class="tb-btn" data-action="split-bill" [disabled]="busy()" (click)="openSplit()">Split bill</button>
+                  @if (splitting()) {
+                    <app-bill-split [lines]="splitLines()" [totalMinor]="p.totals.totalMinor" [busy]="busy()"
+                      (cancel)="splitting.set(false)" (confirmEqual)="splitEqual($event)" (confirmItem)="splitItems($event)" />
+                  }
+                }
+              }
+              @case ('pay') {
+                @if (ledger(); as payLedger) {
+                  @if (payLedger.payments.length) {
+                    <div class="tb-recorded" aria-label="Recorded payments">
+                      <strong>Recorded payments</strong>
+                      @for (p of payLedger.payments; track p.operationId) {
+                        <p>{{ paymentLabel(p.method) }} · {{ (p.amountMinor ?? 0) / 100 | currency:'INR' }}
+                          @if (p.remainingMinor !== undefined) { · To collect {{ p.remainingMinor / 100 | currency:'INR' }} }</p>
+                      }
+                    </div>
+                  }
+                }
+                @if (showVerified() && ledger(); as l) {
+                  <app-payment-recording [sessionBill]="true" [scope]="scope()" [billId]="billId()!" [totalMinor]="l.totalMinor"
+                    [canCollect]="canCollect()" [disabled]="busy()" (ledgerChanged)="otherLedger($event)" />
+                  @if (!l.reservedMinor && payMethods().length) {
+                    <button type="button" class="tb-link" data-action="cash-pay" (click)="otherPay.set(false)">Back to payment methods</button>
+                  }
+                } @else {
+                  @if (dueMinor() && canCollect() && payPrefs()?.available && hasVerifiedMethods()) {
+                    <button type="button" class="tb-btn" data-action="other-pay" [disabled]="busy() || !!recovery() || splitting()" (click)="otherPay.set(true)">Other payment methods</button>
+                  }
+                  @if (dueMinor() && canCollect() && payMethods().length) {
+                    <div class="tb-methods" role="radiogroup" aria-label="Payment method">
+                      @for (m of payMethods(); track m) {
+                        <button type="button" role="radio" [attr.data-method]="m" [attr.aria-checked]="payMethod() === m"
+                          [disabled]="busy() || !!recovery() || !!digital.recovery()" (click)="choosePay(m)">{{ methodLabel(m) }}</button>
+                      }
+                    </div>
+                  }
+                  @if (dueMinor() && payMethod() !== 'due' && canCollect()) {
+                    <label class="tb-split">Split into equal parts
+                      <select data-split [value]="splitCount()" [disabled]="busy() || !!recovery() || !!digital.recovery()"
+                        (change)="selectShares(+$any($event.target).value)">
+                        <option value="1">Full or custom amount</option>
+                        @for (count of shareCounts; track count) {
+                          @if (count <= dueMinor()) {
+                            <option [value]="count">{{ count }} equal parts</option>
+                          }
+                        }
+                      </select>
+                    </label>
+                    @if (shares().length) {
+                      <ol class="tb-shares" aria-label="Equal shares">
+                        @for (share of shares(); track $index) {
+                          <li>Share {{ $index + 1 }} · {{ share / 100 | currency:'INR' }}</li>
+                        }
+                      </ol>
+                      <p class="tb-muted">Record one share at a time. {{ splitCount() }} left.</p>
+                    }
+                  }
+                  @if (digitalSelected()) {
+                    <app-digital-pay-panel [desk]="digital" [busy]="busy()" [canCollect]="canCollect()" [ready]="canRecordDigital()" [message]="message()"
+                      [label]="payMethod() === 'upi' ? 'UPI' : 'Card'" [cardChoice]="cardChoice()" [debit]="debitEnabled()" [credit]="creditEnabled()"
+                      [cardKind]="cardKind()" [printOnSettle]="cash.printOnSettle()" (pickCard)="cardKind.set($event)"
+                      (printChange)="cash.setPrintOnSettle($event)" (amountEdited)="clearSplit()" (record)="recordDigital()" />
+                  } @else {
+                    <app-cash-panel [desk]="cash" [busy]="busy()" [canCollect]="canCollect()" [ready]="canSettleNow()" [message]="message()"
+                      [dues]="duesAllowed()" [tips]="tipsAllowed()" [showModes]="false" (amountEdited)="clearSplit()" (settle)="settleCash()" />
+                  }
+                }
+                @if (receiptNote()) { <p class="tb-muted" role="status">{{ receiptNote() }}</p> }
+                @if (ledger()) { <button type="button" class="tb-link" data-action="reprint" [disabled]="busy()" (click)="reprint()">Print bill again</button> }
+                @if (!partiallyPaid() && !ledger()?.reservedMinor && !showVerified() && !splitBills().length) {
+                  <button type="button" class="tb-btn" data-action="split-bill" [disabled]="busy()" (click)="openSplit()">Split bill</button>
+                }
+                @if (splitting() && view(); as v) {
+                  <app-bill-split [lines]="splitLines()" [totalMinor]="v.totalMinor" [busy]="busy()"
+                    (cancel)="splitting.set(false)" (confirmEqual)="splitEqual($event)" (confirmItem)="splitItems($event)" />
+                }
+                @if (splitBills().length) {
+                  <button type="button" class="tb-link" data-action="split-list" (click)="stage.set('split')">All split bills</button>
+                }
+              }
+              @case ('split') {
+                <p class="tb-muted">Each split bill is printed and paid on its own. The table stays occupied until every bill is settled.</p>
+                <ul class="tb-split-list" aria-label="Split bills">
+                  @for (bill of splitBills(); track bill.billId) {
+                    <li>
+                      <strong>Bill {{ bill.index }} · {{ bill.billNumber }}</strong>
+                      <span>{{ bill.totalMinor / 100 | currency:'INR' }} · {{ bill.settled || bill.status === 'paid' ? 'Paid' : bill.status === 'partially_paid' ? 'Partially paid' : 'To collect' }}</span>
+                      @if (!bill.settled && bill.status !== 'paid') {
+                        <button type="button" class="tb-btn" [attr.data-split-bill]="bill.billId" (click)="openSplitBill(bill.billId)">Collect this bill</button>
+                      } @else {
+                        <button type="button" class="tb-link" (click)="reprintBill(bill.billId)">Reprint</button>
+                      }
+                    </li>
+                  }
+                </ul>
+                @if (canUndoSplit()) {
+                  <button type="button" class="tb-btn" data-action="undo-split" [disabled]="busy()" (click)="undoSplit()">Undo split</button>
+                }
+                @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
+              }
+              @case ('paid') {
+                <div class="tb-paid" role="status">
+                  <strong>Paid @if (paidTotal() !== null) { {{ paidTotal()! / 100 | currency:'INR' }} }</strong>
+                  @if (lastChange() !== null) { <span>Change {{ lastChange()! / 100 | currency:'INR' }}</span> }
+                  @if (lastTip()) { <span>Tip {{ lastTip() / 100 | currency:'INR' }}</span> }
+                  @if (lastDue()) { <span class="tb-owed">Due Amount {{ lastDue() / 100 | currency:'INR' }} from the customer</span> }
+                  @if (view()?.billNumber; as no) { <span>Bill {{ no }}</span> }
+                </div>
+                @if (freeNote()) { <p class="tb-muted" role="status">{{ freeNote() }}</p> }
+                @if (receiptNote()) { <p class="tb-muted" role="status">{{ receiptNote() }}</p> }
+                @if (billId()) { <button type="button" class="tb-btn" data-action="reprint" [disabled]="busy() || reprinting()" (click)="reprint()">Reprint receipt</button> }
+                @if (justSettled()) {
+                  <button type="button" class="tb-btn tb-primary" data-action="leave" (click)="leaveNow()">Done <kbd>Enter</kbd></button>
+                  <p class="tb-muted">{{ delivery() ? 'Returning to delivery orders…' : takeaway() ? 'Returning to takeaway orders…' : 'Returning to tables…' }}</p>
+                }
+              }
+            }
+          </section>
+        </div>
+      }
+    }
+  `,
+  styles: [`
+    :host { display: block; container-type: inline-size; }
+    .tb-layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr); gap: 20px; align-items: start; }
+    @media (max-width: 720px) { .tb-layout { grid-template-columns: minmax(0, 1fr); } }
+    @container (max-width: 520px) { .tb-layout { grid-template-columns: minmax(0, 1fr); } .tb-cash { position: static; } }
+    .tb-bill, .tb-cash { display: grid; gap: 12px; min-width: 0; }
+    .tb-cash { background: var(--surface-muted, #F5F6FB); border-radius: 14px; padding: 16px; position: sticky; top: 0; }
+    .tb-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .tb-chip { font-size: .8rem; font-weight: 700; border-radius: 999px; padding: 2px 10px; background: var(--status-warning-bg, #FFF4D6); }
+    .tb-chip[data-state='pay'] { background: var(--status-info-bg, #E3ECFF); } .tb-chip[data-state='paid'] { background: var(--status-success-bg, #DDF5E4); }
+    .tb-billno { font-weight: 700; }
+    .tb-due { display: grid; gap: 2px; } .tb-due span { color: var(--ink-secondary, #5E6480); } .tb-due strong { font-size: 2rem; font-variant-numeric: tabular-nums; }
+    .tb-paid { display: grid; gap: 4px; background: var(--status-success-bg, #DDF5E4); color: var(--status-success-ink, #1B7A3D); border-radius: 12px; padding: 12px; }
+    .tb-paid strong { font-size: 1.4rem; }
+    .tb-owed { color: var(--status-warning-ink, #8A5A00); font-weight: 700; }
+    @media (pointer: coarse) { kbd { display: none; } }
+    kbd { font: inherit; font-size: .72rem; opacity: .75; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 6px; }
+    .tb-muted { color: var(--ink-secondary, #5E6480); margin: 0; }
+    .tb-note { background: var(--status-warning-bg); border-radius: 10px; padding: 8px 10px; margin: 0; }
+    .tb-btn { min-height: 48px; border: 1px solid var(--border-strong); border-radius: 12px; background: #fff; font: inherit; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: inherit; padding: 0 16px; }
+    .tb-primary { background: var(--accent-primary, #3B3FB0); color: #fff; border-color: transparent; min-height: 56px; font-size: 1.1rem; }
+    .tb-btn:disabled { opacity: .55; cursor: not-allowed; }
+    .tb-link { background: none; border: 0; padding: 4px 0; font: inherit; color: var(--accent-primary, #3B3FB0); text-decoration: underline; cursor: pointer; justify-self: start; }
+    .tb-tag { display: grid; gap: 8px; border: 1px solid var(--border-subtle, #E3E5EF); border-radius: 12px; background: #fff; padding: 8px 12px; font-weight: 600; }
+    .tb-more summary { cursor: pointer; color: var(--ink-secondary, #5E6480); }
+    .tb-more app-bill-correction { display: block; margin-top: 8px; }
+    .tb-methods { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 6px; }
+    .tb-methods button { min-height: 44px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    .tb-methods button[aria-checked='true'] { background: var(--accent-primary, #3B3FB0); color: #fff; border-color: transparent; }
+    .tb-methods button:disabled { opacity: .55; cursor: not-allowed; }
+    .tb-recorded { display: grid; gap: 4px; }
+    .tb-recorded p { margin: 0; }
+    .tb-split { display: grid; gap: 4px; font-weight: 600; }
+    .tb-split select { min-height: 44px; font: inherit; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 10px; }
+    .tb-shares { margin: 0; padding-left: 1.2rem; }
+    .tb-split-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+    .tb-split-list li { display: grid; gap: 4px; background: #fff; border-radius: 10px; padding: 10px; }
+  `],
+})
+export class TableBillComponent implements OnInit {
+  readonly scope = input.required<TableBillScope>();
+  readonly session = input.required<string>();
+  /** Items still waiting in the device cart, which the bill would not include. */
+  readonly pendingItems = input(0);
+  /** The table this session sits on, freed once the bill is settled. */
+  readonly tableId = input<string | null>(null);
+  readonly guestOrders = inject(GuestOrdersService);
+  /** Orders these guests sent from the table's QR code that nobody has accepted yet. */
+  readonly waitingGuestOrders = computed(() => this.guestOrders.orders().filter(order =>
+    order.sessionId ? order.sessionId === this.session() : !!order.tableId && order.tableId === this.tableId()).length);
+  /** A takeaway token is closed instead of a table once settled. */
+  readonly takeaway = input(false);
+  /** A delivery order is closed instead of a table once settled. */
+  readonly delivery = input(false);
+  /** Coupon chosen on Active bills, applied once the itemised bill is ready. */
+  readonly startCoupon = input<string | null>(null);
+  readonly closed = output<void>();
+  readonly settled = output<void>();
+  /** After a fresh settle, the host should return to the floor or takeaway list. */
+  readonly leave = output<void>();
+
+  private readonly http = inject(HttpClient);
+  private readonly permissions = inject(PermissionService);
+  private readonly tables = inject(LiveTablesService);
+  private readonly printer = inject(ReceiptPrinter);
+  private readonly billRules = inject(BillRulesService);
+  private readonly orders = inject(OrdersService);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly base = environment.apiBaseUrl + '/tenants/current/billing/';
+  private alive = true;
+  constructor() { inject(DestroyRef).onDestroy(() => { this.alive = false; this.clearLeaveTimer(); }); }
+
+  /** Resolves when the first check of the table has finished. */
+  ready: Promise<void> = Promise.resolve();
+  ngOnInit() { this.ready = this.load(); }
+
+  readonly stage = signal<BillStage>('loading');
+  readonly message = signal('');
+  readonly busy = signal(false);
+  readonly estimate = signal<Estimate | null>(null);
+  readonly preview = signal<BillPreview | null>(null);
+  readonly view = signal<BillView | null>(null);
+  readonly detailsNote = signal('');
+  readonly billId = signal<string | null>(null);
+  readonly cash = new CashDesk();
+  readonly digital = new DigitalDesk();
+  readonly ledger = this.cash.ledger;
+  readonly recovery = this.cash.recovery;
+  readonly changeMinor = this.cash.changeMinor;
+  readonly dueMinor = this.cash.dueMinor;
+  readonly payPrefs = signal<PaymentPreferences | null>(null);
+  readonly payMethod = signal<PayMethod>('cash');
+  readonly cardKind = signal<'debit_card' | 'credit_card' | null>(null);
+  readonly otherPay = signal(false);
+  readonly hasVerifiedMethods = computed(() => {
+    const p = this.payPrefs();
+    return p?.upi || p?.creditCard || p?.debitCard || p?.policy?.bankTransfer || p?.policy?.online;
+  });
+  readonly payMethods = computed(() => {
+    const prefs = this.payPrefs();
+    const methods = enabledPayMethods(prefs, this.duesAllowed());
+    return prefs?.available ? methods.filter(m => m !== 'upi' && m !== 'card') : methods;
+  });
+  readonly showVerified = computed(() => this.canCollect() && !!this.dueMinor() &&
+    (!!this.ledger()?.reservedMinor || this.otherPay() || (this.payPrefs()?.available && !this.payMethods().length)));
+  otherLedger(ledger: Ledger | null) {
+    if (!ledger || ledger.billId !== this.billId()) return;
+    this.applyLedger(ledger);
+    if (!ledger.remainingMinor) this.otherPay.set(false);
+  }
+  readonly debitEnabled = computed(() => cardMethods(this.payPrefs()).includes('debit_card'));
+  readonly creditEnabled = computed(() => cardMethods(this.payPrefs()).includes('credit_card'));
+  readonly cardChoice = computed(() => this.payMethod() === 'card' && this.debitEnabled() && this.creditEnabled());
+  readonly digitalSelected = computed(() => (this.payMethod() === 'upi' || this.payMethod() === 'card') && (this.dueMinor() > 0 || !!this.digital.recovery()));
+  readonly splitCount = signal(1);
+  readonly shareCounts = Array.from({ length: 11 }, (_, index) => index + 2);
+  readonly shares = computed(() => equalShares(this.dueMinor(), this.splitCount()));
+  readonly partiallyPaid = computed(() => {
+    const l = this.ledger();
+    return !!l && l.paidMinor > 0 && l.remainingMinor > 0;
+  });
+  methodLabel(m: PayMethod) { return m === 'cash' ? 'Cash' : m === 'card' ? 'Card' : m === 'upi' ? 'UPI' : 'Due Amount'; }
+  paymentLabel(method: number | string | undefined) { return paymentMethodLabel(method); }
+  readonly receiptNote = signal('');
+  readonly freeNote = signal('');
+  readonly lastChange = signal<number | null>(null);
+  readonly lastTip = signal(0);
+  readonly lastDue = signal(0);
+  readonly paidTotal = signal<number | null>(null);
+  /** True only after this screen settled the bill, so reopening a paid bill does not leave on its own. */
+  readonly justSettled = signal(false);
+  readonly reprinting = signal(false);
+  /** The correction panel loads its own data, so it is only built once opened. */
+  readonly splitting = signal(false);
+  readonly splitBills = signal<SplitBillRow[]>([]);
+  readonly canUndoSplit = signal(false);
+  readonly splitOp = signal(crypto.randomUUID());
+  readonly splitLines = computed<SplitChoiceLine[]>(() => (this.preview()?.lines ?? this.view()?.lines.map(l => ({ orderId: '', line: { orderItemId: l.id, itemName: l.name, quantity: l.quantity, totalMinor: l.totalMinor } })) ?? []).map(l => ({
+    orderItemId: l.line.orderItemId, itemName: l.line.itemName, quantity: l.line.quantity, totalMinor: l.line.totalMinor
+  })));
+  readonly correctionOpen = signal(false);
+  readonly correctionLines = computed(() => (this.view()?.lines ?? []).map(l => ({ orderItemId: l.id, itemName: l.name, totalMinor: l.totalMinor })));
+  private leaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private finishReady = false;
+  private leaveQueued = false;
+  private left = false;
+  readonly canCollect = computed(() => this.permissions.hasPermission('payments:collect'));
+  readonly canSettle = computed(() => this.canCollect() && (this.permissions.permissions() as readonly string[]).includes('billing:settle'));
+  /** The discount on the bill being reviewed; sent again with Print bill so the issued bill matches what was shown. */
+  readonly discount = signal<TableDiscount | null>(null);
+  readonly discountNote = signal('');
+  readonly couponCode = signal<string | null>(null);
+  readonly couponNote = signal('');
+  /** The customer tag whose discount is on the bill being reviewed. The server picks the best one and checks it again at issue. */
+  readonly tag = signal<string | null>(null);
+  /** The tag's name, kept while the bill is reviewed so staff can put the discount back after removing or replacing it. */
+  readonly tagOffer = signal<string | null>(null);
+  readonly tagNote = signal('');
+  private tagRemoved = false;
+  /** Loyalty points used as this bill's one discount, sent again at issue; the server checks them under a lock. */
+  readonly points = signal<number | null>(null);
+  readonly pointsOffer = signal<PointsOffer | null>(null);
+  readonly pointsNote = signal('');
+  readonly rules = signal<BillRules | null>(null);
+  readonly unlimitedDiscount = computed(() => { const p = this.permissions.permissions() as readonly string[]; return p.includes('tenant:manage') || p.includes('discounts:apply'); });
+  /** The box is shown to anyone who may give a discount: everyone without a limit, and cashiers whose owner set one. */
+  readonly canDiscount = computed(() => {
+    const r = this.rules();
+    if (this.unlimitedDiscount()) return true;
+    return !!r && (!r.configured || (r.cashierDiscountLimitBps > 0 && r.cashierDiscountCapMinor !== 0));
+  });
+
+  /** Tips and dues go with the one-step settle, so they need settle rights and an API that has it. */
+  readonly tipsAllowed = computed(() => this.canSettle() && !this.oneStepMissing());
+  readonly duesAllowed = computed(() => this.tipsAllowed() && this.rules()?.duesEnabled === true);
+
+  readonly canSettleNow = computed(() => {
+    const l = this.ledger();
+    if (this.stage() !== 'pay' || this.busy() || !l || !this.canCollect() || this.showVerified() || !this.cash.covered()) return false;
+    return l.remainingMinor > 0 || this.canSettle();
+  });
+  readonly canRecordDigital = computed(() => {
+    const l = this.ledger();
+    if (this.stage() !== 'pay' || this.busy() || !l || !this.canCollect() || this.payPrefs()?.available || !this.digitalSelected()) return false;
+    if (l.remainingMinor === 0) return this.canSettle();
+    if (!this.digital.ready()) return false;
+    return this.resolvedDigitalMethod() !== null;
+  });
+
+  // Retry ids are kept until the server answers, so tapping again never asks for or issues two bills.
+  /** Set when the API has no one-step cash settle yet; cash then goes in two calls as before. */
+  private readonly oneStepMissing = signal(false);
+  /** The reason code of the last refused one-step settle, for a precise message. */
+  private refusal: string | null = null;
+  private requestId: string | null = null; private requestOp = crypto.randomUUID(); private issueOp = crypto.randomUUID(); private settleOp = crypto.randomUUID();
+
+  private get options() { const s = this.scope(); return { headers: { 'X-Tenant-Id': s.tenantId, 'X-Outlet-Id': s.outletId } }; }
+  private url(path: string) { return this.base + 'sessions/' + encodeURIComponent(this.session()) + '/' + path; }
+  private get<T>(path: string) { return firstValueFrom(this.http.get<T>(this.url(path), this.options).pipe(timeout(15000))); }
+  private post<T>(path: string, body: unknown) { return firstValueFrom(this.http.post<T>(this.url(path), body, this.options).pipe(timeout(15000))); }
+  private billUrl(billId: string, tail: string) { return this.base + 'bills/' + encodeURIComponent(billId) + '/' + tail; }
+  private fail(e: unknown, fallback: string): string {
+    if (e instanceof HttpErrorResponse) {
+      const code = (e.error as { code?: unknown } | null)?.code;
+      if (typeof code === 'string' && BILL_BLOCKERS[code]) return BILL_BLOCKERS[code];
+      if (e.status === 403) return 'You do not have permission to bill this table.';
+      if (e.status === 503) return 'Table billing is not switched on for this outlet.';
+    }
+    return fallback;
+  }
+
+  // ---- keyboard ----
+  onKey(e: KeyboardEvent) {
+    if (e.key === 'F7' && this.stage() === 'review') { e.preventDefault(); void this.printBill(true); }
+    if (this.justSettled() && this.stage() === 'paid' && (e.key === 'Enter' || e.key === 'Escape')) {
+      e.preventDefault();
+      this.leaveNow();
+    }
+  }
+
+  /** Leaves after settle once printing has started and the table-free result is on screen. */
+  leaveNow() {
+    if (!this.justSettled() || this.left) return;
+    if (!this.finishReady || this.reprinting()) { this.leaveQueued = true; return; }
+    this.left = true;
+    this.clearLeaveTimer();
+    this.leave.emit();
+  }
+  private focus(selector: string) {
+    setTimeout(() => { const el = this.host.nativeElement.querySelector<HTMLElement>(selector); if (el && !(el as HTMLButtonElement).disabled) el.focus(); });
+  }
+
+  setPrintOnSettle(on: boolean) { this.cash.setPrintOnSettle(on); }
+
+  /** Keep the paid confirmation on screen while a manager is recording a correction. */
+  onCorrectionToggle(open: boolean) {
+    this.correctionOpen.set(open);
+    if (open) { this.clearLeaveTimer(); return; }
+    if (this.justSettled() && this.finishReady && !this.left) this.armLeave();
+  }
+
+  choosePay(method: PayMethod) {
+    if (this.busy() || this.recovery() || this.digital.recovery() || !this.canCollect()) return;
+    if (!this.payMethods().includes(method)) return;
+    this.payMethod.set(method);
+    this.message.set('');
+    if (method === 'cash' || method === 'due') {
+      this.cash.setMode(method);
+      if (method === 'cash') this.prefillShare();
+      this.focus(method === 'cash' ? '[data-cash-amount]' : '[data-tender]');
+      return;
+    }
+    this.digital.ledger.set(this.ledger());
+    this.prefillShare();
+    if (method === 'card') this.syncCardKind();
+    this.focus(method === 'card' && this.cardChoice() && !this.cardKind() ? '[data-card]' : '[data-amount]');
+  }
+
+  selectShares(count: number) {
+    if (this.busy() || this.recovery() || this.digital.recovery() || !this.canCollect()) return;
+    const remaining = this.dueMinor();
+    const next = count === 1 ? remaining : equalShares(remaining, count)[0];
+    if (!next) return;
+    this.splitCount.set(count);
+    this.cash.prefillAmount(next);
+    this.digital.prefill(next);
+    this.cash.setTender(next);
+  }
+
+  clearSplit() {
+    if (this.recovery() || this.digital.recovery()) return;
+    this.splitCount.set(1);
+  }
+
+  private nextShareMinor() {
+    const remaining = this.dueMinor();
+    return this.splitCount() > 1 ? (equalShares(remaining, this.splitCount())[0] ?? remaining) : remaining;
+  }
+
+  private prefillShare() {
+    const next = this.nextShareMinor();
+    this.cash.prefillAmount(next);
+    this.digital.prefill(next);
+  }
+
+  private afterPartPayment() {
+    this.splitCount.set(this.dueMinor() > 0 ? Math.max(1, this.splitCount() - 1) : 1);
+    this.prefillShare();
+  }
+
+  private syncCardKind() {
+    const kinds = cardMethods(this.payPrefs());
+    if (this.cardKind() && kinds.includes(this.cardKind()!)) return;
+    this.cardKind.set(kinds.length === 1 ? kinds[0] : null);
+  }
+
+  private resolvedDigitalMethod(): DigitalMethod | null {
+    if (this.digital.recovery()) return this.digital.recovery()!.method;
+    if (this.payMethod() === 'upi') return this.payPrefs()?.upi === false ? null : 'upi';
+    if (this.payMethod() !== 'card') return null;
+    const kinds = cardMethods(this.payPrefs());
+    if (this.cardKind() && kinds.includes(this.cardKind()!)) return this.cardKind();
+    return kinds.length === 1 ? kinds[0] : null;
+  }
+
+  private ensurePayMethod() {
+    const methods = this.payMethods();
+    if (!methods.length) return;
+    if (!methods.includes(this.payMethod())) this.choosePay(methods[0]);
+    else if (this.payMethod() === 'card') this.syncCardKind();
+  }
+
+  private applyLedger(ledger: CashLedger) {
+    this.ledger.set(ledger);
+    this.digital.ledger.set(ledger);
+    if (ledger.remainingMinor > 0) this.prefillShare();
+  }
+
+  // ---- reading the table ----
+  /** Reads where this table is in the billing steps and shows the matching one. A table that is ready goes straight to the itemised bill. */
+  async load() {
+    await this.check();
+    if (this.alive && this.stage() === 'review' && !this.preview()) await this.review();
+  }
+
+  private async check() {
+    if (this.busy()) return;
+    this.busy.set(true); this.message.set(''); this.preview.set(null); this.view.set(null);
+    if (this.stage() !== 'blocked' && this.stage() !== 'error') this.stage.set('loading');
+    try {
+      const status = await this.get<Status>('bill-request');
+      if (!this.alive) return;
+      this.splitBills.set(status.splitBills ?? []);
+      this.canUndoSplit.set(!!status.canUndoSplit);
+      if (status.splitBills?.length) {
+        this.stage.set('split');
+        const open = status.splitBills.find(b => !b.settled) ?? status.splitBills[0];
+        this.billId.set(open.billId);
+        void this.loadDetails(open.billId);
+        return;
+      }
+      if (status.status === 'settled') { this.billId.set(status.billId); this.stage.set('paid'); if (status.billId) void this.loadDetails(status.billId); return; }
+      if (status.status === 'issued' && status.billId) { await this.openBill(status.billId); return; }
+      if (this.pendingItems() > 0) { this.message.set('You have items in the cart that are not sent yet. Send or clear them before billing.'); this.stage.set('blocked'); return; }
+      const estimate = await this.get<Estimate>('estimate');
+      if (!this.alive) return;
+      this.estimate.set(estimate);
+      if (status.status === 'waiting') { this.message.set(BILL_BLOCKERS['unserved']); this.stage.set('blocked'); return; }
+      if (estimate.draftSubtotalMinor > 0) { this.message.set(BILL_BLOCKERS['draft']); this.stage.set('blocked'); return; }
+      if (!estimate.confirmedPayableMinor) { this.message.set(BILL_BLOCKERS['empty']); this.stage.set('blocked'); return; }
+      this.stage.set('review');
+    } catch (e) {
+      if (!this.alive) return;
+      if (e instanceof HttpErrorResponse && (e.status === 404 || ([403, 503].includes(e.status) && await this.openedTheOldWay()))) { this.stage.set('old'); return; }
+      if (!this.alive) return;
+      this.message.set(this.fail(e, 'Could not check the table. Try again.')); this.stage.set('error');
+    } finally { if (this.alive) this.busy.set(false); }
+  }
+
+  /** When the table bill check is switched off or not allowed, the table's orders still say how it is billed. */
+  private async openedTheOldWay() {
+    try { return (await firstValueFrom(this.orders.list(this.scope(), this.session(), 0, 1).pipe(timeout(15000)))).billingMode !== 'session'; }
+    catch { return false; }
+  }
+
+  /** An issued bill: read what is still owed, and any cash payment this device started but did not see confirmed. */
+  private async openBill(billId: string) {
+    const ledger = await firstValueFrom(this.http.get<Ledger>(this.billUrl(billId, 'payments'), this.options).pipe(timeout(15000)));
+    if (!this.alive) return;
+    this.otherPay.set(false);
+    this.billId.set(billId); this.applyLedger(ledger as CashLedger);
+    const key = cashAttemptKey(this.scope(), billId);
+    this.cash.restore(key, ledger as CashLedger); this.digital.restore(key, ledger as CashLedger);
+    this.restorePayMethod();
+    this.stage.set('pay'); this.focus(this.digital.recovery() ? '[data-amount]' : this.payMethod() === 'cash' ? '[data-cash-amount]' : '[data-tender]');
+    void this.loadDetails(billId); void this.loadRules(); void this.loadPayMethods();
+  }
+
+  private restorePayMethod() {
+    const pending = this.digital.recovery();
+    if (pending) { this.payMethod.set(pending.method === 'upi' ? 'upi' : 'card'); this.cardKind.set(pending.method === 'upi' ? this.cardKind() : pending.method); return; }
+    if (this.cash.mode() === 'due') this.payMethod.set('due');
+  }
+
+  /** The issued bill's lines and number, from its receipt. Not needed to take cash, so a failure only leaves a note. */
+  private async loadDetails(billId: string) {
+    try {
+      const r = await this.fetchReceipt(billId);
+      if (!this.alive) return;
+      this.view.set(billView(r.bill.lines, r.bill.totals, r.bill.billNumber, r.bill.issuedAt, r.bill.couponCode ?? null, r.bill.customerTagName ?? null, r.bill.pointsUsed ?? null));
+      if (this.stage() === 'paid' && this.paidTotal() === null) this.paidTotal.set(r.paidMinor);
+    } catch { if (this.alive) this.detailsNote.set('Bill details could not be loaded. The amount to collect above is correct.'); }
+  }
+
+  private fetchReceipt(billId: string) {
+    return firstValueFrom(this.http.get<Receipt>(this.billUrl(billId, 'receipt'), this.options).pipe(timeout(15000)));
+  }
+
+  /** Asks for the table bill at the amount just read, then shows exactly what will be billed. */
+  async review() {
+    const estimate = this.estimate();
+    if (!estimate || this.busy()) return;
+    this.busy.set(true); this.message.set('');
+    try {
+      const receipt = await this.post<Receipt0>('bill-request', { operationId: this.requestOp, expectedRevision: estimate.revision });
+      this.requestId = receipt.requestId;
+      if (receipt.status === 'waiting') { this.message.set(BILL_BLOCKERS['unserved']); this.stage.set('blocked'); return; }
+      this.discount.set(null); this.discountNote.set(''); this.couponCode.set(null); this.couponNote.set('');
+      void this.loadRules();
+      if (this.guestOrders.enabled()) void this.guestOrders.refresh();
+      this.tag.set(null); this.tagNote.set(''); this.points.set(null); this.pointsNote.set('');
+      if (!this.tagRemoved) this.tagOffer.set(null);
+      const preview = await this.post<BillPreview>('preview', { requestId: receipt.requestId, expectedRevision: estimate.revision, autoTagDiscount: !this.tagRemoved });
+      if (!this.alive) return;
+      this.showPreview(preview, null);
+      this.focus('[data-action="print-bill"]');
+    } catch (e) {
+      if (!this.alive) return;
+      this.requestOp = crypto.randomUUID();
+      this.message.set(this.fail(e, 'Could not prepare the bill. Check the table and try again.'));
+      if (e instanceof HttpErrorResponse && e.status === 409) { this.stage.set('blocked'); }
+    } finally { if (this.alive) this.busy.set(false); }
+    const pending = this.startCoupon();
+    if (this.alive && pending && this.stage() === 'review' && this.preview() && !this.couponCode()) await this.applyCoupon(pending);
+  }
+
+  /** The owner's limit, shown next to the discount box. The server enforces it either way, so a failure only hides the box for cashiers. */
+  private async loadRules() {
+    if (this.rules()) return;
+    try {
+      const r = await this.billRules.get();
+      if (this.alive && r && typeof r.cashierDiscountLimitBps === 'number') this.rules.set(r);
+    } catch { /* cashiers then see no discount box; owners still do */ }
+    if (this.alive) this.ensurePayMethod();
+  }
+
+  /** Outlet methods for collection. If the list cannot be read, keep Cash and still offer Card and UPI. */
+  private async loadPayMethods() {
+    if (!this.canCollect()) return;
+    try {
+      const p = await firstValueFrom(this.http.get<PaymentPreferences>(environment.apiBaseUrl + '/tenants/current/payment-preferences/collection', this.options).pipe(timeout(15000)));
+      if (!this.alive) return;
+      if (!p || ![p.cash, p.upi, p.debitCard, p.creditCard].every(v => typeof v === 'boolean')) throw new Error('prefs');
+      this.payPrefs.set(p);
+    } catch {
+      if (this.alive && !this.payPrefs()) this.payPrefs.set({ cash: true, upi: true, debitCard: true, creditCard: true });
+    }
+    if (this.alive) this.ensurePayMethod();
+  }
+
+  /** Previews the same bill again with the new discount (or none). The bill is not issued until Print bill. */
+  async applyDiscount(next: TableDiscount | null) {
+    await this.previewDiscount(next, null, 'discount');
+  }
+
+  /** Puts the customer's best tag discount on the bill, in place of any other discount. */
+  async applyTagDiscount() {
+    await this.previewDiscount(null, null, 'tag', true);
+  }
+
+  /** Anyone who can bill may take it off. It then stays off while this bill is open. */
+  async removeTagDiscount() {
+    await this.previewDiscount(null, null, 'tag');
+    if (!this.tag()) this.tagRemoved = true;
+  }
+
+  /** Points take the place of any other discount: a bill takes only one. */
+  async usePoints(points: number) {
+    await this.previewDiscount(null, null, 'points', false, points);
+  }
+
+  async removePoints() {
+    await this.previewDiscount(null, null, 'points');
+  }
+
+  /** Shows a preview, with the tag discount the server put on it. */
+  private showPreview(preview: BillPreview, coupon: string | null) {
+    this.tag.set(preview.customerTagId ?? null);
+    this.points.set(preview.pointsUsed ?? null); this.pointsOffer.set(preview.pointsOffer ?? null);
+    if (preview.customerTagId) { this.tagOffer.set(preview.customerTagName ?? 'Customer'); this.tagRemoved = false; }
+    this.preview.set(preview);
+    this.view.set(billView(preview.lines.map(l => l.line), preview.totals, null, null, preview.couponCode ?? coupon, preview.customerTagName ?? null, preview.pointsUsed ?? null));
+  }
+
+  async applyCoupon(raw: string) {
+    const estimate = this.estimate();
+    const preview = this.preview();
+    if (this.stage() !== 'review' || !estimate || !preview || !this.requestId || this.busy()) return;
+    this.couponNote.set(''); this.discountNote.set('');
+    if (!couponCodeOk(raw)) { this.couponNote.set('Enter a valid coupon code.'); return; }
+    this.busy.set(true);
+    try {
+      const offer = await firstValueFrom(this.orders.coupon(this.scope(), raw).pipe(timeout(15000)));
+      if (!this.alive) return;
+      const subtotal = preview.totals.subtotalMinor ?? preview.totals.taxableMinor;
+      if (offer.minSubtotalMinor > subtotal) { this.couponNote.set('This bill is below the coupon minimum.'); return; }
+      this.busy.set(false);
+      await this.previewDiscount(couponDiscount(offer), offer.code, 'coupon');
+    } catch (e) {
+      if (this.alive) this.couponNote.set(couponLookupMessage(e));
+    } finally { if (this.alive) this.busy.set(false); }
+  }
+
+  async removeCoupon() {
+    await this.previewDiscount(null, null, 'coupon');
+  }
+
+  private previewBody(discount: TableDiscount | null, couponCode: string | null) {
+    const estimate = this.estimate()!;
+    return couponCode
+      ? { requestId: this.requestId, expectedRevision: estimate.revision, discount, couponCode }
+      : { requestId: this.requestId, expectedRevision: estimate.revision, discount };
+  }
+
+  private async previewDiscount(next: TableDiscount | null, coupon: string | null, source: 'discount' | 'coupon' | 'tag' | 'points', useTag = false, redeemPoints: number | null = null) {
+    const estimate = this.estimate();
+    if (this.stage() !== 'review' || !estimate || !this.requestId || this.busy()) return;
+    this.busy.set(true);
+    this.tagNote.set(''); this.pointsNote.set('');
+    if (source !== 'coupon') { this.discountNote.set(''); this.message.set(''); this.couponNote.set(''); }
+    try {
+      const preview = await this.post<BillPreview>('preview', { ...this.previewBody(next, coupon), ...(useTag ? { autoTagDiscount: true } : {}), ...(redeemPoints ? { redeemPoints } : {}) });
+      if (!this.alive) return;
+      this.discount.set(next); this.couponCode.set(coupon); this.couponNote.set(''); this.issueOp = crypto.randomUUID();
+      this.showPreview(preview, coupon);
+      if (useTag && !this.tag()) this.tagNote.set('This customer no longer gets a tag discount on this bill.');
+    } catch (e) {
+      if (!this.alive) return;
+      const code = e instanceof HttpErrorResponse ? (e.error as { code?: unknown } | null)?.code : null;
+      const couponCode = typeof code === 'string' ? code : null;
+      if (source === 'coupon' || (couponCode && couponCode.startsWith('coupon'))) this.couponNote.set(couponPreviewMessage(couponCode, couponLookupMessage(e)));
+      else if (source === 'tag') this.tagNote.set(this.fail(e, 'Could not change the discount. Try again.'));
+      else if (source === 'points') this.pointsNote.set(this.fail(e, 'Could not change the points. Try again.'));
+      else if (code === 'discount_over_limit') this.discountNote.set('This discount is above your limit. Ask the owner, or someone with discount rights, to give it.');
+      else if (e instanceof HttpErrorResponse && e.status === 400) this.discountNote.set('This discount cannot be applied. It may be larger than the bill.');
+      else if (e instanceof HttpErrorResponse && e.status === 409) { this.message.set(this.fail(e, 'The table changed. Check it again.')); this.preview.set(null); this.view.set(null); this.stage.set('blocked'); }
+      else this.discountNote.set(this.fail(e, 'Could not apply the discount. Try again.'));
+    } finally { if (this.alive) this.busy.set(false); }
+  }
+
+  // ---- Print bill ----
+  /** Issues the bill and, when asked, prints it in the same tap. The print window opens first so the browser allows it. */
+  async printBill(print: boolean) {
+    const preview = this.preview();
+    if (this.stage() !== 'review' || !preview || !this.requestId || this.busy()) return;
+    const target = print ? this.printer.open() : null;
+    this.busy.set(true); this.message.set(''); this.receiptNote.set('');
+    try {
+      const issueBody = this.tag()
+        ? { requestId: this.requestId, operationId: this.issueOp, previewFingerprint: preview.previewFingerprint, customerTagId: this.tag() }
+        : this.points()
+        ? { requestId: this.requestId, operationId: this.issueOp, previewFingerprint: preview.previewFingerprint, redeemPoints: this.points() }
+        : this.couponCode()
+        ? { requestId: this.requestId, operationId: this.issueOp, previewFingerprint: preview.previewFingerprint, discount: this.discount(), couponCode: this.couponCode() }
+        : { requestId: this.requestId, operationId: this.issueOp, previewFingerprint: preview.previewFingerprint, discount: this.discount() };
+      const bill = await this.post<BillPreview & { billId: string }>('issue', issueBody);
+      if (!this.alive) return;
+      this.billId.set(bill.billId);
+      this.view.set(billView((bill.lines ?? []).map(l => l.line), bill.totals ?? preview.totals, bill.billNumber ?? null, bill.issuedAt ?? null, bill.couponCode ?? this.couponCode(), bill.customerTagName ?? preview.customerTagName ?? null, bill.pointsUsed ?? preview.pointsUsed ?? null));
+      if (!(bill.lines ?? []).length) this.view.set(billView(preview.lines.map(l => l.line), preview.totals, bill.billNumber ?? null, bill.issuedAt ?? null, preview.couponCode ?? this.couponCode(), preview.customerTagName ?? null, preview.pointsUsed ?? null));
+      this.ledger.set(null); this.stage.set('pay');
+      void this.afterIssue(bill.billId, target, print);
+    } catch (e) {
+      this.printer.close(target);
+      if (!this.alive) return;
+      if (e instanceof HttpErrorResponse && e.status >= 400 && e.status < 500) this.issueOp = crypto.randomUUID();
+      this.message.set(this.fail(e, 'No answer from the server. Tap Print bill again; it will not issue twice.'));
+      if (e instanceof HttpErrorResponse && e.status === 409) { this.preview.set(null); this.view.set(null); this.stage.set('blocked'); }
+    } finally { if (this.alive) this.busy.set(false); }
+  }
+
+  private async afterIssue(billId: string, target: PrintTarget | null, print: boolean) {
+    try {
+      const ledger = await firstValueFrom(this.http.get<Ledger>(this.billUrl(billId, 'payments'), this.options).pipe(timeout(15000)));
+      if (!this.alive) return;
+      this.applyLedger(ledger as CashLedger); this.focus('[data-cash-amount]');
+      void this.loadPayMethods();
+    } catch {
+      if (this.alive) this.message.set('Could not read the bill balance. Close and reopen Bill to take cash.');
+    }
+    if (print) await this.printReceipt(billId, target);
+  }
+
+  /** Prints the receipt into a window opened in the tap. Printing never changes the bill. */
+  private async printReceipt(billId: string, target: PrintTarget | null) {
+    if (!target) { this.receiptNote.set('Printing could not start on this device, so nothing printed. Tap Reprint to try again.'); return; }
+    try {
+      const r = await this.fetchReceipt(billId);
+      const total = this.ledger()?.totalMinor ?? r.bill?.totals?.totalMinor;
+      if (!validReceipt(r, billId, total)) throw new Error('receipt');
+      this.printer.print(target, r);
+      if (this.alive) this.receiptNote.set('');
+    } catch {
+      this.printer.close(target);
+      if (this.alive) this.receiptNote.set('The receipt could not be printed. The bill is safe; tap Reprint to try again.');
+    }
+  }
+
+  async reprint() {
+    const billId = this.billId();
+    if (!billId || this.busy() || this.reprinting()) return;
+    this.reprinting.set(true);
+    this.clearLeaveTimer();
+    try { await this.printReceipt(billId, this.printer.open()); }
+    finally {
+      if (this.alive) {
+        this.reprinting.set(false);
+        if (this.leaveQueued) this.leaveNow();
+        else if (this.justSettled() && this.finishReady && !this.left) this.armLeave();
+      }
+    }
+  }
+
+  // ---- Settle ----
+  /** Records the cash handed over, closes the bill, then prints the receipt and frees the table. */
+  async settleCash() {
+    const billId = this.billId(), start = this.ledger();
+    if (!billId || !start || !this.canSettleNow()) return;
+    const target = this.cash.printOnSettle() ? this.printer.open() : null;
+    this.busy.set(true); this.message.set(''); this.receiptNote.set('');
+    let current = start, change: number | null = null, paid = false;
+    try {
+      let settledWithCash = false;
+      if (current.remainingMinor > 0) {
+        const key = cashAttemptKey(this.scope(), billId);
+        const read = () => firstValueFrom(this.http.get<CashLedger>(this.billUrl(billId, 'payments'), this.options).pipe(timeout(15000)));
+        const pay = (a: CashAttempt) => firstValueFrom(this.http.post(this.billUrl(billId, 'payments'), a, this.options).pipe(timeout(15000)));
+        // One step: the server records the cash and settles together, so a dropped connection never leaves the bill paid but open.
+        // A payment this device started the old way (no settle id) is finished the old way.
+        const pending = this.recovery();
+        const partCash = this.cash.mode() === 'cash' && (pending ? pending.amountMinor < current.remainingMinor && !pending.settleOperationId : this.cash.partPayment());
+        const oneStep = !partCash && this.canSettle() && !this.oneStepMissing() && (!pending || !!pending.settleOperationId);
+        const extras = this.cash.mode() === 'due' || !!this.cash.tipMinor();
+        this.refusal = null;
+        const together = (a: CashAttempt) => firstValueFrom(this.http.post(this.url('settle-cash'), {
+          billId, expectedBillVersion: a.expectedVersion, paymentOperationId: a.operationId,
+          amountMinor: a.amountMinor, cashTenderedMinor: a.cashTenderedMinor, settleOperationId: a.settleOperationId,
+          tipMinor: a.tipMinor ?? 0, dueMinor: a.dueMinor ?? 0, dueOperationId: a.dueOperationId ?? null,
+        }, this.options).pipe(timeout(20000))).catch((e: unknown) => {
+          // An API without the one-step call answers 404 or 405: nothing was recorded, so fall back to two calls.
+          if (e instanceof HttpErrorResponse && (e.status === 404 || e.status === 405)) this.oneStepMissing.set(true);
+          const code = e instanceof HttpErrorResponse ? (e.error as { code?: unknown } | null)?.code : null;
+          this.refusal = typeof code === 'string' ? code : null;
+          throw e;
+        });
+        let outcome = oneStep ? await this.cash.record(key, together, read, crypto.randomUUID()) : extras ? { kind: 'invalid' as const } : await this.cash.record(key, pay, read);
+        if (oneStep && outcome.kind === 'refused' && this.oneStepMissing()) outcome = extras ? { kind: 'invalid' as const } : await this.cash.record(key, pay, read);
+        else if (oneStep && outcome.kind === 'recorded') settledWithCash = true;
+        if (!this.alive) return;
+        if (outcome.kind !== 'recorded') {
+          this.printer.close(target);
+          if (outcome.kind === 'refused') { this.message.set(SETTLE_REFUSALS[this.refusal ?? ''] ?? 'The server did not record this payment. Check the amount and try again.'); await this.reloadLedger(billId); }
+          else if (outcome.kind === 'unknown') this.message.set('No answer from the server. Tap Settle again to finish this same payment; it will not be recorded twice. Do not collect cash again.');
+          else if (outcome.kind === 'storage') this.message.set('This device cannot save the payment safely, so nothing was sent. Free some browser storage and try again.');
+          else this.message.set(extras && (this.oneStepMissing() || !this.canSettle())
+            ? 'Tips and Due Amount need settle rights and the updated server. Remove the tip or choose Cash, then settle.'
+            : 'Check the amounts and try again.');
+          return;
+        }
+        current = outcome.ledger; change = outcome.changeMinor;
+        this.applyLedger(current);
+        this.lastTip.set(outcome.tipMinor ?? 0); this.lastDue.set(outcome.dueMinor ?? 0);
+        if (current.remainingMinor > 0) {
+          this.printer.close(target);
+          this.afterPartPayment();
+          this.focus('[data-cash-amount]');
+          return;
+        }
+      }
+      paid = true;
+      await this.closePaidBill(billId, current, change, target, settledWithCash, 'Cash recorded. Someone with settle rights needs to close this bill.');
+    } catch (e) {
+      this.printer.close(target);
+      if (!this.alive) return;
+      if (e instanceof HttpErrorResponse && e.status === 409) this.settleOp = crypto.randomUUID();
+      this.message.set(paid
+        ? 'The cash is recorded, but the bill could not be closed. Tap Close bill to try again. Do not collect cash again.'
+        : 'Could not check the payment. Tap Settle again; it will not be recorded twice. Do not collect cash again.');
+      if (paid) await this.reloadLedger(billId);
+    } finally { if (this.alive) this.busy.set(false); }
+  }
+
+  /** Records a UPI or card payment. A part payment leaves the remaining balance; a full payment closes the bill. */
+  async recordDigital() {
+    const billId = this.billId(), start = this.ledger(), method = this.resolvedDigitalMethod();
+    if (!billId || !start || !this.canRecordDigital()) return;
+    if (start.remainingMinor === 0) { await this.settleCash(); return; }
+    if (!method) { this.message.set('Choose debit card or credit card.'); return; }
+    const full = (this.digital.amountMinor() ?? 0) >= start.remainingMinor;
+    const target = full && this.cash.printOnSettle() ? this.printer.open() : null;
+    this.busy.set(true); this.message.set(''); this.receiptNote.set('');
+    let paid = false;
+    try {
+      const key = cashAttemptKey(this.scope(), billId);
+      const read = () => firstValueFrom(this.http.get<CashLedger>(this.billUrl(billId, 'payments'), this.options).pipe(timeout(15000)));
+      const pay = (a: { operationId: string; expectedVersion: number; method: DigitalMethod; amountMinor: number; cashTenderedMinor: null }) =>
+        firstValueFrom(this.http.post(this.billUrl(billId, 'payments'), a, this.options).pipe(timeout(15000)));
+      const outcome = await this.digital.record(key, method, pay, read);
+      if (!this.alive) return;
+      if (outcome.kind !== 'recorded') {
+        this.printer.close(target);
+        if (outcome.kind === 'refused') { this.message.set('The server did not record this payment. Check the amount and try again.'); await this.reloadLedger(billId); }
+        else if (outcome.kind === 'unknown') this.message.set('No answer from the server. Tap Record payment again to finish this same payment; it will not be recorded twice. Do not collect again.');
+        else if (outcome.kind === 'storage') this.message.set('This device cannot save the payment safely, so nothing was sent. Free some browser storage and try again.');
+        else this.message.set('Check the amount and try again.');
+        return;
+      }
+      this.applyLedger(outcome.ledger);
+      if (outcome.ledger.remainingMinor > 0) {
+        this.printer.close(target);
+        this.afterPartPayment();
+        this.focus('[data-amount]');
+        return;
+      }
+      paid = true;
+      await this.closePaidBill(billId, outcome.ledger, null, target, false, 'Payment recorded. Someone with settle rights needs to close this bill.');
+    } catch (e) {
+      this.printer.close(target);
+      if (!this.alive) return;
+      if (e instanceof HttpErrorResponse && e.status === 409) this.settleOp = crypto.randomUUID();
+      this.message.set(paid
+        ? 'The payment is recorded, but the bill could not be closed. Tap Close bill to try again. Do not collect again.'
+        : 'Could not check the payment. Tap Record payment again; it will not be recorded twice. Do not collect again.');
+      if (paid) await this.reloadLedger(billId);
+    } finally { if (this.alive) this.busy.set(false); }
+  }
+
+  private async closePaidBill(billId: string, current: CashLedger, change: number | null, target: PrintTarget | null, settledAlready: boolean, needSettle: string) {
+    if (!settledAlready) {
+      if (!this.canSettle()) { this.printer.close(target); this.message.set(needSettle); return; }
+      await this.post('settle', { billId, expectedBillVersion: current.version, operationId: this.settleOp });
+    }
+    if (!this.alive) return;
+    this.lastChange.set(change); this.paidTotal.set(current.totalMinor);
+    if (this.splitBills().some(b => b.billId !== billId && !b.settled && b.status !== 'paid')) {
+      this.printer.close(target);
+      this.stage.set('split');
+      this.busy.set(false);
+      await this.refreshSplit();
+      return;
+    }
+    this.justSettled.set(true); this.finishReady = false; this.leaveQueued = false; this.left = false;
+    this.stage.set('paid'); this.settled.emit();
+    void this.finish(billId, target);
+  }
+
+  openSplit() { this.splitting.set(true); this.message.set(''); }
+
+  async splitEqual(count: number) {
+    await this.runSplit({ kind: 'equal', count });
+  }
+
+  async splitItems(assignments: SplitAssignment[]) {
+    await this.runSplit({ kind: 'item', count: Math.max(...assignments.map(a => a.billIndex)) + 1, assignments });
+  }
+
+  private async runSplit(body: { kind: 'equal' | 'item'; count: number; assignments?: SplitAssignment[] }) {
+    if (this.busy()) return;
+    this.busy.set(true); this.message.set('');
+    try {
+      const payload = this.billId()
+        ? { operationId: this.splitOp(), billId: this.billId(), ...body }
+        : { operationId: this.splitOp(), requestId: this.requestId, expectedRevision: this.estimate()?.revision, discount: this.discount(), couponCode: this.couponCode(), customerTagId: this.tag(), ...(this.points() ? { redeemPoints: this.points() } : {}), ...body };
+      await this.post('split', payload);
+      this.splitting.set(false);
+      this.splitOp.set(crypto.randomUUID());
+      await this.refreshSplit();
+    } catch (e) {
+      this.splitOp.set(crypto.randomUUID());
+      this.message.set(this.fail(e, 'Could not split the bill. Try again.'));
+    } finally { if (this.alive) this.busy.set(false); }
+  }
+
+  async openSplitBill(billId: string) {
+    this.busy.set(true);
+    try { await this.openBill(billId); }
+    finally { if (this.alive) this.busy.set(false); }
+  }
+
+  async reprintBill(billId: string) {
+    this.billId.set(billId);
+    await this.reprint();
+  }
+
+  async undoSplit() {
+    if (this.busy() || !this.canUndoSplit()) return;
+    this.busy.set(true); this.message.set('');
+    try {
+      await this.post('split/undo', { operationId: crypto.randomUUID() });
+      this.splitBills.set([]);
+      this.canUndoSplit.set(false);
+      this.busy.set(false);
+      await this.load();
+    } catch (e) {
+      this.message.set(this.fail(e, 'Could not undo the split. A split bill may already have a payment.'));
+    } finally { if (this.alive) this.busy.set(false); }
+  }
+
+  private async refreshSplit() {
+    const status = await this.get<Status>('bill-request');
+    if (!this.alive) return;
+    this.splitBills.set(status.splitBills ?? []);
+    this.canUndoSplit.set(!!status.canUndoSplit);
+    this.stage.set(status.splitBills?.length ? 'split' : this.stage());
+  }
+
+  private async reloadLedger(billId: string) {
+    try {
+      const l = await firstValueFrom(this.http.get<CashLedger>(this.billUrl(billId, 'payments'), this.options).pipe(timeout(15000)));
+      if (this.alive && validCashLedger(l, billId)) this.applyLedger(l);
+    } catch { /* the message already says what to do */ }
+  }
+
+  private async finish(billId: string, target: PrintTarget | null) {
+    if (target) await this.printReceipt(billId, target);
+    await this.freeTable();
+    if (this.alive && this.justSettled()) { this.settled.emit(); this.armLeave(); }
+  }
+
+  private armLeave() {
+    this.finishReady = true;
+    this.focus('[data-action="leave"]');
+    if (this.leaveQueued) { this.leaveNow(); return; }
+    this.clearLeaveTimer();
+    this.leaveTimer = setTimeout(() => this.leaveNow(), RETURN_AFTER_SETTLE_MS);
+  }
+
+  private clearLeaveTimer() {
+    if (this.leaveTimer !== null) { clearTimeout(this.leaveTimer); this.leaveTimer = null; }
+  }
+
+  /** Frees the table (or closes the takeaway token) once its bill is settled. */
+  private async freeTable() {
+    const s = this.scope();
+    try {
+      if (this.delivery()) {
+        await firstValueFrom(this.tables.closeDelivery(s, this.session()).pipe(timeout(15000)));
+        if (this.alive) this.freeNote.set('Delivery closed.');
+        return;
+      }
+      if (this.takeaway()) {
+        await firstValueFrom(this.tables.closeTakeaway(s, this.session()).pipe(timeout(15000)));
+        if (this.alive) this.freeNote.set('Token closed.');
+        return;
+      }
+      const tableId = this.tableId();
+      if (!tableId) return;
+      if (!this.permissions.hasPermission('tables:manage')) { if (this.alive) this.freeNote.set('Ask someone with table access to free this table.'); return; }
+      const table = await firstValueFrom(this.tables.getOne(s.tenantId, s.outletId, tableId).pipe(timeout(15000)));
+      if (table?.status !== 'occupied' || table.sessionId !== this.session()) return;
+      if (this.splitBills().some(b => !b.settled && b.status !== 'paid')) {
+        if (this.alive) this.freeNote.set('The table stays occupied until every split bill is settled.');
+        return;
+      }
+      await firstValueFrom(this.tables.change(s.tenantId, s.outletId, tableId, 'close', table.version).pipe(timeout(15000)));
+      if (this.alive) this.freeNote.set('Table freed.');
+    } catch {
+      if (this.alive) this.freeNote.set(this.delivery() ? 'Bill closed. Close the delivery from the delivery list.' : this.takeaway() ? 'Bill closed. Close the token from the takeaway list.' : 'Bill closed. Free the table from the floor.');
+    }
+  }
+}

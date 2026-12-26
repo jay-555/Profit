@@ -1,42 +1,98 @@
-# See https://docs.github.com/get-started/getting-started-with-git/ignoring-files for more about ignoring files.
-
-# Compiled output
-/dist
-/tmp
-/out-tsc
-/bazel-out
-
-# Node
-/node_modules
-npm-debug.log
-yarn-error.log
-
-# IDEs and editors
-.idea/
-.project
-.classpath
-.c9/
-*.launch
-.settings/
-*.sublime-workspace
-
-# Visual Studio Code
-.vscode/*
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
-!.vscode/extensions.json
-.history/*
-
-# Miscellaneous
-/.angular/cache
-.sass-cache/
-/connect.lock
-/coverage
-/libpeerconnection.log
-testem.log
-/typings
-
-# System files
+# OS / IDE
 .DS_Store
 Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.user
+
+# Frontend (Angular)
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+frontend/coverage/
+frontend/*.log
+frontend/.env*
+
+# Demo (Angular)
+demo/node_modules/
+demo/dist/
+demo/.angular/
+demo/coverage/
+demo/*.log
+demo/.env*
+
+# Design Sample
+design-sample/node_modules/
+design-sample/screenshots/
+
+# Backend (.NET)
+backend/**/bin/
+backend/**/obj/
+backend/.vs/
+backend/*.userprefs
+appsettings.*.local.json
+
+# Supabase
+supabase/.branches/
+supabase/.temp/
+
+# Local environment and service configuration (all workspace projects)
+.env
+.env.*
+*.env
+*.env.*
+!.env.example
+!.env.sample
+!.env.template
+environment.local.ts
+environment.*.local.ts
+appsettings.[Ll]ocal.json
+appsettings.*.Local.json
+appsettings.[Ss]ecrets.json
+appsettings.*.[Ss]ecrets.json
+secrets.json
+secrets.*.json
+credentials.json
+credentials.*.json
+*[-_.]credentials.json
+*[-_.]secrets.json
+*.log
+*.log.*
+service-account*.json
+*-firebase-adminsdk-*.json
+.secrets/
+.credentials/
+.aws/
+.ssh/
+.netrc
+.pgpass
+pgpass.conf
+*.pubxml
+*.publishsettings
+
+# Signing material, private keys and certificate bundles
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_ed25519
+id_ecdsa
+
+# Generated account handoffs and local database backups
+Profit-*-logins.txt
+*.dump
+*.backup
+*.sql.gz
+*.sql.bak
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+
+# Live server settings
+deploy/.env

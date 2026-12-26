@@ -1,0 +1,271 @@
+import { signal } from '@angular/core';
+import { PasskeyService } from '../../core/auth/passkey.service';
+import { SecondStepService } from '../../core/auth/second-step.service';
+import { HttpErrorResponse } from '@angular/common/http';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
+import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
+import { AuthService } from '../../core/auth/auth.service';
+import { ROLE_PERMISSIONS } from '../../core/models/rbac.models';
+import { restaurantSetup } from '../../core/models/restaurant-setup.models';
+import { RestaurantSetupService } from '../../core/tenant/restaurant-setup.service';
+import { TenantService } from '../../core/tenant/tenant.service';
+import { LoginComponent } from './login.component';
+
+describe('LoginComponent', () => {
+  let fixture: ComponentFixture<LoginComponent>;
+  let auth: jasmine.SpyObj<Pick<AuthService, 'login'|'loginStaff'>>;
+  let admin: jasmine.SpyObj<Pick<AdminRestaurantsService, 'checkAccess'>>;
+  let tenants: jasmine.SpyObj<Pick<TenantService, 'loadUserTenants' | 'activeTenantId' | 'activeTenant'>>;
+  let setup: jasmine.SpyObj<Pick<RestaurantSetupService, 'get'>>;
+  let secondStep: jasmine.SpyObj<Pick<SecondStepService, 'needsCode' | 'factorId'>>;
+
+  let passkeys: jasmine.SpyObj<PasskeyService>;
+
+  beforeEach(async () => {
+    localStorage.removeItem('profit.staff.last-employee');
+    auth = jasmine.createSpyObj('AuthService', ['login','loginStaff']);
+    admin = jasmine.createSpyObj('AdminRestaurantsService', ['checkAccess']);
+    tenants = jasmine.createSpyObj('TenantService', ['loadUserTenants', 'activeTenantId', 'activeTenant']);
+    setup = jasmine.createSpyObj('RestaurantSetupService', ['get']);
+    passkeys = jasmine.createSpyObj('PasskeyService', ['available', 'offer'], { offering: signal<string | null>(null) });
+    passkeys.available.and.resolveTo(false);
+    passkeys.offer.and.resolveTo();
+    secondStep = jasmine.createSpyObj('SecondStepService', ['needsCode', 'factorId']);
+    secondStep.needsCode.and.resolveTo(false);
+    secondStep.factorId.and.resolveTo('factor');
+    setup.get.and.resolveTo(restaurantSetup({
+      tradingName: 'Amber',
+      outletName: 'Main',
+      isComplete: true,
+      setupCompletedAt: '2026-12-05T09:00:00Z'
+    }));
+
+    await TestBed.configureTestingModule({
+      imports: [LoginComponent],
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: auth },
+        { provide: AdminRestaurantsService, useValue: admin },
+        { provide: SecondStepService, useValue: secondStep },
+        { provide: PasskeyService, useValue: passkeys },
+        { provide: TenantService, useValue: tenants },
+        { provide: RestaurantSetupService, useValue: setup }
+      ]
+    }).compileComponents();
+
+    fixture = TestBed.createComponent(LoginComponent);
+    fixture.detectChanges();
+  });
+
+  afterEach(() => localStorage.removeItem('profit.staff.last-employee'));
+
+  it('opens on Staff PIN with the last employee ID used on this browser', async () => {
+    expect(fixture.componentInstance.staff).toBeFalse();
+    localStorage.setItem('profit.staff.last-employee', 'EMP0123456789');
+    const returning = TestBed.createComponent(LoginComponent);
+    returning.detectChanges();
+    await returning.whenStable();
+    const page: HTMLElement = returning.nativeElement;
+    expect(page.querySelector<HTMLInputElement>('input[name=employee]')?.value).toBe('EMP0123456789');
+    expect(page.querySelector<HTMLInputElement>('input[name=pin]')?.value).toBe('');
+  });
+
+  it('pairs staff with a leading zero PIN and routes using the returned membership',async()=>{
+    const router=TestBed.inject(Router);
+    spyOn(router,'navigateByUrl').and.resolveTo(true);
+    auth.loginStaff.and.resolveTo({success:true});
+    tenants.loadUserTenants.and.resolveTo([{tenantId:'1',name:'Amber',slug:'amber',role:'kitchen_staff',
+      permissions:[...ROLE_PERMISSIONS.kitchen_staff]}]);
+    const page=fixture.componentInstance;
+    page.switchMode(true);
+    page.first=true;
+    page.employeeId=' emp1234567890 ';
+    page.code='abcdef0123456789';
+    page.pin='012345';
+    page.newPin='054321';
+    await page.onSubmit();
+    expect(auth.loginStaff).toHaveBeenCalledWith('EMP1234567890','012345','ABCDEF0123456789','054321');
+    expect(auth.login).not.toHaveBeenCalled();
+    expect(admin.checkAccess).not.toHaveBeenCalled();
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/kitchen');
+    expect(page.pin+page.code+page.newPin).toBe('');
+  });
+
+  it('asks an account with an authenticator for its code, and signs out if none is given', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    const logout = jasmine.createSpy('logout').and.resolveTo();
+    Object.assign(auth, { logout });
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(false);
+    tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner',
+      permissions: [...ROLE_PERMISSIONS.owner] }]);
+    secondStep.needsCode.and.resolveTo(true);
+    const page = fixture.componentInstance;
+
+    await page.onSubmit();
+    expect(page.codeNeeded()).toBeTrue();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    await page.codeClosed();
+    expect(logout).toHaveBeenCalled();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    await page.onSubmit();
+    secondStep.needsCode.and.resolveTo(false);
+    await page.codeClosed();
+    expect(router.navigateByUrl).toHaveBeenCalled();
+  });
+
+  it('offers passkey sign-in only where it is available, and offers setup only after a password', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    const loginWithPasskey = jasmine.createSpy('loginWithPasskey').and.resolveTo({ success: true });
+    Object.assign(auth, { loginWithPasskey });
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(false);
+    tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner',
+      permissions: [...ROLE_PERMISSIONS.owner] }]);
+    const button = (root: HTMLElement) => Array.from(root.querySelectorAll('button'))
+      .find(b => b.textContent!.includes('fingerprint or face'));
+    expect(button(fixture.nativeElement)).toBeUndefined();
+
+    passkeys.available.and.resolveTo(true);
+    const capable = TestBed.createComponent(LoginComponent);
+    capable.detectChanges();
+    await new Promise(resolve => setTimeout(resolve));
+    capable.detectChanges();
+    expect(button(capable.nativeElement)).toBeDefined();
+
+    await capable.componentInstance.signInWithPasskey();
+    expect(loginWithPasskey).toHaveBeenCalled();
+    expect(router.navigateByUrl).toHaveBeenCalled();
+    expect(passkeys.offer).not.toHaveBeenCalled();
+
+    await capable.componentInstance.onSubmit();
+    expect(passkeys.offer).toHaveBeenCalled();
+  });
+
+  it('keeps the recovery link, offers no open registration and lets users reveal and hide their password', () => {
+    const page: HTMLElement = fixture.nativeElement;
+    expect(page.querySelector('nav')).toBeNull();
+    expect(page.querySelector('a[href="/forgot-password"]')).not.toBeNull();
+    expect(page.querySelector('a[href="/register"]')).toBeNull();
+    expect(page.textContent).toContain('Ask your owner to add you');
+    const password = page.querySelector<HTMLInputElement>('#sign-in-password')!;
+    const toggle = page.querySelector<HTMLButtonElement>('button[aria-controls="sign-in-password"]')!;
+    expect(password.type).toBe('password');
+    toggle.click();
+    fixture.detectChanges();
+    expect(password.type).toBe('text');
+    expect(toggle.getAttribute('aria-label')).toBe('Hide password');
+    toggle.click();
+    fixture.detectChanges();
+    expect(password.type).toBe('password');
+    expect(auth.login).not.toHaveBeenCalled();
+  });
+
+  it('ignores another submit while sign-in is pending', async () => {
+    auth.login.and.resolveTo({ success: false });
+    const pending = fixture.componentInstance.onSubmit();
+    await fixture.componentInstance.onSubmit();
+    await pending;
+    expect(auth.login).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the sign-in error and does not open the desk', async () => {
+    auth.login.and.resolveTo({ success: false, error: 'Invalid login credentials' });
+    fixture.componentInstance.email = 'owner@restaurant.com';
+    fixture.componentInstance.password = 'wrong-password';
+
+    await fixture.componentInstance.onSubmit();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Invalid login credentials');
+    expect(admin.checkAccess).not.toHaveBeenCalled();
+  });
+
+  it('sends a platform admin to the fleet overview', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(true);
+    fixture.componentInstance.email = 'platform@hospitalityos.in';
+    fixture.componentInstance.password = 'secret1';
+
+    await fixture.componentInstance.onSubmit();
+
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/super-admin');
+    expect(tenants.loadUserTenants).not.toHaveBeenCalled();
+  });
+
+  it('sends a single-restaurant user to the workspace', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(false);
+    tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] }]);
+    tenants.activeTenantId.and.returnValue('1');
+    tenants.activeTenant.and.returnValue({ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] });
+    fixture.componentInstance.email = 'owner@restaurant.com';
+    fixture.componentInstance.password = 'secret1';
+
+    await fixture.componentInstance.onSubmit();
+
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/');
+  });
+
+  it('sends an owner who has not finished restaurant details to the desk', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(false);
+    tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] }]);
+    tenants.activeTenant.and.returnValue({ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] });
+    setup.get.and.resolveTo(restaurantSetup({
+      tradingName: 'Amber',
+      city: '',
+      outletName: '',
+      isComplete: false,
+      setupCompletedAt: null
+    }));
+    fixture.componentInstance.email = 'owner@restaurant.com';
+    fixture.componentInstance.password = 'secret1';
+
+    await fixture.componentInstance.onSubmit();
+
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/');
+  });
+
+  it('sends a user with several restaurants to tenant selection', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(false);
+    tenants.loadUserTenants.and.resolveTo([
+      { tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner', permissions: [...ROLE_PERMISSIONS.owner] },
+      { tenantId: '2', name: 'Bazaar', slug: 'bazaar', role: 'admin' }
+    ]);
+    tenants.activeTenantId.and.returnValue(null);
+    fixture.componentInstance.email = 'owner@restaurant.com';
+    fixture.componentInstance.password = 'secret1';
+
+    await fixture.componentInstance.onSubmit();
+
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/select-tenant');
+  });
+
+  it('shows a friendly message when the workspace cannot be reached', async () => {
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(false);
+    tenants.loadUserTenants.and.rejectWith(new HttpErrorResponse({ status: 0 }));
+    fixture.componentInstance.email = 'owner@restaurant.com';
+    fixture.componentInstance.password = 'secret1';
+
+    await fixture.componentInstance.onSubmit();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Unable to reach the server');
+  });
+});

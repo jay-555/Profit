@@ -1,0 +1,218 @@
+{
+  "format": 1,
+  "status": "repository-inventory-only",
+  "versioned": [
+    "20261203000001_multi_tenant_foundation.sql",
+    "20261203000002_rbac_and_member_management.sql",
+    "20261204000001_platform_admins.sql",
+    "20261205000001_restaurant_setup.sql",
+    "20261205000002_outlets.sql",
+    "20261205000003_menu_management_v1.sql",
+    "20261205000004_dining_tables.sql",
+    "20261206000001_payment_preferences.sql",
+    "20261206000002_receipt_preferences.sql",
+    "20261206053548_receipt_field_visibility.sql",
+    "20261207063200_tenant_role_permissions.sql",
+    "20261208000001_inventory_management_v1.sql",
+    "20261210000001_cashier_financial_permissions.sql",
+    "20261210000002_restaurant_staff_roles.sql",
+    "20261211000001_outlet_scoped_roles_and_tax_policies.sql",
+    "20261217000001_cashier_paid_settlement.sql",
+    "20261218000001_staff_pin.sql",
+    "20261220000001_manager_staff_register.sql",
+    "20261221000001_bill_rules.sql",
+    "20261222000001_open_price_items.sql",
+    "20261223000001_receipt_layout.sql",
+    "20261224000001_outlet_favourites.sql",
+    "20261226000001_employee_codes.sql",
+    "20261227000001_shared_till.sql",
+    "20261228000001_sign_in_history.sql",
+    "20261229000001_second_step.sql"
+  ],
+  "stages": [
+    {
+      "id": "phase9",
+      "files": [
+        "dining_outlet_integrity.sql",
+        "live_dining_foundation.sql",
+        "dining_session_table_assignments.sql",
+        "dining_assignment_cutover.sql",
+        "outlet_variant_overrides.sql",
+        "outlet_modifier_overrides.sql",
+        "order_foundation.sql",
+        "dining_customers.sql",
+        "waiter_opening_operations.sql"
+      ],
+      "requires": [
+        "versioned"
+      ],
+      "runner": "scripts/rehearse-phase9-ci.sh"
+    },
+    {
+      "id": "employee",
+      "files": [
+        "staff_invitations.sql"
+      ],
+      "requires": [
+        "phase9"
+      ],
+      "runner": "scripts/rehearse-emp1-ci.sh"
+    },
+    {
+      "id": "kot",
+      "files": [
+        "kot_foundation.sql"
+      ],
+      "requires": [
+        "phase9"
+      ],
+      "runner": "scripts/rehearse-phase10-ci.sh"
+    },
+    {
+      "id": "billing",
+      "files": [
+        "billing_foundation.sql"
+      ],
+      "requires": [
+        "kot"
+      ],
+      "runner": "scripts/rehearse-phase11-ci.sh"
+    },
+    {
+      "id": "payment",
+      "files": [
+        "payment_recording_foundation.sql"
+      ],
+      "requires": [
+        "billing"
+      ],
+      "runner": "scripts/rehearse-phase11-ci.sh"
+    },
+    {
+      "id": "session-billing",
+      "files": ["session_billing.sql", "order_first_item_receipts.sql", "order_round_dispatch_receipts.sql"],
+      "requires": ["payment"],
+      "runner": "scripts/rehearse-phase11-ci.sh"
+    },
+    {
+      "id": "service-corrections",
+      "files": ["service_corrections.sql"],
+      "requires": ["session-billing"],
+      "runner": "scripts/rehearse-service-corrections-ci.sh"
+    },
+    {
+      "id": "takeaway",
+      "files": ["takeaway_sessions.sql"],
+      "requires": ["session-billing"],
+      "runner": "scripts/rehearse-takeaway-ci.sh"
+    },
+    {
+      "id": "item-cancellations",
+      "files": ["item_cancellations.sql"],
+      "requires": ["takeaway"],
+      "runner": "scripts/rehearse-item-cancellations-ci.sh"
+    },
+    {
+      "id": "crm-customer-entry",
+      "files": ["crm_customer_entry.sql"],
+      "requires": ["item-cancellations"],
+      "runner": "scripts/rehearse-crm-customer-entry-ci.sh"
+    },
+    {
+      "id": "crm-customer-profiles",
+      "files": ["crm_customer_profiles.sql"],
+      "requires": ["crm-customer-entry"],
+      "runner": "scripts/rehearse-crm-customer-profiles-ci.sh"
+    },
+    {
+      "id": "crm-customer-tags",
+      "files": ["crm_customer_tags.sql"],
+      "requires": ["crm-customer-profiles"],
+      "runner": "scripts/rehearse-crm-customer-tags-ci.sh"
+    },
+    {
+      "id": "crm-customer-consent",
+      "files": ["crm_customer_consent.sql"],
+      "requires": ["crm-customer-tags"],
+      "runner": "scripts/rehearse-crm-customer-consent-ci.sh"
+    },
+    {
+      "id": "pos-coupons",
+      "files": ["pos_coupons_and_order_type.sql"],
+      "requires": ["crm-customer-consent"],
+      "runner": "scripts/rehearse-pos-coupons-ci.sh"
+    },
+    {
+      "id": "delivery",
+      "files": ["delivery_orders.sql"],
+      "requires": ["session-billing", "takeaway", "crm-customer-entry", "pos-coupons"],
+      "runner": "scripts/rehearse-delivery-ci.sh"
+    },
+    {
+      "id": "bill-tips-dues",
+      "files": ["bill_tips_and_dues.sql"],
+      "requires": ["pos-coupons"],
+      "runner": "scripts/rehearse-bill-tips-dues-ci.sh"
+    },
+    {
+      "id": "split-bills",
+      "files": ["split_bills.sql"],
+      "requires": ["session-billing", "bill-tips-dues", "delivery"],
+      "runner": "scripts/rehearse-split-bills-ci.sh"
+    },
+    {
+      "id": "waiter-assignment",
+      "files": ["waiter_assignment.sql"],
+      "requires": ["split-bills"],
+      "runner": "scripts/rehearse-waiter-assignment-ci.sh"
+    },
+    {
+      "id": "open-items",
+      "files": ["open_items.sql"],
+      "requires": ["waiter-assignment"],
+      "runner": "scripts/rehearse-open-items-ci.sh"
+    },
+    {
+      "id": "aggregator-orders",
+      "files": ["aggregator_orders.sql"],
+      "requires": ["open-items", "delivery"],
+      "runner": "scripts/rehearse-aggregator-orders-ci.sh"
+    },
+    {
+      "id": "qr-ordering",
+      "files": ["qr_ordering.sql"],
+      "requires": ["aggregator-orders"],
+      "runner": "scripts/rehearse-qr-ordering-ci.sh"
+    },
+    {
+      "id": "customer-gstin",
+      "files": ["customer_gstin.sql"],
+      "requires": ["qr-ordering"],
+      "runner": "scripts/rehearse-customer-gstin-ci.sh"
+    },
+    {
+      "id": "customer-tag-discounts",
+      "files": ["customer_tag_discounts.sql"],
+      "requires": ["customer-gstin"],
+      "runner": "scripts/rehearse-customer-tag-discounts-ci.sh"
+    },
+    {
+      "id": "customer-loyalty",
+      "files": ["customer_loyalty.sql"],
+      "requires": ["customer-tag-discounts"],
+      "runner": "scripts/rehearse-customer-loyalty-ci.sh"
+    }
+  ],
+  "excluded": [
+    {
+      "file": "restaurant_role_integration.sql",
+      "disposition": "superseded-do-not-apply",
+      "reason": "Versioned tenant_role_permissions migration removes fixed role constraint and revokes client writes; old candidate restores incompatible fixed role check."
+    },
+    {
+      "file": "staff_outlet_assignments.sql",
+      "disposition": "superseded-do-not-apply",
+      "reason": "Versioned tenant_role_permissions migration creates scoped assignments and unique member key; old candidate duplicates objects."
+    }
+  ]
+}

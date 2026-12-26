@@ -1,0 +1,16 @@
+.receipt-sample { display: grid; gap: 12px; justify-items: center; align-content: start; min-width: 0; }
+
+.receipt-fields {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+}
+
+.receipt-fields legend {
+  padding-inline: 4px;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}

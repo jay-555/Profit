@@ -1,0 +1,28 @@
+const {test,expect}=require('@playwright/test');
+const {installOrders,openOrderWorkspace}=require('../fixtures/orders.cjs');
+test('create draft, edit items, reopen and remove',async({context,page})=>{
+ const f=await installOrders(context);
+ await openOrderWorkspace(page);
+ await expect(page.getByRole('heading',{name:'T1'})).toBeVisible();
+ await page.getByRole('button',{name:/Mains/}).click();
+ await page.getByLabel('Search dishes by name or short code').fill('not found');
+ await expect(page.getByText('No dishes match.')).toBeVisible();
+ await page.getByLabel('Search dishes by name or short code').fill('Paneer');
+ await page.getByRole('button',{name:'Paneer'}).click();
+ const line=page.locator('.tk-line').filter({hasText:'Paneer'});
+ await expect(line).toContainText('₹125');
+ await line.getByRole('button',{name:'One more Paneer'}).click();
+ await expect(line).toContainText('₹250');
+ await line.getByRole('button',{name:'Note for Paneer'}).click();
+ await page.getByLabel('Note for the kitchen').fill('Less spicy');
+ await page.getByRole('button',{name:'Done'}).click();
+ await expect(line).toContainText('Less spicy');
+ await expect(page.locator('.tk-total')).toContainText('₹250');
+ await page.reload();
+ await expect(page.locator('.tk-line').filter({hasText:'Paneer'})).toContainText('₹250');
+ await expect(page.locator('.tk-line').filter({hasText:'Paneer'})).toContainText('Less spicy');
+ await page.getByRole('button',{name:'Remove Paneer'}).click();
+ await expect(page.getByText('Tap a dish to add it.')).toBeVisible();
+ await expect(page.locator('.tk-total')).toContainText('₹0');
+ expect(f.mutations).toEqual([]);
+});

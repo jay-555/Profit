@@ -1,0 +1,58 @@
+[
+  {
+    "version": "20261203000001",
+    "name": "multi_tenant_foundation"
+  },
+  {
+    "version": "20261203000002",
+    "name": "rbac_and_member_management"
+  },
+  {
+    "version": "20261204000001",
+    "name": "platform_admins"
+  },
+  {
+    "version": "20261205000001",
+    "name": "restaurant_setup"
+  },
+  {
+    "version": "20261205000002",
+    "name": "outlets"
+  },
+  {
+    "version": "20261205000003",
+    "name": "menu_management_v1"
+  },
+  {
+    "version": "20261205000004",
+    "name": "dining_tables"
+  },
+  {
+    "version": "20261206000001",
+    "name": "payment_preferences"
+  },
+  {
+    "version": "20261206000002",
+    "name": "receipt_preferences"
+  },
+  {
+    "version": "20261206053548",
+    "name": "receipt_field_visibility"
+  },
+  {
+    "version": "20261207000001",
+    "name": "order_management_v1"
+  },
+  {
+    "version": "20261207063200",
+    "name": "tenant_role_permissions"
+  },
+  {
+    "version": "20261208000001",
+    "name": "inventory_management_v1"
+  },
+  {
+    "version": "20261208000002",
+    "name": "restaurant_staff_roles"
+  }
+]
