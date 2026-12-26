@@ -25,13 +25,43 @@ describe('Shared outlet selection',()=>{
     await Promise.resolve();await Promise.resolve();
     return service;
   }
-  beforeEach(()=>localStorage.removeItem(key));
+  beforeEach(()=>{localStorage.removeItem(key);membership.set({role:'owner'});});
   afterEach(()=>localStorage.removeItem(key));
-  it('selects and remembers the first outlet when none is saved',async()=>{
+  it('opens and remembers the first outlet for an owner when none is saved',async()=>{
     const service=await start();
     expect(service.selected()?.id).toBe('North');
     expect(localStorage.getItem(key)).toBe('North');
     expect(request.calls.count()).toBe(2);
+  });
+  it('asks staff with several outlets once, then remembers the answer',async()=>{
+    membership.set({role:'waiter'});
+    const service=await start();
+    expect(service.selected()).toBeNull();
+    expect(service.loaded()).toBeTrue();
+    expect(service.loading()).toBeFalse();
+    expect(localStorage.getItem(key)).toBeNull();
+    await service.choose('South');
+    expect(service.selected()?.id).toBe('South');
+    expect(service.opening()).toBe('South');
+    expect(localStorage.getItem(key)).toBe('South');
+  });
+  it('opens the remembered outlet for staff with several',async()=>{
+    membership.set({role:'waiter'});
+    localStorage.setItem(key,'South');
+    const service=await start();
+    expect(service.selected()?.id).toBe('South');
+  });
+  it('asks staff again when the remembered outlet is no longer theirs',async()=>{
+    membership.set({role:'waiter'});
+    localStorage.setItem(key,'unassigned');
+    const service=await start();
+    expect(service.selected()).toBeNull();
+    expect(service.choices().length).toBe(2);
+  });
+  it('opens the only outlet without asking staff',async()=>{
+    membership.set({role:'waiter'});
+    const service=await start([rows[1]]);
+    expect(service.selected()?.id).toBe('South');
   });
   it('ignores a stale saved id and selects the first outlet',async()=>{
     localStorage.setItem(key,'unassigned');

@@ -31,6 +31,11 @@ describe('RestaurantShellComponent', () => {
     tenantId:'1',name:'Amber House',slug:'amber',role:'owner',permissions:[...ROLE_PERMISSIONS.owner]
   });
 
+  const restaurants = signal([{ tenantId: '1' }]);
+  const noOutlet = { choices: [] as {id:string;name:string}[], loading: false, loaded: true, error: '', opening: '' };
+  let outletState = noOutlet;
+  const chooseOutlet = jasmine.createSpy('choose');
+
   function render(role: AppRole, width: number, outlet: {id:string;name:string} | null = null): ComponentFixture<RestaurantShellComponent> {
     membership.set({tenantId:'1',name:'Amber House',slug:'amber',role,permissions:[...ROLE_PERMISSIONS[role]]});
     setWidth(width);
@@ -45,18 +50,21 @@ describe('RestaurantShellComponent', () => {
           provide: OutletSelectionService,
           useValue: {
             selected: () => outlet,
-            choices: () => outlet ? [outlet] : [],
-            loading: () => false,
-            loaded: () => true,
+            choices: () => outlet ? [outlet] : outletState.choices,
+            loading: () => outletState.loading,
+            loaded: () => outletState.loaded,
             blocked: () => false,
-            error: () => null,
+            error: () => outletState.error,
+            opening: () => outletState.opening,
+            choose: chooseOutlet,
             revalidate: async () => false,
           },
         },
         {
           provide: TenantService,
           useValue: {
-            activeTenant: membership
+            activeTenant: membership,
+            tenants: restaurants
           }
         },
         {
@@ -76,6 +84,9 @@ describe('RestaurantShellComponent', () => {
 
   beforeEach(() => {
     spyOn(window, 'setInterval').and.returnValue(0);
+    outletState = noOutlet;
+    restaurants.set([{ tenantId: '1' }]);
+    chooseOutlet.calls.reset();
   });
 
   afterEach(() => {
@@ -87,6 +98,53 @@ describe('RestaurantShellComponent', () => {
     const fixture = render('owner', 1440, {id:'main', name:'YatriDeskMain'});
     expect(fixture.nativeElement.querySelector('.outlet-prompt')).toBeNull();
     expect(fixture.nativeElement.querySelector('router-outlet')).not.toBeNull();
+  });
+
+  it('says which outlet is opening instead of asking for one', () => {
+    outletState = { ...noOutlet, loading: true, loaded: false };
+    const starting = render('waiter', 1440).nativeElement.querySelector('.outlet-prompt') as HTMLElement;
+    expect(starting.textContent).toContain('Opening your workspace…');
+    expect(starting.querySelector('button')).toBeNull();
+    TestBed.resetTestingModule();
+    outletState = { ...outletState, opening: 'Main hall' };
+    const opening = render('waiter', 1440).nativeElement.querySelector('.outlet-prompt') as HTMLElement;
+    expect(opening.textContent).toContain('Opening Main hall…');
+  });
+
+  it('asks staff with several outlets where they are working', () => {
+    outletState = { ...noOutlet, choices: [{ id: 'main', name: 'Main hall' }, { id: 'roof', name: 'Rooftop' }] };
+    const prompt = render('waiter', 1440).nativeElement.querySelector('.outlet-prompt') as HTMLElement;
+    expect(prompt.querySelector('h1')?.textContent).toBe('Where are you working?');
+    [...prompt.querySelectorAll('button')].find(button => button.textContent === 'Rooftop')?.click();
+    expect(chooseOutlet).toHaveBeenCalledOnceWith('roof');
+  });
+
+  it('offers a retry when the outlet could not be opened', () => {
+    outletState = { ...noOutlet, loaded: false, error: 'Unable to load outlets. Please retry.' };
+    const prompt = render('waiter', 1440).nativeElement.querySelector('.outlet-prompt') as HTMLElement;
+    expect(prompt.querySelector('[role=alert]')?.textContent).toContain('Unable to load outlets');
+    expect(prompt.querySelector('button')?.textContent).toBe('Try again');
+  });
+
+  it('tells staff without an outlet to ask their owner', () => {
+    const prompt = render('waiter', 1440).nativeElement.querySelector('.outlet-prompt') as HTMLElement;
+    expect(prompt.textContent).toContain('Ask your owner to assign you an active outlet.');
+  });
+
+  it('shows the outlet as plain text when there is nothing to choose between', () => {
+    const header = render('waiter', 1440, { id: 'main', name: 'Main hall' }).nativeElement.querySelector('app-outlet-context-selector') as HTMLElement;
+    expect(header.textContent).toContain('Main hall');
+    expect(header.querySelector('select')).toBeNull();
+  });
+
+  it('offers to switch restaurant only to people who have several', () => {
+    const fixture = render('owner', 1440, { id: 'main', name: 'Main hall' });
+    fixture.componentInstance.accountOpen.set(true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('a[href="/select-tenant"]')).toBeNull();
+    restaurants.set([{ tenantId: '1' }, { tenantId: '2' }]);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('a[href="/select-tenant"]')?.textContent).toContain('Switch restaurant');
   });
 
   it('shows how many orders are ready to serve on the Kitchen link', () => {
