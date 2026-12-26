@@ -40,7 +40,7 @@ import { TenantService } from '../../core/tenant/tenant.service';
           <form (ngSubmit)="loginForm.valid && onSubmit()" #loginForm="ngForm" class="auth-form">
             @if(staff){
               <label class="auth-field">Employee ID
-                <input class="auth-input" name="employee" required autocomplete="username" [(ngModel)]="employeeId" placeholder="EMP…" />
+                <input class="auth-input" name="employee" required autocomplete="username" autocapitalize="characters" spellcheck="false" [(ngModel)]="employeeId" placeholder="Such as W04" />
               </label>
               <label class="auth-field">{{first ? 'Temporary PIN' : 'PIN'}}
                 <input class="auth-input" name="pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required autocomplete="current-password" [(ngModel)]="pin"/>

@@ -70,6 +70,36 @@ describe('Staff PIN registration dialog', () => {
     expect(fixture.nativeElement.textContent).not.toContain('ABCD1234ABCD1234');
   });
 
+  it('suggests the next employee ID and sends only an ID the person typed', async () => {
+    fixture.componentInstance.openRegister();
+    Object.assign(fixture.componentInstance, { name: 'Ravi', role: 'waiter', outlet: 'outlet-1', pin: '482915' });
+    const suggestion = fixture.componentInstance.suggestCode('waiter');
+    http.expectOne(environment.apiBaseUrl + '/staff-pin/next-code?role=waiter').flush({ employeeCode: 'W04' });
+    await suggestion;
+    expect(fixture.componentInstance.employeeCode).toBe('W04');
+    fixture.componentInstance.employeeCode = 'RAVI';
+    const pending = fixture.componentInstance.save();
+    const request = http.expectOne(environment.apiBaseUrl + '/staff-pin');
+    expect(request.request.body.employeeCode).toBe('RAVI');
+    request.flush({ detail: 'Another person in this restaurant already uses RAVI.' }, { status: 409, statusText: 'Conflict' });
+    await pending;
+    expect(fixture.componentInstance.error()).toContain('already uses RAVI');
+  });
+
+  it('changes an employee ID and reloads the list', async () => {
+    fixture.componentInstance.rename({ memberId: 'm1', employeeId: 'W01', name: 'Ravi', role: 'waiter', active: true, temporary: false, email: null });
+    fixture.componentInstance.newCode = 'RAVI';
+    const pending = fixture.componentInstance.changeCode();
+    const request = http.expectOne(environment.apiBaseUrl + '/staff-pin/m1/code');
+    expect(request.request.method).toBe('PUT');
+    expect(request.request.body).toEqual({ employeeCode: 'RAVI' });
+    request.flush({ employeeId: 'RAVI' });
+    await Promise.resolve();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([]);
+    await pending;
+    expect(fixture.componentInstance.renaming).toBeNull();
+  });
+
   it('still loads outlets when the PIN directory is unavailable', async () => {
     const pending = fixture.componentInstance.loadDirectory();
     http.expectOne(environment.apiBaseUrl + '/staff-pin').flush({ detail: 'This service is temporarily unavailable. Please try again shortly.' }, { status: 503, statusText: 'Unavailable' });

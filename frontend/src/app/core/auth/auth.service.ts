@@ -9,6 +9,7 @@ import { supabaseAuth } from '../config/supabase.client';
 import { ApiMeResponse, AuthActionResult, AuthCredentials } from '../models/auth.models';
 import { TenantService } from '../tenant/tenant.service';
 import { forgetEmployeeId, rememberEmployeeId } from './last-sign-in';
+import { pairedDevices, rememberDevice } from './paired-devices';
 
 /** Renew slightly early so a token cannot expire on its way to the server. */
 const EXPIRY_MARGIN_SECONDS = 30;
@@ -108,12 +109,11 @@ export class AuthService {
   }
 
   async loginStaff(employeeId:string, pin:string, setupCode:string, newPin:string):Promise<AuthActionResult> {
-    const key='profit.staff.device.'+employeeId;
-    const device=setupCode || localStorage.getItem(key);
+    const [device,...otherDevices]=setupCode ? [setupCode] : pairedDevices(employeeId);
     if (!device) return {success:false,error:'Use First sign-in on this browser. Ask your owner for a setup code.'};
     const result=await firstValueFrom(this.http.post<{token:string; userId:string; device:string}>(
-      environment.apiBaseUrl+'/staff-pin/login',{employeeId,pin,device,newPin:newPin || null}));
-    localStorage.setItem(key,result.device);
+      environment.apiBaseUrl+'/staff-pin/login',{employeeId,pin,device,newPin:newPin || null,...(otherDevices.length ? {otherDevices} : {})}));
+    rememberDevice(employeeId,result.device);
     const staff={employeeId,token:result.token,userId:result.userId};
     sessionStorage.setItem(this.staffKey,JSON.stringify(staff));
     this.applyStaff(staff);
