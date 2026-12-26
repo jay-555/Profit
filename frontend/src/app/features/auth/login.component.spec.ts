@@ -17,6 +17,7 @@ describe('LoginComponent', () => {
   let setup: jasmine.SpyObj<Pick<RestaurantSetupService, 'get'>>;
 
   beforeEach(async () => {
+    localStorage.removeItem('profit.staff.last-employee');
     auth = jasmine.createSpyObj('AuthService', ['login','loginStaff']);
     admin = jasmine.createSpyObj('AdminRestaurantsService', ['checkAccess']);
     tenants = jasmine.createSpyObj('TenantService', ['loadUserTenants', 'activeTenantId', 'activeTenant']);
@@ -41,6 +42,19 @@ describe('LoginComponent', () => {
 
     fixture = TestBed.createComponent(LoginComponent);
     fixture.detectChanges();
+  });
+
+  afterEach(() => localStorage.removeItem('profit.staff.last-employee'));
+
+  it('opens on Staff PIN with the last employee ID used on this browser', async () => {
+    expect(fixture.componentInstance.staff).toBeFalse();
+    localStorage.setItem('profit.staff.last-employee', 'EMP0123456789');
+    const returning = TestBed.createComponent(LoginComponent);
+    returning.detectChanges();
+    await returning.whenStable();
+    const page: HTMLElement = returning.nativeElement;
+    expect(page.querySelector<HTMLInputElement>('input[name=employee]')?.value).toBe('EMP0123456789');
+    expect(page.querySelector<HTMLInputElement>('input[name=pin]')?.value).toBe('');
   });
 
   it('pairs staff with a leading zero PIN and routes using the returned membership',async()=>{

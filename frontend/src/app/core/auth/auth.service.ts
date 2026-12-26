@@ -1,12 +1,17 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
+import { isAuthRetryableFetchError } from '@supabase/auth-js';
 import type { Session, User } from '@supabase/auth-js';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { supabaseAuth } from '../config/supabase.client';
 import { ApiMeResponse, AuthActionResult, AuthCredentials } from '../models/auth.models';
 import { TenantService } from '../tenant/tenant.service';
+import { forgetEmployeeId, rememberEmployeeId } from './last-sign-in';
+
+/** Renew slightly early so a token cannot expire on its way to the server. */
+const EXPIRY_MARGIN_SECONDS = 30;
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
@@ -89,6 +94,7 @@ export class AuthService {
     }
 
     this.applySession(data.session);
+    forgetEmployeeId();
     return { success: true };
   }
 
@@ -111,6 +117,7 @@ export class AuthService {
     const staff={employeeId,token:result.token,userId:result.userId};
     sessionStorage.setItem(this.staffKey,JSON.stringify(staff));
     this.applyStaff(staff);
+    rememberEmployeeId(employeeId);
     return {success:true};
   }
 
@@ -122,7 +129,7 @@ export class AuthService {
       }
       sessionStorage.removeItem(this.staffKey);
       this.staffToken.set(null);
-    } else await supabaseAuth.signOut();
+    } else await supabaseAuth.signOut({ scope: 'local' }); // Other devices stay signed in.
     this.applySession(null);
     this.tenantService.clear();
     await this.router.navigateByUrl(redirectTo);
@@ -156,13 +163,39 @@ export class AuthService {
   async getAccessToken(): Promise<string | null> {
     if (this.staffToken()) return this.staffToken();
     const current = this._session();
-    if (current?.access_token) {
+    if (current && !this.isExpiring(current)) {
       return current.access_token;
     }
 
-    const { data } = await supabaseAuth.getSession();
+    // Renews an expired session first, for example after the computer was asleep.
+    const { data, error } = await supabaseAuth.getSession();
+    if (error && current) return current.access_token;
     this.applySession(data.session);
     return data.session?.access_token ?? null;
+  }
+
+  /**
+   * Replaces a token the API refused. Returns null when the session has really ended, and throws
+   * when the sign-in service cannot be reached.
+   */
+  async renewAccessToken(refused: string | null): Promise<string | null> {
+    if (this.staffToken()) return null;
+    const current = this._session();
+    if (!current) return null;
+    // Another request may already have renewed it.
+    if (current.access_token !== refused && !this.isExpiring(current)) return current.access_token;
+
+    const { data, error } = await supabaseAuth.refreshSession();
+    if (error && isAuthRetryableFetchError(error)) throw error;
+    // Another tab may have renewed the session first, which makes this renewal fail.
+    const session = data.session ?? (await supabaseAuth.getSession()).data.session;
+    if (!session || session.access_token === refused) return null;
+    this.applySession(session);
+    return session.access_token;
+  }
+
+  private isExpiring(session: Session): boolean {
+    return !!session.expires_at && session.expires_at - EXPIRY_MARGIN_SECONDS <= Date.now() / 1000;
   }
 
   fetchCurrentUserFromApi(): Promise<ApiMeResponse> {

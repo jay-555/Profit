@@ -69,7 +69,7 @@ test('viewer is denied direct POS access',async({context,page})=>{
 test('POS handles missing outlet',async({context,page})=>{
  await installOwner(context,{noOutlets:true});
  await page.goto('/pos');
- await expect(page.getByRole('heading',{name:'Select an outlet'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'No outlet available'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Table details'})).toHaveCount(0);
 });
 

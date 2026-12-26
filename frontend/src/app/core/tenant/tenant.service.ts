@@ -112,11 +112,11 @@ export class TenantService {
     );
   }
 
+  /** Forgets the signed-in user's restaurants. The last one used stays saved, so the next sign-in opens it. */
   clear(): void {
     ++this.generation;
     this._tenants.set([]);
     this.replaceActive(null);
     this._isLoaded.set(false);
-    localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
   }
 }

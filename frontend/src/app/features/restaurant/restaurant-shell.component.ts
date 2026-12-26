@@ -243,6 +243,9 @@ function readSidebarChoice(): 'full' | 'rail' | null {
             </button>
             @if (accountOpen()) {
               <div class="desk-popover" id="desk-account-actions">
+                @if (tenantService.tenants().length > 1) {
+                  <a class="desk-menu-row" routerLink="/select-tenant">Switch restaurant</a>
+                }
                 <button type="button" class="desk-menu-row" (click)="logout()">Sign out</button>
               </div>
             }
@@ -256,20 +259,22 @@ function readSidebarChoice(): 'full' | 'rail' | null {
         <main class="restaurant-viewport" tabindex="-1">
           @if (accessReady() && needsOutlet && !outlets.selected()) {
             <section class="book-card outlet-prompt" aria-labelledby="choose-outlet">
-              <h1 id="choose-outlet">Select an outlet</h1>
-              @if (outlets.loading()) {
-                <p role="status">Checking your outlets…</p>
-              } @else if (outlets.error()) {
+              @if (outlets.error()) {
+                <h1 id="choose-outlet">Couldn’t open your outlet</h1>
                 <p role="alert">{{outlets.error()}}</p>
                 <button class="book-primary" (click)="outlets.reload()">Try again</button>
+              } @else if (outlets.loading() || !outlets.loaded()) {
+                <h1 id="choose-outlet" role="status">{{ outlets.opening() ? 'Opening ' + outlets.opening() + '…' : 'Opening your workspace…' }}</h1>
               } @else if (outlets.choices().length) {
-                <p class="book-note">Choose where you’re working. All pages will use this outlet until you switch.</p>
+                <h1 id="choose-outlet">Where are you working?</h1>
+                <p class="book-note">We’ll remember this on this browser. You can switch outlets at the top of the page.</p>
                 <div class="book-actions">
                   @for (outlet of outlets.choices(); track outlet.id) {
                     <button type="button" class="book-primary" [disabled]="outlets.blocked()" (click)="outlets.choose(outlet.id)">{{outlet.name}}</button>
                   }
                 </div>
-              } @else if (outlets.loaded()) {
+              } @else {
+                <h1 id="choose-outlet">No outlet available</h1>
                 @if (permissionService.isTenantOwner()) {
                   <a routerLink="/setup/outlets">Set up an active outlet</a>
                 } @else { <p>Ask your owner to assign you an active outlet.</p> }

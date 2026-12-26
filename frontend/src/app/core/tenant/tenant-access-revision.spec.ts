@@ -33,5 +33,25 @@ describe('Tenant access revision', () => {
     expect(service.activeTenant()).toBe(initial);
     http.verify();
   });
+  it('reopens the last restaurant at the next sign-in, unless the person no longer belongs to it', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({providers:[provideHttpClient(),provideHttpClientTesting()]});
+    const service=TestBed.inject(TenantService);
+    const http=TestBed.inject(HttpTestingController);
+    const memberships=['first','second','third'].map(id=>({tenantId:id,name:id,slug:id,role:'owner',permissions:['tenant:read']}) as TenantSummary);
+    const signIn=async(items:TenantSummary[])=>{
+      const pending=service.loadUserTenants();
+      http.expectOne(environment.apiBaseUrl+'/tenants').flush(items);
+      await pending;
+    };
+    service.setActiveTenant(memberships[1]);
+    service.clear();
+    expect(service.activeTenant()).toBeNull();
+    await signIn(memberships);
+    expect(service.activeTenantId()).toBe('second');
+    service.clear();
+    await signIn([memberships[0],memberships[2]]);
+    expect(service.activeTenant()).toBeNull();
+  });
   afterEach(()=>localStorage.removeItem('hospitality_os_active_tenant_id'));
 });

@@ -5,6 +5,7 @@ import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.serv
 import { AuthService } from '../../core/auth/auth.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { deskLandingPath } from '../../core/auth/desk-access';
+import { lastEmployeeId } from '../../core/auth/last-sign-in';
 import { TenantService } from '../../core/tenant/tenant.service';
 
 @Component({
@@ -110,9 +111,9 @@ export class LoginComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
-  staff=false;
+  employeeId=lastEmployeeId();
+  staff=!!this.employeeId;
   first=false;
-  employeeId='';
   pin='';
   code='';
   newPin='';

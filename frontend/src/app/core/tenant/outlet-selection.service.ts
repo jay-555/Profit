@@ -39,6 +39,8 @@ export class OutletSelectionService {
     this.selected.set(next);
   }
   readonly loading = signal(false);
+  /** Name of the outlet being opened, so the wait can say where the user is going. */
+  readonly opening = signal('');
   readonly error = signal('');
   private readonly membershipRole = computed(() => this.tenant.activeTenant()?.role);
   private readonly pending = signal<{key:string; id:string}|null>(null);
@@ -126,6 +128,7 @@ export class OutletSelectionService {
     const previous = this.selected();
     const sameTenant = !!previous && previous.tenantId === tenant;
     if (!sameTenant) {
+      this.opening.set('');
       this.loaded.set(false);
       this.choices.set([]);
       this.replaceSelection(null);
@@ -142,7 +145,7 @@ export class OutletSelectionService {
       this.choices.set(allowed);
       this.loaded.set(true);
       const saved = this.read(this.key(tenant, user));
-      const id = allowed.find(outlet => outlet.id === saved)?.id ?? allowed[0]?.id;
+      const id = allowed.find(outlet => outlet.id === saved)?.id ?? this.defaultOutlet(allowed, role)?.id;
       if (!id) {
         this.replaceSelection(null);
         this.tenant.resetOutletAccess?.();
@@ -151,6 +154,10 @@ export class OutletSelectionService {
       await this.choose(id, true);
     } catch { if (this.current(generation, tenant, user)) this.error.set('Unable to load outlets. Please retry.'); }
     finally { if (this.current(generation, tenant, user)) this.loading.set(false); }
+  }
+  /** Staff with several outlets choose once, so their orders cannot start in the wrong kitchen. */
+  private defaultOutlet(allowed: OutletChoice[], role: string): OutletChoice | undefined {
+    return allowed.length === 1 || role === 'owner' || role === 'admin' ? allowed[0] : undefined;
   }
   private current(generation: number, tenant: string, user: string) {
     return generation === this.generation && tenant === this.tenant.activeTenantId() && user === this.auth.user()?.id && this.requestRole === this.tenant.activeTenant()?.role;
@@ -163,6 +170,7 @@ export class OutletSelectionService {
     const previous = this.selected();
     this.error.set('');
     if (!tenant || !user) return;
+    this.opening.set(this.choices().find(outlet => outlet.id === id)?.name ?? '');
     this.loading.set(true);
     try {
       const item = await firstValueFrom(this.http.get<OutletChoice>(this.url, { headers: { 'X-Outlet-Id': id } }));

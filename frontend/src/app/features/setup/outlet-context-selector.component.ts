@@ -1,4 +1,4 @@
-import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
+import { Component, computed, inject, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 
@@ -11,6 +11,8 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
     .outlet-switcher { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; }
     .outlet-switcher select { width: clamp(8rem, 22vw, 13.5rem); min-width: 0; min-height: 44px; }
     .outlet-switcher button { min-width: 44px; min-height: 44px; flex-shrink: 0; border-radius: var(--radius-md); padding: 0 10px; }
+    .outlet-name { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+    .outlet-name-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .outlet-status-anchor {
       position: absolute;
       left: 0;
@@ -52,27 +54,31 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
   `],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
-    <div class="outlet-switcher book-actions">
-      <select class="desk-input" aria-label="Active outlet"
-        [ngModel]="context.selected()?.id ?? ''"
-        [disabled]="context.loading() || context.blocked() || !context.choices().length"
-        (ngModelChange)="context.choose($event)">
-        <option value="" disabled>Choose an outlet</option>
-        @for (outlet of context.choices(); track outlet.id) {
-          <option [value]="outlet.id">{{ outlet.name }}</option>
-        }
-      </select>
-      <button type="button" (click)="context.reload()" [disabled]="context.blocked() || context.loading()"
-        aria-label="Refresh outlet access" title="Refresh outlet access">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M20 10a8 8 0 1 0-2 7M20 4v6h-6" />
-        </svg>
-      </button>
-    </div>
-    @if (context.loading() || context.error() || (context.loaded() && !context.loading() && !context.choices().length) || context.blocked()) {
+    @if (onlyOutlet(); as outlet) {
+      <p class="outlet-name"><span class="outlet-name-label">Active outlet</span> {{ outlet.name }}</p>
+    } @else if (context.choices().length || context.error() || context.loaded()) {
+      <div class="outlet-switcher book-actions">
+        <select class="desk-input" aria-label="Active outlet"
+          [ngModel]="context.selected()?.id ?? ''"
+          [disabled]="context.loading() || context.blocked() || !context.choices().length"
+          (ngModelChange)="context.choose($event)">
+          <option value="" disabled>Choose an outlet</option>
+          @for (outlet of context.choices(); track outlet.id) {
+            <option [value]="outlet.id">{{ outlet.name }}</option>
+          }
+        </select>
+        <button type="button" (click)="context.reload()" [disabled]="context.blocked() || context.loading()"
+          aria-label="Refresh outlet access" title="Refresh outlet access">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 10a8 8 0 1 0-2 7M20 4v6h-6" />
+          </svg>
+        </button>
+      </div>
+    }
+    @if (switching() || context.error() || (context.loaded() && !context.loading() && !context.choices().length) || context.blocked()) {
       <div class="outlet-status-anchor">
-        @if (context.loading()) { <p role="status" class="outlet-status">Loading outlets…</p> }
+        @if (switching()) { <p role="status" class="outlet-status">Loading outlets…</p> }
         @if (context.error()) { <p role="alert" class="outlet-status is-error">{{ context.error() }}</p> }
         @if (context.loaded() && !context.loading() && !context.choices().length) {
           <p role="status" class="outlet-status is-warn">No accessible outlets. Contact your restaurant owner for access.</p>
@@ -84,4 +90,8 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 })
 export class OutletContextSelectorComponent {
   readonly context = inject(OutletSelectionService);
+  /** Set when there is nothing to choose between. */
+  readonly onlyOutlet = computed(() => this.context.choices().length === 1 ? this.context.selected() : null);
+  /** The first load is announced by the page itself, so only later switches are reported here. */
+  readonly switching = computed(() => this.context.loading() && !!this.context.selected());
 }
