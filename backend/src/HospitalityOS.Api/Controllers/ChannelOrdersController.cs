@@ -6,12 +6,13 @@ using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Hosting;
 
 namespace HospitalityOS.Api.Controllers;
 
 /// <summary>
 /// Swiggy and Zomato orders in the Active bills queue. Incoming orders currently arrive through the
-/// simulated adapter. A live aggregator or middleware connection is not configured.
+/// simulated adapter, in development and tests only. A live aggregator or middleware connection is not configured.
 /// </summary>
 [ApiController, Authorize(Policy = PolicyNames.RequireTenant), RequireOutlet(AllowAssigned = true)]
 [Route("api/tenants/current/channel-orders")]
@@ -20,7 +21,8 @@ public sealed class ChannelOrdersController(
     ITenantContext tenant,
     IOutletContext outlet,
     ICurrentUserService user,
-    LiveTableNotifier notifier) : ControllerBase
+    LiveTableNotifier notifier,
+    IHostEnvironment environment) : ControllerBase
 {
     [HttpGet]
     [RequirePermission(Permissions.OrdersRead)]
@@ -28,7 +30,7 @@ public sealed class ChannelOrdersController(
     {
         if (Scope() is not { } scope) return Forbid();
         var result = await orders.ListAsync(scope.Tenant, scope.Outlet, scope.Actor, ct);
-        if (result.List is not null) { Response.Headers.CacheControl = "no-store"; return Ok(result.List); }
+        if (result.List is not null) { Response.Headers.CacheControl = "no-store"; return Ok(result.List with { SimulatedFeed = result.List.SimulatedFeed && AllowsSampleOrders() }); }
         return Problem(statusCode: result.StatusCode, detail: result.Error);
     }
 
@@ -36,10 +38,14 @@ public sealed class ChannelOrdersController(
     [RequirePermission(Permissions.OrdersCreate)]
     public async Task<IActionResult> Simulate(SimulateChannelOrderRequest request, CancellationToken ct)
     {
+        // A sample order reaches the kitchen once accepted, so a live restaurant must never be able to create one.
+        if (!AllowsSampleOrders()) return NotFound();
         if (Scope() is not { } scope) return Forbid();
         var result = await orders.SimulateAsync(scope.Tenant, scope.Outlet, scope.Actor, request.Channel ?? "", request.IncludeUnmapped, ct);
         return await Finish(result, scope.Tenant, scope.Outlet, created: true);
     }
+
+    private bool AllowsSampleOrders() => environment.IsDevelopment() || environment.IsEnvironment("Testing");
 
     [HttpPost("{id:guid}/map")]
     [RequirePermission(Permissions.OrdersCreate)]
