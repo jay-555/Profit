@@ -1,3 +1,5 @@
+import { signal } from '@angular/core';
+import { PasskeyService } from '../../core/auth/passkey.service';
 import { SecondStepService } from '../../core/auth/second-step.service';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -18,12 +20,17 @@ describe('LoginComponent', () => {
   let setup: jasmine.SpyObj<Pick<RestaurantSetupService, 'get'>>;
   let secondStep: jasmine.SpyObj<Pick<SecondStepService, 'needsCode' | 'factorId'>>;
 
+  let passkeys: jasmine.SpyObj<PasskeyService>;
+
   beforeEach(async () => {
     localStorage.removeItem('profit.staff.last-employee');
     auth = jasmine.createSpyObj('AuthService', ['login','loginStaff']);
     admin = jasmine.createSpyObj('AdminRestaurantsService', ['checkAccess']);
     tenants = jasmine.createSpyObj('TenantService', ['loadUserTenants', 'activeTenantId', 'activeTenant']);
     setup = jasmine.createSpyObj('RestaurantSetupService', ['get']);
+    passkeys = jasmine.createSpyObj('PasskeyService', ['available', 'offer'], { offering: signal<string | null>(null) });
+    passkeys.available.and.resolveTo(false);
+    passkeys.offer.and.resolveTo();
     secondStep = jasmine.createSpyObj('SecondStepService', ['needsCode', 'factorId']);
     secondStep.needsCode.and.resolveTo(false);
     secondStep.factorId.and.resolveTo('factor');
@@ -41,6 +48,7 @@ describe('LoginComponent', () => {
         { provide: AuthService, useValue: auth },
         { provide: AdminRestaurantsService, useValue: admin },
         { provide: SecondStepService, useValue: secondStep },
+        { provide: PasskeyService, useValue: passkeys },
         { provide: TenantService, useValue: tenants },
         { provide: RestaurantSetupService, useValue: setup }
       ]
@@ -108,6 +116,35 @@ describe('LoginComponent', () => {
     secondStep.needsCode.and.resolveTo(false);
     await page.codeClosed();
     expect(router.navigateByUrl).toHaveBeenCalled();
+  });
+
+  it('offers passkey sign-in only where it is available, and offers setup only after a password', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    const loginWithPasskey = jasmine.createSpy('loginWithPasskey').and.resolveTo({ success: true });
+    Object.assign(auth, { loginWithPasskey });
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(false);
+    tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner',
+      permissions: [...ROLE_PERMISSIONS.owner] }]);
+    const button = (root: HTMLElement) => Array.from(root.querySelectorAll('button'))
+      .find(b => b.textContent!.includes('fingerprint or face'));
+    expect(button(fixture.nativeElement)).toBeUndefined();
+
+    passkeys.available.and.resolveTo(true);
+    const capable = TestBed.createComponent(LoginComponent);
+    capable.detectChanges();
+    await new Promise(resolve => setTimeout(resolve));
+    capable.detectChanges();
+    expect(button(capable.nativeElement)).toBeDefined();
+
+    await capable.componentInstance.signInWithPasskey();
+    expect(loginWithPasskey).toHaveBeenCalled();
+    expect(router.navigateByUrl).toHaveBeenCalled();
+    expect(passkeys.offer).not.toHaveBeenCalled();
+
+    await capable.componentInstance.onSubmit();
+    expect(passkeys.offer).toHaveBeenCalled();
   });
 
   it('keeps the recovery link, offers no open registration and lets users reveal and hide their password', () => {
