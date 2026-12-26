@@ -36,6 +36,8 @@ describe('RestaurantShellComponent', () => {
   let outletState = noOutlet;
   const chooseOutlet = jasmine.createSpy('choose');
 
+  let staffSession = false;
+
   function render(role: AppRole, width: number, outlet: {id:string;name:string} | null = null): ComponentFixture<RestaurantShellComponent> {
     membership.set({tenantId:'1',name:'Amber House',slug:'amber',role,permissions:[...ROLE_PERMISSIONS[role]]});
     setWidth(width);
@@ -71,6 +73,7 @@ describe('RestaurantShellComponent', () => {
           provide: AuthService,
           useValue: {
             isAuthenticated: () => true,
+            isStaffSession: () => staffSession,
             user: () => ({ email: 'owner@restaurant.com', user_metadata: { full_name: 'Asha' } }),
             logout: jasmine.createSpy('logout').and.resolveTo(undefined)
           }
@@ -129,6 +132,19 @@ describe('RestaurantShellComponent', () => {
   it('tells staff without an outlet to ask their owner', () => {
     const prompt = render('waiter', 1440).nativeElement.querySelector('.outlet-prompt') as HTMLElement;
     expect(prompt.textContent).toContain('Ask your owner to assign you an active outlet.');
+  });
+
+  it('offers Change my PIN only to someone signed in with a PIN', () => {
+    for (const pin of [false, true]) {
+      staffSession = pin;
+      const fixture = render('waiter', 1440);
+      (fixture.nativeElement.querySelector('[aria-label="Signed-in level"]') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('#desk-account-actions').textContent.includes('Change my PIN')).toBe(pin);
+      fixture.destroy();
+      TestBed.resetTestingModule();
+    }
+    staffSession = false;
   });
 
   it('shows the outlet as plain text when there is nothing to choose between', () => {

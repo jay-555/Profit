@@ -133,10 +133,9 @@ public class StaffPinTests
     }
 
     [Fact]
-    public async Task Manager_cannot_list_reset_pins_or_skip_the_name()
+    public async Task Manager_cannot_skip_the_name()
     {
         var controller=Manager();
-        Assert.IsType<ForbidResult>(await controller.Save(new StaffPinController.Provision { Pin="000123", MemberId=Guid.NewGuid() },default));
         var blank=Assert.IsType<ObjectResult>(await controller.Save(new StaffPinController.Provision { Pin="000123", Name=" ", Role="waiter" },default));
         Assert.Equal(400,blank.StatusCode);
     }

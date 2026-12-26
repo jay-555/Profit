@@ -5,8 +5,10 @@
       <div class="toolbar">
         <div class="switcher" role="group" aria-label="Team view">
           <button type="button" [attr.aria-pressed]="panel()==='directory'" (click)="panel.set('directory')" [disabled]="saving()">Staff · {{members().length}}</button>
-          @if (permissionService.hasTenantPermission('members:manage')) {
+          @if (canRegister()) {
             <button type="button" [attr.aria-pressed]="panel()==='pin'" (click)="panel.set('pin')" [disabled]="saving() || !!editing()">Staff PIN</button>
+          }
+          @if (permissionService.hasTenantPermission('members:manage')) {
             <button type="button" [attr.aria-pressed]="panel()==='invite'" (click)="panel.set('invite')" [disabled]="saving() || !!editing()">Invitations</button>
             <button type="button" [attr.aria-pressed]="panel()==='existing'" (click)="panel.set('existing')" [disabled]="saving() || !!editing()">Existing account</button>
           }

@@ -118,17 +118,54 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         [RegularExpression(CodePattern)] public string? EmployeeCode {get;set;}
     }
 
-    [HttpGet,Authorize(Policy=PolicyNames.RequireTenant),RequirePermission(Permissions.MembersManage)]
+    /// <summary>
+    /// Whose PIN the caller may reset. Full member managers: anyone. Everyone else with staff:register: waiters,
+    /// cashiers and kitchen staff who work only at the caller's outlets and hold no extra role or grant there,
+    /// because whoever resets a PIN can sign in as that person.
+    /// </summary>
+    private const string Resettable="""
+        (@anyOutlet OR (m.role=ANY(@frontline) AND m.user_id<>@actor
+          AND EXISTS (SELECT FROM public.staff_outlet_assignments x WHERE x.tenant_id=m.tenant_id AND x.member_id=m.id)
+          AND NOT EXISTS (SELECT FROM public.staff_outlet_assignments x
+              LEFT JOIN public.tenant_roles r ON r.tenant_id=x.tenant_id AND r.id=x.role_id
+              WHERE x.tenant_id=m.tenant_id AND x.member_id=m.id AND (
+                  (x.role_id IS NOT NULL AND (r.role_key IS NULL OR NOT r.role_key=ANY(@frontline)))
+                  OR NOT EXISTS (SELECT FROM public.staff_outlet_assignments mine
+                      WHERE mine.tenant_id=m.tenant_id AND mine.member_id=@actorMember AND mine.outlet_id=x.outlet_id)))
+          AND NOT EXISTS (SELECT FROM public.tenant_permission_overrides g
+              WHERE g.member_id=m.id AND g.allowed AND (g.expires_at IS NULL OR g.expires_at>now()))))
+        """;
+
+    [HttpGet,Authorize(Policy=PolicyNames.RequireTenant)]
     public async Task<IActionResult> Directory(CancellationToken ct)
     {
-        if(tenant.TenantId is not Guid tid)return Forbid();
+        if(tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
+        if(AssignableRoles(tenant.EffectivePermissions).Length==0)return Forbid();
         await using var c=await db.OpenConnectionAsync(ct);
-        await using var cmd=new NpgsqlCommand("""
+        await using var cmd=new NpgsqlCommand("",c);
+        cmd.Parameters.AddWithValue("t",tid);
+        cmd.Parameters.AddWithValue("actor",uid);
+        cmd.CommandText="""
+            SELECT id,hospitality_private.effective_permissions(id) FROM public.tenant_members
+            WHERE tenant_id=@t AND user_id=@actor AND is_active
+            """;
+        Guid actorMember;
+        string[] allowed;
+        await using(var live=await cmd.ExecuteReaderAsync(ct))
+        {
+            if(!await live.ReadAsync(ct))return Forbid();
+            actorMember=live.GetGuid(0);
+            allowed=AssignableRoles(live.IsDBNull(1)?[]:live.GetFieldValue<string[]>(1));
+        }
+        if(allowed.Length==0)return Forbid();
+        cmd.Parameters.AddWithValue("actorMember",actorMember);
+        cmd.Parameters.AddWithValue("anyOutlet",allowed==StaffRoles);
+        cmd.Parameters.AddWithValue("frontline",FrontlineRoles);
+        cmd.CommandText=$"""
             SELECT p.member_id,p.employee_id,pr.full_name,p.contact_email,m.role,p.temporary,m.is_active
             FROM hospitality_private.staff_pin p JOIN public.tenant_members m ON m.id=p.member_id
-            JOIN public.profiles pr ON pr.id=m.user_id WHERE p.tenant_id=@tenant ORDER BY pr.full_name
-            """,c);
-        cmd.Parameters.AddWithValue("tenant",tid);
+            JOIN public.profiles pr ON pr.id=m.user_id WHERE p.tenant_id=@t AND {Resettable} ORDER BY pr.full_name
+            """;
         await using var r=await cmd.ExecuteReaderAsync(ct);
         var rows=new List<object>();
         while(await r.ReadAsync(ct))rows.Add(new {memberId=r.GetGuid(0),employeeId=r.GetString(1),
@@ -174,8 +211,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     {
         if(tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
         var claimed=AssignableRoles(tenant.EffectivePermissions);
-        // Resetting a PIN stays with full member managers.
-        if(claimed.Length==0 || (input.MemberId is not null && claimed!=StaffRoles))return Forbid();
+        if(claimed.Length==0)return Forbid();
         if(input.MemberId is null && (string.IsNullOrWhiteSpace(input.Name) || input.Role is null || !StaffRoles.Contains(input.Role)))
             return Problem(statusCode:400,detail:"Enter a name and choose a staff role.");
         if(input.MemberId is null && !claimed.Contains(input.Role!))
@@ -198,7 +234,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             actorMember=r.GetGuid(0);
             allowed=AssignableRoles(r.IsDBNull(1)?[]:r.GetFieldValue<string[]>(1));
         }
-        if(allowed.Length==0 || (input.MemberId is not null && allowed!=StaffRoles) || (input.MemberId is null && !allowed.Contains(input.Role!)))
+        if(allowed.Length==0 || (input.MemberId is null && !allowed.Contains(input.Role!)))
             return Forbid();
         cmd.Parameters.AddWithValue("actorMember",actorMember);
         cmd.Parameters.AddWithValue("anyOutlet",allowed==StaffRoles);
@@ -211,12 +247,13 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         if(input.MemberId is Guid member)
         {
             cmd.Parameters.AddWithValue("member",member);
-            cmd.CommandText="""
+            cmd.Parameters.AddWithValue("frontline",FrontlineRoles);
+            cmd.CommandText=$"""
                 UPDATE hospitality_private.staff_pin p SET pin_hash=@hash,pairing_hash=@pair,temporary=true,
                     pair_until=now()+interval '24 hours',session_hash=NULL,expires_at=NULL,failures=0,
                     locked_until=NULL,approval_failures=0,approval_locked_until=NULL,changed_by=@actor,changed_at=now()
                 FROM public.tenant_members m WHERE m.id=p.member_id AND m.tenant_id=p.tenant_id
-                    AND p.tenant_id=@t AND p.member_id=@member AND m.is_active AND m.role<>'owner'
+                    AND p.tenant_id=@t AND p.member_id=@member AND m.is_active AND m.role<>'owner' AND {Resettable}
                 RETURNING p.employee_id
                 """;
         }
@@ -260,7 +297,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
                 """;
         }
         if(await cmd.ExecuteScalarAsync(ct) is not string employeeId)
-            return Problem(statusCode:409,detail:"Select an active PIN account in this restaurant.");
+            return Problem(statusCode:409,detail:"Select an active PIN account that you can manage.");
         cmd.Parameters.AddWithValue("employeeId",employeeId);
         cmd.Parameters.AddWithValue("action",input.MemberId is null?"member.pin_registered":"member.pin_reset");
         cmd.Parameters.AddWithValue("details",NpgsqlTypes.NpgsqlDbType.Jsonb,System.Text.Json.JsonSerializer.Serialize(
@@ -357,6 +394,61 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         await cmd.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);
         return Ok(new {userId=user,token,device});
+    }
+
+    public sealed class PinChange
+    {
+        [Required,RegularExpression("^[0-9]{6}$")] public string CurrentPin {get;set;}="";
+        [Required,RegularExpression("^[0-9]{6}$")] public string NewPin {get;set;}="";
+    }
+
+    /// <summary>Signed-in staff change their own PIN. The session and the paired browser stay.</summary>
+    [HttpPost("my-pin"),Authorize(AuthenticationSchemes=NameKey),EnableRateLimiting("pin")]
+    public async Task<IActionResult> ChangeMyPin(PinChange input,CancellationToken ct)
+    {
+        await using var c=await db.OpenConnectionAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        await using var cmd=new NpgsqlCommand("""
+            SELECT p.member_id,p.tenant_id,m.user_id,p.pin_hash,COALESCE(p.locked_until>now(),false)
+            FROM hospitality_private.staff_pin p JOIN public.tenant_members m ON m.id=p.member_id
+            WHERE p.session_hash=@hash FOR UPDATE OF p
+            """,c,tx);
+        cmd.Parameters.AddWithValue("hash",Digest(Request.Headers.Authorization.ToString()[7..]));
+        Guid member,tenantId,user;
+        string hash;
+        bool locked;
+        await using(var r=await cmd.ExecuteReaderAsync(ct))
+        {
+            if(!await r.ReadAsync(ct))return Problem(statusCode:409,detail:"Sign in again, then change your PIN.");
+            member=r.GetGuid(0);tenantId=r.GetGuid(1);user=r.GetGuid(2);hash=r.GetString(3);locked=r.GetBoolean(4);
+        }
+        if(locked)return Problem(statusCode:400,detail:"Too many wrong tries. Wait 15 minutes, then try again.");
+        cmd.Parameters.AddWithValue("member",member);
+        if(hasher.VerifyHashedPassword("",hash,input.CurrentPin)==PasswordVerificationResult.Failed)
+        {
+            cmd.CommandText="""
+                UPDATE hospitality_private.staff_pin SET failures=CASE WHEN failures>=4 THEN 0 ELSE failures+1 END,
+                locked_until=CASE WHEN failures>=4 THEN now()+interval '15 minutes' ELSE NULL END WHERE member_id=@member
+                """;
+            await cmd.ExecuteNonQueryAsync(ct);
+            await tx.CommitAsync(ct);
+            return Problem(statusCode:400,detail:"That isn't your current PIN.");
+        }
+        if(input.NewPin==input.CurrentPin)return Problem(statusCode:400,detail:"Choose a PIN different from your current one.");
+        if(IsEasyPin(input.NewPin))
+            return Problem(statusCode:400,detail:"That PIN is too easy to guess. Avoid repeats like 111111 and runs like 123456.");
+        cmd.Parameters.AddWithValue("pin",hasher.HashPassword("",input.NewPin));
+        cmd.Parameters.AddWithValue("t",tenantId);
+        cmd.Parameters.AddWithValue("actor",user);
+        cmd.CommandText="""
+            UPDATE hospitality_private.staff_pin SET pin_hash=@pin,failures=0,locked_until=NULL,
+                changed_by=@actor,changed_at=now() WHERE member_id=@member;
+            INSERT INTO public.tenant_role_audit(tenant_id,actor_id,action,target,details)
+            VALUES(@t,@actor,'member.pin_changed',@member::text,'{}'::jsonb);
+            """;
+        await cmd.ExecuteNonQueryAsync(ct);
+        await tx.CommitAsync(ct);
+        return NoContent();
     }
 
     [HttpPost("logout"),Authorize(AuthenticationSchemes=NameKey)]

@@ -93,14 +93,14 @@ describe('MembersComponent assignable roles', () => {
     expect(fixture.nativeElement.textContent).not.toContain('Loading members');
   });
 
-  it('shows Register New Member to a manager without the member management tabs', async () => {
+  it('shows Register New Member and Staff PIN to a manager without the member management tabs', async () => {
     tenant.set({ tenantId: 'tenant-1', role: 'manager', permissions: ROLE_PERMISSIONS.manager });
     tenantId.set('tenant-1');
     const assignable = jasmine.createSpy('assignable').and.resolveTo([]);
     const fixture = await render(assignable);
     const text = fixture.nativeElement.textContent;
     expect(text).toContain('Register New Member');
-    expect(text).not.toContain('Staff PIN');
+    expect(text).toContain('Staff PIN');
     expect(text).not.toContain('Invitations');
     expect(text).not.toContain('Existing account');
     expect(assignable).not.toHaveBeenCalled();

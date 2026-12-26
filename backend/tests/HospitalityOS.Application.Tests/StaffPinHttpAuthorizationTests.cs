@@ -86,14 +86,16 @@ public sealed class StaffPinHttpAuthorizationTests
     }
 
     [Fact]
-    public async Task Managers_can_register_frontline_staff_but_not_list_reset_or_promote()
+    public async Task Managers_can_register_and_reset_frontline_staff_but_not_promote()
     {
         using var factory=new Factory("manager");
         using var client=Client(factory);
+        // The fixture has no database: passing authorization surfaces as a server error. Which people a manager
+        // may list or reset is decided there, and covered by StaffPinSelfServiceIntegrationTests.
         using var list=await client.GetAsync("/api/staff-pin");
-        Assert.Equal(HttpStatusCode.Forbidden,list.StatusCode);
+        Assert.NotEqual(HttpStatusCode.Forbidden,list.StatusCode);
         using var reset=await client.PostAsJsonAsync("/api/staff-pin",new {memberId=Guid.NewGuid(),pin="123456"});
-        Assert.Equal(HttpStatusCode.Forbidden,reset.StatusCode);
+        Assert.NotEqual(HttpStatusCode.Forbidden,reset.StatusCode);
         using var manager=await client.PostAsJsonAsync("/api/staff-pin",new {name="Asha",role="manager",outletId=Guid.NewGuid(),pin="123456"});
         Assert.Equal(HttpStatusCode.Forbidden,manager.StatusCode);
         using var accountant=await client.PostAsJsonAsync("/api/staff-pin",new {name="Asha",role="accountant",outletId=Guid.NewGuid(),pin="123456"});
