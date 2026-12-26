@@ -1,6 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { apiFailureReason, extractApiErrorInfo, extractApiErrorMessage } from './error.interceptor';
-import { orderError } from '../../features/orders/order-workspace.store';
 
 describe('API error messages', () => {
   it('uses friendly copy even when a server 500 response includes an internal detail', () => {
@@ -57,12 +56,12 @@ describe('API error messages', () => {
     expect(extractApiErrorMessage(notFound)).toContain('not found');
   });
 
-  it('surfaces backend order conflict reasons clearly via orderError', () => {
+  it('surfaces backend order conflict reasons clearly', () => {
     const conflict = new HttpErrorResponse({
       status: 409,
       error: { detail: 'Confirmed order cancellation is unavailable until kitchen and checkout safeguards are implemented.' }
     });
-    expect(orderError(conflict)).toContain('Confirmed order cancellation is unavailable');
+    expect(extractApiErrorMessage(conflict)).toContain('Confirmed order cancellation is unavailable');
   });
   it('shows the field message from a validation response', () => {
     const error = new HttpErrorResponse({

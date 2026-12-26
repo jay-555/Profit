@@ -174,11 +174,8 @@ export const routes: Routes = [
       },
       {
         path: 'waiter/session/:sessionId',
-        data: { pos: false, waiter: true },
-        canActivate: [ticketFirstGuard, waiterWorkspaceGuard],
-        runGuardsAndResolvers: 'always',
-        canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
-        loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
+        canActivate: [ticketFirstGuard],
+        children: []
       },
       {
         path: 'guest-orders',
@@ -197,10 +194,8 @@ export const routes: Routes = [
       },
       {
         path: 'pos/session/:sessionId',
-        data: { pos: true },
-        canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
-        canActivate: [ticketFirstGuard, permissionGuard(...POS_ACCESS), setupRequiredGuard],
-        loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
+        canActivate: [ticketFirstGuard],
+        children: []
       },
       {
         path: 'ticket/table/:tableId',
@@ -214,9 +209,8 @@ export const routes: Routes = [
       },
       {
         path: 'orders/session/:sessionId',
-        canDeactivate: [(component: { canLeave(): boolean }) => component.canLeave()],
-        canActivate: [ticketFirstGuard, permissionGuard(DESK_ACCESS.orders, 'menu:read', DESK_ACCESS.liveTables), setupRequiredGuard],
-        loadComponent: () => import('./features/orders/order-workspace.component').then(m => m.OrderWorkspaceComponent)
+        canActivate: [ticketFirstGuard],
+        children: []
       },
       {
         path: 'setup',
