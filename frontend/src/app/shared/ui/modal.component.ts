@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, effect, input, output, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, effect, input, output, signal, viewChild } from '@angular/core';
 
 let nextModalId = 1;
 
@@ -31,14 +31,24 @@ export class ModalComponent {
   readonly closed = output<void>();
   readonly titleId = `ui-modal-title-${nextModalId++}`;
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
+  private readonly suspended = signal(false);
+
+  // A native modal makes hosted overlays outside the dialog inert, regardless of z-index.
+  suspendForOverlay(): () => void {
+    this.suspended.set(true);
+    const el = this.dialog().nativeElement;
+    if (el.open) el.close();
+    return () => this.suspended.set(false);
+  }
 
   constructor() {
     effect(() => {
       const el = this.dialog().nativeElement;
-      if (this.open() && !el.open) {
+      const visible = this.open() && !this.suspended();
+      if (visible && !el.open) {
         if (typeof el.showModal === 'function') el.showModal();
         else el.setAttribute('open', '');
-      } else if (!this.open() && el.open) {
+      } else if (!visible && el.open) {
         if (typeof el.close === 'function') el.close();
         else el.removeAttribute('open');
       }

@@ -1,6 +1,6 @@
 <section class="book-card desk-form" aria-labelledby="billing-methods">
   <h2 id="billing-methods">Payment methods</h2>
-  <p class="book-note">Choose accepted methods for your restaurant. These preferences apply to all outlets and do not activate payment processing.</p>
+  <p class="book-note">Restaurant defaults for outlets without custom settings. Online payments require a merchant connection.</p>
   @if (error()) { <p class="desk-alert is-error" role="alert">{{ error() }}</p> }
   @if (success()) { <p class="desk-alert" role="status">Payment preferences saved.</p> }
   @if (loading()) { <p role="status">Loading payment methods…</p> }

@@ -12,7 +12,7 @@ interface Tender { method: string; amountMinor: number; count: number; }
 interface ExceptionRow { kind: string; amountMinor: number; reason: string; }
 interface ItemRow { name: string; quantity: number; totalMinor: number; }
 interface Report {
-  tenderTotalMinor: number; tenders: Tender[]; cashExpectedMinor: number;
+  refundMinor?: number; tipMinor?: number; creditMinor?: number; tenderTotalMinor: number; tenders: Tender[]; cashExpectedMinor: number;
   cashCountedMinor: number | null; cashVarianceMinor: number | null; openChecks: number;
   exceptions: ExceptionRow[]; items: ItemRow[]; correctionsReady: boolean;
 }
@@ -75,7 +75,10 @@ export function shiftCloseFailure(error: unknown): { message: string; supportRef
     }
     @if (report(); as close) {
       <section aria-label="Shift close totals">
-        <p>Tender total <strong>{{ close.tenderTotalMinor / 100 | currency:'INR' }}</strong></p>
+        @if (close.creditMinor) { <p>New credit <strong>{{ close.creditMinor / 100 | currency:'INR' }}</strong></p> }
+        @if (close.tipMinor) { <p>Cash tips <strong>{{ close.tipMinor / 100 | currency:'INR' }}</strong></p> }
+        @if (close.refundMinor) { <p>Refunds paid <strong>{{ close.refundMinor / 100 | currency:'INR' }}</strong></p> }
+        <p>Net received before tips <strong>{{ close.tenderTotalMinor / 100 | currency:'INR' }}</strong></p>
         @for (t of close.tenders; track t.method) { <p>{{ t.method }} · {{ t.count }} · {{ t.amountMinor / 100 | currency:'INR' }}</p> }
         <p>Cash expected <strong>{{ close.cashExpectedMinor / 100 | currency:'INR' }}</strong></p>
         @if (close.cashVarianceMinor !== null) { <p role="status">Cash variance {{ close.cashVarianceMinor / 100 | currency:'INR' }}</p> }

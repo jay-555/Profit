@@ -14,10 +14,14 @@ public sealed partial class BillingRepository
 {
     private const string PaymentColumns="id,bill_id,operation_id,method,amount_minor,cash_tendered_minor,cash_change_minor,remaining_minor,resulting_bill_version,recorded_by,recorded_at";
     private static string? PaymentCode(PaymentMethod method)=>method switch {
-        PaymentMethod.Cash=>"cash",PaymentMethod.Upi=>"upi",PaymentMethod.DebitCard=>"debit_card",PaymentMethod.CreditCard=>"credit_card",PaymentMethod.Due=>"due",_=>null
+        PaymentMethod.Cash=>"cash",PaymentMethod.Upi=>"upi",PaymentMethod.DebitCard=>"debit_card",PaymentMethod.CreditCard=>"credit_card",PaymentMethod.Due=>"due",
+        PaymentMethod.BankTransfer=>"bank_transfer", PaymentMethod.Card=>"card",
+        PaymentMethod.NetBanking=>"netbanking", PaymentMethod.Wallet=>"wallet", PaymentMethod.OtherGateway=>"other_gateway",_=>null
     };
     private static RecordedPayment ReadPayment(NpgsqlDataReader rd)=>new(rd.GetGuid(0),rd.GetGuid(1),rd.GetGuid(2),
-        rd.GetString(3) switch {"cash"=>PaymentMethod.Cash,"upi"=>PaymentMethod.Upi,"debit_card"=>PaymentMethod.DebitCard,"credit_card"=>PaymentMethod.CreditCard,"due"=>PaymentMethod.Due,_=>throw new InvalidOperationException("Unknown payment method")},
+        rd.GetString(3) switch {"cash"=>PaymentMethod.Cash,"upi"=>PaymentMethod.Upi,"debit_card"=>PaymentMethod.DebitCard,"credit_card"=>PaymentMethod.CreditCard,"due"=>PaymentMethod.Due,
+            "bank_transfer"=>PaymentMethod.BankTransfer,"card"=>PaymentMethod.Card,"netbanking"=>PaymentMethod.NetBanking,
+            "wallet"=>PaymentMethod.Wallet,"other_gateway"=>PaymentMethod.OtherGateway,_=>throw new InvalidOperationException("Unknown payment method")},
         rd.GetInt64(4),rd.IsDBNull(5)?null:rd.GetInt64(5),rd.GetInt64(6),rd.GetInt64(7),rd.GetInt64(8),rd.GetGuid(9),rd.GetFieldValue<DateTimeOffset>(10));
 
     /// <summary>The replay fingerprint of a payment. Shared by the payment call and the one-step cash settle, so either can finish the other's attempt.</summary>
@@ -57,7 +61,7 @@ public sealed partial class BillingRepository
     /// Returns Success for a replay of the same operation and Created for a new payment; the caller commits.
     /// A cash payment may keep <paramref name="tipMinor"/> of the change; a due payment needs <paramref name="dueCustomer"/>.
     /// </summary>
-    private static async Task<BillingResult<RecordedPayment>> RecordInAsync(NpgsqlConnection c,NpgsqlTransaction tx,BillingScope scope,RecordPaymentRequest request,string hash,CancellationToken ct,long tipMinor=0,Guid? dueCustomer=null)
+    private static async Task<BillingResult<RecordedPayment>> RecordInAsync(NpgsqlConnection c,NpgsqlTransaction tx,BillingScope scope,RecordPaymentRequest request,string hash,CancellationToken ct,long tipMinor=0,Guid? dueCustomer=null, Guid? confirmedAttempt=null)
     {
         BillingResult<RecordedPayment> Fail(BillingOutcome outcome,string code)=>new(outcome,ErrorCode:code);
         var method=PaymentCode(request.Method)!;
@@ -122,15 +126,29 @@ public sealed partial class BillingRepository
         var paid = priorPayments.Sum(p => p.AmountMinor);
         HospitalityOS.Application.Billing.PaymentPreferences preferences;
         bool? duesEnabled;
+        bool verifiedFlow;
         // to_jsonb reads bill_dues_enabled by name: null means the tips and dues update is not applied yet.
-        await using(var cmd=Sql("SELECT payment_cash,payment_upi,payment_debit_card,payment_credit_card,(to_jsonb(t)->'bill_dues_enabled')::text FROM public.tenants t WHERE id=@tenant AND is_active"))
+        await using(var cmd=Sql("SELECT payment_cash,payment_upi,payment_debit_card,payment_credit_card,(to_jsonb(t)->'bill_dues_enabled')::text,to_regclass('public.restaurant_payment_attempts') IS NOT NULL FROM public.tenants t WHERE id=@tenant AND is_active"))
         await using(var rd=await cmd.ExecuteReaderAsync(ct)){
             if(!await rd.ReadAsync(ct))return Fail(BillingOutcome.Forbidden,"access_denied");
+            verifiedFlow=rd.GetBoolean(5);
             duesEnabled=rd.IsDBNull(4)?null:rd.GetString(4)=="true";
             preferences=new(rd.GetBoolean(0),rd.GetBoolean(1),rd.GetBoolean(2),rd.GetBoolean(3),duesEnabled==true&&dueCustomer is not null);
         }
         if((tipMinor!=0||request.Method==PaymentMethod.Due)&&duesEnabled is null)return Fail(BillingOutcome.Conflict,"tips_dues_unavailable");
         if(request.Method==PaymentMethod.Due&&duesEnabled!=true)return Fail(BillingOutcome.Conflict,"dues_disabled");
+        if (verifiedFlow)
+        {
+            if (confirmedAttempt is null && request.Method is not (PaymentMethod.Cash or PaymentMethod.Due))
+                return Fail(BillingOutcome.Invalid, "merchant_confirmation_required");
+            var held = await ReservedAsync(tx, scope, request.BillId, confirmedAttempt, ct);
+            if (!PaymentReservation.Fits(total-paid, held, request.AmountMinor))
+                return Fail(BillingOutcome.Conflict, "payment_reserved");
+            if (confirmedAttempt.HasValue)
+                preferences = new(false,true,true,true,false,true);
+            else if (request.Method == PaymentMethod.Cash)
+                preferences = preferences with { Cash = (await PolicyAsync(tx,scope,ct)).Cash };
+        }
         PaymentAmounts amounts;
         try
         {
@@ -176,6 +194,27 @@ public sealed partial class BillingRepository
             await using(var rd=await cmd.ExecuteReaderAsync(ct))while(await rd.ReadAsync(ct))payments.Add(ReadPayment(rd));
             var paid=payments.Sum(p=>p.AmountMinor);
             if(currency!="INR"||!PaymentCalculator.ValidLedger(total,status,version,payments))return new(BillingOutcome.Unavailable,ErrorCode:"payment_record_unavailable");
-            return new(BillingOutcome.Success,new(billId,currency,status,version,total,paid,total-paid,payments));
+            await using var check=sql("SELECT to_regclass('public.restaurant_payment_attempts') IS NOT NULL");
+            var verified=await check.ExecuteScalarAsync(ct) is true;
+            var held=verified ? await ReservedAsync(tx,scope,billId,null,ct) : 0;
+            var cash=!verified || (await PolicyAsync(tx,scope,ct)).Cash;
+            long credit=payments.Where(p=>p.Method==PaymentMethod.Due).Sum(p=>p.AmountMinor);
+            long refunded=0;
+            if(verified)
+            {
+                await using var summary=sql("""
+                    SELECT COALESCE(sum((SELECT sum(amount_minor) FROM public.restaurant_due_collections d
+                        WHERE d.due_payment_id=p.id AND d.tenant_id=@tenant AND d.outlet_id=@outlet)),0)::bigint,
+                      COALESCE(sum((SELECT sum(amount) FROM public.restaurant_payment_refunds r
+                        WHERE r.payment_id=p.id AND r.tenant_id=@tenant AND r.outlet_id=@outlet AND r.state='processed')),0)::bigint
+                    FROM public.restaurant_bill_payments p WHERE p.bill_id=@bill AND p.tenant_id=@tenant AND p.outlet_id=@outlet
+                    """);
+                await using var reader=await summary.ExecuteReaderAsync(ct);
+                await reader.ReadAsync(ct);
+                credit-=reader.GetInt64(0);
+                refunded=reader.GetInt64(1);
+            }
+            return new(BillingOutcome.Success,new(billId,currency,status,version,total,paid,total-paid,payments,held,cash,
+                verified?paid-credit:null,credit,refunded,verified && configuration["Billing:RefundExecutionEnabled"]=="true"));
         },ct);
 }

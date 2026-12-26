@@ -45,6 +45,13 @@ public sealed class FinancialCorrectionRepository(IConfiguration configuration) 
             long used;
             if (kind == "refund")
             {
+                // Take the lock in a separate statement so Read Committed sees any prior reservation.
+                await using var guard = Sql(c, tx, tenant, outlet, """
+                    SELECT id FROM public.restaurant_bill_payments
+                    WHERE id=@payment AND bill_id=@bill AND tenant_id=@tenant AND outlet_id=@outlet
+                    AND method<>'due' FOR UPDATE
+                    """, ("payment", paymentId!.Value), ("bill", billId));
+                if (await guard.ExecuteScalarAsync(ct) is null) return new CorrectionResult(404, Error: "payment_not_found");
                 await using var payment = Sql(c, tx, tenant, outlet, """
                     SELECT p.amount_minor, COALESCE((SELECT sum(amount_minor) FROM public.restaurant_financial_corrections x
                       WHERE x.payment_id=p.id AND x.tenant_id=p.tenant_id AND x.outlet_id=p.outlet_id AND x.kind='refund'),0)::bigint

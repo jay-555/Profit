@@ -1,4 +1,6 @@
 using HospitalityOS.Api.Authorization;
+using HospitalityOS.Application.Abstractions.Authentication;
+using HospitalityOS.Infrastructure.Persistence;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Application.Services;
 using HospitalityOS.Domain.Constants;
@@ -26,9 +28,18 @@ public sealed class PaymentPreferencesController(PaymentPreferencesService servi
     [RequireOutlet(AllowAssigned = true)]
     [RequirePermission(Permissions.BillingRead)]
     [RequirePermission(Permissions.PaymentsCollect)]
-    public async Task<IActionResult> Collection(CancellationToken cancellationToken)
+    public async Task<IActionResult> Collection([FromServices] RazorpayClient gateway, [FromServices] PaymentGateways gateways, [FromServices] BillingRepository repository, [FromServices] IOutletContext outlet, [FromServices] ICurrentUserService user, CancellationToken cancellationToken)
     {
-        if (tenantContext.TenantId is not Guid tenantId) return Forbid();
+        if (tenantContext.TenantId is not Guid tenantId || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
+        var data = await repository.OutletPolicyAsync(new(tenantId,o,u),false,null,cancellationToken);
+        if (data.Data is null) return Problem(statusCode:503,detail:"Cannot verify outlet payment settings.");
+        if (data.Data is OutletCollection methods)
+        {
+            if(methods.Policy.Online && !await gateways.For(methods.Policy.Gateway).ConnectedAsync(tenantId,cancellationToken))
+                methods=methods with { Policy=methods.Policy with { Online=false } };
+            return Ok(new {methods.Available,methods.Policy,methods.Cash,methods.Upi,methods.DebitCard,methods.CreditCard,
+                testMode=methods.Policy.Online && (methods.Policy.Gateway=="cashfree" || gateway.Mode=="test")});
+        }
         var result = await service.GetAsync(tenantId, cancellationToken);
         return result is null ? NotFound() : Ok(result);
     }

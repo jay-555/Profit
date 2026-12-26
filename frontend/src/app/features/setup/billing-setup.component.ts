@@ -1,3 +1,4 @@
+import { OutletPaymentsComponent } from './outlet-payments.component';
 import { DestroyRef, effect, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { Component, OnInit, inject, signal, viewChild, computed } from '@angular/core';
@@ -16,7 +17,7 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 @Component({
   selector: 'app-billing-setup',
   standalone: true,
-  imports: [RouterLink, PaymentPreferencesComponent, BillRulesComponent, BillingPreviewComponent, ReceiptPreferencesComponent, InvoiceNumberPreviewComponent, OutletTaxPoliciesComponent, CustomerCaptureSettingComponent],
+  imports: [OutletPaymentsComponent, RouterLink, PaymentPreferencesComponent, BillRulesComponent, BillingPreviewComponent, ReceiptPreferencesComponent, InvoiceNumberPreviewComponent, OutletTaxPoliciesComponent, CustomerCaptureSettingComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './billing-setup.component.html'
 })
@@ -38,10 +39,12 @@ export class BillingSetupComponent implements OnInit {
   }
 
   private readonly service = inject(RestaurantSetupService);
+  readonly selectedName = computed(() => this.outlets().find(o=>o.id===this.outletId())?.name ?? '');
+  private readonly payments = viewChild(OutletPaymentsComponent);
   private readonly receipt = viewChild(ReceiptPreferencesComponent);
   private readonly taxPolicies = viewChild(OutletTaxPoliciesComponent);
   readonly switchingBlocked = computed(() =>
-    this.loading() || !!this.receipt()?.dirty() || !!this.receipt()?.busy() || !!this.taxPolicies()?.dirty() || !!this.taxPolicies()?.busy()
+    this.loading() || !!this.payments()?.dirty() || !!this.payments()?.busy() || !!this.receipt()?.dirty() || !!this.receipt()?.busy() || !!this.taxPolicies()?.dirty() || !!this.taxPolicies()?.busy()
   );
   readonly outlets = signal<{ id: string; name: string }[]>([]);
   readonly outletId = signal('');

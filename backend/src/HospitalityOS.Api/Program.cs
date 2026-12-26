@@ -11,6 +11,21 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddHttpClient("Razorpay", client => client.Timeout = TimeSpan.FromSeconds(12));
+builder.Services.AddDataProtection();
+builder.Services.AddScoped<HospitalityOS.Api.Controllers.RazorpayAccess>();
+builder.Services.AddScoped<HospitalityOS.Api.Controllers.RazorpayClient>();
+builder.Services.AddHttpClient("CashfreePayments", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(12);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+  .RedactLoggedHeaders(_ => true);
+builder.Services.AddScoped<HospitalityOS.Api.Controllers.CashfreeGateway>();
+builder.Services.AddScoped<HospitalityOS.Api.Controllers.IPaymentGateway>(sp => sp.GetRequiredService<HospitalityOS.Api.Controllers.RazorpayClient>());
+builder.Services.AddScoped<HospitalityOS.Api.Controllers.IPaymentGateway>(sp => sp.GetRequiredService<HospitalityOS.Api.Controllers.CashfreeGateway>());
+builder.Services.AddScoped<HospitalityOS.Api.Controllers.PaymentGateways>();
+builder.Services.AddHostedService<HospitalityOS.Api.Controllers.CashfreeRecoveryWorker>();
+builder.Services.AddHostedService<HospitalityOS.Api.Controllers.PaymentRecoveryWorker>();
 var databaseConnection = builder.Configuration.GetConnectionString("DefaultConnection");
 if (!string.IsNullOrWhiteSpace(databaseConnection)
     && databaseConnection.IndexOf("Maximum Pool Size", StringComparison.OrdinalIgnoreCase) < 0

@@ -7,7 +7,7 @@ import { environment } from '../../../environments/environment';
 import { PermissionService } from '../../core/auth/permission.service';
 import { LiveTablesService } from '../../core/tenant/live-tables.service';
 import { Receipt, validReceipt } from '../orders/bill-receipt.component';
-import { Ledger, equalShares } from '../orders/payment-recording.component';
+import { Ledger, PaymentRecordingComponent, equalShares } from '../orders/payment-recording.component';
 import { BillView, CashAttempt, CashDesk, CashLedger, PrintTarget, ReceiptPrinter, billView, cashAttemptKey, paymentMethodLabel, validCashLedger } from './bill-settle';
 import { CashPanelComponent } from './cash-panel.component';
 import { BillSheetComponent } from './bill-sheet.component';
@@ -52,6 +52,7 @@ export const SETTLE_REFUSALS: Record<string, string> = {
 };
 
 export const BILL_BLOCKERS: Record<string, string> = {
+  payment_reserved: 'A payment is pending. Check the payment ledger before changing the split.',
   draft: 'Some items on this table were not sent to the kitchen yet. Send them or remove them first.',
   empty: 'There is nothing to bill on this table yet.',
   unserved: 'The kitchen has not marked every KOT as served yet. Mark them served, then check again.',
@@ -71,7 +72,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
 @Component({
   selector: 'app-table-bill',
   standalone: true,
-  imports: [CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, BillCouponComponent, DigitalPayPanelComponent, BillCorrectionComponent, BillSplitComponent],
+  imports: [PaymentRecordingComponent, CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, BillCouponComponent, DigitalPayPanelComponent, BillCorrectionComponent, BillSplitComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
@@ -160,47 +161,58 @@ export const BILL_BLOCKERS: Record<string, string> = {
                     </div>
                   }
                 }
-                @if (dueMinor() && canCollect() && payMethods().length) {
-                  <div class="tb-methods" role="radiogroup" aria-label="Payment method">
-                    @for (m of payMethods(); track m) {
-                      <button type="button" role="radio" [attr.data-method]="m" [attr.aria-checked]="payMethod() === m"
-                        [disabled]="busy() || !!recovery() || !!digital.recovery()" (click)="choosePay(m)">{{ methodLabel(m) }}</button>
-                    }
-                  </div>
-                }
-                @if (dueMinor() && payMethod() !== 'due' && canCollect()) {
-                  <label class="tb-split">Split into equal parts
-                    <select data-split [value]="splitCount()" [disabled]="busy() || !!recovery() || !!digital.recovery()"
-                      (change)="selectShares(+$any($event.target).value)">
-                      <option value="1">Full or custom amount</option>
-                      @for (count of shareCounts; track count) {
-                        @if (count <= dueMinor()) {
-                          <option [value]="count">{{ count }} equal parts</option>
-                        }
-                      }
-                    </select>
-                  </label>
-                  @if (shares().length) {
-                    <ol class="tb-shares" aria-label="Equal shares">
-                      @for (share of shares(); track $index) {
-                        <li>Share {{ $index + 1 }} · {{ share / 100 | currency:'INR' }}</li>
-                      }
-                    </ol>
-                    <p class="tb-muted">Record one share at a time. {{ splitCount() }} left.</p>
+                @if (showVerified() && ledger(); as l) {
+                  <app-payment-recording [sessionBill]="true" [scope]="scope()" [billId]="billId()!" [totalMinor]="l.totalMinor"
+                    [canCollect]="canCollect()" [disabled]="busy()" (ledgerChanged)="otherLedger($event)" />
+                  @if (!l.reservedMinor && payMethods().length) {
+                    <button type="button" class="tb-link" data-action="cash-pay" (click)="otherPay.set(false)">Back to payment methods</button>
                   }
-                }
-                @if (digitalSelected()) {
-                  <app-digital-pay-panel [desk]="digital" [busy]="busy()" [canCollect]="canCollect()" [ready]="canRecordDigital()" [message]="message()"
-                    [label]="payMethod() === 'upi' ? 'UPI' : 'Card'" [cardChoice]="cardChoice()" [debit]="debitEnabled()" [credit]="creditEnabled()"
-                    [cardKind]="cardKind()" [printOnSettle]="cash.printOnSettle()" (pickCard)="cardKind.set($event)"
-                    (printChange)="cash.setPrintOnSettle($event)" (amountEdited)="clearSplit()" (record)="recordDigital()" />
                 } @else {
-                  <app-cash-panel [desk]="cash" [busy]="busy()" [canCollect]="canCollect()" [ready]="canSettleNow()" [message]="message()"
-                    [dues]="duesAllowed()" [tips]="tipsAllowed()" [showModes]="false" (amountEdited)="clearSplit()" (settle)="settleCash()" />
+                  @if (dueMinor() && canCollect() && payPrefs()?.available && hasVerifiedMethods()) {
+                    <button type="button" class="tb-btn" data-action="other-pay" [disabled]="busy() || !!recovery() || splitting()" (click)="otherPay.set(true)">Other payment methods</button>
+                  }
+                  @if (dueMinor() && canCollect() && payMethods().length) {
+                    <div class="tb-methods" role="radiogroup" aria-label="Payment method">
+                      @for (m of payMethods(); track m) {
+                        <button type="button" role="radio" [attr.data-method]="m" [attr.aria-checked]="payMethod() === m"
+                          [disabled]="busy() || !!recovery() || !!digital.recovery()" (click)="choosePay(m)">{{ methodLabel(m) }}</button>
+                      }
+                    </div>
+                  }
+                  @if (dueMinor() && payMethod() !== 'due' && canCollect()) {
+                    <label class="tb-split">Split into equal parts
+                      <select data-split [value]="splitCount()" [disabled]="busy() || !!recovery() || !!digital.recovery()"
+                        (change)="selectShares(+$any($event.target).value)">
+                        <option value="1">Full or custom amount</option>
+                        @for (count of shareCounts; track count) {
+                          @if (count <= dueMinor()) {
+                            <option [value]="count">{{ count }} equal parts</option>
+                          }
+                        }
+                      </select>
+                    </label>
+                    @if (shares().length) {
+                      <ol class="tb-shares" aria-label="Equal shares">
+                        @for (share of shares(); track $index) {
+                          <li>Share {{ $index + 1 }} · {{ share / 100 | currency:'INR' }}</li>
+                        }
+                      </ol>
+                      <p class="tb-muted">Record one share at a time. {{ splitCount() }} left.</p>
+                    }
+                  }
+                  @if (digitalSelected()) {
+                    <app-digital-pay-panel [desk]="digital" [busy]="busy()" [canCollect]="canCollect()" [ready]="canRecordDigital()" [message]="message()"
+                      [label]="payMethod() === 'upi' ? 'UPI' : 'Card'" [cardChoice]="cardChoice()" [debit]="debitEnabled()" [credit]="creditEnabled()"
+                      [cardKind]="cardKind()" [printOnSettle]="cash.printOnSettle()" (pickCard)="cardKind.set($event)"
+                      (printChange)="cash.setPrintOnSettle($event)" (amountEdited)="clearSplit()" (record)="recordDigital()" />
+                  } @else {
+                    <app-cash-panel [desk]="cash" [busy]="busy()" [canCollect]="canCollect()" [ready]="canSettleNow()" [message]="message()"
+                      [dues]="duesAllowed()" [tips]="tipsAllowed()" [showModes]="false" (amountEdited)="clearSplit()" (settle)="settleCash()" />
+                  }
                 }
                 @if (receiptNote()) { <p class="tb-muted" role="status">{{ receiptNote() }}</p> }
                 @if (ledger()) { <button type="button" class="tb-link" data-action="reprint" [disabled]="busy()" (click)="reprint()">Print bill again</button> }
-                @if (!partiallyPaid() && !splitBills().length) {
+                @if (!partiallyPaid() && !ledger()?.reservedMinor && !showVerified() && !splitBills().length) {
                   <button type="button" class="tb-btn" data-action="split-bill" [disabled]="busy()" (click)="openSplit()">Split bill</button>
                 }
                 @if (splitting() && view(); as v) {
@@ -345,7 +357,23 @@ export class TableBillComponent implements OnInit {
   readonly payPrefs = signal<PaymentPreferences | null>(null);
   readonly payMethod = signal<PayMethod>('cash');
   readonly cardKind = signal<'debit_card' | 'credit_card' | null>(null);
-  readonly payMethods = computed(() => enabledPayMethods(this.payPrefs(), this.duesAllowed()));
+  readonly otherPay = signal(false);
+  readonly hasVerifiedMethods = computed(() => {
+    const p = this.payPrefs();
+    return p?.upi || p?.creditCard || p?.debitCard || p?.policy?.bankTransfer || p?.policy?.online;
+  });
+  readonly payMethods = computed(() => {
+    const prefs = this.payPrefs();
+    const methods = enabledPayMethods(prefs, this.duesAllowed());
+    return prefs?.available ? methods.filter(m => m !== 'upi' && m !== 'card') : methods;
+  });
+  readonly showVerified = computed(() => this.canCollect() && !!this.dueMinor() &&
+    (!!this.ledger()?.reservedMinor || this.otherPay() || (this.payPrefs()?.available && !this.payMethods().length)));
+  otherLedger(ledger: Ledger | null) {
+    if (!ledger || ledger.billId !== this.billId()) return;
+    this.applyLedger(ledger);
+    if (!ledger.remainingMinor) this.otherPay.set(false);
+  }
   readonly debitEnabled = computed(() => cardMethods(this.payPrefs()).includes('debit_card'));
   readonly creditEnabled = computed(() => cardMethods(this.payPrefs()).includes('credit_card'));
   readonly cardChoice = computed(() => this.payMethod() === 'card' && this.debitEnabled() && this.creditEnabled());
@@ -404,12 +432,12 @@ export class TableBillComponent implements OnInit {
 
   readonly canSettleNow = computed(() => {
     const l = this.ledger();
-    if (this.stage() !== 'pay' || this.busy() || !l || !this.canCollect() || !this.cash.covered()) return false;
+    if (this.stage() !== 'pay' || this.busy() || !l || !this.canCollect() || this.showVerified() || !this.cash.covered()) return false;
     return l.remainingMinor > 0 || this.canSettle();
   });
   readonly canRecordDigital = computed(() => {
     const l = this.ledger();
-    if (this.stage() !== 'pay' || this.busy() || !l || !this.canCollect() || !this.digitalSelected()) return false;
+    if (this.stage() !== 'pay' || this.busy() || !l || !this.canCollect() || this.payPrefs()?.available || !this.digitalSelected()) return false;
     if (l.remainingMinor === 0) return this.canSettle();
     if (!this.digital.ready()) return false;
     return this.resolvedDigitalMethod() !== null;
@@ -588,6 +616,7 @@ export class TableBillComponent implements OnInit {
   private async openBill(billId: string) {
     const ledger = await firstValueFrom(this.http.get<Ledger>(this.billUrl(billId, 'payments'), this.options).pipe(timeout(15000)));
     if (!this.alive) return;
+    this.otherPay.set(false);
     this.billId.set(billId); this.applyLedger(ledger as CashLedger);
     const key = cashAttemptKey(this.scope(), billId);
     this.cash.restore(key, ledger as CashLedger); this.digital.restore(key, ledger as CashLedger);

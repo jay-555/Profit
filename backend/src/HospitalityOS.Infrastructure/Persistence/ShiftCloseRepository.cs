@@ -29,11 +29,49 @@ public sealed class ShiftCloseRepository(IConfiguration configuration) : IShiftC
                 SELECT p.method, p.amount_minor
                 FROM public.restaurant_bill_payments p
                 JOIN public.restaurant_bills b ON b.id=p.bill_id AND b.tenant_id=p.tenant_id AND b.outlet_id=p.outlet_id
-                WHERE p.tenant_id=@tenant AND p.outlet_id=@outlet AND b.superseded_at IS NULL AND b.issued_at>=@start AND b.issued_at<@end
+                WHERE p.tenant_id=@tenant AND p.outlet_id=@outlet AND b.superseded_at IS NULL AND p.recorded_at>=@start AND p.recorded_at<@end
                 """, ("start", start), ("end", end)))
             await using (var reader = await cmd.ExecuteReaderAsync(ct))
             {
                 while (await reader.ReadAsync(ct)) payments.Add((reader.GetString(0), reader.GetInt64(1)));
+            }
+            long tips=0, refunds=0, cashRefunds=0;
+            await using var support=Sql(c,tx,tenant,outlet,"SELECT to_regclass('public.restaurant_due_collections') IS NOT NULL, to_regclass('public.restaurant_payment_refunds') IS NOT NULL");
+            bool hasDues,hasRefunds;
+            await using(var flags=await support.ExecuteReaderAsync(ct))
+            {
+                await flags.ReadAsync(ct);
+                hasDues=flags.GetBoolean(0);
+                hasRefunds=flags.GetBoolean(1);
+            }
+            if(hasDues)
+            {
+                await using var collected=Sql(c,tx,tenant,outlet,"""
+                    SELECT amount_minor FROM public.restaurant_due_collections WHERE tenant_id=@tenant
+                      AND outlet_id=@outlet AND collected_at>=@start AND collected_at<@end
+                    """, ("start",start),("end",end));
+                await using(var r=await collected.ExecuteReaderAsync(ct))
+                    while(await r.ReadAsync(ct)) payments.Add(("cash",r.GetInt64(0)));
+                collected.CommandText="""
+                    SELECT COALESCE(sum(tip_minor),0)::bigint FROM public.restaurant_bill_payments WHERE tenant_id=@tenant
+                      AND outlet_id=@outlet AND recorded_at>=@start AND recorded_at<@end
+                    """;
+                tips=(long)(await collected.ExecuteScalarAsync(ct))!;
+            }
+            if(hasRefunds)
+            {
+                await using var paidOut=Sql(c,tx,tenant,outlet,"""
+                    SELECT r.amount,p.method FROM public.restaurant_payment_refunds r
+                    JOIN public.restaurant_bill_payments p ON p.id=r.payment_id
+                    WHERE r.tenant_id=@tenant AND r.outlet_id=@outlet AND r.state='processed'
+                      AND r.processed_at>=@start AND r.processed_at<@end
+                    """,("start",start),("end",end));
+                await using var r=await paidOut.ExecuteReaderAsync(ct);
+                while(await r.ReadAsync(ct))
+                {
+                    refunds=checked(refunds+r.GetInt64(0));
+                    if(r.GetString(1)=="cash") cashRefunds=checked(cashRefunds+r.GetInt64(0));
+                }
             }
             var open = 0;
             await using (var cmd = Sql(c, tx, tenant, outlet, """
@@ -79,7 +117,7 @@ public sealed class ShiftCloseRepository(IConfiguration configuration) : IShiftC
                 correctionsReady = false;
             }
             await tx.CommitAsync(ct);
-            return new(200, ShiftCloseCalculator.Calculate(payments, cashCountedMinor, adjustments, open, items, correctionsReady));
+            return new(200, ShiftCloseCalculator.Calculate(payments, cashCountedMinor, adjustments, open, items, correctionsReady,refunds,cashRefunds,tips));
         }
         catch (LiveDiningAccessException)
         {

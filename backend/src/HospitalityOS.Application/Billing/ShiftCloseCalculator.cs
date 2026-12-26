@@ -12,7 +12,7 @@ public sealed record ShiftCloseReport(
     int OpenChecks,
     IReadOnlyList<ShiftException> Exceptions,
     IReadOnlyList<ShiftItem> Items,
-    bool CorrectionsReady);
+    bool CorrectionsReady, long RefundMinor = 0, long TipMinor = 0, long CreditMinor = 0);
 
 public static class ShiftCloseCalculator
 {
@@ -22,7 +22,7 @@ public static class ShiftCloseCalculator
         IReadOnlyList<(string Kind, long AmountMinor, string Reason)> adjustments,
         int openChecks,
         IReadOnlyList<(string Name, int Quantity, long TotalMinor)> items,
-        bool correctionsReady)
+        bool correctionsReady, long refunds = 0, long cashRefunds = 0, long tips = 0)
     {
         if (openChecks < 0) throw new ArgumentOutOfRangeException(nameof(openChecks));
         var grouped = payments
@@ -34,13 +34,15 @@ public static class ShiftCloseCalculator
         {
             if (tender.AmountMinor < 0 || tender.Count < 1) throw new ArgumentOutOfRangeException(nameof(payments));
         }
-        var cashExpected = grouped.Where(t => t.Method == "cash").Sum(t => t.AmountMinor);
+        var credit = grouped.Where(t => t.Method == "due").Sum(t => t.AmountMinor);
+        var cashExpected = checked(grouped.Where(t => t.Method == "cash").Sum(t => t.AmountMinor) + tips - cashRefunds);
         long? variance = cashCountedMinor is long counted ? checked(counted - cashExpected) : null;
         if (cashCountedMinor is < 0) throw new ArgumentOutOfRangeException(nameof(cashCountedMinor));
         var exceptions = adjustments
             .Select(a => new ShiftException(a.Kind, a.AmountMinor, a.Reason))
             .ToArray();
         var sold = items.Select(i => new ShiftItem(i.Name, i.Quantity, i.TotalMinor)).ToArray();
-        return new(grouped.Sum(t => t.AmountMinor), grouped, cashExpected, cashCountedMinor, variance, openChecks, exceptions, sold, correctionsReady);
+        return new(checked(grouped.Sum(t => t.AmountMinor) - credit - refunds), grouped, cashExpected,
+            cashCountedMinor, variance, openChecks, exceptions, sold, correctionsReady, refunds, tips, credit);
     }
 }

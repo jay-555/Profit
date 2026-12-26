@@ -6,6 +6,7 @@
  @else if(!scope()){<section class="book-card"><h2>Select an outlet</h2><p>Choose an accessible outlet in the restaurant header.</p></section>}
  @else{
  @for(ctx of desk();track ctx){<app-session-desk [scope]="ctx" />}
+ @for(key of [scope()];track key){<app-payment-transactions [outlet]="outlets.selected()!.id" />}
  <section class="book-card invoice-search">
  <div class="results-header"><h2>Search invoices</h2>
    <div class="book-actions" role="group" aria-label="Quick date range in IST">

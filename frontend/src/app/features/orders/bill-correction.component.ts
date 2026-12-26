@@ -1,3 +1,4 @@
+import { paymentLabels } from './payment-labels';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { CurrencyPipe } from '@angular/common';
@@ -40,6 +41,18 @@ export function correctionEffect(kind: string): string {
           <p role="status">Manager approval required. The person who requested this cannot approve it.</p>
         }
       }
+      @if (row.kind === 'refund' && row.status === 'approved' && executionEnabled() && canExecute() && row.requestedBy !== scope().userId) {
+        @if (results()[row.id]; as state) {
+          <p role="status">Refund · {{ state }}</p>
+        } @else {
+          <details>
+            <summary>Complete refund</summary>
+            <p>For Razorpay or Cashfree, leave the reference empty to refund the original payment. For manual payments, enter the completed payout reference.</p>
+            <input class="desk-input" aria-label="Manual payout reference" #reference maxlength="64">
+            <button type="button" [disabled]="busy()" (click)="execute(row,reference.value)">Confirm refund</button>
+          </details>
+        }
+      }
     </article>
   }
   @if (canRequest()) {
@@ -54,7 +67,7 @@ export function correctionEffect(kind: string): string {
       <label>Original payment
         <select class="desk-input" [value]="paymentId()" (change)="paymentId.set($any($event.target).value)">
           <option value="">Select a recorded payment</option>
-          @for (p of payments(); track p.id) { <option [value]="p.id">{{ p.amountMinor / 100 | currency:'INR' }}</option> }
+          @for (p of payments(); track p.id) { <option [value]="p.id" [disabled]="p.method===4">{{ labels[p.method] }} · {{ p.amountMinor / 100 | currency:'INR' }}</option> }
         </select>
       </label>
     } @else {
@@ -83,6 +96,21 @@ export class BillCorrectionComponent {
   readonly lines = input<Line[]>([]);
   private readonly http = inject(HttpClient);
   private readonly permissions = inject(PermissionService);
+  readonly executionEnabled = signal(false);
+  readonly labels = paymentLabels;
+  readonly results = signal<Record<string,string>>({});
+  readonly canExecute = computed(() => this.permissions.hasAllPermissions(['tenant:manage','billing:settle']));
+  async execute(row:Correction,reference:string) {
+    if(this.busy() || !confirm('Confirm the refund of ₹'+(row.amountMinor/100).toFixed(2)+' against the original payment?')) return;
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      const url = environment.apiBaseUrl+'/tenants/current/billing/corrections/'+row.id+'/execute-refund';
+      const result=await firstValueFrom(this.http.post<{state:string}>(url,{reference,confirmed:true},{headers:this.headers()}).pipe(timeout(30000)));
+      this.results.update(r=>({...r,[row.id]:result.state}));
+    } catch(e) { this.error.set(extractApiErrorInfo(e).message+' Check the payout before trying again.'); }
+    finally { this.busy.set(false); }
+  }
   readonly canRequest = computed(() => this.permissions.hasPermission('billing:checkout'));
   readonly canApprove = computed(() => this.permissions.hasAllPermissions(['billing:checkout', 'orders:cancel']));
   readonly rows = signal<Correction[]>([]);
@@ -109,8 +137,9 @@ export class BillCorrectionComponent {
     try {
       const [rows, ledger] = await Promise.all([
         firstValueFrom(this.http.get<Correction[]>(`${environment.apiBaseUrl}/tenants/current/billing/bills/${id}/corrections`, { headers: this.headers() }).pipe(timeout(15000))),
-        firstValueFrom(this.http.get<{ payments?: Payment[] }>(`${environment.apiBaseUrl}/tenants/current/billing/bills/${id}/payments`, { headers: this.headers() }).pipe(timeout(15000)))
+        firstValueFrom(this.http.get<{ payments?: Payment[]; refundsEnabled?:boolean }>(`${environment.apiBaseUrl}/tenants/current/billing/bills/${id}/payments`, { headers: this.headers() }).pipe(timeout(15000)))
       ]);
+      this.executionEnabled.set(!!ledger.refundsEnabled);
       this.rows.set(Array.isArray(rows) ? rows : []);
       this.payments.set(Array.isArray(ledger?.payments) ? ledger.payments : []);
     } catch (e) {

@@ -6,8 +6,23 @@
     <div class="balance" [class.settled]="l.remainingMinor === 0" role="status" aria-atomic="true">
       <span>{{ l.remainingMinor ? 'To collect' : 'Paid in full' }}</span>
       <strong>{{ l.remainingMinor / 100 | currency:'INR' }}</strong>
-      <span>Recorded {{ l.paidMinor / 100 | currency:'INR' }} of {{ l.totalMinor / 100 | currency:'INR' }}</span>
+      <span>Allocated {{ l.paidMinor / 100 | currency:'INR' }} of {{ l.totalMinor / 100 | currency:'INR' }}</span>
     </div>
+    @if (l.receivedMinor != null) {
+      <p>Received {{ l.receivedMinor / 100 | currency:'INR' }}
+        @if (l.creditMinor) { · Credit due {{ l.creditMinor / 100 | currency:'INR' }} }
+        @if (l.refundedMinor) { · Refunded {{ l.refundedMinor / 100 | currency:'INR' }} }
+      </p>
+    }
+    @if (l.reservedMinor) {
+      <p role="status">Pending {{ l.reservedMinor / 100 | currency:'INR' }} · Available {{ available() / 100 | currency:'INR' }}</p>
+    }
+    @if (preferences(); as p) {
+      @if (p.available && canCollect() && !attempt() && !review() && !disabled() && !blocked()) {
+        <app-verified-payment [preferences]="p" [headers]="headers()" [url]="attemptUrl()" [version]="l.version"
+          [available]="available()" (changed)="refresh()" />
+      }
+    }
     @if (l.payments.length) {
       <details>
         <summary>Recorded payments ({{ l.payments.length }})</summary>
@@ -22,7 +37,7 @@
         }
       </details>
     }
-    @if (!loading() && l.remainingMinor && !attempt() && !error() && !eligible()) {
+    @if (!loading() && l.remainingMinor && !attempt() && !error() && !eligible() && !preferences()?.available) {
       <p role="status">{{ canCollect() ? 'No payment methods enabled. Check billing setup.' : 'Your role can view payments only.' }}</p>
     }
   }
@@ -33,11 +48,12 @@
     <button type="button" [disabled]="loading() || disabled() || blocked() || accessDenied() || !canCollect()" (click)="submit()">Recover payment</button>
   } @else if (eligible()) {
     @if (ledger(); as l) {
+      @if (preferences()?.available) { <h4>Cash payment</h4> }
       <label>Split remaining balance
         <select class="desk-input" [value]="splitCount()" [disabled]="locked()" (change)="selectShares(+$any($event.target).value)">
           <option value="1">Full or custom amount</option>
           @for (count of counts; track count) {
-            @if (count <= l.remainingMinor) {
+            @if (count <= available()) {
               <option [value]="count" [selected]="splitCount() === count">{{ count }} equal shares</option>
             }
           }
@@ -52,13 +68,13 @@
           (input)="editAmount($any($event.target).value)" />
       </label>
       <div class="quick">
-        <button type="button" [disabled]="locked()" (click)="selectShares(1)">Full balance</button>
-        @if (l.remainingMinor >= 2) {
+        <button type="button" [disabled]="locked()" (click)="selectShares(1)">Available balance</button>
+        @if (available() >= 2) {
           <button type="button" [disabled]="locked()" (click)="selectShares(2)">Split in two</button>
         }
       </div>
       @if (requestedAmountMinor() === null) {
-        <p role="alert">Enter ₹0.01 to {{ l.remainingMinor / 100 | currency:'INR' }} with up to two decimal places.</p>
+        <p role="alert">Enter ₹0.01 to {{ available() / 100 | currency:'INR' }} with up to two decimal places.</p>
       }
     }
     <fieldset>
