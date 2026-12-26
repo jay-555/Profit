@@ -67,12 +67,14 @@ public sealed class SignInsController(IDbConnectionFactory db, ITenantContext te
             DELETE FROM hospitality_private.sign_in_event WHERE at<now()-interval '{SignInLog.KeepDays} days'
                 AND tenant_id IN (SELECT tenant_id FROM public.tenant_members WHERE user_id=@user AND is_active);
             INSERT INTO hospitality_private.sign_in_event(tenant_id,member_id,kind,method,device,session_id)
-            SELECT m.tenant_id,m.id,'signed_in','password',@device,@session FROM public.tenant_members m
+            SELECT m.tenant_id,m.id,'signed_in',@method,@device,@session FROM public.tenant_members m
             WHERE m.user_id=@user AND m.is_active
             ON CONFLICT (tenant_id,session_id) WHERE session_id IS NOT NULL DO NOTHING
             """,c);
         cmd.Parameters.AddWithValue("user",uid);
         cmd.Parameters.AddWithValue("session",session);
+        // "account" for a passkey; the sign-in service says which in the token's list of methods.
+        cmd.Parameters.AddWithValue("method",User.FindAll("amr").Any(x=>x.Value.Contains("\"passkey\""))?"account":"password");
         cmd.Parameters.AddWithValue("device",StaffPinController.DeviceLabel(Request.Headers.UserAgent.ToString()));
         await cmd.ExecuteNonQueryAsync(ct);
         return NoContent();

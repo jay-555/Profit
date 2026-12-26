@@ -1,3 +1,4 @@
+import { PasskeyService } from '../../core/auth/passkey.service';
 import { SecondStepService } from '../../core/auth/second-step.service';
 import { SecondStepComponent } from './second-step.component';
 import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
@@ -102,6 +103,9 @@ import { InstallCardComponent } from '../../shared/ui/install-card.component';
               {{ submitting() ? 'Signing in...' : 'Sign In to Workspace' }}
             </button>
           </form>
+          @if(!staff && passkeyAvailable()){
+            <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="signInWithPasskey()">Sign in with fingerprint or face</button>
+          }
 
           @if(staff){<p class="auth-sub">Forgot your PIN or changed devices? Ask the owner to reset access.</p>} @else {
           <div class="auth-footer">
@@ -122,6 +126,9 @@ export class LoginComponent implements OnInit {
   private readonly adminService = inject(AdminRestaurantsService);
   private readonly tenantService = inject(TenantService);
   private readonly secondStep = inject(SecondStepService);
+  private readonly passkeys = inject(PasskeyService);
+  readonly passkeyAvailable = signal(false);
+  private usedPassword = false;
   readonly codeNeeded = signal(false);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
@@ -147,6 +154,8 @@ export class LoginComponent implements OnInit {
   readonly errorMessage = signal<string | null>(null);
 
   ngOnInit(): void {
+    this.passkeys.offering.set(null);
+    void this.passkeys.available().then(available => this.passkeyAvailable.set(available));
     if (this.route.snapshot.queryParamMap.get('reason') === 'expired') {
       this.errorMessage.set('Your session has expired. Please sign in again.');
     }
@@ -171,8 +180,33 @@ export class LoginComponent implements OnInit {
       }
 
       this.pin=this.code=this.newPin='';
+      this.usedPassword = !this.staff;
       // An account with an authenticator app finishes signing in with its code.
       if (!this.staff && await this.secondStep.needsCode()) {
+        this.codeNeeded.set(true);
+        return;
+      }
+      await this.enter();
+    } catch (error) {
+      this.errorMessage.set(extractApiErrorMessage(error));
+    } finally {
+      this.submitting.set(false);
+    }
+  }
+
+  async signInWithPasskey(): Promise<void> {
+    if (this.submitting()) return;
+    this.errorMessage.set(null);
+    this.submitting.set(true);
+    try {
+      const result = await this.authService.loginWithPasskey();
+      if (!result.success) {
+        this.errorMessage.set(result.error || null);
+        return;
+      }
+      this.usedPassword = false;
+      this.password = '';
+      if (await this.secondStep.needsCode()) {
         this.codeNeeded.set(true);
         return;
       }
@@ -199,6 +233,7 @@ export class LoginComponent implements OnInit {
   }
 
   private async enter(): Promise<void> {
+    if (this.usedPassword) void this.passkeys.offer();
     const isPlatformAdmin = !this.staff && await this.adminService.checkAccess();
     if (isPlatformAdmin) {
       await this.router.navigateByUrl('/super-admin');

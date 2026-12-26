@@ -37,9 +37,10 @@ public sealed class SignInHistoryIntegrationTests
         }
     }
 
-    private static string Jwt(Guid user,string session,DateTime issued,string level="aal1")=>new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+    private static string Jwt(Guid user,string session,DateTime issued,string level="aal1",string method="password")=>new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
         issuer:"https://fixture.invalid/auth/v1",audience:"authenticated",
         claims:[new Claim("sub",user.ToString()),new Claim("role","authenticated"),new Claim("session_id",session),new Claim("aal",level),
+            new Claim("amr",$$"""[{"method":"{{method}}","timestamp":1}]""",JsonClaimValueTypes.JsonArray),
             new Claim("iat",new DateTimeOffset(issued).ToUnixTimeSeconds().ToString(),ClaimValueTypes.Integer64)],
         notBefore:DateTime.UtcNow.AddMinutes(-5),expires:DateTime.UtcNow.AddMinutes(10),
         signingCredentials:new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Key)),SecurityAlgorithms.HmacSha256)));
@@ -106,6 +107,9 @@ public sealed class SignInHistoryIntegrationTests
         Assert.Equal(HttpStatusCode.NoContent,(await Send(HttpMethod.Post,"/api/sign-ins",ownerToken)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent,(await Send(HttpMethod.Post,"/api/sign-ins",ownerToken)).StatusCode);
 
+        var withPasskey=Jwt(owner,Guid.NewGuid().ToString(),DateTime.UtcNow.AddMinutes(-1),method:"passkey");
+        Assert.Equal(HttpStatusCode.NoContent,(await Send(HttpMethod.Post,"/api/sign-ins",withPasskey)).StatusCode);
+
         async Task<List<(string Kind,string Method,string? Outlet)>> History(string query="")
         {
             var response=await Send(HttpMethod.Get,"/api/sign-ins"+query,ownerToken);
@@ -121,6 +125,7 @@ public sealed class SignInHistoryIntegrationTests
         Assert.Single(rows,r=>r.Kind=="locked");
         Assert.Single(rows,r=>r is {Kind:"signed_in",Method:"pin",Outlet:"Main"});
         Assert.Single(rows,r=>r is {Kind:"signed_in",Method:"password"});
+        Assert.Single(rows,r=>r is {Kind:"signed_in",Method:"account"});
         Assert.Single(rows,r=>r.Kind=="approval_wrong");
         Assert.DoesNotContain(await History("?memberId="+member),r=>r.Method=="password");
 

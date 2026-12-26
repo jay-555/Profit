@@ -1,3 +1,5 @@
+import { PasskeyService } from '../../core/auth/passkey.service';
+import { PasskeysComponent } from '../auth/passkeys.component';
 import { SecondStepComponent } from '../auth/second-step.component';
 import { ConfirmService } from '../../shared/ui/confirm.service';
 import { ToastService } from '../../shared/ui/toast.service';
@@ -51,7 +53,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
     .guest-order-alert span{min-width:0;overflow-wrap:anywhere}.guest-order-alert a{display:inline-flex;align-items:center;min-height:40px;color:inherit;text-decoration:underline}
     .outlet-prompt button{min-height:48px;flex:1 1 12rem;overflow-wrap:anywhere}`],
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent, ChangePinComponent, SecondStepComponent],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent, ChangePinComponent, SecondStepComponent, PasskeysComponent],
   template: `
     <div
       class="platform-shell restaurant-shell"
@@ -264,6 +266,9 @@ function readSidebarChoice(): 'full' | 'rail' | null {
                 }
                 <button type="button" class="desk-menu-row" (click)="logout()">Sign out</button>
                 <button type="button" class="desk-menu-row" (click)="signOutEverywhere()">Sign out everywhere</button>
+                @if (!authService.isStaffSession() && passkeyAvailable()) {
+                  <button type="button" class="desk-menu-row" (click)="managingPasskeys.set(true)">Passkeys</button>
+                }
                 @if (!authService.isStaffSession() && permissionService.hasTenantPermission('members:manage')) {
                   <button type="button" class="desk-menu-row" (click)="managingSecondStep.set(true)">Second sign-in step</button>
                 }
@@ -309,6 +314,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
         </main>
       </div>
     </div>
+    @if (managingPasskeys()) { <app-passkeys (closed)="managingPasskeys.set(false)" /> }
     @if (changingPin()) { <app-change-pin (closed)="changingPin.set(false)" /> }
     @if (managingSecondStep()) { <app-second-step [manage]="true" (closed)="managingSecondStep.set(false)" /> }
   `,
@@ -403,6 +409,9 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly accountOpen = signal(false);
   readonly changingPin = signal(false);
   readonly managingSecondStep = signal(false);
+  readonly managingPasskeys = signal(false);
+  readonly passkeyAvailable = signal(false);
+  private readonly passkeyCheck = inject(PasskeyService).available().then(available => this.passkeyAvailable.set(available));
   readonly tills = inject(TillService);
   readonly tillLock = inject(TillLockService);
   private readonly confirm = inject(ConfirmService);

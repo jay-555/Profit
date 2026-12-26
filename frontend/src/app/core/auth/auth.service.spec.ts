@@ -178,4 +178,18 @@ describe('AuthService session', () => {
     expect((await done).success).toBeTrue();
     expect(signOut).toHaveBeenCalledWith({ scope: 'global' });
   });
+
+  it('signs in with a passkey, and stays quiet when the device prompt is closed', async () => {
+    const http = TestBed.inject(HttpTestingController);
+    const passkey = spyOn(supabaseAuth, 'signInWithPasskey').and.resolveTo(
+      { data: null, error: { name: 'NotAllowedError' } as never });
+
+    expect(await service.loginWithPasskey()).toEqual({ success: false, error: '' });
+    expect(service.isAuthenticated()).toBeFalse();
+
+    passkey.and.resolveTo({ data: { session: session('passkey-token', 3600), user: null } as never, error: null });
+    expect((await service.loginWithPasskey()).success).toBeTrue();
+    expect(service.isAuthenticated()).toBeTrue();
+    http.expectOne('/api/sign-ins').flush(null);
+  });
 });
