@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
+import { CustomerBusiness } from './customer-business';
 
 /** A row on the Customers page. The server masks the phone to its last four digits. */
 export interface CustomerListItem { id: string; name: string | null; phone: string; visits: number; spendMinor: number; lastVisitAt: string | null; tags?: CustomerTag[] }
@@ -27,6 +28,7 @@ export interface CustomerProfile {
   firstVisitAt: string | null; lastVisitAt: string | null; topDishes: CustomerDish[];
   notes?: string | null; allergyNote?: string | null; tags?: CustomerTag[] | null;
   marketingConsent?: boolean; consentAt?: string | null; consentSource?: 'ticket' | 'profile' | null; erasedAt?: string | null;
+  business?: CustomerBusiness | null;
 }
 /** The word staff type to confirm an erasure. */
 export const ERASE_CONFIRMATION = 'ERASE';
@@ -135,6 +137,9 @@ export class CustomersService {
   }
   setTags(s: CustomerScope, id: string, tagIds: string[], version: number): Promise<CustomerProfile> {
     return firstValueFrom(this.http.put<CustomerProfile>(`${this.base}/${id}/tags`, { tagIds, version }, { headers: this.headers(s) }).pipe(timeout(15000)));
+  }
+  setBusiness(s: CustomerScope, id: string, business: CustomerBusiness, version: number): Promise<CustomerProfile> {
+    return firstValueFrom(this.http.put<CustomerProfile>(`${this.base}/${id}/business`, { ...business, version }, { headers: this.headers(s) }).pipe(timeout(15000)));
   }
   setConsent(s: CustomerScope, id: string, consent: boolean, version: number): Promise<CustomerProfile> {
     return firstValueFrom(this.http.put<CustomerProfile>(`${this.base}/${id}/consent`, { consent, version }, { headers: this.headers(s) }).pipe(timeout(15000)));

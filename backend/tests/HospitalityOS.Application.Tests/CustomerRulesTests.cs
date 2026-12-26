@@ -58,6 +58,45 @@ public sealed class CustomerRulesTests
         Assert.Null(CustomerRules.Validate(new("x", null, Today, Today, 1), Today).Error);
     }
 
+    [Theory]
+    [InlineData("27AAPFU0939F1ZV", true)]
+    [InlineData("29AAGCB7383J1Z4", true)]
+    [InlineData("27AAPFU0939F1ZW", false)] // last character does not match the rest
+    [InlineData("27AAPFU0993F1ZV", false)] // two digits swapped
+    [InlineData("27AAPFU0939F1Z", false)]
+    [InlineData("27AAPFU0939F1ZV\n", false)]
+    [InlineData("AAPFU0939F", false)]
+    [InlineData("", false)]
+    public void GstinIsCheckedForFormatAndTypingMistakes(string gstin, bool valid) => Assert.Equal(valid, CustomerRules.IsGstin(gstin));
+
+    [Fact]
+    public void BusinessDetailsAreCleanedUpAndCanBeCleared()
+    {
+        var (business, error) = CustomerRules.ValidateBusiness(" 27aapfu 0939f1zv ", " Asha  Traders ", " 12 MG Road\n Pune 411001 ");
+        Assert.Null(error);
+        Assert.Equal(new CustomerBusiness("27AAPFU0939F1ZV", "Asha Traders", "12 MG Road Pune 411001"), business);
+        Assert.Equal(new CustomerBusiness(null, null, null), CustomerRules.ValidateBusiness(" ", null, "").Business);
+    }
+
+    [Theory]
+    [InlineData("27AAPFU0939F1ZX", "Asha Traders", "12 MG Road", "GSTIN")]
+    [InlineData(null, "Asha Traders", "12 MG Road", "GSTIN")]
+    [InlineData("27AAPFU0939F1ZV", " ", "12 MG Road", "business name")]
+    [InlineData("27AAPFU0939F1ZV", "Asha Traders", "Pune", "business address")]
+    public void BusinessDetailsNeedAValidGstinNameAndAddress(string? gstin, string? name, string? address, string reason)
+    {
+        var (business, error) = CustomerRules.ValidateBusiness(gstin, name, address);
+        Assert.Null(business);
+        Assert.Contains(reason, error);
+    }
+
+    [Fact]
+    public void BusinessDetailsRefuseVeryLongText()
+    {
+        Assert.NotNull(CustomerRules.ValidateBusiness("27AAPFU0939F1ZV", new string('a', CustomerRules.MaxBusinessName + 1), "12 MG Road").Error);
+        Assert.NotNull(CustomerRules.ValidateBusiness("27AAPFU0939F1ZV", "Asha Traders", new string('a', CustomerRules.MaxBusinessAddress + 1)).Error);
+    }
+
     [Fact]
     public void PhoneIsMaskedToTheLastFourDigits() => Assert.Equal("••••3210", CustomerRules.Mask("+919876543210"));
 
@@ -69,7 +108,7 @@ public sealed class CustomerRulesTests
         Assert.True(type.GetCustomAttribute<RequireOutletAttribute>()?.AllowAssigned);
         var actions = type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any()).ToArray();
-        Assert.Equal(12, actions.Length);
+        Assert.Equal(13, actions.Length);
         string[] reads = [nameof(CustomersController.List), nameof(CustomersController.Profile), nameof(CustomersController.Bills), nameof(CustomersController.Tags)];
         Assert.All(actions, action => Assert.Equal(
             action.Name == nameof(CustomersController.Export) ? Permissions.CustomersExport

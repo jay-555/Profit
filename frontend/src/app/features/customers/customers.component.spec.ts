@@ -175,6 +175,37 @@ describe('Customer tags and notes', () => {
     expect(update.calls.mostRecent().args[2]).toEqual(jasmine.objectContaining({ allergyNote: 'Peanuts', notes: 'Window table' }));
   });
 
+  it('saves GST details from the profile, and hides them until the server supports them', async () => {
+    const business = { gstin: '27AAPFU0939F1ZV', name: 'Asha Traders', address: '12 MG Road, Pune' };
+    const setBusiness = jasmine.createSpy('setBusiness').and.resolveTo(profile({ version: 2, business }));
+    const read = jasmine.createSpy('profile').and.resolveTo(profile({ business: { gstin: null, name: null, address: null } }));
+    setup(['customers:read', 'customers:manage'], { profile: read, bills: noBills(), setBusiness, tags: jasmine.createSpy('tags').and.resolveTo([]) });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    const c = fixture.componentInstance;
+    expect(fixture.nativeElement.textContent).toContain('Add GST details');
+    c.startBusiness();
+    await c.saveBusiness(business);
+    expect(setBusiness).toHaveBeenCalledWith({ tenantId: 'tenant-1', outletId: outletA }, id, business, 1);
+    await settle(fixture);
+    expect(c.editingBusiness()).toBeFalse();
+    expect(fixture.nativeElement.textContent).toContain('GSTIN 27AAPFU0939F1ZV');
+    c.profile.set(profile());
+    await settle(fixture);
+    expect(fixture.nativeElement.textContent).not.toContain('GST details for bills');
+  });
+
+  it('reloads the customer when someone else changed it while GST details were typed', async () => {
+    const read = jasmine.createSpy('profile').and.resolveTo(profile({ business: { gstin: null, name: null, address: null } }));
+    const setBusiness = jasmine.createSpy('setBusiness').and.rejectWith(new HttpErrorResponse({ status: 409 }));
+    setup(['customers:read', 'customers:manage'], { profile: read, bills: noBills(), setBusiness, tags: jasmine.createSpy('tags').and.resolveTo([]) });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    await fixture.componentInstance.saveBusiness({ gstin: '27AAPFU0939F1ZV', name: 'Asha Traders', address: '12 MG Road' });
+    expect(fixture.componentInstance.businessError()).toContain('Someone else changed');
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it('filters the list by tag', async () => {
     const list = jasmine.createSpy('list').and.resolveTo({ customers: [], offset: 0, limit: 25, hasMore: false });
     setup(['customers:read'], { list, tags: jasmine.createSpy('tags').and.resolveTo([{ ...vip, customers: 3 }]) });

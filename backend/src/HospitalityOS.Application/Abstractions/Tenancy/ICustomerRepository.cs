@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace HospitalityOS.Application.Abstractions.Tenancy;
 
 /// <summary>A row on the Customers page. Phone is masked to its last four digits.</summary>
@@ -18,7 +20,14 @@ public sealed record CustomerProfile(Guid Id, string? Phone, string? Name, strin
     DateTimeOffset CreatedAt, long Version, int Visits, int Bills, long SpendMinor, long AverageBillMinor,
     DateTimeOffset? FirstVisitAt, DateTimeOffset? LastVisitAt, IReadOnlyList<CustomerDish> TopDishes,
     string? Notes = null, string? AllergyNote = null, IReadOnlyList<CustomerTag>? Tags = null,
-    bool MarketingConsent = false, DateTimeOffset? ConsentAt = null, string? ConsentSource = null, DateTimeOffset? ErasedAt = null);
+    bool MarketingConsent = false, DateTimeOffset? ConsentAt = null, string? ConsentSource = null, DateTimeOffset? ErasedAt = null,
+    CustomerBusiness? Business = null);
+/// <summary>
+/// The business a customer wants on their bills. All three fields are set or all are null. A null <see cref="CustomerBusiness"/>
+/// on a profile or ticket means customer_gstin.sql is not applied yet, so the screen hides GST details.
+/// </summary>
+public sealed record CustomerBusiness(string? Gstin, string? Name, string? Address);
+public sealed record CustomerBusinessUpdate(string? Gstin, string? Name, string? Address, long? Version);
 public sealed record CustomerConsentUpdate(bool? Consent, long? Version);
 public sealed record CustomerEraseRequest(long? Version);
 /// <summary>One row of the CSV export, with the full phone. Erased customers are never exported.</summary>
@@ -45,6 +54,7 @@ public interface ICustomerRepository
     Task<CustomerResult<CustomerTagRow>> CreateTagAsync(Guid tenant, Guid outlet, Guid actor, CustomerTagInput input, CancellationToken ct);
     Task<CustomerResult<CustomerTagRow>> UpdateTagAsync(Guid tenant, Guid outlet, Guid actor, Guid tag, CustomerTagInput input, CancellationToken ct);
     Task<CustomerResult<bool>> DeleteTagAsync(Guid tenant, Guid outlet, Guid actor, Guid tag, CancellationToken ct);
+    Task<CustomerResult<CustomerProfile>> SetBusinessAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerBusinessUpdate update, CancellationToken ct);
     Task<CustomerResult<CustomerProfile>> SetConsentAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerConsentUpdate update, CancellationToken ct);
     Task<CustomerResult<IReadOnlyList<CustomerExportRow>>> ExportAsync(Guid tenant, Guid outlet, Guid actor, bool consentedOnly, CancellationToken ct);
     Task<CustomerResult<CustomerProfile>> EraseAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerEraseRequest request, CancellationToken ct);
@@ -144,6 +154,43 @@ public static class CustomerRules
         var kind = string.IsNullOrWhiteSpace(input.Kind) ? "general" : input.Kind.Trim().ToLowerInvariant();
         if (!TagKinds.Contains(kind)) return (null, null, "Choose general, VIP or allergy.");
         return (name, kind, null);
+    }
+
+    public const int MaxBusinessName = 200;
+    public const int MaxBusinessAddress = 300;
+    private const string GstinCharacters = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    private static readonly Regex GstinPattern = new("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$", RegexOptions.CultureInvariant);
+
+    /// <summary>The GSTIN format, then its last character, which is a check on the first 14 and catches most typing mistakes.</summary>
+    public static bool IsGstin(string value)
+    {
+        if (!GstinPattern.IsMatch(value) || value.Length != 15) return false;
+        var sum = 0;
+        for (var i = 0; i < 14; i++)
+        {
+            var product = GstinCharacters.IndexOf(value[i]) * (i % 2 == 0 ? 1 : 2);
+            sum += product / 36 + product % 36;
+        }
+        return value[14] == GstinCharacters[(36 - sum % 36) % 36];
+    }
+
+    /// <summary>
+    /// Returns the cleaned business details, or the reason they are refused. A GST bill to a business needs the GSTIN, name and
+    /// address together; leaving all three blank removes them.
+    /// </summary>
+    public static (CustomerBusiness? Business, string? Error) ValidateBusiness(string? gstin, string? name, string? address)
+    {
+        static string OneLine(string? text) => string.Join(' ', (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var number = OneLine(gstin).Replace(" ", "").ToUpperInvariant();
+        var business = OneLine(name);
+        var place = OneLine(address);
+        if (number.Length == 0 && business.Length == 0 && place.Length == 0) return (new(null, null, null), null);
+        if (!IsGstin(number)) return (null, "This GSTIN is not valid. Check all 15 characters.");
+        if (business.Length is 0 or > MaxBusinessName || business.Any(char.IsControl))
+            return (null, $"Enter the business name, up to {MaxBusinessName} characters.");
+        if (place.Length is < 5 or > MaxBusinessAddress || place.Any(char.IsControl))
+            return (null, $"Enter the business address, 5 to {MaxBusinessAddress} characters.");
+        return (new(number, business, place), null);
     }
 
     public static string Mask(string phone) => "••••" + (phone.Length > 4 ? phone[^4..] : phone);

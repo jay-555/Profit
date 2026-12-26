@@ -47,6 +47,16 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
         return ids.Select((id, i) => new CustomerTag(id, names[i], kinds[i])).ToArray();
     }
 
+    /// <summary>
+    /// Reads "columns exist", GSTIN, name and address from <paramref name="first"/> on. Queries select them through to_jsonb, so a
+    /// database without customer_gstin.sql answers null instead of failing.
+    /// </summary>
+    internal static CustomerBusiness? ReadBusiness(NpgsqlDataReader rd, int first)
+    {
+        string? Text(int column) => rd.IsDBNull(column) ? null : rd.GetString(column);
+        return rd.GetBoolean(first) ? new(Text(first + 1), Text(first + 2), Text(first + 3)) : null;
+    }
+
     public Task<CustomerResult<CustomerPage>> ListAsync(Guid tenant, Guid outlet, Guid actor, string? query, Guid? tag, int offset, int limit, CancellationToken ct)
     {
         var parsed = CustomerRules.ParseQuery(query);
@@ -100,7 +110,8 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
         await using (var cmd = Command(c, tx, """
             SELECT rc.id, rc.phone, rc.display_name, rc.email, rc.birthday, rc.anniversary, rc.created_at, rc.version,
                    v.visits, v.first_visit, v.last_visit, s.bills, s.spend, rc.notes, rc.allergy_note, g.tag_ids, g.tag_names, g.tag_kinds,
-                   rc.marketing_consent, rc.consent_at, rc.consent_source, rc.erased_at
+                   rc.marketing_consent, rc.consent_at, rc.consent_source, rc.erased_at, to_jsonb(rc)->'gstin' IS NOT NULL, to_jsonb(rc)->>'gstin',
+                   to_jsonb(rc)->>'business_name', to_jsonb(rc)->>'business_address'
             FROM public.restaurant_customers rc
             CROSS JOIN LATERAL (
                 SELECT count(*)::int AS visits, min(sc.linked_at) AS first_visit, max(sc.linked_at) AS last_visit
@@ -128,7 +139,7 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
                 rd.IsDBNull(9) ? null : rd.GetFieldValue<DateTimeOffset>(9), rd.IsDBNull(10) ? null : rd.GetFieldValue<DateTimeOffset>(10), [],
                 rd.IsDBNull(13) ? null : rd.GetString(13), rd.IsDBNull(14) ? null : rd.GetString(14), ReadTags(rd, 15),
                 rd.GetBoolean(18), rd.IsDBNull(19) ? null : rd.GetFieldValue<DateTimeOffset>(19), rd.IsDBNull(20) ? null : rd.GetString(20),
-                rd.IsDBNull(21) ? null : rd.GetFieldValue<DateTimeOffset>(21));
+                rd.IsDBNull(21) ? null : rd.GetFieldValue<DateTimeOffset>(21), ReadBusiness(rd, 22));
         }
         var dishes = new List<CustomerDish>();
         await using (var cmd = Command(c, tx, """
@@ -352,6 +363,36 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
                 ?? await ReadProfileAsync(c, tx, tenant, customer, ct), ct);
     }
 
+    /// <summary>Saves or clears checked business details. Used by the profile and by the ticket, which has no version to check.</summary>
+    internal static async Task<CustomerResult<CustomerProfile>?> WriteBusinessAsync(NpgsqlConnection c, NpgsqlTransaction tx, Guid tenant, Guid customer,
+        CustomerBusiness business, long? version, CancellationToken ct)
+    {
+        if (await LockCustomerAsync(c, tx, tenant, customer, version, ct) is { } refused) return refused;
+        await using var cmd = Command(c, tx, """
+            UPDATE public.restaurant_customers
+            SET gstin = @gstin, business_name = @name, business_address = @address, version = version + 1, updated_at = now()
+            WHERE tenant_id = @tenant AND id = @customer
+              AND (gstin, business_name, business_address) IS DISTINCT FROM (@gstin, @name, @address)
+            """, tenant);
+        cmd.Parameters.AddWithValue("customer", customer);
+        cmd.Parameters.AddWithValue("gstin", NpgsqlTypes.NpgsqlDbType.Text, (object?)business.Gstin ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("name", NpgsqlTypes.NpgsqlDbType.Text, (object?)business.Name ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("address", NpgsqlTypes.NpgsqlDbType.Text, (object?)business.Address ?? DBNull.Value);
+        await cmd.ExecuteNonQueryAsync(ct);
+        return null;
+    }
+
+    public Task<CustomerResult<CustomerProfile>> SetBusinessAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerBusinessUpdate update, CancellationToken ct)
+    {
+        if (update.Version is not long version || version < 0)
+            return Task.FromResult(new CustomerResult<CustomerProfile>(400, Error: "Reload the customer and try again."));
+        var (business, error) = CustomerRules.ValidateBusiness(update.Gstin, update.Name, update.Address);
+        if (business is null) return Task.FromResult(new CustomerResult<CustomerProfile>(400, Error: error));
+        return RunAsync<CustomerProfile>(tenant, outlet, actor, Permissions.CustomersManage, true, async (c, tx) =>
+            await WriteBusinessAsync(c, tx, tenant, customer, business, version, ct)
+                ?? await ReadProfileAsync(c, tx, tenant, customer, ct), ct);
+    }
+
     public Task<CustomerResult<IReadOnlyList<CustomerExportRow>>> ExportAsync(Guid tenant, Guid outlet, Guid actor, bool consentedOnly, CancellationToken ct)
         => RunAsync<IReadOnlyList<CustomerExportRow>>(tenant, outlet, actor, Permissions.CustomersExport, true, async (c, tx) =>
         {
@@ -416,6 +457,9 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
                 if ((bool)(await open.ExecuteScalarAsync(ct))!)
                     return new(409, Error: "This customer is on an open table or takeaway order. Remove them there, or close it, then erase.");
             }
+            // Bills already issued to the business keep its GSTIN, name and address, because a tax invoice must show its buyer.
+            if ((await ReadProfileAsync(c, tx, tenant, customer, ct)).Data?.Business is not null)
+                await WriteBusinessAsync(c, tx, tenant, customer, new(null, null, null), version, ct);
             await using (var erase = Command(c, tx, """
                 WITH person AS (
                     SELECT phone FROM public.restaurant_customers WHERE tenant_id = @tenant AND id = @customer),

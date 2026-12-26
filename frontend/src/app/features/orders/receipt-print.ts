@@ -77,6 +77,13 @@ export function renderBill(doc: Document, r: Receipt, width: number, statusLabel
     if (r.customerName) row('Customer', r.customerName, 'wrap');
     if (r.customerPhone) row('Phone', r.customerPhone, 'wrap');
   }
+  // A GST bill must name the business it is for, so this prints even when the customer's own name and phone are hidden.
+  const buyer = r.customerBusiness;
+  if (buyer?.gstin) {
+    row('Billed to', buyer.name ?? '', 'wrap');
+    row('Business address', buyer.address ?? '', 'wrap');
+    row('Customer GSTIN', buyer.gstin, 'wrap');
+  }
   if (layout.showDeliveryAddress !== false && r.deliveryAddress) row('Address', r.deliveryAddress, 'wrap');
   if (layout.showWaiter !== false && r.waiterName) row('Waiter', r.waiterName, 'wrap');
   rule();

@@ -24,6 +24,12 @@ class FakeLiveTables {
     this.attached.push(customer); return of(undefined);
   }
   detachCustomer() { this.detached++; return of(undefined); }
+  businesses: unknown[] = [];
+  businessFails: unknown = null;
+  setCustomerBusiness(_: unknown, __: string, business: unknown) {
+    if (this.businessFails) return throwError(() => this.businessFails);
+    this.businesses.push(business); return of(undefined);
+  }
   consents: boolean[] = [];
   setCustomerConsent(_: unknown, __: string, consent: boolean) { this.consents.push(consent); return of(undefined); }
 }
@@ -90,10 +96,57 @@ describe('Ticket customer button', () => {
     expect(host().querySelector('.tc-consent')).toBeNull();
   }));
 
+  const noBusiness = { gstin: null, name: null, address: null };
+  function fillBusiness(gstin: string) {
+    type('input[name=gstin]', gstin); type('input[name=businessName]', 'Asha Traders'); type('input[name=businessAddress]', '12 MG Road, Pune');
+    button('Save GST details')!.click(); flushMicrotasks(); fixture.detectChanges();
+  }
+
+  it('adds the GSTIN from the ticket and refuses a mistyped one before saving', fakeAsync(() => {
+    api.current = { phone: '+919876543210', name: 'Ravi' };
+    api.flags = { business: noBusiness };
+    show();
+    chip()!.click(); fixture.detectChanges();
+    button('+ GSTIN for a business bill')!.click(); fixture.detectChanges();
+    fillBusiness('27AAPFU0939F1ZX');
+    expect(api.businesses).toEqual([]);
+    expect(text()).toContain('This GSTIN is not valid');
+    fillBusiness('27aapfu0939f1zv');
+    expect(api.businesses).toEqual([{ gstin: '27AAPFU0939F1ZV', name: 'Asha Traders', address: '12 MG Road, Pune' }]);
+    expect(text()).toContain('GSTIN 27AAPFU0939F1ZV');
+    expect(button('Edit GST details')).toBeDefined();
+  }));
+
+  it('keeps the typed GST details and says why when the server refuses them', fakeAsync(() => {
+    api.current = { phone: '+919876543210', name: 'Ravi' };
+    api.flags = { business: noBusiness };
+    api.businessFails = new HttpErrorResponse({ status: 409, error: { detail: 'The bill is already issued. Void it, add the GST details, then issue it again.' } });
+    show();
+    chip()!.click(); fixture.detectChanges();
+    button('+ GSTIN for a business bill')!.click(); fixture.detectChanges();
+    fillBusiness('27AAPFU0939F1ZV');
+    expect(text()).toContain('The bill is already issued');
+    expect(host().querySelector<HTMLInputElement>('input[name=businessName]')!.value).toBe('Asha Traders');
+  }));
+
+  it('shows GST details read-only once billed, and hides them on servers without them', fakeAsync(() => {
+    api.current = { phone: '+919876543210', name: 'Ravi' };
+    api.flags = { business: { gstin: '27AAPFU0939F1ZV', name: 'Asha Traders', address: '12 MG Road' } };
+    show({ locked: true });
+    chip()!.click(); fixture.detectChanges();
+    expect(text()).toContain('Asha Traders');
+    expect(button('Edit GST details')).toBeUndefined();
+    TestBed.resetTestingModule();
+    api.flags = {};
+    show();
+    chip()!.click(); fixture.detectChanges();
+    expect(text()).not.toContain('GSTIN');
+  }));
+
   it('drops malformed tags and flattens the allergy note', () => {
     expect(customerFlags({ tags: [{ name: 'VIP', kind: 'vip' }, { name: '', kind: 'vip' }, { name: 'x', kind: 'gold' as never }], allergyNote: ' Nuts\n and  shellfish ' }))
-      .toEqual({ tags: [{ name: 'VIP', kind: 'vip' }], allergyNote: 'Nuts and shellfish', consent: null });
-    expect(customerFlags(null)).toEqual({ tags: [], allergyNote: null, consent: null });
+      .toEqual({ tags: [{ name: 'VIP', kind: 'vip' }], allergyNote: 'Nuts and shellfish', consent: null, business: null });
+    expect(customerFlags(null)).toEqual({ tags: [], allergyNote: null, consent: null, business: null });
   });
 
   it('offers + Customer when the table has none', fakeAsync(() => {

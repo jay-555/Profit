@@ -38,6 +38,15 @@ describe('Printed bill', () => {
     expect(text(receipt({ showCustomer: false, showDeliveryAddress: false }, { customerName: 'Asha Verma', customerPhone: '+919876543210', deliveryAddress: '12 MG Road, Jaipur' }))).not.toContain('Asha Verma');
   });
 
+  it('prints the business the bill is for, even when the customer name is hidden', () => {
+    const customerBusiness = { gstin: '27AAPFU0939F1ZV', name: 'Asha Traders', address: '44 Park Street, Pune' };
+    for (const showCustomer of [true, false]) {
+      const printed = text(receipt({ showCustomer }, { customerName: 'Asha Verma', customerBusiness }));
+      for (const shown of ['27AAPFU0939F1ZV', 'Asha Traders', '44 Park Street, Pune']) expect(printed).withContext(shown).toContain(shown);
+    }
+    expect(text(receipt({}, { customerBusiness: null }))).not.toContain('Billed to');
+  });
+
   it('shows GST once for the bill, and under items only when asked', () => {
     const count = (r: Receipt) => text(r).split('CGST 2.5%').length - 1;
     expect(count(receipt())).toBe(1);
