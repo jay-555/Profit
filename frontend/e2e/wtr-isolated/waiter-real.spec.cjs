@@ -346,8 +346,8 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   expect((await status(await startRound(w,randomUUID()),409)).code).toBe('session_billed');
   expect((await readEstimate()).status()).toBe(409);
   expect((await w.context.request.get(billing+'/bills/'+bill.id,{headers:w.headers})).status()).toBe(403);
-  // Record the payment without completing the order: the full payment panel stays behind Other payment method.
-  await checkout.getByRole('button',{name:'Other payment method (UPI, card)'}).click();
+  // Open the full payment panel to record cash without completing the order.
+  await checkout.locator('button[data-action="other-pay"]').click();
   const payment=checkout.getByRole('region',{name:'Payment recording'});
   await payment.getByLabel('Cash',{exact:true}).check();
   await payment.getByRole('button',{name:'Exact cash'}).click();
