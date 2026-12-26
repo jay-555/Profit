@@ -71,12 +71,12 @@ public sealed partial class PlatformAdminService : IPlatformAdminService
         }
         else
         {
-            if (string.IsNullOrWhiteSpace(ownerPassword) || ownerPassword.Length < 6)
+            if (string.IsNullOrWhiteSpace(ownerPassword) || ownerPassword.Length < 8)
             {
                 return new RestaurantMutationResult(
                     false,
                     400,
-                    "Owner does not have an account yet. Provide an Owner Password (at least 6 characters) to create their account.");
+                    "Owner does not have an account yet. Provide an Owner Password (at least 8 characters) to create their account.");
             }
 
             ownerUserId = await _authAdminClient.CreateConfirmedUserAsync(

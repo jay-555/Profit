@@ -190,6 +190,21 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         [RegularExpression("^[0-9]{6}$")] public string? NewPin {get;set;}
     }
 
+    /// <summary>
+    /// PINs someone at a shared till would try first: one to three digits repeated (111111, 121212, 123123),
+    /// a straight run up or down (123456, 654321, 890123) and doubled steps (112233).
+    /// </summary>
+    public static bool IsEasyPin(string pin)
+    {
+        if(pin.Length!=6)return false;
+        for(var period=1;period<=3;period++)
+            if(Enumerable.Range(period,6-period).All(i=>pin[i]==pin[i-period]))return true;
+        bool Run(int step)=>Enumerable.Range(1,5).All(i=>(pin[i]-pin[i-1]+10)%10==step);
+        var pairs=pin[0]==pin[1] && pin[2]==pin[3] && pin[4]==pin[5]
+            && (pin[2]-pin[0]+10)%10 is 1 or 9 && (pin[2]-pin[0]+10)%10==(pin[4]-pin[2]+10)%10;
+        return Run(1) || Run(9) || pairs;
+    }
+
     [HttpPost("login"),AllowAnonymous,EnableRateLimiting("pin")]
     public async Task<IActionResult> SignIn(Login input,CancellationToken ct)
     {
@@ -213,7 +228,9 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             paired=CryptographicOperations.FixedTimeEquals(r.GetFieldValue<byte[]>(2),Digest(input.Device));
             temporary=r.GetBoolean(3);
         }
-        if(!paired || hasher.VerifyHashedPassword("",hash,input.Pin)==PasswordVerificationResult.Failed)
+        // Only the paired browser can guess a PIN, so tries from anywhere else must not lock its owner out.
+        if(!paired)return Denied();
+        if(hasher.VerifyHashedPassword("",hash,input.Pin)==PasswordVerificationResult.Failed)
         {
             cmd.CommandText="""
                 UPDATE hospitality_private.staff_pin SET failures=CASE WHEN failures>=4 THEN 0 ELSE failures+1 END,
@@ -225,6 +242,8 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         }
         if(temporary && (input.NewPin?.Length!=6 || input.NewPin==input.Pin))
             return Problem(statusCode:400,detail:"Choose a new six-digit PIN different from the temporary PIN.");
+        if(temporary && IsEasyPin(input.NewPin!))
+            return Problem(statusCode:400,detail:"That PIN is too easy to guess. Avoid repeats like 111111 and runs like 123456.");
         var device=temporary?Secret():input.Device;
         var token="pin_"+Secret();
         cmd.Parameters.AddWithValue("pin",temporary?hasher.HashPassword("",input.NewPin!):hash);

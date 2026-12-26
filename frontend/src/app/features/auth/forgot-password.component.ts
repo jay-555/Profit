@@ -54,7 +54,6 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 
           <div class="auth-footer">
             <a routerLink="/login">Back to sign in</a>
-            <a routerLink="/register">Create account →</a>
           </div>
         </section>
       </div>

@@ -80,9 +80,9 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
                 name="ownerPassword"
                 type="password"
                 required
-                minlength="6"
+                minlength="8"
                 [(ngModel)]="ownerPassword"
-                placeholder="At least 6 characters"
+                placeholder="At least 8 characters"
                 autocomplete="new-password" />
             </label>
           </div>

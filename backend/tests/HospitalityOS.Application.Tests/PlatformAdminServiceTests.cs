@@ -20,7 +20,7 @@ public class PlatformAdminServiceTests
     [Fact]
     public async Task RegisterRestaurant_Rejects_Blank_Name()
     {
-        var result = await _sut.RegisterRestaurantAsync("   ", "jaipur", "owner@test.com", "secret1");
+        var result = await _sut.RegisterRestaurantAsync("   ", "jaipur", "owner@test.com", "secret12");
 
         Assert.False(result.Succeeded);
         Assert.Equal(400, result.StatusCode);
@@ -30,7 +30,7 @@ public class PlatformAdminServiceTests
     [Fact]
     public async Task RegisterRestaurant_Rejects_Invalid_Slug()
     {
-        var result = await _sut.RegisterRestaurantAsync("Jaipur", "bad_slug", "owner@test.com", "secret1");
+        var result = await _sut.RegisterRestaurantAsync("Jaipur", "bad_slug", "owner@test.com", "secret12");
 
         Assert.False(result.Succeeded);
         Assert.Equal(400, result.StatusCode);
@@ -54,7 +54,7 @@ public class PlatformAdminServiceTests
     {
         _repository.SlugTaken = true;
 
-        var result = await _sut.RegisterRestaurantAsync("Amber", "amber", "owner@test.com", "secret1");
+        var result = await _sut.RegisterRestaurantAsync("Amber", "amber", "owner@test.com", "secret12");
 
         Assert.False(result.Succeeded);
         Assert.Equal(409, result.StatusCode);
@@ -65,6 +65,16 @@ public class PlatformAdminServiceTests
     public async Task RegisterRestaurant_Requires_Password_For_New_Owner()
     {
         var result = await _sut.RegisterRestaurantAsync("Amber", "amber", "new@test.com", "123");
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(400, result.StatusCode);
+        Assert.Null(_auth.CreatedUserId);
+    }
+
+    [Fact]
+    public async Task RegisterRestaurant_Rejects_Seven_Character_Owner_Password()
+    {
+        var result = await _sut.RegisterRestaurantAsync("Amber", "amber", "new@test.com", "1234567");
 
         Assert.False(result.Succeeded);
         Assert.Equal(400, result.StatusCode);
@@ -93,13 +103,13 @@ public class PlatformAdminServiceTests
             "Amber",
             "amber",
             "new@test.com",
-            "secret1",
+            "secret12",
             "Kabir Sharma");
 
         Assert.True(result.Succeeded);
         Assert.Equal(_auth.CreatedUserId, _repository.CreatedOwnerId);
         Assert.Equal("new@test.com", _auth.Email);
-        Assert.Equal("secret1", _auth.Password);
+        Assert.Equal("secret12", _auth.Password);
         Assert.Equal("Kabir Sharma", _auth.FullName);
         Assert.Equal(1, result.Restaurant?.ActiveMemberCount);
     }
