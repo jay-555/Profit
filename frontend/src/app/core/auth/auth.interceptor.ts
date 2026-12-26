@@ -28,7 +28,8 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   return from(authService.getAccessToken()).pipe(
     switchMap((token) => next(withToken(req, token)).pipe(
       catchError((error: unknown) => {
-        if (!isUnauthorized(error)) return throwError(() => error);
+        // With nobody signed in there is nothing to sign out, for example a queued send retrying on a locked till.
+        if (!isUnauthorized(error) || !token) return throwError(() => error);
         return from(authService.renewAccessToken(token)).pipe(
           // Renewal could not reach the server, which says nothing about whether the session is still valid.
           catchError(() => throwError(() => error)),

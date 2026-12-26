@@ -1,3 +1,4 @@
+import { TILL_KEY, deviceOrderOwner } from '../../core/auth/till.service';
 import { HttpErrorResponse, HttpResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { Observable, Subject, of, throwError } from 'rxjs';
@@ -363,5 +364,15 @@ describe('Table ticket store', () => {
       await store.open(scope, 's');
       expect(store.queued().length).toBe(1);
     });
+  });
+});
+
+describe('Unsent items on a shared till', () => {
+  afterEach(() => localStorage.removeItem(TILL_KEY));
+
+  it('belong to the till, so the next person still sees them', () => {
+    expect(deviceOrderOwner('asha')).toBe('asha');
+    localStorage.setItem(TILL_KEY, JSON.stringify({ id: 't1', token: 'x', outletId: 'main', name: 'Desk', idleMinutes: 5 }));
+    expect(deviceOrderOwner('asha')).toBe(deviceOrderOwner('ravi'));
   });
 });

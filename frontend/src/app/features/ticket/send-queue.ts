@@ -5,6 +5,7 @@ import { OrderScope } from '../../core/models/order.models';
 import { CART_STORAGE, Cart, CartStorage, MAX_LINES, loadCartFromJson, sendBody } from './ticket-cart';
 import { REFUSALS, describe, isConnectionFailure, refusalCode } from './ticket-errors';
 import { TicketService } from './ticket.service';
+import { deviceOrderOwner } from '../../core/auth/till.service';
 
 export interface QueueScope extends OrderScope { userId: string; }
 
@@ -27,7 +28,7 @@ export interface QueuedSend {
   message: string;
 }
 
-export const queueKey = (s: QueueScope) => `bd.sendqueue.v1.${s.tenantId}.${s.outletId}.${s.userId}`;
+export const queueKey = (s: QueueScope) => `bd.sendqueue.v1.${s.tenantId}.${s.outletId}.${deviceOrderOwner(s.userId)}`;
 const MAX_QUEUED = 50;
 const RETRY_MS = 10_000;
 

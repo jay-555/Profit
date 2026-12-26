@@ -1,6 +1,7 @@
 import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { Router, RouterOutlet } from '@angular/router';
 import { LoadingService } from './core/http/loading.service';
+import { TillLockService } from './core/auth/till-lock.service';
 import { ConfirmDialogComponent } from './shared/ui/confirm-dialog.component';
 import { ToastHostComponent } from './shared/ui/toast-host.component';
 
@@ -21,6 +22,8 @@ import { ToastHostComponent } from './shared/ui/toast-host.component';
 export class AppComponent {
   readonly loadingService = inject(LoadingService);
   private readonly router = inject(Router);
+  /** Started with the app, so a till locks on whichever screen it is left. */
+  private readonly tillLock = inject(TillLockService);
 
   showPageProgress(): boolean {
     // These workspaces have their own loading states. Background sync is not navigation.

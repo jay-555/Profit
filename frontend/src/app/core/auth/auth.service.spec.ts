@@ -30,7 +30,7 @@ describe('AuthService session', () => {
   }
 
   beforeEach(() => {
-    sessionStorage.removeItem('profit.staff.session');
+    localStorage.removeItem('profit.staff.session');
     localStorage.removeItem('profit.staff.last-employee');
     getSession = spyOn(supabaseAuth, 'getSession');
     refreshSession = spyOn(supabaseAuth, 'refreshSession');
@@ -46,7 +46,7 @@ describe('AuthService session', () => {
   });
 
   afterEach(() => {
-    sessionStorage.removeItem('profit.staff.session');
+    localStorage.removeItem('profit.staff.session');
     localStorage.removeItem('profit.staff.last-employee');
     localStorage.removeItem('profit.staff.device.EMP0123456789');
     localStorage.removeItem('profit.staff.devices');
@@ -103,6 +103,18 @@ describe('AuthService session', () => {
     await service.logout();
     expect(signOut).toHaveBeenCalledOnceWith({ scope: 'local' });
     expect(service.isAuthenticated()).toBeFalse();
+  });
+
+  it('keeps a PIN sign-in across tabs, and signs out when another tab does', async () => {
+    getSession.and.resolveTo({ data: { session: null }, error: null });
+    await service.initialize();
+    service.signInAtTill({ token: 'pin_till', userId: 'staff', employeeId: 'W01' }, 'main');
+    expect(localStorage.getItem('profit.staff.session')).toContain('pin_till');
+    expect(service.tillOutletId()).toBe('main');
+    localStorage.removeItem('profit.staff.session');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'profit.staff.session', newValue: null }));
+    expect(service.isAuthenticated()).toBeFalse();
+    expect(service.tillOutletId()).toBeNull();
   });
 
   it('remembers the employee ID after a PIN sign-in and never renews a PIN session', async () => {

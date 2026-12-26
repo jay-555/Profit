@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
-import { TILL_KEY, TillService } from '../../core/auth/till.service';
+import { TILL_KEY, TILL_RESUME_KEY, TillService } from '../../core/auth/till.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { environment } from '../../../environments/environment';
 import { TillSignInComponent } from './till-sign-in.component';
@@ -53,6 +53,19 @@ describe('Till sign-in', () => {
     await settle();
     expect(auth.signInAtTill).toHaveBeenCalledWith({ userId: 'u1', token: 'pin_x', employeeId: 'W01' }, 'main');
     expect(router.navigateByUrl).toHaveBeenCalled();
+  });
+
+  it('returns to the order that was open when the till locked', async () => {
+    localStorage.setItem(TILL_RESUME_KEY, '/ticket/session/s1?outlet=main');
+    const { component, http, request } = await render();
+    request.flush(screen);
+    await settle();
+    component.choose(screen.staff[0]);
+    component.typed('482915');
+    http.expectOne(base + '/sign-in').flush({ userId: 'u1', token: 'pin_x', employeeId: 'W01' });
+    await settle();
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/ticket/session/s1?outlet=main');
+    expect(localStorage.getItem(TILL_RESUME_KEY)).toBeNull();
   });
 
   it('forgets a removed till and offers the ordinary sign-in', async () => {

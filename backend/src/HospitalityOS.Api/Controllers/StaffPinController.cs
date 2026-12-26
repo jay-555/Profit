@@ -494,7 +494,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         {
             cmd.Parameters.AddWithValue("row",existing);
             cmd.CommandText="""
-                UPDATE hospitality_private.staff_device SET session_hash=@session,expires_at=now()+interval '8 hours',
+                UPDATE hospitality_private.staff_device SET session_hash=@session,expires_at=now()+interval '16 hours',
                     last_used_at=now() WHERE id=@row
                 """;
         }
@@ -507,7 +507,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
                     SELECT id FROM hospitality_private.staff_device WHERE member_id=@member AND till_id IS NULL
                     ORDER BY COALESCE(last_used_at,created_at) DESC OFFSET 9);
                 INSERT INTO hospitality_private.staff_device(member_id,device_hash,label,session_hash,expires_at,last_used_at)
-                VALUES(@member,@device,@label,@session,now()+interval '8 hours',now())
+                VALUES(@member,@device,@label,@session,now()+interval '16 hours',now())
                 """;
         }
         await cmd.ExecuteNonQueryAsync(ct);

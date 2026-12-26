@@ -12,12 +12,33 @@ export interface TillScreen {
 export interface TillSession { userId: string; token: string; employeeId: string; }
 
 export const TILL_KEY = 'profit.till';
+/** When someone last touched this till, and the screen to return to after unlocking it. */
+export const TILL_ACTIVE_KEY = 'profit.till.active';
+export const TILL_RESUME_KEY = 'profit.till.resume';
 
 function readTill(): StoredTill | null {
   try {
     const value = JSON.parse(localStorage.getItem(TILL_KEY) ?? 'null') as StoredTill | null;
     return value && typeof value.id === 'string' && typeof value.token === 'string' && typeof value.outletId === 'string' &&
       Number.isFinite(value.idleMinutes) ? value : null;
+  } catch { return null; }
+}
+
+/**
+ * Who unsent items on this device belong to. On a till they belong to the till, so an order typed by one person is
+ * still there for the next; it is recorded under whoever sends it.
+ */
+export function deviceOrderOwner(userId: string): string {
+  const till = readTill();
+  return till ? 'till-' + till.id : userId;
+}
+
+/** The screen to go back to after unlocking, once. */
+export function takeResumeUrl(): string | null {
+  try {
+    const url = localStorage.getItem(TILL_RESUME_KEY);
+    localStorage.removeItem(TILL_RESUME_KEY);
+    return url?.startsWith('/') && !url.startsWith('//') ? url : null;
   } catch { return null; }
 }
 

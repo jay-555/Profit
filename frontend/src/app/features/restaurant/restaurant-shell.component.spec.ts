@@ -1,3 +1,5 @@
+import { TillService } from '../../core/auth/till.service';
+import { TillLockService } from '../../core/auth/till-lock.service';
 import { AppRole, Permission, ROLE_PERMISSIONS } from '../../core/models/rbac.models';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { Component, ChangeDetectionStrategy, signal } from '@angular/core';
@@ -37,6 +39,8 @@ describe('RestaurantShellComponent', () => {
   const chooseOutlet = jasmine.createSpy('choose');
 
   let staffSession = false;
+  let onTill: { id: string } | null = null;
+  const switchUser = jasmine.createSpy('lock');
 
   function render(role: AppRole, width: number, outlet: {id:string;name:string} | null = null): ComponentFixture<RestaurantShellComponent> {
     membership.set({tenantId:'1',name:'Amber House',slug:'amber',role,permissions:[...ROLE_PERMISSIONS[role]]});
@@ -48,6 +52,8 @@ describe('RestaurantShellComponent', () => {
         { provide: ReadyAlertsService, useValue: { readyCount: readyCount, readyMore: signal(false) } },
         provideRouter([{ path: 'live-tables', component: RouteStubComponent }, { path: 'pos', component: RouteStubComponent }, { path: 'ticket/session/:id', component: RouteStubComponent }, { path: 'setup', component: RouteStubComponent }, { path: 'setup/general', component: RouteStubComponent }]),
         PermissionService,
+        { provide: TillService, useValue: { till: () => onTill } },
+        { provide: TillLockService, useValue: { lock: switchUser } },
         {
           provide: OutletSelectionService,
           useValue: {
@@ -145,6 +151,23 @@ describe('RestaurantShellComponent', () => {
       TestBed.resetTestingModule();
     }
     staffSession = false;
+  });
+
+  it('offers Switch user only on a till', () => {
+    for (const till of [null, { id: 't1' }]) {
+      onTill = till;
+      const fixture = render('waiter', 1440);
+      (fixture.nativeElement.querySelector('[aria-label="Signed-in level"]') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      const button = [...fixture.nativeElement.querySelectorAll('#desk-account-actions button')]
+        .find(item => (item as HTMLElement).textContent?.includes('Switch user')) as HTMLButtonElement | undefined;
+      expect(!!button).toBe(!!till);
+      button?.click();
+      fixture.destroy();
+      TestBed.resetTestingModule();
+    }
+    expect(switchUser).toHaveBeenCalledTimes(1);
+    onTill = null;
   });
 
   it('shows the outlet as plain text when there is nothing to choose between', () => {

@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
 import { deskLandingPath } from '../../core/auth/desk-access';
-import { TillPerson, TillScreen, TillService } from '../../core/auth/till.service';
+import { TillPerson, TillScreen, TillService, takeResumeUrl } from '../../core/auth/till.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { TenantService } from '../../core/tenant/tenant.service';
 
@@ -128,7 +128,11 @@ export class TillSignInComponent implements OnInit {
       this.auth.signInAtTill(session, this.screen()!.outletId);
       const memberships = await this.tenants.loadUserTenants();
       const active = this.tenants.activeTenant() ?? memberships[0];
-      await this.router.navigateByUrl(deskLandingPath(active?.role, active?.permissions));
+      const landing = deskLandingPath(active?.role, active?.permissions);
+      // Back to the order that was open when the till locked, unless this person may not see it.
+      const resume = takeResumeUrl();
+      await this.router.navigateByUrl(resume ?? landing);
+      if (resume && this.router.url?.startsWith('/unauthorized')) await this.router.navigateByUrl(landing);
     } catch (error) {
       this.pin = '';
       this.refused(error);
