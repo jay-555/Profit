@@ -1,6 +1,8 @@
 import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { Router, RouterOutlet } from '@angular/router';
 import { LoadingService } from './core/http/loading.service';
+import { SecondStepService } from './core/auth/second-step.service';
+import { SecondStepComponent } from './features/auth/second-step.component';
 import { TillLockService } from './core/auth/till-lock.service';
 import { ConfirmDialogComponent } from './shared/ui/confirm-dialog.component';
 import { ToastHostComponent } from './shared/ui/toast-host.component';
@@ -8,7 +10,7 @@ import { ToastHostComponent } from './shared/ui/toast-host.component';
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [RouterOutlet, ToastHostComponent, ConfirmDialogComponent],
+  imports: [RouterOutlet, ToastHostComponent, ConfirmDialogComponent, SecondStepComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @if (loadingService.isLoading() && showPageProgress()) {
@@ -17,10 +19,12 @@ import { ToastHostComponent } from './shared/ui/toast-host.component';
     <router-outlet />
     <app-toast-host />
     <app-confirm-dialog />
+    @if (secondStep.asking()) { <app-second-step (closed)="secondStep.asking.set(false)" /> }
   `
 })
 export class AppComponent {
   readonly loadingService = inject(LoadingService);
+  readonly secondStep = inject(SecondStepService);
   private readonly router = inject(Router);
   /** Started with the app, so a till locks on whichever screen it is left. */
   private readonly tillLock = inject(TillLockService);

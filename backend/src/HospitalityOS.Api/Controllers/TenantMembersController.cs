@@ -12,6 +12,7 @@ namespace HospitalityOS.Api.Controllers;
 [ApiController]
 [Authorize(Policy = PolicyNames.RequireTenant)]
 [Route("api/tenants/current/members")]
+[HospitalityOS.Api.Authorization.RequiresSecondStep]
 public class TenantMembersController : ControllerBase
 {
     private readonly ICurrentUserService _actor;

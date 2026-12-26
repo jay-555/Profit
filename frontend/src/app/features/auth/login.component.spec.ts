@@ -1,3 +1,4 @@
+import { SecondStepService } from '../../core/auth/second-step.service';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
@@ -15,6 +16,7 @@ describe('LoginComponent', () => {
   let admin: jasmine.SpyObj<Pick<AdminRestaurantsService, 'checkAccess'>>;
   let tenants: jasmine.SpyObj<Pick<TenantService, 'loadUserTenants' | 'activeTenantId' | 'activeTenant'>>;
   let setup: jasmine.SpyObj<Pick<RestaurantSetupService, 'get'>>;
+  let secondStep: jasmine.SpyObj<Pick<SecondStepService, 'needsCode' | 'factorId'>>;
 
   beforeEach(async () => {
     localStorage.removeItem('profit.staff.last-employee');
@@ -22,6 +24,9 @@ describe('LoginComponent', () => {
     admin = jasmine.createSpyObj('AdminRestaurantsService', ['checkAccess']);
     tenants = jasmine.createSpyObj('TenantService', ['loadUserTenants', 'activeTenantId', 'activeTenant']);
     setup = jasmine.createSpyObj('RestaurantSetupService', ['get']);
+    secondStep = jasmine.createSpyObj('SecondStepService', ['needsCode', 'factorId']);
+    secondStep.needsCode.and.resolveTo(false);
+    secondStep.factorId.and.resolveTo('factor');
     setup.get.and.resolveTo(restaurantSetup({
       tradingName: 'Amber',
       outletName: 'Main',
@@ -35,6 +40,7 @@ describe('LoginComponent', () => {
         provideRouter([]),
         { provide: AuthService, useValue: auth },
         { provide: AdminRestaurantsService, useValue: admin },
+        { provide: SecondStepService, useValue: secondStep },
         { provide: TenantService, useValue: tenants },
         { provide: RestaurantSetupService, useValue: setup }
       ]
@@ -76,6 +82,32 @@ describe('LoginComponent', () => {
     expect(admin.checkAccess).not.toHaveBeenCalled();
     expect(router.navigateByUrl).toHaveBeenCalledWith('/kitchen');
     expect(page.pin+page.code+page.newPin).toBe('');
+  });
+
+  it('asks an account with an authenticator for its code, and signs out if none is given', async () => {
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigateByUrl').and.resolveTo(true);
+    const logout = jasmine.createSpy('logout').and.resolveTo();
+    Object.assign(auth, { logout });
+    auth.login.and.resolveTo({ success: true });
+    admin.checkAccess.and.resolveTo(false);
+    tenants.loadUserTenants.and.resolveTo([{ tenantId: '1', name: 'Amber', slug: 'amber', role: 'owner',
+      permissions: [...ROLE_PERMISSIONS.owner] }]);
+    secondStep.needsCode.and.resolveTo(true);
+    const page = fixture.componentInstance;
+
+    await page.onSubmit();
+    expect(page.codeNeeded()).toBeTrue();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    await page.codeClosed();
+    expect(logout).toHaveBeenCalled();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    await page.onSubmit();
+    secondStep.needsCode.and.resolveTo(false);
+    await page.codeClosed();
+    expect(router.navigateByUrl).toHaveBeenCalled();
   });
 
   it('keeps the recovery link, offers no open registration and lets users reveal and hide their password', () => {

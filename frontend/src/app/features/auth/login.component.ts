@@ -1,3 +1,5 @@
+import { SecondStepService } from '../../core/auth/second-step.service';
+import { SecondStepComponent } from './second-step.component';
 import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -13,7 +15,7 @@ import { TillSignInComponent } from './till-sign-in.component';
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [FormsModule, RouterLink, TillSignInComponent],
+  imports: [FormsModule, RouterLink, TillSignInComponent, SecondStepComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @if (tills.till() && !otherWay()) {
@@ -105,6 +107,7 @@ import { TillSignInComponent } from './till-sign-in.component';
           </div>
           }
           @if (tills.till()) { <button type="button" (click)="otherWay.set(false)">Back to till names</button> }
+          @if (codeNeeded()) { <app-second-step (closed)="codeClosed()" /> }
         </section>
       </div>
     </main>
@@ -115,6 +118,8 @@ export class LoginComponent implements OnInit {
   private readonly authService = inject(AuthService);
   private readonly adminService = inject(AdminRestaurantsService);
   private readonly tenantService = inject(TenantService);
+  private readonly secondStep = inject(SecondStepService);
+  readonly codeNeeded = signal(false);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
@@ -163,24 +168,47 @@ export class LoginComponent implements OnInit {
       }
 
       this.pin=this.code=this.newPin='';
-      const isPlatformAdmin = !this.staff && await this.adminService.checkAccess();
-      if (isPlatformAdmin) {
-        await this.router.navigateByUrl('/super-admin');
+      // An account with an authenticator app finishes signing in with its code.
+      if (!this.staff && await this.secondStep.needsCode()) {
+        this.codeNeeded.set(true);
         return;
       }
-
-      const tenants = await this.tenantService.loadUserTenants();
-      const active = this.tenantService.activeTenant();
-      if (tenants.length === 1 || active) {
-        const membership = active ?? tenants[0];
-        await this.router.navigateByUrl(deskLandingPath(membership?.role, membership?.permissions));
-      } else {
-        await this.router.navigateByUrl('/select-tenant');
-      }
+      await this.enter();
     } catch (error) {
       this.errorMessage.set(extractApiErrorMessage(error));
     } finally {
       this.submitting.set(false);
+    }
+  }
+
+  /** The code dialog closed: carry on if the code was accepted, otherwise don't stay half signed in. */
+  async codeClosed(): Promise<void> {
+    this.codeNeeded.set(false);
+    this.submitting.set(true);
+    try {
+      if (await this.secondStep.needsCode()) await this.authService.logout();
+      else await this.enter();
+    } catch (error) {
+      this.errorMessage.set(extractApiErrorMessage(error));
+    } finally {
+      this.submitting.set(false);
+    }
+  }
+
+  private async enter(): Promise<void> {
+    const isPlatformAdmin = !this.staff && await this.adminService.checkAccess();
+    if (isPlatformAdmin) {
+      await this.router.navigateByUrl('/super-admin');
+      return;
+    }
+
+    const tenants = await this.tenantService.loadUserTenants();
+    const active = this.tenantService.activeTenant();
+    if (tenants.length === 1 || active) {
+      const membership = active ?? tenants[0];
+      await this.router.navigateByUrl(deskLandingPath(membership?.role, membership?.permissions));
+    } else {
+      await this.router.navigateByUrl('/select-tenant');
     }
   }
 }

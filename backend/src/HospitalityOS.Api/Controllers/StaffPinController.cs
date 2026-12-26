@@ -73,6 +73,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         [Required,RegularExpression(CodePattern)] public string EmployeeCode {get;set;}="";
     }
 
+    [RequiresSecondStep]
     [HttpPut("{memberId:guid}/code"),Authorize(Policy=PolicyNames.RequireTenant),RequirePermission(Permissions.MembersManage)]
     public async Task<IActionResult> ChangeCode(Guid memberId,CodeChange input,CancellationToken ct)
     {
@@ -241,6 +242,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         return Ok(rows);
     }
 
+    [RequiresSecondStep]
     [HttpPost,Authorize(Policy=PolicyNames.RequireTenant)]
     public async Task<IActionResult> Save(Provision input,CancellationToken ct)
     {
@@ -358,6 +360,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         return Ok(rows);
     }
 
+    [RequiresSecondStep]
     [HttpDelete("{memberId:guid}/devices/{deviceId:guid}"),Authorize(Policy=PolicyNames.RequireTenant)]
     public async Task<IActionResult> RemoveDevice(Guid memberId,Guid deviceId,CancellationToken ct)
     {
@@ -384,6 +387,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     }
 
     /// <summary>A one-time code that pairs one more device. The person still needs their own PIN.</summary>
+    [RequiresSecondStep]
     [HttpPost("{memberId:guid}/device-code"),Authorize(Policy=PolicyNames.RequireTenant)]
     public async Task<IActionResult> AddDeviceCode(Guid memberId,CancellationToken ct)
     {
@@ -578,6 +582,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     }
 
     /// <summary>Ends a person's PIN sign-ins on every device and till. Their devices stay paired.</summary>
+    [RequiresSecondStep]
     [HttpPost("{memberId:guid}/sign-out"),Authorize(Policy=PolicyNames.RequireTenant)]
     public async Task<IActionResult> SignOutStaff(Guid memberId,CancellationToken ct)
     {

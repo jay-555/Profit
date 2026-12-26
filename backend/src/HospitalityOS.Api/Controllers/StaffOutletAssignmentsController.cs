@@ -12,6 +12,7 @@ namespace HospitalityOS.Api.Controllers;
 [Authorize(Policy = PolicyNames.RequireTenant)]
 [RequirePermission(Permissions.MembersManage)]
 [Route("api/tenants/current/members/{memberId:guid}/outlets")]
+[HospitalityOS.Api.Authorization.RequiresSecondStep]
 public sealed class StaffOutletAssignmentsController(
     ITenantContext tenant,
     IStaffOutletAssignments assignments,

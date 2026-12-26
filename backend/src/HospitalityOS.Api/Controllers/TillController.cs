@@ -64,6 +64,7 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
         return Ok(rows);
     }
 
+    [HospitalityOS.Api.Authorization.RequiresSecondStep]
     [HttpPost,Authorize(Policy=PolicyNames.RequireTenant)]
     public async Task<IActionResult> Create(NewTill input,CancellationToken ct)
     {
@@ -99,6 +100,7 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
         return Ok(new {id,token});
     }
 
+    [HospitalityOS.Api.Authorization.RequiresSecondStep]
     [HttpPut("{id:guid}"),Authorize(Policy=PolicyNames.RequireTenant)]
     public Task<IActionResult> Update(Guid id,TillSettings input,CancellationToken ct)=>Change(id,"till.changed","""
         UPDATE hospitality_private.till k SET name=@name,idle_minutes=@idle WHERE k.id=@till AND k.tenant_id=@t
@@ -109,6 +111,7 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
         },ct);
 
     /// <summary>Removing a till ends every sign-in made on it at once.</summary>
+    [HospitalityOS.Api.Authorization.RequiresSecondStep]
     [HttpDelete("{id:guid}"),Authorize(Policy=PolicyNames.RequireTenant)]
     public Task<IActionResult> Remove(Guid id,CancellationToken ct)=>Change(id,"till.removed","""
         DELETE FROM hospitality_private.till k WHERE k.id=@till AND k.tenant_id=@t
