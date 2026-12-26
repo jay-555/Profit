@@ -6,6 +6,7 @@ from collections import Counter
 required = {
     "EmployeeInvitationLifecycleAndIsolation",
     "EmployeeHttpAuthorizationAndRevocation",
+    "Only_the_paired_browser_can_lock_a_person_out_and_easy_pins_are_refused",
     "LifecycleConcurrencyAndIsolation",
     "LifecyclePricingIsolationAndRaces",
     "DatabaseBackedAuthenticatedHttpLifecycle",
