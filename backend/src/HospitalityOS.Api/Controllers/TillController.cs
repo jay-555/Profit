@@ -244,7 +244,7 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
             WHERE member_id=@member;
             UPDATE hospitality_private.staff_device SET session_hash=NULL,expires_at=NULL WHERE till_id=@till;
             INSERT INTO hospitality_private.staff_device(member_id,till_id,session_hash,expires_at,last_used_at)
-            VALUES(@member,@till,@session,now()+interval '8 hours',now())
+            VALUES(@member,@till,@session,now()+interval '16 hours',now())
             ON CONFLICT (till_id,member_id) WHERE till_id IS NOT NULL
             DO UPDATE SET session_hash=excluded.session_hash,expires_at=excluded.expires_at,last_used_at=excluded.last_used_at;
             UPDATE hospitality_private.till SET last_used_at=now() WHERE id=@till;

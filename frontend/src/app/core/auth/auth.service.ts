@@ -10,6 +10,7 @@ import { ApiMeResponse, AuthActionResult, AuthCredentials } from '../models/auth
 import { TenantService } from '../tenant/tenant.service';
 import { forgetEmployeeId, rememberEmployeeId } from './last-sign-in';
 import { pairedDevices, rememberDevice } from './paired-devices';
+import { TILL_ACTIVE_KEY } from './till.service';
 
 /** Renew slightly early so a token cannot expire on its way to the server. */
 const EXPIRY_MARGIN_SECONDS = 30;
@@ -46,10 +47,13 @@ export class AuthService {
     this.initPromise = (async () => {
       const { data } = await supabaseAuth.getSession();
       try {
-        const raw=sessionStorage.getItem(this.staffKey);
+        // A tab opened before this release still holds its sign-in for that tab only.
+        const raw=localStorage.getItem(this.staffKey) ?? sessionStorage.getItem(this.staffKey);
         if(raw) this.applyStaff(JSON.parse(raw));
         else this.applySession(data.session);
       } catch { this.applySession(data.session); }
+
+      window.addEventListener('storage', event => { if (event.key === this.staffKey) this.followOtherTab(event.newValue); });
 
       supabaseAuth.onAuthStateChange((_event, session) => {
         if (this.staffToken()) return;
@@ -99,9 +103,34 @@ export class AuthService {
         (error.status === 0 ? 'Cannot reach sign-in. Check your connection and try again.' : error.message) };
     }
 
+    this.clearStaff();
     this.applySession(data.session);
     forgetEmployeeId();
     return { success: true };
+  }
+
+  /** A PIN sign-in lasts a shift and is shared by every tab, so signing out or switching user applies to all of them. */
+  private followOtherTab(raw: string | null): void {
+    if (!raw) {
+      if (!this.staffToken()) return;
+      this.clearStaff();
+      this.applySession(null);
+      this.tenantService.clear();
+      void this.router.navigateByUrl('/login');
+      return;
+    }
+    try {
+      // Someone else signed in: start this tab again rather than mix two people's screens.
+      if ((JSON.parse(raw) as {token: string}).token !== this.staffToken()) this.reloadPage();
+    } catch { /* Not a session this tab understands. */ }
+  }
+
+  protected reloadPage(): void { window.location.reload(); }
+
+  private clearStaff(): void {
+    try { localStorage.removeItem(this.staffKey); sessionStorage.removeItem(this.staffKey); } catch { /* Storage is blocked. */ }
+    this.staffToken.set(null);
+    this._tillOutletId.set(null);
   }
 
   private applyStaff(staff: {token:string; userId:string; employeeId:string; tillOutletId?:string}) {
@@ -121,7 +150,7 @@ export class AuthService {
       environment.apiBaseUrl+'/staff-pin/login',{employeeId,pin,device,newPin:newPin || null,...(otherDevices.length ? {otherDevices} : {})}));
     rememberDevice(employeeId,result.device);
     const staff={employeeId,token:result.token,userId:result.userId};
-    sessionStorage.setItem(this.staffKey,JSON.stringify(staff));
+    localStorage.setItem(this.staffKey,JSON.stringify(staff));
     this.applyStaff(staff);
     rememberEmployeeId(employeeId);
     return {success:true};
@@ -130,7 +159,8 @@ export class AuthService {
   /** Starts the session a till handed out. The till's outlet is the only one it works at. */
   signInAtTill(session: {token:string; userId:string; employeeId:string}, outletId: string): void {
     const staff = {...session, tillOutletId: outletId};
-    sessionStorage.setItem(this.staffKey, JSON.stringify(staff));
+    localStorage.setItem(this.staffKey, JSON.stringify(staff));
+    localStorage.setItem(TILL_ACTIVE_KEY, String(Date.now()));
     this.applyStaff(staff);
   }
 
@@ -140,9 +170,7 @@ export class AuthService {
         try { await firstValueFrom(this.http.post(environment.apiBaseUrl+'/staff-pin/logout',{})); }
         catch { /* Clear local credentials even when offline. */ }
       }
-      sessionStorage.removeItem(this.staffKey);
-      this.staffToken.set(null);
-      this._tillOutletId.set(null);
+      this.clearStaff();
     } else await supabaseAuth.signOut({ scope: 'local' }); // Other devices stay signed in.
     this.applySession(null);
     this.tenantService.clear();

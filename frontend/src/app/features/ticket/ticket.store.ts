@@ -3,6 +3,7 @@ import { Injectable, computed, effect, inject, signal, untracked } from '@angula
 import { firstValueFrom } from 'rxjs';
 import { OrderScope } from '../../core/models/order.models';
 import { TicketService } from './ticket.service';
+import { deviceOrderOwner } from '../../core/auth/till.service';
 import { REFUSALS, describe, isConnectionFailure, refusalCode } from './ticket-errors';
 import { SendQueue } from './send-queue';
 import { CancelItemBody, DiningTicket, normaliseTicket } from './ticket.models';
@@ -97,7 +98,7 @@ export class TicketStore {
     if (saved.roundId) this.sendState.set('unknown');
   }
 
-  private key(): string { const s = this.scope!; return cartKey(s.tenantId, s.outletId, s.userId, this.session || (this.table ? 'table:' + this.table : 'new')); }
+  private key(): string { const s = this.scope!; return cartKey(s.tenantId, s.outletId, deviceOrderOwner(s.userId), this.session || (this.table ? 'table:' + this.table : 'new')); }
 
   /** Starts an order before anyone has said where it goes. The items wait on this device until `assign` gives them a table or a token. */
   async openNew(scope: OrderScope & { userId: string }): Promise<void> {

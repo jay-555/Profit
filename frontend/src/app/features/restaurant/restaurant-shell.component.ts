@@ -12,6 +12,8 @@ import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } fro
 import { Subscription, filter, map } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { ChangePinComponent } from '../auth/change-pin.component';
+import { TillLockService } from '../../core/auth/till-lock.service';
+import { TillService } from '../../core/auth/till.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { PlatformSidebarMode, platformSidebarMode } from '../super-admin/platform-sidebar-mode';
@@ -250,6 +252,9 @@ function readSidebarChoice(): 'full' | 'rail' | null {
                 @if (authService.isStaffSession()) {
                   <button type="button" class="desk-menu-row" (click)="changingPin.set(true)">Change my PIN</button>
                 }
+                @if (tills.till()) {
+                  <button type="button" class="desk-menu-row" (click)="tillLock.lock()">Switch user</button>
+                }
                 <button type="button" class="desk-menu-row" (click)="logout()">Sign out</button>
               </div>
             }
@@ -385,6 +390,8 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly navOpen = signal(false);
   readonly accountOpen = signal(false);
   readonly changingPin = signal(false);
+  readonly tills = inject(TillService);
+  readonly tillLock = inject(TillLockService);
   readonly tip = signal<{ text: string; top: number } | null>(null);
   /** True while the page shown is Team, Roles and permissions, or Setup. */
   readonly adminRoute = signal(isAdminUrl(this.router.url));
