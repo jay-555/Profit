@@ -47,6 +47,21 @@ public sealed class HostedAppHttpTests : IDisposable
         Assert.True(reply.Headers.CacheControl!.NoCache);
     }
 
+    // A phone only installs the app, and only picks up a release, if these are served as what they are and never go stale.
+    [Theory]
+    [InlineData("manifest.webmanifest", "application/manifest+json")]
+    [InlineData("app-sw.js", "text/javascript")]
+    [InlineData("ngsw.json", "application/json")]
+    public async Task InstalledAppFiles_AreCheckedAgainOnEachVisit(string file, string type)
+    {
+        File.WriteAllText(Path.Combine(_webRoot, file), "{}");
+        await using var factory = WithBuild();
+        var reply = await factory.CreateClient().GetAsync("/" + file);
+        Assert.Equal(HttpStatusCode.OK, reply.StatusCode);
+        Assert.Equal(type, reply.Content.Headers.ContentType!.MediaType);
+        Assert.True(reply.Headers.CacheControl!.NoCache);
+    }
+
     [Fact]
     public async Task HashedFiles_AreKeptByTheBrowser()
     {

@@ -6,13 +6,15 @@ import { PasskeyOfferComponent } from './features/auth/passkey-offer.component';
 import { SecondStepService } from './core/auth/second-step.service';
 import { SecondStepComponent } from './features/auth/second-step.component';
 import { TillLockService } from './core/auth/till-lock.service';
+import { InstallService } from './core/pwa/install.service';
+import { UpdateBannerComponent } from './shared/ui/update-banner.component';
 import { ConfirmDialogComponent } from './shared/ui/confirm-dialog.component';
 import { ToastHostComponent } from './shared/ui/toast-host.component';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [RouterOutlet, ToastHostComponent, ConfirmDialogComponent, SecondStepComponent, PasskeyOfferComponent],
+  imports: [RouterOutlet, ToastHostComponent, ConfirmDialogComponent, SecondStepComponent, PasskeyOfferComponent, UpdateBannerComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @if (loadingService.isLoading() && showPageProgress()) {
@@ -22,6 +24,7 @@ import { ToastHostComponent } from './shared/ui/toast-host.component';
     <app-toast-host />
     <app-confirm-dialog />
     @if (passkeys.offering()) { <app-passkey-offer /> }
+    <app-update-banner />
     @if (secondStep.asking()) { <app-second-step (closed)="secondStep.asking.set(false)" /> }
   `
 })
@@ -32,6 +35,9 @@ export class AppComponent {
   private readonly router = inject(Router);
   /** Started with the app, so a till locks on whichever screen it is left. */
   private readonly tillLock = inject(TillLockService);
+
+  /** Started with the app, so the browser's offer to install is not missed. */
+  private readonly install = inject(InstallService);
 
   showPageProgress(): boolean {
     // These workspaces have their own loading states. Background sync is not navigation.

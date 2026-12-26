@@ -31,6 +31,15 @@ Without the forwarded headers setting, the server sees every visitor as the prox
 - Allow WebSockets for `/hubs/` if live updates are switched on.
 - After the first release, add the web address in Supabase under Authentication, URL Configuration, so that password reset links open the live app.
 
+## Installed app
+
+Staff can put the app on a phone's home screen. This needs `https`, which the setups here already have.
+
+- On Android, the sign-in screen and the account menu offer **Install app**. On iPhone, use Share, then **Add to Home Screen**, and sign in from the new icon: it does not share sign-in or device pairing with Safari.
+- The phone keeps the app's own files so it can open without a signal. Nothing from the API is kept. A release reaches an open app as a **Reload** prompt.
+- The name is in `frontend/public/manifest.webmanifest` and `frontend/src/index.html`. To change the icon, replace the four files in `frontend/public/icons/` and keep their names and sizes. The maskable one needs its mark inside the middle 60%. Android may take a day or more to redraw an installed icon.
+- To switch the service worker off on every device, publish `safety-worker.js` in place of `app-sw.js` for one release.
+
 ## On a VPS
 
 `deploy/` holds everything for a single server: `compose.yml` runs the app behind Caddy, which gets and renews the `https` certificate, and `release.sh` builds and releases. The server needs Docker with the Compose plugin, git, and ports 80 and 443 free. 4 GB of memory is the size to plan for, because the build runs on the server too.

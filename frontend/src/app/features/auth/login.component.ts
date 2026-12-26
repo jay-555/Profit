@@ -12,11 +12,12 @@ import { lastEmployeeId } from '../../core/auth/last-sign-in';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { TillService } from '../../core/auth/till.service';
 import { TillSignInComponent } from './till-sign-in.component';
+import { InstallCardComponent } from '../../shared/ui/install-card.component';
 
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [FormsModule, RouterLink, TillSignInComponent, SecondStepComponent],
+  imports: [FormsModule, RouterLink, TillSignInComponent, SecondStepComponent, InstallCardComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @if (tills.till() && !otherWay()) {
@@ -30,6 +31,8 @@ import { TillSignInComponent } from './till-sign-in.component';
             <strong>HospitalityOS</strong>
           </span>
         </div>
+
+        <app-install-card />
 
         <section class="auth-card">
           <div>
