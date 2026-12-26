@@ -13,14 +13,14 @@ import { CashPanelComponent } from '../ticket/cash-panel.component';
 import { BillCorrectionComponent } from './bill-correction.component';
 import { Receipt, validReceipt } from './bill-receipt.component';
 import { Ledger, PaymentRecordingComponent } from './payment-recording.component';
-import { Attempt, Bill, Preview, hash, savedDiscountRequest, uuid, validLines } from './checkout.component';
+import { Attempt, Bill, Preview, hash, savedDiscountRequest, uuid, validLines } from './order-bill.model';
 
 export type OrderBillStage = 'loading' | 'waiting' | 'review' | 'recover' | 'pay' | 'done' | 'error';
 
 /**
  * The Bill & Settle screen for one POS order (takeaway tokens and tables billed one order at a time).
  * Print bill issues and prints in one tap; Settle records the cash handed over, completes the order and prints the receipt
- * (the server closes a takeaway token with its last order). It keeps the classic checkout's saved issuance attempt, so a dropped connection never issues twice.
+ * (the server closes a takeaway token with its last order). It keeps a saved issuance attempt, so a dropped connection never issues twice.
  */
 @Component({
   selector: 'app-order-bill',

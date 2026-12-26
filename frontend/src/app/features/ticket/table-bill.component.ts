@@ -21,6 +21,7 @@ import { PaymentPreferences } from '../../core/tenant/payment-preferences.servic
 import { DigitalDesk, DigitalMethod, PayMethod, cardMethods, enabledPayMethods } from './digital-pay';
 import { DigitalPayPanelComponent } from './digital-pay-panel.component';
 import { BillCorrectionComponent } from '../orders/bill-correction.component';
+import { OlderTableBillComponent } from './older-table-bill.component';
 import { BillSplitComponent, SplitAssignment, SplitChoiceLine } from './bill-split.component';
 
 export interface TableBillScope { tenantId: string; outletId: string; userId: string; }
@@ -76,15 +77,14 @@ export const BILL_BLOCKERS: Record<string, string> = {
 @Component({
   selector: 'app-table-bill',
   standalone: true,
-  imports: [CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, BillCouponComponent, DigitalPayPanelComponent, BillCorrectionComponent, BillSplitComponent],
+  imports: [CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, BillCouponComponent, DigitalPayPanelComponent, BillCorrectionComponent, BillSplitComponent, OlderTableBillComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
     @switch (stage()) {
       @case ('loading') { <p class="tb-muted" role="status">Checking the table…</p> }
       @case ('old') {
-        <p class="tb-note">This table was opened before one-bill checkout, so it is billed one KOT at a time. Newer tables use this bill dialog.</p>
-        <a class="tb-btn" [routerLink]="['/pos/session', session()]" [queryParams]="{ outlet: scope().outletId, legacy: 1 }">Bill this older table</a>
+        <app-older-table-bill [scope]="scope()" [session]="session()" [takeaway]="takeaway() || delivery()" (changed)="settled.emit()" />
       }
       @case ('blocked') {
         <p class="tb-note" role="alert">{{ message() }}</p>
@@ -93,7 +93,6 @@ export const BILL_BLOCKERS: Record<string, string> = {
       @case ('error') {
         <p class="tb-note" role="alert">{{ message() }}</p>
         <button type="button" class="tb-btn" [disabled]="busy()" (click)="load()">Try again</button>
-        <a class="tb-btn" [routerLink]="['/pos/session', session()]" [queryParams]="{ outlet: scope().outletId, legacy: 1 }">Bill this older table</a>
       }
       @default {
         <div class="tb-layout">
@@ -621,9 +620,16 @@ export class TableBillComponent implements OnInit {
       this.stage.set('review');
     } catch (e) {
       if (!this.alive) return;
-      if (e instanceof HttpErrorResponse && e.status === 404) { this.stage.set('old'); return; }
+      if (e instanceof HttpErrorResponse && (e.status === 404 || ([403, 503].includes(e.status) && await this.openedTheOldWay()))) { this.stage.set('old'); return; }
+      if (!this.alive) return;
       this.message.set(this.fail(e, 'Could not check the table. Try again.')); this.stage.set('error');
     } finally { if (this.alive) this.busy.set(false); }
+  }
+
+  /** When the table bill check is switched off or not allowed, the table's orders still say how it is billed. */
+  private async openedTheOldWay() {
+    try { return (await firstValueFrom(this.orders.list(this.scope(), this.session(), 0, 1).pipe(timeout(15000)))).billingMode !== 'session'; }
+    catch { return false; }
   }
 
   /** An issued bill: read what is still owed, and any cash payment this device started but did not see confirmed. */

@@ -1,13 +1,24 @@
+import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { HttpClient } from '@angular/common/http';
 import { of, throwError } from 'rxjs';
-import { HttpErrorResponse } from '@angular/common/http';
-import { CheckoutComponent } from './checkout.component';
 import { BillReceiptComponent, validReceipt } from './bill-receipt.component';
 import { equalShares, Ledger, Payment, PaymentRecordingComponent, validLedger } from './payment-recording.component';
 
-describe('Checkout and split payments', () => {
+@Component({
+  standalone: true, imports: [PaymentRecordingComponent, BillReceiptComponent],
+  template: `<app-payment-recording [scope]="scope()" [billId]="billId()" [totalMinor]="total()" [canCollect]="true" (ledgerChanged)="ledger.set($event)" />
+    <app-bill-receipt [scope]="scope()" [billId]="billId()" [totalMinor]="total()" [billStatus]="ledger()?.status ?? 'issued'" [paidMinor]="ledger()?.paidMinor ?? null" />`,
+})
+class BillHost {
+  readonly scope = signal({ tenantId: '', outletId: '', userId: '' });
+  readonly billId = signal('');
+  readonly total = signal(0);
+  readonly ledger = signal<Ledger | null>(null);
+}
+
+describe('Split payments and receipt', () => {
   const id = crypto.randomUUID();
   const scope = { tenantId: 'brand', outletId: 'garden', userId: crypto.randomUUID() };
   const total = 10000;
@@ -24,7 +35,7 @@ describe('Checkout and split payments', () => {
       modifiers: [], policy: { priceMode: 0, treatment: 0 } }]
   };
   const storageKey = ['hos_payment_v1', scope.userId, scope.tenantId, scope.outletId, id].join(':');
-  let fixture: ComponentFixture<CheckoutComponent>;
+  let fixture: ComponentFixture<BillHost>;
   let panel: PaymentRecordingComponent;
   let ledger: Ledger;
   let post: jasmine.Spy;
@@ -67,47 +78,21 @@ describe('Checkout and split payments', () => {
       return lostResponse ? throwError(() => new Error('Lost response')) : of(payment);
     });
     TestBed.configureTestingModule({
-      imports: [CheckoutComponent], providers: [{ provide: HttpClient, useValue: { get, post } }]
+      imports: [BillHost], providers: [{ provide: HttpClient, useValue: { get, post } }]
     });
-    fixture = TestBed.createComponent(CheckoutComponent);
-    for (const [key,value] of Object.entries({ scope, orderId:bill.orderId, version:1,
-      canCheckout:true, canCollect:true, posMode:true, canComplete:true, kitchenReady:true })) {
-      fixture.componentRef.setInput(key,value);
-    }
+    fixture = TestBed.createComponent(BillHost);
+    fixture.componentInstance.scope.set(scope); fixture.componentInstance.billId.set(id); fixture.componentInstance.total.set(total);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
-    // Discovery mounts the payment panel, which then fetches the ledger and methods.
     await new Promise<void>(resolve => setTimeout(resolve, 0));
     fixture.detectChanges();
     panel = fixture.debugElement.query(By.directive(PaymentRecordingComponent)).componentInstance;
     expect(panel.eligible()).toBeTrue();
   });
 
-  const issuanceKey = ['hos_bill_v1', scope.userId, scope.tenantId, scope.outletId, bill.orderId].join(':');
   afterEach(() => {
     localStorage.removeItem(storageKey);
-    localStorage.removeItem(issuanceKey);
-  });
-
-  it('restores an issued invoice after completion without sending another issuance', async () => {
-    localStorage.setItem(issuanceKey, JSON.stringify({
-      operationId: crypto.randomUUID(), billId: id, previewFingerprint:'a'.repeat(64),
-      preview: {orderId:bill.orderId, expectedOrderVersion:1, itemDiscounts:[], billDiscount:null}
-    }));
-    fixture.destroy();
-    fixture = TestBed.createComponent(CheckoutComponent);
-    for (const [name, value] of Object.entries({
-      scope, orderId:bill.orderId, version:2, completed:true, posMode:true,
-      canCheckout:false, canCollect:false, canComplete:false, kitchenReady:true
-    })) fixture.componentRef.setInput(name, value);
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(fixture.componentInstance.bill()?.id).toBe(id);
-    expect(fixture.nativeElement.textContent).toContain('Preview receipt');
-    expect(fixture.nativeElement.textContent).not.toContain('Recover issued bill');
-    expect(post).not.toHaveBeenCalled();
   });
 
   it('allocates every paise, even for small balances', () => {
@@ -120,7 +105,7 @@ describe('Checkout and split payments', () => {
     }
   });
 
-  it('records cash, UPI and debit card individually and unlocks completion only after full payment', async () => {
+  it('records cash, UPI and debit card individually until the bill is paid in full', async () => {
     panel.selectShares(3);
     panel.choose('cash');
     panel.tender.set('50');
@@ -128,7 +113,7 @@ describe('Checkout and split payments', () => {
     for (const method of ['cash','upi','debit_card'] as const) {
       panel.choose(method);
       expect(panel.valid()).toBeTrue();
-      expect(fixture.nativeElement.textContent).not.toContain('Review order completion');
+      expect(fixture.nativeElement.textContent).not.toContain('Paid in full');
       panel.beginReview();
       await panel.submit();
       fixture.detectChanges();
@@ -136,7 +121,6 @@ describe('Checkout and split payments', () => {
     expect(post).toHaveBeenCalledTimes(3);
     expect(ledger.payments.map(p => p.amountMinor)).toEqual([3334,3333,3333]);
     expect(fixture.nativeElement.textContent).toContain('Paid in full');
-    expect(fixture.nativeElement.textContent).toContain('Review order completion');
   });
 
   it('blocks overpayment, short cash and unreviewed requests', async () => {
@@ -149,14 +133,6 @@ describe('Checkout and split payments', () => {
     panel.exactCash();
     await panel.submit();
     expect(post).not.toHaveBeenCalled();
-  });
-
-  it('pauses background workspace reloads while a split or review is active', () => {
-    panel.selectShares(3);
-    expect(fixture.componentInstance.pauseRefresh()).toBeTrue();
-    panel.choose('upi');
-    panel.beginReview();
-    expect(fixture.componentInstance.pauseRefresh()).toBeTrue();
   });
 
   it('prints both paper widths from the verified snapshot without creating payments', async () => {
@@ -224,49 +200,5 @@ describe('Checkout and split payments', () => {
     panel.acceptNewTotal();
     fixture.detectChanges();
     expect(panel.staleTotal()).toBeFalse();
-  });
-});
-
-describe('Checkout stale preview', () => {
-  it('asks to accept the new total when the order version changes after preview', async () => {
-    const orderId = crypto.randomUUID();
-    const scope = { tenantId: 'brand', outletId: 'garden', userId: crypto.randomUUID() };
-    const totals = {
-      subtotalMinor: 10000, taxMinor: 0, taxableMinor: 10000, discountMinor: 0,
-      serviceMinor: 0, roundingMinor: 0, totalMinor: 10000
-    };
-    const lines = [{
-      orderItemId: crypto.randomUUID(), itemName: 'Lassi', variantName: null, quantity: 1,
-      unitMinor: 10000, grossMinor: 10000, itemDiscountMinor: 0, billDiscountMinor: 0, modifierMinor: 0,
-      serviceMinor: 0, taxableMinor: 10000, taxMinor: 0, totalMinor: 10000, taxComponents: [],
-      modifiers: [], policy: { priceMode: 0, treatment: 0 }
-    }];
-    const get = (url: string) => {
-      if (url.endsWith('/bill')) return throwError(() => new HttpErrorResponse({ status: 404 }));
-      throw Error('Unexpected request ' + url);
-    };
-    const post = jasmine.createSpy('post').and.callFake((url: string) => {
-      expect(url).toContain('/preview');
-      return of({ orderId, orderVersion: 1, currency: 'INR', previewFingerprint: 'a'.repeat(64), totals, lines });
-    });
-    TestBed.configureTestingModule({
-      imports: [CheckoutComponent], providers: [{ provide: HttpClient, useValue: { get, post } }]
-    });
-    const fixture = TestBed.createComponent(CheckoutComponent);
-    for (const [key, value] of Object.entries({
-      scope, orderId, version: 1, canCheckout: true, canCollect: true, posMode: true, canComplete: true, kitchenReady: true
-    })) fixture.componentRef.setInput(key, value);
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
-    fixture.detectChanges();
-    await fixture.componentInstance.loadPreview();
-    fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Review bill issuance');
-    fixture.componentRef.setInput('version', 2);
-    fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Accept new total');
-    expect(fixture.nativeElement.textContent).not.toContain('Confirm bill issuance');
   });
 });
