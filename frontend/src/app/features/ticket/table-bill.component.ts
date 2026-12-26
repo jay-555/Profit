@@ -36,7 +36,7 @@ export interface BillPreview {
   requestId: string; revision: string; previewFingerprint: string;
   totals: { totalMinor: number; taxableMinor: number; taxMinor: number; roundingMinor: number; subtotalMinor?: number; discountMinor?: number; serviceMinor?: number };
   lines: { orderId: string; line: PreviewLine }[];
-  billNumber?: string | null; issuedAt?: string | null; couponCode?: string | null;
+  billNumber?: string | null; issuedAt?: string | null; couponCode?: string | null; customerTagId?: string | null; customerTagName?: string | null;
 }
 export type BillStage = 'loading' | 'blocked' | 'review' | 'pay' | 'paid' | 'split' | 'old' | 'error';
 /** How long the paid confirmation stays on screen before returning to the floor or takeaway list. */
@@ -59,6 +59,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
   unmapped_session: 'This table is not linked to a seat. Refresh the floor and try again.',
   stale_revision: 'The table changed while you were billing. Check the new total.',
   stale_request: 'The table changed while you were billing. Check the new total.',
+  tag_discount_changed: 'The discount for this customer changed. Check the new total.',
   stale_preview: 'The table changed while you were billing. Check the new total.',
   customer_required: 'This outlet needs a customer on every bill. Add one with the Customer button at the top of the ticket.',
 };
@@ -126,6 +127,18 @@ export const BILL_BLOCKERS: Record<string, string> = {
                   <div class="tb-due"><span>Bill total</span><strong>{{ p.totals.totalMinor / 100 | currency:'INR' }}</strong></div>
                   @if (p.totals.roundingMinor) { <span class="tb-muted">Includes round-off of {{ p.totals.roundingMinor / 100 | currency:'INR' }}</span> }
                   @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
+                  @if (tagOffer(); as tagName) {
+                    <div class="tb-tag" role="group" aria-label="Customer discount">
+                      @if (tag()) {
+                        <span role="status">{{ tagName }} discount applied</span>
+                        <button type="button" class="tb-btn" data-action="remove-tag" [disabled]="busy()" (click)="removeTagDiscount()">Remove</button>
+                      } @else {
+                        <span>This customer gets the {{ tagName }} discount{{ couponCode() || discount() ? ' instead of the one applied' : '' }}</span>
+                        <button type="button" class="tb-btn" data-action="apply-tag" [disabled]="busy()" (click)="applyTagDiscount()">Use {{ tagName }} discount</button>
+                      }
+                      @if (tagNote()) { <p class="tb-note" role="alert">{{ tagNote() }}</p> }
+                    </div>
+                  }
                   <app-bill-coupon [applied]="couponCode()" [busy]="busy()" [message]="couponNote()"
                     (apply)="applyCoupon($event)" (remove)="removeCoupon()" />
                   @if (canDiscount()) {
@@ -276,6 +289,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
     .tb-primary { background: var(--accent-primary, #3B3FB0); color: #fff; border-color: transparent; min-height: 56px; font-size: 1.1rem; }
     .tb-btn:disabled { opacity: .55; cursor: not-allowed; }
     .tb-link { background: none; border: 0; padding: 4px 0; font: inherit; color: var(--accent-primary, #3B3FB0); text-decoration: underline; cursor: pointer; justify-self: start; }
+    .tb-tag { display: grid; gap: 8px; border: 1px solid var(--border-subtle, #E3E5EF); border-radius: 12px; background: #fff; padding: 8px 12px; font-weight: 600; }
     .tb-more summary { cursor: pointer; color: var(--ink-secondary, #5E6480); }
     .tb-more app-bill-correction { display: block; margin-top: 8px; }
     .tb-methods { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 6px; }
@@ -389,6 +403,12 @@ export class TableBillComponent implements OnInit {
   readonly discountNote = signal('');
   readonly couponCode = signal<string | null>(null);
   readonly couponNote = signal('');
+  /** The customer tag whose discount is on the bill being reviewed. The server picks the best one and checks it again at issue. */
+  readonly tag = signal<string | null>(null);
+  /** The tag's name, kept while the bill is reviewed so staff can put the discount back after removing or replacing it. */
+  readonly tagOffer = signal<string | null>(null);
+  readonly tagNote = signal('');
+  private tagRemoved = false;
   readonly rules = signal<BillRules | null>(null);
   readonly unlimitedDiscount = computed(() => { const p = this.permissions.permissions() as readonly string[]; return p.includes('tenant:manage') || p.includes('discounts:apply'); });
   /** The box is shown to anyone who may give a discount: everyone without a limit, and cashiers whose owner set one. */
@@ -607,7 +627,7 @@ export class TableBillComponent implements OnInit {
     try {
       const r = await this.fetchReceipt(billId);
       if (!this.alive) return;
-      this.view.set(billView(r.bill.lines, r.bill.totals, r.bill.billNumber, r.bill.issuedAt, r.bill.couponCode ?? null));
+      this.view.set(billView(r.bill.lines, r.bill.totals, r.bill.billNumber, r.bill.issuedAt, r.bill.couponCode ?? null, r.bill.customerTagName ?? null));
       if (this.stage() === 'paid' && this.paidTotal() === null) this.paidTotal.set(r.paidMinor);
     } catch { if (this.alive) this.detailsNote.set('Bill details could not be loaded. The amount to collect above is correct.'); }
   }
@@ -628,9 +648,11 @@ export class TableBillComponent implements OnInit {
       this.discount.set(null); this.discountNote.set(''); this.couponCode.set(null); this.couponNote.set('');
       void this.loadRules();
       if (this.guestOrders.enabled()) void this.guestOrders.refresh();
-      const preview = await this.post<BillPreview>('preview', { requestId: receipt.requestId, expectedRevision: estimate.revision });
+      this.tag.set(null); this.tagNote.set('');
+      if (!this.tagRemoved) this.tagOffer.set(null);
+      const preview = await this.post<BillPreview>('preview', { requestId: receipt.requestId, expectedRevision: estimate.revision, autoTagDiscount: !this.tagRemoved });
       if (!this.alive) return;
-      this.preview.set(preview); this.view.set(billView(preview.lines.map(l => l.line), preview.totals, null, null, preview.couponCode ?? null));
+      this.showPreview(preview, null);
       this.focus('[data-action="print-bill"]');
     } catch (e) {
       if (!this.alive) return;
@@ -671,6 +693,25 @@ export class TableBillComponent implements OnInit {
     await this.previewDiscount(next, null, 'discount');
   }
 
+  /** Puts the customer's best tag discount on the bill, in place of any other discount. */
+  async applyTagDiscount() {
+    await this.previewDiscount(null, null, 'tag', true);
+  }
+
+  /** Anyone who can bill may take it off. It then stays off while this bill is open. */
+  async removeTagDiscount() {
+    await this.previewDiscount(null, null, 'tag');
+    if (!this.tag()) this.tagRemoved = true;
+  }
+
+  /** Shows a preview, with the tag discount the server put on it. */
+  private showPreview(preview: BillPreview, coupon: string | null) {
+    this.tag.set(preview.customerTagId ?? null);
+    if (preview.customerTagId) { this.tagOffer.set(preview.customerTagName ?? 'Customer'); this.tagRemoved = false; }
+    this.preview.set(preview);
+    this.view.set(billView(preview.lines.map(l => l.line), preview.totals, null, null, preview.couponCode ?? coupon, preview.customerTagName ?? null));
+  }
+
   async applyCoupon(raw: string) {
     const estimate = this.estimate();
     const preview = this.preview();
@@ -701,21 +742,24 @@ export class TableBillComponent implements OnInit {
       : { requestId: this.requestId, expectedRevision: estimate.revision, discount };
   }
 
-  private async previewDiscount(next: TableDiscount | null, coupon: string | null, source: 'discount' | 'coupon') {
+  private async previewDiscount(next: TableDiscount | null, coupon: string | null, source: 'discount' | 'coupon' | 'tag', useTag = false) {
     const estimate = this.estimate();
     if (this.stage() !== 'review' || !estimate || !this.requestId || this.busy()) return;
     this.busy.set(true);
-    if (source === 'discount') { this.discountNote.set(''); this.message.set(''); this.couponNote.set(''); }
+    this.tagNote.set('');
+    if (source !== 'coupon') { this.discountNote.set(''); this.message.set(''); this.couponNote.set(''); }
     try {
-      const preview = await this.post<BillPreview>('preview', this.previewBody(next, coupon));
+      const preview = await this.post<BillPreview>('preview', { ...this.previewBody(next, coupon), ...(useTag ? { autoTagDiscount: true } : {}) });
       if (!this.alive) return;
       this.discount.set(next); this.couponCode.set(coupon); this.couponNote.set(''); this.issueOp = crypto.randomUUID();
-      this.preview.set(preview); this.view.set(billView(preview.lines.map(l => l.line), preview.totals, null, null, preview.couponCode ?? coupon));
+      this.showPreview(preview, coupon);
+      if (useTag && !this.tag()) this.tagNote.set('This customer no longer gets a tag discount on this bill.');
     } catch (e) {
       if (!this.alive) return;
       const code = e instanceof HttpErrorResponse ? (e.error as { code?: unknown } | null)?.code : null;
       const couponCode = typeof code === 'string' ? code : null;
       if (source === 'coupon' || (couponCode && couponCode.startsWith('coupon'))) this.couponNote.set(couponPreviewMessage(couponCode, couponLookupMessage(e)));
+      else if (source === 'tag') this.tagNote.set(this.fail(e, 'Could not change the discount. Try again.'));
       else if (code === 'discount_over_limit') this.discountNote.set('This discount is above your limit. Ask the owner, or someone with discount rights, to give it.');
       else if (e instanceof HttpErrorResponse && e.status === 400) this.discountNote.set('This discount cannot be applied. It may be larger than the bill.');
       else if (e instanceof HttpErrorResponse && e.status === 409) { this.message.set(this.fail(e, 'The table changed. Check it again.')); this.preview.set(null); this.view.set(null); this.stage.set('blocked'); }
@@ -731,14 +775,16 @@ export class TableBillComponent implements OnInit {
     const target = print ? this.printer.open() : null;
     this.busy.set(true); this.message.set(''); this.receiptNote.set('');
     try {
-      const issueBody = this.couponCode()
+      const issueBody = this.tag()
+        ? { requestId: this.requestId, operationId: this.issueOp, previewFingerprint: preview.previewFingerprint, customerTagId: this.tag() }
+        : this.couponCode()
         ? { requestId: this.requestId, operationId: this.issueOp, previewFingerprint: preview.previewFingerprint, discount: this.discount(), couponCode: this.couponCode() }
         : { requestId: this.requestId, operationId: this.issueOp, previewFingerprint: preview.previewFingerprint, discount: this.discount() };
       const bill = await this.post<BillPreview & { billId: string }>('issue', issueBody);
       if (!this.alive) return;
       this.billId.set(bill.billId);
-      this.view.set(billView((bill.lines ?? []).map(l => l.line), bill.totals ?? preview.totals, bill.billNumber ?? null, bill.issuedAt ?? null, bill.couponCode ?? this.couponCode()));
-      if (!(bill.lines ?? []).length) this.view.set(billView(preview.lines.map(l => l.line), preview.totals, bill.billNumber ?? null, bill.issuedAt ?? null, preview.couponCode ?? this.couponCode()));
+      this.view.set(billView((bill.lines ?? []).map(l => l.line), bill.totals ?? preview.totals, bill.billNumber ?? null, bill.issuedAt ?? null, bill.couponCode ?? this.couponCode(), bill.customerTagName ?? preview.customerTagName ?? null));
+      if (!(bill.lines ?? []).length) this.view.set(billView(preview.lines.map(l => l.line), preview.totals, bill.billNumber ?? null, bill.issuedAt ?? null, preview.couponCode ?? this.couponCode(), preview.customerTagName ?? null));
       this.ledger.set(null); this.stage.set('pay');
       void this.afterIssue(bill.billId, target, print);
     } catch (e) {
@@ -941,7 +987,7 @@ export class TableBillComponent implements OnInit {
     try {
       const payload = this.billId()
         ? { operationId: this.splitOp(), billId: this.billId(), ...body }
-        : { operationId: this.splitOp(), requestId: this.requestId, expectedRevision: this.estimate()?.revision, discount: this.discount(), couponCode: this.couponCode(), ...body };
+        : { operationId: this.splitOp(), requestId: this.requestId, expectedRevision: this.estimate()?.revision, discount: this.discount(), couponCode: this.couponCode(), customerTagId: this.tag(), ...body };
       await this.post('split', payload);
       this.splitting.set(false);
       this.splitOp.set(crypto.randomUUID());

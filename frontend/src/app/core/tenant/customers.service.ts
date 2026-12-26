@@ -8,7 +8,10 @@ import { CustomerBusiness } from './customer-business';
 export interface CustomerListItem { id: string; name: string | null; phone: string; visits: number; spendMinor: number; lastVisitAt: string | null; tags?: CustomerTag[] }
 export type CustomerTagKind = 'general' | 'vip' | 'allergy';
 export interface CustomerTag { id: string; name: string; kind: CustomerTagKind }
-export interface CustomerTagRow extends CustomerTag { customers: number }
+/** What customers with a tag get on their bill. Percentage values are basis points (1000 = 10%), rupee values are paise. */
+export interface CustomerTagDiscount { kind: 'percentage' | 'fixed'; value: number; minSubtotalMinor: number }
+/** discountsReady is false until the server's customer_tag_discounts database update is applied. */
+export interface CustomerTagRow extends CustomerTag { customers: number; discount?: CustomerTagDiscount | null; discountsReady?: boolean }
 export const CUSTOMER_TAG_KINDS: { value: CustomerTagKind; label: string }[] = [
   { value: 'general', label: 'General' }, { value: 'vip', label: 'VIP' }, { value: 'allergy', label: 'Allergy' }
 ];
@@ -89,7 +92,8 @@ export function customerTagName(raw: string): string | null {
 const tagKinds = new Set(['general', 'vip', 'allergy']);
 const validTag = (t: CustomerTag) => !!t && uuid.test(t.id) && typeof t.name === 'string' && tagKinds.has(t.kind);
 export function validCustomerTags(rows: CustomerTagRow[]): boolean {
-  return Array.isArray(rows) && rows.every(r => validTag(r) && count(r.customers));
+  return Array.isArray(rows) && rows.every(r => validTag(r) && count(r.customers) &&
+    (r.discount == null || (['percentage', 'fixed'].includes(r.discount.kind) && count(r.discount.value) && count(r.discount.minSubtotalMinor))));
 }
 
 export function validCustomerPage(p: CustomerPage, offset: number, limit: number): boolean {
@@ -161,6 +165,10 @@ export class CustomersService {
   }
   updateTag(s: CustomerScope, id: string, name: string, kind: CustomerTagKind): Promise<CustomerTagRow> {
     return firstValueFrom(this.http.patch<CustomerTagRow>(`${this.tagBase}/${id}`, { name, kind }, { headers: this.headers(s) }).pipe(timeout(15000)));
+  }
+  /** Null removes the discount. Only people who manage the restaurant may set one. */
+  setTagDiscount(s: CustomerScope, id: string, discount: CustomerTagDiscount | null): Promise<CustomerTagRow> {
+    return firstValueFrom(this.http.put<CustomerTagRow>(`${this.tagBase}/${id}/discount`, discount ?? { kind: null, value: 0, minSubtotalMinor: 0 }, { headers: this.headers(s) }).pipe(timeout(15000)));
   }
   deleteTag(s: CustomerScope, id: string): Promise<unknown> {
     return firstValueFrom(this.http.delete(`${this.tagBase}/${id}`, { headers: this.headers(s) }).pipe(timeout(15000)));

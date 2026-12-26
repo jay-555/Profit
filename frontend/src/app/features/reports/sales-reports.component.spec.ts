@@ -24,7 +24,8 @@ const sample = (): SalesReport => ({
   paymentTotalMinor: 36500, dueCollectedMinor: 0, dueCollectedCount: 0,
   corrections: [{ kind: 'void', count: 1, amountMinor: 500 }], correctionsReady: true, duesReady: true,
   waiters: [{ name: 'Unassigned', count: 1, amountMinor: 36500 }],
-  channels: [{ name: 'In-house', count: 1, amountMinor: 36500 }]
+  channels: [{ name: 'In-house', count: 1, amountMinor: 36500 }],
+  tagDiscounts: [{ name: 'VIP', count: 1, amountMinor: 700 }]
 });
 
 describe('Sales report helpers', () => {
@@ -45,6 +46,8 @@ describe('Sales report helpers', () => {
     expect(reportCsv('gst', report)).toContain('CGST');
     expect(reportCsv('payments', report)).toContain('Due Amount collected');
     expect(reportCsv('adjustments', report)).toContain('void');
+    expect(reportCsv('adjustments', report)).toContain('Of which VIP customers');
+    expect(reportCsv('adjustments', { ...report, tagDiscounts: undefined })).not.toContain('Of which');
     expect(reportCsv('waiters', report)).toContain('Unassigned');
     expect(reportCsv('channels', report)).toContain('In-house');
   });
@@ -102,6 +105,7 @@ describe('Sales reports screen', () => {
     click('Discounts, voids and refunds'); fixture.detectChanges();
     expect(text()).toContain('void');
     expect(text()).toContain('Discount');
+    expect(text()).toContain('Of which VIP customers');
     click('Channel sales'); fixture.detectChanges();
     expect(text()).toContain('In-house');
   });

@@ -45,6 +45,10 @@ public sealed class CustomersController(ICustomerRepository repository, ITenantC
     public Task<IActionResult> UpdateTag(Guid tagId, CustomerTagInput request, CancellationToken ct)
         => Run((t, o, u) => repository.UpdateTagAsync(t, o, u, tagId, request, ct));
 
+    [HttpPut("~/api/tenants/current/customer-tags/{tagId:guid}/discount")] [RequirePermission(Permissions.TenantManage)]
+    public Task<IActionResult> SetTagDiscount(Guid tagId, CustomerTagDiscount request, CancellationToken ct)
+        => Run((t, o, u) => repository.SetTagDiscountAsync(t, o, u, tagId, request, ct));
+
     [HttpDelete("~/api/tenants/current/customer-tags/{tagId:guid}")] [RequirePermission(Permissions.CustomersManage)]
     public async Task<IActionResult> DeleteTag(Guid tagId, CancellationToken ct)
     {
@@ -84,6 +88,6 @@ public sealed class CustomersController(ICustomerRepository repository, ITenantC
             return result.StatusCode == 200 ? Ok(result.Data) : Problem(statusCode: result.StatusCode, detail: result.Error);
         }
         catch (LiveDiningAccessException) { return Forbid(); }
-        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "The Customers page needs the latest CRM database update (crm_customer_profiles.sql, crm_customer_tags.sql, crm_customer_consent.sql, then customer_gstin.sql)."); }
+        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "The Customers page needs the latest CRM database update (crm_customer_profiles.sql, crm_customer_tags.sql, crm_customer_consent.sql, customer_gstin.sql, then customer_tag_discounts.sql)."); }
     }
 }

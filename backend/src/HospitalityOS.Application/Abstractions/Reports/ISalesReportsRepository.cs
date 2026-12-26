@@ -6,6 +6,8 @@ public sealed record GstRateRow(int RateBps, long TaxableMinor, long CgstMinor, 
 public sealed record PaymentMethodRow(string Method, int Count, long AmountMinor);
 public sealed record CorrectionKindRow(string Kind, int Count, long AmountMinor);
 public sealed record WaiterSalesRow(string Name, int Count, long AmountMinor);
+/// <summary>What customers with a tag were given, from the tag name kept on each settled bill.</summary>
+public sealed record TagDiscountRow(string Name, int Count, long AmountMinor);
 public sealed record ChannelSalesRow(string Name, int Count, long AmountMinor);
 
 public sealed record SalesReport(
@@ -37,7 +39,8 @@ public sealed record SalesReport(
     bool CorrectionsReady,
     bool DuesReady,
     IReadOnlyList<WaiterSalesRow> Waiters,
-    IReadOnlyList<ChannelSalesRow> Channels);
+    IReadOnlyList<ChannelSalesRow> Channels,
+    IReadOnlyList<TagDiscountRow> TagDiscounts);
 
 public sealed record SalesReportResult(int StatusCode, SalesReport? Report = null, string? Error = null, string? ErrorCode = null);
 

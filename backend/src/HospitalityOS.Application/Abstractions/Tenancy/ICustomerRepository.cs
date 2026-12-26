@@ -7,7 +7,12 @@ public sealed record CustomerListItem(Guid Id, string? Name, string Phone, int V
     IReadOnlyList<CustomerTag> Tags);
 /// <summary>A tag from the restaurant's own list. Kind is general, vip or allergy and only changes how the tag looks.</summary>
 public sealed record CustomerTag(Guid Id, string Name, string Kind);
-public sealed record CustomerTagRow(Guid Id, string Name, string Kind, int Customers);
+/// <summary>DiscountsReady is false until customer_tag_discounts.sql is applied; the page then hides discounts.</summary>
+public sealed record CustomerTagRow(Guid Id, string Name, string Kind, int Customers, CustomerTagDiscount? Discount = null, bool DiscountsReady = false);
+/// <summary>
+/// The discount customers with a tag get on their bill. Kind is percentage (basis points, 1000 = 10%) or fixed (paise).
+/// </summary>
+public sealed record CustomerTagDiscount(string? Kind, long Value, long MinSubtotalMinor = 0);
 public sealed record CustomerTagInput(string? Name, string? Kind);
 public sealed record CustomerTagsUpdate(IReadOnlyList<Guid>? TagIds, long? Version);
 public sealed record CustomerPage(IReadOnlyList<CustomerListItem> Customers, int Offset, int Limit, bool HasMore);
@@ -52,6 +57,7 @@ public interface ICustomerRepository
     Task<CustomerResult<CustomerProfile>> SetTagsAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerTagsUpdate update, CancellationToken ct);
     Task<CustomerResult<IReadOnlyList<CustomerTagRow>>> TagsAsync(Guid tenant, Guid outlet, Guid actor, CancellationToken ct);
     Task<CustomerResult<CustomerTagRow>> CreateTagAsync(Guid tenant, Guid outlet, Guid actor, CustomerTagInput input, CancellationToken ct);
+    Task<CustomerResult<CustomerTagRow>> SetTagDiscountAsync(Guid tenant, Guid outlet, Guid actor, Guid tag, CustomerTagDiscount discount, CancellationToken ct);
     Task<CustomerResult<CustomerTagRow>> UpdateTagAsync(Guid tenant, Guid outlet, Guid actor, Guid tag, CustomerTagInput input, CancellationToken ct);
     Task<CustomerResult<bool>> DeleteTagAsync(Guid tenant, Guid outlet, Guid actor, Guid tag, CancellationToken ct);
     Task<CustomerResult<CustomerProfile>> SetBusinessAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerBusinessUpdate update, CancellationToken ct);
@@ -192,6 +198,18 @@ public static class CustomerRules
             return (null, $"Enter the business address, 5 to {MaxBusinessAddress} characters.");
         return (new(number, business, place), null);
     }
+
+    /// <summary>Why a tag discount is refused, or null. No kind means the tag gives no discount.</summary>
+    public static string? TagDiscountError(CustomerTagDiscount discount) => discount switch
+    {
+        { Kind: null } => null,
+        { Kind: "percentage", Value: < 1 or > 10000 } => "Enter a percentage between 0.01 and 100.",
+        { Kind: "fixed", Value: < 1 or > MaxTagDiscountMinor } => "Enter the discount in rupees, up to ₹1,00,000.",
+        { Kind: "percentage" or "fixed", MinSubtotalMinor: < 0 or > MaxTagDiscountMinor * 100 } => "Enter a smaller minimum bill, or 0 for none.",
+        { Kind: "percentage" or "fixed" } => null,
+        _ => "Choose a percentage or a rupee discount."
+    };
+    private const long MaxTagDiscountMinor = 10_000_000;
 
     public static string Mask(string phone) => "••••" + (phone.Length > 4 ? phone[^4..] : phone);
 }

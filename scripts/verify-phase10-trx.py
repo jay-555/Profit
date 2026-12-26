@@ -30,6 +30,7 @@ required = {
     "GuestSeesTheOutletMenuAndSendsAnOrderForStaffToAccept",
     "StaffAcceptGuestOrdersOnceOrDeclineThemWithAReason",
     "GstinSavedFromTheTicketPrintsOnTheBillAndStaysWithIt",
+    "TaggedCustomerGetsTheirBestDiscountAndItIsCheckedAgainAtIssue",
 }
 root = ET.parse(sys.argv[1]).getroot()
 rows = root.findall(".//{*}UnitTestResult")
