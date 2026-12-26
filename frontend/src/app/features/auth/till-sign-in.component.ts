@@ -47,12 +47,12 @@ import { TenantService } from '../../core/tenant/tenant.service';
                 </label>
                 <button type="submit" class="auth-primary" [disabled]="busy() || !form.valid">{{ busy() ? 'Signing in...' : 'Sign in' }}</button>
               }
-              <button type="button" [disabled]="busy()" (click)="choose(null)">Back to names</button>
+              <button type="button" class="btn btn-secondary" [disabled]="busy()" (click)="choose(null)">Back to names</button>
             </form>
           } @else if (screen(); as till) {
             <div class="names">
               @for (member of till.staff; track member.memberId) {
-                <button type="button" (click)="choose(member)">{{ member.name }}</button>
+                <button type="button" class="btn btn-secondary" (click)="choose(member)">{{ member.name }}</button>
               } @empty { <p class="auth-sub">No staff with a PIN work at this outlet yet.</p> }
             </div>
           } @else if (!error()) {
@@ -60,8 +60,8 @@ import { TenantService } from '../../core/tenant/tenant.service';
           }
 
           <div class="auth-footer">
-            @if (!person()) { <button type="button" (click)="load()">Refresh</button> }
-            <button type="button" (click)="otherWay.emit()">Sign in another way</button>
+            @if (!person()) { <button type="button" class="btn btn-secondary" (click)="load()">Refresh</button> }
+            <button type="button" class="btn btn-secondary" (click)="otherWay.emit()">Sign in another way</button>
           </div>
         </section>
       </div>
