@@ -21,6 +21,15 @@ describe('ResetPasswordComponent', () => {
     fixture.componentInstance.confirmPassword = 'fixture-password';
   });
 
+  it('asks for at least 8 characters', async () => {
+    fixture.componentInstance.newPassword = fixture.componentInstance.confirmPassword = '1234567';
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const submit: HTMLButtonElement = fixture.nativeElement.querySelector('button[type=submit]');
+    expect(submit.disabled).toBeTrue();
+  });
+
   it('submits only once while updating and after the update succeeds', fakeAsync(() => {
     let finishUpdate!: (result: AuthActionResult) => void;
     auth.updatePassword.and.returnValue(new Promise(resolve => { finishUpdate = resolve; }));

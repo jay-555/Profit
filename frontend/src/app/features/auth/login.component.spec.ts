@@ -78,11 +78,12 @@ describe('LoginComponent', () => {
     expect(page.pin+page.code+page.newPin).toBe('');
   });
 
-  it('keeps recovery and registration links and lets users reveal and hide their password', () => {
+  it('keeps the recovery link, offers no open registration and lets users reveal and hide their password', () => {
     const page: HTMLElement = fixture.nativeElement;
     expect(page.querySelector('nav')).toBeNull();
     expect(page.querySelector('a[href="/forgot-password"]')).not.toBeNull();
-    expect(page.querySelector('a[href="/register"]')).not.toBeNull();
+    expect(page.querySelector('a[href="/register"]')).toBeNull();
+    expect(page.textContent).toContain('Ask your owner to add you');
     const password = page.querySelector<HTMLInputElement>('#sign-in-password')!;
     const toggle = page.querySelector<HTMLButtonElement>('button[aria-controls="sign-in-password"]')!;
     expect(password.type).toBe('password');

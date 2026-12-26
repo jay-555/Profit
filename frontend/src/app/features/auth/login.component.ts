@@ -53,7 +53,7 @@ import { TenantService } from '../../core/tenant/tenant.service';
                 <label class="auth-field">Choose your own six-digit PIN
                   <input class="auth-input" name="newPin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required autocomplete="new-password" [(ngModel)]="newPin"/>
                 </label>
-                <p class="auth-sub">Use a different PIN from the temporary one. Only pair a trusted browser.</p>
+                <p class="auth-sub">Use a different PIN from the temporary one, and avoid easy ones like 111111 or 123456. Only pair a trusted browser.</p>
               }
             } @else {
             <label class="auth-field">
@@ -96,7 +96,7 @@ import { TenantService } from '../../core/tenant/tenant.service';
           @if(staff){<p class="auth-sub">Forgot your PIN or changed devices? Ask the owner to reset access.</p>} @else {
           <div class="auth-footer">
             <a routerLink="/forgot-password">Forgot password?</a>
-            <a routerLink="/register">Create account →</a>
+            <span>New here? Ask your owner to add you.</span>
           </div>
           }
         </section>

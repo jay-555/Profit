@@ -41,9 +41,9 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
                 name="newPassword"
                 type="password"
                 required
-                minlength="6"
+                minlength="8"
                 [(ngModel)]="newPassword"
-                placeholder="At least 6 characters"
+                placeholder="At least 8 characters"
                 autocomplete="new-password" />
             </label>
 
@@ -54,7 +54,7 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
                 name="confirmPassword"
                 type="password"
                 required
-                minlength="6"
+                minlength="8"
                 [(ngModel)]="confirmPassword"
                 placeholder="Re-enter password"
                 autocomplete="new-password" />

@@ -54,9 +54,9 @@ import { TenantService } from '../../core/tenant/tenant.service';
                 name="password"
                 type="password"
                 required
-                minlength="6"
+                minlength="8"
                 [(ngModel)]="password"
-                placeholder="At least 6 characters"
+                placeholder="At least 8 characters"
                 autocomplete="new-password" />
             </label>
 

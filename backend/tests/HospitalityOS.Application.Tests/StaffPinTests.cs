@@ -25,6 +25,24 @@ public class StaffPinTests
             Assert.Equal(expected,Validator.TryValidateObject(model,new ValidationContext(model),null,true));
     }
 
+    [Theory]
+    [InlineData("111111",true)]
+    [InlineData("000000",true)]
+    [InlineData("121212",true)]
+    [InlineData("123123",true)]
+    [InlineData("123456",true)]
+    [InlineData("012345",true)]
+    [InlineData("654321",true)]
+    [InlineData("890123",true)]
+    [InlineData("112233",true)]
+    [InlineData("665544",true)]
+    [InlineData("246810",false)]
+    [InlineData("135791",false)]
+    [InlineData("054321",false)]
+    [InlineData("112244",false)]
+    [InlineData("482915",false)]
+    public void Easy_pins_are_recognised(string pin,bool easy)=>Assert.Equal(easy,StaffPinController.IsEasyPin(pin));
+
     [Fact]
     public async Task Missing_tenant_or_actor_cannot_list_create_or_reset_staff_pins()
     {

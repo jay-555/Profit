@@ -83,9 +83,9 @@ import { RestaurantSummary } from '../../core/models/admin.models';
               id="ownerPassword"
               name="ownerPassword"
               type="password"
-              minlength="6"
+              minlength="8"
               [(ngModel)]="ownerPassword"
-              placeholder="Min 6 chars for new owner" />
+              placeholder="Min 8 chars for new owner" />
           </div>
 
           <div style="padding-top: 1.45rem;">
@@ -215,8 +215,8 @@ export class AdminRestaurantsComponent implements OnInit {
 
   async register(): Promise<void> {
     const password = this.ownerPassword.trim();
-    if (password.length > 0 && password.length < 6) {
-      this.errorMessage.set('Owner password must be at least 6 characters.');
+    if (password.length > 0 && password.length < 8) {
+      this.errorMessage.set('Owner password must be at least 8 characters.');
       return;
     }
 
