@@ -6,6 +6,7 @@ import { guestGuard } from './core/auth/guest.guard';
 import { permissionGuard, tenantPermissionGuard } from './core/auth/permission.guard';
 import { ticketFirstGuard } from './features/ticket/ticket-redirect.guard';
 import { waiterWorkspaceGuard } from './core/auth/waiter-workspace.guard';
+import { openAppGuard } from './core/pwa/open-app.guard';
 import { setupRequiredGuard } from './core/tenant/setup.guard';
 import { tenantGuard } from './core/tenant/tenant.guard';
 
@@ -16,6 +17,12 @@ export const routes: Routes = [
     title: 'Menu',
     loadComponent: () =>
       import('./features/guest-order/guest-order.component').then((m) => m.GuestOrderComponent)
+  },
+  {
+    // Where the installed app's icon starts: each person lands on their own screen.
+    path: 'open',
+    canActivate: [authGuard, openAppGuard],
+    children: []
   },
   {
     path: 'login',

@@ -17,6 +17,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { ChangePinComponent } from '../auth/change-pin.component';
 import { TillLockService } from '../../core/auth/till-lock.service';
 import { TillService } from '../../core/auth/till.service';
+import { InstallService } from '../../core/pwa/install.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { PlatformSidebarMode, platformSidebarMode } from '../super-admin/platform-sidebar-mode';
@@ -258,6 +259,9 @@ function readSidebarChoice(): 'full' | 'rail' | null {
                 @if (tills.till()) {
                   <button type="button" class="desk-menu-row" (click)="tillLock.lock()">Switch user</button>
                 }
+                @if (installer.available()) {
+                  <button type="button" class="desk-menu-row" (click)="installApp()">Install app</button>
+                }
                 <button type="button" class="desk-menu-row" (click)="logout()">Sign out</button>
                 <button type="button" class="desk-menu-row" (click)="signOutEverywhere()">Sign out everywhere</button>
                 @if (!authService.isStaffSession() && permissionService.hasTenantPermission('members:manage')) {
@@ -403,6 +407,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly tillLock = inject(TillLockService);
   private readonly confirm = inject(ConfirmService);
   private readonly toast = inject(ToastService);
+  readonly installer = inject(InstallService);
   readonly tip = signal<{ text: string; top: number } | null>(null);
   /** True while the page shown is Team, Roles and permissions, or Setup. */
   readonly adminRoute = signal(isAdminUrl(this.router.url));
@@ -633,6 +638,11 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
     })) return;
     const result = await this.authService.signOutEverywhere();
     if (!result.success) this.toast.error(result.error ?? 'Could not sign out everywhere.');
+  }
+
+  installApp(): void {
+    if (this.installer.canPrompt()) void this.installer.install();
+    else this.toast.info('Tap Share, then Add to Home Screen. Sign in again from the new icon.', 10000);
   }
 
   logout(): void {
