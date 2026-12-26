@@ -16,3 +16,4 @@ button.danger { color:var(--status-danger-ink); border-color:var(--status-danger
 .erase-card { border-color:var(--status-danger-ink); }
 .erase-confirm { display:grid; gap:.45rem; max-width:20rem; font-size:.85rem; font-weight:600; }
 .erase-confirm input { min-height:44px; font-size:1rem; }
+.tag-discount { display:block; color:var(--ink-secondary); }

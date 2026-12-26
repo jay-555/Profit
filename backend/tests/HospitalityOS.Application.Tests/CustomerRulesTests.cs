@@ -97,6 +97,23 @@ public sealed class CustomerRulesTests
         Assert.NotNull(CustomerRules.ValidateBusiness("27AAPFU0939F1ZV", "Asha Traders", new string('a', CustomerRules.MaxBusinessAddress + 1)).Error);
     }
 
+    [Theory]
+    [InlineData(null, 0, 0, null)] // removes the discount
+    [InlineData("percentage", 1000, 0, null)]
+    [InlineData("percentage", 10000, 50000, null)]
+    [InlineData("fixed", 5000, 100000, null)]
+    [InlineData("percentage", 0, 0, "percentage")]
+    [InlineData("percentage", 10001, 0, "percentage")]
+    [InlineData("fixed", 0, 0, "rupees")]
+    [InlineData("fixed", 10000001, 0, "rupees")]
+    [InlineData("fixed", 5000, -1, "minimum")]
+    [InlineData("points", 5, 0, "Choose")]
+    public void TagDiscountIsCheckedBeforeItIsSaved(string? kind, long value, long minimum, string? reason)
+    {
+        var error = CustomerRules.TagDiscountError(new(kind, value, minimum));
+        if (reason is null) Assert.Null(error); else Assert.Contains(reason, error);
+    }
+
     [Fact]
     public void PhoneIsMaskedToTheLastFourDigits() => Assert.Equal("••••3210", CustomerRules.Mask("+919876543210"));
 
@@ -108,10 +125,11 @@ public sealed class CustomerRulesTests
         Assert.True(type.GetCustomAttribute<RequireOutletAttribute>()?.AllowAssigned);
         var actions = type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any()).ToArray();
-        Assert.Equal(13, actions.Length);
+        Assert.Equal(14, actions.Length);
         string[] reads = [nameof(CustomersController.List), nameof(CustomersController.Profile), nameof(CustomersController.Bills), nameof(CustomersController.Tags)];
         Assert.All(actions, action => Assert.Equal(
             action.Name == nameof(CustomersController.Export) ? Permissions.CustomersExport
+            : action.Name == nameof(CustomersController.SetTagDiscount) ? Permissions.TenantManage
             : action.Name == nameof(CustomersController.Erase) ? Permissions.CustomersErase
             : reads.Contains(action.Name) ? Permissions.CustomersRead : Permissions.CustomersManage,
             Assert.Single(action.GetCustomAttributes<RequirePermissionAttribute>()).Policy));

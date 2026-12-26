@@ -247,16 +247,50 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
     public Task<CustomerResult<IReadOnlyList<CustomerTagRow>>> TagsAsync(Guid tenant, Guid outlet, Guid actor, CancellationToken ct)
         => RunAsync<IReadOnlyList<CustomerTagRow>>(tenant, outlet, actor, Permissions.CustomersRead, false, async (c, tx) =>
         {
-            await using var cmd = Command(c, tx, """
-                SELECT t.id, t.name, t.kind,
-                       (SELECT count(*)::int FROM public.customer_tag_links l WHERE l.tenant_id = t.tenant_id AND l.tag_id = t.id)
-                FROM public.customer_tags t WHERE t.tenant_id = @tenant ORDER BY lower(t.name)
-                """, tenant);
-            var rows = new List<CustomerTagRow>();
-            await using var rd = await cmd.ExecuteReaderAsync(ct);
-            while (await rd.ReadAsync(ct)) rows.Add(new(rd.GetGuid(0), rd.GetString(1), rd.GetString(2), rd.GetInt32(3)));
-            return new(200, rows);
+            return new(200, await ReadTagRowsAsync(c, tx, tenant, null, ct));
         }, ct);
+
+    /// <summary>The restaurant's tags, or one of them. Discounts are read through to_jsonb, so an older database shows none.</summary>
+    private static async Task<IReadOnlyList<CustomerTagRow>> ReadTagRowsAsync(NpgsqlConnection c, NpgsqlTransaction tx, Guid tenant, Guid? tag, CancellationToken ct)
+    {
+        await using var cmd = Command(c, tx, """
+            SELECT t.id, t.name, t.kind,
+                   (SELECT count(*)::int FROM public.customer_tag_links l WHERE l.tenant_id = t.tenant_id AND l.tag_id = t.id),
+                   j->'discount_kind' IS NOT NULL, j->>'discount_kind', (j->>'discount_value')::bigint, (j->>'discount_min_subtotal_minor')::bigint
+            FROM public.customer_tags t CROSS JOIN LATERAL to_jsonb(t) j
+            WHERE t.tenant_id = @tenant AND (@tag IS NULL OR t.id = @tag) ORDER BY lower(t.name)
+            """, tenant);
+        cmd.Parameters.AddWithValue("tag", NpgsqlTypes.NpgsqlDbType.Uuid, (object?)tag ?? DBNull.Value);
+        var rows = new List<CustomerTagRow>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct);
+        while (await rd.ReadAsync(ct))
+            rows.Add(new(rd.GetGuid(0), rd.GetString(1), rd.GetString(2), rd.GetInt32(3),
+                rd.IsDBNull(5) ? null : new(rd.GetString(5), rd.GetInt64(6), rd.GetInt64(7)), rd.GetBoolean(4)));
+        return rows;
+    }
+
+    /// <summary>Sets or removes a tag's discount. Only people who manage the restaurant may, as with coupons.</summary>
+    public Task<CustomerResult<CustomerTagRow>> SetTagDiscountAsync(Guid tenant, Guid outlet, Guid actor, Guid tag, CustomerTagDiscount discount, CancellationToken ct)
+    {
+        if (CustomerRules.TagDiscountError(discount) is { } error) return Task.FromResult(new CustomerResult<CustomerTagRow>(400, Error: error));
+        return RunAsync<CustomerTagRow>(tenant, outlet, actor, Permissions.TenantManage, true, async (c, tx) =>
+        {
+            await using (var cmd = Command(c, tx, """
+                UPDATE public.customer_tags
+                SET discount_kind = @kind, discount_value = @value, discount_min_subtotal_minor = @minimum
+                WHERE tenant_id = @tenant AND id = @tag
+                """, tenant))
+            {
+                var none = discount.Kind is null;
+                cmd.Parameters.AddWithValue("tag", tag);
+                cmd.Parameters.AddWithValue("kind", NpgsqlTypes.NpgsqlDbType.Text, (object?)discount.Kind ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("value", NpgsqlTypes.NpgsqlDbType.Bigint, none ? DBNull.Value : discount.Value);
+                cmd.Parameters.AddWithValue("minimum", none ? 0L : discount.MinSubtotalMinor);
+                if (await cmd.ExecuteNonQueryAsync(ct) == 0) return new(404, Error: "Tag not found.");
+            }
+            return new(200, (await ReadTagRowsAsync(c, tx, tenant, tag, ct)).Single());
+        }, ct);
+    }
 
     public Task<CustomerResult<CustomerTagRow>> CreateTagAsync(Guid tenant, Guid outlet, Guid actor, CustomerTagInput input, CancellationToken ct)
     {
@@ -290,15 +324,14 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
         {
             await using var cmd = Command(c, tx, """
                 UPDATE public.customer_tags t SET name = @name, kind = @kind WHERE t.tenant_id = @tenant AND t.id = @tag
-                RETURNING (SELECT count(*)::int FROM public.customer_tag_links l WHERE l.tenant_id = t.tenant_id AND l.tag_id = t.id)
                 """, tenant);
             cmd.Parameters.AddWithValue("tag", tag);
             cmd.Parameters.AddWithValue("name", name!);
             cmd.Parameters.AddWithValue("kind", kind!);
             try
             {
-                var count = await cmd.ExecuteScalarAsync(ct);
-                return count is null ? new(404, Error: "Tag not found.") : new(200, new(tag, name!, kind!, (int)count));
+                if (await cmd.ExecuteNonQueryAsync(ct) == 0) return new(404, Error: "Tag not found.");
+                return new(200, (await ReadTagRowsAsync(c, tx, tenant, tag, ct)).Single());
             }
             catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation) { return new(409, Error: "A tag with this name already exists."); }
         }, ct);

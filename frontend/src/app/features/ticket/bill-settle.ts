@@ -1,6 +1,6 @@
 import { Injectable, computed, signal } from '@angular/core';
 import type { Receipt } from '../orders/bill-receipt.component';
-import { writeReceipt } from '../orders/receipt-print';
+import { discountLabel, writeReceipt } from '../orders/receipt-print';
 
 /** One line of the bill as the Bill & Settle screen shows it, from either the preview or the issued receipt. */
 export interface BillViewLine { id: string; name: string; quantity: number; unitMinor: number; totalMinor: number; extras: string[]; }
@@ -10,6 +10,8 @@ export interface BillView {
   subtotalMinor: number; discountMinor: number; serviceMinor: number; taxableMinor: number;
   taxes: BillViewTax[]; taxMinor: number; roundingMinor: number; totalMinor: number;
   billNumber: string | null; issuedAt: string | null; couponCode: string | null;
+  /** "Coupon SAVE10", "VIP discount" or "Discount". */
+  discountLabel: string;
 }
 
 interface SourceLine {
@@ -22,7 +24,7 @@ const TAX_CODES = ['CGST', 'SGST', 'IGST'];
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 /** Builds what the bill screen shows. Tax is split by code and rate (CGST 2.5%, SGST 2.5%) when the lines carry it. */
-export function billView(lines: SourceLine[], totals: SourceTotals, billNumber: string | null = null, issuedAt: string | null = null, couponCode: string | null = null): BillView {
+export function billView(lines: SourceLine[], totals: SourceTotals, billNumber: string | null = null, issuedAt: string | null = null, couponCode: string | null = null, tagName: string | null = null): BillView {
   const taxes = new Map<string, number>();
   for (const l of lines) for (const t of l.taxComponents ?? []) {
     const code = typeof t.code === 'number' ? TAX_CODES[t.code] ?? 'GST' : t.code;
@@ -42,7 +44,7 @@ export function billView(lines: SourceLine[], totals: SourceTotals, billNumber: 
     // Only trust the split when it adds up to the bill's tax; otherwise show one GST line.
     taxes: split.length && split.reduce((s, t) => s + t.amountMinor, 0) === taxMinor ? split : [{ label: 'GST', amountMinor: taxMinor }],
     taxMinor, roundingMinor: n(totals.roundingMinor), totalMinor: n(totals.totalMinor), billNumber, issuedAt,
-    couponCode: couponCode?.trim() || null,
+    couponCode: couponCode?.trim() || null, discountLabel: discountLabel(couponCode?.trim(), tagName?.trim()),
   };
 }
 

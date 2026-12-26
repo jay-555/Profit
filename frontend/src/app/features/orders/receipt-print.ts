@@ -10,6 +10,11 @@ export function receiptStatus(status: string): string {
   return status === 'partially_paid' ? 'Partially paid' : status === 'paid' ? 'Paid' : 'Issued';
 }
 
+/** What the bill calls its discount: the coupon code, the customer's tag, or just Discount. */
+export function discountLabel(couponCode?: string | null, tagName?: string | null): string {
+  return couponCode ? 'Coupon ' + couponCode : tagName ? tagName + ' discount' : 'Discount';
+}
+
 /** Bills issued before the layout was kept print their seller details in full, as they did then. */
 export function receiptLayout(r: Receipt): ReceiptLayout {
   return r.layout ?? {
@@ -108,7 +113,7 @@ export function renderBill(doc: Document, r: Receipt, width: number, statusLabel
   rule();
 
   row('Subtotal', amount(t.subtotalMinor));
-  if (t.discountMinor) row(r.bill.couponCode ? 'Coupon ' + r.bill.couponCode : 'Discount', '-' + amount(t.discountMinor));
+  if (t.discountMinor) row(discountLabel(r.bill.couponCode, r.bill.customerTagName), '-' + amount(t.discountMinor));
   if (t.serviceMinor) row('Service charge', amount(t.serviceMinor));
   if (t.taxMinor) {
     row('Taxable value', amount(t.taxableMinor));

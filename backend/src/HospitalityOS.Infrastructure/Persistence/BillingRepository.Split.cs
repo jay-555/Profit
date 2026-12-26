@@ -23,10 +23,10 @@ public sealed partial class BillingRepository
         {
             if (request.RequestId is not Guid pendingRequest || request.ExpectedRevision is not { Length: 64 } revision)
                 return new(BillingOutcome.Invalid, ErrorCode: "invalid_split");
-            var preview = await PreviewSessionAsync(scope, session, new(pendingRequest, revision, request.Discount, request.CouponCode), ct);
+            var preview = await PreviewSessionAsync(scope, session, new(pendingRequest, revision, request.Discount, request.CouponCode, request.CustomerTagId), ct);
             if (preview.Data is null) return new(preview.Outcome, ErrorCode: preview.ErrorCode ?? "estimate_unavailable");
             var issued = await IssueSessionAsync(scope, session,
-                new(pendingRequest, Guid.NewGuid(), preview.Data.PreviewFingerprint, request.Discount, request.CouponCode), ct);
+                new(pendingRequest, Guid.NewGuid(), preview.Data.PreviewFingerprint, request.Discount, request.CouponCode, request.CustomerTagId), ct);
             if (issued.Data?.BillId is not Guid issuedId)
                 return new(issued.Outcome, ErrorCode: issued.ErrorCode ?? "issue_failed");
             request = request with { BillId = issuedId };

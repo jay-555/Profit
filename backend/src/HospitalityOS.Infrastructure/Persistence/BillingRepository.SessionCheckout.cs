@@ -12,15 +12,20 @@ public sealed partial class BillingRepository : ISessionCheckout
 {
     public Task<BillingResult<SessionInvoice>> PreviewSessionAsync(BillingScope scope, Guid session,
         SessionPreviewRequest request, CancellationToken ct) =>
-        CheckoutSessionAsync(scope, session, request.RequestId, request.ExpectedRevision, null, request.Discount, request.CouponCode, ct);
+        CheckoutSessionAsync(scope, session, request.RequestId, request.ExpectedRevision, null, request.Discount, request.CouponCode,
+            request.CustomerTagId, request.AutoTagDiscount, ct);
 
     public Task<BillingResult<SessionInvoice>> IssueSessionAsync(BillingScope scope, Guid session,
         SessionIssueRequest request, CancellationToken ct) =>
-        CheckoutSessionAsync(scope, session, request.RequestId, null, request, request.Discount, request.CouponCode, ct);
+        CheckoutSessionAsync(scope, session, request.RequestId, null, request, request.Discount, request.CouponCode,
+            request.CustomerTagId, false, ct);
 
     private Task<BillingResult<SessionInvoice>> CheckoutSessionAsync(BillingScope scope, Guid session,
-        Guid requestId, string? expected, SessionIssueRequest? issue, SessionDiscount? discount, string? couponCode, CancellationToken ct)
+        Guid requestId, string? expected, SessionIssueRequest? issue, SessionDiscount? discount, string? couponCode,
+        Guid? tagId, bool autoTag, CancellationToken ct)
     {
+        if ((tagId is not null || autoTag) && (discount is not null || !string.IsNullOrWhiteSpace(couponCode)))
+            return Task.FromResult(new BillingResult<SessionInvoice>(BillingOutcome.Invalid, ErrorCode: "one_discount_only"));
         if (discount is not null && ToRule(discount) is null)
             return Task.FromResult(new BillingResult<SessionInvoice>(BillingOutcome.Invalid, ErrorCode: "invalid_discount"));
         if (!string.IsNullOrWhiteSpace(couponCode) && CouponCodes.Normalize(couponCode) is null)
@@ -111,6 +116,20 @@ public sealed partial class BillingRepository : ISessionCheckout
             else if (normalizedCoupon is not null)
                 return new(BillingOutcome.Conflict, ErrorCode: "coupon_mismatch");
 
+            TagOffer? tag = null;
+            if (tagId is not null || autoTag)
+            {
+                foreach (var offer in await TagOffersAsync(c, tx, scope, session, tagId, checkout.EnteredSubtotalMinor, ct))
+                {
+                    var discounted = SessionPayableCalculator.Checkout(rounds, ToRule(offer.Discount), rules.Rounding);
+                    if (discounted.DiscountMinor <= (tag is null ? 0 : checkout.DiscountMinor)) continue;
+                    (tag, checkout) = (offer, discounted);
+                }
+                // The cashier limit does not apply: the owner set this discount, as with coupons.
+                if (tag is not null) (discount, rule) = (tag.Discount, ToRule(tag.Discount));
+                else if (tagId is not null) return new(BillingOutcome.Conflict, ErrorCode: "tag_discount_changed");
+            }
+
             // ReadEstimate rejects previously covered rounds. The blocker checked all locked tickets.
             var coverage = InvoiceCoveragePolicy.Resolve(SessionBillingMode.Consolidated, session, true, null,
                 rounds.Count, rounds.Select(r => new InvoiceRound(session, r.OrderId, r.Version, r.Status, false, true)).ToArray());
@@ -126,7 +145,8 @@ public sealed partial class BillingRepository : ISessionCheckout
             var receipt = await CaptureReceiptLayoutAsync(c, tx, scope.TenantId, scope.OutletId, seller, ct);
             var draft = new SessionInvoice(session, requestId, revision, "INR", CheckoutCalculator.CalculationVersion,
                 coverage.Data, lines, totals, "", Discount: rule is null ? null : discount! with { Reason = discount!.Reason?.Trim() },
-                CouponCode: rule is null ? null : normalizedCoupon);
+                CouponCode: rule is null ? null : normalizedCoupon,
+                CustomerTagId: tag?.Id, CustomerTagName: tag?.Name);
             var preview = draft with { PreviewFingerprint = Digest(new { scope, mode = "session", ready = true, draft, receipt }) };
             if (issue is null) return new(BillingOutcome.Success, preview);
             if (issue.PreviewFingerprint != preview.PreviewFingerprint)

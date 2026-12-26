@@ -269,6 +269,24 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
                     channels.Add(new(reader.GetString(0), reader.GetInt32(1), reader.GetInt64(2)));
             }
 
+            var tagDiscounts = new List<TagDiscountRow>();
+            await using (var cmd = Sql(c, tx, tenant, outlet, """
+                SELECT policy_snapshot->'SessionInvoice'->>'CustomerTagName',
+                       COUNT(*)::int,
+                       COALESCE(SUM(discount_minor), 0)::bigint
+                FROM public.restaurant_bills
+                WHERE tenant_id=@tenant AND outlet_id=@outlet AND status='paid'
+                  AND superseded_at IS NULL AND discount_minor > 0
+                  AND policy_snapshot->'SessionInvoice'->>'CustomerTagName' IS NOT NULL
+                  AND issued_at>=@start AND issued_at<@end
+                GROUP BY 1
+                """, ("start", start), ("end", end)))
+            await using (var reader = await cmd.ExecuteReaderAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                    tagDiscounts.Add(new(reader.GetString(0), reader.GetInt32(1), reader.GetInt64(2)));
+            }
+
             await tx.CommitAsync(ct);
             var report = SalesReportCalculator.Assemble(
                 from, to, outlet,
@@ -276,7 +294,7 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
                 issuedBillCount, issuedTaxable, issuedTax, issuedRounding, issuedTotal,
                 discountMinor, discountedBillCount,
                 items, categories, gst, payments,
-                dueCollectedMinor, dueCollectedCount, corrections, correctionsReady, duesReady, waiters, channels);
+                dueCollectedMinor, dueCollectedCount, corrections, correctionsReady, duesReady, waiters, channels, tagDiscounts);
             return new(200, report);
         }
         catch (LiveDiningAccessException)

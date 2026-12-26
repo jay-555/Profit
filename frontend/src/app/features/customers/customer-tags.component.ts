@@ -6,13 +6,31 @@ import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import {
-  CUSTOMER_TAG_KINDS, CUSTOMER_TAG_NAME_MAX, CustomerScope, CustomerTagKind, CustomerTagRow, CustomersService,
+  CUSTOMER_TAG_KINDS, CUSTOMER_TAG_NAME_MAX, CustomerScope, CustomerTagDiscount, CustomerTagKind, CustomerTagRow, CustomersService,
   SUGGESTED_CUSTOMER_TAGS, customerTagName, validCustomerTags
 } from '../../core/tenant/customers.service';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
+import { readDiscount } from '../ticket/bill-discount.component';
+import { rupeesToMinor } from '../ticket/bill-settle';
 import { customerFailure } from './customers.component';
 
 interface Draft { id: string | null; name: string; kind: CustomerTagKind }
+interface DiscountDraft { tag: CustomerTagRow; kind: '' | 'percentage' | 'fixed'; amount: string; minimum: string }
+
+const rupees = (minor: number) => '₹' + (minor / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+/** For example "10% off bills from ₹500". */
+export function tagDiscountText(d: CustomerTagDiscount): string {
+  return (d.kind === 'percentage' ? (d.value / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 }) + '%' : rupees(d.value)) +
+    (d.minSubtotalMinor ? ' off bills from ' + rupees(d.minSubtotalMinor) : ' off every bill');
+}
+/** Reads the typed discount, null for none, or explains what is wrong with it. */
+export function readTagDiscount(kind: DiscountDraft['kind'], amount: string, minimum: string): CustomerTagDiscount | null | string {
+  if (!kind) return null;
+  const read = readDiscount(kind === 'percentage' ? 1 : 0, amount, '');
+  if (typeof read === 'string') return read;
+  const min = minimum.trim() ? rupeesToMinor(minimum) : 0;
+  return min === null ? 'Enter the minimum bill in rupees, such as 500, or leave it blank.' : { kind, value: read.value, minSubtotalMinor: min };
+}
 
 function tagFailure(e: unknown): string {
   if (e instanceof HttpErrorResponse && [400, 409].includes(e.status) && typeof e.error?.detail === 'string') return e.error.detail;
@@ -57,17 +75,37 @@ function tagFailure(e: unknown): string {
     @for (t of rows(); track t.id) {
       <div class="customer-row tag-row">
         <span><span class="ctag" [attr.data-kind]="t.kind">{{ t.name }}</span></span>
-        <span>{{ t.customers }} {{ t.customers === 1 ? 'customer' : 'customers' }}</span>
+        <span>{{ t.customers }} {{ t.customers === 1 ? 'customer' : 'customers' }}@if (t.discount; as d) { <small class="tag-discount">{{ discountText(d) }}</small> }</span>
         <span class="book-actions">
           @if (confirming() === t.id) {
             <button type="button" class="danger" [disabled]="busy()" (click)="remove(t)" [attr.aria-label]="'Confirm delete ' + t.name">{{ t.customers ? 'Delete and untag ' + t.customers : 'Confirm delete' }}</button>
             <button type="button" [disabled]="busy()" (click)="confirming.set(null)">Keep</button>
           } @else {
             <button type="button" [disabled]="busy()" (click)="startEdit(t)">Edit</button>
+            @if (canDiscount() && t.discountsReady) { <button type="button" [disabled]="busy()" (click)="startDiscount(t)" [attr.aria-label]="'Discount for ' + t.name">Discount</button> }
             <button type="button" [disabled]="busy()" (click)="confirming.set(t.id)">Delete</button>
           }
         </span>
       </div>
+      @if (discount(); as d) { @if (d.tag.id === t.id) {
+        <form class="tag-form" aria-label="Tag discount" (submit)="$event.preventDefault(); saveDiscount()">
+          <label>Discount
+            <select class="desk-input" name="discountKind" [value]="d.kind" (change)="editDiscount({ kind: $any($event.target).value })">
+              <option value="">No discount</option><option value="percentage">Percent (%)</option><option value="fixed">Rupees (₹)</option>
+            </select>
+          </label>
+          @if (d.kind) {
+            <label>{{ d.kind === 'percentage' ? 'Percent' : 'Rupees' }}<input class="desk-input" name="discountAmount" inputmode="decimal" autocomplete="off" [placeholder]="d.kind === 'percentage' ? '10' : '50'" [value]="d.amount" (input)="editDiscount({ amount: $any($event.target).value })"></label>
+            <label>Minimum bill in rupees (optional)<input class="desk-input" name="discountMinimum" inputmode="decimal" autocomplete="off" placeholder="500" [value]="d.minimum" (input)="editDiscount({ minimum: $any($event.target).value })"></label>
+          }
+          <p class="profile-note">Customers with this tag get it on their bill automatically. Staff can remove it or use another discount instead. If a customer has several tags, the bill takes the one that saves them most.</p>
+          <div class="book-actions">
+            <button class="book-primary" type="submit" [disabled]="busy()">Save discount</button>
+            <button type="button" [disabled]="busy()" (click)="discount.set(null)">Cancel</button>
+          </div>
+          @if (discountError()) { <p class="desk-alert is-error" role="alert">{{ discountError() }}</p> }
+        </form>
+      } }
     } @empty {
       <p class="profile-note">No tags yet.</p>
       <div class="book-actions"><button type="button" [disabled]="busy()" (click)="addSuggested()">Add VIP, Regular, Corporate and Allergy</button></div>
@@ -95,6 +133,11 @@ export class CustomerTagsComponent {
   readonly busy = signal(false);
   readonly error = signal('');
   readonly confirming = signal<string | null>(null);
+  /** Tag discounts are set by whoever manages the restaurant, like coupons. */
+  readonly canDiscount = computed(() => this.permissions.hasPermission('tenant:manage'));
+  readonly discount = signal<DiscountDraft | null>(null);
+  readonly discountError = signal('');
+  readonly discountText = tagDiscountText;
   private generation = 0;
 
   constructor() {
@@ -121,7 +164,7 @@ export class CustomerTagsComponent {
   }
 
   edit(change: Partial<Draft>) { this.draft.update(d => ({ ...d, ...change })); }
-  reset() { this.draft.set({ id: null, name: '', kind: 'general' }); this.error.set(''); this.confirming.set(null); }
+  reset() { this.draft.set({ id: null, name: '', kind: 'general' }); this.error.set(''); this.confirming.set(null); this.discount.set(null); }
   startEdit(t: CustomerTagRow) { this.draft.set({ id: t.id, name: t.name, kind: t.kind }); this.error.set(''); this.confirming.set(null); }
 
   async save() {
@@ -132,6 +175,23 @@ export class CustomerTagsComponent {
       if (d.id) await this.service.updateTag(s, d.id, name, d.kind); else await this.service.createTag(s, name, d.kind);
       this.reset();
     });
+  }
+
+  startDiscount(t: CustomerTagRow) {
+    const d = t.discount;
+    this.discountError.set(''); this.confirming.set(null);
+    this.discount.set({ tag: t, kind: d?.kind ?? '', amount: d ? String(d.value / 100) : '', minimum: d?.minSubtotalMinor ? String(d.minSubtotalMinor / 100) : '' });
+  }
+  editDiscount(change: Partial<DiscountDraft>) { this.discount.update(d => d && { ...d, ...change }); this.discountError.set(''); }
+  async saveDiscount() {
+    const s = this.current(), d = this.discount();
+    if (!s || !d || this.busy()) return;
+    const read = readTagDiscount(d.kind, d.amount, d.minimum);
+    if (typeof read === 'string') { this.discountError.set(read); return; }
+    this.busy.set(true); this.discountError.set('');
+    try { await this.service.setTagDiscount(s, d.tag.id, read); this.discount.set(null); await this.load(); }
+    catch (e) { this.discountError.set(tagFailure(e)); }
+    finally { this.busy.set(false); }
   }
 
   async remove(t: CustomerTagRow) {

@@ -711,7 +711,7 @@ describe('Table bill step', () => {
   describe('discount', () => {
     const totals = (total: number, discount = 0) => ({ totalMinor: total, taxableMinor: total, taxMinor: 0, roundingMinor: 0, subtotalMinor: 100000, discountMinor: discount });
     const lines = [{ orderId: 'a', line: { orderItemId: 'i1', itemName: 'Dal Makhani', quantity: 1, totalMinor: 100000 } }];
-    async function toReview() {
+    async function toReview(first: Record<string, unknown> = {}) {
       const done = open();
       http.expectOne(url('/bill-request')).flush({ status: 'none', revision: null, billId: null });
       await settle();
@@ -719,11 +719,75 @@ describe('Table bill step', () => {
       await settle();
       http.expectOne(r => r.method === 'POST' && r.url.endsWith('/bill-request')).flush({ requestId: 'rq1', status: 'ready' });
       await settle();
-      http.expectOne(url('/preview')).flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp', totals: totals(100000), lines });
+      http.expectOne(url('/preview')).flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp', totals: totals(100000), lines, ...first });
       await done; await settle(); await settle();
     }
     const el = <T extends HTMLElement>(sel: string) => (fixture.nativeElement as HTMLElement).querySelector(sel) as T | null;
     function type(sel: string, value: string) { const i = el<HTMLInputElement>(sel)!; i.value = value; i.dispatchEvent(new Event('input')); fixture.detectChanges(); }
+
+    const vip = { customerTagId: 'tag1', customerTagName: 'VIP', totals: totals(90000, 10000) };
+    async function finishIssue() {
+      await settle();
+      http.expectOne(url('/bills/b1/payments')).flush({ billId: 'b1', version: 0, status: 'issued', totalMinor: 90000, paidMinor: 0, remainingMinor: 90000, payments: [] });
+      await settle();
+      http.expectOne(url('/payment-preferences/collection')).flush({ cash: true, upi: true, debitCard: true, creditCard: true });
+      await settle();
+    }
+
+    it('puts the customer tag discount on the bill by itself and issues with that tag', async () => {
+      await toReview(vip);
+      expect(text()).toContain('VIP discount applied');
+      expect(text()).toContain('900.00');
+      action('issue-only')!.click();
+      const issue = http.expectOne(url('/issue'));
+      expect(issue.request.body).toEqual(jasmine.objectContaining({ previewFingerprint: 'fp', customerTagId: 'tag1' }));
+      expect(issue.request.body.discount).toBeUndefined();
+      issue.flush({ billId: 'b1', ...vip, lines, requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp' });
+      await finishIssue();
+      expect(text()).toContain('VIP discount');
+    });
+
+    it('lets staff take the tag discount off and put it back', async () => {
+      await toReview(vip);
+      action('remove-tag')!.click();
+      const off = http.expectOne(url('/preview'));
+      expect(off.request.body).toEqual({ requestId: 'rq1', expectedRevision: 'REV', discount: null });
+      off.flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp2', totals: totals(100000), lines });
+      await settle();
+      expect(text()).toContain('Use VIP discount');
+      expect(fixture.componentInstance.tag()).toBeNull();
+      action('apply-tag')!.click();
+      const on = http.expectOne(url('/preview'));
+      expect(on.request.body.autoTagDiscount).toBeTrue();
+      on.flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp3', ...vip, lines });
+      await settle();
+      expect(text()).toContain('VIP discount applied');
+    });
+
+    it('replaces the tag discount with a coupon, never both', async () => {
+      await toReview(vip);
+      type('[data-coupon="code"]', 'SAVE10');
+      action('apply-coupon')!.click();
+      await settle();
+      http.expectOne(r => r.url.endsWith('/orders/coupons/SAVE10')).flush({ code: 'SAVE10', kind: 'percentage', value: 1000, minSubtotalMinor: 0 });
+      await settle();
+      const preview = http.expectOne(url('/preview'));
+      expect(preview.request.body.autoTagDiscount).toBeUndefined();
+      preview.flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp2', couponCode: 'SAVE10', totals: totals(90000, 10000), lines });
+      await settle();
+      expect(fixture.componentInstance.tag()).toBeNull();
+      expect(text()).toContain('Coupon SAVE10 applied');
+      expect(text()).toContain('Use VIP discount');
+    });
+
+    it('says why and rechecks the bill when the owner changed the tag discount before it was issued', async () => {
+      await toReview(vip);
+      action('issue-only')!.click();
+      http.expectOne(url('/issue')).flush({ code: 'tag_discount_changed' }, { status: 409, statusText: 'Conflict' });
+      await settle();
+      expect(text()).toContain('The discount for this customer changed');
+      expect(button('Check again')).toBeTruthy();
+    });
 
     it('lets the owner give a percentage discount, previews it, and issues the bill with the same discount', async () => {
       perms = ['payments:collect', 'billing:settle', 'tenant:manage'];

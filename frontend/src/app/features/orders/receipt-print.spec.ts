@@ -65,6 +65,12 @@ describe('Printed bill', () => {
     expect(text(billed)).toContain('50.00');
   });
 
+  it('names the customer tag that gave the discount', () => {
+    const billed = receipt();
+    billed.bill = { ...billed.bill, customerTagName: 'VIP', totals: { ...billed.bill.totals, discountMinor: 5000, totalMinor: 47500 } };
+    expect(text(billed)).toContain('VIP discount');
+  });
+
   it('applies the text size and header position', () => {
     const bill = renderBill(document, receipt({ textSize: 'large', headerAlign: 'left' }), 58);
     expect(bill.style.fontSize).toBe('14px');

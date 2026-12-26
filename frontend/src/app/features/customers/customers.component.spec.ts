@@ -10,7 +10,7 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { CustomerProfile, CustomersService } from '../../core/tenant/customers.service';
 import { CustomersComponent } from './customers.component';
 import { CustomerProfileComponent } from './customer-profile.component';
-import { CustomerTagsComponent } from './customer-tags.component';
+import { CustomerTagsComponent, readTagDiscount, tagDiscountText } from './customer-tags.component';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const outletA = '22222222-2222-4222-8222-222222222222';
@@ -204,6 +204,45 @@ describe('Customer tags and notes', () => {
     await fixture.componentInstance.saveBusiness({ gstin: '27AAPFU0939F1ZV', name: 'Asha Traders', address: '12 MG Road' });
     expect(fixture.componentInstance.businessError()).toContain('Someone else changed');
     expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets the owner set a tag discount and explains a wrong one', async () => {
+    const tag = { ...vip, customers: 2, discount: null, discountsReady: true };
+    const setTagDiscount = jasmine.createSpy('setTagDiscount').and.resolveTo(tag);
+    const tags = jasmine.createSpy('tags').and.resolveTo([tag]);
+    setup(['customers:manage', 'tenant:manage'], { tags, setTagDiscount });
+    const fixture = TestBed.createComponent(CustomerTagsComponent);
+    await settle(fixture);
+    const c = fixture.componentInstance;
+    c.startDiscount(tag);
+    c.editDiscount({ kind: 'percentage', amount: '120' });
+    await c.saveDiscount();
+    expect(setTagDiscount).not.toHaveBeenCalled();
+    expect(c.discountError()).toContain('between');
+    tags.and.resolveTo([{ ...tag, discount: { kind: 'percentage', value: 1000, minSubtotalMinor: 50000 } }]);
+    c.editDiscount({ amount: '10', minimum: '500' });
+    await c.saveDiscount();
+    await settle(fixture);
+    expect(setTagDiscount).toHaveBeenCalledWith({ tenantId: 'tenant-1', outletId: outletA }, vip.id, { kind: 'percentage', value: 1000, minSubtotalMinor: 50000 });
+    expect(c.discount()).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('10% off bills from ₹500');
+  });
+
+  it('hides tag discounts from managers and on servers without them', async () => {
+    for (const [granted, discountsReady] of [[['customers:manage'], true], [['customers:manage', 'tenant:manage'], false]] as [string[], boolean][]) {
+      setup(granted, { tags: jasmine.createSpy('tags').and.resolveTo([{ ...vip, customers: 0, discountsReady }]) });
+      const fixture = TestBed.createComponent(CustomerTagsComponent);
+      await settle(fixture);
+      expect(fixture.nativeElement.querySelector('[aria-label="Discount for VIP"]')).toBeNull();
+      TestBed.resetTestingModule();
+    }
+  });
+
+  it('reads and describes tag discounts', () => {
+    expect(readTagDiscount('', '', '')).toBeNull();
+    expect(readTagDiscount('fixed', '50', '')).toEqual({ kind: 'fixed', value: 5000, minSubtotalMinor: 0 });
+    expect(readTagDiscount('fixed', '50', 'abc')).toContain('minimum bill');
+    expect(tagDiscountText({ kind: 'fixed', value: 5000, minSubtotalMinor: 0 })).toBe('₹50 off every bill');
   });
 
   it('filters the list by tag', async () => {
