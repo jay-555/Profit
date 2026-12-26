@@ -38,6 +38,15 @@ describe('Printed bill', () => {
     expect(text(receipt({ showCustomer: false, showDeliveryAddress: false }, { customerName: 'Asha Verma', customerPhone: '+919876543210', deliveryAddress: '12 MG Road, Jaipur' }))).not.toContain('Asha Verma');
   });
 
+  it('prints the business the bill is for, even when the customer name is hidden', () => {
+    const customerBusiness = { gstin: '27AAPFU0939F1ZV', name: 'Asha Traders', address: '44 Park Street, Pune' };
+    for (const showCustomer of [true, false]) {
+      const printed = text(receipt({ showCustomer }, { customerName: 'Asha Verma', customerBusiness }));
+      for (const shown of ['27AAPFU0939F1ZV', 'Asha Traders', '44 Park Street, Pune']) expect(printed).withContext(shown).toContain(shown);
+    }
+    expect(text(receipt({}, { customerBusiness: null }))).not.toContain('Billed to');
+  });
+
   it('shows GST once for the bill, and under items only when asked', () => {
     const count = (r: Receipt) => text(r).split('CGST 2.5%').length - 1;
     expect(count(receipt())).toBe(1);
@@ -54,6 +63,23 @@ describe('Printed bill', () => {
     billed.bill = { ...billed.bill, couponCode: 'SAVE10', totals: { ...billed.bill.totals, discountMinor: 5000, totalMinor: 47500 } };
     expect(text(billed)).toContain('Coupon SAVE10');
     expect(text(billed)).toContain('50.00');
+  });
+
+  it('names the customer tag that gave the discount', () => {
+    const billed = receipt();
+    billed.bill = { ...billed.bill, customerTagName: 'VIP', totals: { ...billed.bill.totals, discountMinor: 5000, totalMinor: 47500 } };
+    expect(text(billed)).toContain('VIP discount');
+  });
+
+  it('shows the loyalty points used and earned', () => {
+    const billed = receipt();
+    billed.pointsEarned = 8;
+    billed.bill = { ...billed.bill, pointsUsed: 120, totals: { ...billed.bill.totals, discountMinor: 12000 } };
+    expect(text(billed)).toContain('Loyalty points (120 used)');
+    billed.bill.status = 'issued';
+    expect(text(billed)).toContain('Points on full payment');
+    billed.bill.status = 'paid';
+    expect(text(billed)).toContain('Points earned');
   });
 
   it('applies the text size and header position', () => {

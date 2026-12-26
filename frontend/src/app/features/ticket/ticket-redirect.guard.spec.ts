@@ -20,8 +20,9 @@ describe('Ticket-first redirect', () => {
     const result = run(route({ outlet: 'o1', bill: '1', coupon: 'SAVE10' })) as UrlTree;
     expect(router().serializeUrl(result)).toBe('/ticket/session/s1?outlet=o1&bill=1&coupon=SAVE10');
   });
-  it('lets a table opened before one-bill checkout use the older billing screen', () => {
-    expect(run(route({ outlet: 'o1', legacy: '1' }))).toBeTrue();
+  it('opens the bill dialog from an old link to the retired older-table screen', () => {
+    const result = run(route({ outlet: 'o1', legacy: '1' })) as UrlTree;
+    expect(router().serializeUrl(result)).toBe('/ticket/session/s1?outlet=o1&bill=1');
   });
   it('does not loop on a link with no table', () => {
     expect(run(route({}, null))).toBeTrue();

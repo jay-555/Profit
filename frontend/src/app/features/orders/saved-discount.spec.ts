@@ -1,4 +1,4 @@
-import { savedDiscountRequest } from './checkout.component';
+import { savedDiscountRequest } from './order-bill.model';
 
 describe('Saved POS coupon', () => {
   const scope = { tenantId: 't', outletId: 'o' };

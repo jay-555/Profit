@@ -49,29 +49,42 @@ describe('Table bill step', () => {
   afterEach(() => { fixture?.destroy(); http.verify(); perms = undefined as unknown as string[]; rules = null; localStorage.clear(); });
   const action = (name: string) => (fixture.nativeElement as HTMLElement).querySelector(`[data-action="${name}"]`) as HTMLButtonElement | null;
 
+  const orderPage = (billingMode: string | null) => ({ orders: [], offset: 0, limit: 1, hasMore: false, billingMode });
+
   it('starts checking the table as soon as it is shown, and shows an error instead of waiting forever', async () => {
     const done = open();
     http.expectOne(url('/billing/sessions/s1/bill-request')).flush(null, { status: 503, statusText: 'Unavailable' });
+    await settle();
+    http.expectOne(url('/orders/session/s1')).flush(orderPage('session'));
     await done; await settle();
     expect(fixture.componentInstance.stage()).toBe('error');
     expect(text()).toContain('not switched on');
     expect(text()).not.toContain('Checking the table');
     expect(button('Try again')).toBeTruthy();
-    expect(text()).toContain('Bill this older table');
-    const fallback: HTMLAnchorElement = fixture.nativeElement.querySelector('a.tb-btn');
-    expect(fallback.getAttribute('href')).toContain('legacy=1');
+    expect(fixture.nativeElement.querySelector('app-older-table-bill')).toBeNull();
   });
 
-  it('sends a table opened the old way to the older per-KOT bill, not the retired checkout link', async () => {
+  for (const status of [403, 503]) {
+    it(`still bills an older table when the table bill check answers ${status}`, async () => {
+      const done = open();
+      http.expectOne(url('/bill-request')).flush(null, { status, statusText: 'No' });
+      await settle();
+      http.expectOne(url('/orders/session/s1')).flush(orderPage(null));
+      await done; await settle();
+      expect(fixture.componentInstance.stage()).toBe('old');
+      http.expectOne(url('/orders/session/s1')).flush(orderPage(null));
+      await settle();
+    });
+  }
+
+  it('bills a table opened the old way inside the same dialog', async () => {
     const done = open();
     http.expectOne(url('/billing/sessions/s1/bill-request')).flush(null, { status: 404, statusText: 'Not Found' });
     await done; await settle();
-    expect(text()).toContain('one KOT at a time');
-    expect(text()).toContain('Bill this older table');
-    expect(text()).not.toContain('Open classic checkout');
-    const link: HTMLAnchorElement = fixture.nativeElement.querySelector('a.tb-btn');
-    expect(link.getAttribute('href')).toContain('legacy=1');
-    expect(link.getAttribute('href')).not.toContain('bill=1');
+    expect(fixture.componentInstance.stage()).toBe('old');
+    expect(fixture.nativeElement.querySelector('app-older-table-bill')).not.toBeNull();
+    http.expectOne(url('/orders/session/s1')).flush(orderPage(null));
+    await settle();
   });
 
   it('says why the bill cannot be made while the kitchen has not served everything', async () => {
@@ -813,7 +826,7 @@ describe('Table bill step', () => {
   describe('discount', () => {
     const totals = (total: number, discount = 0) => ({ totalMinor: total, taxableMinor: total, taxMinor: 0, roundingMinor: 0, subtotalMinor: 100000, discountMinor: discount });
     const lines = [{ orderId: 'a', line: { orderItemId: 'i1', itemName: 'Dal Makhani', quantity: 1, totalMinor: 100000 } }];
-    async function toReview() {
+    async function toReview(first: Record<string, unknown> = {}) {
       const done = open();
       http.expectOne(url('/bill-request')).flush({ status: 'none', revision: null, billId: null });
       await settle();
@@ -821,11 +834,126 @@ describe('Table bill step', () => {
       await settle();
       http.expectOne(r => r.method === 'POST' && r.url.endsWith('/bill-request')).flush({ requestId: 'rq1', status: 'ready' });
       await settle();
-      http.expectOne(url('/preview')).flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp', totals: totals(100000), lines });
+      http.expectOne(url('/preview')).flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp', totals: totals(100000), lines, ...first });
       await done; await settle(); await settle();
     }
     const el = <T extends HTMLElement>(sel: string) => (fixture.nativeElement as HTMLElement).querySelector(sel) as T | null;
     function type(sel: string, value: string) { const i = el<HTMLInputElement>(sel)!; i.value = value; i.dispatchEvent(new Event('input')); fixture.detectChanges(); }
+
+    const vip = { customerTagId: 'tag1', customerTagName: 'VIP', totals: totals(90000, 10000) };
+    async function finishIssue() {
+      await settle();
+      http.expectOne(url('/bills/b1/payments')).flush({ billId: 'b1', version: 0, status: 'issued', totalMinor: 90000, paidMinor: 0, remainingMinor: 90000, payments: [] });
+      await settle();
+      http.expectOne(url('/payment-preferences/collection')).flush({ cash: true, upi: true, debitCard: true, creditCard: true });
+      await settle();
+    }
+
+    it('puts the customer tag discount on the bill by itself and issues with that tag', async () => {
+      await toReview(vip);
+      expect(text()).toContain('VIP discount applied');
+      expect(text()).toContain('900.00');
+      action('issue-only')!.click();
+      const issue = http.expectOne(url('/issue'));
+      expect(issue.request.body).toEqual(jasmine.objectContaining({ previewFingerprint: 'fp', customerTagId: 'tag1' }));
+      expect(issue.request.body.discount).toBeUndefined();
+      issue.flush({ billId: 'b1', ...vip, lines, requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp' });
+      await finishIssue();
+      expect(text()).toContain('VIP discount');
+    });
+
+    it('lets staff take the tag discount off and put it back', async () => {
+      await toReview(vip);
+      action('remove-tag')!.click();
+      const off = http.expectOne(url('/preview'));
+      expect(off.request.body).toEqual({ requestId: 'rq1', expectedRevision: 'REV', discount: null });
+      off.flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp2', totals: totals(100000), lines });
+      await settle();
+      expect(text()).toContain('Use VIP discount');
+      expect(fixture.componentInstance.tag()).toBeNull();
+      action('apply-tag')!.click();
+      const on = http.expectOne(url('/preview'));
+      expect(on.request.body.autoTagDiscount).toBeTrue();
+      on.flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp3', ...vip, lines });
+      await settle();
+      expect(text()).toContain('VIP discount applied');
+    });
+
+    it('replaces the tag discount with a coupon, never both', async () => {
+      await toReview(vip);
+      type('[data-coupon="code"]', 'SAVE10');
+      action('apply-coupon')!.click();
+      await settle();
+      http.expectOne(r => r.url.endsWith('/orders/coupons/SAVE10')).flush({ code: 'SAVE10', kind: 'percentage', value: 1000, minSubtotalMinor: 0 });
+      await settle();
+      const preview = http.expectOne(url('/preview'));
+      expect(preview.request.body.autoTagDiscount).toBeUndefined();
+      preview.flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp2', couponCode: 'SAVE10', totals: totals(90000, 10000), lines });
+      await settle();
+      expect(fixture.componentInstance.tag()).toBeNull();
+      expect(text()).toContain('Coupon SAVE10 applied');
+      expect(text()).toContain('Use VIP discount');
+    });
+
+    it('says why and rechecks the bill when the owner changed the tag discount before it was issued', async () => {
+      await toReview(vip);
+      action('issue-only')!.click();
+      http.expectOne(url('/issue')).flush({ code: 'tag_discount_changed' }, { status: 409, statusText: 'Conflict' });
+      await settle();
+      expect(text()).toContain('The discount for this customer changed');
+      expect(button('Check again')).toBeTruthy();
+    });
+
+    const offer = { balance: 240, usable: 120, discountMinor: 12000, minRedeemPoints: 50 };
+    const used = { pointsUsed: 120, pointsOffer: offer, totals: totals(88000, 12000) };
+
+    it('uses the points the customer has, in place of the tag discount, and issues with them', async () => {
+      await toReview({ ...vip, pointsOffer: offer });
+      expect(text()).toContain('This customer has 240 points. They replace the discount applied');
+      action('use-points')!.click();
+      const preview = http.expectOne(url('/preview'));
+      expect(preview.request.body).toEqual({ requestId: 'rq1', expectedRevision: 'REV', discount: null, redeemPoints: 120 });
+      preview.flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp2', ...used, lines });
+      await settle();
+      expect(fixture.componentInstance.tag()).toBeNull();
+      expect(text()).toContain('120 loyalty points used');
+      action('issue-only')!.click();
+      const issue = http.expectOne(url('/issue'));
+      expect(issue.request.body).toEqual({ requestId: 'rq1', operationId: jasmine.any(String), previewFingerprint: 'fp2', redeemPoints: 120 });
+      issue.flush({ billId: 'b1', ...used, lines, requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp2' });
+      await finishIssue();
+      expect(text()).toContain('Loyalty points (120 used)');
+    });
+
+    it('takes points off again and explains a refusal', async () => {
+      await toReview(used);
+      action('remove-points')!.click();
+      const off = http.expectOne(url('/preview'));
+      expect(off.request.body.redeemPoints).toBeUndefined();
+      off.flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp3', pointsOffer: offer, totals: totals(100000), lines });
+      await settle();
+      expect(fixture.componentInstance.points()).toBeNull();
+      action('use-points')!.click();
+      http.expectOne(url('/preview')).flush({ code: 'points_changed' }, { status: 409, statusText: 'Conflict' });
+      await settle();
+      expect(text()).toContain('The points this customer can use changed');
+      expect(fixture.componentInstance.stage()).toBe('review');
+    });
+
+    it('says why points cannot be used yet, and shows nothing when points are off', async () => {
+      await toReview({ pointsOffer: { balance: 20, usable: 0, discountMinor: 0, minRedeemPoints: 50 } });
+      expect(text()).toContain('This customer has 20 points. They can be used from 50 points.');
+      expect(action('use-points')).toBeNull();
+    });
+
+    it('keeps the points when the bill is split before it is printed', async () => {
+      await toReview(used);
+      void fixture.componentInstance.splitEqual(2);
+      const split = http.expectOne(url('/split'));
+      expect(split.request.body.redeemPoints).toBe(120);
+      split.flush({}, { status: 409, statusText: 'Conflict' });
+      await settle();
+    });
 
     it('lets the owner give a percentage discount, previews it, and issues the bill with the same discount', async () => {
       perms = ['payments:collect', 'billing:settle', 'tenant:manage'];

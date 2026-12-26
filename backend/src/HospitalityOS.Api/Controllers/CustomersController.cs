@@ -25,6 +25,10 @@ public sealed class CustomersController(ICustomerRepository repository, ITenantC
     public Task<IActionResult> Bills(Guid id, CancellationToken ct, int offset = 0, int limit = 20)
         => Run((t, o, u) => repository.BillsAsync(t, o, u, id, offset, limit, ct));
 
+    [HttpGet("{id:guid}/points")] [RequirePermission(Permissions.CustomersRead)]
+    public Task<IActionResult> Points(Guid id, CancellationToken ct, int offset = 0, int limit = 20)
+        => Run((t, o, u) => repository.PointsAsync(t, o, u, id, offset, limit, ct));
+
     [HttpPatch("{id:guid}")] [RequirePermission(Permissions.CustomersManage)]
     public Task<IActionResult> Update(Guid id, CustomerUpdate request, CancellationToken ct)
         => Run((t, o, u) => repository.UpdateAsync(t, o, u, id, request, ct));
@@ -45,6 +49,10 @@ public sealed class CustomersController(ICustomerRepository repository, ITenantC
     public Task<IActionResult> UpdateTag(Guid tagId, CustomerTagInput request, CancellationToken ct)
         => Run((t, o, u) => repository.UpdateTagAsync(t, o, u, tagId, request, ct));
 
+    [HttpPut("~/api/tenants/current/customer-tags/{tagId:guid}/discount")] [RequirePermission(Permissions.TenantManage)]
+    public Task<IActionResult> SetTagDiscount(Guid tagId, CustomerTagDiscount request, CancellationToken ct)
+        => Run((t, o, u) => repository.SetTagDiscountAsync(t, o, u, tagId, request, ct));
+
     [HttpDelete("~/api/tenants/current/customer-tags/{tagId:guid}")] [RequirePermission(Permissions.CustomersManage)]
     public async Task<IActionResult> DeleteTag(Guid tagId, CancellationToken ct)
     {
@@ -55,6 +63,10 @@ public sealed class CustomersController(ICustomerRepository repository, ITenantC
     [HttpPut("{id:guid}/consent")] [RequirePermission(Permissions.CustomersManage)]
     public Task<IActionResult> SetConsent(Guid id, CustomerConsentUpdate request, CancellationToken ct)
         => Run((t, o, u) => repository.SetConsentAsync(t, o, u, id, request, ct));
+
+    [HttpPut("{id:guid}/business")] [RequirePermission(Permissions.CustomersManage)]
+    public Task<IActionResult> SetBusiness(Guid id, CustomerBusinessUpdate request, CancellationToken ct)
+        => Run((t, o, u) => repository.SetBusinessAsync(t, o, u, id, request, ct));
 
     [HttpPost("{id:guid}/erase")] [RequirePermission(Permissions.CustomersErase)]
     public Task<IActionResult> Erase(Guid id, CustomerEraseRequest request, CancellationToken ct)
@@ -80,6 +92,6 @@ public sealed class CustomersController(ICustomerRepository repository, ITenantC
             return result.StatusCode == 200 ? Ok(result.Data) : Problem(statusCode: result.StatusCode, detail: result.Error);
         }
         catch (LiveDiningAccessException) { return Forbid(); }
-        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "The Customers page needs the latest CRM database update (crm_customer_profiles.sql, crm_customer_tags.sql, then crm_customer_consent.sql)."); }
+        catch (LiveDiningUnavailableException) { return Problem(statusCode: 503, detail: "The Customers page needs the latest CRM database update (crm_customer_profiles.sql, crm_customer_tags.sql, crm_customer_consent.sql, customer_gstin.sql, then customer_tag_discounts.sql)."); }
     }
 }

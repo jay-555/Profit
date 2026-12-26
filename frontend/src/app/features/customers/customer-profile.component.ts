@@ -9,19 +9,24 @@ import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import {
-  CUSTOMER_ALLERGY_MAX, CUSTOMER_NOTES_MAX, CUSTOMER_TAGS_PER_CUSTOMER, CustomerBillPage, CustomerEdit, CustomerProfile, CustomerScope,
-  CustomerTagRow, CustomersService, ERASE_CONFIRMATION, customerEditError, customerEditFrom, validCustomerBillPage, validCustomerProfile, validCustomerTags
+  CUSTOMER_ALLERGY_MAX, CUSTOMER_NOTES_MAX, CUSTOMER_TAGS_PER_CUSTOMER, CustomerBillPage, CustomerEdit, CustomerPointsPage, CustomerProfile, CustomerScope,
+  CustomerTagRow, CustomersService, ERASE_CONFIRMATION, customerEditError, customerEditFrom, validCustomerBillPage, validCustomerPointsPage, validCustomerProfile, validCustomerTags
 } from '../../core/tenant/customers.service';
+import { CustomerBusiness, readBusiness } from '../../core/tenant/customer-business';
+import { GstDetailsFormComponent } from '../../shared/ui/gst-details-form.component';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { customerFailure } from './customers.component';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 'Partially paid', paid: 'Paid', void: 'Void' };
+const pointsLabel: Record<string, string> = {
+  earned: 'Earned', taken_back: 'Taken back after a void, comp or refund', used: 'Used on a bill', returned: 'Given back after a void, comp or refund', erased: 'Cleared when the customer was erased'
+};
 
 @Component({
   selector: 'app-customer-profile',
   standalone: true,
-  imports: [RouterLink, CurrencyPipe, DatePipe, PageStateComponent],
+  imports: [RouterLink, CurrencyPipe, DatePipe, PageStateComponent, GstDetailsFormComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrls: ['./customers.component.css', './customer-extras.css'],
   template: `
@@ -75,6 +80,22 @@ const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 
     @if (p.notes) { <p class="notes-text">{{ p.notes }}</p> } @else { <p class="profile-note">No notes.</p> }
   </section>
 
+  @if (business(); as b) {
+  <section class="book-card" aria-label="GST details">
+    <div class="profile-head">
+      <div>
+        <h2>GST details for bills</h2>
+        @if (b.gstin) { <p class="profile-meta">{{ b.name }} · GSTIN {{ b.gstin }}</p><p class="profile-meta">{{ b.address }}</p> }
+        @else { <p class="profile-meta">Add these when the customer needs a GST bill for their business.</p> }
+      </div>
+      @if (canManage() && !editingBusiness()) { <button type="button" (click)="startBusiness()">{{ b.gstin ? 'Edit GST details' : 'Add GST details' }}</button> }
+    </div>
+    @if (editingBusiness()) {
+      <app-gst-details-form [value]="b" [busy]="savingBusiness()" [error]="businessError()" (saved)="saveBusiness($event)" (cancelled)="editingBusiness.set(false)" />
+    } @else if (businessError()) { <p class="desk-alert is-error" role="alert">{{ businessError() }}</p> }
+  </section>
+  }
+
   <section class="book-card" aria-label="Marketing consent">
     <div class="profile-head">
       <div>
@@ -123,6 +144,33 @@ const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 
     <div><span>Last visit</span><strong>{{ p.lastVisitAt ? (p.lastVisitAt | date:'dd MMM yyyy':'+0530') : '—' }}</strong></div>
   </section>
 
+  @if (points(); as l) {
+  <section class="book-card" aria-label="Loyalty points">
+    <div class="profile-head">
+      <h2>Loyalty points</h2>
+      <strong class="points-balance">{{ l.balance }} {{ l.balance === 1 ? 'point' : 'points' }}</strong>
+    </div>
+    @if (!l.enabled) { <p class="profile-note">Points are turned off, so new bills do not add any. Turn them on in Setup, Billing &amp; Payments.</p> }
+    @if (l.balance < 0) { <p class="profile-note">A bill was refunded after its points were used. New points fill this gap first.</p> }
+    @for (e of l.entries; track $index) {
+      <div class="customer-row points-row">
+        <span>{{ pointsText(e.kind) }}@if (e.billNumber) { <small>{{ e.billNumber }}@if (e.outletName) { · {{ e.outletName }} }</small> }</span>
+        <span>{{ e.at | date:'dd MMM yyyy, h:mm a':'+0530' }}</span>
+        <span>{{ e.points > 0 ? '+' : '' }}{{ e.points }}</span>
+      </div>
+    } @empty { <p class="profile-note">No points yet. They are added when a bill is settled.</p> }
+    @if (l.offset > 0 || l.hasMore) {
+      <div class="book-actions pagination">
+        <button type="button" [disabled]="l.offset === 0 || pointsLoading()" (click)="movePoints(-1)">Newer</button>
+        <button type="button" [disabled]="!l.hasMore || pointsLoading()" (click)="movePoints(1)">Older</button>
+      </div>
+    }
+    @if (pointsError()) { <p class="desk-alert is-error" role="alert">{{ pointsError() }}</p> }
+  </section>
+  } @else if (pointsError()) {
+  <section class="book-card" aria-label="Loyalty points"><h2>Loyalty points</h2><p class="desk-alert is-error" role="alert">{{ pointsError() }}</p></section>
+  }
+
   <section class="book-card" aria-label="Favourite dishes">
     <h2>Favourite dishes</h2>
     @if (p.topDishes.length) {
@@ -133,7 +181,7 @@ const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 
   @if (canErase() && !p.erasedAt) {
   <section class="book-card erase-card" aria-label="Erase customer">
     <h2>Erase customer</h2>
-    <p class="profile-note">Use this when the customer asks you to delete their data. Their name, number, email, dates, notes, tags and consent are removed for good. Bills and visit counts stay, with the number replaced by a code that cannot be read back.</p>
+    <p class="profile-note">Use this when the customer asks you to delete their data. Their name, number, email, dates, notes, tags, GST details and consent are removed for good. Bills and visit counts stay, with the number replaced by a code that cannot be read back. Bills made out to their business keep its GSTIN, name and address, as tax records need.</p>
     @if (!confirmingErase()) { <div class="book-actions"><button type="button" class="danger" (click)="startErase()">Erase this customer…</button></div> }
     @else {
       <label class="erase-confirm">Type {{ eraseWord }} to confirm
@@ -188,6 +236,10 @@ export class CustomerProfileComponent {
   readonly eraseWord = ERASE_CONFIRMATION;
   readonly savingConsent = signal(false);
   readonly consentError = signal('');
+  readonly business = computed(() => readBusiness(this.profile()?.business));
+  readonly editingBusiness = signal(false);
+  readonly savingBusiness = signal(false);
+  readonly businessError = signal('');
   readonly confirmingErase = signal(false);
   readonly eraseText = signal('');
   readonly erasing = signal(false);
@@ -212,6 +264,11 @@ export class CustomerProfileComponent {
   readonly bills = signal<CustomerBillPage | null>(null);
   readonly billsLoading = signal(false);
   readonly billsError = signal('');
+  readonly pointsLimit = 10;
+  /** Null until loaded, and while the server has no points yet, so the section stays hidden. */
+  readonly points = signal<CustomerPointsPage | null>(null);
+  readonly pointsLoading = signal(false);
+  readonly pointsError = signal('');
   readonly editing = signal(false);
   readonly form = signal<CustomerEdit>({ name: '', email: '', birthday: '', anniversary: '', notes: '', allergyNote: '' });
   readonly saving = signal(false);
@@ -219,22 +276,30 @@ export class CustomerProfileComponent {
   readonly saved = signal(false);
   private generation = 0;
   private billGeneration = 0;
+  private pointsGeneration = 0;
 
   constructor() {
     effect(() => {
       this.key();
       untracked(() => {
-        this.profile.set(null); this.bills.set(null); this.error.set(''); this.billsError.set('');
+        this.profile.set(null); this.points.set(null); this.pointsError.set(''); this.bills.set(null); this.error.set(''); this.billsError.set('');
         this.editing.set(false); this.saved.set(false); this.pickingTags.set(false); this.tagError.set(''); this.allTags.set([]);
-        void this.loadProfile(); void this.loadBills(0); void this.loadTags();
+        this.editingBusiness.set(false); this.businessError.set('');
+        void this.loadProfile(); void this.loadBills(0); void this.loadPoints(0); void this.loadTags();
       });
     });
-    inject(DestroyRef).onDestroy(() => { this.generation++; this.billGeneration++; });
+    inject(DestroyRef).onDestroy(() => { this.generation++; this.billGeneration++; this.pointsGeneration++; });
   }
 
   label(status: string) { return statusLabel[status] ?? status; }
   canOpen(outletId: string) { return this.canReadBills() && this.outlets.selected()?.id === outletId; }
-  reload() { void this.loadProfile(); void this.loadBills(this.bills()?.offset ?? 0); }
+  pointsText(kind: string) { return pointsLabel[kind] ?? kind; }
+  reload() { void this.loadProfile(); void this.loadBills(this.bills()?.offset ?? 0); void this.loadPoints(this.points()?.offset ?? 0); }
+  movePoints(delta: number) {
+    const l = this.points();
+    if (!l || this.pointsLoading() || (delta > 0 && !l.hasMore)) return;
+    void this.loadPoints(Math.max(0, l.offset + delta * this.pointsLimit));
+  }
   moveBills(delta: number) {
     const b = this.bills();
     if (!b || this.billsLoading() || (delta > 0 && !b.hasMore)) return;
@@ -301,6 +366,29 @@ export class CustomerProfileComponent {
     } finally { this.savingTags.set(false); }
   }
 
+  startBusiness() { this.businessError.set(''); this.saved.set(false); this.editingBusiness.set(true); }
+  async saveBusiness(business: CustomerBusiness) {
+    const p = this.profile(), s = this.current();
+    if (!p || !s || this.savingBusiness()) return;
+    const seq = this.generation;
+    this.savingBusiness.set(true); this.businessError.set('');
+    try {
+      const updated = await this.service.setBusiness(s.scope, p.id, business, p.version);
+      if (seq !== this.generation) return;
+      if (!validCustomerProfile(updated, p.id)) throw Error('Invalid customer');
+      this.profile.set(updated); this.editingBusiness.set(false);
+    } catch (e) {
+      if (seq !== this.generation) return;
+      if (e instanceof HttpErrorResponse && e.status === 409) {
+        this.businessError.set('Someone else changed this customer. The latest details are loaded; check and try again.');
+        this.editingBusiness.set(false);
+        await this.loadProfile();
+      } else if (e instanceof HttpErrorResponse && e.status === 400) {
+        this.businessError.set(typeof e.error?.detail === 'string' ? e.error.detail : 'Check the GST details and try again.');
+      } else this.businessError.set(customerFailure(e, 'GST details'));
+    } finally { this.savingBusiness.set(false); }
+  }
+
   async setConsent(consent: boolean) {
     const p = this.profile(), s = this.current();
     if (!p || !s || this.savingConsent()) return;
@@ -332,6 +420,7 @@ export class CustomerProfileComponent {
       if (seq !== this.generation) return;
       if (!validCustomerProfile(updated, p.id)) throw Error('Invalid customer');
       this.profile.set(updated); this.confirmingErase.set(false); this.editing.set(false); this.pickingTags.set(false);
+      void this.loadPoints(0);
     } catch (e) {
       if (seq !== this.generation) return;
       if (e instanceof HttpErrorResponse && e.status === 409) {
@@ -368,6 +457,19 @@ export class CustomerProfileComponent {
       this.profile.set(p); this.error.set('');
       if (refreshForm) this.form.set(customerEditFrom(p));
     } catch (e) { if (seq === this.generation) this.error.set(customerFailure(e, 'Customer')); }
+  }
+
+  private async loadPoints(offset: number) {
+    const s = this.current(), seq = ++this.pointsGeneration;
+    if (!s) return;
+    this.pointsLoading.set(true);
+    try {
+      const l = await this.service.points(s.scope, s.id, offset, this.pointsLimit);
+      if (seq !== this.pointsGeneration) return;
+      if (!validCustomerPointsPage(l, offset, this.pointsLimit)) throw Error('Invalid points');
+      this.points.set(l.ready && (l.enabled || l.balance !== 0 || l.entries.length > 0 || offset > 0) ? l : null); this.pointsError.set('');
+    } catch (e) { if (seq === this.pointsGeneration) this.pointsError.set(customerFailure(e, 'Points')); }
+    finally { if (seq === this.pointsGeneration) this.pointsLoading.set(false); }
   }
 
   private async loadBills(offset: number) {

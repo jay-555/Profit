@@ -47,6 +47,16 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
         return ids.Select((id, i) => new CustomerTag(id, names[i], kinds[i])).ToArray();
     }
 
+    /// <summary>
+    /// Reads "columns exist", GSTIN, name and address from <paramref name="first"/> on. Queries select them through to_jsonb, so a
+    /// database without customer_gstin.sql answers null instead of failing.
+    /// </summary>
+    internal static CustomerBusiness? ReadBusiness(NpgsqlDataReader rd, int first)
+    {
+        string? Text(int column) => rd.IsDBNull(column) ? null : rd.GetString(column);
+        return rd.GetBoolean(first) ? new(Text(first + 1), Text(first + 2), Text(first + 3)) : null;
+    }
+
     public Task<CustomerResult<CustomerPage>> ListAsync(Guid tenant, Guid outlet, Guid actor, string? query, Guid? tag, int offset, int limit, CancellationToken ct)
     {
         var parsed = CustomerRules.ParseQuery(query);
@@ -100,7 +110,8 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
         await using (var cmd = Command(c, tx, """
             SELECT rc.id, rc.phone, rc.display_name, rc.email, rc.birthday, rc.anniversary, rc.created_at, rc.version,
                    v.visits, v.first_visit, v.last_visit, s.bills, s.spend, rc.notes, rc.allergy_note, g.tag_ids, g.tag_names, g.tag_kinds,
-                   rc.marketing_consent, rc.consent_at, rc.consent_source, rc.erased_at
+                   rc.marketing_consent, rc.consent_at, rc.consent_source, rc.erased_at, to_jsonb(rc)->'gstin' IS NOT NULL, to_jsonb(rc)->>'gstin',
+                   to_jsonb(rc)->>'business_name', to_jsonb(rc)->>'business_address'
             FROM public.restaurant_customers rc
             CROSS JOIN LATERAL (
                 SELECT count(*)::int AS visits, min(sc.linked_at) AS first_visit, max(sc.linked_at) AS last_visit
@@ -128,7 +139,7 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
                 rd.IsDBNull(9) ? null : rd.GetFieldValue<DateTimeOffset>(9), rd.IsDBNull(10) ? null : rd.GetFieldValue<DateTimeOffset>(10), [],
                 rd.IsDBNull(13) ? null : rd.GetString(13), rd.IsDBNull(14) ? null : rd.GetString(14), ReadTags(rd, 15),
                 rd.GetBoolean(18), rd.IsDBNull(19) ? null : rd.GetFieldValue<DateTimeOffset>(19), rd.IsDBNull(20) ? null : rd.GetString(20),
-                rd.IsDBNull(21) ? null : rd.GetFieldValue<DateTimeOffset>(21));
+                rd.IsDBNull(21) ? null : rd.GetFieldValue<DateTimeOffset>(21), ReadBusiness(rd, 22));
         }
         var dishes = new List<CustomerDish>();
         await using (var cmd = Command(c, tx, """
@@ -169,6 +180,40 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
             while (await rd.ReadAsync(ct))
                 rows.Add(new(rd.GetGuid(0), rd.GetString(1), rd.GetGuid(2), rd.GetString(3), rd.GetFieldValue<DateTimeOffset>(4), rd.GetInt64(5), rd.GetString(6)));
             return new(200, new(rows.Take(limit).ToArray(), offset, limit, rows.Count > limit));
+        }, ct);
+    }
+
+    public Task<CustomerResult<CustomerPointsPage>> PointsAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, int offset, int limit, CancellationToken ct)
+    {
+        if (offset is < 0 or > 100000 || limit is < 1 or > 100) return Task.FromResult(new CustomerResult<CustomerPointsPage>(400, Error: "Invalid page."));
+        return RunAsync<CustomerPointsPage>(tenant, outlet, actor, Permissions.CustomersRead, false, async (c, tx) =>
+        {
+            await using (var exists = Command(c, tx, "SELECT 1 FROM public.restaurant_customers WHERE tenant_id = @tenant AND id = @customer", tenant))
+            {
+                exists.Parameters.AddWithValue("customer", customer);
+                if (await exists.ExecuteScalarAsync(ct) is null) return new(404, Error: "Customer not found.");
+            }
+            var rules = await LoyaltyLedger.ReadRulesAsync(c, tx, tenant, ct);
+            if (rules is not { Configured: true } || !await LoyaltyLedger.ReadyAsync(c, tx, ct))
+                return new(200, new(false, false, 0, [], offset, limit, false));
+            var balance = await LoyaltyLedger.BalanceAsync(c, tx, tenant, customer, ct);
+            await using var cmd = Command(c, tx, """
+                SELECT e.kind, e.points, e.at, b.bill_number, o.name
+                FROM public.customer_loyalty_entries e
+                LEFT JOIN public.restaurant_bills b ON b.id = e.bill_id AND b.tenant_id = e.tenant_id
+                LEFT JOIN public.outlets o ON o.id = e.outlet_id AND o.tenant_id = e.tenant_id
+                WHERE e.tenant_id = @tenant AND e.customer_id = @customer
+                ORDER BY e.at DESC, e.id DESC LIMIT @limit OFFSET @offset
+                """, tenant);
+            cmd.Parameters.AddWithValue("customer", customer);
+            cmd.Parameters.AddWithValue("limit", limit + 1);
+            cmd.Parameters.AddWithValue("offset", offset);
+            var rows = new List<CustomerPointsEntry>();
+            await using var rd = await cmd.ExecuteReaderAsync(ct);
+            while (await rd.ReadAsync(ct))
+                rows.Add(new(rd.GetString(0), rd.GetInt64(1), rd.GetFieldValue<DateTimeOffset>(2),
+                    rd.IsDBNull(3) ? null : rd.GetString(3), rd.IsDBNull(4) ? null : rd.GetString(4)));
+            return new(200, new(true, rules.Enabled, balance, rows.Take(limit).ToArray(), offset, limit, rows.Count > limit));
         }, ct);
     }
 
@@ -236,16 +281,50 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
     public Task<CustomerResult<IReadOnlyList<CustomerTagRow>>> TagsAsync(Guid tenant, Guid outlet, Guid actor, CancellationToken ct)
         => RunAsync<IReadOnlyList<CustomerTagRow>>(tenant, outlet, actor, Permissions.CustomersRead, false, async (c, tx) =>
         {
-            await using var cmd = Command(c, tx, """
-                SELECT t.id, t.name, t.kind,
-                       (SELECT count(*)::int FROM public.customer_tag_links l WHERE l.tenant_id = t.tenant_id AND l.tag_id = t.id)
-                FROM public.customer_tags t WHERE t.tenant_id = @tenant ORDER BY lower(t.name)
-                """, tenant);
-            var rows = new List<CustomerTagRow>();
-            await using var rd = await cmd.ExecuteReaderAsync(ct);
-            while (await rd.ReadAsync(ct)) rows.Add(new(rd.GetGuid(0), rd.GetString(1), rd.GetString(2), rd.GetInt32(3)));
-            return new(200, rows);
+            return new(200, await ReadTagRowsAsync(c, tx, tenant, null, ct));
         }, ct);
+
+    /// <summary>The restaurant's tags, or one of them. Discounts are read through to_jsonb, so an older database shows none.</summary>
+    private static async Task<IReadOnlyList<CustomerTagRow>> ReadTagRowsAsync(NpgsqlConnection c, NpgsqlTransaction tx, Guid tenant, Guid? tag, CancellationToken ct)
+    {
+        await using var cmd = Command(c, tx, """
+            SELECT t.id, t.name, t.kind,
+                   (SELECT count(*)::int FROM public.customer_tag_links l WHERE l.tenant_id = t.tenant_id AND l.tag_id = t.id),
+                   j->'discount_kind' IS NOT NULL, j->>'discount_kind', (j->>'discount_value')::bigint, (j->>'discount_min_subtotal_minor')::bigint
+            FROM public.customer_tags t CROSS JOIN LATERAL to_jsonb(t) j
+            WHERE t.tenant_id = @tenant AND (@tag IS NULL OR t.id = @tag) ORDER BY lower(t.name)
+            """, tenant);
+        cmd.Parameters.AddWithValue("tag", NpgsqlTypes.NpgsqlDbType.Uuid, (object?)tag ?? DBNull.Value);
+        var rows = new List<CustomerTagRow>();
+        await using var rd = await cmd.ExecuteReaderAsync(ct);
+        while (await rd.ReadAsync(ct))
+            rows.Add(new(rd.GetGuid(0), rd.GetString(1), rd.GetString(2), rd.GetInt32(3),
+                rd.IsDBNull(5) ? null : new(rd.GetString(5), rd.GetInt64(6), rd.GetInt64(7)), rd.GetBoolean(4)));
+        return rows;
+    }
+
+    /// <summary>Sets or removes a tag's discount. Only people who manage the restaurant may, as with coupons.</summary>
+    public Task<CustomerResult<CustomerTagRow>> SetTagDiscountAsync(Guid tenant, Guid outlet, Guid actor, Guid tag, CustomerTagDiscount discount, CancellationToken ct)
+    {
+        if (CustomerRules.TagDiscountError(discount) is { } error) return Task.FromResult(new CustomerResult<CustomerTagRow>(400, Error: error));
+        return RunAsync<CustomerTagRow>(tenant, outlet, actor, Permissions.TenantManage, true, async (c, tx) =>
+        {
+            await using (var cmd = Command(c, tx, """
+                UPDATE public.customer_tags
+                SET discount_kind = @kind, discount_value = @value, discount_min_subtotal_minor = @minimum
+                WHERE tenant_id = @tenant AND id = @tag
+                """, tenant))
+            {
+                var none = discount.Kind is null;
+                cmd.Parameters.AddWithValue("tag", tag);
+                cmd.Parameters.AddWithValue("kind", NpgsqlTypes.NpgsqlDbType.Text, (object?)discount.Kind ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("value", NpgsqlTypes.NpgsqlDbType.Bigint, none ? DBNull.Value : discount.Value);
+                cmd.Parameters.AddWithValue("minimum", none ? 0L : discount.MinSubtotalMinor);
+                if (await cmd.ExecuteNonQueryAsync(ct) == 0) return new(404, Error: "Tag not found.");
+            }
+            return new(200, (await ReadTagRowsAsync(c, tx, tenant, tag, ct)).Single());
+        }, ct);
+    }
 
     public Task<CustomerResult<CustomerTagRow>> CreateTagAsync(Guid tenant, Guid outlet, Guid actor, CustomerTagInput input, CancellationToken ct)
     {
@@ -279,15 +358,14 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
         {
             await using var cmd = Command(c, tx, """
                 UPDATE public.customer_tags t SET name = @name, kind = @kind WHERE t.tenant_id = @tenant AND t.id = @tag
-                RETURNING (SELECT count(*)::int FROM public.customer_tag_links l WHERE l.tenant_id = t.tenant_id AND l.tag_id = t.id)
                 """, tenant);
             cmd.Parameters.AddWithValue("tag", tag);
             cmd.Parameters.AddWithValue("name", name!);
             cmd.Parameters.AddWithValue("kind", kind!);
             try
             {
-                var count = await cmd.ExecuteScalarAsync(ct);
-                return count is null ? new(404, Error: "Tag not found.") : new(200, new(tag, name!, kind!, (int)count));
+                if (await cmd.ExecuteNonQueryAsync(ct) == 0) return new(404, Error: "Tag not found.");
+                return new(200, (await ReadTagRowsAsync(c, tx, tenant, tag, ct)).Single());
             }
             catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation) { return new(409, Error: "A tag with this name already exists."); }
         }, ct);
@@ -349,6 +427,36 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
             return Task.FromResult(new CustomerResult<CustomerProfile>(400, Error: "Choose whether the customer agrees, then try again."));
         return RunAsync<CustomerProfile>(tenant, outlet, actor, Permissions.CustomersManage, true, async (c, tx) =>
             await WriteConsentAsync(c, tx, tenant, customer, actor, consent, "profile", version, ct)
+                ?? await ReadProfileAsync(c, tx, tenant, customer, ct), ct);
+    }
+
+    /// <summary>Saves or clears checked business details. Used by the profile and by the ticket, which has no version to check.</summary>
+    internal static async Task<CustomerResult<CustomerProfile>?> WriteBusinessAsync(NpgsqlConnection c, NpgsqlTransaction tx, Guid tenant, Guid customer,
+        CustomerBusiness business, long? version, CancellationToken ct)
+    {
+        if (await LockCustomerAsync(c, tx, tenant, customer, version, ct) is { } refused) return refused;
+        await using var cmd = Command(c, tx, """
+            UPDATE public.restaurant_customers
+            SET gstin = @gstin, business_name = @name, business_address = @address, version = version + 1, updated_at = now()
+            WHERE tenant_id = @tenant AND id = @customer
+              AND (gstin, business_name, business_address) IS DISTINCT FROM (@gstin, @name, @address)
+            """, tenant);
+        cmd.Parameters.AddWithValue("customer", customer);
+        cmd.Parameters.AddWithValue("gstin", NpgsqlTypes.NpgsqlDbType.Text, (object?)business.Gstin ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("name", NpgsqlTypes.NpgsqlDbType.Text, (object?)business.Name ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("address", NpgsqlTypes.NpgsqlDbType.Text, (object?)business.Address ?? DBNull.Value);
+        await cmd.ExecuteNonQueryAsync(ct);
+        return null;
+    }
+
+    public Task<CustomerResult<CustomerProfile>> SetBusinessAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerBusinessUpdate update, CancellationToken ct)
+    {
+        if (update.Version is not long version || version < 0)
+            return Task.FromResult(new CustomerResult<CustomerProfile>(400, Error: "Reload the customer and try again."));
+        var (business, error) = CustomerRules.ValidateBusiness(update.Gstin, update.Name, update.Address);
+        if (business is null) return Task.FromResult(new CustomerResult<CustomerProfile>(400, Error: error));
+        return RunAsync<CustomerProfile>(tenant, outlet, actor, Permissions.CustomersManage, true, async (c, tx) =>
+            await WriteBusinessAsync(c, tx, tenant, customer, business, version, ct)
                 ?? await ReadProfileAsync(c, tx, tenant, customer, ct), ct);
     }
 
@@ -416,6 +524,10 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
                 if ((bool)(await open.ExecuteScalarAsync(ct))!)
                     return new(409, Error: "This customer is on an open table or takeaway order. Remove them there, or close it, then erase.");
             }
+            // Bills already issued to the business keep its GSTIN, name and address, because a tax invoice must show its buyer.
+            if ((await ReadProfileAsync(c, tx, tenant, customer, ct)).Data?.Business is not null)
+                await WriteBusinessAsync(c, tx, tenant, customer, new(null, null, null), version, ct);
+            await LoyaltyLedger.EraseAsync(c, tx, tenant, customer, actor, ct);
             await using (var erase = Command(c, tx, """
                 WITH person AS (
                     SELECT phone FROM public.restaurant_customers WHERE tenant_id = @tenant AND id = @customer),

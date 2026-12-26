@@ -18,6 +18,7 @@ export interface PaymentMethodRow { method: string; count: number; amountMinor: 
 export interface CorrectionKindRow { kind: string; count: number; amountMinor: number; }
 export interface WaiterSalesRow { name: string; count: number; amountMinor: number; }
 export interface ChannelSalesRow { name: string; count: number; amountMinor: number; }
+export interface TagDiscountRow { name: string; count: number; amountMinor: number; }
 export interface SalesReport {
   from: string; to: string; outletId: string;
   settledBillCount: number; settledBillTotalMinor: number; settledLineTotalMinor: number; settledRoundingMinor: number;
@@ -30,6 +31,10 @@ export interface SalesReport {
   corrections: CorrectionKindRow[]; correctionsReady: boolean; duesReady: boolean;
   waiters: WaiterSalesRow[];
   channels: ChannelSalesRow[];
+  /** The part of the discounts that customers got from a tag. Missing on an older server. */
+  tagDiscounts?: TagDiscountRow[];
+  pointsDiscountCount?: number;
+  pointsDiscountMinor?: number;
 }
 
 const money = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
@@ -102,6 +107,8 @@ export function reportCsv(tab: ReportTab, report: SalesReport): string {
   }
   const rows = [
     ['Discount', report.discountedBillCount, rupees(report.discountMinor)].map(csvCell).join(','),
+    ...(report.tagDiscounts ?? []).map(r => ['Of which ' + r.name + ' customers', r.count, rupees(r.amountMinor)].map(csvCell).join(',')),
+    ...(report.pointsDiscountMinor ? [['Of which loyalty points', report.pointsDiscountCount ?? 0, rupees(report.pointsDiscountMinor)].map(csvCell).join(',')] : []),
     ...report.corrections.map(r => [r.kind, r.count, rupees(r.amountMinor)].map(csvCell).join(','))
   ];
   return ['Kind,Count,Amount', ...rows].join('\n');
@@ -255,6 +262,12 @@ export function validSalesReport(report: SalesReport | null | undefined): report
           <thead><tr><th>Kind</th><th>Count</th><th>Amount</th></tr></thead>
           <tbody>
             <tr><td>Discount</td><td>{{ data.discountedBillCount }}</td><td>{{ data.discountMinor / 100 | currency:'INR' }}</td></tr>
+            @for (row of data.tagDiscounts ?? []; track row.name) {
+              <tr><td>Of which {{ row.name }} customers</td><td>{{ row.count }}</td><td>{{ row.amountMinor / 100 | currency:'INR' }}</td></tr>
+            }
+            @if (data.pointsDiscountMinor) {
+              <tr><td>Of which loyalty points</td><td>{{ data.pointsDiscountCount }}</td><td>{{ data.pointsDiscountMinor / 100 | currency:'INR' }}</td></tr>
+            }
             @for (row of data.corrections; track row.kind) {
               <tr><td>{{ row.kind }}</td><td>{{ row.count }}</td><td>{{ row.amountMinor / 100 | currency:'INR' }}</td></tr>
             }

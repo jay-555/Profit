@@ -1,6 +1,9 @@
+using HospitalityOS.Application.Abstractions.Tenancy;
+
 namespace HospitalityOS.Application.Billing;
 
-public sealed record BillReceipt(IssuedBill Bill,string SellerLegalName,string SellerAddress,string Gstin,int PaperWidth,string Footer,bool ShowPayment,long PaidMinor,long RemainingMinor,IReadOnlyList<RecordedPayment> Payments,long DueMinor=0,ReceiptLayout? Layout=null,string? CustomerName=null,string? CustomerPhone=null,string? DeliveryAddress=null,string? WaiterName=null);
+/// <summary>PointsEarned is what the bill earned; until it is paid, what it will earn if paid in full.</summary>
+public sealed record BillReceipt(IssuedBill Bill,string SellerLegalName,string SellerAddress,string Gstin,int PaperWidth,string Footer,bool ShowPayment,long PaidMinor,long RemainingMinor,IReadOnlyList<RecordedPayment> Payments,long DueMinor=0,ReceiptLayout? Layout=null,string? CustomerName=null,string? CustomerPhone=null,string? DeliveryAddress=null,string? WaiterName=null,CustomerBusiness? CustomerBusiness=null,long PointsEarned=0);
 /// <summary>
 /// How the bill looks on paper: the restaurant's receipt settings and the outlet details they show, as they were when the
 /// bill was issued. Null on bills issued before the layout was kept.

@@ -1,3 +1,4 @@
+using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Application.Billing;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
@@ -139,7 +140,7 @@ public sealed partial class BillingRepository
     public Task<BillingResult<BillReceipt>> ReceiptAsync(BillingScope scope,Guid billId,CancellationToken ct)
         => ReadBillAsync<BillReceipt>(scope,billId,async(c,tx,sql)=>{
             IssuedBill bill;ReceiptPolicy seller;
-            string? customerName=null,customerPhone=null,deliveryAddress=null,waiterName=null;
+            string? customerName=null,customerPhone=null,deliveryAddress=null,waiterName=null;CustomerBusiness? business=null;
             await using(var cmd=sql("""
                 SELECT policy_snapshot::text,receipt_snapshot::text,status,version,to_jsonb(b)->>'customer_name',to_jsonb(b)->>'customer_phone',to_jsonb(b)->>'delivery_address',
                        (SELECT COALESCE(NULLIF(btrim(pr.full_name),''), NULLIF(btrim(pr.email),''), initcap(replace(m.role,'_',' ')))
@@ -147,7 +148,8 @@ public sealed partial class BillingRepository
                         LEFT JOIN public.restaurant_orders o ON o.id=b.order_id AND o.tenant_id=b.tenant_id
                         LEFT JOIN public.tenant_members m ON m.id=NULLIF(to_jsonb(s)->>'waiter_member_id','')::uuid AND m.tenant_id=s.tenant_id
                         LEFT JOIN public.profiles pr ON pr.id=m.user_id
-                        WHERE s.id=COALESCE(b.session_id,o.session_id) AND s.tenant_id=b.tenant_id AND s.outlet_id=b.outlet_id)
+                        WHERE s.id=COALESCE(b.session_id,o.session_id) AND s.tenant_id=b.tenant_id AND s.outlet_id=b.outlet_id),
+                       to_jsonb(b)->>'customer_gstin' IS NOT NULL,to_jsonb(b)->>'customer_gstin',to_jsonb(b)->>'customer_business_name',to_jsonb(b)->>'customer_business_address'
                 FROM public.restaurant_bills b WHERE id=@bill AND tenant_id=@tenant AND outlet_id=@outlet
                 """))
             await using(var rd=await cmd.ExecuteReaderAsync(ct)){
@@ -165,13 +167,15 @@ public sealed partial class BillingRepository
                 customerPhone=rd.IsDBNull(5)?null:rd.GetString(5);
                 deliveryAddress=rd.IsDBNull(6)?null:rd.GetString(6);
                 waiterName=rd.IsDBNull(7)?null:rd.GetString(7);
+                business=CustomerRepository.ReadBusiness(rd,8);
             }
             var payments=new List<RecordedPayment>();
             await using(var cmd=sql("SELECT "+PaymentColumns+" FROM public.restaurant_bill_payments WHERE bill_id=@bill AND tenant_id=@tenant AND outlet_id=@outlet ORDER BY resulting_bill_version"))
             await using(var rd=await cmd.ExecuteReaderAsync(ct))while(await rd.ReadAsync(ct))payments.Add(ReadPayment(rd));
             var paid=payments.Sum(p=>p.AmountMinor);var total=bill.Totals.TotalMinor;
             if(!PaymentCalculator.ValidLedger(total,bill.Status,bill.Version,payments))return new(BillingOutcome.Unavailable,ErrorCode:"payment_record_unavailable");
-            return new(BillingOutcome.Success,new(bill,seller.SellerLegalName,seller.SellerAddress,seller.Gstin,seller.PaperWidth,seller.Footer,seller.ShowPayment,paid,total-paid,seller.ShowPayment?payments.ToArray():Array.Empty<RecordedPayment>(),payments.Where(p=>p.Method==PaymentMethod.Due).Sum(p=>p.AmountMinor),seller.Layout,customerName,customerPhone,deliveryAddress,waiterName));
+            var points=await LoyaltyLedger.EarnedOnBillAsync(c,tx,scope,billId,bill.Status=="paid",ct);
+            return new(BillingOutcome.Success,new(bill,seller.SellerLegalName,seller.SellerAddress,seller.Gstin,seller.PaperWidth,seller.Footer,seller.ShowPayment,paid,total-paid,seller.ShowPayment?payments.ToArray():Array.Empty<RecordedPayment>(),payments.Where(p=>p.Method==PaymentMethod.Due).Sum(p=>p.AmountMinor),seller.Layout,customerName,customerPhone,deliveryAddress,waiterName,business,points));
         },ct);
 
     // Must be invoked inside the issuance transaction after authorization and outlet locking.

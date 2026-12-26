@@ -18,7 +18,7 @@ public class LiveTableAuthorizationContractTests
         Assert.True(type.GetCustomAttribute<RequireOutletAttribute>()?.AllowAssigned);
         var actions = type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(method => method.GetCustomAttributes<HttpMethodAttribute>().Any()).ToArray();
-        Assert.Equal(26, actions.Length);
+        Assert.Equal(27, actions.Length);
         Assert.All(actions, action =>
         {
             if (action.Name == nameof(LiveTablesController.OpenOrder))
@@ -60,7 +60,7 @@ public class LiveTableAuthorizationContractTests
             {
                 nameof(LiveTablesController.Get) or nameof(LiveTablesController.GetOne) or nameof(LiveTablesController.ReadTakeaways) or nameof(LiveTablesController.ReadDeliveries) => Permissions.TablesRead,
                 nameof(LiveTablesController.FindCustomer) => Permissions.GuestsRead,
-                nameof(LiveTablesController.AttachCustomer) or nameof(LiveTablesController.DetachCustomer) or nameof(LiveTablesController.SetCustomerConsent) => Permissions.GuestsManage,
+                nameof(LiveTablesController.AttachCustomer) or nameof(LiveTablesController.DetachCustomer) or nameof(LiveTablesController.SetCustomerConsent) or nameof(LiveTablesController.SetCustomerBusiness) => Permissions.GuestsManage,
                 nameof(LiveTablesController.ReadCustomerCapture) => Permissions.TablesRead,
                 nameof(LiveTablesController.SaveCustomerCapture) => Permissions.TenantManage,
                 _ => Permissions.TablesManage

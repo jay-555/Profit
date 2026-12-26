@@ -4,6 +4,8 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { firstValueFrom, timeout } from 'rxjs';
 import { normalizeDiningCustomer } from '../../core/tenant/dining-customer-rules';
 import { CustomerCaptureMode, DiningCustomer, DiningCustomerFlags, DiningCustomerMatch, DiningCustomerScope, DiningCustomerTag, LiveTablesService } from '../../core/tenant/live-tables.service';
+import { CustomerBusiness, readBusiness } from '../../core/tenant/customer-business';
+import { GstDetailsFormComponent } from '../../shared/ui/gst-details-form.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
 
 /** Last four digits only, so the number is not read out across the floor. */
@@ -23,11 +25,11 @@ export function customerError(e: unknown, fallback: string): string {
 
 const kinds = new Set(['general', 'vip', 'allergy']);
 /** Keeps only well-formed tags and a one-line allergy note, so a bad reply cannot break the ticket. */
-export function customerFlags(raw: DiningCustomerFlags | null | undefined): { tags: DiningCustomerTag[]; allergyNote: string | null; consent: boolean | null } {
+export function customerFlags(raw: DiningCustomerFlags | null | undefined): { tags: DiningCustomerTag[]; allergyNote: string | null; consent: boolean | null; business: CustomerBusiness | null } {
   const tags = Array.isArray(raw?.tags)
     ? raw!.tags.filter(t => !!t && typeof t.name === 'string' && !!t.name.trim() && kinds.has(t.kind)).slice(0, 10) : [];
   const note = typeof raw?.allergyNote === 'string' ? raw.allergyNote.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
-  return { tags, allergyNote: note || null, consent: typeof raw?.marketingConsent === 'boolean' ? raw.marketingConsent : null };
+  return { tags, allergyNote: note || null, consent: typeof raw?.marketingConsent === 'boolean' ? raw.marketingConsent : null, business: readBusiness(raw?.business) };
 }
 
 type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match: DiningCustomerMatch } | { state: 'new' };
@@ -39,7 +41,7 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
 @Component({
   selector: 'app-ticket-customer',
   standalone: true,
-  imports: [ModalComponent, DatePipe],
+  imports: [ModalComponent, DatePipe, GstDetailsFormComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (mode() && mode() !== 'off') {
@@ -67,6 +69,16 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
           @if (canManage() && flags().consent !== null) {
             <label class="tc-consent"><input type="checkbox" [checked]="flags().consent" [disabled]="consentBusy()" (change)="setConsent($any($event.target).checked)">
               Customer agrees to receive offers by SMS or WhatsApp</label>
+          }
+          @if (flags().business; as b) {
+            @if (editingBusiness()) {
+              <app-gst-details-form [value]="b" [busy]="busy()" [error]="businessError()" (saved)="saveBusiness($event)" (cancelled)="editingBusiness.set(false)" />
+            } @else {
+              @if (b.gstin) { <div class="tc-card"><strong>{{ b.name }}</strong><span>GSTIN {{ b.gstin }}</span><span>{{ b.address }}</span></div> }
+              @if (canManage() && !locked()) {
+                <button type="button" class="tc-gst" (click)="startBusiness()">{{ b.gstin ? 'Edit GST details' : '+ GSTIN for a business bill' }}</button>
+              }
+            }
           }
           @if (locked()) {
             <p class="tc-muted">The bill is issued, so the customer can no longer change.</p>
@@ -104,7 +116,9 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
       </div>
       <div modal-actions class="tc-actions">
         @if (customer() && !changing()) {
-          @if (!locked() && canManage()) {
+          @if (editingBusiness()) {
+            <!-- The GST form has its own Save and Cancel. -->
+          } @else if (!locked() && canManage()) {
             <button type="button" [disabled]="busy()" (click)="remove()">Remove</button>
             <button type="button" class="tc-primary" [disabled]="busy()" (click)="startChange()">Change</button>
           } @else {
@@ -143,6 +157,7 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
     .tc-allergy { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--status-warning-bg); color: var(--status-warning-ink); font-weight: 600; }
     .tc-consent { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: .9rem; }
     .tc-consent input { width: 20px; height: 20px; }
+    .tc-gst { align-self: flex-start; min-height: 44px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; cursor: pointer; }
     .tc-error { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--status-danger-bg); color: var(--status-danger-ink); }
     .tc-actions { display: flex; gap: 8px; justify-content: flex-end; }
     .tc-actions button { min-height: 44px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; cursor: pointer; }
@@ -171,6 +186,8 @@ export class TicketCustomerComponent {
   readonly busy = signal(false);
   readonly consentBusy = signal(false);
   readonly error = signal('');
+  readonly editingBusiness = signal(false);
+  readonly businessError = signal('');
 
   readonly validPhone = computed(() => normalizeDiningCustomer(this.phone(), '')?.phone ?? null);
   readonly normalized = computed(() => normalizeDiningCustomer(this.phone(), this.lookup().state === 'new' ? this.name() : ''));
@@ -307,6 +324,21 @@ export class TicketCustomerComponent {
     } finally { if (this.alive) this.consentBusy.set(false); }
   }
 
+  startBusiness() { this.businessError.set(''); this.editingBusiness.set(true); }
+  /** Saves the business on the customer, so this bill and their later ones print it. */
+  async saveBusiness(business: CustomerBusiness) {
+    if (this.busy()) return;
+    this.busy.set(true); this.businessError.set('');
+    try {
+      await firstValueFrom(this.api.setCustomerBusiness(this.scope(), this.sessionId(), business).pipe(timeout(15000)));
+      if (!this.alive) return;
+      this.flags.update(f => ({ ...f, business }));
+      this.editingBusiness.set(false);
+    } catch (e) {
+      if (this.alive) this.businessError.set(customerError(e, 'Could not save the GST details. Try again.'));
+    } finally { if (this.alive) this.busy.set(false); }
+  }
+
   /** Reads the linked customer's tags, allergy note and consent after a link, if they are still the one on the table. */
   private async refreshFlags(phone: string) {
     const scope = this.scope(), session = this.sessionId();
@@ -325,6 +357,7 @@ export class TicketCustomerComponent {
   private resetEntry() {
     this.cancelLookup();
     this.phone.set(''); this.name.set(''); this.error.set('');
+    this.editingBusiness.set(false); this.businessError.set('');
     this.lookup.set({ state: 'idle' });
   }
   private cancelLookup() {

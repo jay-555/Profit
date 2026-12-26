@@ -298,5 +298,15 @@ describe('Active bills', () => {
     expect(fixture.nativeElement.textContent).toContain('Unmapped item');
     expect(fixture.nativeElement.textContent).toContain('Accept');
     expect(fixture.nativeElement.textContent).toContain('Reject');
+    expect(fixture.nativeElement.textContent).toContain('Receive sample Swiggy order');
+  });
+
+  it('hides the sample order buttons when the server does not offer them', async () => {
+    spyOn(TestBed.inject(ChannelOrdersService), 'list').and.returnValue(of({ orders: [], simulatedFeed: false }));
+    await fixture.componentInstance.loadChannels();
+    await render();
+    expect(fixture.nativeElement.textContent).not.toContain('Receive sample');
+    expect(fixture.nativeElement.textContent).not.toContain('Sample orders use the local simulated channel');
+    expect(fixture.nativeElement.textContent).toContain('Swiggy');
   });
 });

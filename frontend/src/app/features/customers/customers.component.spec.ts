@@ -10,7 +10,7 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { CustomerProfile, CustomersService } from '../../core/tenant/customers.service';
 import { CustomersComponent } from './customers.component';
 import { CustomerProfileComponent } from './customer-profile.component';
-import { CustomerTagsComponent } from './customer-tags.component';
+import { CustomerTagsComponent, readTagDiscount, tagDiscountText } from './customer-tags.component';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const outletA = '22222222-2222-4222-8222-222222222222';
@@ -33,7 +33,7 @@ function setup(granted: string[], service: Partial<Record<keyof CustomersService
       { provide: TenantService, useValue: { activeTenantId: () => 'tenant-1' } },
       { provide: AuthService, useValue: { user: () => ({ id: 'user-1' }) } },
       { provide: OutletSelectionService, useValue: { selected: signal({ id: outletA, tenantId: 'tenant-1', isActive: true, name: 'Main' }) } },
-      { provide: CustomersService, useValue: service }
+      { provide: CustomersService, useValue: { points: async () => ({ ready: false, enabled: false, balance: 0, entries: [], offset: 0, limit: 10, hasMore: false }), ...service } }
     ]
   });
 }
@@ -175,6 +175,76 @@ describe('Customer tags and notes', () => {
     expect(update.calls.mostRecent().args[2]).toEqual(jasmine.objectContaining({ allergyNote: 'Peanuts', notes: 'Window table' }));
   });
 
+  it('saves GST details from the profile, and hides them until the server supports them', async () => {
+    const business = { gstin: '27AAPFU0939F1ZV', name: 'Asha Traders', address: '12 MG Road, Pune' };
+    const setBusiness = jasmine.createSpy('setBusiness').and.resolveTo(profile({ version: 2, business }));
+    const read = jasmine.createSpy('profile').and.resolveTo(profile({ business: { gstin: null, name: null, address: null } }));
+    setup(['customers:read', 'customers:manage'], { profile: read, bills: noBills(), setBusiness, tags: jasmine.createSpy('tags').and.resolveTo([]) });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    const c = fixture.componentInstance;
+    expect(fixture.nativeElement.textContent).toContain('Add GST details');
+    c.startBusiness();
+    await c.saveBusiness(business);
+    expect(setBusiness).toHaveBeenCalledWith({ tenantId: 'tenant-1', outletId: outletA }, id, business, 1);
+    await settle(fixture);
+    expect(c.editingBusiness()).toBeFalse();
+    expect(fixture.nativeElement.textContent).toContain('GSTIN 27AAPFU0939F1ZV');
+    c.profile.set(profile());
+    await settle(fixture);
+    expect(fixture.nativeElement.textContent).not.toContain('GST details for bills');
+  });
+
+  it('reloads the customer when someone else changed it while GST details were typed', async () => {
+    const read = jasmine.createSpy('profile').and.resolveTo(profile({ business: { gstin: null, name: null, address: null } }));
+    const setBusiness = jasmine.createSpy('setBusiness').and.rejectWith(new HttpErrorResponse({ status: 409 }));
+    setup(['customers:read', 'customers:manage'], { profile: read, bills: noBills(), setBusiness, tags: jasmine.createSpy('tags').and.resolveTo([]) });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    await fixture.componentInstance.saveBusiness({ gstin: '27AAPFU0939F1ZV', name: 'Asha Traders', address: '12 MG Road' });
+    expect(fixture.componentInstance.businessError()).toContain('Someone else changed');
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets the owner set a tag discount and explains a wrong one', async () => {
+    const tag = { ...vip, customers: 2, discount: null, discountsReady: true };
+    const setTagDiscount = jasmine.createSpy('setTagDiscount').and.resolveTo(tag);
+    const tags = jasmine.createSpy('tags').and.resolveTo([tag]);
+    setup(['customers:manage', 'tenant:manage'], { tags, setTagDiscount });
+    const fixture = TestBed.createComponent(CustomerTagsComponent);
+    await settle(fixture);
+    const c = fixture.componentInstance;
+    c.startDiscount(tag);
+    c.editDiscount({ kind: 'percentage', amount: '120' });
+    await c.saveDiscount();
+    expect(setTagDiscount).not.toHaveBeenCalled();
+    expect(c.discountError()).toContain('between');
+    tags.and.resolveTo([{ ...tag, discount: { kind: 'percentage', value: 1000, minSubtotalMinor: 50000 } }]);
+    c.editDiscount({ amount: '10', minimum: '500' });
+    await c.saveDiscount();
+    await settle(fixture);
+    expect(setTagDiscount).toHaveBeenCalledWith({ tenantId: 'tenant-1', outletId: outletA }, vip.id, { kind: 'percentage', value: 1000, minSubtotalMinor: 50000 });
+    expect(c.discount()).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('10% off bills from ₹500');
+  });
+
+  it('hides tag discounts from managers and on servers without them', async () => {
+    for (const [granted, discountsReady] of [[['customers:manage'], true], [['customers:manage', 'tenant:manage'], false]] as [string[], boolean][]) {
+      setup(granted, { tags: jasmine.createSpy('tags').and.resolveTo([{ ...vip, customers: 0, discountsReady }]) });
+      const fixture = TestBed.createComponent(CustomerTagsComponent);
+      await settle(fixture);
+      expect(fixture.nativeElement.querySelector('[aria-label="Discount for VIP"]')).toBeNull();
+      TestBed.resetTestingModule();
+    }
+  });
+
+  it('reads and describes tag discounts', () => {
+    expect(readTagDiscount('', '', '')).toBeNull();
+    expect(readTagDiscount('fixed', '50', '')).toEqual({ kind: 'fixed', value: 5000, minSubtotalMinor: 0 });
+    expect(readTagDiscount('fixed', '50', 'abc')).toContain('minimum bill');
+    expect(tagDiscountText({ kind: 'fixed', value: 5000, minSubtotalMinor: 0 })).toBe('₹50 off every bill');
+  });
+
   it('filters the list by tag', async () => {
     const list = jasmine.createSpy('list').and.resolveTo({ customers: [], offset: 0, limit: 25, hasMore: false });
     setup(['customers:read'], { list, tags: jasmine.createSpy('tags').and.resolveTo([{ ...vip, customers: 3 }]) });
@@ -244,6 +314,50 @@ describe('Customer consent, export and erasure', () => {
     expect(text).not.toContain('Edit details');
     expect(text).not.toContain('Erase this customer');
     expect(c.canManage()).toBeFalse();
+  });
+
+  it('shows the points balance and history, and pages through it', async () => {
+    const entry = (points: number, kind: string, billNumber: string | null) => ({ kind, points, at: '2026-12-20T08:00:00Z', billNumber, outletName: billNumber ? 'Main' : null });
+    const points = jasmine.createSpy('points').and.returnValues(
+      Promise.resolve({ ready: true, enabled: true, balance: 6, entries: [entry(-2, 'taken_back', 'INV-7'), ...Array.from({ length: 9 }, () => entry(1, 'earned', 'INV-7'))], offset: 0, limit: 10, hasMore: true }),
+      Promise.resolve({ ready: true, enabled: true, balance: 6, entries: [entry(8, 'earned', 'INV-6')], offset: 10, limit: 10, hasMore: false }));
+    setup(['customers:read'], { profile: jasmine.createSpy('profile').and.resolveTo(profile()), bills: noBills(), points });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    const section = () => (fixture.nativeElement as HTMLElement).querySelector('[aria-label="Loyalty points"]')!.textContent!;
+    expect(section()).toContain('6 points');
+    expect(section()).toContain('Taken back after a void, comp or refund');
+    expect(section()).toContain('INV-7 · Main');
+    fixture.componentInstance.movePoints(1);
+    await settle(fixture);
+    expect(points).toHaveBeenCalledWith({ tenantId: 'tenant-1', outletId: outletA }, id, 10, 10);
+    expect(section()).toContain('+8');
+  });
+
+  it('explains a balance below zero and points that are turned off', async () => {
+    setup(['customers:read'], { profile: jasmine.createSpy('profile').and.resolveTo(profile()), bills: noBills(),
+      points: jasmine.createSpy('points').and.resolveTo({ ready: true, enabled: false, balance: -20, entries: [], offset: 0, limit: 10, hasMore: false }) });
+    const fixture = TestBed.createComponent(CustomerProfileComponent);
+    await settle(fixture);
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('-20 points');
+    expect(text).toContain('A bill was refunded after its points were used');
+    expect(text).toContain('Points are turned off');
+  });
+
+  it('hides points until the restaurant uses them, and reports a failed load without hiding the profile', async () => {
+    setup(['customers:read'], { profile: jasmine.createSpy('profile').and.resolveTo(profile()), bills: noBills(),
+      points: jasmine.createSpy('points').and.resolveTo({ ready: true, enabled: false, balance: 0, entries: [], offset: 0, limit: 10, hasMore: false }) });
+    const hidden = TestBed.createComponent(CustomerProfileComponent);
+    await settle(hidden);
+    expect(hidden.nativeElement.querySelector('[aria-label="Loyalty points"]')).toBeNull();
+    TestBed.resetTestingModule();
+    setup(['customers:read'], { profile: jasmine.createSpy('profile').and.resolveTo(profile()), bills: noBills(),
+      points: jasmine.createSpy('points').and.rejectWith(new HttpErrorResponse({ status: 500 })) });
+    const failed = TestBed.createComponent(CustomerProfileComponent);
+    await settle(failed);
+    expect(failed.nativeElement.querySelector('[aria-label="Loyalty points"] [role="alert"]')).not.toBeNull();
+    expect(failed.nativeElement.textContent).toContain('Customer since');
   });
 
   it('hides erase and export without the owner permissions', async () => {

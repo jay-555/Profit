@@ -325,29 +325,15 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
   }
 
   expect((await w.context.request.post(billing+'/preview',{headers:w.headers,data:{orderId:confirmedId,expectedOrderVersion:waiterOrder.order.version,itemDiscounts:[],billDiscount:null}})).status()).toBe(403);
+  // Every round is served, so choosing the KOT loads the bill preview on its own.
+  const previewResponse=pos.waitForResponse(res=>res.url().endsWith('/billing/preview')&&res.request().method()==='POST'&&res.status()===200&&res.request().postDataJSON().orderId===confirmedId,{timeout:40000});
   await pos.goto('/pos/session/'+session+'?outlet='+outlet+'&bill=1');
   await expect(pos).toHaveURL(/\/ticket\/session\//);
-  await expect(pos.getByRole('dialog',{name:/Bill/})).toBeVisible();
-  await pos.getByRole('link',{name:'Bill this older table'}).click();
-  await expect(pos.getByRole('heading',{name:'Point of Sale'})).toBeVisible();
-  const history=pos.locator('details.pos-round-history');
-  if(!await history.isVisible()){
-    await pos.getByRole('region',{name:'Order actions'}).getByRole('button',{name:'View cart'}).click();
-  }
-  await expect(history).toBeVisible();
-  if(!await history.evaluate(node=>node.open))await history.locator('summary').click();
-  const choice=history.locator('button.order-choice').filter({hasText:confirmedId.slice(0,8)});
-  await expect(choice).toBeVisible();
-  // Every round is served, so selecting the order loads the bill preview on its own.
-  const previewResponse=pos.waitForResponse(res=>res.url().endsWith('/billing/preview')&&res.request().method()==='POST'&&res.status()===200,{timeout:40000});
-  await expect(async()=>{
-    await choice.click({timeout:12000});
-    await expect(choice).toHaveAttribute('aria-pressed','true');
-  }).toPass({timeout:20000});
-  await expect(pos.getByRole('heading',{name:'Current order · confirmed'})).toBeVisible();
-  await expect(pos.getByRole('region',{name:'Order kitchen status'})).toContainText('2 of 2 tickets served');
-  await pos.getByRole('region',{name:'Order actions'}).getByRole('button',{name:'Billing'}).click();
-  const checkout=pos.getByRole('region',{name:'Bill and settle'});
+  const dialog=pos.getByRole('dialog',{name:/Bill/});
+  await expect(dialog).toContainText('each KOT is billed on its own');
+  await dialog.locator('[data-order="'+confirmedId+'"]').click();
+  await expect(dialog.getByRole('region',{name:'Order kitchen status'})).toContainText('2 of 2 tickets served');
+  const checkout=dialog.getByRole('region',{name:'Bill and settle'});
   const preview=await status(await previewResponse,200);
   expect(preview.totals.totalMinor).toBe(41000);
   expect(preview.totals.totalMinor).toBe(unservedEstimate.confirmedPayableMinor);

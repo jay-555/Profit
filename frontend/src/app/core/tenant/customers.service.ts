@@ -2,12 +2,16 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
+import { CustomerBusiness } from './customer-business';
 
 /** A row on the Customers page. The server masks the phone to its last four digits. */
 export interface CustomerListItem { id: string; name: string | null; phone: string; visits: number; spendMinor: number; lastVisitAt: string | null; tags?: CustomerTag[] }
 export type CustomerTagKind = 'general' | 'vip' | 'allergy';
 export interface CustomerTag { id: string; name: string; kind: CustomerTagKind }
-export interface CustomerTagRow extends CustomerTag { customers: number }
+/** What customers with a tag get on their bill. Percentage values are basis points (1000 = 10%), rupee values are paise. */
+export interface CustomerTagDiscount { kind: 'percentage' | 'fixed'; value: number; minSubtotalMinor: number }
+/** discountsReady is false until the server's customer_tag_discounts database update is applied. */
+export interface CustomerTagRow extends CustomerTag { customers: number; discount?: CustomerTagDiscount | null; discountsReady?: boolean }
 export const CUSTOMER_TAG_KINDS: { value: CustomerTagKind; label: string }[] = [
   { value: 'general', label: 'General' }, { value: 'vip', label: 'VIP' }, { value: 'allergy', label: 'Allergy' }
 ];
@@ -27,11 +31,16 @@ export interface CustomerProfile {
   firstVisitAt: string | null; lastVisitAt: string | null; topDishes: CustomerDish[];
   notes?: string | null; allergyNote?: string | null; tags?: CustomerTag[] | null;
   marketingConsent?: boolean; consentAt?: string | null; consentSource?: 'ticket' | 'profile' | null; erasedAt?: string | null;
+  business?: CustomerBusiness | null;
 }
 /** The word staff type to confirm an erasure. */
 export const ERASE_CONFIRMATION = 'ERASE';
 export interface CustomerBill { billId: string; billNumber: string; outletId: string; outletName: string; issuedAt: string; totalMinor: number; status: string }
 export interface CustomerBillPage { bills: CustomerBill[]; offset: number; limit: number; hasMore: boolean }
+/** One change to a customer's loyalty points. */
+export interface CustomerPointsEntry { kind: 'earned' | 'taken_back' | 'used' | 'returned' | 'erased'; points: number; at: string; billNumber: string | null; outletName: string | null }
+/** ready is false until the server's customer_loyalty database update is applied. The balance can be below zero. */
+export interface CustomerPointsPage { ready: boolean; enabled: boolean; balance: number; entries: CustomerPointsEntry[]; offset: number; limit: number; hasMore: boolean }
 export interface CustomerEdit { name: string; email: string; birthday: string; anniversary: string; notes: string; allergyNote: string }
 export interface CustomerScope { tenantId: string; outletId: string }
 
@@ -87,7 +96,8 @@ export function customerTagName(raw: string): string | null {
 const tagKinds = new Set(['general', 'vip', 'allergy']);
 const validTag = (t: CustomerTag) => !!t && uuid.test(t.id) && typeof t.name === 'string' && tagKinds.has(t.kind);
 export function validCustomerTags(rows: CustomerTagRow[]): boolean {
-  return Array.isArray(rows) && rows.every(r => validTag(r) && count(r.customers));
+  return Array.isArray(rows) && rows.every(r => validTag(r) && count(r.customers) &&
+    (r.discount == null || (['percentage', 'fixed'].includes(r.discount.kind) && count(r.discount.value) && count(r.discount.minSubtotalMinor))));
 }
 
 export function validCustomerPage(p: CustomerPage, offset: number, limit: number): boolean {
@@ -103,6 +113,11 @@ export function validCustomerProfile(p: CustomerProfile, id: string): boolean {
 export function validCustomerBillPage(p: CustomerBillPage, offset: number, limit: number): boolean {
   return !!p && Array.isArray(p.bills) && validPaging(p, p.bills, offset, limit) &&
     p.bills.every(b => !!b && uuid.test(b.billId) && uuid.test(b.outletId) && typeof b.billNumber === 'string' && count(b.totalMinor) && time(b.issuedAt));
+}
+export function validCustomerPointsPage(p: CustomerPointsPage, offset: number, limit: number): boolean {
+  return !!p && typeof p.ready === 'boolean' && typeof p.enabled === 'boolean' && Number.isSafeInteger(p.balance) && Array.isArray(p.entries) &&
+    validPaging(p, p.entries, offset, limit) &&
+    p.entries.every(e => !!e && ['earned', 'taken_back', 'used', 'returned', 'erased'].includes(e.kind) && Number.isSafeInteger(e.points) && typeof e.at === 'string' && time(e.at));
 }
 
 @Injectable({ providedIn: 'root' })
@@ -125,6 +140,10 @@ export class CustomersService {
     const params = new HttpParams().set('offset', offset).set('limit', limit);
     return firstValueFrom(this.http.get<CustomerBillPage>(`${this.base}/${id}/bills`, { params, headers: this.headers(s) }).pipe(timeout(15000)));
   }
+  points(s: CustomerScope, id: string, offset: number, limit: number): Promise<CustomerPointsPage> {
+    const params = new HttpParams().set('offset', offset).set('limit', limit);
+    return firstValueFrom(this.http.get<CustomerPointsPage>(`${this.base}/${id}/points`, { params, headers: this.headers(s) }).pipe(timeout(15000)));
+  }
   update(s: CustomerScope, id: string, edit: CustomerEdit, version: number): Promise<CustomerProfile> {
     const body = {
       name: edit.name.trim() || null, email: edit.email.trim() || null,
@@ -135,6 +154,9 @@ export class CustomersService {
   }
   setTags(s: CustomerScope, id: string, tagIds: string[], version: number): Promise<CustomerProfile> {
     return firstValueFrom(this.http.put<CustomerProfile>(`${this.base}/${id}/tags`, { tagIds, version }, { headers: this.headers(s) }).pipe(timeout(15000)));
+  }
+  setBusiness(s: CustomerScope, id: string, business: CustomerBusiness, version: number): Promise<CustomerProfile> {
+    return firstValueFrom(this.http.put<CustomerProfile>(`${this.base}/${id}/business`, { ...business, version }, { headers: this.headers(s) }).pipe(timeout(15000)));
   }
   setConsent(s: CustomerScope, id: string, consent: boolean, version: number): Promise<CustomerProfile> {
     return firstValueFrom(this.http.put<CustomerProfile>(`${this.base}/${id}/consent`, { consent, version }, { headers: this.headers(s) }).pipe(timeout(15000)));
@@ -156,6 +178,10 @@ export class CustomersService {
   }
   updateTag(s: CustomerScope, id: string, name: string, kind: CustomerTagKind): Promise<CustomerTagRow> {
     return firstValueFrom(this.http.patch<CustomerTagRow>(`${this.tagBase}/${id}`, { name, kind }, { headers: this.headers(s) }).pipe(timeout(15000)));
+  }
+  /** Null removes the discount. Only people who manage the restaurant may set one. */
+  setTagDiscount(s: CustomerScope, id: string, discount: CustomerTagDiscount | null): Promise<CustomerTagRow> {
+    return firstValueFrom(this.http.put<CustomerTagRow>(`${this.tagBase}/${id}/discount`, discount ?? { kind: null, value: 0, minSubtotalMinor: 0 }, { headers: this.headers(s) }).pipe(timeout(15000)));
   }
   deleteTag(s: CustomerScope, id: string): Promise<unknown> {
     return firstValueFrom(this.http.delete(`${this.tagBase}/${id}`, { headers: this.headers(s) }).pipe(timeout(15000)));

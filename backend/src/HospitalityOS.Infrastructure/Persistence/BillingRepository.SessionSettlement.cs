@@ -36,13 +36,19 @@ public sealed partial class BillingRepository : ISessionSettlementRepository
         cmd.Parameters.AddWithValue("expected", input.ExpectedBillVersion);
         cmd.Parameters.AddWithValue("actor", scope.ActorId);
         cmd.Parameters.AddWithValue("operation", input.OperationId);
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        if (!await reader.ReadAsync(ct))
-            return new(BillingOutcome.Conflict, ErrorCode: "settlement_not_verified");
-        var orders = JsonSerializer.Deserialize<CoveredOrder[]>(reader.GetString(1));
+        DateTimeOffset settledAt;
+        CoveredOrder[]? orders;
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct))
+                return new(BillingOutcome.Conflict, ErrorCode: "settlement_not_verified");
+            settledAt = reader.GetFieldValue<DateTimeOffset>(0);
+            orders = JsonSerializer.Deserialize<CoveredOrder[]>(reader.GetString(1));
+        }
         if (orders is not { Length: > 0 }) return new(BillingOutcome.Unavailable);
+        await LoyaltyLedger.EarnAsync(tx, scope, input.BillId, ct);
         return new(BillingOutcome.Success, new(sessionId, input.BillId, input.ExpectedBillVersion,
-            input.OperationId, scope.ActorId, reader.GetFieldValue<DateTimeOffset>(0), orders));
+            input.OperationId, scope.ActorId, settledAt, orders));
     }
 
     public Task<BillingResult<SessionCashSettlement>> SettleCashAsync(BillingScope scope, Guid sessionId,

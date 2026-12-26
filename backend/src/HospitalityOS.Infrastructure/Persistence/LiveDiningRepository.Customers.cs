@@ -106,6 +106,65 @@ public sealed partial class LiveDiningRepository
         }
     }
 
+    /// <summary>The business details for the bill, or null before customer_gstin.sql is applied (the ticket then hides them).</summary>
+    private static async Task<CustomerBusiness?> ReadBusinessAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid tenant, string phone, CancellationToken ct)
+    {
+        try
+        {
+            await using var command = new NpgsqlCommand("""
+                SELECT to_jsonb(rc)->'gstin' IS NOT NULL, to_jsonb(rc)->>'gstin', to_jsonb(rc)->>'business_name', to_jsonb(rc)->>'business_address'
+                FROM public.restaurant_customers rc WHERE rc.tenant_id = @tenant AND rc.phone = @phone
+                """, connection, transaction);
+            command.Parameters.AddWithValue("tenant", tenant);
+            command.Parameters.AddWithValue("phone", phone);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            return await reader.ReadAsync(ct) ? CustomerRepository.ReadBusiness(reader, 0) : null;
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.InFailedSqlTransaction)
+        {
+            // An earlier optional read found an older database and ended this read-only transaction.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Saves the business details on the customer linked to an open visit. Refused once the bill is issued, because the bill
+    /// already has its own copy.
+    /// </summary>
+    public async Task<LiveTableResult> SetSessionCustomerBusinessAsync(Guid tenant, Guid outlet, Guid actor, Guid session, CustomerBusiness business, CancellationToken ct)
+    {
+        var (clean, problem) = CustomerRules.ValidateBusiness(business.Gstin, business.Name, business.Address);
+        if (clean is null) return new(400, problem);
+        try
+        {
+            await using var connection = Connection();
+            await connection.OpenAsync(ct);
+            await using var transaction = await connection.BeginTransactionAsync(ct);
+            await Authorize(connection, transaction, tenant, outlet, actor, Permissions.GuestsManage, ct);
+            await LockOutlet(connection, transaction, tenant, outlet, actor, ct);
+            if (await LockEditableSessionAsync(connection, transaction, tenant, outlet, actor, session, ct) is { } locked)
+                return locked.StatusCode == 409 ? new(409, "The bill is already issued. Void it, add the GST details, then issue it again.") : locked;
+            Guid customer;
+            await using (var find = Command(connection, transaction, """
+                SELECT customer_id FROM public.dining_session_customers
+                WHERE session_id = @session AND tenant_id = @tenant AND outlet_id = @outlet
+                """, tenant, outlet, actor))
+            {
+                find.Parameters.AddWithValue("session", session);
+                if (await find.ExecuteScalarAsync(ct) is not Guid found) return new(404, "Add a customer to this table first.");
+                customer = found;
+            }
+            if (await CustomerRepository.WriteBusinessAsync(connection, transaction, tenant, customer, clean, null, ct) is { } refused)
+                return new(refused.StatusCode, refused.Error);
+            await transaction.CommitAsync(ct);
+            return new(204);
+        }
+        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn)
+        {
+            throw new LiveDiningUnavailableException();
+        }
+    }
+
     public async Task<LiveTableResult> SetSessionCustomerConsentAsync(Guid tenant, Guid outlet, Guid actor, Guid session, bool consent, CancellationToken ct)
     {
         try
@@ -166,7 +225,8 @@ public sealed partial class LiveDiningRepository
             await reader.DisposeAsync();
             var (tags,allergy)=await ReadCustomerFlagsAsync(connection,transaction,tenant,customer.Phone!,ct);
             var consent=await ReadConsentAsync(connection,transaction,tenant,customer.Phone!,ct);
-            return new(true,customer,tags,allergy,consent);
+            var business=await ReadBusinessAsync(connection,transaction,tenant,customer.Phone!,ct);
+            return new(true,customer,tags,allergy,consent,business);
         }
         catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){throw new LiveDiningUnavailableException();}
     }

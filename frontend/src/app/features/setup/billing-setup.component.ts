@@ -4,6 +4,7 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { Component, OnInit, inject, signal, viewChild, computed } from '@angular/core';
 import { PaymentPreferencesComponent } from './payment-preferences.component';
 import { BillRulesComponent } from './bill-rules.component';
+import { LoyaltyRulesComponent } from './loyalty-rules.component';
 import { BillingPreviewComponent } from './billing-preview.component';
 import { ReceiptPreferencesComponent } from './receipt-preferences.component';
 import { InvoiceNumberPreviewComponent } from './invoice-number-preview.component';
@@ -17,7 +18,7 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 @Component({
   selector: 'app-billing-setup',
   standalone: true,
-  imports: [OutletPaymentsComponent, RouterLink, PaymentPreferencesComponent, BillRulesComponent, BillingPreviewComponent, ReceiptPreferencesComponent, InvoiceNumberPreviewComponent, OutletTaxPoliciesComponent, CustomerCaptureSettingComponent],
+  imports: [OutletPaymentsComponent, RouterLink, PaymentPreferencesComponent, BillRulesComponent, LoyaltyRulesComponent, BillingPreviewComponent, ReceiptPreferencesComponent, InvoiceNumberPreviewComponent, OutletTaxPoliciesComponent, CustomerCaptureSettingComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './billing-setup.component.html'
 })

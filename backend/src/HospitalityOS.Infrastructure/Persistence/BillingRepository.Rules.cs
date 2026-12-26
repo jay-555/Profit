@@ -113,4 +113,44 @@ public sealed partial class BillingRepository
         if (await CouponMatchesAsync(c, tx, scope, couponCode, discount, checkout.EnteredSubtotalMinor, ct)) return null;
         return await MayGiveAnyDiscountAsync(c, tx, scope, ct) ? null : "discount_over_limit";
     }
+
+    private sealed record TagOffer(Guid Id, string Name, SessionDiscount Discount);
+
+    /// <summary>
+    /// The discounts this visit's customer gets from their tags on this subtotal, or only that of one tag when it is named.
+    /// Empty without a customer, and on a database without customer_tag_discounts.sql.
+    /// </summary>
+    private static async Task<IReadOnlyList<TagOffer>> TagOffersAsync(NpgsqlConnection c, NpgsqlTransaction tx, BillingScope scope,
+        Guid session, Guid? tag, long subtotalMinor, CancellationToken ct)
+    {
+        await using (var exists = new NpgsqlCommand("SELECT to_regclass('public.customer_tag_links') IS NOT NULL", c, tx))
+            if (await exists.ExecuteScalarAsync(ct) is not true) return [];
+        await using var cmd = new NpgsqlCommand("""
+            SELECT t.id, t.name, j->>'discount_kind', (j->>'discount_value')::bigint
+            FROM public.dining_session_customers sc
+            JOIN public.customer_tag_links l ON l.customer_id=sc.customer_id AND l.tenant_id=sc.tenant_id
+            JOIN public.customer_tags t ON t.id=l.tag_id AND t.tenant_id=l.tenant_id
+            CROSS JOIN LATERAL to_jsonb(t) j
+            WHERE sc.session_id=@session AND sc.tenant_id=@tenant AND sc.outlet_id=@outlet
+              AND (@tag IS NULL OR t.id=@tag)
+              AND j->>'discount_kind' IS NOT NULL AND (j->>'discount_min_subtotal_minor')::bigint<=@subtotal
+            ORDER BY lower(t.name)
+            """, c, tx);
+        cmd.Parameters.AddWithValue("session", session);
+        cmd.Parameters.AddWithValue("tenant", scope.TenantId);
+        cmd.Parameters.AddWithValue("outlet", scope.OutletId);
+        cmd.Parameters.AddWithValue("tag", NpgsqlTypes.NpgsqlDbType.Uuid, (object?)tag ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("subtotal", subtotalMinor);
+        var offers = new List<TagOffer>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            // A rupee discount never takes more than the bill.
+            var discount = reader.GetString(2) == "fixed"
+                ? new SessionDiscount(DiscountKind.Fixed, Math.Min(reader.GetInt64(3), subtotalMinor))
+                : new SessionDiscount(DiscountKind.Percentage, reader.GetInt64(3));
+            if (ToRule(discount) is not null) offers.Add(new(reader.GetGuid(0), reader.GetString(1), discount));
+        }
+        return offers;
+    }
 }
