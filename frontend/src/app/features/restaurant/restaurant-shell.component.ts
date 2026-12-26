@@ -1,3 +1,5 @@
+import { ConfirmService } from '../../shared/ui/confirm.service';
+import { ToastService } from '../../shared/ui/toast.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { RealtimeAccess } from '../../core/tenant/live-tables-realtime.service';
 import { ReadyAlertsService } from '../../core/tenant/ready-alerts.service';
@@ -256,6 +258,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
                   <button type="button" class="desk-menu-row" (click)="tillLock.lock()">Switch user</button>
                 }
                 <button type="button" class="desk-menu-row" (click)="logout()">Sign out</button>
+                <button type="button" class="desk-menu-row" (click)="signOutEverywhere()">Sign out everywhere</button>
               </div>
             }
           </div>
@@ -392,6 +395,8 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly changingPin = signal(false);
   readonly tills = inject(TillService);
   readonly tillLock = inject(TillLockService);
+  private readonly confirm = inject(ConfirmService);
+  private readonly toast = inject(ToastService);
   readonly tip = signal<{ text: string; top: number } | null>(null);
   /** True while the page shown is Team, Roles and permissions, or Setup. */
   readonly adminRoute = signal(isAdminUrl(this.router.url));
@@ -612,6 +617,16 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
       return;
     }
     this.tip.set(null);
+  }
+
+  async signOutEverywhere(): Promise<void> {
+    if (!await this.confirm.ask({
+      title: 'Sign out everywhere?',
+      message: 'You are signed out on every device and till, including this one.',
+      confirmLabel: 'Sign out everywhere'
+    })) return;
+    const result = await this.authService.signOutEverywhere();
+    if (!result.success) this.toast.error(result.error ?? 'Could not sign out everywhere.');
   }
 
   logout(): void {

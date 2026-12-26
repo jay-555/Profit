@@ -35,8 +35,11 @@ public sealed class ApprovalPinVerifier(IDbConnectionFactory db) : IApprovalPinV
             cmd.CommandText="""
                 UPDATE hospitality_private.staff_pin SET approval_failures=CASE WHEN approval_failures>=4 THEN 0 ELSE approval_failures+1 END,
                 approval_locked_until=CASE WHEN approval_failures>=4 THEN now()+interval '15 minutes' ELSE NULL END WHERE member_id=@member
+                RETURNING approval_locked_until IS NOT NULL
                 """;
-            await cmd.ExecuteNonQueryAsync(ct);
+            var locked=await cmd.ExecuteScalarAsync(ct) is true;
+            await SignInLog.AddAsync(c,tx,member,"approval_wrong","approval","",null,ct);
+            if(locked)await SignInLog.AddAsync(c,tx,member,"approval_locked","approval","",null,ct);
             await tx.CommitAsync(ct);
             return null;
         }

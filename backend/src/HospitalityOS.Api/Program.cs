@@ -61,6 +61,23 @@ builder.Services.PostConfigure<JwtBearerOptions>(
             context.Token = token[0];
     };
 });
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<HospitalityOS.Api.Authorization.SignOutCutoff>();
+builder.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+{
+    var events = options.Events ??= new JwtBearerEvents();
+    var previous = events.OnTokenValidated;
+    events.OnTokenValidated = async context =>
+    {
+        await previous(context);
+        if (context.Result is not null) return;
+        if (Guid.TryParse(context.Principal?.FindFirst("sub")?.Value, out var user) &&
+            long.TryParse(context.Principal?.FindFirst("iat")?.Value, out var issuedAt) &&
+            await context.HttpContext.RequestServices.GetRequiredService<HospitalityOS.Api.Authorization.SignOutCutoff>()
+                .IsRevokedAsync(user, issuedAt, context.HttpContext.RequestAborted))
+            context.Fail("Signed out everywhere");
+    };
+});
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddProblemDetails(options =>
 {

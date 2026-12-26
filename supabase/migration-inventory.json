@@ -25,7 +25,8 @@
     "20261223000001_receipt_layout.sql",
     "20261224000001_outlet_favourites.sql",
     "20261226000001_employee_codes.sql",
-    "20261227000001_shared_till.sql"
+    "20261227000001_shared_till.sql",
+    "20261228000001_sign_in_history.sql"
   ],
   "stages": [
     {
