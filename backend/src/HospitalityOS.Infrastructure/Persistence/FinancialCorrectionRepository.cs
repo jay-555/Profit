@@ -76,7 +76,7 @@ public sealed class FinancialCorrectionRepository(IConfiguration configuration) 
                 "INSERT INTO public.restaurant_financial_corrections (id,tenant_id,outlet_id,bill_id,kind,status,reason,amount_minor,order_item_id,payment_id,requested_by,operation_id,request_hash) VALUES (@id,@tenant,@outlet,@bill,@kind,'pending',@reason,@amount,@item,@payment,@actor,@op,@hash) RETURNING " + Columns,
                 ("id", id), ("bill", billId), ("kind", kind), ("reason", normalized), ("amount", amountMinor),
                 ("item", (object?)orderItemId ?? DBNull.Value), ("payment", (object?)paymentId ?? DBNull.Value),
-                ("op", operationId), ("hash", hash));
+                ("op", operationId), ("hash", hash), ("actor", actor));
             await using var created = await insert.ExecuteReaderAsync(ct);
             await created.ReadAsync(ct);
             return new CorrectionResult(201, Read(created));
@@ -96,10 +96,15 @@ public sealed class FinancialCorrectionRepository(IConfiguration configuration) 
             if (!CorrectionPolicy.CanApprove(current.RequestedBy, actor, true)) return new CorrectionResult(403, Error: "self_approval");
             await using var update = Sql(c, tx, tenant, outlet,
                 "UPDATE public.restaurant_financial_corrections SET status='approved', approved_by=@actor, approved_at=now() WHERE id=@id AND tenant_id=@tenant AND outlet_id=@outlet AND status='pending' RETURNING " + Columns,
-                ("id", correctionId));
-            await using var approved = await update.ExecuteReaderAsync(ct);
-            if (!await approved.ReadAsync(ct)) return new CorrectionResult(409, Error: "concurrent_change");
-            return new CorrectionResult(200, Read(approved));
+                ("id", correctionId), ("actor", actor));
+            CorrectionRecord record;
+            await using (var approved = await update.ExecuteReaderAsync(ct))
+            {
+                if (!await approved.ReadAsync(ct)) return new CorrectionResult(409, Error: "concurrent_change");
+                record = Read(approved);
+            }
+            await LoyaltyLedger.CorrectAsync(tx, new(tenant, outlet, actor), record.BillId, ct);
+            return new CorrectionResult(200, record);
         }, ct);
 
     private async Task<CorrectionResult> Run(Guid tenant, Guid outlet, Guid actor, string permission, Func<NpgsqlConnection, NpgsqlTransaction, Task<CorrectionResult>> work, CancellationToken ct)

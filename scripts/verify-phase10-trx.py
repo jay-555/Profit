@@ -31,6 +31,7 @@ required = {
     "StaffAcceptGuestOrdersOnceOrDeclineThemWithAReason",
     "GstinSavedFromTheTicketPrintsOnTheBillAndStaysWithIt",
     "TaggedCustomerGetsTheirBestDiscountAndItIsCheckedAgainAtIssue",
+    "SettledBillsEarnPointsOnceAndRefundsTakeThemBack",
 }
 root = ET.parse(sys.argv[1]).getroot()
 rows = root.findall(".//{*}UnitTestResult")

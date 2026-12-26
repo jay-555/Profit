@@ -9,8 +9,8 @@ import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import {
-  CUSTOMER_ALLERGY_MAX, CUSTOMER_NOTES_MAX, CUSTOMER_TAGS_PER_CUSTOMER, CustomerBillPage, CustomerEdit, CustomerProfile, CustomerScope,
-  CustomerTagRow, CustomersService, ERASE_CONFIRMATION, customerEditError, customerEditFrom, validCustomerBillPage, validCustomerProfile, validCustomerTags
+  CUSTOMER_ALLERGY_MAX, CUSTOMER_NOTES_MAX, CUSTOMER_TAGS_PER_CUSTOMER, CustomerBillPage, CustomerEdit, CustomerPointsPage, CustomerProfile, CustomerScope,
+  CustomerTagRow, CustomersService, ERASE_CONFIRMATION, customerEditError, customerEditFrom, validCustomerBillPage, validCustomerPointsPage, validCustomerProfile, validCustomerTags
 } from '../../core/tenant/customers.service';
 import { CustomerBusiness, readBusiness } from '../../core/tenant/customer-business';
 import { GstDetailsFormComponent } from '../../shared/ui/gst-details-form.component';
@@ -19,6 +19,9 @@ import { customerFailure } from './customers.component';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 'Partially paid', paid: 'Paid', void: 'Void' };
+const pointsLabel: Record<string, string> = {
+  earned: 'Earned', taken_back: 'Taken back after a void, comp or refund', used: 'Used on a bill', returned: 'Given back', erased: 'Cleared when the customer was erased'
+};
 
 @Component({
   selector: 'app-customer-profile',
@@ -141,6 +144,33 @@ const statusLabel: Record<string, string> = { issued: 'Issued', partially_paid: 
     <div><span>Last visit</span><strong>{{ p.lastVisitAt ? (p.lastVisitAt | date:'dd MMM yyyy':'+0530') : '—' }}</strong></div>
   </section>
 
+  @if (points(); as l) {
+  <section class="book-card" aria-label="Loyalty points">
+    <div class="profile-head">
+      <h2>Loyalty points</h2>
+      <strong class="points-balance">{{ l.balance }} {{ l.balance === 1 ? 'point' : 'points' }}</strong>
+    </div>
+    @if (!l.enabled) { <p class="profile-note">Points are turned off, so new bills do not add any. Turn them on in Setup, Billing &amp; Payments.</p> }
+    @if (l.balance < 0) { <p class="profile-note">A bill was refunded after its points were used. New points fill this gap first.</p> }
+    @for (e of l.entries; track $index) {
+      <div class="customer-row points-row">
+        <span>{{ pointsText(e.kind) }}@if (e.billNumber) { <small>{{ e.billNumber }}@if (e.outletName) { · {{ e.outletName }} }</small> }</span>
+        <span>{{ e.at | date:'dd MMM yyyy, h:mm a':'+0530' }}</span>
+        <span>{{ e.points > 0 ? '+' : '' }}{{ e.points }}</span>
+      </div>
+    } @empty { <p class="profile-note">No points yet. They are added when a bill is settled.</p> }
+    @if (l.offset > 0 || l.hasMore) {
+      <div class="book-actions pagination">
+        <button type="button" [disabled]="l.offset === 0 || pointsLoading()" (click)="movePoints(-1)">Newer</button>
+        <button type="button" [disabled]="!l.hasMore || pointsLoading()" (click)="movePoints(1)">Older</button>
+      </div>
+    }
+    @if (pointsError()) { <p class="desk-alert is-error" role="alert">{{ pointsError() }}</p> }
+  </section>
+  } @else if (pointsError()) {
+  <section class="book-card" aria-label="Loyalty points"><h2>Loyalty points</h2><p class="desk-alert is-error" role="alert">{{ pointsError() }}</p></section>
+  }
+
   <section class="book-card" aria-label="Favourite dishes">
     <h2>Favourite dishes</h2>
     @if (p.topDishes.length) {
@@ -234,6 +264,11 @@ export class CustomerProfileComponent {
   readonly bills = signal<CustomerBillPage | null>(null);
   readonly billsLoading = signal(false);
   readonly billsError = signal('');
+  readonly pointsLimit = 10;
+  /** Null until loaded, and while the server has no points yet, so the section stays hidden. */
+  readonly points = signal<CustomerPointsPage | null>(null);
+  readonly pointsLoading = signal(false);
+  readonly pointsError = signal('');
   readonly editing = signal(false);
   readonly form = signal<CustomerEdit>({ name: '', email: '', birthday: '', anniversary: '', notes: '', allergyNote: '' });
   readonly saving = signal(false);
@@ -241,23 +276,30 @@ export class CustomerProfileComponent {
   readonly saved = signal(false);
   private generation = 0;
   private billGeneration = 0;
+  private pointsGeneration = 0;
 
   constructor() {
     effect(() => {
       this.key();
       untracked(() => {
-        this.profile.set(null); this.bills.set(null); this.error.set(''); this.billsError.set('');
+        this.profile.set(null); this.points.set(null); this.pointsError.set(''); this.bills.set(null); this.error.set(''); this.billsError.set('');
         this.editing.set(false); this.saved.set(false); this.pickingTags.set(false); this.tagError.set(''); this.allTags.set([]);
         this.editingBusiness.set(false); this.businessError.set('');
-        void this.loadProfile(); void this.loadBills(0); void this.loadTags();
+        void this.loadProfile(); void this.loadBills(0); void this.loadPoints(0); void this.loadTags();
       });
     });
-    inject(DestroyRef).onDestroy(() => { this.generation++; this.billGeneration++; });
+    inject(DestroyRef).onDestroy(() => { this.generation++; this.billGeneration++; this.pointsGeneration++; });
   }
 
   label(status: string) { return statusLabel[status] ?? status; }
   canOpen(outletId: string) { return this.canReadBills() && this.outlets.selected()?.id === outletId; }
-  reload() { void this.loadProfile(); void this.loadBills(this.bills()?.offset ?? 0); }
+  pointsText(kind: string) { return pointsLabel[kind] ?? kind; }
+  reload() { void this.loadProfile(); void this.loadBills(this.bills()?.offset ?? 0); void this.loadPoints(this.points()?.offset ?? 0); }
+  movePoints(delta: number) {
+    const l = this.points();
+    if (!l || this.pointsLoading() || (delta > 0 && !l.hasMore)) return;
+    void this.loadPoints(Math.max(0, l.offset + delta * this.pointsLimit));
+  }
   moveBills(delta: number) {
     const b = this.bills();
     if (!b || this.billsLoading() || (delta > 0 && !b.hasMore)) return;
@@ -378,6 +420,7 @@ export class CustomerProfileComponent {
       if (seq !== this.generation) return;
       if (!validCustomerProfile(updated, p.id)) throw Error('Invalid customer');
       this.profile.set(updated); this.confirmingErase.set(false); this.editing.set(false); this.pickingTags.set(false);
+      void this.loadPoints(0);
     } catch (e) {
       if (seq !== this.generation) return;
       if (e instanceof HttpErrorResponse && e.status === 409) {
@@ -414,6 +457,19 @@ export class CustomerProfileComponent {
       this.profile.set(p); this.error.set('');
       if (refreshForm) this.form.set(customerEditFrom(p));
     } catch (e) { if (seq === this.generation) this.error.set(customerFailure(e, 'Customer')); }
+  }
+
+  private async loadPoints(offset: number) {
+    const s = this.current(), seq = ++this.pointsGeneration;
+    if (!s) return;
+    this.pointsLoading.set(true);
+    try {
+      const l = await this.service.points(s.scope, s.id, offset, this.pointsLimit);
+      if (seq !== this.pointsGeneration) return;
+      if (!validCustomerPointsPage(l, offset, this.pointsLimit)) throw Error('Invalid points');
+      this.points.set(l.ready && (l.enabled || l.balance !== 0 || l.entries.length > 0 || offset > 0) ? l : null); this.pointsError.set('');
+    } catch (e) { if (seq === this.pointsGeneration) this.pointsError.set(customerFailure(e, 'Points')); }
+    finally { if (seq === this.pointsGeneration) this.pointsLoading.set(false); }
   }
 
   private async loadBills(offset: number) {

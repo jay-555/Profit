@@ -191,6 +191,12 @@
       "files": ["customer_tag_discounts.sql"],
       "requires": ["customer-gstin"],
       "runner": "scripts/rehearse-customer-tag-discounts-ci.sh"
+    },
+    {
+      "id": "customer-loyalty",
+      "files": ["customer_loyalty.sql"],
+      "requires": ["customer-tag-discounts"],
+      "runner": "scripts/rehearse-customer-loyalty-ci.sh"
     }
   ],
   "excluded": [

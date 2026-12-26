@@ -183,6 +183,40 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
         }, ct);
     }
 
+    public Task<CustomerResult<CustomerPointsPage>> PointsAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, int offset, int limit, CancellationToken ct)
+    {
+        if (offset is < 0 or > 100000 || limit is < 1 or > 100) return Task.FromResult(new CustomerResult<CustomerPointsPage>(400, Error: "Invalid page."));
+        return RunAsync<CustomerPointsPage>(tenant, outlet, actor, Permissions.CustomersRead, false, async (c, tx) =>
+        {
+            await using (var exists = Command(c, tx, "SELECT 1 FROM public.restaurant_customers WHERE tenant_id = @tenant AND id = @customer", tenant))
+            {
+                exists.Parameters.AddWithValue("customer", customer);
+                if (await exists.ExecuteScalarAsync(ct) is null) return new(404, Error: "Customer not found.");
+            }
+            var rules = await LoyaltyLedger.ReadRulesAsync(c, tx, tenant, ct);
+            if (rules is not { Configured: true } || !await LoyaltyLedger.ReadyAsync(c, tx, ct))
+                return new(200, new(false, false, 0, [], offset, limit, false));
+            var balance = await LoyaltyLedger.BalanceAsync(c, tx, tenant, customer, ct);
+            await using var cmd = Command(c, tx, """
+                SELECT e.kind, e.points, e.at, b.bill_number, o.name
+                FROM public.customer_loyalty_entries e
+                LEFT JOIN public.restaurant_bills b ON b.id = e.bill_id AND b.tenant_id = e.tenant_id
+                LEFT JOIN public.outlets o ON o.id = e.outlet_id AND o.tenant_id = e.tenant_id
+                WHERE e.tenant_id = @tenant AND e.customer_id = @customer
+                ORDER BY e.at DESC, e.id DESC LIMIT @limit OFFSET @offset
+                """, tenant);
+            cmd.Parameters.AddWithValue("customer", customer);
+            cmd.Parameters.AddWithValue("limit", limit + 1);
+            cmd.Parameters.AddWithValue("offset", offset);
+            var rows = new List<CustomerPointsEntry>();
+            await using var rd = await cmd.ExecuteReaderAsync(ct);
+            while (await rd.ReadAsync(ct))
+                rows.Add(new(rd.GetString(0), rd.GetInt64(1), rd.GetFieldValue<DateTimeOffset>(2),
+                    rd.IsDBNull(3) ? null : rd.GetString(3), rd.IsDBNull(4) ? null : rd.GetString(4)));
+            return new(200, new(true, rules.Enabled, balance, rows.Take(limit).ToArray(), offset, limit, rows.Count > limit));
+        }, ct);
+    }
+
     public Task<CustomerResult<CustomerProfile>> UpdateAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerUpdate update, CancellationToken ct)
     {
         var (clean, error) = CustomerRules.Validate(update, DateOnly.FromDateTime(DateTime.UtcNow.AddHours(5.5)));
@@ -493,6 +527,7 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
             // Bills already issued to the business keep its GSTIN, name and address, because a tax invoice must show its buyer.
             if ((await ReadProfileAsync(c, tx, tenant, customer, ct)).Data?.Business is not null)
                 await WriteBusinessAsync(c, tx, tenant, customer, new(null, null, null), version, ct);
+            await LoyaltyLedger.EraseAsync(c, tx, tenant, customer, actor, ct);
             await using (var erase = Command(c, tx, """
                 WITH person AS (
                     SELECT phone FROM public.restaurant_customers WHERE tenant_id = @tenant AND id = @customer),

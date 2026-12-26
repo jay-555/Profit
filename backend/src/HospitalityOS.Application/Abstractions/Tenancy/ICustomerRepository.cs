@@ -40,6 +40,10 @@ public sealed record CustomerExportRow(string? Name, string Phone, string? Email
     long SpendMinor, DateTimeOffset? LastVisitAt, string Tags, bool MarketingConsent, DateTimeOffset? ConsentAt, DateTimeOffset CreatedAt);
 public sealed record CustomerBill(Guid BillId, string BillNumber, Guid OutletId, string OutletName, DateTimeOffset IssuedAt, long TotalMinor, string Status);
 public sealed record CustomerBillPage(IReadOnlyList<CustomerBill> Bills, int Offset, int Limit, bool HasMore);
+/// <summary>One change to a customer's loyalty points. Kind is earned, taken_back, used, returned or erased.</summary>
+public sealed record CustomerPointsEntry(string Kind, long Points, DateTimeOffset At, string? BillNumber, string? OutletName);
+/// <summary>Ready is false until customer_loyalty.sql is applied; the profile then hides points. The balance may be below zero.</summary>
+public sealed record CustomerPointsPage(bool Ready, bool Enabled, long Balance, IReadOnlyList<CustomerPointsEntry> Entries, int Offset, int Limit, bool HasMore);
 /// <summary>
 /// Profile fields staff may edit; every field is written, so a blank one is cleared. The phone is the customer's identity and
 /// is not edited here.
@@ -53,6 +57,7 @@ public interface ICustomerRepository
     Task<CustomerResult<CustomerPage>> ListAsync(Guid tenant, Guid outlet, Guid actor, string? query, Guid? tag, int offset, int limit, CancellationToken ct);
     Task<CustomerResult<CustomerProfile>> ProfileAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CancellationToken ct);
     Task<CustomerResult<CustomerBillPage>> BillsAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, int offset, int limit, CancellationToken ct);
+    Task<CustomerResult<CustomerPointsPage>> PointsAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, int offset, int limit, CancellationToken ct);
     Task<CustomerResult<CustomerProfile>> UpdateAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerUpdate update, CancellationToken ct);
     Task<CustomerResult<CustomerProfile>> SetTagsAsync(Guid tenant, Guid outlet, Guid actor, Guid customer, CustomerTagsUpdate update, CancellationToken ct);
     Task<CustomerResult<IReadOnlyList<CustomerTagRow>>> TagsAsync(Guid tenant, Guid outlet, Guid actor, CancellationToken ct);
