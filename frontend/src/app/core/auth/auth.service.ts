@@ -32,6 +32,8 @@ export class AuthService {
   readonly user = this._user.asReadonly();
   readonly isInitialized = this._isInitialized.asReadonly();
   readonly isAuthenticated = computed(() => !!this.staffToken() || this._session() !== null);
+  /** Signed in with an employee ID and PIN rather than an email. */
+  readonly isStaffSession = computed(() => !!this.staffToken());
 
   initialize(): Promise<void> {
     if (this.initPromise) {

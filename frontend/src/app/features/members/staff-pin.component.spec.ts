@@ -127,13 +127,28 @@ describe('Staff PIN registration dialog', () => {
     expect((fixture.nativeElement.querySelector('dialog') as HTMLDialogElement).open).toBeTrue();
   });
 
-  it('lets a manager register without loading or showing the PIN directory', async () => {
+  it('lets a manager reset the staff the server lists, without offering to change their IDs', async () => {
+    TestBed.resetTestingModule();
+    await configure();
+    fixture.componentRef.setInput('canManage', false);
+    fixture.componentRef.setInput('directory', true);
+    fixture.detectChanges();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin/roles').flush([{ id: 'waiter', label: 'Waiter' }]);
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush(
+      [{ memberId: 'm1', employeeId: 'W01', name: 'Ravi', role: 'waiter', active: true, temporary: false, email: null }]);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const buttons = [...fixture.nativeElement.querySelectorAll('article button')].map(button => (button as HTMLElement).textContent?.trim());
+    expect(buttons).toEqual(['Reset PIN']);
+  });
+
+  it('lets a manager register without showing the PIN directory on the staff list', async () => {
     TestBed.resetTestingModule();
     await configure();
     fixture.componentRef.setInput('canManage', false);
     fixture.detectChanges();
     http.expectOne(environment.apiBaseUrl + '/staff-pin/roles').flush([{ id: 'waiter', label: 'Waiter' }]);
-    http.expectNone(environment.apiBaseUrl + '/staff-pin');
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([]);
     await fixture.whenStable();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).not.toContain('PIN accounts');
@@ -146,11 +161,12 @@ describe('Staff PIN registration dialog', () => {
     const options = [...form().querySelectorAll('select[name=role] option')].map(option => option.textContent?.trim());
     expect(options).toEqual(['Choose a role', 'Waiter']);
     const pending = fixture.componentInstance.save();
-    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush({ employeeId: 'EMP00000000AA', setupCode: 'FFFF0000FFFF0000' });
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush({ employeeId: 'W04', setupCode: 'FFFF0000FFFF0000' });
+    await Promise.resolve();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([]);
     await pending;
-    http.expectNone(environment.apiBaseUrl + '/staff-pin');
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('dialog')?.textContent).toContain('EMP00000000AA');
+    expect(fixture.nativeElement.querySelector('dialog')?.textContent).toContain('W04');
   });
 
   it('shows the API message when the role list is refused', async () => {
@@ -159,6 +175,7 @@ describe('Staff PIN registration dialog', () => {
     fixture.componentRef.setInput('canManage', false);
     fixture.detectChanges();
     http.expectOne(environment.apiBaseUrl + '/staff-pin/roles').flush({ detail: 'You do not have permission.' }, { status: 403, statusText: 'Forbidden' });
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([]);
     await fixture.whenStable();
     expect(fixture.componentInstance.roles()).toEqual([]);
     expect(fixture.componentInstance.error()).toContain('permission');

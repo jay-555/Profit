@@ -107,6 +107,7 @@ interface Setup { employeeId:string; setupCode:string }
         }
       }
       <section class="book-card"><h2>PIN accounts</h2>
+        @if(!canManage()){<p class="book-note">You can reset PINs for waiters, cashiers and kitchen staff who work only at your outlets.</p>}
         @for(s of rows();track s.memberId){
           <article><div><strong>{{s.name}} · {{s.employeeId}}</strong>
             <span>{{s.role}} · {{!s.active?'Inactive':s.temporary?'Awaiting first sign-in':'Paired'}} {{s.email}}</span></div>
@@ -121,7 +122,7 @@ interface Setup { employeeId:string; setupCode:string }
   `
 })
 export class StaffPinComponent implements OnInit {
-  /** Full member managers also see and reset existing PIN accounts. */
+  /** Full member managers also choose and change employee IDs. The server decides whose PIN anyone may reset. */
   readonly canManage=input(true);
   readonly directory=input(false);
   readonly changed=output<void>();
@@ -156,7 +157,6 @@ export class StaffPinComponent implements OnInit {
     catch(e){ this.error.set(extractApiErrorMessage(e)); }
   }
   async loadDirectory(){
-    if(!this.canManage())return;
     try { this.rows.set(await firstValueFrom(this.http.get<Staff[]>(this.api))); }
     catch(e){ this.error.set(extractApiErrorMessage(e)); }
   }
@@ -173,7 +173,7 @@ export class StaffPinComponent implements OnInit {
   close(){if(this.busy())return;this.registerDialog()?.nativeElement.close();this.registerOpen.set(false);}
   finish(){this.setup.set(null);if(this.registerOpen())this.close();}
   edit(row:Staff|null){this.reset=row;this.renaming=null;this.pin='';this.error.set('');}
-  rename(row:Staff|null){this.edit(null);this.renaming=row;this.newCode=row?.employeeId??'';}
+  rename(row:Staff|null){this.edit(null);this.renaming=row;this.newCode='';}
   /** Fills in the next free ID for the role, unless someone has typed their own. */
   async suggestCode(role:string){
     if(!this.canManage() || !role || (this.employeeCode && this.employeeCode!==this.suggested))return;

@@ -11,6 +11,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { Subscription, filter, map } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
+import { ChangePinComponent } from '../auth/change-pin.component';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { PlatformSidebarMode, platformSidebarMode } from '../super-admin/platform-sidebar-mode';
@@ -44,7 +45,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
     .guest-order-alert span{min-width:0;overflow-wrap:anywhere}.guest-order-alert a{display:inline-flex;align-items:center;min-height:40px;color:inherit;text-decoration:underline}
     .outlet-prompt button{min-height:48px;flex:1 1 12rem;overflow-wrap:anywhere}`],
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent, ChangePinComponent],
   template: `
     <div
       class="platform-shell restaurant-shell"
@@ -246,6 +247,9 @@ function readSidebarChoice(): 'full' | 'rail' | null {
                 @if (tenantService.tenants().length > 1) {
                   <a class="desk-menu-row" routerLink="/select-tenant">Switch restaurant</a>
                 }
+                @if (authService.isStaffSession()) {
+                  <button type="button" class="desk-menu-row" (click)="changingPin.set(true)">Change my PIN</button>
+                }
                 <button type="button" class="desk-menu-row" (click)="logout()">Sign out</button>
               </div>
             }
@@ -289,6 +293,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
         </main>
       </div>
     </div>
+    @if (changingPin()) { <app-change-pin (closed)="changingPin.set(false)" /> }
   `,
   host: {
     '(mouseover)': 'showTip($event)',
@@ -310,7 +315,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   private destroyed = false;
   private liveWasOnline = false;
   private readonly liveAccess=inject(RealtimeAccess);
-  private readonly authService = inject(AuthService);
+  readonly authService = inject(AuthService);
   readonly tenantService = inject(TenantService);
   readonly permissionService = inject(PermissionService);
   readonly readyAlerts = inject(ReadyAlertsService);
@@ -379,6 +384,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   });
   readonly navOpen = signal(false);
   readonly accountOpen = signal(false);
+  readonly changingPin = signal(false);
   readonly tip = signal<{ text: string; top: number } | null>(null);
   /** True while the page shown is Team, Roles and permissions, or Setup. */
   readonly adminRoute = signal(isAdminUrl(this.router.url));
