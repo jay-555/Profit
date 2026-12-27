@@ -37,7 +37,7 @@ public sealed partial class TenantMembershipRepository:IEmployeeInvitationDelive
             if(await cmd.ExecuteScalarAsync(ct) is true)throw new EmployeeInvitationException(409,"Outlet access changed.");
         }
         Guid? existing=null;
-        await using(var cmd=Cmd("SELECT id FROM auth.users WHERE lower(email)=@email LIMIT 2"))
+        await using(var cmd=Cmd("SELECT id FROM hospitality_private.login_user WHERE lower(email)=@email LIMIT 2"))
         {
             cmd.Parameters.AddWithValue("email",email);
             await using var reader=await cmd.ExecuteReaderAsync(ct);
@@ -70,7 +70,7 @@ public sealed partial class TenantMembershipRepository:IEmployeeInvitationDelive
         if(sent)
         {
             await using var verify=new NpgsqlCommand("""
-                SELECT EXISTS(SELECT 1 FROM auth.users u JOIN hospitality_private.staff_invitations i
+                SELECT EXISTS(SELECT 1 FROM hospitality_private.login_user u JOIN hospitality_private.staff_invitations i
                     ON lower(u.email)=i.email WHERE u.id=@user AND i.tenant_id=@tenant AND i.id=@id)
                 """,db,tx);
             verify.Parameters.AddWithValue("user",outcome.UserId!.Value);verify.Parameters.AddWithValue("tenant",tenant);verify.Parameters.AddWithValue("id",id);

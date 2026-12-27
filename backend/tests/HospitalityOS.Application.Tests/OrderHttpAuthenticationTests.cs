@@ -699,7 +699,7 @@ public sealed class OrderHttpAuthenticationTests
         await Sql("INSERT INTO public.staff_outlet_assignments(tenant_id,member_id,outlet_id) VALUES(@t,@m,@o)",("t",tenant),("m",member),("o",outlet));
         var area=(Guid)(await Sql("INSERT INTO public.dining_areas(outlet_id,name) VALUES(@o,'HTTP area') RETURNING id",("o",outlet)))!;
         var table=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'HTTP table',4) RETURNING id",("o",outlet),("a",area)))!;
-        using var factory=new Factory(database:connection,fingerprintKey:Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)));
+        using var factory=new Factory(database:AppLogin.For(connection),fingerprintKey:Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)));
         HttpClient Client(Guid user,Guid o){
             var c=factory.CreateClient(new WebApplicationFactoryClientOptions{BaseAddress=new Uri("https://localhost"),AllowAutoRedirect=false});
             c.DefaultRequestHeaders.Authorization=new("Bearer",Token("valid",user));
@@ -1354,7 +1354,7 @@ public sealed class OrderHttpAuthenticationTests
             var table = (Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'T1',4) RETURNING id", ("o", outlet), ("a", area)))!;
             await Sql("INSERT INTO public.menu_categories(id,tenant_id,name,slug) VALUES(@id,@t,'HTTP test',@slug)", ("id", category), ("t", Tenant), ("slug", category.ToString()));
             await Sql("INSERT INTO public.menu_items(id,tenant_id,category_id,name,base_price,dietary_type) VALUES(@id,@t,@c,'Tea',100,'veg')", ("id", menu), ("t", Tenant), ("c", category));
-            using var factory = new Factory(database: connection);
+            using var factory = new Factory(database: AppLogin.For(connection));
             using var client = ScopedClient(factory);
             client.DefaultRequestHeaders.Remove("X-Outlet-Id");
             client.DefaultRequestHeaders.Add("X-Outlet-Id", outlet.ToString());
@@ -1438,7 +1438,7 @@ public sealed class OrderHttpAuthenticationTests
             var table = (Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'T1',4) RETURNING id", ("o", outlet), ("a", area)))!;
             await Sql("INSERT INTO public.menu_categories(id,tenant_id,name,slug) VALUES(@id,@t,'HTTP test',@slug)", ("id", category), ("t", Tenant), ("slug", category.ToString()));
             await Sql("INSERT INTO public.menu_items(id,tenant_id,category_id,name,base_price,dietary_type) VALUES(@id,@t,@c,'Tea',100,'veg')", ("id", menu), ("t", Tenant), ("c", category));
-            using var factory = new Factory(database: connection, realtime: true);
+            using var factory = new Factory(database: AppLogin.For(connection), realtime: true);
             using var client = ScopedClient(factory);
             client.DefaultRequestHeaders.Remove("X-Outlet-Id");
             client.DefaultRequestHeaders.Add("X-Outlet-Id", outlet.ToString());

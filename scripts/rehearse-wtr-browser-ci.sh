@@ -47,6 +47,8 @@ export Supabase__Audience=authenticated
 export Supabase__JwtSecret="$(python3 -c 'import secrets;print(secrets.token_hex(48))')"
 export WaiterOpening__FingerprintKey="$(python3 -c 'import secrets,base64;print(base64.b64encode(secrets.token_bytes(32)).decode())')"
 export ConnectionStrings__DefaultConnection='Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable'
+# The live app's limited login, switched on by rehearse-pos-security-ci.sh.
+ConnectionStrings__DefaultConnection="${ConnectionStrings__DefaultConnection/Username=postgres/Username=hospitalityos_app}"
 export Database__AutoMigrate=false Orders__Enabled=true Kot__Enabled=true OutletPricing__Enabled=true
 export Billing__SessionEstimatesEnabled=true
 export Billing__Enabled=true Billing__IssuanceEnabled=true Billing__PaymentsEnabled=true Billing__SettlementEnabled=true

@@ -14,7 +14,7 @@ public sealed class GuestOrderDeskIntegrationTests
             ?? throw new InvalidOperationException("Set disposable test connection.");
         var tenant = Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_TENANT")!);
         var owner = Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_OWNER")!);
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:DefaultConnection"] = connection }).Build();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:DefaultConnection"] = AppLogin.For(connection) }).Build();
         var codes = new TableQrRepository(configuration);
         var guests = new GuestOrderRepository(configuration);
         IGuestOrderDeskRepository desk = new OrderRepository(configuration);

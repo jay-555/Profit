@@ -16,7 +16,7 @@ public sealed class WaiterAssignmentIntegrationTests
         var owner = Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_OWNER")!);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["ConnectionStrings:DefaultConnection"] = connection
+            ["ConnectionStrings:DefaultConnection"] = AppLogin.For(connection)
         }).Build();
         var dining = new LiveDiningRepository(config);
         var tickets = new OrderRepository(config);

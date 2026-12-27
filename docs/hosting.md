@@ -20,9 +20,25 @@ Use the anon or publishable key from Supabase, Project Settings, API keys. Every
 | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `true`, only when the host or a proxy in front adds `X-Forwarded-For` and the container cannot be reached directly |
 | `Billing__…`, `WaiterOpening__FingerprintKey` and others in use | The same values as today. `dotnet user-secrets list` in `backend/src/HospitalityOS.Api` shows them; write each `:` as `__` |
 
+Limited database login, further down, has a safer user name for the connection.
+
 The image leaves out `appsettings.Development.json`, so anything set only there, such as table billing for an outlet, needs its own setting.
 
 Without the forwarded headers setting, the server sees every visitor as the proxy, and all devices share one limit of 30 staff PIN sign-ins a minute.
+
+## Limited database login
+
+The app can connect as `hospitalityos_app` in place of `postgres`. That login reads and writes the app's data but owns no table, so someone who gets hold of the server cannot take the locks off the activity log or change the database's structure. Move to it once everything else works:
+
+1. Run `scripts/app-login-check.sql`, the migration `20261231000005_limited_app_login.sql`, `scripts/app-login-verify.sql` and `scripts/app-login-enable.sql` in the Supabase SQL editor. The last one shows the password once.
+2. In `ConnectionStrings__DefaultConnection`, change `Username=postgres.<project>` to `Username=hospitalityos_app.<project>` and put in the new password. Keep the old line somewhere safe. Restart the app outside service hours.
+3. Sign in, take an order, bill it and settle it.
+
+To go back, put the old line back and restart. Nothing else depends on it.
+
+- Run database updates as `postgres`, in the SQL editor as usual. `Database__AutoMigrate` does not work with this login.
+- Tables added later work by themselves. `scripts/app-login-verify.sql` checks that.
+- Keep the `postgres` password off the server after the change.
 
 ## Copy of the activity log's seals
 

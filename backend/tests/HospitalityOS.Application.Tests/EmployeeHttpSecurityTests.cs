@@ -28,7 +28,7 @@ public sealed class EmployeeHttpSecurityTests
                 ["Supabase:Audience"]="authenticated",
                 ["Supabase:JwtSecret"]=Secret,
                 ["Database:AutoMigrate"]="false",
-                ["ConnectionStrings:DefaultConnection"]=connection,
+                ["ConnectionStrings:DefaultConnection"]=AppLogin.For(connection),
                 ["EmployeeInvitations:IntentEnabled"]=enabled.ToString(),
                 ["EmployeeInvitations:AcceptanceEnabled"]=enabled.ToString(),
                 ["EmployeeInvitations:DeliveryEnabled"]="false"

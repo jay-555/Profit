@@ -52,7 +52,7 @@ public sealed class WaiterOpeningActivationRehearsalTests
         }
         var a=await Table(outlet);var b=await Table(outlet);var c=await Table(outlet);var d=await Table(outlet);var foreign=await Table(other);
         var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
-            ["ConnectionStrings:DefaultConnection"]=connection,
+            ["ConnectionStrings:DefaultConnection"]=AppLogin.For(connection),
             ["WaiterOpening:FingerprintKey"]=Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
         }).Build();
         var repo=new LiveDiningRepository(config);

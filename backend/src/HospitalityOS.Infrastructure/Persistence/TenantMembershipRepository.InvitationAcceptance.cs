@@ -18,9 +18,9 @@ public sealed partial class TenantMembershipRepository : IEmployeeInvitationAcce
         await using var db=new NpgsqlConnection(_connectionString);await db.OpenAsync(ct);
         await using var cmd=new NpgsqlCommand($"""
             SELECT i.id,t.name,i.role_key,i.state,i.version,i.expires_at,
-                COALESCE(u.encrypted_password,'')=''
+                NOT u.has_password
             FROM hospitality_private.staff_invitations i
-            JOIN auth.users u ON u.id=i.resolved_user_id
+            JOIN hospitality_private.login_user u ON u.id=i.resolved_user_id
             JOIN public.tenants t ON t.id=i.tenant_id AND t.is_active
             WHERE {RecipientFilter} AND
               ((i.state='invited' AND i.delivery_state='sent' AND i.expires_at>now()) OR i.state='accepted')
@@ -45,7 +45,7 @@ public sealed partial class TenantMembershipRepository : IEmployeeInvitationAcce
         Guid tenant;
         await using(var cmd=Cmd($"""
             SELECT i.tenant_id FROM hospitality_private.staff_invitations i
-            JOIN auth.users u ON u.id=i.resolved_user_id WHERE {RecipientFilter}
+            JOIN hospitality_private.login_user u ON u.id=i.resolved_user_id WHERE {RecipientFilter}
             """))
         {
             if(await cmd.ExecuteScalarAsync(ct) is not Guid found)
@@ -58,9 +58,9 @@ public sealed partial class TenantMembershipRepository : IEmployeeInvitationAcce
         await using(var cmd=Cmd($"""
             SELECT i.invited_by,i.role_id,i.role_revision,i.role_key,i.state,i.version,
                 i.delivery_state='sent' AND i.expires_at>clock_timestamp(),
-                COALESCE(u.encrypted_password,'')=''
-            FROM hospitality_private.staff_invitations i JOIN auth.users u ON u.id=i.resolved_user_id
-            WHERE {RecipientFilter} AND i.tenant_id=@tenant FOR UPDATE OF i FOR SHARE OF u
+                NOT u.has_password
+            FROM hospitality_private.staff_invitations i JOIN hospitality_private.login_user u ON u.id=i.resolved_user_id
+            WHERE {RecipientFilter} AND i.tenant_id=@tenant FOR UPDATE OF i
             """))
         {
             cmd.Parameters.AddWithValue("tenant",tenant);

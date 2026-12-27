@@ -16,7 +16,7 @@ public sealed class KotDispatchIntegrationTests
         Assert.Equal(connection,Environment.GetEnvironmentVariable("HOS_ORDER_TEST_CONNECTION"));
         var tenant=Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_TENANT")!);
         var actor=Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_OWNER")!);
-        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["ConnectionStrings:DefaultConnection"]=connection}).Build();
+        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["ConnectionStrings:DefaultConnection"]=AppLogin.For(connection)}).Build();
         var dining=new LiveDiningRepository(config);
         var orders=new OrderRepository(config);
         var kot=new KotRepository(config);

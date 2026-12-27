@@ -20,7 +20,7 @@ public sealed class StaffPinSelfServiceIntegrationTests
     {
         var connection=Environment.GetEnvironmentVariable("HOS_LIVE_TEST_CONNECTION")??throw new InvalidOperationException("Disposable connection required.");
         await using var factory=new NpgsqlDbConnectionFactory(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
-            ["ConnectionStrings:DefaultConnection"]=connection
+            ["ConnectionStrings:DefaultConnection"]=AppLogin.For(connection)
         }).Build());
         await using var db=new NpgsqlConnection(connection);await db.OpenAsync();
         async Task<object?> Sql(string sql,params (string,object)[] args)

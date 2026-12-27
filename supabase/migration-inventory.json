@@ -32,7 +32,8 @@
     "20261231000001_audit_log.sql",
     "20261231000002_audit_settings_and_menu.sql",
     "20261231000003_audit_money_and_orders.sql",
-    "20261231000004_audit_seals_and_export.sql"
+    "20261231000004_audit_seals_and_export.sql",
+    "20261231000005_limited_app_login.sql"
   ],
   "stages": [
     {
