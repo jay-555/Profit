@@ -372,10 +372,6 @@
         </div>
       </div>
 
-      @if (formErrorMessage()) {
-        <div class="desk-alert is-error" role="alert">{{ formErrorMessage() }}</div>
-      }
-
       <form (ngSubmit)="saveItem()" class="desk-form">
         <div class="editor-grid">
           <label>
@@ -646,6 +642,9 @@
           }
         </div>
 
+        @if (formErrorMessage()) {
+          <div class="desk-alert is-error" role="alert">{{ formErrorMessage() }}</div>
+        }
         <div class="desk-form-actions">
           <button type="button" class="pill-btn" (click)="requestCloseItemDrawer()">Cancel</button>
           <button type="submit" class="book-primary" [disabled]="store.saving()">

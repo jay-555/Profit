@@ -23,7 +23,7 @@ import { MenuItem } from './models/menu.models';
         @for (group of groups(); track group.category) {
           <strong>{{ group.category }}</strong>
           @for (dish of group.dishes; track dish.id) {
-            <label class="inline-check">
+            <label class="desk-checkbox">
               <input type="checkbox" [checked]="chosen().has(dish.id)" [disabled]="disabled()" (change)="toggle(dish.id)" /> {{ dish.name }}
             </label>
           }
@@ -42,7 +42,7 @@ import { MenuItem } from './models/menu.models';
     .picker-bar button { white-space: nowrap; min-height: 44px; }
     .picker-list { display: grid; max-height: 280px; overflow: auto; padding: 4px 12px; border: 1px solid var(--border-hairline); border-radius: var(--radius-md); }
     .picker-list strong { margin-top: 10px; font-size: 13px; }
-    .picker-list label { min-height: 44px; overflow-wrap: anywhere; }
+    .picker-list label { min-height: 44px; align-content: center; overflow-wrap: anywhere; }
   `]
 })
 export class DishPickerComponent {

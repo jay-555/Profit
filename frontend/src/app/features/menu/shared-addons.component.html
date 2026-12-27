@@ -73,7 +73,7 @@
               <option value="vegan">Vegan</option>
             </select>
           </label>
-          <label class="inline-check"><input type="checkbox" [name]="'optionStock' + i" [(ngModel)]="option.isAvailable" [disabled]="saving()" /> In stock</label>
+          <label class="desk-checkbox"><input type="checkbox" [name]="'optionStock' + i" [(ngModel)]="option.isAvailable" [disabled]="saving()" /> In stock</label>
           <button type="button" class="ui-button" [attr.aria-label]="'Remove ' + (option.name || 'add-on ' + (i + 1))" [disabled]="saving()" (click)="removeOption(i)">Remove</button>
         </fieldset>
       }

@@ -58,7 +58,7 @@
       <fieldset class="extras-days">
         <legend>Days</legend>
         @for (entry of week; track entry.day) {
-          <label class="inline-check"><input type="checkbox" [checked]="menu.days.has(entry.day)" [disabled]="saving()" (change)="toggleDay(menu, entry.day)" /> {{ entry.name }}</label>
+          <label class="desk-checkbox"><input type="checkbox" [checked]="menu.days.has(entry.day)" [disabled]="saving()" (change)="toggleDay(menu, entry.day)" /> {{ entry.name }}</label>
         }
       </fieldset>
       <app-dish-picker heading="Dishes on this menu" hint="These dishes can be ordered only while this menu, or another one they are on, is running." [dishes]="dishes()"
