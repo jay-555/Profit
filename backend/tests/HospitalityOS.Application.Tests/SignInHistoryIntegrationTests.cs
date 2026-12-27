@@ -30,7 +30,7 @@ public sealed class SignInHistoryIntegrationTests
             builder.UseEnvironment("Testing");
             var settings=new Dictionary<string,string?>{
                 ["Supabase:Url"]="https://fixture.invalid",["Supabase:Audience"]="authenticated",["Supabase:JwtSecret"]=Key,
-                ["Database:AutoMigrate"]="false",["ConnectionStrings:DefaultConnection"]=connection
+                ["Database:AutoMigrate"]="false",["ConnectionStrings:DefaultConnection"]=AppLogin.For(connection)
             };
             foreach(var entry in settings)builder.UseSetting(entry.Key,entry.Value);
             builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(settings));

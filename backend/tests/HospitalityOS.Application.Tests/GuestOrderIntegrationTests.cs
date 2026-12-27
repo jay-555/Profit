@@ -16,7 +16,7 @@ public sealed class GuestOrderIntegrationTests
         var owner = Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_OWNER")!);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["ConnectionStrings:DefaultConnection"] = connection,
+            ["ConnectionStrings:DefaultConnection"] = AppLogin.For(connection),
             ["OutletPricing:Enabled"] = "true"
         }).Build();
         var codes = new TableQrRepository(configuration);

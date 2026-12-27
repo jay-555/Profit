@@ -29,7 +29,7 @@ public class InventoryIntegrationTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ConnectionStrings:DefaultConnection"] = connectionString
+                ["ConnectionStrings:DefaultConnection"] = AppLogin.For(connectionString)
             })
             .Build();
 

@@ -23,7 +23,7 @@ public sealed class StaffTillIntegrationTests
             var settings=new Dictionary<string,string?>{
                 ["Supabase:Url"]="https://fixture.invalid",["Supabase:Audience"]="authenticated",
                 ["Supabase:JwtSecret"]="fixture-only-signing-key-never-use-in-production-123456789",
-                ["Database:AutoMigrate"]="false",["ConnectionStrings:DefaultConnection"]=connection,
+                ["Database:AutoMigrate"]="false",["ConnectionStrings:DefaultConnection"]=AppLogin.For(connection),
                 ["SharedTill:Enabled"]=tills?"true":"false"
             };
             foreach(var entry in settings)builder.UseSetting(entry.Key,entry.Value);

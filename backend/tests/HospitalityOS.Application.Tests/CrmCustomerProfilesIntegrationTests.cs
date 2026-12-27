@@ -16,7 +16,7 @@ public sealed class CrmCustomerProfilesIntegrationTests
             ?? throw new InvalidOperationException("Set disposable test connection.");
         var tenant=Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_TENANT")!);
         var owner=Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_OWNER")!);
-        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["ConnectionStrings:DefaultConnection"]=connection}).Build();
+        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["ConnectionStrings:DefaultConnection"]=AppLogin.For(connection)}).Build();
         var dining=new LiveDiningRepository(config);
         var orders=new OrderRepository(config);
         IDiningTicketRepository tickets=orders;

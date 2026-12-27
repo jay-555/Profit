@@ -25,7 +25,7 @@ public sealed partial class PlatformAdminRepository
             tm.user_id,
             COALESCE(
                 NULLIF(p.full_name, ''),
-                NULLIF(u.raw_user_meta_data ->> 'full_name', ''),
+                NULLIF(u.full_name, ''),
                 split_part(COALESCE(NULLIF(p.email, ''), u.email, ''), '@', 1)
             ) AS display_name,
             COALESCE(NULLIF(p.email, ''), u.email, '') AS email,
@@ -42,7 +42,7 @@ public sealed partial class PlatformAdminRepository
         FROM public.tenant_members tm
         INNER JOIN public.tenants t ON t.id = tm.tenant_id
         LEFT JOIN public.profiles p ON p.id = tm.user_id
-        LEFT JOIN auth.users u ON u.id = tm.user_id
+        LEFT JOIN hospitality_private.login_user u ON u.id = tm.user_id
         WHERE {membership} AND (@membership IS NULL OR tm.id = @membership)
         ORDER BY tm.created_at DESC;
         """;
@@ -72,7 +72,7 @@ public sealed partial class PlatformAdminRepository
             SELECT a.created_at, COALESCE(NULLIF(p.full_name, ''), NULLIF(p.email, ''), u.email), a.details::text
             FROM public.tenant_role_audit a
             LEFT JOIN public.profiles p ON p.id = a.actor_id
-            LEFT JOIN auth.users u ON u.id = a.actor_id
+            LEFT JOIN hospitality_private.login_user u ON u.id = a.actor_id
             WHERE a.tenant_id = @tenant AND a.action = @action AND a.target = @target
             ORDER BY a.id DESC
             LIMIT 50;

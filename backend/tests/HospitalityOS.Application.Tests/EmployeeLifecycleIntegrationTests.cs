@@ -13,7 +13,7 @@ public sealed class EmployeeLifecycleIntegrationTests
     {
         var connection=Environment.GetEnvironmentVariable("HOS_LIVE_TEST_CONNECTION")??throw new InvalidOperationException("Disposable connection required.");
         var repo=new TenantMembershipRepository(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
-            ["ConnectionStrings:DefaultConnection"]=connection
+            ["ConnectionStrings:DefaultConnection"]=AppLogin.For(connection)
         }).Build());
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var ct=timeout.Token;

@@ -235,7 +235,7 @@ public sealed class AuditLogRepository(IDbConnectionFactory db) : IAuditLogRepos
     public Task RecordFailedPasswordAsync(string email, string? device, CancellationToken ct = default) =>
         ExecuteAsync("""
             WITH person AS (
-                SELECT u.id FROM auth.users u WHERE lower(u.email) = lower(@email)
+                SELECT u.id FROM hospitality_private.login_user u WHERE lower(u.email) = lower(@email)
                   AND (SELECT count(DISTINCT e.at) FROM hospitality_private.audit_event e
                        WHERE e.actor_id = u.id AND e.action = 'sign_in.wrong_password' AND e.at > now() - interval '1 hour') < 10
                 LIMIT 1),

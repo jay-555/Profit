@@ -20,7 +20,7 @@ public sealed class OrderTransactionIntegrationTests
         var connection=Environment.GetEnvironmentVariable("HOS_ORDER_TEST_CONNECTION")??throw new InvalidOperationException("Set disposable connection.");
         var tenant=Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_TENANT")!);
         var actor=Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_OWNER")!);
-        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["ConnectionStrings:DefaultConnection"]=connection}).Build();
+        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["ConnectionStrings:DefaultConnection"]=AppLogin.For(connection)}).Build();
         var orders=new OrderRepository(config);
         var dining=new LiveDiningRepository(config);
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(120));
@@ -203,7 +203,7 @@ public sealed class OrderTransactionIntegrationTests
             // Optional second gate: both pending override schemas must be installed in the disposable DB.
             if(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_OUTLET_PRICING")=="YES"){
                 var enabledConfig=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
-                    ["ConnectionStrings:DefaultConnection"]=connection,["OutletPricing:Enabled"]="true"}).Build();
+                    ["ConnectionStrings:DefaultConnection"]=AppLogin.For(connection),["OutletPricing:Enabled"]="true"}).Build();
                 var priced=new OrderRepository(enabledConfig);
                 var variants=new OutletVariantRepository(enabledConfig);
                 var modifiers=new OutletModifierRepository(enabledConfig);

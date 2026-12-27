@@ -94,6 +94,7 @@ jobs:
           HOS_LIVE_TEST_DISPOSABLE: YES
           HOS_ORDER_TEST_CONNECTION: Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable
           HOS_LIVE_TEST_CONNECTION: Host=127.0.0.1;Port=54322;Database=postgres;Username=postgres;Password=postgres;SSL Mode=Disable
+          HOS_APP_LOGIN: postgres
           HOS_ORDER_TEST_TENANT: 10000000-0000-0000-0000-000000000001
           HOS_LIVE_TEST_TENANT: 10000000-0000-0000-0000-000000000001
           HOS_ORDER_TEST_OWNER: 20000000-0000-0000-0000-000000000001

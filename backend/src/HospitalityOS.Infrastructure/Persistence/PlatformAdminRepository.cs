@@ -106,8 +106,8 @@ public sealed partial class PlatformAdminRepository : IPlatformAdminRepository
         CancellationToken cancellationToken = default)
     {
         const string sql = """
-            SELECT id, COALESCE(email, ''), raw_user_meta_data ->> 'full_name', created_at
-            FROM auth.users
+            SELECT id, COALESCE(email, ''), full_name, created_at
+            FROM hospitality_private.login_user
             WHERE LOWER(email) = LOWER(@email)
             LIMIT 1;
             """;
@@ -149,7 +149,7 @@ public sealed partial class PlatformAdminRepository : IPlatformAdminRepository
         const string syncProfileSql = """
             INSERT INTO public.profiles (id, email, full_name)
             SELECT id, COALESCE(email, ''), NULLIF(@fullName, '')
-            FROM auth.users
+            FROM hospitality_private.login_user
             WHERE id = @userId
             ON CONFLICT (id) DO UPDATE
             SET email = EXCLUDED.email,

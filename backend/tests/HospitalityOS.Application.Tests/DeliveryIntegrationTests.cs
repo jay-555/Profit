@@ -16,7 +16,7 @@ public class DeliveryIntegrationTests
         var tenant = Guid.Parse(Environment.GetEnvironmentVariable("HOS_LIVE_TEST_TENANT")!);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["ConnectionStrings:DefaultConnection"] = connection
+            ["ConnectionStrings:DefaultConnection"] = AppLogin.For(connection)
         }).Build();
         var repo = new LiveDiningRepository(config);
         var orders = new OrderRepository(config);
