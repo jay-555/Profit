@@ -3,6 +3,8 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
+  BulkAddDish,
+  BulkAddDishesResult,
   KitchenStation,
   MenuAvailabilityLog,
   MenuCategory,
@@ -69,6 +71,13 @@ export class MenuApiService {
     const params = new HttpParams().set('leaveDishesWithoutStation', leaveDishesWithoutStation);
     return firstValueFrom(
       this.http.delete<void>(`${this.tenantBaseUrl}/kitchen-stations/${stationId}`, { params })
+    );
+  }
+
+  /** Saves every dish or none. With checkOnly nothing is saved. */
+  bulkAddDishes(dishes: BulkAddDish[], checkOnly: boolean): Promise<BulkAddDishesResult> {
+    return firstValueFrom(
+      this.http.post<BulkAddDishesResult>(`${this.tenantBaseUrl}/menu/items/bulk`, { dishes, checkOnly })
     );
   }
 

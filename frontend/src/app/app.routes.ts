@@ -285,6 +285,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/menu/outlet-pricing.component').then(m => m.OutletPricingComponent)
       },
       {
+        path: 'menu/bulk-add',
+        canActivate: [permissionGuard(DESK_ACCESS.menuSettings), setupRequiredGuard],
+        loadComponent: () => import('./features/menu/bulk-add.component').then((m) => m.BulkAddComponent)
+      },
+      {
         path: 'menu/settings',
         canActivate: [permissionGuard(DESK_ACCESS.menuSettings), setupRequiredGuard],
         data: { menuSettings: true },

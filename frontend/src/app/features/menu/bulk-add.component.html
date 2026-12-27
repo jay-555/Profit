@@ -1,0 +1,114 @@
+<div class="book-page">
+  <header class="book-bar">
+    <div>
+      <p class="book-kicker">Menu</p>
+      <h1 class="book-title">Bulk add dishes</h1>
+    </div>
+    <div class="book-actions">
+      <button type="button" (click)="downloadTemplate()">Download template</button>
+      <a routerLink="/menu">Back to Menu</a>
+    </div>
+  </header>
+
+  @if (store.loading()) {
+    <app-page-state kind="loading" heading="Loading your menu…" />
+  } @else if (store.loadError()) {
+    <app-page-state kind="error" heading="Unable to load menu" [detail]="store.loadError()!" actionLabel="Try again" (action)="store.loadAll()" />
+  } @else {
+    @if (error()) { <div class="desk-alert is-error" role="alert">{{ error() }}</div> }
+    @if (savedMessage()) {
+      <div class="desk-alert is-info" role="status">{{ savedMessage() }} <a routerLink="/menu">See the menu</a></div>
+    }
+
+    <section class="book-card desk-form">
+      <p class="book-note">
+        Upload a CSV file, or copy rows from Excel or Google Sheets with their column names and paste them. Petpooja's menu file works too.
+        For a dish with variants or add-ons, repeat its row once for each.
+      </p>
+      <div class="bulk-inputs">
+        <label>
+          CSV file
+          <input #file class="desk-input" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls" [disabled]="busy()" (change)="chooseFile(file)" />
+        </label>
+        @if (stations().length > 0) {
+          <label>
+            Kitchen station for rows without one
+            <select class="desk-input" [ngModel]="defaultStationId()" (ngModelChange)="chooseStation($event)" [disabled]="busy()">
+              <option [ngValue]="null">None chosen</option>
+              @for (station of stations(); track station.id) {
+                <option [ngValue]="station.id">{{ stationLabel(station) }}</option>
+              }
+            </select>
+          </label>
+        }
+      </div>
+      <label>
+        Rows
+        <textarea class="desk-input bulk-text" rows="8" spellcheck="false" [disabled]="busy()" [ngModel]="text()" (ngModelChange)="editText($event)"
+          placeholder="Category, Name, Type, Price"></textarea>
+      </label>
+      <div class="desk-form-actions">
+        <button type="button" [class]="checked() ? 'pill-btn' : 'book-primary'" [disabled]="busy() || !text().trim()" (click)="check()">
+          {{ busy() && !checked() ? 'Checking…' : 'Check rows' }}
+        </button>
+      </div>
+    </section>
+
+    @if (checked(); as list) {
+      <section class="bulk-result" aria-labelledby="bulk-result-title">
+        <div class="book-bar">
+          <div>
+            <h2 id="bulk-result-title">
+              @if (problemCount() > 0) { {{ problemCount() }} of {{ list.dishes.length }} dishes need fixing } @else { {{ list.dishes.length }} dishes ready to add }
+            </h2>
+            @if (problemCount() > 0) { <p class="book-note">Nothing is saved until every row is right. Fix the rows above, then check again.</p> }
+            @if (list.newCategories.length > 0) { <p class="book-note">New categories: {{ list.newCategories.join(', ') }}</p> }
+            @if (list.ignoredColumns.length > 0) {
+              <p class="book-note">Not added from your file: {{ list.ignoredColumns.join(', ') }}. Dishes without a tax category use "food".</p>
+            }
+          </div>
+          <div class="book-actions">
+            <label class="inline-check">
+              <input type="checkbox" [ngModel]="onlyProblems()" (ngModelChange)="onlyProblems.set($event)" /> Only problems and warnings
+            </label>
+            <button type="button" class="book-primary" [disabled]="busy() || problemCount() > 0" (click)="save()">
+              {{ busy() ? 'Adding…' : 'Add ' + list.dishes.length + (list.dishes.length === 1 ? ' dish' : ' dishes') }}
+            </button>
+          </div>
+        </div>
+        <div class="book-table-wrap">
+          <table class="book-table">
+            <thead>
+              <tr><th>Row</th><th>Dish</th><th>Category</th><th>Price</th><th>Variants</th><th>Add-ons</th><th>Station</th><th>Tax</th></tr>
+            </thead>
+            <tbody>
+              @for (entry of visibleDishes(); track entry.row) {
+                <tr>
+                  <td>{{ entry.row }}</td>
+                  <td class="bulk-dish">
+                    <strong>{{ entry.dish.name || 'No name' }}</strong>
+                    @if (entry.problems.length === 0) { <small class="book-muted bulk-type">{{ entry.dish.dietaryType.replace('_', '-') }}</small> }
+                    @for (problem of entry.problems; track $index) { <p class="bulk-problem">{{ problem }}</p> }
+                    @if (entry.warning) { <p class="bulk-warning">{{ entry.warning }}</p> }
+                  </td>
+                  <td>{{ entry.categoryName }}</td>
+                  <td>{{ entry.dish.basePrice | number: '1.2-2' }}</td>
+                  <td>@for (variant of entry.dish.variants; track $index) { <div>{{ variant.name }} {{ variant.price | number: '1.2-2' }}</div> }</td>
+                  <td>
+                    @for (group of entry.dish.modifierGroups; track $index) {
+                      <div>{{ group.name }}: @for (option of group.options; track $index; let last = $last) { {{ option.name }} {{ option.price | number: '1.2-2' }}{{ last ? '' : ', ' }} }</div>
+                    }
+                  </td>
+                  <td>{{ stationNameById(entry.dish.stationId) }}</td>
+                  <td>{{ entry.dish.taxCategory }}</td>
+                </tr>
+              } @empty {
+                <tr><td colspan="8" class="book-muted">No problems or warnings.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+  }
+</div>

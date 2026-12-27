@@ -34,6 +34,18 @@ export interface UpsertKitchenStationRequest {
   isActive: boolean;
 }
 
+export interface BulkAddDish {
+  row: number;
+  categoryName: string;
+  dish: UpsertMenuItemRequest;
+}
+
+export interface BulkAddDishesResult {
+  savedCount: number;
+  newCategories: string[];
+  problems: { row: number; message: string }[];
+}
+
 /** A tax category a dish can use, with the outlets that have no approved tax rule for it. */
 export interface MenuTaxCategory {
   name: string;

@@ -34,6 +34,7 @@
 
       @if (store.canManageMenu()) {
         <a routerLink="/menu/settings">Menu Settings</a>
+        <a routerLink="/menu/bulk-add">Bulk add</a>
         <button type="button" class="book-primary" (click)="openNewItemDrawer()" [disabled]="store.loading() || !!store.loadError() || store.saving()">
           + New Dish
         </button>
