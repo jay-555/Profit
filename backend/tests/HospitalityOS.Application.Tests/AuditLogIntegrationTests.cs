@@ -5,9 +5,12 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using HospitalityOS.Application.Abstractions.Audit;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 using Xunit;
@@ -21,7 +24,19 @@ public sealed class AuditLogIntegrationTests
     private const string Mine="/api/tenants/current/audit-log";
     private const string All="/api/admin/audit-log";
 
-    private sealed class Factory(string connection):WebApplicationFactory<Program>
+    /// <summary>Stands in for the bucket: the first copy of a day is the one that counts.</summary>
+    private sealed class Copies:ISealCopies
+    {
+        public readonly Dictionary<DateOnly,IReadOnlyList<SealMark>> Days=[];
+        public bool Down;
+        public bool IsOn=>true;
+        public Task<bool> HasAsync(DateOnly day,CancellationToken ct=default)=>Task.FromResult(Days.ContainsKey(day));
+        public Task SaveAsync(DateOnly day,IReadOnlyList<SealMark> seals,CancellationToken ct=default){Days.TryAdd(day,seals);return Task.CompletedTask;}
+        public Task<IReadOnlyDictionary<DateOnly,IReadOnlyList<SealMark>>> ReadAsync(CancellationToken ct=default)=>
+            Down?throw new HttpRequestException("Fixture is down"):Task.FromResult<IReadOnlyDictionary<DateOnly,IReadOnlyList<SealMark>>>(Days);
+    }
+
+    private sealed class Factory(string connection,ISealCopies? copies=null):WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -32,6 +47,7 @@ public sealed class AuditLogIntegrationTests
             };
             foreach(var entry in settings)builder.UseSetting(entry.Key,entry.Value);
             builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(settings));
+            if(copies is not null)builder.ConfigureTestServices(services=>services.AddSingleton(copies));
         }
     }
 
@@ -458,5 +474,127 @@ public sealed class AuditLogIntegrationTests
         Assert.Equal("Chitra|5|2|7550|0|0|1",(await People($"{Mine}/people?from={from:yyyy-MM-dd}",owner))[0]);
         Assert.Equal(["Chitra|4|2|7550|0|0|1","Lata|0|0|0|1|9000|0","Sam|1|0|0|0|0|0"],await People($"{All}/people?tenantId={tenant}",super));
         Assert.Equal(HttpStatusCode.BadRequest,(await Send(HttpMethod.Get,Mine+"/people?from=2026-02-02&to=2026-02-01",owner)).StatusCode);
+    }
+
+    [InventoryIntegrationFact]
+    public async Task A_check_names_what_was_altered_and_downloads_are_recorded()
+    {
+        var connection=Environment.GetEnvironmentVariable("HOS_LIVE_TEST_CONNECTION")??throw new InvalidOperationException("Disposable connection required.");
+        await using var db=new NpgsqlConnection(connection);await db.OpenAsync();
+        Guid tenant=Guid.NewGuid(),north=Guid.NewGuid(),south=Guid.NewGuid();
+        Guid super=Guid.NewGuid(),owner=Guid.NewGuid(),admin=Guid.NewGuid(),lead=Guid.NewGuid();
+        async Task<object?> Sql(string sql,params (string,object)[] args)
+        {
+            await using var cmd=new NpgsqlCommand(sql,db);
+            foreach(var (key,value) in args.Append(("tenant",tenant)).Append(("north",north)).Append(("south",south)))cmd.Parameters.AddWithValue(key,value);
+            return await cmd.ExecuteScalarAsync();
+        }
+        await Sql("""
+            INSERT INTO public.tenants(id,name,slug) VALUES(@tenant,'Seal Test',@slug);
+            INSERT INTO public.outlets(id,tenant_id,name) VALUES(@north,@tenant,'North'),(@south,@tenant,'South');
+            """,("slug","seal-"+tenant.ToString("N")));
+        foreach(var (user,name,role) in new[]{(super,"Sam",""),(owner,"Omar","owner"),(admin,"Asha","admin"),(lead,"Lata","manager")})
+            await Sql("""
+                INSERT INTO auth.users(id,email) VALUES(@id,@email);
+                INSERT INTO public.profiles(id,email,full_name) VALUES(@id,@email,@name) ON CONFLICT (id) DO UPDATE SET full_name=excluded.full_name;
+                INSERT INTO public.platform_admins(user_id) SELECT @id WHERE @role='';
+                INSERT INTO public.tenant_members(tenant_id,user_id,role) SELECT @tenant,@id,@role WHERE @role<>'';
+                INSERT INTO public.staff_outlet_assignments(tenant_id,member_id,outlet_id) SELECT tenant_id,id,@north FROM public.tenant_members WHERE user_id=@id AND role='manager';
+                INSERT INTO public.tenant_permission_overrides(member_id,permission_key,allowed) SELECT id,'audit:export',true FROM public.tenant_members WHERE user_id=@id AND role='manager';
+                """,("id",user),("email",user.ToString("N")+"@example.invalid"),("name",name),("role",role));
+        async Task<long> Did(Guid outlet)
+        {
+            await Sql("""
+                SELECT hospitality_private.write_audit('money','refund.approved',@tenant,@outlet,'member',@owner,p_details=>'{"amountMinor":9000}')
+                """,("outlet",outlet),("owner",owner));
+            return (long)(await Sql("SELECT max(id) FROM hospitality_private.audit_event WHERE tenant_id=@tenant"))!;
+        }
+        var refund=await Did(north);
+        await Did(south);
+
+        var copies=new Copies();
+        await using var factory=new Factory(connection,copies);
+        using var client=factory.CreateClient(new WebApplicationFactoryClientOptions{BaseAddress=new Uri("https://localhost"),AllowAutoRedirect=false});
+        async Task<(HttpStatusCode Status,JsonElement Body)> Post(string path,Guid user)
+        {
+            var request=new HttpRequestMessage(HttpMethod.Post,path);
+            request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",Jwt(user,Guid.NewGuid().ToString()));
+            if(user!=super)request.Headers.Add("X-Tenant-Id",tenant.ToString());
+            var response=await client.SendAsync(request);
+            var text=await response.Content.ReadAsStringAsync();
+            return (response.StatusCode,text.StartsWith('[')||text.StartsWith('{')?JsonDocument.Parse(text).RootElement:default);
+        }
+        // Each problem as its kind and entry, after checking that the count agrees.
+        async Task<string[]> Check(string path,Guid user)
+        {
+            var (status,body)=await Post(path,user);
+            Assert.True(status==HttpStatusCode.OK,body.ToString());
+            var problems=body.GetProperty("problems").EnumerateArray().Select(p=>p.GetProperty("kind").GetString()+" "+p.GetProperty("entryId")).ToArray();
+            Assert.Equal(problems.Length,body.GetProperty("problemCount").GetInt32());
+            return problems;
+        }
+        async Task<string> Newest(string action)=>(string)(await Sql("""
+            SELECT concat_ws('|',e.actor_name,e.outlet_name,e.details->>'rowCount',e.details->>'problems') FROM hospitality_private.audit_event e
+            WHERE e.tenant_id=@tenant AND e.action=@action ORDER BY e.id DESC LIMIT 1
+            """,("action",action))??"none");
+
+        // Untouched: every entry is sealed and nothing is wrong. The check is itself an entry.
+        Assert.Empty(await Check(Mine+"/check",owner));
+        Assert.Equal("Omar|0",await Newest("log.checked"));
+        Assert.Empty(await Check($"{All}/check?tenantId={tenant}",super));
+        Assert.Equal(HttpStatusCode.Forbidden,(await Post(All+"/check",owner)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden,(await Post(Mine+"/check",lead)).Status);
+
+        // One copy a day, and a check compares with it.
+        using(var scope=factory.Services.CreateScope())
+        {
+            var seals=scope.ServiceProvider.GetRequiredService<IAuditSeals>();
+            await seals.SealAsync();await seals.CopyTodayAsync();await seals.CopyTodayAsync();
+        }
+        var (day,marks)=Assert.Single(copies.Days);
+        var mark=Assert.Single(marks,m=>m.Chain==tenant);
+        var compared=(await Post(Mine+"/check",owner)).Body;
+        Assert.Equal((day.ToString("yyyy-MM-dd"),0),(compared.GetProperty("newestCopy").GetString(),compared.GetProperty("problemCount").GetInt32()));
+        copies.Down=true;
+        var alone=(await Post(Mine+"/check",owner)).Body;
+        Assert.True(alone.GetProperty("copiesOn").GetBoolean());
+        Assert.False(alone.GetProperty("copiesRead").GetBoolean());
+        copies.Down=false;
+
+        // Someone with the owner's password takes the locks off, changes the amount and puts them back. The check names the entry.
+        async Task Unlocked(string change)=>await Sql($$"""
+            BEGIN;
+            ALTER TABLE hospitality_private.audit_event DISABLE TRIGGER USER;ALTER TABLE hospitality_private.audit_seal DISABLE TRIGGER USER;
+            ALTER TABLE hospitality_private.audit_seal_entry DISABLE TRIGGER USER;
+            {{change}};
+            DO $$ DECLARE lock record; BEGIN
+                FOR lock IN SELECT tgrelid::regclass AS place,tgname FROM pg_trigger WHERE tgenabled='D' AND NOT tgisinternal LOOP
+                    EXECUTE format('ALTER TABLE %s ENABLE ALWAYS TRIGGER %I',lock.place,lock.tgname);
+                END LOOP;
+            END $$;
+            COMMIT;
+            """,("refund",refund));
+        await Unlocked("""UPDATE hospitality_private.audit_event SET details='{"amountMinor":100}' WHERE id=@refund""");
+        Assert.Equal(["entry_changed "+refund],await Check(Mine+"/check",owner));
+        Assert.Equal("Omar|1",await Newest("log.check_failed"));
+        // They then throw every seal of the restaurant away, so that new ones fit. Only the copy still shows it.
+        await Unlocked("DELETE FROM hospitality_private.audit_seal WHERE chain=@tenant;DELETE FROM hospitality_private.audit_seal_entry WHERE chain=@tenant");
+        Assert.Equal(["copy_differs "],await Check(Mine+"/check",owner));
+        copies.Days[day]=[mark with{Number=999}];
+        Assert.Equal(["copy_differs "],await Check($"{All}/check?tenantId={tenant}",super));
+
+        // The owner downloads everything. An admin needs the owner's leave first, and a manager gets their own outlet.
+        var (_,rows)=await Post(Mine+"/export",owner);
+        Assert.Equal(await Newest("log.exported"),$"Omar|{rows.GetArrayLength()}");
+        Assert.Equal(HttpStatusCode.Forbidden,(await Post(Mine+"/export",admin)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden,(await Post(Mine+"/export",lead)).Status);
+        await Sql("INSERT INTO public.tenant_permission_overrides(member_id,permission_key,allowed) SELECT id,'audit:read',true FROM public.tenant_members WHERE user_id=@lead",("lead",lead));
+        var (_,own)=await Post(Mine+"/export?category=money",lead);
+        Assert.Equal(refund,Assert.Single(own.EnumerateArray().ToArray()).GetProperty("id").GetInt64());
+        Assert.Equal("Lata|1",await Newest("log.exported"));
+        // The Super Admin's own download is in the restaurant's log too.
+        Assert.Equal(2,(await Post($"{All}/export?tenantId={tenant}&category=money",super)).Body.GetArrayLength());
+        Assert.Equal("Sam|2",await Newest("log.exported"));
+        Assert.Equal(HttpStatusCode.BadRequest,(await Post(Mine+"/export?from=2026-02-02&to=2026-02-01",owner)).Status);
     }
 }

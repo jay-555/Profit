@@ -16,6 +16,7 @@ public sealed class AuditCoverageTests
     private static readonly string[] Logged =
     [
         // Sign-ins, team and access
+        "AuditLog.RestaurantExport", "AuditLog.PlatformExport", "AuditLog.RestaurantCheck", "AuditLog.PlatformCheck",
         "SignIns.Record", "SignIns.Failed", "SignIns.SignOutEverywhere", "SecondStep.Set",
         "StaffPin.ChangeCode", "StaffPin.Save", "StaffPin.RemoveDevice", "StaffPin.AddDeviceCode", "StaffPin.SignIn",
         "StaffPin.ChangeMyPin", "StaffPin.SignOutStaff", "StaffPin.SignOutEverywhere",

@@ -19,7 +19,7 @@ export const CATEGORIES = [
   { key: 'money', name: 'Bills and money' },
   { key: 'orders', name: 'Orders and tables' },
   { key: 'platform', name: 'Platform team' },
-  { key: 'log', name: 'Opening this log' }
+  { key: 'log', name: 'Use of this log' }
 ];
 
 // Named apart because the credential check reads a quoted label after "password" as a real one.
@@ -72,6 +72,9 @@ const WHAT: Record<string, string> = {
   'super_admin.added': 'Super Admin added',
   'super_admin.removed': 'Super Admin removed',
   'log.viewed': 'Activity log viewed',
+  'log.exported': 'Activity log exported',
+  'log.checked': 'Activity log checked, nothing altered',
+  'log.check_failed': 'Activity log checked, problems found',
   'bill.discounted': 'Bill discounted',
   'bill.reprinted': 'Bill reprinted',
   'bill.split': 'Bill split',
@@ -123,6 +126,7 @@ const NAMES: Record<string, string> = {
   outletCount: 'Outlets', roleOverridesCount: 'Outlets with their own role', idleMinutes: 'Locks after (minutes)', expiresAt: 'Until',
   discountMinor: 'Discount', discountBps: 'Discount rate', subtotalMinor: 'Before the discount', totalMinor: 'Bill total', amountMinor: 'Amount',
   valueMinor: 'Worth', stillCharged: 'Guest still pays', place: 'Where', requestedBy: 'Asked by', paymentMethod: 'Paid by',
+  firstDay: 'From', lastDay: 'To', entriesChecked: 'Entries checked',
   splitBy: 'Split', count: 'How many', stillSeatedAt: 'Guests are still at'
 };
 
@@ -148,7 +152,7 @@ export function whoDidIt(entry: AuditEntry): string {
 
 /** Wrong tries, lockouts and changes made around the app are worth a second look. */
 export function needsAttention(entry: AuditEntry): boolean {
-  return /wrong|locked|\.edited$/.test(entry.action) || entry.actorKind === 'database';
+  return /wrong|locked|check_failed|\.edited$/.test(entry.action) || entry.actorKind === 'database';
 }
 
 /** The first change, or the amount, so a new price or a discount can be read without opening the entry. */

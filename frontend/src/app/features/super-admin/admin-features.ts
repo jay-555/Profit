@@ -40,7 +40,7 @@ export const FEATURE_GROUPS: { name: string; features: AdminFeature[] }[] = [
       ['staff:register', 'Register waiters, cashiers and kitchen staff']),
     feature('Roles and permissions', 'What each staff role can do',
       ['roles:read', 'See roles'], ['roles:manage', 'Change roles']),
-    feature('Activity log', 'Who did what, and when', ['audit:read', 'See the activity log']),
+    feature('Activity log', 'Who did what, and when', ['audit:read', 'See the activity log'], ['audit:export', 'Download it']),
     feature('Setup', 'Outlets, tables, taxes and payments', ['tenant:manage', 'Change restaurant setup'])
   ] }
 ];

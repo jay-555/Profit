@@ -182,13 +182,15 @@ public sealed class CustomerRulesTests
             Assert.False(RolePermissions.HasPermission(role, Permissions.CustomersRead));
         }
         Assert.False(RolePermissions.HasPermission(AppRoles.KitchenStaff, Permissions.GuestsRead));
-        // Export and erase stay with the owner, as in crm_customer_consent.sql.
+        // Export and erase stay with the owner, as in crm_customer_consent.sql. So does downloading the activity log.
+        Assert.True(RolePermissions.HasPermission(AppRoles.Owner, Permissions.AuditExport));
         Assert.True(RolePermissions.HasPermission(AppRoles.Owner, Permissions.CustomersExport));
         Assert.True(RolePermissions.HasPermission(AppRoles.Owner, Permissions.CustomersErase));
         foreach (var role in new[] { AppRoles.Admin, AppRoles.Manager, AppRoles.Cashier, AppRoles.Waiter, AppRoles.Viewer })
         {
             Assert.False(RolePermissions.HasPermission(role, Permissions.CustomersExport));
             Assert.False(RolePermissions.HasPermission(role, Permissions.CustomersErase));
+            Assert.False(RolePermissions.HasPermission(role, Permissions.AuditExport));
         }
     }
 

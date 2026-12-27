@@ -24,6 +24,33 @@ The image leaves out `appsettings.Development.json`, so anything set only there,
 
 Without the forwarded headers setting, the server sees every visitor as the proxy, and all devices share one limit of 30 staff PIN sign-ins a minute.
 
+## Copy of the activity log's seals
+
+The app seals new activity log entries each minute, and **Check log** finds any entry altered since. Someone with the database password could still alter entries and then redo every seal. A daily copy in a place nobody can alter shows that too. It holds only ids and fingerprints, nothing about people or sales, and is off until a bucket is set.
+
+1. In Amazon S3, create a private bucket in Mumbai (`ap-south-1`) with **Object Lock** on. It can only be switched on together with versioning. Set no default retention; the app sets it on each file.
+2. Create an IAM user for the app with only this policy, and an access key for it:
+
+   ```json
+   {"Version": "2012-10-17", "Statement": [
+     {"Effect": "Allow", "Action": "s3:ListBucketVersions", "Resource": "arn:aws:s3:::BUCKET"},
+     {"Effect": "Allow", "Action": ["s3:PutObject", "s3:PutObjectRetention", "s3:GetObjectVersion"], "Resource": "arn:aws:s3:::BUCKET/seals/*"}
+   ]}
+   ```
+
+3. Add the settings and restart the app:
+
+| Setting | Value |
+|---|---|
+| `AuditLog__SealCopies__Bucket` | The bucket's name |
+| `AuditLog__SealCopies__AccessKeyId`, `AuditLog__SealCopies__SecretAccessKey` | The IAM user's access key |
+| `AuditLog__SealCopies__Region` | `ap-south-1` unless the bucket is elsewhere |
+| `AuditLog__SealCopies__KeepYears` | `8` unless you want another number. **No one can delete a file before then**, Amazon and the account's owner included, short of closing the account. Use `1` while trying it out |
+
+The first copy is made within two minutes, then one each day. **Check log** says up to which day the seals match the copies. If it says no copy has been made yet, look for "could not be copied" in the server's log.
+
+Use an Amazon account that the people with the database password cannot sign in to. Otherwise one person controls both.
+
 ## Run
 
 - The container listens on port 8080. Put `https` in front of it.

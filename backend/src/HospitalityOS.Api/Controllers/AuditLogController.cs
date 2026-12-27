@@ -9,12 +9,15 @@ using Npgsql;
 
 namespace HospitalityOS.Api.Controllers;
 
-/// <summary>Who did what and when: one restaurant's own log, and every restaurant's for the Super Admin. Read only.</summary>
+/// <summary>Who did what and when: one restaurant's own log, and every restaurant's for the Super Admin. Nothing here can change an entry.</summary>
 [ApiController]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class AuditLogController(IAuditLogRepository log, ITenantContext tenant, ICurrentUserService user) : ControllerBase
+public sealed class AuditLogController(IAuditLogRepository log, IAuditSeals seals, ITenantContext tenant, ICurrentUserService user) : ControllerBase
 {
     private static readonly string[] Categories = ["sign_in", "team", "customers", "menu", "settings", "money", "orders", "platform", "log"];
+
+    // More than this is slow to open in a spreadsheet and heavy to load on a phone.
+    private const int MaxExport = 20_000;
 
     public sealed class Filters
     {
@@ -41,6 +44,15 @@ public sealed class AuditLogController(IAuditLogRepository log, ITenantContext t
     public Task<IActionResult> RestaurantFilters(CancellationToken ct) =>
         ForRestaurant(async scope => Ok(await log.FilterOptionsAsync(scope, null, ct)), ct);
 
+    /// <summary>Every matching entry, for a file. A POST because each download is itself recorded.</summary>
+    [HttpPost("api/tenants/current/audit-log/export"), Authorize(Policy = PolicyNames.RequireTenant)]
+    public Task<IActionResult> RestaurantExport([FromQuery] Filters filters, CancellationToken ct) =>
+        ForRestaurant(scope => Export(scope, filters, null, ct), ct, toExport: true);
+
+    [HttpPost("api/tenants/current/audit-log/check"), Authorize(Policy = PolicyNames.RequireTenant)]
+    public Task<IActionResult> RestaurantCheck(CancellationToken ct) =>
+        ForRestaurant(scope => Check(scope, null, ct), ct);
+
     [HttpGet("api/admin/audit-log"), Authorize(Policy = PolicyNames.RequirePlatformAdmin)]
     public Task<IActionResult> Platform([FromQuery] Filters filters, [FromQuery] Guid? tenantId, CancellationToken ct) =>
         Guard(async () =>
@@ -64,11 +76,19 @@ public sealed class AuditLogController(IAuditLogRepository log, ITenantContext t
     public Task<IActionResult> PlatformFilters([FromQuery] Guid? tenantId, CancellationToken ct) =>
         Guard(async () => Ok(await log.FilterOptionsAsync(AuditScope.Platform, tenantId, ct)));
 
-    private Task<IActionResult> ForRestaurant(Func<AuditScope, Task<IActionResult>> read, CancellationToken ct) =>
+    [HttpPost("api/admin/audit-log/export"), Authorize(Policy = PolicyNames.RequirePlatformAdmin)]
+    public Task<IActionResult> PlatformExport([FromQuery] Filters filters, [FromQuery] Guid? tenantId, CancellationToken ct) =>
+        Guard(() => Export(AuditScope.Platform, filters, tenantId, ct));
+
+    [HttpPost("api/admin/audit-log/check"), Authorize(Policy = PolicyNames.RequirePlatformAdmin)]
+    public Task<IActionResult> PlatformCheck([FromQuery] Guid? tenantId, CancellationToken ct) =>
+        Guard(() => Check(AuditScope.Platform, tenantId, ct));
+
+    private Task<IActionResult> ForRestaurant(Func<AuditScope, Task<IActionResult>> read, CancellationToken ct, bool toExport = false) =>
         Guard(async () =>
         {
             if (tenant.TenantId is not Guid restaurant || user.UserId is not Guid actor) return Forbid();
-            return await log.RestaurantScopeAsync(restaurant, actor, ct) is { } scope ? await read(scope) : Forbid();
+            return await log.RestaurantScopeAsync(restaurant, actor, toExport, ct) is { } scope ? await read(scope) : Forbid();
         });
 
     private Task<IActionResult> Search(AuditScope scope, Filters filters, Guid? tenantId, CancellationToken ct) =>
@@ -76,6 +96,22 @@ public sealed class AuditLogController(IAuditLogRepository log, ITenantContext t
 
     private Task<IActionResult> People(AuditScope scope, Filters filters, Guid? tenantId, CancellationToken ct) =>
         WithQuery(filters, tenantId, async query => Ok(await log.PeopleAsync(scope, query, ct)));
+
+    private Task<IActionResult> Export(AuditScope scope, Filters filters, Guid? tenantId, CancellationToken ct) =>
+        WithQuery(filters, tenantId, async query =>
+        {
+            if (user.UserId is not Guid actor) return Forbid();
+            query = query with { Cursor = null, Limit = MaxExport };
+            var page = await log.SearchAsync(scope, query, ct);
+            // Cutting it short would hand over a file that looks complete.
+            if (page.Next is not null)
+                return Problem(statusCode: 413, detail: "More than 20,000 entries match. Choose fewer days, or one outlet or type, and export again.");
+            await log.RecordLogExportedAsync(scope, actor, query, page.Entries.Count, ct);
+            return Ok(page.Entries);
+        });
+
+    private async Task<IActionResult> Check(AuditScope scope, Guid? tenantId, CancellationToken ct) =>
+        user.UserId is Guid actor ? Ok(await seals.CheckAsync(scope, tenantId, actor, ct)) : Forbid();
 
     private async Task<IActionResult> WithQuery(Filters filters, Guid? tenantId, Func<AuditQuery, Task<IActionResult>> read)
     {
@@ -99,7 +135,7 @@ public sealed class AuditLogController(IAuditLogRepository log, ITenantContext t
         }
         catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedFunction)
         {
-            return Problem(statusCode: 409, detail: "Run the activity log database script first, then try again.");
+            return Problem(statusCode: 409, detail: "Run the latest activity log database script first, then try again.");
         }
     }
 }
