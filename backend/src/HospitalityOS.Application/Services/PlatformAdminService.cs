@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using HospitalityOS.Application.Abstractions.Admin;
 using HospitalityOS.Application.DTOs.Admin;
+using HospitalityOS.Domain.Constants;
 
 namespace HospitalityOS.Application.Services;
 
@@ -27,6 +28,34 @@ public sealed partial class PlatformAdminService : IPlatformAdminService
     public Task<IReadOnlyList<RegisteredAdminDto>> GetRegisteredAdminsAsync(
         CancellationToken cancellationToken = default) =>
         _repository.GetRegisteredAdminsAsync(cancellationToken);
+
+    public Task<AdminAccessDto?> GetAdminAccessAsync(
+        Guid membershipId,
+        CancellationToken cancellationToken = default) =>
+        _repository.GetAdminAccessAsync(membershipId, cancellationToken);
+
+    public async Task<AdminAccessResult> SetAdminAccessAsync(
+        Guid membershipId,
+        Guid actorId,
+        IReadOnlyDictionary<string, bool> changes,
+        string? reason,
+        CancellationToken cancellationToken = default)
+    {
+        if (changes.Count == 0)
+        {
+            return new AdminAccessResult(false, 400, "Choose at least one change.");
+        }
+
+        if (changes.Keys.Any(key => !Permissions.SuperAdminControlled.Contains(key)))
+        {
+            return new AdminAccessResult(false, 400, "One of these features can't be switched here.");
+        }
+
+        var note = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+        return await _repository.SetAdminAccessAsync(membershipId, actorId, changes, note, cancellationToken)
+            ? new AdminAccessResult(true, 200, Access: await _repository.GetAdminAccessAsync(membershipId, cancellationToken))
+            : new AdminAccessResult(false, 404, "Admin not found.");
+    }
 
     public async Task<RestaurantMutationResult> RegisterRestaurantAsync(
         string name,

@@ -13,6 +13,20 @@ public interface IPlatformAdminRepository
     Task<IReadOnlyList<RegisteredAdminDto>> GetRegisteredAdminsAsync(
         CancellationToken cancellationToken = default);
 
+    /// <summary>Null when the membership does not exist or is not a restaurant admin's.</summary>
+    Task<AdminAccessDto?> GetAdminAccessAsync(Guid membershipId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Switches the given permissions on or off for one admin and records it. False when the membership does not
+    /// exist or is not a restaurant admin's.
+    /// </summary>
+    Task<bool> SetAdminAccessAsync(
+        Guid membershipId,
+        Guid actorId,
+        IReadOnlyDictionary<string, bool> changes,
+        string? reason,
+        CancellationToken cancellationToken = default);
+
     Task<bool> SlugExistsAsync(string slug, CancellationToken cancellationToken = default);
 
     Task<UserProfile?> FindUserProfileByEmailAsync(

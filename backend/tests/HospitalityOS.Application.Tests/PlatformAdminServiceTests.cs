@@ -151,6 +151,26 @@ public class PlatformAdminServiceTests
         Assert.Single(await _sut.GetRegisteredAdminsAsync());
     }
 
+    [Theory]
+    [InlineData("tenant:read")]
+    [InlineData("bookings:manage")]
+    [InlineData("made:up")]
+    public async Task Access_Rejects_Permissions_That_Are_Not_Switchable(string permission)
+    {
+        var result = await _sut.SetAdminAccessAsync(Guid.NewGuid(), Guid.NewGuid(), new Dictionary<string, bool> { [permission] = false }, null);
+
+        Assert.Equal(400, result.StatusCode);
+        Assert.Null(_repository.Changes);
+    }
+
+    [Fact]
+    public async Task Access_Reports_An_Unknown_Admin()
+    {
+        var result = await _sut.SetAdminAccessAsync(Guid.NewGuid(), Guid.NewGuid(), new Dictionary<string, bool> { ["reports:read"] = false }, null);
+
+        Assert.Equal(404, result.StatusCode);
+    }
+
     private sealed class FakePlatformAdminRepository : IPlatformAdminRepository
     {
         public bool IsAdmin { get; set; }
@@ -173,6 +193,18 @@ public class PlatformAdminServiceTests
 
         public Task<IReadOnlyList<RegisteredAdminDto>> GetRegisteredAdminsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(Admins);
+
+        public IReadOnlyDictionary<string, bool>? Changes { get; private set; }
+
+        public Task<AdminAccessDto?> GetAdminAccessAsync(Guid membershipId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Admins.Where(a => a.MembershipId == membershipId)
+                .Select(a => new AdminAccessDto(a, false, [])).FirstOrDefault());
+
+        public Task<bool> SetAdminAccessAsync(Guid membershipId, Guid actorId, IReadOnlyDictionary<string, bool> changes, string? reason, CancellationToken cancellationToken = default)
+        {
+            Changes = changes;
+            return Task.FromResult(Admins.Any(a => a.MembershipId == membershipId));
+        }
 
         public Task<bool> SlugExistsAsync(string slug, CancellationToken cancellationToken = default) =>
             Task.FromResult(SlugTaken);
