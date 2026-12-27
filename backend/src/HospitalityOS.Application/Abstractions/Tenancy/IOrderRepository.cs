@@ -35,6 +35,10 @@ public static class OrderItemRules
     public static bool Valid(int quantity,string? notes) => quantity is >=1 and <=99 && (notes?.Length??0)<=500;
 }
 public sealed record EffectiveSelectionPrice(Guid Id,decimal Price,bool IsAvailable);
+/// <summary>What a dish, or one of its sizes, costs at the tables of one area.</summary>
+public sealed record AreaDishPrice(Guid AreaId,Guid MenuItemId,Guid? VariantId,decimal Price);
+/// <summary>A dish that cannot be ordered now. ServedAt names its timed menus; null when part of a combo is sold out.</summary>
+public sealed record DishNotOnSale(Guid MenuItemId,string? ServedAt);
 public sealed record SessionOrderSummary(Guid SessionId,string Currency,long DraftCount,long ConfirmedCount,long CancelledCount,long CompletedCount,decimal DraftSubtotal,decimal ConfirmedSubtotal,long FoodReadyCount=0,bool BillIssued=false,DateTimeOffset? OpenedAt=null,bool PartiallyPaid=false);
 public sealed record OrderAuditEvent(long Version,string EventType,Guid ActorId,string? Reason,DateTimeOffset OccurredAt);
 public sealed record OrderAuditPage(IReadOnlyList<OrderAuditEvent> Events,int Offset,int Limit,bool HasMore);

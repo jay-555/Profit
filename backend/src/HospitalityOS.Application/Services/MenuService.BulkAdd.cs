@@ -65,9 +65,16 @@ public sealed partial class MenuService
             return Ok(200, new BulkAddDishesResult(0, newCategoryNames, problems));
         }
 
-        return await _repository.TryAddDishesAsync(tenantId, newCategories, dishes, cancellationToken)
-            ? Ok(200, new BulkAddDishesResult(dishes.Count, newCategoryNames, []))
-            : Fail<BulkAddDishesResult>(409, "The menu changed while you were adding dishes, so nothing was saved. Check the list again.");
+        try
+        {
+            return await _repository.TryAddDishesAsync(tenantId, newCategories, dishes, cancellationToken)
+                ? Ok(200, new BulkAddDishesResult(dishes.Count, newCategoryNames, []))
+                : Fail<BulkAddDishesResult>(409, "The menu changed while you were adding dishes, so nothing was saved. Check the list again.");
+        }
+        catch (MenuExtrasUnavailableException)
+        {
+            return Fail<BulkAddDishesResult>(503, MenuExtrasService.UpdateNeeded);
+        }
     }
 
     private static string DishKey(Guid categoryId, string name) => $"{categoryId}/{name.Trim().ToLowerInvariant()}";

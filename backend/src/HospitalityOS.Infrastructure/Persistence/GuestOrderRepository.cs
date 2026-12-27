@@ -144,11 +144,13 @@ public sealed class GuestOrderRepository(IConfiguration configuration) : IGuestO
     /// </summary>
     private async Task<GuestMenu> LoadMenuAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, ScannedTable table, string? note, CancellationToken ct)
     {
+        var extras = await MenuExtrasSql.ForAsync(connection, transaction, ct);
+        var area = $"(SELECT seat.area_id FROM public.dining_tables seat WHERE seat.id = '{table.Table:D}'::uuid)";
         var variants = new Dictionary<Guid, List<GuestMenuVariant>>();
         var withVariants = new HashSet<Guid>();
-        await using (var command = Scoped(connection, transaction, OutletPricingSql.Apply(configuration, """
-            SELECT v.menu_item_id, v.id, v.name, v.price, v.is_available
-              FROM public.menu_item_variants v WHERE v.tenant_id = @tenant ORDER BY v.sort_order, v.name
+        await using (var command = Scoped(connection, transaction, OutletPricingSql.Apply(configuration, $"""
+            SELECT v.menu_item_id, v.id, v.name, coalesce({extras.AreaPrice(area, "v.id")}, v.price), v.is_available
+              FROM public.menu_item_variants v JOIN public.menu_items m ON m.id = v.menu_item_id WHERE v.tenant_id = @tenant ORDER BY v.sort_order, v.name
             """), table.Tenant, table.Outlet))
         await using (var reader = await command.ExecuteReaderAsync(ct))
             while (await reader.ReadAsync(ct))
@@ -177,17 +179,18 @@ public sealed class GuestOrderRepository(IConfiguration configuration) : IGuestO
                     options.GetValueOrDefault(reader.GetGuid(1)) ?? []));
 
         var categories = new List<GuestMenuCategory>();
-        await using (var command = Scoped(connection, transaction, """
-            SELECT k.id, k.name, m.id, m.name, m.description, m.dietary_type, m.is_bestseller, coalesce(o.price_override, m.base_price)
+        await using (var command = Scoped(connection, transaction, OutletPricingSql.Apply(configuration, $"""
+            SELECT k.id, k.name, m.id, m.name, m.description, m.dietary_type, m.is_bestseller,
+                   coalesce({extras.AreaPrice(area, "NULL::uuid")}, o.price_override, m.base_price)
               FROM public.menu_items m
               JOIN public.menu_categories k ON k.id = m.category_id AND k.tenant_id = m.tenant_id
               LEFT JOIN public.outlet_menu_items o ON o.menu_item_id = m.id AND o.tenant_id = @tenant AND o.outlet_id = @outlet
              WHERE m.tenant_id = @tenant AND m.archived_at IS NULL AND m.is_available
                AND k.is_active AND k.archived_at IS NULL AND coalesce(o.is_enabled, true) AND coalesce(o.is_available, true)
                AND char_length(btrim(m.name)) BETWEEN 1 AND 200
-               AND NOT coalesce((to_jsonb(m)->>'is_open_price')::boolean, false)
+               AND NOT coalesce((to_jsonb(m)->>'is_open_price')::boolean, false) AND {extras.OnSale}
              ORDER BY k.sort_order, k.name, k.id, m.name, m.id
-            """, table.Tenant, table.Outlet))
+            """), table.Tenant, table.Outlet))
         await using (var reader = await command.ExecuteReaderAsync(ct))
         {
             List<GuestMenuItem> items = [];

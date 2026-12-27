@@ -102,7 +102,8 @@ public sealed record ModifierGroupDto(
     int MinSelections,
     int MaxSelections,
     int SortOrder,
-    IReadOnlyList<ModifierOptionDto> Options);
+    IReadOnlyList<ModifierOptionDto> Options,
+    Guid? SharedGroupId = null);
 
 public sealed record UpsertModifierGroupRequest(
     string Name,
@@ -110,7 +111,9 @@ public sealed record UpsertModifierGroupRequest(
     int MaxSelections = 1,
     int SortOrder = 0,
     IReadOnlyList<UpsertModifierOptionRequest>? Options = null,
-    Guid? Id = null);
+    Guid? Id = null,
+    // Set: the name, limits and options come from the shared group, whatever this request says. Null: the dish's own group.
+    Guid? SharedGroupId = null);
 
 public sealed record OutletMenuItemOverrideDto(
     Guid Id,
@@ -155,7 +158,14 @@ public sealed record MenuItemDto(
     IReadOnlyList<OutletMenuItemOverrideDto> OutletOverrides,
     decimal EffectivePrice = 0m,
     bool EffectiveAvailable = true,
-    bool IsOpenPrice = false);
+    bool IsOpenPrice = false,
+    string? HsnCode = null,
+    decimal PackingCharge = 0m,
+    IReadOnlyList<ComboItemDto>? ComboItems = null);
+
+public sealed record ComboItemDto(Guid MenuItemId, string ItemName, Guid? VariantId, string? VariantName, int Quantity);
+
+public sealed record ComboItemRequest(Guid MenuItemId, Guid? VariantId = null, int Quantity = 1);
 
 public sealed record UpsertMenuItemRequest(
     Guid CategoryId,
@@ -176,7 +186,11 @@ public sealed record UpsertMenuItemRequest(
     DateTimeOffset? ExpectedUpdatedAt = null,
     IReadOnlyList<Guid>? DeleteChildIds = null,
     // Null (an older screen) leaves the saved setting as it is.
-    bool? IsOpenPrice = null);
+    bool? IsOpenPrice = null,
+    // Null leaves these three as they are too. An empty code or list clears them.
+    string? HsnCode = null,
+    decimal? PackingCharge = null,
+    IReadOnlyList<ComboItemRequest>? ComboItems = null);
 
 /// <summary>One dish from a bulk list. Row is its line in the person's list; CategoryName replaces the dish's CategoryId.</summary>
 public sealed record BulkAddDish(int Row, string CategoryName, UpsertMenuItemRequest Dish);
@@ -209,7 +223,9 @@ public sealed record BulkEditDishesRequest(
     bool? IsAvailable = null,
     Guid? OutletId = null,
     string? Reason = null,
-    bool CheckOnly = false);
+    bool CheckOnly = false,
+    string? HsnCode = null,
+    decimal? PackingCharge = null);
 
 /// <summary>A base price, or a variant's price when VariantId is set.</summary>
 public sealed record BulkNewPrice(Guid DishId, Guid? VariantId, string Name, decimal OldPrice, decimal NewPrice);

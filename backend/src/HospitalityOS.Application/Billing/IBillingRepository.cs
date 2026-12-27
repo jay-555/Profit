@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace HospitalityOS.Application.Billing;
 
 // Scope is derived from authenticated server context, never from the request body.
@@ -15,7 +17,9 @@ public sealed record BillLineSnapshot(Guid OrderItemId, string ItemName, string?
     long GrossMinor, long ItemDiscountMinor, long BillDiscountMinor, bool BillDiscountEligible,
     long ServiceMinor, long TaxableMinor, long TaxMinor, long TotalMinor,
     GstPolicy Policy, IReadOnlyList<GstComponent> TaxComponents, Guid? SourceOrderId = null,
-    int? SoldQuantity = null, bool SplitShare = false);
+    int? SoldQuantity = null, bool SplitShare = false,
+    // Left out when the dish has none, so bills and fingerprints from before HSN codes read the same.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HsnCode = null);
 public sealed record BillPreview(Guid OrderId, long OrderVersion, string Currency,
     string CalculationVersion, string PreviewFingerprint, BillTotals Totals,
     IReadOnlyList<BillLineSnapshot> Lines);

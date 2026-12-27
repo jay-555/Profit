@@ -53,16 +53,23 @@ public sealed partial class MenuService
             return Ok(200, new BulkEditDishesResult(0, prices, problems));
         }
 
-        var edit = request with { Reason = NormalizeOptional(request.Reason) };
-        return await _repository.TryEditDishesAsync(tenantId, edit, prices, actorUserId, cancellationToken)
-            ? Ok(200, new BulkEditDishesResult(request.Dishes.Count, prices, []))
-            : Fail<BulkEditDishesResult>(409, "The menu changed while you were editing, so nothing was saved. Reload the menu and try again.");
+        var edit = request with { Reason = NormalizeOptional(request.Reason), HsnCode = NormalizeHsnCode(request.HsnCode) };
+        try
+        {
+            return await _repository.TryEditDishesAsync(tenantId, edit, prices, actorUserId, cancellationToken)
+                ? Ok(200, new BulkEditDishesResult(request.Dishes.Count, prices, []))
+                : Fail<BulkEditDishesResult>(409, "The menu changed while you were editing, so nothing was saved. Reload the menu and try again.");
+        }
+        catch (MenuExtrasUnavailableException)
+        {
+            return Fail<BulkEditDishesResult>(503, MenuExtrasService.UpdateNeeded);
+        }
     }
 
     private async Task<MenuResult<BulkEditDishesResult>?> BulkEditRequestProblemAsync(
         Guid tenantId, BulkEditDishesRequest request, CancellationToken cancellationToken)
     {
-        if (request is { CategoryId: null, StationId: null, PriceChange: null, IsAvailable: null })
+        if (request is { CategoryId: null, StationId: null, PriceChange: null, IsAvailable: null, HsnCode: null, PackingCharge: null })
         {
             return Fail<BulkEditDishesResult>(400, "Choose what to change.");
         }
@@ -73,6 +80,10 @@ public sealed partial class MenuService
             {
                 return Fail<BulkEditDishesResult>(400, "Enter how much to change prices by, such as 10 or -10.");
             }
+        }
+        if ((HsnCodeProblem(NormalizeHsnCode(request.HsnCode)) ?? PackingProblem(request.PackingCharge)) is { } problem)
+        {
+            return Fail<BulkEditDishesResult>(400, problem);
         }
         if (request.CategoryId is Guid categoryId)
         {

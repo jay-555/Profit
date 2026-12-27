@@ -30,6 +30,11 @@ public sealed partial class MenuRepository
             if ((int)(await unchanged.ExecuteScalarAsync(cancellationToken))! != dishIds.Length) return false;
         }
 
+        if (request.HsnCode is not null || request.PackingCharge is not null)
+        {
+            if (!(await MenuExtrasSql.ForAsync(connection, tx, cancellationToken)).Applied) throw new MenuExtrasUnavailableException();
+        }
+
         await using var batch = new NpgsqlBatch(connection, tx);
         void Add(string sql, params (string Name, object? Value)[] values)
         {
@@ -42,6 +47,15 @@ public sealed partial class MenuRepository
         if (request.IsAvailable is bool isAvailable)
         {
             AddAvailability(isAvailable);
+        }
+        if (request.HsnCode is not null || request.PackingCharge is not null)
+        {
+            Add("""
+                UPDATE public.menu_items
+                SET hsn_code = CASE WHEN @hsnCode::text IS NULL THEN hsn_code ELSE nullif(@hsnCode::text, '') END,
+                    packing_charge = coalesce(@packingCharge::numeric, packing_charge), updated_at = clock_timestamp()
+                WHERE tenant_id = @tenantId AND id = ANY(@ids)
+                """, ("ids", dishIds), ("hsnCode", request.HsnCode), ("packingCharge", request.PackingCharge));
         }
         if (request.CategoryId is not null || request.StationId is not null || prices.Count > 0)
         {

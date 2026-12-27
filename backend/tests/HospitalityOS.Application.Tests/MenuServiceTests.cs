@@ -577,7 +577,7 @@ public class MenuServiceTests
         PrepTimeMinutes: 15,
         TaxCategory: "gst_5");
 
-    private sealed class InMemoryMenuRepository : IMenuRepository
+    internal sealed class InMemoryMenuRepository : IMenuRepository
     {
         private readonly List<OutletDto> _outlets = [];
         private readonly List<KitchenStationDto> _stations = [];

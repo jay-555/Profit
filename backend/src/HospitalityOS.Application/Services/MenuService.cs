@@ -386,8 +386,7 @@ public sealed partial class MenuService : IMenuService
 
         try { var created = await _repository.CreateMenuItemAsync(tenantId, normalizedResult.Data, cancellationToken);
         return Ok(201, created); }
-        catch(CatalogIdentityException){return Fail<MenuItemDto>(409,"Invalid or stale catalog identity; reload menu.");}
-        catch(OpenPriceUnavailableException){return Fail<MenuItemDto>(503,"Open price needs a database update. Apply the open price script, then save again.");}
+        catch(Exception ex) when(SaveProblem(ex) is not null){return SaveProblem(ex)!;}
     }
 
     public async Task<MenuResult<MenuItemDto>> UpdateMenuItemAsync(
@@ -409,9 +408,18 @@ public sealed partial class MenuService : IMenuService
 
         try { var updated = await _repository.UpdateMenuItemAsync(tenantId, itemId, normalizedResult.Data, cancellationToken);
         return updated is null ? Fail<MenuItemDto>(404, "Menu item not found.") : Ok(200, updated); }
-        catch(CatalogIdentityException){return Fail<MenuItemDto>(409,"Invalid or stale catalog identity; reload menu.");}
-        catch(OpenPriceUnavailableException){return Fail<MenuItemDto>(503,"Open price needs a database update. Apply the open price script, then save again.");}
+        catch(Exception ex) when(SaveProblem(ex) is not null){return SaveProblem(ex)!;}
     }
+
+    private static MenuResult<MenuItemDto>? SaveProblem(Exception ex) => ex switch
+    {
+        CatalogIdentityException => Fail<MenuItemDto>(409, "Invalid or stale catalog identity; reload menu."),
+        SharedAddonGroupMissingException => Fail<MenuItemDto>(409, "A shared add-on group on this dish was deleted. Reload the menu and try again."),
+        UsedInComboException => Fail<MenuItemDto>(409, "A combo uses a variant you removed. Take it out of the combo first."),
+        OpenPriceUnavailableException => Fail<MenuItemDto>(503, "Open price needs a database update. Apply the open price script, then save again."),
+        MenuExtrasUnavailableException => Fail<MenuItemDto>(503, MenuExtrasService.UpdateNeeded),
+        _ => null
+    };
 
     public async Task<MenuResult<MenuItemDto>> SetMenuItemArchivedAsync(
         Guid tenantId,
@@ -424,6 +432,10 @@ public sealed partial class MenuService : IMenuService
             await _repository.GetCategoryByIdAsync(tenantId, dish.CategoryId, cancellationToken) is { ArchivedAt: not null } category)
         {
             return Fail<MenuItemDto>(409, ArchivedCategoryMessage(category.Name));
+        }
+        if (archived && await ComboProblemAsync(tenantId, itemId, cancellationToken) is { } problem)
+        {
+            return Fail<MenuItemDto>(409, problem);
         }
 
         var updated = await _repository.SetMenuItemArchivedAsync(tenantId, itemId, archived, cancellationToken);
@@ -438,6 +450,10 @@ public sealed partial class MenuService : IMenuService
         if (await _repository.MenuItemHasDependenciesAsync(tenantId, itemId, cancellationToken))
         {
             return Fail<bool>(409, "Cannot delete a menu item that has pantry recipes or order history. Archive it instead.");
+        }
+        if (await ComboProblemAsync(tenantId, itemId, cancellationToken) is { } problem)
+        {
+            return Fail<bool>(409, problem);
         }
 
         var deleted = await _repository.DeleteMenuItemAsync(tenantId, itemId, cancellationToken);
@@ -552,7 +568,9 @@ public sealed partial class MenuService : IMenuService
             return Fail<UpsertMenuItemRequest>(409, $"Short code '{shortCode}' is already in use.");
         }
 
-        return normalized;
+        return await ComboContentsProblemAsync(tenantId, normalized.Data, existing, cancellationToken) is { } problem
+            ? Fail<UpsertMenuItemRequest>(400, problem)
+            : normalized;
     }
 
     private static MenuResult<UpsertMenuItemRequest> NormalizeItem(UpsertMenuItemRequest request)
@@ -609,6 +627,12 @@ public sealed partial class MenuService : IMenuService
         var normalizedGroups = new List<UpsertModifierGroupRequest>();
         foreach (var group in request.ModifierGroups ?? [])
         {
+            if (group.SharedGroupId is not null)
+            {
+                normalizedGroups.Add(group with { Name = group.Name ?? string.Empty, Options = [], MinSelections = 0 });
+                continue;
+            }
+
             var gName = group.Name?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(gName))
             {
@@ -651,9 +675,11 @@ public sealed partial class MenuService : IMenuService
             DietaryType = dietaryType,
             TaxCategory = taxCategory,
             Variants = normalizedVariants,
-            ModifierGroups = normalizedGroups
+            ModifierGroups = normalizedGroups,
+            HsnCode = NormalizeHsnCode(request.HsnCode)
         };
-        var problem = NameProblem("Dish", name) ?? PriceProblem(normalizedDish) ?? AddOnProblem(normalizedDish);
+        var problem = NameProblem("Dish", name) ?? PriceProblem(normalizedDish) ?? AddOnProblem(normalizedDish)
+            ?? HsnCodeProblem(normalizedDish.HsnCode) ?? PackingProblem(normalizedDish.PackingCharge) ?? ComboProblem(normalizedDish);
         return problem is null ? Ok(200, normalizedDish) : Fail<UpsertMenuItemRequest>(400, problem);
     }
 

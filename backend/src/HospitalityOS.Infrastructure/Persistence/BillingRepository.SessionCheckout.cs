@@ -208,7 +208,8 @@ public sealed partial class BillingRepository : ISessionCheckout
             SELECT i.id,i.order_id,i.item_name,i.variant_name,
               COALESCE((SELECT jsonb_agg(jsonb_build_object('GroupName',m.group_name,
                 'OptionName',m.option_name,'UnitMinor',(m.unit_price*100)::bigint) ORDER BY m.id)
-                FROM public.restaurant_order_item_modifiers m WHERE m.order_item_id=i.id),'[]'::jsonb)::text
+                FROM public.restaurant_order_item_modifiers m WHERE m.order_item_id=i.id),'[]'::jsonb)::text,
+              (SELECT to_jsonb(dish)->>'hsn_code' FROM public.menu_items dish WHERE dish.id=i.menu_item_id)
             FROM public.restaurant_order_items i JOIN public.restaurant_orders o ON o.id=i.order_id
             WHERE o.session_id=@session AND o.status='confirmed' AND i.tenant_id=@tenant AND i.outlet_id=@outlet AND i.voided_at IS NULL
             ORDER BY i.id
@@ -230,7 +231,8 @@ public sealed partial class BillingRepository : ISessionCheckout
             result.Add(new(source.OrderId, new(id, reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3),
                 item.Quantity, item.UnitMinor, item.ModifierMinor, modifiers, x.GrossMinor,
                 discounts[id].ItemMinor, discounts[id].BillMinor, discounted,
-                x.ServiceMinor, x.TaxableMinor, x.Components.Sum(t => t.AmountMinor), x.TotalMinor, x.Policy, x.Components)));
+                x.ServiceMinor, x.TaxableMinor, x.Components.Sum(t => t.AmountMinor), x.TotalMinor, x.Policy, x.Components,
+                HsnCode: reader.IsDBNull(5) ? null : reader.GetString(5))));
         }
         if (calculated.Count != 0) throw new InvalidOperationException("Incomplete invoice.");
         return result.ToArray();

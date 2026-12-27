@@ -80,6 +80,7 @@ public static class DependencyInjection
         services.AddScoped<IOutletVariantRepository, OutletVariantRepository>();
         services.AddScoped<IOutletModifierRepository, OutletModifierRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();
+        services.AddScoped<IMenuExtrasRepository, MenuExtrasRepository>();
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<HospitalityOS.Application.Abstractions.Notifications.INotificationRepository, NotificationRepository>();
         services.Configure<SealCopyOptions>(configuration.GetSection(SealCopyOptions.SectionName));

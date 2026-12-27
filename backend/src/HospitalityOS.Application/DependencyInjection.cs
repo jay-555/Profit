@@ -25,6 +25,7 @@ public static class DependencyInjection
         services.AddScoped<IDiningSetupService, DiningSetupService>();
 
         services.AddScoped<IMenuService, MenuService>();
+        services.AddScoped<IMenuExtrasService, MenuExtrasService>();
         services.AddScoped<IInventoryService, InventoryService>();
 
         return services;

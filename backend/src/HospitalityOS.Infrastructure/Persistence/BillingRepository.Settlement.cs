@@ -148,10 +148,21 @@ public sealed partial class BillingRepository
         CancellationToken ct)
     {
         var orderLines = new List<OrderBomOrderLine>();
-        await using (var itemsCmd = new NpgsqlCommand("""
+        // A combo uses the stock of what it holds, and its own recipe if it has one, such as a box.
+        var comboContents = (await MenuExtrasSql.ForAsync(c, tx, ct)).Applied
+            ? """
+              UNION ALL
+              SELECT part.menu_item_id, part.variant_id, i.quantity * part.quantity
+              FROM public.restaurant_order_items i
+              JOIN public.menu_combo_items part ON part.combo_id = i.menu_item_id AND part.tenant_id = i.tenant_id
+              WHERE i.tenant_id = @tenant AND i.outlet_id = @outlet AND i.order_id = @order AND i.voided_at IS NULL
+              """
+            : "";
+        await using (var itemsCmd = new NpgsqlCommand($"""
             SELECT menu_item_id, variant_id, quantity
             FROM public.restaurant_order_items
             WHERE tenant_id = @tenant AND outlet_id = @outlet AND order_id = @order AND voided_at IS NULL
+            {comboContents}
             """, c, tx))
         {
             itemsCmd.Parameters.AddWithValue("tenant", tenantId);

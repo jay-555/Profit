@@ -121,7 +121,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             await created.ExecuteNonQueryAsync(ct);
         }
         if(await InsertLineSnapshotsAsync(c,tx,tenant,outlet,order,lines,ct) is { } error)
-            return new(409,Error:$"{error} Check the dish and send again.",Code:error.Contains("station",StringComparison.OrdinalIgnoreCase)?"no_station":"item_unavailable");
+            return new(409,Error:$"{error} Check the dish and send again.",Code:error.Contains("station",StringComparison.OrdinalIgnoreCase)?"no_station":error==UnavailableLine||error==InvalidModifiers||error==OpenPriceLine?"item_unavailable":"not_on_sale");
         var header=await LoadHeader(c,tx,tenant,outlet,order,true,ct)??throw new InvalidOperationException("Round was not saved.");
         var details=await Details(c,tx,tenant,outlet,header,ct);
         if(request.ExpectedSubtotal is { } expected && details.Subtotal!=expected)
@@ -318,7 +318,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
     {
         await using var cmd=Scoped(c,tx,tenant,outlet,"""
             SELECT i.id,i.menu_item_id,i.variant_id,i.quantity+CASE WHEN i.voided_at IS NULL THEN coalesce((SELECT sum(x.quantity) FROM public.restaurant_order_item_cancellations x WHERE x.order_item_id=i.id AND x.outcome='no_charge'),0)::int ELSE 0 END,i.notes,
-                   coalesce(array_agg(m.modifier_option_id) FILTER (WHERE m.modifier_option_id IS NOT NULL),'{}'),
+                   coalesce(array_agg(m.modifier_option_id) FILTER (WHERE m.modifier_option_id IS DISTINCT FROM i.menu_item_id AND m.modifier_option_id IS NOT NULL),'{}'),
                    i.item_name, NULLIF(to_jsonb(i)->>'station_id','')::uuid
             FROM public.restaurant_order_items i
             LEFT JOIN public.restaurant_order_item_modifiers m ON m.order_item_id=i.id AND m.tenant_id=i.tenant_id AND m.outlet_id=i.outlet_id
@@ -488,7 +488,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
                 itemsByRound.TryGetValue(round.Id,out var roundItems)?roundItems.ToArray():[]);
             var kitchen=tickets.TryGetValue(round.Id,out var list)?list:[];
             var lines=details.Items.Select(i=>new TicketLine(i.Id,i.MenuItemId,i.VariantId,i.ItemName,i.VariantName,i.Quantity,i.Notes,
-                i.Modifiers.Select(m=>m.OptionName).ToArray(),i.Modifiers.Where(m=>m.ModifierOptionId.HasValue).Select(m=>m.ModifierOptionId!.Value).ToArray(),i.LineTotal,SendRoundRules.KitchenStatus(lineStatus.GetValueOrDefault(i.Id)))).ToArray();
+                i.Modifiers.Select(m=>m.OptionName).ToArray(),i.Modifiers.Where(m=>m.ModifierOptionId.HasValue && m.ModifierOptionId!=i.MenuItemId).Select(m=>m.ModifierOptionId!.Value).ToArray(),i.LineTotal,SendRoundRules.KitchenStatus(lineStatus.GetValueOrDefault(i.Id)))).ToArray();
             var number=round.Status=="draft"?0:++sentIndex;
             DateTimeOffset? sentAt=kitchen.Count>0?kitchen.Min(k=>k.CreatedAt):null;
             result.Add(new(round.Id,number,round.Status,round.SentBy,sentAt,lines,kitchen.Select(k=>k.Ticket).ToArray(),cancelled.TryGetValue(round.Id,out var gone)?gone:[],prints.TryGetValue(round.Id,out var printed)?printed:[]));

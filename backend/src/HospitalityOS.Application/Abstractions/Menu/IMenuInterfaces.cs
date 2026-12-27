@@ -48,6 +48,9 @@ public interface IMenuRepository
     Task<MenuItemDto?> UpdateMenuItemAsync(Guid tenantId, Guid itemId, UpsertMenuItemRequest request, CancellationToken cancellationToken = default);
     Task<MenuItemDto?> SetMenuItemArchivedAsync(Guid tenantId, Guid itemId, bool archived, CancellationToken cancellationToken = default);
     Task<bool> MenuItemHasDependenciesAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default) => Task.FromResult(false);
+    /// <summary>The names of the combos that hold a dish.</summary>
+    Task<IReadOnlyList<string>> GetCombosWithDishAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
     Task<bool> DeleteMenuItemAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default);
 
     Task<OutletMenuItemOverrideDto> UpsertOutletMenuItemAsync(

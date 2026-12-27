@@ -33,11 +33,22 @@ public sealed partial class MenuRepository
                 VALUES (@id, @tenantId, @name, @slug, @sortOrder, true)
                 """, ("id", category.Id), ("name", category.Name), ("slug", category.Slug), ("sortOrder", category.SortOrder));
         }
+        var sharedGroupIds = dishes.SelectMany(dish => dish.ModifierGroups ?? []).Where(group => group.SharedGroupId is not null)
+            .Select(group => group.SharedGroupId!.Value).Distinct().ToArray();
+        var extras = await MenuExtrasSql.ForAsync(connection, tx, cancellationToken);
+        if (!extras.Applied && (sharedGroupIds.Length > 0 || dishes.Any(dish => !string.IsNullOrEmpty(dish.HsnCode) || dish.PackingCharge > 0)))
+        {
+            throw new MenuExtrasUnavailableException();
+        }
         foreach (var dish in dishes) AddDish(dish, Add);
 
         try
         {
             await batch.ExecuteNonQueryAsync(cancellationToken);
+            foreach (var sharedGroupId in sharedGroupIds)
+            {
+                await SharedAddonCopies.UpdateAsync(connection, tx, sharedGroupId, null, cancellationToken);
+            }
             await tx.CommitAsync(cancellationToken);
             return true;
         }
@@ -64,6 +75,12 @@ public sealed partial class MenuRepository
              ("basePrice", dish.BasePrice), ("costPrice", dish.CostPrice), ("prepTimeMinutes", dish.PrepTimeMinutes),
              ("taxCategory", dish.TaxCategory)]);
 
+        if (!string.IsNullOrEmpty(dish.HsnCode) || dish.PackingCharge > 0)
+        {
+            add("UPDATE public.menu_items SET hsn_code = nullif(@hsnCode::text, ''), packing_charge = @packingCharge WHERE id = @dishId AND tenant_id = @tenantId",
+                [("dishId", dishId), ("hsnCode", dish.HsnCode), ("packingCharge", dish.PackingCharge ?? 0m)]);
+        }
+
         foreach (var variant in dish.Variants ?? [])
         {
             add("""
@@ -76,6 +93,18 @@ public sealed partial class MenuRepository
 
         foreach (var group in dish.ModifierGroups ?? [])
         {
+            if (group.SharedGroupId is Guid sharedGroupId)
+            {
+                // Its options are copied in once every dish is saved. A group deleted meanwhile breaks the link, which saves nothing.
+                add("""
+                    INSERT INTO public.modifier_groups (tenant_id, menu_item_id, name, sort_order, shared_group_id)
+                    VALUES (@tenantId, @dishId, coalesce((SELECT name FROM public.shared_addon_groups WHERE id = @sharedGroupId AND tenant_id = @tenantId), 'Deleted'),
+                            @sortOrder, (SELECT coalesce((SELECT id FROM public.shared_addon_groups WHERE id = @sharedGroupId AND tenant_id = @tenantId), '00000000-0000-0000-0000-000000000000')))
+                    """,
+                    [("dishId", dishId), ("sharedGroupId", sharedGroupId), ("sortOrder", group.SortOrder)]);
+                continue;
+            }
+
             var groupId = Guid.NewGuid();
             add("""
                 INSERT INTO public.modifier_groups (id, tenant_id, menu_item_id, name, min_selections, max_selections, sort_order)
