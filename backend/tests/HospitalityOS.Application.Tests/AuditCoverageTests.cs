@@ -69,7 +69,7 @@ public sealed class AuditCoverageTests
         "CashfreeOnboarding.CreateLink", "ChannelOrders.Accept", "ChannelOrders.Map", "ChannelOrders.Ready",
         "ChannelOrders.Simulate", "DiningTicket.OpenAndSend", "DiningTicket.SendDraft", "DiningTicket.SendRound",
         "DiningTicket.SetGuests", "DiningTicket.SetWaiter", "GuestOrders.Accept", "Kot.Dispatch", "Kot.Start", "Kot.Ready",
-        "Kot.Serve", "LiveTables.Open", "LiveTables.OpenOrder", "LiveTables.OpenScoped", "LiveTables.OpenTakeaway",
+        "Kot.Serve", "Notifications.Read", "Notifications.Save", "LiveTables.Open", "LiveTables.OpenOrder", "LiveTables.OpenScoped", "LiveTables.OpenTakeaway",
         "LiveTables.OpenDelivery", "LiveTables.Close", "LiveTables.CloseTakeaway", "LiveTables.CloseDelivery",
         "LiveTables.Ready", "LiveTables.FindCustomer", "LiveTables.FindScopedCustomer", "LiveTables.SaveDeliveryAddress",
         "MenuCategories.ReorderCategories", "Orders.Create", "Orders.Add", "Orders.AddFirstItem", "Orders.Update",

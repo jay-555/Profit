@@ -48,3 +48,12 @@ BEGIN
     END IF;
 END;
 $audit$;
+
+-- Its alerts reach staff when the notifications update is already in.
+DO $notify$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_notifications()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_notifications();
+    END IF;
+END;
+$notify$;

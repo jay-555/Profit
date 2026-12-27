@@ -7,6 +7,7 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { RealtimeAccess } from '../../core/tenant/live-tables-realtime.service';
 import { ReadyAlertsService } from '../../core/tenant/ready-alerts.service';
 import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
+import { NotificationCenterComponent } from '../../shared/ui/notification-center.component';
 import { effect, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { AppRole, ROLE_LABELS } from '../../core/models/rbac.models';
 import { DESK_ACCESS, POS_ACCESS } from '../../core/auth/desk-access';
@@ -53,7 +54,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
     .guest-order-alert span{min-width:0;overflow-wrap:anywhere}.guest-order-alert a{display:inline-flex;align-items:center;min-height:40px;color:inherit;text-decoration:underline}
     .outlet-prompt button{min-height:48px;flex:1 1 12rem;overflow-wrap:anywhere}`],
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent, ChangePinComponent, SecondStepComponent, PasskeysComponent],
+  imports: [NotificationCenterComponent, RouterOutlet, RouterLink, RouterLinkActive, OutletContextSelectorComponent, ChangePinComponent, SecondStepComponent, PasskeysComponent],
   template: `
     <div
       class="platform-shell restaurant-shell"
@@ -241,6 +242,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
           </div>
           @if (permissionService.hasPermission('tenant:read') && tenantService.activeTenant()) { <app-outlet-context-selector /> }
           <div class="desk-account">
+            <app-notification-center />
             <button
               type="button"
               class="desk-control"

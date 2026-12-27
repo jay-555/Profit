@@ -316,3 +316,12 @@ END $$;
 REVOKE ALL ON FUNCTION public.session_payment_verified(uuid,uuid,bigint,boolean),
  public.session_ready_to_close(uuid),public.guard_session_closure(),
  public.settle_session(uuid,uuid,uuid,uuid,bigint,uuid,uuid) FROM PUBLIC,anon,authenticated;
+
+-- Its alerts reach staff when the notifications update is already in.
+DO $notify$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_notifications()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_notifications();
+    END IF;
+END;
+$notify$;

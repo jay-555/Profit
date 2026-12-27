@@ -5,6 +5,7 @@ import { firstValueFrom, forkJoin, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../auth/auth.service';
 import { PermissionService } from '../auth/permission.service';
+import { NotificationService } from '../notifications/notification.service';
 import { ToastService } from '../../shared/ui/toast.service';
 import { RealtimeAccess } from './live-tables-realtime.service';
 import { OutletSelectionService } from './outlet-selection.service';
@@ -31,6 +32,7 @@ export class ReadyAlertsService {
   private readonly realtime = inject(RealtimeAccess);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
+  private readonly notifications = inject(NotificationService);
 
   /** Number of tickets waiting in the Ready lane, or null when unknown. */
   readonly readyCount = signal<number | null>(null);
@@ -73,7 +75,8 @@ export class ReadyAlertsService {
       this.known = { key: scope.key, ids: new Set(tickets.map(t => t.id)) };
       if (!previous) return;
       const fresh = tickets.filter(t => !previous.has(t.id));
-      if (!fresh.length || this.router.url.startsWith('/kitchen')) return;
+      // The alert centre announces these when the database has it.
+      if (!fresh.length || this.notifications.available() || this.router.url.startsWith('/kitchen')) return;
       const details = await firstValueFrom(forkJoin(fresh.slice(0, 3).map(t => this.http.get<ReadyDetail>(base + '/' + t.id, { headers }))).pipe(timeout(15000))).catch(() => null);
       if (seq !== this.generation || this.scope()?.key !== scope.key) return;
       fresh.slice(0, 3).forEach((ticket, i) => this.toast.info(readyMessage(ticket, details?.[i] ?? null), 10000));
