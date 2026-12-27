@@ -135,10 +135,16 @@ public class AdminRestaurantsController : ControllerBase
         [FromBody] RegisterRestaurantRequest request,
         CancellationToken cancellationToken)
     {
+        if (_currentUser.UserId is not Guid actorId)
+        {
+            return Unauthorized();
+        }
+
         var result = await _platformAdminService.RegisterRestaurantAsync(
             request.Name,
             request.Slug,
             request.OwnerEmail,
+            actorId,
             request.OwnerPassword,
             request.OwnerName,
             cancellationToken);
@@ -163,9 +169,15 @@ public class AdminRestaurantsController : ControllerBase
         [FromBody] UpdateStatusRequest request,
         CancellationToken cancellationToken)
     {
+        if (_currentUser.UserId is not Guid actorId)
+        {
+            return Unauthorized();
+        }
+
         var result = await _platformAdminService.SetRestaurantStatusAsync(
             tenantId,
             request.IsActive,
+            actorId,
             cancellationToken);
 
         if (!result.Succeeded)

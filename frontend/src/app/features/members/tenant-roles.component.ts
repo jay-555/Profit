@@ -85,7 +85,7 @@ export class TenantRolesComponent {
       if (this.selectedOnly() && !current.includes(key)) continue;
       if (query && !(permissionLabel(key) + ' ' + key).toLowerCase().includes(query)) continue;
       const area = key.split(':')[0];
-      const name = ({ tenant: 'Restaurant', members: 'Team', roles: 'Roles', kot: 'Kitchen' } as Record<string, string>)[area]
+      const name = ({ tenant: 'Restaurant', members: 'Team', roles: 'Roles', kot: 'Kitchen', audit: 'Activity log' } as Record<string, string>)[area]
         ?? area[0].toUpperCase() + area.slice(1);
       const group = groups.get(name) ?? [];
       group.push(key);

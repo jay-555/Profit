@@ -137,12 +137,14 @@ public sealed partial class PlatformAdminRepository : IPlatformAdminRepository
         string name,
         string slug,
         Guid ownerUserId,
+        Guid actorId,
         string? ownerName = null,
         CancellationToken cancellationToken = default)
     {
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await SetActorAsync(connection, transaction, actorId, cancellationToken);
 
         const string syncProfileSql = """
             INSERT INTO public.profiles (id, email, full_name)
@@ -208,6 +210,7 @@ public sealed partial class PlatformAdminRepository : IPlatformAdminRepository
     public async Task<RestaurantSummaryDto?> UpdateRestaurantStatusAsync(
         Guid tenantId,
         bool isActive,
+        Guid actorId,
         CancellationToken cancellationToken = default)
     {
         const string sql = """
@@ -232,22 +235,40 @@ public sealed partial class PlatformAdminRepository : IPlatformAdminRepository
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
 
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await SetActorAsync(connection, transaction, actorId, cancellationToken);
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("isActive", isActive);
         command.Parameters.AddWithValue("tenantId", tenantId);
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
+        RestaurantSummaryDto restaurant;
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            return null;
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return null;
+            }
+
+            restaurant = new RestaurantSummaryDto(
+                TenantId: reader.GetGuid(0),
+                Name: reader.GetString(1),
+                Slug: reader.GetString(2),
+                IsActive: reader.GetBoolean(3),
+                ActiveMemberCount: reader.GetInt32(4),
+                CreatedAt: reader.GetFieldValue<DateTimeOffset>(5));
         }
 
-        return new RestaurantSummaryDto(
-            TenantId: reader.GetGuid(0),
-            Name: reader.GetString(1),
-            Slug: reader.GetString(2),
-            IsActive: reader.GetBoolean(3),
-            ActiveMemberCount: reader.GetInt32(4),
-            CreatedAt: reader.GetFieldValue<DateTimeOffset>(5));
+        await transaction.CommitAsync(cancellationToken);
+        return restaurant;
+    }
+
+    /// <summary>Tells the activity log, which the database writes, who is making this change.</summary>
+    private static async Task SetActorAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Guid actorId, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("SELECT set_config('app.actor', @actor, true)", connection, transaction);
+        command.Parameters.AddWithValue("actor", actorId.ToString());
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 }

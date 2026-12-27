@@ -36,6 +36,9 @@ public static class Permissions
 
     public const string ReportsRead = "reports:read";
 
+    /// <summary>Open the activity log. Owners and admins see the whole restaurant, other roles only their outlets.</summary>
+    public const string AuditRead = "audit:read";
+
     // Reserved identifiers: not granted until their enforcement is implemented.
     public const string MembersActivate = "members:activate";
     public const string MembersAssignOutlets = "members:assign_outlets";
@@ -123,7 +126,8 @@ public static class Permissions
         MenuToggleAvailability,
         InventoryRead,
         InventoryManage,
-        ReportsRead
+        ReportsRead,
+        AuditRead
     ];
 
     /// <summary>

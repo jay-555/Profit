@@ -8,6 +8,7 @@ namespace HospitalityOS.Application.Tests;
 
 public class PlatformAdminServiceTests
 {
+    private static readonly Guid Actor = Guid.NewGuid();
     private readonly FakePlatformAdminRepository _repository = new();
     private readonly FakeAuthAdminClient _auth = new();
     private readonly PlatformAdminService _sut;
@@ -20,7 +21,7 @@ public class PlatformAdminServiceTests
     [Fact]
     public async Task RegisterRestaurant_Rejects_Blank_Name()
     {
-        var result = await _sut.RegisterRestaurantAsync("   ", "jaipur", "owner@test.com", "secret12");
+        var result = await _sut.RegisterRestaurantAsync("   ", "jaipur", "owner@test.com", Actor, "secret12");
 
         Assert.False(result.Succeeded);
         Assert.Equal(400, result.StatusCode);
@@ -30,7 +31,7 @@ public class PlatformAdminServiceTests
     [Fact]
     public async Task RegisterRestaurant_Rejects_Invalid_Slug()
     {
-        var result = await _sut.RegisterRestaurantAsync("Jaipur", "bad_slug", "owner@test.com", "secret12");
+        var result = await _sut.RegisterRestaurantAsync("Jaipur", "bad_slug", "owner@test.com", Actor, "secret12");
 
         Assert.False(result.Succeeded);
         Assert.Equal(400, result.StatusCode);
@@ -42,7 +43,7 @@ public class PlatformAdminServiceTests
     {
         _repository.ExistingUser = new UserProfile { Id = Guid.NewGuid(), Email = "owner@test.com" };
 
-        var result = await _sut.RegisterRestaurantAsync("  Amber House  ", "  Amber House  ", "owner@test.com");
+        var result = await _sut.RegisterRestaurantAsync("  Amber House  ", "  Amber House  ", "owner@test.com", Actor);
 
         Assert.True(result.Succeeded);
         Assert.Equal("amber-house", _repository.Created?.Slug);
@@ -54,7 +55,7 @@ public class PlatformAdminServiceTests
     {
         _repository.SlugTaken = true;
 
-        var result = await _sut.RegisterRestaurantAsync("Amber", "amber", "owner@test.com", "secret12");
+        var result = await _sut.RegisterRestaurantAsync("Amber", "amber", "owner@test.com", Actor, "secret12");
 
         Assert.False(result.Succeeded);
         Assert.Equal(409, result.StatusCode);
@@ -64,7 +65,7 @@ public class PlatformAdminServiceTests
     [Fact]
     public async Task RegisterRestaurant_Requires_Password_For_New_Owner()
     {
-        var result = await _sut.RegisterRestaurantAsync("Amber", "amber", "new@test.com", "123");
+        var result = await _sut.RegisterRestaurantAsync("Amber", "amber", "new@test.com", Actor, "123");
 
         Assert.False(result.Succeeded);
         Assert.Equal(400, result.StatusCode);
@@ -74,7 +75,7 @@ public class PlatformAdminServiceTests
     [Fact]
     public async Task RegisterRestaurant_Rejects_Seven_Character_Owner_Password()
     {
-        var result = await _sut.RegisterRestaurantAsync("Amber", "amber", "new@test.com", "1234567");
+        var result = await _sut.RegisterRestaurantAsync("Amber", "amber", "new@test.com", Actor, "1234567");
 
         Assert.False(result.Succeeded);
         Assert.Equal(400, result.StatusCode);
@@ -87,11 +88,12 @@ public class PlatformAdminServiceTests
         var ownerId = Guid.NewGuid();
         _repository.ExistingUser = new UserProfile { Id = ownerId, Email = "owner@test.com", FullName = "Old" };
 
-        var result = await _sut.RegisterRestaurantAsync("Amber", "amber", " owner@test.com ", ownerName: "  Kabir Sharma  ");
+        var result = await _sut.RegisterRestaurantAsync("Amber", "amber", " owner@test.com ", Actor, ownerName: "  Kabir Sharma  ");
 
         Assert.True(result.Succeeded);
         Assert.Equal(201, result.StatusCode);
         Assert.Equal(ownerId, _repository.CreatedOwnerId);
+        Assert.Equal(Actor, _repository.ActorId);
         Assert.Equal("Kabir Sharma", _repository.CreatedOwnerName);
         Assert.Null(_auth.CreatedUserId);
     }
@@ -103,6 +105,7 @@ public class PlatformAdminServiceTests
             "Amber",
             "amber",
             "new@test.com",
+            Actor,
             "secret12",
             "Kabir Sharma");
 
@@ -117,7 +120,7 @@ public class PlatformAdminServiceTests
     [Fact]
     public async Task SetRestaurantStatus_Returns_Not_Found()
     {
-        var result = await _sut.SetRestaurantStatusAsync(Guid.NewGuid(), false);
+        var result = await _sut.SetRestaurantStatusAsync(Guid.NewGuid(), false, Actor);
 
         Assert.False(result.Succeeded);
         Assert.Equal(404, result.StatusCode);
@@ -129,13 +132,14 @@ public class PlatformAdminServiceTests
         var tenantId = Guid.NewGuid();
         _repository.StatusResult = new RestaurantSummaryDto(tenantId, "Amber", "amber", false, 2, DateTimeOffset.UtcNow);
 
-        var result = await _sut.SetRestaurantStatusAsync(tenantId, false);
+        var result = await _sut.SetRestaurantStatusAsync(tenantId, false, Actor);
 
         Assert.True(result.Succeeded);
         Assert.Equal(200, result.StatusCode);
         Assert.False(result.Restaurant?.IsActive);
         Assert.Equal(tenantId, _repository.StatusTenantId);
         Assert.False(_repository.StatusValue);
+        Assert.Equal(Actor, _repository.ActorId);
     }
 
     [Fact]
@@ -182,6 +186,8 @@ public class PlatformAdminServiceTests
         public Guid? CreatedOwnerId { get; private set; }
         public string? CreatedOwnerName { get; private set; }
         public RestaurantSummaryDto? StatusResult { get; set; }
+        /// <summary>Who the activity log will name.</summary>
+        public Guid? ActorId { get; private set; }
         public Guid? StatusTenantId { get; private set; }
         public bool StatusValue { get; private set; }
 
@@ -216,10 +222,12 @@ public class PlatformAdminServiceTests
             string name,
             string slug,
             Guid ownerUserId,
+            Guid actorId,
             string? ownerName = null,
             CancellationToken cancellationToken = default)
         {
             CreatedOwnerId = ownerUserId;
+            ActorId = actorId;
             CreatedOwnerName = ownerName;
             Created = new RestaurantSummaryDto(Guid.NewGuid(), name, slug, true, 1, DateTimeOffset.UtcNow);
             return Task.FromResult(Created);
@@ -228,10 +236,12 @@ public class PlatformAdminServiceTests
         public Task<RestaurantSummaryDto?> UpdateRestaurantStatusAsync(
             Guid tenantId,
             bool isActive,
+            Guid actorId,
             CancellationToken cancellationToken = default)
         {
             StatusTenantId = tenantId;
             StatusValue = isActive;
+            ActorId = actorId;
             return Task.FromResult(StatusResult);
         }
     }

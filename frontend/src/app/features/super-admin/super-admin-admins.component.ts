@@ -123,6 +123,7 @@ import { accessSummary } from './admin-features';
                   <td>
                     <div class="book-actions">
                       <a class="no-wrap" [routerLink]="['/super-admin/admins', admin.membershipId, 'access']" [attr.aria-label]="'Manage access for ' + admin.name + ' at ' + admin.tenantName">Manage access</a>
+                      <a class="no-wrap" routerLink="/super-admin/audit-logs" [queryParams]="{ restaurant: admin.tenantId, person: admin.userId }" [attr.aria-label]="'Activity of ' + admin.name + ' at ' + admin.tenantName">Activity</a>
                     </div>
                   </td>
                 </tr>

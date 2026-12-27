@@ -66,6 +66,7 @@ export function permissionLabel(key: Permission): string {
     'tenant:read': 'Access the restaurant workspace',
     'tenant:manage': 'Manage restaurant settings',
     'menu:toggle_availability': 'Change menu availability',
+    'audit:read': 'View the activity log',
     'roles:read': 'View roles and permissions',
     'roles:manage': 'Manage roles and permissions'
   };

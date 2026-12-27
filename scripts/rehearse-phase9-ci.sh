@@ -46,6 +46,7 @@ p -f supabase/tests/outlet_favourites_gate.sql
 p -f supabase/tests/employee_codes_gate.sql
 p -f supabase/tests/shared_till_gate.sql
 p -f supabase/tests/admin_feature_access_gate.sql
+p -f supabase/tests/audit_log_gate.sql
 bash scripts/rehearse-populated-dining-ci.sh
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

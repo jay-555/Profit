@@ -52,6 +52,25 @@ describe('AuthService session', () => {
     localStorage.removeItem('profit.staff.devices');
   });
 
+  it('reports a wrong email password for the activity log, without the password and without waiting', async () => {
+    const typed = 'guess-123';
+    const signIn = spyOn(supabaseAuth, 'signInWithPassword');
+    const http = TestBed.inject(HttpTestingController);
+    const refuse = (code: string) => signIn.and.resolveTo({ data: { user: null, session: null }, error: new AuthError('No', 400, code) } as never);
+
+    refuse('invalid_credentials');
+    const result = await service.login({ email: 'owner@example.invalid', password: typed });
+    expect(result.error).toContain('Email or password is incorrect');
+    const report = http.expectOne('/api/sign-ins/failed');
+    expect(report.request.body).toEqual({ email: 'owner@example.invalid' });
+    report.flush(null, { status: 500, statusText: 'Error' });
+
+    // Not a wrong password.
+    refuse('over_request_rate_limit');
+    await service.login({ email: 'owner@example.invalid', password: typed });
+    http.verify();
+  });
+
   it('uses the current token while it is valid', async () => {
     await signedInWith(session('valid'));
     expect(await service.getAccessToken()).toBe('valid');

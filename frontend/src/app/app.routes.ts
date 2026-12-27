@@ -103,6 +103,11 @@ export const routes: Routes = [
           import('./features/super-admin/super-admin-access.component').then(
             (m) => m.SuperAdminAccessComponent
           )
+      },
+      {
+        path: 'audit-logs',
+        data: { platform: true },
+        loadComponent: () => import('./features/audit-log/audit-log.component').then(m => m.AuditLogComponent)
       }
     ]
   },
@@ -315,6 +320,11 @@ export const routes: Routes = [
         canActivate: [tenantPermissionGuard('roles:read')],
         loadComponent: () =>
           import('./features/members/tenant-roles.component').then(m => m.TenantRolesComponent)
+      },
+      {
+        path: 'activity-log',
+        canActivate: [permissionGuard(DESK_ACCESS.activityLog)],
+        loadComponent: () => import('./features/audit-log/audit-log.component').then(m => m.AuditLogComponent)
       },
       {
         path: 'settings',

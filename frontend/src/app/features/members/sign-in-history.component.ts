@@ -44,7 +44,7 @@ const HOW = new Map([['pin', 'Employee ID and PIN'], ['till', 'Till'], ['passwor
     @if (error()) { <p role="alert" class="desk-alert is-error">{{ error() }}</p> }
     <section class="book-card">
       <h2>Sign-in history</h2>
-      <p class="book-note">The last 90 days, newest first. Wrong email passwords are not listed here; the sign-in service keeps those.</p>
+      <p class="book-note">The last 90 days, newest first. Wrong email passwords are in the activity log instead.</p>
       <label>Person<select class="desk-input" name="person" [ngModel]="person()" (ngModelChange)="choose($event)">
         <option value="">Everyone</option>
         @for (p of people(); track p.id) { <option [value]="p.id">{{ p.name }}</option> }

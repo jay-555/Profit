@@ -1,6 +1,7 @@
 using HospitalityOS.Application.Billing;
 using System.Text;
 using HospitalityOS.Application.Abstractions.Admin;
+using HospitalityOS.Application.Abstractions.Audit;
 using HospitalityOS.Application.Abstractions.Authentication;
 using HospitalityOS.Application.Abstractions.Inventory;
 using HospitalityOS.Application.Abstractions.Menu;
@@ -79,6 +80,7 @@ public static class DependencyInjection
         services.AddScoped<IOutletVariantRepository, OutletVariantRepository>();
         services.AddScoped<IOutletModifierRepository, OutletModifierRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();
+        services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<IInventoryRepository, InventoryRepository>();
         services.AddScoped<ISupplyRepository, SupplyRepository>();
         services.AddScoped<ICashfreeOnboardingRepository, CashfreeOnboardingRepository>();

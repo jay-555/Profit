@@ -25,6 +25,7 @@ public interface IPlatformAdminService
         string name,
         string slug,
         string ownerEmail,
+        Guid actorId,
         string? ownerPassword = null,
         string? ownerName = null,
         CancellationToken cancellationToken = default);
@@ -32,5 +33,6 @@ public interface IPlatformAdminService
     Task<RestaurantMutationResult> SetRestaurantStatusAsync(
         Guid tenantId,
         bool isActive,
+        Guid actorId,
         CancellationToken cancellationToken = default);
 }

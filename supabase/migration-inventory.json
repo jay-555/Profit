@@ -28,7 +28,8 @@
     "20261227000001_shared_till.sql",
     "20261228000001_sign_in_history.sql",
     "20261229000001_second_step.sql",
-    "20261230000001_admin_feature_access.sql"
+    "20261230000001_admin_feature_access.sql",
+    "20261231000001_audit_log.sql"
   ],
   "stages": [
     {

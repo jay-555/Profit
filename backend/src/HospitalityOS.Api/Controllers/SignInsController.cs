@@ -1,4 +1,6 @@
+using System.ComponentModel.DataAnnotations;
 using HospitalityOS.Api.Authorization;
+using HospitalityOS.Application.Abstractions.Audit;
 using HospitalityOS.Application.Abstractions.Authentication;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Domain.Constants;
@@ -6,14 +8,17 @@ using HospitalityOS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Npgsql;
 
 namespace HospitalityOS.Api.Controllers;
 
 [ApiController, Route("api/sign-ins"), ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
 public sealed class SignInsController(IDbConnectionFactory db, ITenantContext tenant, ICurrentUserService actor,
-    SignOutCutoff cutoff) : ControllerBase
+    SignOutCutoff cutoff, IAuditLogRepository audit) : ControllerBase
 {
+    private string Device => StaffPinController.DeviceLabel(Request.Headers.UserAgent.ToString());
+
     /// <summary>The restaurant's recent sign-ins, wrong tries, lockouts and changes to how people sign in.</summary>
     [HttpGet,Authorize(Policy=PolicyNames.RequireTenant),RequirePermission(Permissions.MembersManage)]
     public async Task<IActionResult> History([FromQuery] Guid? memberId,CancellationToken ct)
@@ -74,9 +79,24 @@ public sealed class SignInsController(IDbConnectionFactory db, ITenantContext te
         cmd.Parameters.AddWithValue("user",uid);
         cmd.Parameters.AddWithValue("session",session);
         // "account" for a passkey; the sign-in service says which in the token's list of methods.
-        cmd.Parameters.AddWithValue("method",User.FindAll("amr").Any(x=>x.Value.Contains("\"passkey\""))?"account":"password");
-        cmd.Parameters.AddWithValue("device",StaffPinController.DeviceLabel(Request.Headers.UserAgent.ToString()));
+        var method=User.FindAll("amr").Any(x=>x.Value.Contains("\"passkey\""))?"account":"password";
+        cmd.Parameters.AddWithValue("method",method);
+        cmd.Parameters.AddWithValue("device",Device);
         await cmd.ExecuteNonQueryAsync(ct);
+        await audit.RecordSuperAdminSignInAsync(uid,"signed_in",method,Device,session,ct);
+        return NoContent();
+    }
+
+    public sealed class FailedSignIn { [Required,EmailAddress,StringLength(320)] public string Email {get;set;}=""; }
+
+    /// <summary>
+    /// The app calls this when the sign-in service turns down an email and password. Always 204, so it never says
+    /// whether an email has an account.
+    /// </summary>
+    [HttpPost("failed"),AllowAnonymous,EnableRateLimiting("pin")]
+    public async Task<IActionResult> Failed(FailedSignIn input,CancellationToken ct)
+    {
+        await audit.RecordFailedPasswordAsync(input.Email,Device,ct);
         return NoContent();
     }
 
@@ -95,10 +115,11 @@ public sealed class SignInsController(IDbConnectionFactory db, ITenantContext te
             WHERE m.user_id=@user AND m.is_active
             """,c,tx);
         cmd.Parameters.AddWithValue("user",uid);
-        cmd.Parameters.AddWithValue("device",StaffPinController.DeviceLabel(Request.Headers.UserAgent.ToString()));
+        cmd.Parameters.AddWithValue("device",Device);
         await cmd.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);
         cutoff.Forget(uid);
+        await audit.RecordSuperAdminSignInAsync(uid,"signed_out_everywhere","account",Device,ct:ct);
         return NoContent();
     }
 }

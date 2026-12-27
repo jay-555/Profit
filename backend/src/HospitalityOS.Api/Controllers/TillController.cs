@@ -128,9 +128,9 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
         cmd.Parameters.AddWithValue("action",action);
         bind(cmd);
         cmd.CommandText=$"""
-            WITH changed AS ({statement} AND {Mine} RETURNING k.id,k.name)
+            WITH changed AS ({statement} AND {Mine} RETURNING k.id,k.name,k.outlet_id)
             INSERT INTO public.tenant_role_audit(tenant_id,actor_id,action,target,details)
-            SELECT @t,@actor,@action,id::text,jsonb_build_object('name',name) FROM changed
+            SELECT @t,@actor,@action,id::text,jsonb_build_object('name',name,'outletId',outlet_id) FROM changed
             """;
         if(await cmd.ExecuteNonQueryAsync(ct)==0)return Problem(statusCode:409,detail:"That till is already gone or isn't yours to change.");
         await tx.CommitAsync(ct);
