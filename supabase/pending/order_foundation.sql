@@ -65,3 +65,12 @@ ALTER TABLE public.restaurant_order_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurant_order_item_modifiers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurant_order_events ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.restaurant_orders,public.restaurant_order_items,public.restaurant_order_item_modifiers,public.restaurant_order_events FROM PUBLIC,anon,authenticated;
+
+-- Its entries go to the activity log when that update is already in.
+DO $audit$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_money_audit()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_money_audit();
+    END IF;
+END;
+$audit$;

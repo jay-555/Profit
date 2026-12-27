@@ -32,12 +32,20 @@ public sealed record AuditOption(Guid Id, string Name);
 public sealed record AuditFilterOptions(
     IReadOnlyList<AuditOption> Restaurants, IReadOnlyList<AuditOption> Outlets, IReadOnlyList<AuditOption> People);
 
+/// <summary>How often one person cancelled, discounted, corrected or reprinted. A repeat matters more than any single one.</summary>
+/// <param name="Corrections">Refunds, voids and free items they asked for.</param>
+public sealed record AuditPersonCount(
+    Guid Id, string Name, long Cancelled, long Discounts, long DiscountMinor, long Corrections, long CorrectionMinor, long Reprints);
+
 public interface IAuditLogRepository
 {
     /// <summary>Null when this person may not read the restaurant's log.</summary>
     Task<AuditScope?> RestaurantScopeAsync(Guid tenantId, Guid userId, CancellationToken ct = default);
 
     Task<AuditPage> SearchAsync(AuditScope scope, AuditQuery query, CancellationToken ct = default);
+
+    /// <summary>The people behind cancellations, discounts, corrections and reprints, most first. At most 50.</summary>
+    Task<IReadOnlyList<AuditPersonCount>> PeopleAsync(AuditScope scope, AuditQuery query, CancellationToken ct = default);
 
     /// <param name="tenantId">The restaurant the Super Admin has chosen, if any.</param>
     Task<AuditFilterOptions> FilterOptionsAsync(AuditScope scope, Guid? tenantId, CancellationToken ct = default);
@@ -47,6 +55,9 @@ public interface IAuditLogRepository
 
     /// <summary>Records that someone opened a customer's profile, once in ten minutes for each customer.</summary>
     Task RecordCustomerViewedAsync(Guid tenantId, Guid outletId, Guid actorId, Guid customerId, CancellationToken ct = default);
+
+    /// <summary>Records that an issued bill was printed again. Only the app knows; printing changes nothing in the database.</summary>
+    Task RecordBillReprintedAsync(Guid tenantId, Guid outletId, Guid actorId, Guid billId, CancellationToken ct = default);
 
     /// <summary>
     /// Records a Super Admin's sign-in event. They may belong to no restaurant, so the restaurants' sign-in history

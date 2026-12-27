@@ -41,22 +41,24 @@ public sealed class AuditCoverageTests
         "Merchant.Connect", "Merchant.Callback", "Merchant.Disconnect", "PaymentWebhook.Receive",
         "CashfreeOAuth.Callback", "CashfreeOAuth.Disconnect", "CashfreeOnboarding.LinkExisting", "CashfreeOnboarding.Start", "CashfreeOnboarding.Refresh",
         "DiningSetup.AddArea", "DiningSetup.RenameArea", "DiningSetup.DeleteArea", "DiningSetup.AddTable", "DiningSetup.UpdateTable",
-        "DiningSetup.DeleteTable", "DiningSetup.AddTables", "TableQr.SetEnabled", "TableQr.ReplaceCode"
+        "DiningSetup.DeleteTable", "DiningSetup.AddTables", "TableQr.SetEnabled", "TableQr.ReplaceCode",
+        // Money: a discount, a due or a correction, not an ordinary bill or payment
+        "CheckoutBilling.Issue", "SessionCheckout.Issue", "SessionCheckout.Split", "SessionCheckout.UndoSplit", "BillPayments.Record",
+        "SessionCashSettle.Settle", "Dues.Collect", "FinancialCorrection.Submit", "FinancialCorrection.Approve", "PaymentActivity.Execute", "PaymentAttempts.Reject",
+        "BillReceipt.Reprinted",
+        // Orders
+        "Orders.Cancel", "DiningTicket.CancelItem", "DiningTicket.Reprint", "KotPrint.Print", "LiveTables.Merge", "LiveTables.Transfer",
+        "LiveTables.Release", "GuestOrders.Decline", "ChannelOrders.Reject"
     ];
 
-    /// <summary>Not in the activity log yet. Money, orders, stock and customer details are planned for its next step.</summary>
+    /// <summary>
+    /// Not in the activity log yet. Stock already keeps its own locked history of movements. Customer details need care about what is kept.
+    /// </summary>
     private static readonly string[] Planned =
     [
-        "BillPayments.Record", "CheckoutBilling.Issue", "Dues.Collect", "FinancialCorrection.Submit",
-        "FinancialCorrection.Approve", "PaymentActivity.Execute", "PaymentAttempts.Start", "PaymentAttempts.Checkout",
-        "PaymentAttempts.Confirm", "PaymentAttempts.Reject", "OrderSettlement.Complete", "SessionCashSettle.Settle",
-        "SessionSettlement.Settle", "SessionCheckout.Issue", "SessionCheckout.Split", "SessionCheckout.UndoSplit",
-        "CashfreeWebhook.Receive", "Orders.Cancel", "Orders.Remove", "Orders.MergeTakeaway", "DiningTicket.CancelItem",
-        "DiningTicket.Reprint", "KotPrint.Print", "KotPrint.Retry", "LiveTables.Merge", "LiveTables.Transfer",
-        "LiveTables.Release", "GuestOrders.Decline", "ChannelOrders.Reject", "Inventory.Adjust", "Inventory.CreateItem",
-        "Inventory.CreateSupplier", "Inventory.Restock", "Inventory.SaveRecipe", "Inventory.UpdateItem",
-        "Inventory.UpdatePar", "Inventory.UpdateSupplier", "Supply.Apply", "Customers.Update", "Customers.SetTags",
-        "Customers.SetBusiness", "LiveTables.SetCustomerBusiness", "LiveTables.AttachCustomer", "LiveTables.DetachCustomer"
+        "Inventory.Adjust", "Inventory.CreateItem", "Inventory.CreateSupplier", "Inventory.Restock", "Inventory.SaveRecipe", "Inventory.UpdateItem",
+        "Inventory.UpdatePar", "Inventory.UpdateSupplier", "Supply.Apply", "Customers.Update", "Customers.SetTags", "Customers.SetBusiness",
+        "LiveTables.SetCustomerBusiness", "LiveTables.AttachCustomer", "LiveTables.DetachCustomer", "Orders.MergeTakeaway"
     ];
 
     /// <summary>Everyday steps that would only bury the entries that matter.</summary>
@@ -72,7 +74,10 @@ public sealed class AuditCoverageTests
         "MenuCategories.ReorderCategories", "Orders.Create", "Orders.Add", "Orders.AddFirstItem", "Orders.Update",
         "Orders.Customize", "Orders.Confirm", "Orders.SendToKitchen", "Orders.OpenTakeaway", "Orders.SessionSummaries",
         "Orders.ValidateModifiers", "OutletFavourites.Add", "OutletFavourites.Remove", "PublicQr.Place",
-        "SessionBillRequests.RequestBill", "StaffPin.Logout", "TableBill.Request", "TableQr.CreateMissingCodes"
+        "SessionBillRequests.RequestBill", "StaffPin.Logout", "TableBill.Request", "TableQr.CreateMissingCodes",
+        "PaymentAttempts.Start", "PaymentAttempts.Checkout", "PaymentAttempts.Confirm", "OrderSettlement.Complete", "SessionSettlement.Settle", "CashfreeWebhook.Receive", "KotPrint.Retry",
+        // Only a draft can be removed; a sent order has to be cancelled.
+        "Orders.Remove"
     ];
 
     [Fact]

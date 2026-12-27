@@ -12,6 +12,7 @@ import { BillView, CashDesk, CashLedger, PrintTarget, ReceiptPrinter, billView, 
 import { CashPanelComponent } from '../ticket/cash-panel.component';
 import { BillCorrectionComponent } from './bill-correction.component';
 import { Receipt, validReceipt } from './bill-receipt.component';
+import { recordReprint } from './record-reprint';
 import { Ledger, PaymentRecordingComponent } from './payment-recording.component';
 import { Attempt, Bill, Preview, hash, savedDiscountRequest, uuid, validLines } from './order-bill.model';
 
@@ -329,12 +330,13 @@ export class OrderBillComponent {
     } finally { if (seq === this.generation) this.busy.set(false); }
   }
 
-  private async printReceipt(billId: string, target: PrintTarget | null) {
+  private async printReceipt(billId: string, target: PrintTarget | null, again = false) {
     if (!target) { this.receiptNote.set('Printing could not start on this device, so nothing printed. Tap Reprint to try again.'); return; }
     try {
       const r = await this.get<Receipt>('/bills/' + encodeURIComponent(billId) + '/receipt');
       if (!validReceipt(r, billId, this.bill()?.totals.totalMinor ?? r.bill?.totals?.totalMinor)) throw new Error('receipt');
       this.printer.print(target, r);
+      if (again) recordReprint(this.http, this.scope(), billId);
       if (this.alive) this.receiptNote.set('');
     } catch {
       this.printer.close(target);
@@ -345,7 +347,7 @@ export class OrderBillComponent {
   async reprint() {
     const b = this.bill();
     if (!b || this.busy()) return;
-    await this.printReceipt(b.id, this.printer.open());
+    await this.printReceipt(b.id, this.printer.open(), true);
   }
 
   /** Records the cash handed over, completes the order and prints the receipt. */

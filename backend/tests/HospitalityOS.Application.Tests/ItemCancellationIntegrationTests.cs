@@ -152,6 +152,14 @@ public sealed class ItemCancellationIntegrationTests
             Assert.Equal(60m,(await tickets.TicketAsync(tenant,outlet,owner,session,ct)).Ticket!.Subtotal);
             Assert.Equal("served",(await tickets.TicketAsync(tenant,outlet,owner,session,ct)).Ticket!.Rounds.Last().KitchenTickets.Single().Status);
 
+            // The activity log has one entry for each cancel, whoever retried it, and names a second person only when there was one.
+            Assert.Equal(5L,await Count("SELECT count(*) FROM hospitality_private.audit_event WHERE outlet_id=@o AND action='item.cancelled'"));
+            Assert.Equal(2L,await Count("SELECT count(*) FROM hospitality_private.audit_event WHERE outlet_id=@o AND action='item.cancelled' AND details?'approvedBy'"));
+            Assert.Equal(waiter,(Guid)(await Sql("""
+                SELECT actor_id FROM hospitality_private.audit_event WHERE outlet_id=@o AND subject_name='Butter Naan' AND reason='quality issue'
+                  AND details @> '{"quantity":1,"quantityBefore":2,"valueMinor":6000,"kitchen":"preparing","stillCharged":false,"place":"Table C1"}'
+                """,("o",outlet)))!);
+
             // Once a bill exists nothing can be cancelled.
             await Sql("UPDATE public.restaurant_orders SET status='completed',version=version+1 WHERE outlet_id=@o AND id=(SELECT id FROM public.restaurant_orders WHERE outlet_id=@o ORDER BY created_at LIMIT 1)",("o",outlet));
             Assert.Equal("bill_issued",(await Cancel(owner,naanLine.ItemId,1,approver:manager)).Code);

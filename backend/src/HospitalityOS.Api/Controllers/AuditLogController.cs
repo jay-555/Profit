@@ -14,7 +14,7 @@ namespace HospitalityOS.Api.Controllers;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AuditLogController(IAuditLogRepository log, ITenantContext tenant, ICurrentUserService user) : ControllerBase
 {
-    private static readonly string[] Categories = ["sign_in", "team", "customers", "menu", "settings", "platform", "log"];
+    private static readonly string[] Categories = ["sign_in", "team", "customers", "menu", "settings", "money", "orders", "platform", "log"];
 
     public sealed class Filters
     {
@@ -33,6 +33,10 @@ public sealed class AuditLogController(IAuditLogRepository log, ITenantContext t
     public Task<IActionResult> Restaurant([FromQuery] Filters filters, CancellationToken ct) =>
         ForRestaurant(scope => Search(scope, filters, null, ct), ct);
 
+    [HttpGet("api/tenants/current/audit-log/people"), Authorize(Policy = PolicyNames.RequireTenant)]
+    public Task<IActionResult> RestaurantPeople([FromQuery] Filters filters, CancellationToken ct) =>
+        ForRestaurant(scope => People(scope, filters, null, ct), ct);
+
     [HttpGet("api/tenants/current/audit-log/filters"), Authorize(Policy = PolicyNames.RequireTenant)]
     public Task<IActionResult> RestaurantFilters(CancellationToken ct) =>
         ForRestaurant(async scope => Ok(await log.FilterOptionsAsync(scope, null, ct)), ct);
@@ -47,6 +51,15 @@ public sealed class AuditLogController(IAuditLogRepository log, ITenantContext t
             return await Search(AuditScope.Platform, filters, tenantId, ct);
         });
 
+    [HttpGet("api/admin/audit-log/people"), Authorize(Policy = PolicyNames.RequirePlatformAdmin)]
+    public Task<IActionResult> PlatformPeople([FromQuery] Filters filters, [FromQuery] Guid? tenantId, CancellationToken ct) =>
+        Guard(async () =>
+        {
+            if (user.UserId is not Guid actor) return Forbid();
+            await log.RecordLogViewedAsync(actor, tenantId, ct);
+            return await People(AuditScope.Platform, filters, tenantId, ct);
+        });
+
     [HttpGet("api/admin/audit-log/filters"), Authorize(Policy = PolicyNames.RequirePlatformAdmin)]
     public Task<IActionResult> PlatformFilters([FromQuery] Guid? tenantId, CancellationToken ct) =>
         Guard(async () => Ok(await log.FilterOptionsAsync(AuditScope.Platform, tenantId, ct)));
@@ -58,7 +71,13 @@ public sealed class AuditLogController(IAuditLogRepository log, ITenantContext t
             return await log.RestaurantScopeAsync(restaurant, actor, ct) is { } scope ? await read(scope) : Forbid();
         });
 
-    private async Task<IActionResult> Search(AuditScope scope, Filters filters, Guid? tenantId, CancellationToken ct)
+    private Task<IActionResult> Search(AuditScope scope, Filters filters, Guid? tenantId, CancellationToken ct) =>
+        WithQuery(filters, tenantId, async query => Ok(await log.SearchAsync(scope, query, ct)));
+
+    private Task<IActionResult> People(AuditScope scope, Filters filters, Guid? tenantId, CancellationToken ct) =>
+        WithQuery(filters, tenantId, async query => Ok(await log.PeopleAsync(scope, query, ct)));
+
+    private async Task<IActionResult> WithQuery(Filters filters, Guid? tenantId, Func<AuditQuery, Task<IActionResult>> read)
     {
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(330));
         var to = filters.To ?? today;
@@ -68,8 +87,8 @@ public sealed class AuditLogController(IAuditLogRepository log, ITenantContext t
         if (filters.Category is not null && !Categories.Contains(filters.Category))
             return Problem(statusCode: 400, detail: "Choose a type from the list.");
         if (filters.Search?.Length > 100) return Problem(statusCode: 400, detail: "Search for 100 characters or fewer.");
-        return Ok(await log.SearchAsync(scope, new AuditQuery(from, to, tenantId, filters.OutletId, filters.PersonId,
-            filters.Category, filters.Search, filters.Cursor, Math.Clamp(filters.Limit, 1, 100)), ct));
+        return await read(new AuditQuery(from, to, tenantId, filters.OutletId, filters.PersonId,
+            filters.Category, filters.Search, filters.Cursor, Math.Clamp(filters.Limit, 1, 100)));
     }
 
     private async Task<IActionResult> Guard(Func<Task<IActionResult>> read)
