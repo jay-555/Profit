@@ -1,6 +1,5 @@
 import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
-import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
+import { Router } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { TenantSummary } from '../../core/models/tenant.models';
@@ -10,19 +9,13 @@ import { TenantService } from '../../core/tenant/tenant.service';
 @Component({
   selector: 'app-select-tenant',
   standalone: true,
-  imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div style="max-width: 520px; margin: 4rem auto; padding: 0 1rem;">
       <div class="card">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
           <h2 style="margin: 0;">Select Organization</h2>
-          <div style="display: flex; gap: 0.5rem;">
-            @if (adminService.isPlatformAdmin()) {
-              <a class="btn btn-secondary" routerLink="/admin/restaurants">Platform Admin</a>
-            }
-            <button class="btn btn-secondary" type="button" (click)="logout()">Sign Out</button>
-          </div>
+          <button class="btn btn-secondary" type="button" (click)="logout()">Sign Out</button>
         </div>
 
         @if (errorMessage()) {
@@ -57,7 +50,6 @@ import { TenantService } from '../../core/tenant/tenant.service';
 })
 export class SelectTenantComponent implements OnInit {
   readonly authService = inject(AuthService);
-  readonly adminService = inject(AdminRestaurantsService);
   private readonly tenantService = inject(TenantService);
   private readonly router = inject(Router);
 
@@ -66,7 +58,6 @@ export class SelectTenantComponent implements OnInit {
   readonly errorMessage = signal<string | null>(null);
 
   async ngOnInit(): Promise<void> {
-    await this.adminService.checkAccess();
     if (!this.tenantService.isLoaded()) {
       await this.reload();
     }

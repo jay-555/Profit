@@ -32,3 +32,14 @@ test('viewer cannot navigate to order workspace',async ({context,page})=>{
   await page.goto('/orders/session/50000000-0000-0000-0000-000000000002');
   await expect(page).toHaveURL(/\/unauthorized$/);
 });
+test('platform admin with no restaurant lands on the Super Admin dashboard',async ({context,page})=>{
+  await installOwner(context);
+  await context.route('**/api/tenants',route=>route.fulfill({json:[]}));
+  await context.route('**/api/admin/restaurants**',route=>route.fulfill({json:[]}));
+  await context.route('**/api/admin/restaurants/**',route=>route.fulfill({json:route.request().url().endsWith('/access')?{isPlatformAdmin:true}:[]}));
+  for (const path of ['/','/select-tenant','/admin/restaurants','/login']) {
+    await page.goto(path);
+    await expect(page).toHaveURL(/\/super-admin$/);
+    await expect(page.getByRole('link',{name:'Platform overview',exact:true})).toBeVisible();
+  }
+});
