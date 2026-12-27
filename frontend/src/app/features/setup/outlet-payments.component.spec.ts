@@ -21,6 +21,46 @@ describe('Outlet payment settings',()=>{
     return {fixture,http,get};
   }
 
+  it('explains a merchant email mismatch inline without exposing provider details',async()=>{
+    const {fixture,http,get}=render();
+    get.flush({cashfreeStorage:true,policy:{version:3,inherit:true,cash:true}});
+    await Promise.resolve();
+    http.expectOne(r=>r.url.endsWith('/payment-connections/razorpay')).flush({mode:'test',connected:false});
+    await fixture.whenStable();
+    const component=fixture.componentInstance;
+    component.linkOpen.set(true);
+    component.merchantId.set('test_shop');
+    const pending=component.linkExisting();
+    http.expectOne(r=>r.url.endsWith('/cashfree/onboarding/existing')).flush(
+      {detail:'The Cashfree merchant email must match your sign-in email. Private details'},
+      {status:403,statusText:'Forbidden'});
+    await pending;
+    fixture.detectChanges();
+    const alert=fixture.nativeElement.querySelector('.cashfree [role="alert"]');
+    expect(alert.textContent).toContain('Connect with OAuth');
+    expect(alert.textContent).not.toContain('Private details');
+    expect(fixture.nativeElement.querySelector('.merchant-link input').value).toBe('test_shop');
+    http.verify();
+  });
+
+  it('identifies rejected test keys beside Razorpay and allows another attempt',async()=>{
+    const {fixture,http,get}=render();
+    get.flush({cashfreeStorage:true,policy:{version:3,inherit:true,cash:true}});
+    await Promise.resolve();
+    http.expectOne(r=>r.url.endsWith('/payment-connections/razorpay')).flush({mode:'test',direct:true,connected:false});
+    await fixture.whenStable();
+    const pending=fixture.componentInstance.manage();
+    http.expectOne(r=>r.url.endsWith('/razorpay/connect')).flush(
+      {detail:'Razorpay rejected the test keys. Internal details'}, {status:400,statusText:'Bad request'});
+    await pending;
+    fixture.detectChanges();
+    const alert=fixture.nativeElement.querySelector('[aria-labelledby="razorpay-title"] [role="alert"]');
+    expect(alert.textContent).toContain('administrator');
+    expect(alert.textContent).not.toContain('Internal details');
+    expect(fixture.componentInstance.canManage()).toBeTrue();
+    http.verify();
+  });
+
   it('links an existing merchant using the pending ID and keeps outlet settings unchanged',async()=>{
     const {fixture,http,get}=render();
     get.flush({cashfreeStorage:true,policy:{version:3,inherit:true,cash:true}});

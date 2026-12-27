@@ -1,0 +1,177 @@
+<section class="book-card" aria-labelledby="gateways-title">
+  <header class="gateway-head">
+    <h2 id="gateways-title">Online payment gateways</h2>
+    <p class="book-note">Connect once for the restaurant. Choose a gateway for each outlet below.</p>
+  </header>
+  <section class="account" aria-labelledby="razorpay-title" [attr.aria-busy]="checking() || managing()">
+    <span class="mark" aria-hidden="true">R</span>
+    <div>
+      <div class="heading">
+        <h3 id="razorpay-title">Razorpay</h3>
+        <span role="status" class="status" [class.connected]="connected()" [class.attention]="failed()">{{ status() }}</span>
+        @if (mode()) { <span class="mode">{{ mode() === 'test' ? 'Test mode' : 'Live mode' }}</span> }
+      </div>
+      <p id="razorpay-help" class="book-note">{{ help() }}</p>
+    </div>
+    <div class="book-actions">
+      @if (failed()) {
+        <button type="button" (click)="retry()" [disabled]="busy() || dirty()">Retry</button>
+      }
+      <button type="button" [class.book-primary]="!connected()" aria-describedby="razorpay-help"
+        [disabled]="!canManage()" (click)="manage()">
+        {{ managing() ? 'Please wait…' : connected() ? 'Disconnect' : direct() ? 'Verify & connect test account' : 'Connect Razorpay' }}
+      </button>
+    </div>
+    @if (razorpayError()) { <p class="gateway-note" role="alert">{{ razorpayError() }}</p> }
+  </section>
+
+  <section class="account cashfree" aria-labelledby="cashfree-title" [attr.aria-busy]="cashfreeBusy() || cashfreeChecking()">
+    <span class="mark" aria-hidden="true">C</span>
+    <div>
+      <div class="heading">
+        <h3 id="cashfree-title">Cashfree</h3>
+        <span role="status" class="status" [class.connected]="cashfreeReady()"
+          [class.attention]="cashfreeFailed() || (!cashfreeReady() && cashfree()?.merchantId)">
+          {{ cashfreeStatusLabel() }}
+        </span>
+        <span class="mode">Sandbox · Test only</span>
+      </div>
+      <p id="cashfree-help" class="book-note">{{ cashfreeHelp() }}</p>
+      @if (cashfreeOAuth()?.connected ? cashfreeOAuth()?.merchantId : cashfree()?.merchantId; as merchant) {
+        <p class="book-note">Merchant ID · <strong>{{ merchant }}</strong></p>
+      }
+    </div>
+    <div class="book-actions">
+      @if (cashfreeFailed()) {
+        <button type="button" (click)="loadCashfree()" [disabled]="cashfreeBusy() || busy()">Retry</button>
+      } @else if (!linkOpen() && !cashfreeChecking()) {
+        @if (cashfreeOAuth()?.connected) {
+          <button type="button" [disabled]="cashfreeBusy() || busy() || dirty()" (click)="manageCashfreeOAuth()">Disconnect Cashfree</button>
+        } @else if (cashfree()?.configured && cashfree()?.status !== 'active') {
+          <button type="button" class="book-primary" [disabled]="cashfreeBusy() || busy()"
+            (click)="linkOpen.set(true); cashfreeNote.set('')">Link existing merchant</button>
+        } @else if (cashfreeOAuth()?.configured && cashfree()?.status !== 'active') {
+          <button type="button" class="book-primary" [disabled]="cashfreeBusy() || busy() || dirty()"
+            (click)="manageCashfreeOAuth()">Connect with OAuth</button>
+        }
+        @if (!cashfreeOAuth()?.connected && cashfree()?.configured && cashfree()?.status !== 'not_started' && cashfree()?.status !== 'creating') {
+          <button type="button" [disabled]="cashfreeBusy() || busy()" (click)="refreshCashfree()">Refresh status</button>
+        }
+      }
+    </div>
+    @if (!linkOpen() && !cashfreeOAuth()?.connected && cashfree()?.configured && cashfree()?.status !== 'active') {
+      <div class="book-actions secondary">
+        @if (cashfreeOAuth()?.configured) {
+          <button type="button" [disabled]="cashfreeBusy() || busy() || dirty()" (click)="manageCashfreeOAuth()">
+            {{ cashfreeOAuth()?.expiresAt ? 'Reconnect with OAuth' : 'Connect with OAuth' }}
+          </button>
+        }
+        @if (cashfree()?.status === 'not_started' || cashfree()?.status === 'creating') {
+          <button type="button" [disabled]="cashfreeBusy() || busy()" (click)="startCashfree()">Start onboarding</button>
+        } @else {
+          <button type="button" [disabled]="cashfreeBusy() || busy()" (click)="continueCashfreeKyc()">Continue KYC</button>
+        }
+        @if (cashfreeKycUrl(); as url) {
+          <a [href]="url" target="_blank" rel="noopener noreferrer">Open Cashfree KYC</a>
+        }
+      </div>
+    }
+    @if (cashfreeStorage() === false) {
+      <p class="gateway-note">Checkout is unavailable. Ask your administrator to enable sandbox payment storage.</p>
+    }
+    @if (linkOpen()) {
+      <div class="merchant-link">
+        <label>Cashfree merchant ID
+          <input class="desk-input" type="text" maxlength="100" autocomplete="off" spellcheck="false"
+            aria-describedby="merchant-hint" [disabled]="cashfreeBusy()" [value]="merchantId()"
+            (input)="merchantId.set($any($event.target).value)" (keydown.enter)="$event.preventDefault(); linkExisting()">
+        </label>
+        <p class="book-note" id="merchant-hint">Copy the ID from Cashfree Partner Dashboard → Test → Merchants. The merchant and payment gateway must both be active.</p>
+        @if (cashfree()?.merchantId && merchantId().trim() && merchantId().trim() !== cashfree()?.merchantId) {
+          <p class="book-note">Linking replaces the pending onboarding record for {{cashfree()?.merchantId}} in BhookDesk. It leaves the Cashfree account unchanged.</p>
+        }
+        <div class="book-actions">
+          <button type="button" [disabled]="cashfreeBusy()" (click)="closeLink()">Cancel</button>
+          <button type="button" class="book-primary" [disabled]="cashfreeBusy() || !merchantId().trim()" (click)="linkExisting()">
+            {{ cashfreeBusy() ? 'Verifying…' : 'Verify and link' }}
+          </button>
+        </div>
+      </div>
+    }
+    @if (cashfreeNote()) {
+      <p class="gateway-note" [attr.role]="cashfreeError() ? 'alert' : 'status'">{{ cashfreeNote() }}</p>
+    }
+  </section>
+</section>
+
+@if (draft(); as p) {
+  <section class="book-card desk-form">
+    <p class="book-kicker">Outlet settings</p>
+    <h2>Payments at {{ name() }}</h2>
+    @if (p.inherit) {
+      <p class="book-note">To choose an online gateway for this outlet, turn off restaurant defaults and select Online payment.</p>
+    }
+    <label class="desk-checkbox">
+      <input type="checkbox" [checked]="p.inherit" [disabled]="busy()" (change)="patch({inherit: !p.inherit})">
+      Use restaurant defaults
+    </label>
+    @if (!p.inherit) {
+      <div class="choices">
+        @for (item of choices; track item.key) {
+          <label>
+            <input type="checkbox" [checked]="p[item.key]" [disabled]="busy() || (item.key === 'online' && !connected() && !cashfreeReady() && !p.online)"
+              (change)="toggle(item.key)">
+            {{ item.label }}
+          </label>
+        }
+      </div>
+      @if (!connected() && !cashfreeReady()) {
+        <p class="book-note">Connect a gateway above to unlock online payments.</p>
+      }
+      <p class="book-note">Manual UPI and POS payments are verified separately.</p>
+      @if (p.online) {
+        <label>Online gateway for {{ name() }}
+          <select class="desk-input" [value]="p.gateway ?? 'razorpay'" [disabled]="busy()"
+            (change)="patch({gateway:$any($event.target).value})">
+            <option value="razorpay" [disabled]="!connected()">Razorpay</option>
+            <option value="cashfree" [disabled]="!cashfreeReady()">Cashfree · Sandbox</option>
+          </select>
+        </label>
+        @if (p.gateway === 'cashfree') {
+          <p class="book-note">Test only. Use a sandbox customer number at checkout. Existing payments and refunds stay with their original gateway.</p>
+        }
+      }
+      @if (!hasMethod()) {
+        <p role="alert" class="desk-alert is-error">Select at least one payment method or use restaurant defaults.</p>
+      }
+      @if (p.upi || p.bankTransfer) {
+        <label>Receiving account label or UPI ID (required)
+          <input class="desk-input" [value]="p.payee" maxlength="120" required
+            [attr.aria-invalid]="missingPayee()" [attr.aria-describedby]="missingPayee() ? 'payee-error' : null"
+            [disabled]="busy()" (input)="patch({payee:$any($event.target).value})">
+        </label>
+        @if (missingPayee()) {
+          <p role="alert" class="desk-alert is-error" id="payee-error">Enter the receiving account label or UPI ID for manual UPI or bank transfers.</p>
+        }
+        <p class="book-note">Match this to your counter QR or bank account. Verify the credit in the merchant app before confirming.</p>
+      }
+      @if (p.creditCard || p.debitCard) {
+        <label>Card terminal label (required)
+          <input class="desk-input" [value]="p.terminal" maxlength="64" placeholder="e.g. Front counter" required
+            [attr.aria-invalid]="missingTerminal()" [attr.aria-describedby]="missingTerminal() ? 'terminal-error' : null"
+            [disabled]="busy()" (input)="patch({terminal:$any($event.target).value})">
+        </label>
+        @if (missingTerminal()) {
+          <p role="alert" class="desk-alert is-error" id="terminal-error">Enter the name of your physical card terminal for POS payments.</p>
+        }
+      }
+    }
+    @if (dirty()) {
+      <div class="book-actions">
+        <button type="button" [disabled]="busy()" (click)="draft.set(saved())">Cancel</button>
+        <button type="button" class="book-primary" [disabled]="!canSave()" (click)="save()">Save outlet settings</button>
+      </div>
+    }
+  </section>
+}
+@if (message()) { <p [attr.role]="saveFailed() ? 'alert' : 'status'" class="desk-alert" [class.is-error]="saveFailed()">{{ message() }}</p> }
