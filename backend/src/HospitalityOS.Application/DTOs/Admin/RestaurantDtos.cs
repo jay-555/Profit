@@ -24,4 +24,5 @@ public sealed record RegisteredAdminDto(
     Guid TenantId,
     string TenantName,
     string TenantSlug,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    IReadOnlyList<string>? Permissions = null);

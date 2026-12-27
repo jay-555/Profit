@@ -10,6 +10,7 @@ required = {
     "Managers_reset_only_their_own_frontline_staff_and_people_change_their_own_pin",
     "A_till_lists_its_outlets_staff_signs_one_in_at_a_time_and_stops_when_removed",
     "Sign_ins_wrong_tries_and_lockouts_are_listed_and_sign_out_everywhere_ends_access",
+    "A_super_admin_limits_owners_and_admins_and_the_restaurant_cannot_undo_it",
     "A_person_keeps_several_devices_until_one_is_removed_or_the_pin_is_reset",
     "Codes_are_unique_per_restaurant_changeable_and_approval_tries_count_separately",
     "LifecycleConcurrencyAndIsolation",

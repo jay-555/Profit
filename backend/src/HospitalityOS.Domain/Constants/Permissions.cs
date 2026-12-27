@@ -125,4 +125,11 @@ public static class Permissions
         InventoryManage,
         ReportsRead
     ];
+
+    /// <summary>
+    /// What the Super Admin can switch on or off for one restaurant admin. Opening the workspace always stays on
+    /// (disable the account instead), and properties and bookings have no screens yet.
+    /// </summary>
+    public static readonly IReadOnlyList<string> SuperAdminControlled = Array.AsReadOnly(
+        All.Except([TenantRead, PropertiesRead, PropertiesManage, BookingsRead, BookingsManage]).ToArray());
 }

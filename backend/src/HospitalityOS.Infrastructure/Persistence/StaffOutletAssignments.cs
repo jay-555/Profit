@@ -217,6 +217,32 @@ public sealed class StaffOutletAssignments(IConfiguration configuration)
                 return false;
         }
 
+        if (distinctRoles.Length > 0)
+        {
+            // An owner with fewer features can't hand out more than they have. Roles already given stay as they are.
+            await using var delegable = new NpgsqlCommand("""
+                SELECT hospitality_private.effective_permissions(m.id), ARRAY(
+                    SELECT DISTINCT unnest(r.permission_keys)
+                    FROM unnest(@ids, @roleKeys) AS wanted(outlet_id, role_key)
+                    JOIN public.tenant_roles r ON r.tenant_id = @tenant AND r.role_key = wanted.role_key
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM public.staff_outlet_assignments a
+                        WHERE a.tenant_id = @tenant AND a.member_id = @member
+                          AND a.outlet_id = wanted.outlet_id AND a.role_id = r.id))
+                FROM public.tenant_members m
+                WHERE m.tenant_id = @tenant AND m.user_id = @actor
+                """, db, tx);
+            delegable.Parameters.AddWithValue("tenant", tenantId);
+            delegable.Parameters.AddWithValue("member", memberId);
+            delegable.Parameters.AddWithValue("actor", actorId);
+            delegable.Parameters.AddWithValue("ids", outletIds);
+            delegable.Parameters.AddWithValue("roleKeys", requestedRoleKeys);
+            await using var delegableReader = await delegable.ExecuteReaderAsync(ct);
+            if (!await delegableReader.ReadAsync(ct)) throw new MembershipMutationConflictException();
+            TenantMembershipRepository.EnsureDelegable(
+                delegableReader.GetFieldValue<string[]>(0), delegableReader.GetFieldValue<string[]>(1));
+        }
+
         await using (var remove = Command("DELETE FROM public.staff_outlet_assignments WHERE tenant_id=@tenant AND member_id=@member"))
             await remove.ExecuteNonQueryAsync(ct);
 
