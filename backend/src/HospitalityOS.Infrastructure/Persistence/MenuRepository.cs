@@ -763,7 +763,7 @@ public sealed partial class MenuRepository : IMenuRepository
         const string sql = """
             UPDATE public.menu_items
             SET archived_at = CASE WHEN @archived THEN now() ELSE NULL END,
-                is_available = CASE WHEN @archived THEN false ELSE is_available END,
+                is_available = CASE WHEN @archived THEN false WHEN archived_at IS NOT NULL THEN true ELSE is_available END,
                 updated_at = now()
             WHERE id = @itemId AND tenant_id = @tenantId;
             """;
@@ -1128,6 +1128,24 @@ public sealed partial class MenuRepository : IMenuRepository
         }
         await Prune("menu_item_variants","menu_item_id",itemId,variants.Where(v=>v.Id.HasValue).Select(v=>v.Id!.Value).ToArray());
         await Prune("modifier_groups","menu_item_id",itemId,groups.Where(g=>g.Id.HasValue).Select(g=>g.Id!.Value).ToArray());
+        // Two variants can trade names in one save. The one whose new name is still taken steps aside first.
+        const string stepAsideSql = """
+            UPDATE public.menu_item_variants v SET name = v.id::text
+            FROM unnest(@ids, @names) AS wanted(id, name)
+            WHERE v.id = wanted.id AND v.tenant_id = @tenantId AND v.menu_item_id = @itemId
+              AND EXISTS (SELECT 1 FROM public.menu_item_variants other
+                          WHERE other.menu_item_id = v.menu_item_id AND other.id <> v.id AND lower(other.name) = lower(wanted.name));
+            """;
+        var kept = variants.Where(v => v.Id.HasValue).ToArray();
+        await using (var stepAside = new NpgsqlCommand(stepAsideSql, connection, tx))
+        {
+            stepAside.Parameters.AddWithValue("tenantId", tenantId);
+            stepAside.Parameters.AddWithValue("itemId", itemId);
+            stepAside.Parameters.AddWithValue("ids", kept.Select(v => v.Id!.Value).ToArray());
+            stepAside.Parameters.AddWithValue("names", kept.Select(v => v.Name).ToArray());
+            await stepAside.ExecuteNonQueryAsync(cancellationToken);
+        }
+
         const string insertVariantSql = """
             INSERT INTO public.menu_item_variants (tenant_id, menu_item_id, name, price, cost_price, sku, sort_order, is_available)
             VALUES (@tenantId, @itemId, @name, @price, @costPrice, @sku, @sortOrder, @isAvailable);

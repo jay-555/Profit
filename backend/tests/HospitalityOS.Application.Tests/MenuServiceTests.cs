@@ -396,6 +396,152 @@ public class MenuServiceTests
     }
 
     [Fact]
+    public async Task Categories_InHindiNeedNoEnglishName_AndKeepTheirSlugWhenRenamed()
+    {
+        var created = await _service.CreateCategoryAsync(_tenantId, new UpsertMenuCategoryRequest("पनीर"));
+        Assert.Equal(201, created.StatusCode);
+        Assert.StartsWith("category-", created.Data!.Slug);
+
+        var renamed = await _service.UpdateCategoryAsync(_tenantId, created.Data.Id, new UpsertMenuCategoryRequest("पनीर स्पेशल"));
+        Assert.Equal(("पनीर स्पेशल", created.Data.Slug), (renamed.Data!.Name, renamed.Data.Slug));
+
+        var again = await _service.CreateCategoryAsync(_tenantId, new UpsertMenuCategoryRequest("पनीर स्पेशल"));
+        Assert.Equal(409, again.StatusCode);
+        Assert.Contains("already exists", again.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task SaveDish_RefusesWhatCouldNeverBeOrdered_WithAPlainMessage()
+    {
+        var category = (await _service.CreateCategoryAsync(_tenantId, new UpsertMenuCategoryRequest("Mains"))).Data!;
+        var valid = ValidItemRequest(category.Id);
+        async Task<string?> Refusal(UpsertMenuItemRequest dish)
+        {
+            var result = await _service.CreateMenuItemAsync(_tenantId, dish);
+            Assert.Equal(400, result.StatusCode);
+            return result.ErrorMessage;
+        }
+
+        Assert.Contains("at least 2 choices but has only 1", await Refusal(valid with { ModifierGroups = [new("Dips", 2, 2, Options: [new("Mint")])] }));
+        Assert.Contains("at least 1 choices but has only 0", await Refusal(valid with { ModifierGroups = [new("Dips", 1, 1)] }));
+        Assert.Contains("longer than 200", await Refusal(valid with { Name = new string('x', 201) }));
+        Assert.Contains("too large", await Refusal(valid with { BasePrice = 100_000_000m }));
+
+        var dish = (await _service.CreateMenuItemAsync(_tenantId, valid)).Data!;
+        var outlet = (await _service.CreateOutletAsync(_tenantId, new UpsertOutletRequest("Airport"))).Data!;
+        var outletPrice = await _service.UpsertOutletMenuItemAsync(_tenantId, outlet.Id, dish.Id, new(PriceOverride: 100_000_000m), null);
+        Assert.Equal(400, outletPrice.StatusCode);
+    }
+
+    [Fact]
+    public async Task ArchivedCategory_TakesNoNewDishes_AndItsDishesStayArchived()
+    {
+        var old = (await _service.CreateCategoryAsync(_tenantId, new UpsertMenuCategoryRequest("Old"))).Data!;
+        var current = (await _service.CreateCategoryAsync(_tenantId, new UpsertMenuCategoryRequest("Current"))).Data!;
+        var archived = (await _service.CreateMenuItemAsync(_tenantId, ValidItemRequest(old.Id))).Data!;
+        await _service.SetMenuItemArchivedAsync(_tenantId, archived.Id, true);
+        await _service.SetCategoryArchivedAsync(_tenantId, old.Id, true);
+
+        Assert.Equal(409, (await _service.CreateMenuItemAsync(_tenantId, ValidItemRequest(old.Id) with { ShortCode = "NEW" })).StatusCode);
+        var dish = (await _service.CreateMenuItemAsync(_tenantId, ValidItemRequest(current.Id) with { ShortCode = "CUR" })).Data!;
+        Assert.Equal(409, (await _service.UpdateMenuItemAsync(_tenantId, dish.Id, ValidItemRequest(old.Id) with { ShortCode = "CUR" })).StatusCode);
+
+        var restored = await _service.SetMenuItemArchivedAsync(_tenantId, archived.Id, false);
+        Assert.Equal(409, restored.StatusCode);
+        Assert.Contains("'Old' is archived", restored.ErrorMessage);
+        // Its own details can still be corrected.
+        Assert.True((await _service.UpdateMenuItemAsync(_tenantId, archived.Id, ValidItemRequest(old.Id))).Succeeded);
+    }
+
+    [Fact]
+    public async Task BulkEdit_ChangesPricesOfDishesAndVariants_OnlyAfterACheck()
+    {
+        var plain = await AddDishAsync("Dal", 107);
+        var sized = await AddDishAsync("Biryani", 200, new("Half", 150), new("Full", 283));
+        var free = await AddDishAsync("Papad", 0);
+        var open = await SaveDishAsync("Fish", 500, isOpenPrice: true, []);
+        var request = Edit(plain, sized, free, open) with { PriceChange = new("percent", 10, RoundTo: 5) };
+
+        var check = (await _service.BulkEditDishesAsync(_tenantId, request with { CheckOnly = true }, null)).Data!;
+        Assert.Equal(
+            [("Dal", 107m, 120m), ("Biryani", 200m, 220m), ("Biryani (Half)", 150m, 165m), ("Biryani (Full)", 283m, 310m)],
+            check.Prices.Select(p => (p.Name, p.OldPrice, p.NewPrice)));
+        Assert.Equal(107, (await _service.GetMenuItemByIdAsync(_tenantId, plain.Id)).Data!.BasePrice);
+
+        Assert.Equal(4, (await _service.BulkEditDishesAsync(_tenantId, request, null)).Data!.SavedCount);
+        Assert.Equal([165m, 310m], (await _service.GetMenuItemByIdAsync(_tenantId, sized.Id)).Data!.Variants.Select(v => v.Price));
+
+        // Sending it again would raise the prices twice, so the old versions are refused.
+        var twice = (await _service.BulkEditDishesAsync(_tenantId, request, null)).Data!;
+        Assert.Equal((0, 4), (twice.SavedCount, twice.Problems.Count));
+        Assert.Contains("changed by someone else", twice.Problems[0].Message);
+    }
+
+    [Fact]
+    public async Task BulkEdit_SavesNothing_WhenOneDishWouldBeFree()
+    {
+        var cheap = await AddDishAsync("Roti", 15);
+        var dear = await AddDishAsync("Naan", 60);
+
+        var result = (await _service.BulkEditDishesAsync(_tenantId, Edit(cheap, dear) with { PriceChange = new("amount", -20) }, null)).Data!;
+
+        Assert.Equal(0, result.SavedCount);
+        Assert.Contains("Roti would cost -5.00", Assert.Single(result.Problems).Message);
+        Assert.Equal(60, (await _service.GetMenuItemByIdAsync(_tenantId, dear.Id)).Data!.BasePrice);
+    }
+
+    [Fact]
+    public async Task BulkEdit_RefusesUnknownChoicesAndEmptyRequests()
+    {
+        var dish = await AddDishAsync("Dal", 100);
+        async Task<int> Status(BulkEditDishesRequest request) => (await _service.BulkEditDishesAsync(_tenantId, request, null)).StatusCode;
+
+        Assert.Equal(400, await Status(Edit(dish)));
+        Assert.Equal(400, await Status(Edit() with { IsAvailable = false }));
+        Assert.Equal(400, await Status(Edit(dish, dish) with { IsAvailable = false }));
+        Assert.Equal(400, await Status(Edit(dish) with { PriceChange = new("double", 2) }));
+        Assert.Equal(400, await Status(Edit(dish) with { PriceChange = new("percent", 0) }));
+        Assert.Equal(404, await Status(Edit(dish) with { CategoryId = Guid.NewGuid() }));
+        Assert.Equal(404, await Status(Edit(dish) with { StationId = Guid.NewGuid() }));
+        Assert.Equal(404, await Status(Edit(dish) with { IsAvailable = false, OutletId = Guid.NewGuid() }));
+
+        _repository.RefuseBulkSave = true;
+        Assert.Equal(409, await Status(Edit(dish) with { IsAvailable = false }));
+    }
+
+    [Fact]
+    public async Task BulkEdit_ExplainsDishesThatCannotBeChanged()
+    {
+        var outlet = (await _service.CreateOutletAsync(_tenantId, new UpsertOutletRequest("Airport"))).Data!;
+        var soldOut = await AddDishAsync("Dal", 100);
+        var gone = await AddDishAsync("Naan", 60);
+        await _service.SetMenuItemArchivedAsync(_tenantId, gone.Id, true);
+        soldOut = (await _service.ToggleAvailabilityAsync(_tenantId, soldOut.Id, new(false), null)).Data!;
+
+        var result = (await _service.BulkEditDishesAsync(_tenantId, Edit(soldOut, gone) with { IsAvailable = true, OutletId = outlet.Id }, null)).Data!;
+
+        Assert.Equal(0, result.SavedCount);
+        Assert.Contains("86'd for all outlets", result.Problems[0].Message);
+        Assert.Contains("archived or deleted", result.Problems[1].Message);
+    }
+
+    private Task<MenuItemDto> AddDishAsync(string name, decimal price, params UpsertMenuItemVariantRequest[] variants) =>
+        SaveDishAsync(name, price, false, variants);
+
+    private async Task<MenuItemDto> SaveDishAsync(string name, decimal price, bool isOpenPrice, UpsertMenuItemVariantRequest[] variants)
+    {
+        var category = (await _service.GetCategoriesAsync(_tenantId)).FirstOrDefault()
+            ?? (await _service.CreateCategoryAsync(_tenantId, new UpsertMenuCategoryRequest("Mains"))).Data!;
+        return (await _service.CreateMenuItemAsync(_tenantId, ValidItemRequest(category.Id) with
+        {
+            Name = name, ShortCode = null, BasePrice = price, IsOpenPrice = isOpenPrice, Variants = variants
+        })).Data!;
+    }
+
+    private static BulkEditDishesRequest Edit(params MenuItemDto[] dishes) =>
+        new(dishes.Select(dish => new BulkEditDish(dish.Id, dish.UpdatedAt)).ToArray());
+
+    [Fact]
     public async Task TenantIsolation_OtherTenantCannotReadOrMutateMenu()
     {
         var otherTenantId = Guid.NewGuid();
@@ -597,6 +743,27 @@ public class MenuServiceTests
             return true;
         }
 
+        public Task<bool> TryEditDishesAsync(Guid tenantId, BulkEditDishesRequest request, IReadOnlyList<BulkNewPrice> prices, Guid? actorUserId, CancellationToken cancellationToken = default)
+        {
+            if (RefuseBulkSave) return Task.FromResult(false);
+            foreach (var id in request.Dishes.Select(d => d.Id))
+            {
+                var idx = _items.FindIndex(x => x.TenantId == tenantId && x.Id == id);
+                decimal PriceOf(Guid? variantId, decimal current) =>
+                    prices.FirstOrDefault(p => p.DishId == id && p.VariantId == variantId)?.NewPrice ?? current;
+                _items[idx] = _items[idx] with
+                {
+                    CategoryId = request.CategoryId ?? _items[idx].CategoryId,
+                    StationId = request.StationId ?? _items[idx].StationId,
+                    IsAvailable = request.OutletId is null ? request.IsAvailable ?? _items[idx].IsAvailable : _items[idx].IsAvailable,
+                    BasePrice = PriceOf(null, _items[idx].BasePrice),
+                    Variants = _items[idx].Variants.Select(v => v with { Price = PriceOf(v.Id, v.Price) }).ToList(),
+                    UpdatedAt = _items[idx].UpdatedAt.AddSeconds(1)
+                };
+            }
+            return Task.FromResult(true);
+        }
+
         public Task<MenuItemDto?> UpdateMenuItemAsync(Guid tenantId, Guid itemId, UpsertMenuItemRequest request, CancellationToken cancellationToken = default)
         {
             var idx = _items.FindIndex(x => x.TenantId == tenantId && x.Id == itemId);
@@ -668,7 +835,7 @@ public class MenuServiceTests
                 return new ModifierGroupDto(groupId, tenantId, itemId, g.Name, g.MinSelections, g.MaxSelections, g.SortOrder, opts);
             }).ToList();
 
-            return new MenuItemDto(itemId, tenantId, request.CategoryId, categoryName, request.StationId, stationName, request.Name, request.ShortCode, request.Description, request.ImageUrl, request.DietaryType, request.IsBestseller, request.IsAvailable, request.BasePrice, request.CostPrice, request.PrepTimeMinutes, request.TaxCategory, null, now, now, variants, groups, _overrides.Where(o => o.MenuItemId == itemId).ToList());
+            return new MenuItemDto(itemId, tenantId, request.CategoryId, categoryName, request.StationId, stationName, request.Name, request.ShortCode, request.Description, request.ImageUrl, request.DietaryType, request.IsBestseller, request.IsAvailable, request.BasePrice, request.CostPrice, request.PrepTimeMinutes, request.TaxCategory, null, now, now, variants, groups, _overrides.Where(o => o.MenuItemId == itemId).ToList(), IsOpenPrice: request.IsOpenPrice == true);
         }
     }
 }

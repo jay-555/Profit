@@ -7,6 +7,7 @@ public sealed partial class MenuService
     private const int MaxBulkDishes = 1000;
     private const int MaxNameLength = 200;
     private const decimal MaxPrice = 99_999_999.99m;
+    private const string PriceTooLarge = "A price is too large. The highest price is 99,999,999.99.";
 
     public async Task<MenuResult<BulkAddDishesResult>> BulkAddDishesAsync(
         Guid tenantId,
@@ -40,9 +41,6 @@ public sealed partial class MenuService
                 var (categoryId, categoryProblem) = categories.FindOrAdd(categoryName);
                 dish = dish with { CategoryId = categoryId };
                 problem = categoryProblem
-                    ?? NameProblem("Dish", dish.Name)
-                    ?? PriceProblem(dish)
-                    ?? AddOnProblem(dish)
                     ?? StationProblem(dish.StationId, stationIds);
                 if (problem is null && !dishKeys.Add(DishKey(categoryId, dish.Name)))
                 {
@@ -83,7 +81,7 @@ public sealed partial class MenuService
         dish.BasePrice > MaxPrice || dish.CostPrice > MaxPrice ||
         dish.Variants!.Any(variant => variant.Price > MaxPrice || variant.CostPrice > MaxPrice) ||
         dish.ModifierGroups!.SelectMany(group => group.Options!).Any(option => option.Price > MaxPrice)
-            ? "A price is too large."
+            ? PriceTooLarge
             : null;
 
     private static string? AddOnProblem(UpsertMenuItemRequest dish) =>
@@ -114,7 +112,7 @@ public sealed partial class MenuService
             {
                 return (found.Id, found.ArchivedAt is null
                     ? null
-                    : $"Category '{found.Name}' is archived. Restore it in Menu Settings first.");
+                    : ArchivedCategoryMessage(found.Name));
             }
             if (added.FirstOrDefault(category => Matches(category.Name, category.Slug)) is { } planned)
             {

@@ -5,6 +5,8 @@ import { environment } from '../../../environments/environment';
 import {
   BulkAddDish,
   BulkAddDishesResult,
+  BulkEditDishesRequest,
+  BulkEditDishesResult,
   KitchenStation,
   MenuAvailabilityLog,
   MenuCategory,
@@ -79,6 +81,11 @@ export class MenuApiService {
     return firstValueFrom(
       this.http.post<BulkAddDishesResult>(`${this.tenantBaseUrl}/menu/items/bulk`, { dishes, checkOnly })
     );
+  }
+
+  /** Changes every dish or none. With checkOnly nothing is saved. */
+  bulkEditDishes(request: BulkEditDishesRequest): Promise<BulkEditDishesResult> {
+    return firstValueFrom(this.http.patch<BulkEditDishesResult>(`${this.menuBaseUrl}/items/bulk`, request));
   }
 
   getTaxCategories(): Promise<MenuTaxCategory[]> {

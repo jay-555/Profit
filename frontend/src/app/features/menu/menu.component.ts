@@ -1,6 +1,7 @@
 import { ConfirmService } from '../../shared/ui/confirm.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { DestroyRef } from '@angular/core';
+import { ModalComponent } from '../../shared/ui/modal.component';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import {
@@ -9,6 +10,7 @@ import {
   HostListener,
   OnInit,
   ViewChild,
+  computed,
   inject,
   signal,
   ChangeDetectionStrategy
@@ -18,6 +20,7 @@ import { FormsModule } from '@angular/forms';
 import { PermissionService } from '../../core/auth/permission.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletEditorComponent } from '../setup/outlet-editor.component';
+import { BulkEditComponent } from './bulk-edit.component';
 import { MenuStore } from './menu.store';
 import {
   KitchenStation,
@@ -40,6 +43,9 @@ function isAmount(value: number | null | undefined): value is number {
   return typeof value === 'number';
 }
 
+/** The most the database can hold. */
+const HIGHEST_PRICE = 99_999_999.99;
+
 /** Amounts that may be left blank are saved as 0. */
 function withoutBlankAmounts(form: UpsertMenuItemRequest): UpsertMenuItemRequest {
   return {
@@ -56,7 +62,7 @@ function withoutBlankAmounts(form: UpsertMenuItemRequest): UpsertMenuItemRequest
 @Component({
   selector: 'app-menu',
   standalone: true,
-  imports: [PageStateComponent, FormsModule, DatePipe, DecimalPipe, OutletEditorComponent, RouterLink],
+  imports: [BulkEditComponent, ModalComponent, PageStateComponent, FormsModule, DatePipe, DecimalPipe, OutletEditorComponent, RouterLink],
   templateUrl: './menu.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './menu.component.css'
@@ -68,7 +74,7 @@ export class MenuComponent implements OnInit {
   readonly outletContext = inject(OutletSelectionService);
 
   constructor() {
-    const release=this.outletContext.registerBlocker(()=>!!this.editingItemForm() || this.categoryDrawerOpen() || this.outletsDrawerOpen());
+    const release=this.outletContext.registerBlocker(()=>!!this.editingItemForm() || this.categoryDrawerOpen() || this.outletsDrawerOpen() || !!this.stockChange() || this.bulkEditing().length > 0);
     inject(DestroyRef).onDestroy(release);
   }
 
@@ -83,6 +89,19 @@ export class MenuComponent implements OnInit {
 
   readonly categoryDrawerOpen = signal(false);
   readonly outletsDrawerOpen = signal(false);
+  /** The dish being marked 86 or restored, with the reason typed so far. */
+  readonly stockChange = signal<{ item: MenuItem; restore: boolean } | null>(null);
+  stockReason = '';
+
+  private readonly selectedIds = signal<ReadonlySet<string>>(new Set());
+  /** Only dishes in the current list count, so a filter never hides a dish that is about to change. */
+  readonly selectedDishes = computed(() =>
+    this.store.filteredItems().filter((item) => !item.archivedAt && this.selectedIds().has(item.id))
+  );
+  readonly selectableCount = computed(() => this.store.filteredItems().filter((item) => !item.archivedAt).length);
+  /** The dishes in the open bulk edit window; empty while it is closed. */
+  readonly bulkEditing = signal<MenuItem[]>([]);
+
   readonly logsPanelItem = signal<MenuItem | null>(null);
 
   readonly editingItemId = signal<string | null>(null);
@@ -212,10 +231,61 @@ export class MenuComponent implements OnInit {
     this.focusDishName();
   }
 
+  /** Opens the form as a new dish that starts with everything this one has, except its short code. */
+  openDuplicateDrawer(item: MenuItem): void {
+    const form = this.formFrom(item);
+    this.formErrorMessage.set(null);
+    this.editingItemId.set(null);
+    this.editingItemForm.set({
+      ...form,
+      expectedUpdatedAt: undefined,
+      deleteChildIds: undefined,
+      categoryId: this.store.activeCategories().some((c) => c.id === item.categoryId) ? item.categoryId : '',
+      name: `${item.name} (copy)`,
+      shortCode: '',
+      isAvailable: true,
+      variants: form.variants.map((variant) => ({ ...variant, id: undefined })),
+      modifierGroups: form.modifierGroups.map((group) => ({
+        ...group,
+        id: undefined,
+        options: group.options.map((option) => ({ ...option, id: undefined }))
+      }))
+    });
+    const newDish = { isEnabled: true, isAvailable: true, priceOverride: null };
+    const drafts = Object.fromEntries(this.store.outlets().map((outlet) => {
+      const saved = item.outletOverrides.find((o) => o.outletId === outlet.id);
+      return [outlet.id, saved ? { ...newDish, isEnabled: saved.isEnabled, priceOverride: saved.priceOverride } : newDish];
+    }));
+    this.outletDrafts.set(drafts);
+    this.rememberOpenedItem();
+    // Compared with an ordinary new dish, so that the copied outlet settings are saved too.
+    this.openedDrafts = Object.fromEntries(Object.keys(drafts).map((outletId) => [outletId, JSON.stringify(newDish)]));
+    this.focusDishName();
+  }
+
   openEditItemDrawer(item: MenuItem): void {
     this.formErrorMessage.set(null);
     this.editingItemId.set(item.id);
-    this.editingItemForm.set({
+    this.editingItemForm.set(this.formFrom(item));
+
+    const drafts: Record<string, OutletOverrideDraft> = {};
+    // With one outlet selected, only that outlet's settings were loaded.
+    const selectedOutletId = this.store.selectedOutletId();
+    for (const outlet of this.store.outlets().filter((o) => !selectedOutletId || o.id === selectedOutletId)) {
+      const existing = item.outletOverrides.find((o) => o.outletId === outlet.id);
+      drafts[outlet.id] = {
+        isEnabled: existing?.isEnabled ?? true,
+        isAvailable: existing?.isAvailable ?? true,
+        priceOverride: existing?.priceOverride ?? null
+      };
+    }
+    this.outletDrafts.set(drafts);
+    this.rememberOpenedItem();
+    this.focusDishName();
+  }
+
+  private formFrom(item: MenuItem): UpsertMenuItemRequest {
+    return {
       expectedUpdatedAt: item.updatedAt,
       deleteChildIds: [],
       categoryId: item.categoryId,
@@ -256,22 +326,7 @@ export class MenuComponent implements OnInit {
           sortOrder: o.sortOrder
         }))
       }))
-    });
-
-    const drafts: Record<string, OutletOverrideDraft> = {};
-    // With one outlet selected, only that outlet's settings were loaded.
-    const selectedOutletId = this.store.selectedOutletId();
-    for (const outlet of this.store.outlets().filter((o) => !selectedOutletId || o.id === selectedOutletId)) {
-      const existing = item.outletOverrides.find((o) => o.outletId === outlet.id);
-      drafts[outlet.id] = {
-        isEnabled: existing?.isEnabled ?? true,
-        isAvailable: existing?.isAvailable ?? true,
-        priceOverride: existing?.priceOverride ?? null
-      };
-    }
-    this.outletDrafts.set(drafts);
-    this.rememberOpenedItem();
-    this.focusDishName();
+    };
   }
 
   private rememberOpenedItem(): void {
@@ -447,6 +502,9 @@ export class MenuComponent implements OnInit {
     if (!form.name.trim()) {
       return 'Dish name is required.';
     }
+    if (form.name.trim().length > 200) {
+      return 'Shorten the dish name to 200 characters or fewer.';
+    }
     if (!form.categoryId) {
       return 'Category is required.';
     }
@@ -465,6 +523,19 @@ export class MenuComponent implements OnInit {
     if (!isAmount(form.prepTimeMinutes) || form.prepTimeMinutes <= 0) {
       return 'Prep time must be greater than zero.';
     }
+    const amounts = [
+      form.basePrice,
+      form.costPrice,
+      ...form.variants.flatMap((variant) => [variant.price, variant.costPrice]),
+      ...form.modifierGroups.flatMap((group) => group.options.map((option) => option.price)),
+      ...(form.variants.length > 0 ? [] : Object.values(this.outletDrafts()).map((draft) => draft.priceOverride))
+    ];
+    if (amounts.some((amount) => isAmount(amount) && amount > HIGHEST_PRICE)) {
+      return 'A price is too large. Check for extra digits.';
+    }
+    if (amounts.some((amount) => isAmount(amount) && amount < 0)) {
+      return 'Prices cannot be below 0.';
+    }
     for (const variant of form.variants) {
       if (!variant.name.trim()) {
         return 'Every variant needs a name, such as Half.';
@@ -482,6 +553,9 @@ export class MenuComponent implements OnInit {
       }
       if (group.options.some((option) => !option.name.trim())) {
         return `Every option in '${group.name}' needs a name, such as Extra cheese.`;
+      }
+      if (group.minSelections > group.options.length) {
+        return `Guests must choose at least ${group.minSelections} in '${group.name}', but it has ${group.options.length} ${group.options.length === 1 ? 'option' : 'options'}. Add options or lower that number.`;
       }
     }
     return null;
@@ -522,7 +596,7 @@ export class MenuComponent implements OnInit {
     }
   }
 
-  async quickToggle86(item: MenuItem): Promise<void> {
+  askStockChange(item: MenuItem): void {
     if (!this.store.canToggle86()) {
       return;
     }
@@ -533,17 +607,50 @@ export class MenuComponent implements OnInit {
       );
       return;
     }
-    const nextAvailable = !this.store.effectiveAvailability(item);
-    const reason = window.prompt(
-      nextAvailable
-        ? `Reason to restore '${item.name}' in stock (optional):`
-        : `Reason to 86 '${item.name}' (optional):`,
-      nextAvailable ? 'Restocked' : 'Out of stock'
+    this.stockReason = '';
+    this.stockChange.set({ item, restore: !this.store.effectiveAvailability(item) });
+  }
+
+  async saveStockChange(): Promise<void> {
+    const change = this.stockChange();
+    if (!change) return;
+    this.stockChange.set(null);
+    await this.store.toggleItem86(change.item, this.stockReason.trim() || null);
+  }
+
+  isSelected(item: MenuItem): boolean {
+    return this.selectedIds().has(item.id);
+  }
+
+  toggleSelected(item: MenuItem): void {
+    const ids = new Set(this.selectedIds());
+    if (!ids.delete(item.id)) ids.add(item.id);
+    this.selectedIds.set(ids);
+  }
+
+  selectAll(selected: boolean): void {
+    this.selectedIds.set(new Set(selected ? this.store.filteredItems().map((item) => item.id) : []));
+  }
+
+  openBulkEdit(): void {
+    this.store.successMessage.set(null);
+    this.bulkEditing.set(this.selectedDishes());
+  }
+
+  async finishBulkEdit(message: string): Promise<void> {
+    this.bulkEditing.set([]);
+    this.selectAll(false);
+    await this.store.loadAll();
+    this.store.successMessage.set(message);
+  }
+
+  /** A dish already on the menu with the same name in the same category. */
+  sameNameWarning(form: UpsertMenuItemRequest): string | null {
+    const name = form.name.trim().toLowerCase();
+    const twin = this.store.items().find((item) =>
+      item.id !== this.editingItemId() && !item.archivedAt && item.categoryId === form.categoryId && item.name.trim().toLowerCase() === name
     );
-    if (reason === null) {
-      return;
-    }
-    await this.store.toggleItem86(item, reason.trim() || null);
+    return twin ? `${twin.name} is already in ${twin.categoryName}. Staff may pick the wrong one.` : null;
   }
 
   async openAvailabilityLogs(item: MenuItem): Promise<void> {

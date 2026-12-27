@@ -46,6 +46,34 @@ export interface BulkAddDishesResult {
   problems: { row: number; message: string }[];
 }
 
+export interface BulkEditDishesRequest {
+  /** expectedUpdatedAt is the version on screen, so an edit never lands on a dish that changed since. */
+  dishes: { id: string; expectedUpdatedAt: string }[];
+  categoryId?: string;
+  stationId?: string;
+  priceChange?: { kind: 'percent' | 'amount'; value: number; roundTo: number };
+  isAvailable?: boolean;
+  /** Limits isAvailable to one outlet. */
+  outletId?: string | null;
+  reason?: string | null;
+  checkOnly?: boolean;
+}
+
+/** A base price, or a variant's price when variantId is set. */
+export interface BulkNewPrice {
+  dishId: string;
+  variantId: string | null;
+  name: string;
+  oldPrice: number;
+  newPrice: number;
+}
+
+export interface BulkEditDishesResult {
+  savedCount: number;
+  prices: BulkNewPrice[];
+  problems: { dishId: string; message: string }[];
+}
+
 /** A tax category a dish can use, with the outlets that have no approved tax rule for it. */
 export interface MenuTaxCategory {
   name: string;

@@ -194,6 +194,34 @@ public sealed record BulkAddDishesResult(
 
 public sealed record NewMenuCategory(Guid Id, string Name, string Slug, int SortOrder);
 
+/// <summary>ExpectedUpdatedAt is the version the person saw, so an edit never lands on a dish that changed since.</summary>
+public sealed record BulkEditDish(Guid Id, DateTimeOffset ExpectedUpdatedAt);
+
+/// <summary>Kind is "percent" or "amount". RoundTo is the nearest rupee step, or 0 to keep paise.</summary>
+public sealed record BulkPriceChange(string Kind, decimal Value, decimal RoundTo = 0);
+
+/// <summary>Only the values that are set change. OutletId limits IsAvailable to one outlet. CheckOnly saves nothing.</summary>
+public sealed record BulkEditDishesRequest(
+    IReadOnlyList<BulkEditDish> Dishes,
+    Guid? CategoryId = null,
+    Guid? StationId = null,
+    BulkPriceChange? PriceChange = null,
+    bool? IsAvailable = null,
+    Guid? OutletId = null,
+    string? Reason = null,
+    bool CheckOnly = false);
+
+/// <summary>A base price, or a variant's price when VariantId is set.</summary>
+public sealed record BulkNewPrice(Guid DishId, Guid? VariantId, string Name, decimal OldPrice, decimal NewPrice);
+
+public sealed record BulkEditProblem(Guid DishId, string Message);
+
+/// <summary>Nothing is saved while any dish has a problem.</summary>
+public sealed record BulkEditDishesResult(
+    int SavedCount,
+    IReadOnlyList<BulkNewPrice> Prices,
+    IReadOnlyList<BulkEditProblem> Problems);
+
 public sealed record ToggleMenuAvailabilityRequest(
     bool IsAvailable,
     Guid? OutletId = null,

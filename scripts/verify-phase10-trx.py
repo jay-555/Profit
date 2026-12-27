@@ -31,6 +31,7 @@ required = {
     "OneBillCoversEveryKotOnTheTableThenIsPaidAndSettled",
     "TableBillUsesTheTaxRulesSavedForTheOutlet",
     "AWholeMenuIsSavedTogetherAndOnlyOnce",
+    "ManyDishesChangeTogetherAndAPriceRiseAppliesOnlyOnce",
     "WaiterLinksChangesAndRemovesTheCustomerAndTheBillKeepsACopy",
     "ManagerFindsACustomerSeesTheirHistoryAndEditsTheProfile",
     "ManagerTagsACustomerAndTheTicketShowsTheTagsAndAllergyNote",

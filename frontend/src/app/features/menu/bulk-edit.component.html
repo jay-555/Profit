@@ -1,0 +1,96 @@
+<app-modal [open]="true" [heading]="'Edit ' + count()" (closed)="close()">
+  <form id="bulk-edit-form" class="desk-form" (ngSubmit)="submit()">
+    <label>
+      What to change
+      <select class="desk-input" name="bulkChange" [ngModel]="change()" (ngModelChange)="edit(change, $event)" [disabled]="busy()">
+        <option value="price">Price</option>
+        <option value="category">Category</option>
+        <option value="station">Kitchen station</option>
+        <option value="soldOut">Mark 86 (sold out)</option>
+        <option value="restore">Restore to stock</option>
+      </select>
+      <small class="field-hint">The same change is made to every dish you selected.</small>
+    </label>
+
+    @switch (change()) {
+      @case ('price') {
+        <div class="price-fields">
+          <label>
+            Direction
+            <select class="desk-input" name="bulkDirection" [ngModel]="direction()" (ngModelChange)="edit(direction, $event)" [disabled]="busy()">
+              <option value="increase">Increase</option>
+              <option value="decrease">Decrease</option>
+            </select>
+          </label>
+          <label>
+            By how much
+            <input class="desk-input" type="number" min="0" step="0.01" name="bulkStep" placeholder="e.g. 10" [ngModel]="priceStep()" (ngModelChange)="edit(priceStep, $event)" [disabled]="busy()" />
+          </label>
+          <label>
+            Percent or rupees
+            <select class="desk-input" name="bulkUnit" [ngModel]="unit()" (ngModelChange)="edit(unit, $event)" [disabled]="busy()">
+              <option value="percent">Percent (%)</option>
+              <option value="amount">Rupees (₹)</option>
+            </select>
+          </label>
+          <label>
+            Round to
+            <select class="desk-input" name="bulkRound" [ngModel]="roundTo()" (ngModelChange)="edit(roundTo, $event)" [disabled]="busy()">
+              <option [ngValue]="0">Keep paise</option>
+              <option [ngValue]="1">Nearest ₹1</option>
+              <option [ngValue]="5">Nearest ₹5</option>
+              <option [ngValue]="10">Nearest ₹10</option>
+            </select>
+          </label>
+        </div>
+        <small class="field-hint">Changes the base price and every variant's price. Add-on prices stay the same.</small>
+        @for (note of samePriceNotes(); track note) { <small class="field-hint">{{ note }}</small> }
+      }
+      @case ('category') {
+        <label>
+          Move to category
+          <select class="desk-input" name="bulkCategory" [ngModel]="categoryId()" (ngModelChange)="edit(categoryId, $event)" [disabled]="busy()">
+            <option value="">Choose a category</option>
+            @for (category of store.activeCategories(); track category.id) { <option [value]="category.id">{{ category.name }}</option> }
+          </select>
+        </label>
+      }
+      @case ('station') {
+        <label>
+          Kitchen station
+          <select class="desk-input" name="bulkStation" [ngModel]="stationId()" (ngModelChange)="edit(stationId, $event)" [disabled]="busy()">
+            <option value="">Choose a station</option>
+            @for (station of stations(); track station.id) { <option [value]="station.id">{{ stationName(station) }}</option> }
+          </select>
+          <small class="field-hint">Order slips for these dishes will go here.</small>
+        </label>
+      }
+      @default {
+        <p class="book-note">{{ change() === 'restore' ? 'Staff can order these dishes again' : 'Staff cannot order these dishes' }} at {{ where() }}.</p>
+        <label>
+          Reason
+          <input class="desk-input" name="bulkReason" maxlength="200" [placeholder]="change() === 'restore' ? 'e.g. Restocked' : 'e.g. Gas finished'" [ngModel]="reason()" (ngModelChange)="edit(reason, $event)" [disabled]="busy()" />
+          <small class="field-hint">Optional. Shown in the 86 log for each dish.</small>
+        </label>
+      }
+    }
+
+    @if (preview()) {
+      <div class="price-list" tabindex="0" role="region" aria-label="New prices">
+        <table>
+          <thead><tr><th>Dish</th><th>Now</th><th>New</th></tr></thead>
+          <tbody>
+            @for (price of shownPrices(); track price.variantId ?? price.dishId) {
+              <tr><td>{{ price.name }}</td><td>₹{{ price.oldPrice | number: '1.0-2' }}</td><td><strong>₹{{ price.newPrice | number: '1.0-2' }}</strong></td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+    @if (error()) { <div class="desk-alert is-error" role="alert">{{ error() }}</div> }
+  </form>
+  <button modal-actions type="button" class="ui-button" [disabled]="busy()" (click)="close()">Cancel</button>
+  <button modal-actions type="submit" form="bulk-edit-form" class="book-primary" [disabled]="busy()">
+    @if (busy()) { Please wait… } @else if (change() === 'price' && !preview()) { See new prices } @else { Update {{ count() }} }
+  </button>
+</app-modal>

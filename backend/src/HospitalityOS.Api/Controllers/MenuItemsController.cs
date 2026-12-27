@@ -101,6 +101,22 @@ public sealed class MenuItemsController : MenuControllerBase
         return ToActionResult(await _menuService.BulkAddDishesAsync(tenantId, request, cancellationToken));
     }
 
+    /// <summary>Changes the price, category, station or availability of many dishes: all of them or none.</summary>
+    [HttpPatch("bulk")]
+    [RequirePermission(Permissions.MenuManage)]
+    public async Task<IActionResult> BulkEditDishes(
+        [FromBody] BulkEditDishesRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetTenantId(out var tenantId, out var errorResult))
+        {
+            return errorResult!;
+        }
+
+        return ToActionResult(await _menuService.BulkEditDishesAsync(
+            tenantId, request, _currentUserService.UserId, cancellationToken));
+    }
+
     [HttpPut("{itemId:guid}")]
     [RequirePermission(Permissions.MenuManage)]
     public async Task<IActionResult> UpdateMenuItem(

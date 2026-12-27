@@ -1,0 +1,106 @@
+import { TestBed } from '@angular/core/testing';
+import { MenuApiService } from '../../core/menu/menu-api.service';
+import { BulkEditComponent } from './bulk-edit.component';
+import { inputsWithoutHelp } from './input-help.testing';
+import { MenuStore } from './menu.store';
+import { BulkEditDishesResult, MenuItem } from './models/menu.models';
+
+describe('BulkEditComponent', () => {
+  const dish = (id: string, changes: Partial<MenuItem> = {}) =>
+    ({ id, name: id, updatedAt: `${id}-version`, basePrice: 100, variants: [], outletOverrides: [], ...changes }) as unknown as MenuItem;
+  const checked: BulkEditDishesResult = {
+    savedCount: 0,
+    prices: [
+      { dishId: 'Dal', variantId: null, name: 'Dal', oldPrice: 100, newPrice: 110 },
+      { dishId: 'Biryani', variantId: null, name: 'Biryani', oldPrice: 100, newPrice: 110 },
+      { dishId: 'Biryani', variantId: 'half', name: 'Biryani (Half)', oldPrice: 60, newPrice: 66 }
+    ],
+    problems: []
+  };
+
+  function open() {
+    const api = jasmine.createSpyObj<MenuApiService>('MenuApiService', ['bulkEditDishes']);
+    TestBed.configureTestingModule({ imports: [BulkEditComponent], providers: [{ provide: MenuApiService, useValue: api }] });
+    const fixture = TestBed.createComponent(BulkEditComponent);
+    fixture.componentRef.setInput('dishes', [dish('Dal'), dish('Biryani', { variants: [{ id: 'half' }] as MenuItem['variants'] })]);
+    const saved: string[] = [];
+    fixture.componentInstance.saved.subscribe((message) => saved.push(message));
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const text = () => {
+      fixture.detectChanges();
+      return root.textContent ?? '';
+    };
+    return { api, page: fixture.componentInstance, root, text, saved };
+  }
+
+  it('shows the new prices first and saves only after that', async () => {
+    const { api, page, text, saved } = open();
+    api.bulkEditDishes.and.resolveTo(checked);
+    page.edit(page.priceStep, 10);
+    await page.submit();
+
+    const request = api.bulkEditDishes.calls.mostRecent().args[0];
+    expect(request.checkOnly).toBeTrue();
+    expect(request.priceChange).toEqual({ kind: 'percent', value: 10, roundTo: 1 });
+    expect(request.dishes[0]).toEqual({ id: 'Dal', expectedUpdatedAt: 'Dal-version' });
+    // The base price of a dish with variants is never charged, so it is left out.
+    expect(page.shownPrices().map((price) => price.name)).toEqual(['Dal', 'Biryani (Half)']);
+    expect(text()).toContain('Update 2 dishes');
+    expect(saved).toEqual([]);
+
+    await page.submit();
+    expect(api.bulkEditDishes.calls.mostRecent().args[0].checkOnly).toBeFalse();
+    expect(saved).toEqual(['2 dishes updated.']);
+  });
+
+  it('asks for a new preview when the change is edited', async () => {
+    const { api, page, text } = open();
+    api.bulkEditDishes.and.resolveTo(checked);
+    page.edit(page.priceStep, 10);
+    await page.submit();
+    page.edit(page.direction, 'decrease');
+    expect(text()).toContain('See new prices');
+    await page.submit();
+    const request = api.bulkEditDishes.calls.mostRecent().args[0];
+    expect([request.checkOnly, request.priceChange?.value]).toEqual([true, -10]);
+  });
+
+  it('says what is missing and why nothing was changed', async () => {
+    const { api, page, text, saved } = open();
+    await page.submit();
+    expect(text()).toContain('Enter how much to change prices by');
+    page.edit(page.change, 'category');
+    await page.submit();
+    expect(text()).toContain('Choose a category.');
+    expect(api.bulkEditDishes).not.toHaveBeenCalled();
+
+    page.edit(page.change, 'soldOut');
+    const problems = ['A.', 'B.', 'C.', 'D.'].map((message) => ({ dishId: message, message }));
+    api.bulkEditDishes.and.resolveTo({ savedCount: 0, prices: [], problems });
+    await page.submit();
+    expect(text()).toContain('Nothing was changed. A. B. C. 1 more problem like this.');
+    expect(saved).toEqual([]);
+  });
+
+  it('marks dishes 86 at the outlet on screen', async () => {
+    const { api, page, saved } = open();
+    TestBed.inject(MenuStore).selectedOutletId.set('outlet-1');
+    api.bulkEditDishes.and.resolveTo({ savedCount: 2, prices: [], problems: [] });
+    page.edit(page.change, 'soldOut');
+    page.edit(page.reason, ' Gas finished ');
+    await page.submit();
+    expect(api.bulkEditDishes).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({ isAvailable: false, outletId: 'outlet-1', reason: 'Gas finished', checkOnly: false }));
+    expect(saved.length).toBe(1);
+  });
+
+  it('labels and explains every input for each kind of change', () => {
+    const { page, root, text } = open();
+    for (const change of ['price', 'category', 'station', 'soldOut', 'restore'] as const) {
+      page.edit(page.change, change);
+      text();
+      expect(inputsWithoutHelp(root)).withContext(change).toEqual([]);
+    }
+  });
+});

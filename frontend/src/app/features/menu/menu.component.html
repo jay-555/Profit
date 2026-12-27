@@ -138,11 +138,28 @@
       <app-page-state kind="empty" heading="No matching dishes" detail="Try another outlet or clear the current filters." actionLabel="Clear filters" (action)="store.searchQuery.set(''); store.selectedCategoryId.set(null); store.dietaryFilter.set('all'); store.only86.set(false)" />
     }
   } @else {
+    @if (store.canManageMenu() && selectableCount() > 0) {
+      <div class="select-bar">
+        <label class="inline-check">
+          <input type="checkbox" [checked]="selectedDishes().length === selectableCount()" (change)="selectAll($any($event.target).checked)" />
+          Select all {{ selectableCount() }} shown
+        </label>
+        @if (selectedDishes().length > 0) {
+          <span role="status">{{ selectedDishes().length }} selected</span>
+          <div class="book-actions">
+            <button type="button" class="book-primary" (click)="openBulkEdit()" [disabled]="store.saving()">Edit selected</button>
+            <button type="button" (click)="selectAll(false)">Clear</button>
+          </div>
+        }
+      </div>
+    }
+
     <!-- Desktop Table View -->
     <div class="book-table-wrap desktop-only">
       <table class="book-table">
         <thead>
           <tr>
+            @if (store.canManageMenu()) { <th class="select-cell" aria-label="Select"></th> }
             <th>Dish</th>
             <th>Category</th>
             <th>Station</th>
@@ -156,6 +173,13 @@
         <tbody>
           @for (item of store.filteredItems(); track item.id) {
             <tr [class.row-eighty-sixed]="!store.effectiveAvailability(item)">
+              @if (store.canManageMenu()) {
+                <td class="select-cell">
+                  @if (!item.archivedAt) {
+                    <label class="select-dish"><input type="checkbox" [checked]="isSelected(item)" (change)="toggleSelected(item)" [attr.aria-label]="'Select ' + item.name" /></label>
+                  }
+                </td>
+              }
               <td>
                 <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                   <span class="diet-badge" [class]="'diet-badge diet-' + item.dietaryType">
@@ -186,8 +210,8 @@
               </td>
               <td>{{ item.prepTimeMinutes }} min</td>
               <td>{{ item.variants.length > 0 ? item.variants.length + ' variant(s)' : 'Single' }}</td>
-              <td>
-                @if (item.isOpenPrice) { <strong>Open price</strong> } @else { <strong>{{ store.effectivePrice(item) | number: '1.2-2' }}</strong> }
+              <td class="price-cell">
+                @if (item.isOpenPrice) { <strong>Open price</strong> } @else { <strong>{{ item.variants.length > 1 ? 'from ' : '' }}{{ store.effectivePrice(item) | number: '1.2-2' }}</strong> }
                 @if (!item.isOpenPrice && store.hasPriceOverride(item)) {
                   <div>
                     <small class="book-muted" style="text-decoration: line-through;">
@@ -203,7 +227,7 @@
                     class="sa-pill status-toggle"
                     [class.is-active]="store.effectiveAvailability(item)"
                     [class.is-suspended]="!store.effectiveAvailability(item)"
-                    (click)="quickToggle86(item)">
+                    (click)="askStockChange(item)">
                     {{ store.effectiveAvailability(item) ? 'In Stock' : "86'd" }}
                   </button>
                 } @else {
@@ -219,12 +243,13 @@
                 <div class="book-row-actions">
                   <button type="button" (click)="openAvailabilityLogs(item)">86 Logs</button>
                   @if (store.canToggle86()) {
-                    <button type="button" (click)="quickToggle86(item)">
+                    <button type="button" (click)="askStockChange(item)">
                       {{ store.effectiveAvailability(item) ? 'Mark 86' : 'Restore Stock' }}
                     </button>
                   }
                   @if (store.canManageMenu()) {
                     <button type="button" (click)="openEditItemDrawer(item)">Edit</button>
+                    <button type="button" (click)="openDuplicateDrawer(item)">Duplicate</button>
                     <button type="button" (click)="toggleItemArchive(item)">
                       {{ item.archivedAt ? 'Unarchive' : 'Archive' }}
                     </button>
@@ -260,25 +285,32 @@
                 {{ store.effectiveAvailability(item) ? 'In Stock' : "86'd" }}
               </span>
             </div>
-            <h3 style="margin: 8px 0 4px; font-size: 1rem;">{{ item.name }}</h3>
+            <h3 style="margin: 8px 0 4px; font-size: 1rem;">
+              @if (store.canManageMenu() && !item.archivedAt) {
+                <label class="select-dish"><input type="checkbox" [checked]="isSelected(item)" (change)="toggleSelected(item)" [attr.aria-label]="'Select ' + item.name" /> {{ item.name }}</label>
+              } @else { {{ item.name }} @if (item.archivedAt) { <small class="book-muted">(Archived)</small> } }
+            </h3>
             <p class="book-muted" style="margin: 0;">
               {{ item.categoryName }} @if (item.stationName) { · {{ item.stationName }} } · {{ item.prepTimeMinutes }} min
             </p>
           </div>
           <div>
             <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-              @if (item.isOpenPrice) { <strong>Open price</strong> } @else { <strong>{{ store.effectivePrice(item) | number: '1.2-2' }}</strong> }
+              @if (item.isOpenPrice) { <strong>Open price</strong> } @else { <strong>{{ item.variants.length > 1 ? 'from ' : '' }}{{ store.effectivePrice(item) | number: '1.2-2' }}</strong> }
               <small class="book-muted">{{ item.variants.length }} variants · {{ item.modifierGroups.length }} add-on groups</small>
             </div>
             <div class="book-row-actions">
               <button type="button" (click)="openAvailabilityLogs(item)">86 Logs</button>
               @if (store.canToggle86()) {
-                <button type="button" (click)="quickToggle86(item)">
+                <button type="button" (click)="askStockChange(item)">
                   {{ store.effectiveAvailability(item) ? 'Mark 86' : 'Restore Stock' }}
                 </button>
               }
               @if (store.canManageMenu()) {
                 <button type="button" (click)="openEditItemDrawer(item)">Edit</button>
+                <button type="button" (click)="openDuplicateDrawer(item)">Duplicate</button>
+                <button type="button" (click)="toggleItemArchive(item)">{{ item.archivedAt ? 'Unarchive' : 'Archive' }}</button>
+                <button type="button" class="btn-danger-outline" (click)="deleteItem(item)">Delete</button>
               }
             </div>
           </div>
@@ -288,6 +320,25 @@
   }
   }
 </div>
+
+@if (stockChange(); as change) {
+  <app-modal [open]="true" [heading]="change.restore ? 'Restore ' + change.item.name + '?' : 'Mark ' + change.item.name + ' as sold out?'" (closed)="stockChange.set(null)">
+    <form id="stock-form" class="desk-form" (ngSubmit)="saveStockChange()">
+      <p>{{ change.restore ? 'Staff can order it again' : 'Staff cannot order it' }} at {{ store.selectedOutletId() ? outletNameById(store.selectedOutletId()) : 'every outlet' }}.</p>
+      <label>
+        Reason
+        <input class="desk-input" name="stockReason" maxlength="200" [(ngModel)]="stockReason" [placeholder]="change.restore ? 'e.g. Restocked' : 'e.g. Paneer finished'" />
+        <small class="field-hint">Optional. Shown in the 86 log for this dish.</small>
+      </label>
+    </form>
+    <button modal-actions type="button" class="ui-button" (click)="stockChange.set(null)">Cancel</button>
+    <button modal-actions type="submit" form="stock-form" class="book-primary">{{ change.restore ? 'Restore' : 'Mark 86' }}</button>
+  </app-modal>
+}
+
+@if (bulkEditing().length > 0) {
+  <app-bulk-edit [dishes]="bulkEditing()" (closed)="bulkEditing.set([])" (saved)="finishBulkEdit($event)" />
+}
 
 <!-- Item Editor Drawer -->
 @if (editingItemForm(); as form) {
@@ -311,11 +362,13 @@
           <label>
             Dish Name *
             <input #dishNameInput class="desk-input" required [(ngModel)]="form.name" name="itemName" placeholder="e.g. Paneer Butter Masala" />
-            <small class="field-hint">The name on orders, kitchen slips and bills.</small>
+            @if (sameNameWarning(form); as warning) { <small class="field-warning" role="status">{{ warning }}</small> }
+            @else { <small class="field-hint">The name on orders, kitchen slips and bills.</small> }
           </label>
           <label>
             Category *
             <select class="desk-input" required [(ngModel)]="form.categoryId" name="itemCategory">
+              @if (!form.categoryId) { <option value="">Choose a category</option> }
               @for (cat of store.activeCategories(); track cat.id) {
                 <option [value]="cat.id">{{ cat.name }}</option>
               }
@@ -468,7 +521,7 @@
 
         <div class="nested-box">
           <strong>Price and Availability by Outlet</strong>
-          <small class="field-hint">Change these only where an outlet differs from the details above.</small>
+          <small class="field-hint">Change these only where an outlet differs from the details above.{{ form.variants.length > 0 ? ' Set each variant\'s price at an outlet in Menu Settings, under Outlet pricing.' : '' }}</small>
           @if (editingItemId() && store.selectedOutletId()) {
             <p class="book-muted">Only the outlet you selected is shown. Other outlets keep their settings.</p>
           }
@@ -485,6 +538,7 @@
                   <label class="inline-check">
                     <input type="checkbox" [(ngModel)]="draft.isAvailable" [name]="'ovAv_' + outlet.id" /> In stock now
                   </label>
+                  @if (form.variants.length === 0) {
                   <label>Price Here (₹)
                     <input
                       class="desk-input"
@@ -495,6 +549,7 @@
                       [(ngModel)]="draft.priceOverride"
                       [name]="'ovPr_' + outlet.id" />
                   </label>
+                  }
                 </div>
               }
             }

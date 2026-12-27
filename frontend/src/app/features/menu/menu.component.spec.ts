@@ -245,13 +245,12 @@ describe('MenuComponent & MenuStore & RBAC', () => {
       outletOverrides: [{ ...vegDish.outletOverrides[0], isAvailable: true }]
     };
     const { component, api } = await open({ items: [soldOut] });
-    const prompt = spyOn(window, 'prompt');
     await component.store.setOutlet('outlet-1');
     expect(component.store.effectiveAvailability(soldOut)).toBeFalse();
 
-    await component.quickToggle86(soldOut);
+    component.askStockChange(soldOut);
     expect(component.store.errorMessage()).toContain("86'd for all outlets");
-    expect(prompt).not.toHaveBeenCalled();
+    expect(component.stockChange()).toBeNull();
     expect(api.toggleOutletAvailability).not.toHaveBeenCalled();
   });
 
@@ -425,6 +424,107 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     expect(component.validateItemForm({ ...form, modifierGroups: [{ ...group, name: '' }] })).toContain('add-on group needs a name');
     expect(component.validateItemForm({ ...form, modifierGroups: [{ ...group, maxSelections: cleared }] })).toContain("choose in 'Extras'");
     expect(component.validateItemForm({ ...form, modifierGroups: [{ ...group, options: [{ ...option, name: '' }] }] })).toContain("option in 'Extras'");
+  });
+
+  it('asks for a reason in the app before marking a dish 86', async () => {
+    const { component, api, fixture, text } = await open({ items: [vegDish] });
+    api.toggleAvailability.and.resolveTo(vegDish);
+    component.askStockChange(vegDish);
+    fixture.detectChanges();
+    expect(text()).toContain('Mark Paneer Tikka as sold out?');
+    expect(text()).toContain('every outlet');
+    expect(inputsWithoutHelp(fixture.nativeElement)).toEqual([]);
+    expect(api.toggleAvailability).not.toHaveBeenCalled();
+
+    component.stockReason = ' Paneer finished ';
+    await component.saveStockChange();
+    expect(api.toggleAvailability).toHaveBeenCalledOnceWith('item-1', { isAvailable: false, outletId: null, reason: 'Paneer finished' });
+    expect(component.stockChange()).toBeNull();
+  });
+
+  const halfAndFull = [
+    { id: 'v1', tenantId: 'tenant-1', menuItemId: 'item-1', name: 'Half', price: 150, costPrice: 40, sku: null, sortOrder: 0, isAvailable: true },
+    { id: 'v2', tenantId: 'tenant-1', menuItemId: 'item-1', name: 'Full', price: 280, costPrice: 80, sku: null, sortOrder: 1, isAvailable: true }
+  ];
+
+  it('shows the lowest variant price and hides the outlet price that would be ignored', async () => {
+    const sized: MenuItem = { ...vegDish, variants: halfAndFull };
+    const { component, fixture, text } = await open({ items: [sized] });
+    expect(text()).toContain('from 150.00');
+    await component.store.setOutlet('outlet-1');
+    expect(component.store.effectivePrice(sized)).toBe(150);
+    expect(component.store.hasPriceOverride(sized)).toBeFalse();
+
+    component.openEditItemDrawer(sized);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('[name="ovPr_outlet-1"]')).toBeNull();
+    expect(text()).toContain('under Outlet pricing');
+  });
+
+  it('refuses an add-on group that asks for more choices than it has, and prices that are too large', async () => {
+    const { component } = await open();
+    component.openEditItemDrawer(vegDish);
+    const form = component.editingItemForm()!;
+    const option = { name: 'Mint', price: 0, dietaryType: 'veg' as const, isAvailable: true, sortOrder: 0 };
+    const group = { name: 'Dips', minSelections: 2, maxSelections: 2, sortOrder: 0, options: [option] };
+    expect(component.validateItemForm({ ...form, modifierGroups: [group] })).toContain("at least 2 in 'Dips', but it has 1 option");
+    expect(component.validateItemForm({ ...form, modifierGroups: [{ ...group, options: [option, option] }] })).toBeNull();
+    expect(component.validateItemForm({ ...form, basePrice: 1e12 })).toContain('too large');
+    expect(component.validateItemForm({ ...form, name: 'x'.repeat(201) })).toContain('200 characters');
+    component.outletDrafts()['outlet-1'].priceOverride = 1e12;
+    expect(component.validateItemForm(form)).toContain('too large');
+  });
+
+  it('warns about a dish with the same name in the same category', async () => {
+    const { component } = await open({ items: [vegDish] });
+    component.openNewItemDrawer();
+    const form = component.editingItemForm()!;
+    expect(component.sameNameWarning({ ...form, name: ' paneer tikka ' })).toContain('already in Starters');
+    expect(component.sameNameWarning({ ...form, name: 'Paneer Tikka', categoryId: 'cat-2' })).toBeNull();
+    component.openEditItemDrawer(vegDish);
+    expect(component.sameNameWarning(component.editingItemForm()!)).toBeNull();
+  });
+
+  it('duplicates a dish as a new one with its variants, add-ons and outlet prices', async () => {
+    const option = { id: 'o1', tenantId: 'tenant-1', modifierGroupId: 'g1', name: 'Butter', price: 20, dietaryType: 'veg' as const, isAvailable: true, sortOrder: 0 };
+    const original: MenuItem = {
+      ...vegDish,
+      variants: halfAndFull,
+      modifierGroups: [{ id: 'g1', tenantId: 'tenant-1', menuItemId: 'item-1', name: 'Extras', minSelections: 0, maxSelections: 1, sortOrder: 0, options: [option] }]
+    };
+    const { component, api } = await open({ items: [original], outlets: [outletA, outletB] });
+    api.createMenuItem.and.resolveTo({ ...original, id: 'item-9' });
+    api.upsertOutletOverride.and.resolveTo(original.outletOverrides[0]);
+    component.openDuplicateDrawer(original);
+    component.editingItemForm()!.stationId = 'station-1';
+    await component.saveItem();
+
+    const request = api.createMenuItem.calls.mostRecent().args[0];
+    expect(request.name).toBe('Paneer Tikka (copy)');
+    expect(request.shortCode).toBe('');
+    expect(request.variants.map((v) => [v.id, v.name, v.price])).toEqual([[undefined, 'Half', 150], [undefined, 'Full', 280]]);
+    expect(request.modifierGroups[0].id).toBeUndefined();
+    expect(request.modifierGroups[0].options[0]).toEqual(jasmine.objectContaining({ id: undefined, name: 'Butter', price: 20 }));
+    expect(api.updateMenuItem).not.toHaveBeenCalled();
+    // The copy starts in stock, and only the outlet that differs from a new dish is saved.
+    expect(api.upsertOutletOverride).toHaveBeenCalledOnceWith('item-9', 'outlet-1',
+      { isEnabled: true, isAvailable: true, priceOverride: 390, reason: null });
+  });
+
+  it('selects only the dishes on screen for a bulk edit', async () => {
+    const archived: MenuItem = { ...vegDish, id: 'item-3', name: 'Old Dish', archivedAt: '2026-12-06T00:00:00Z' };
+    const { component, fixture, text } = await open({ items: [vegDish, nonVegDish, archived] });
+    component.selectAll(true);
+    expect(component.selectedDishes().map((dish) => dish.id)).toEqual(['item-1', 'item-2']);
+    component.store.searchQuery.set('butter');
+    expect(component.selectedDishes().map((dish) => dish.id)).toEqual(['item-2']);
+    fixture.detectChanges();
+    expect(text()).toContain('1 selected');
+    component.store.searchQuery.set('');
+    await component.finishBulkEdit('2 dishes updated.');
+    expect(component.selectedDishes()).toEqual([]);
+    expect(component.store.successMessage()).toBe('2 dishes updated.');
   });
 
   it('saves optional amounts left blank as 0', async () => {

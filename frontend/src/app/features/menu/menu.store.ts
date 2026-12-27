@@ -100,7 +100,16 @@ export class MenuStore {
     });
   });
 
+  /** Guests pay a variant's own price, so the list shows the lowest one. */
+  lowestVariantPrice(item: MenuItem): number | null {
+    return item.variants.length > 0 ? Math.min(...item.variants.map((variant) => variant.price)) : null;
+  }
+
   effectivePrice(item: MenuItem): number {
+    const fromVariants = this.lowestVariantPrice(item);
+    if (fromVariants !== null) {
+      return fromVariants;
+    }
     const outletId = this.selectedOutletId();
     if (!outletId) {
       return item.effectivePrice ?? item.basePrice;
@@ -111,7 +120,7 @@ export class MenuStore {
 
   hasPriceOverride(item: MenuItem): boolean {
     const outletId = this.selectedOutletId();
-    if (!outletId) {
+    if (!outletId || item.variants.length > 0) {
       return false;
     }
     const override = item.outletOverrides.find((o) => o.outletId === outletId);
@@ -274,7 +283,7 @@ export class MenuStore {
   async setItemArchived(itemId: string, archived: boolean): Promise<boolean> {
     const result = await this.runMutation(async () => {
       await this.menuApi.setMenuItemArchived(itemId, archived);
-      this.successMessage.set(archived ? 'Dish archived.' : 'Dish unarchived.');
+      this.successMessage.set(archived ? 'Dish archived.' : 'Dish restored and back in stock.');
       await this.reloadItems();
       return true;
     });
