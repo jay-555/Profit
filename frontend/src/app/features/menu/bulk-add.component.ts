@@ -32,6 +32,7 @@ export class BulkAddComponent {
   private readonly api = inject(MenuApiService);
   readonly store = inject(MenuStore);
 
+  readonly example = 'Category, Name, Type, Price\nStarters, Paneer Tikka, veg, 320\nBeverages, Masala Chai, veg, 40';
   readonly text = signal('');
   readonly defaultStationId = signal<string | null>(null);
   readonly checked = signal<CheckedList | null>(null);

@@ -6,6 +6,7 @@ import { ROLE_PERMISSIONS } from '../../core/models/rbac.models';
 import { TenantSummary } from '../../core/models/tenant.models';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
+import { inputsWithoutHelp } from './input-help.testing';
 import { MenuComponent } from './menu.component';
 import { ConfirmService } from '../../shared/ui/confirm.service';
 import { KitchenStation, MenuItem, MenuTaxCategory, Outlet } from './models/menu.models';
@@ -388,6 +389,51 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     await component.store.setOutlet('outlet-1');
     component.openEditItemDrawer(vegDish);
     expect(Object.keys(component.outletDrafts())).toEqual(['outlet-1']);
+  });
+
+  it('labels and explains every input on the menu, dish form and settings', async () => {
+    const { component, fixture } = await open({ stations: [tandoor], outlets: [outletA, outletB] });
+    const root = fixture.nativeElement as HTMLElement;
+    component.openNewItemDrawer();
+    component.addVariantRow();
+    component.addModifierGroup();
+    component.addModifierOption(0);
+    component.openCategoryDrawer();
+    component.openOutletsDrawer();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    for (const name of ['itemName', 'catName', 'stationName', 'outletName']) {
+      expect(root.querySelector(`[name="${name}"]`)).withContext(name).not.toBeNull();
+    }
+    expect(root.querySelectorAll('input, select').length).toBeGreaterThan(30);
+    expect(inputsWithoutHelp(root)).toEqual([]);
+  });
+
+  it('says in plain words which amount or name is missing', async () => {
+    const { component } = await open();
+    component.openEditItemDrawer(vegDish);
+    const form = component.editingItemForm()!;
+    const cleared = null as unknown as number;
+    const variant = { name: 'Half', price: 100, costPrice: 0, sortOrder: 0, isAvailable: true };
+    const option = { name: 'Butter', price: 10, dietaryType: 'veg' as const, isAvailable: true, sortOrder: 0 };
+    const group = { name: 'Extras', minSelections: 0, maxSelections: 1, sortOrder: 0, options: [option] };
+    expect(component.validateItemForm(form)).toBeNull();
+    expect(component.validateItemForm({ ...form, basePrice: cleared })).toBe('Enter a base price, such as 320.');
+    expect(component.validateItemForm({ ...form, variants: [{ ...variant, name: ' ' }] })).toContain('variant needs a name');
+    expect(component.validateItemForm({ ...form, variants: [{ ...variant, price: cleared }] })).toContain("price for the variant 'Half'");
+    expect(component.validateItemForm({ ...form, modifierGroups: [{ ...group, name: '' }] })).toContain('add-on group needs a name');
+    expect(component.validateItemForm({ ...form, modifierGroups: [{ ...group, maxSelections: cleared }] })).toContain("choose in 'Extras'");
+    expect(component.validateItemForm({ ...form, modifierGroups: [{ ...group, options: [{ ...option, name: '' }] }] })).toContain("option in 'Extras'");
+  });
+
+  it('saves optional amounts left blank as 0', async () => {
+    const { component, api } = await open();
+    api.updateMenuItem.and.resolveTo(vegDish);
+    component.openEditItemDrawer(vegDish);
+    component.editingItemForm()!.costPrice = null as unknown as number;
+    await component.saveItem();
+    expect(api.updateMenuItem.calls.mostRecent().args[1].costPrice).toBe(0);
   });
 
   it('validates Item Editor drawer inputs, computes food cost %, and closes on Escape', async () => {

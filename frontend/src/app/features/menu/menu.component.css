@@ -140,6 +140,11 @@
   cursor: pointer;
 }
 
+/* The form styles stack label and input; a tick box reads better beside its words. */
+.desk-form label.inline-check { flex-direction: row; font-size: 13px; }
+.inline-check input { flex-shrink: 0; }
+.editor-grid > .form-row { grid-column: 1 / -1; }
+
 .item-card, .editor-grid > *, .nested-box { min-width: 0; overflow-wrap: anywhere; }
 .drawer-panel { box-sizing: border-box; min-width: 0; max-width: 100%; overscroll-behavior: contain; }
 .menu-outlet { width: auto; min-width: min(210px, 100%); max-width: 100%; min-height: 38px; }

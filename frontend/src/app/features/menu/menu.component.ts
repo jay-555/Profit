@@ -35,6 +35,24 @@ interface OutletOverrideDraft {
   priceOverride: number | null;
 }
 
+/** A number input that was cleared holds null, whatever its type says. */
+function isAmount(value: number | null | undefined): value is number {
+  return typeof value === 'number';
+}
+
+/** Amounts that may be left blank are saved as 0. */
+function withoutBlankAmounts(form: UpsertMenuItemRequest): UpsertMenuItemRequest {
+  return {
+    ...form,
+    costPrice: form.costPrice ?? 0,
+    variants: form.variants.map((variant) => ({ ...variant, costPrice: variant.costPrice ?? 0 })),
+    modifierGroups: form.modifierGroups.map((group) => ({
+      ...group,
+      options: group.options.map((option) => ({ ...option, price: option.price ?? 0 }))
+    }))
+  };
+}
+
 @Component({
   selector: 'app-menu',
   standalone: true,
@@ -435,21 +453,35 @@ export class MenuComponent implements OnInit {
     if (!form.stationId && this.stationChoices(null).length > 0) {
       return 'Choose a kitchen station. Orders with this dish are refused without one.';
     }
+    if (!isAmount(form.basePrice)) {
+      return form.isOpenPrice ? 'Enter a suggested price, or 0 for none.' : 'Enter a base price, such as 320.';
+    }
     if (form.basePrice < 0 || form.costPrice < 0) {
       return 'Base price and cost price must be non-negative.';
     }
     if (form.isOpenPrice && form.variants.length > 0) {
       return 'An open price dish cannot have variants. Remove the variants or turn off Open price.';
     }
-    if (form.prepTimeMinutes <= 0) {
+    if (!isAmount(form.prepTimeMinutes) || form.prepTimeMinutes <= 0) {
       return 'Prep time must be greater than zero.';
+    }
+    for (const variant of form.variants) {
+      if (!variant.name.trim()) {
+        return 'Every variant needs a name, such as Half.';
+      }
+      if (!isAmount(variant.price)) {
+        return `Enter a price for the variant '${variant.name}'.`;
+      }
     }
     for (const group of form.modifierGroups) {
       if (!group.name.trim()) {
-        return 'Modifier group name is required.';
+        return 'Every add-on group needs a name, such as Extras.';
       }
-      if (group.minSelections < 0 || group.maxSelections < 1 || group.maxSelections < group.minSelections) {
-        return `Modifier group '${group.name}' has invalid min/max selection bounds.`;
+      if (!isAmount(group.minSelections) || !isAmount(group.maxSelections) || group.minSelections < 0 || group.maxSelections < 1 || group.maxSelections < group.minSelections) {
+        return `Check how many options guests can choose in '${group.name}'. The highest number must be at least 1 and not below the lowest.`;
+      }
+      if (group.options.some((option) => !option.name.trim())) {
+        return `Every option in '${group.name}' needs a name, such as Extra cheese.`;
       }
     }
     return null;
@@ -482,7 +514,7 @@ export class MenuComponent implements OnInit {
       });
     }
 
-    const saved = await this.store.createOrUpdateItem(this.editingItemId(), form, overrides);
+    const saved = await this.store.createOrUpdateItem(this.editingItemId(), withoutBlankAmounts(form), overrides);
     if (saved) {
       this.closeItemDrawer();
     } else {
@@ -556,7 +588,10 @@ export class MenuComponent implements OnInit {
   }
 
   async saveCategory(): Promise<void> {
-    const ok = await this.store.saveCategory(this.editingCategoryId(), this.categoryForm);
+    const ok = await this.store.saveCategory(this.editingCategoryId(), {
+      ...this.categoryForm,
+      sortOrder: this.categoryForm.sortOrder ?? 0
+    });
     if (ok) {
       this.resetCategoryForm();
     }

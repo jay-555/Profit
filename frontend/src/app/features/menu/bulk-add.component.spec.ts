@@ -3,6 +3,7 @@ import { provideRouter } from '@angular/router';
 import { MenuApiService } from '../../core/menu/menu-api.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { BulkAddComponent } from './bulk-add.component';
+import { inputsWithoutHelp } from './input-help.testing';
 import { KitchenStation, Outlet } from './models/menu.models';
 
 describe('BulkAddComponent', () => {
@@ -39,7 +40,7 @@ describe('BulkAddComponent', () => {
       fixture.detectChanges();
       return [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')].find((b) => /^\s*Add \d/.test(b.textContent!));
     };
-    return { api, page: fixture.componentInstance, text, addButton };
+    return { api, page: fixture.componentInstance, root: fixture.nativeElement as HTMLElement, text, addButton };
   }
 
   it('checks the rows, warns about a missing tax rule, then adds every dish', async () => {
@@ -60,6 +61,16 @@ describe('BulkAddComponent', () => {
     await Promise.resolve();
     expect(text()).toContain('2 dishes added to the menu.');
     expect(page.text()).toBe('');
+  });
+
+  it('labels and explains every input', async () => {
+    const { page, root, text } = await open();
+    page.chooseStation('s2');
+    page.editText(ROWS);
+    await page.check();
+    text();
+    expect(root.querySelectorAll('input, select, textarea').length).toBe(4);
+    expect(inputsWithoutHelp(root)).toEqual([]);
   });
 
   it('refuses to add while a row has a problem of ours or of the server', async () => {

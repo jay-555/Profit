@@ -29,6 +29,7 @@
         <label>
           CSV file
           <input #file class="desk-input" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls" [disabled]="busy()" (change)="chooseFile(file)" />
+          <small class="field-hint">Pick the file and it is checked straight away. Nothing is saved yet.</small>
         </label>
         @if (stations().length > 0) {
           <label>
@@ -39,13 +40,15 @@
                 <option [ngValue]="station.id">{{ stationLabel(station) }}</option>
               }
             </select>
+            <small class="field-hint">Where order slips go for dishes with an empty Station column.</small>
           </label>
         }
       </div>
       <label>
-        Rows
+        Rows, starting with the column names
         <textarea class="desk-input bulk-text" rows="8" spellcheck="false" [disabled]="busy()" [ngModel]="text()" (ngModelChange)="editText($event)"
-          placeholder="Category, Name, Type, Price"></textarea>
+          [placeholder]="example"></textarea>
+        <small class="field-hint">Needed columns: Category, Name, Type (veg, non-veg, egg or vegan) and Price.</small>
       </label>
       <div class="desk-form-actions">
         <button type="button" [class]="checked() ? 'pill-btn' : 'book-primary'" [disabled]="busy() || !text().trim()" (click)="check()">
