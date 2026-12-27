@@ -1,0 +1,151 @@
+<div class="book-page">
+  <a class="back" routerLink="/super-admin/admins">Back to Registered Admins</a>
+
+  @if (loading()) {
+    <p class="book-empty">Loading access...</p>
+  } @else if (access(); as current) {
+    <header>
+      <div class="heading">
+        <h1 class="book-title">{{ current.admin.name }}</h1>
+        <span class="sa-pill" [class.is-active]="current.admin.isActive" [class.is-suspended]="!current.admin.isActive">
+          {{ current.admin.isActive ? 'Active' : 'Disabled' }}
+        </span>
+      </div>
+      <p class="about">{{ roleLabel() }} at {{ current.admin.tenantName }}, {{ current.admin.email }}</p>
+    </header>
+
+    <div class="tabs" role="group" aria-label="Page section">
+      <button type="button" [attr.aria-pressed]="tab() === 'features'" (click)="tab.set('features')">Features</button>
+      <button type="button" [attr.aria-pressed]="tab() === 'history'" (click)="tab.set('history')">History</button>
+    </div>
+
+    @if (saved()) {
+      <div class="desk-alert is-success" role="status">
+        Access saved. It applies the next time {{ firstName() }} opens a page or taps a button.
+      </div>
+    }
+    @if (!isAdminRole()) {
+      <div class="desk-alert is-info">
+        {{ firstName() }} is no longer an admin here. Features you turn off stay off, but turning one on has no effect until the restaurant makes them an admin again.
+      </div>
+    }
+
+    @if (tab() === 'history') {
+      @if (current.history.length) {
+        <ul class="panel history">
+          @for (change of current.history; track change.at) {
+            <li>
+              <strong>{{ historyText(change) }}</strong>
+              <span>{{ change.reason ? 'Reason: ' + change.reason : 'No reason given' }}</span>
+              <span class="book-muted">{{ change.at | date: 'd MMM y, h:mm a' }}, {{ change.changedBy || 'Super Admin' }}</span>
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="book-empty">No access changes have been made for {{ firstName() }} yet.</p>
+      }
+    } @else {
+      <div class="presets">
+        <span id="preset-label">Start from</span>
+        <div role="group" aria-labelledby="preset-label">
+          @for (preset of presets; track preset.name) {
+            <button type="button" [attr.aria-pressed]="isPreset(preset.keys)" (click)="edit(preset.keys)">{{ preset.name }}</button>
+          }
+        </div>
+        <span class="book-muted" role="status">{{ featuresOn() }} of {{ featureCount }} features on</span>
+      </div>
+
+      <div class="columns">
+        <div class="features">
+          @for (group of groups; track group.name) {
+            <section class="panel">
+              <h2>{{ group.name }}</h2>
+              @for (item of group.features; track item.name) {
+                <div class="feature">
+                  <div class="feature-row">
+                    <button type="button" class="switch" role="switch" [attr.aria-checked]="count(item) > 0" [attr.aria-label]="item.name" (click)="switchFeature(item)">
+                      <span><span></span></span>
+                    </button>
+                    <button type="button" class="expand" [attr.aria-expanded]="opened().has(item.name)" (click)="toggleOpen(item)">
+                      <span class="feature-name"><strong>{{ item.name }}</strong><span>{{ item.about }}</span></span>
+                      <span class="count" [class.is-on]="count(item) === item.actions.length" [class.is-some]="count(item) > 0 && count(item) < item.actions.length">{{ countLabel(item) }}</span>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+                    </button>
+                  </div>
+                  @if (opened().has(item.name)) {
+                    <div class="actions">
+                      @for (action of item.actions; track action.key) {
+                        <label>
+                          <input type="checkbox" [checked]="draft().has(action.key)" (change)="switchAction(item, action.key)" />
+                          <span>{{ action.label }}</span>
+                        </label>
+                      }
+                    </div>
+                  }
+                  @if (item.name === 'Reports' && count(item) && !draft().has('billing:read')) {
+                    <p class="warning">Reports also needs "See bills, dues and shift close". Turn it on in Bills and payments.</p>
+                  }
+                </div>
+              }
+            </section>
+          }
+        </div>
+
+        <section class="panel preview" aria-label="Menu preview">
+          <h2>What {{ firstName() }} will see</h2>
+          <p class="book-muted">The restaurant menu, updated as you switch. Crossed-out pages are hidden and refuse to open.</p>
+          @for (group of menu(); track group.name) {
+            <h3>{{ group.name }}</h3>
+            <ul>
+              @for (page of group.pages; track page.name) {
+                <li>
+                  @if (page.open) { {{ page.name }} } @else { <s>{{ page.name }}</s><span class="sr-only"> hidden</span> }
+                </li>
+              }
+            </ul>
+          }
+        </section>
+      </div>
+
+      @if (changed()) {
+        <div class="save-bar">
+          <span role="status">{{ changed() === 1 ? '1 action changed, not saved' : changed() + ' actions changed, not saved' }}</span>
+          <div>
+            <button type="button" (click)="discard()">Discard</button>
+            <button type="button" class="is-main" (click)="startReview()">Review changes</button>
+          </div>
+        </div>
+      }
+    }
+
+    <app-modal [open]="reviewing()" [heading]="'Change access for ' + firstName() + '?'" (closed)="reviewing.set(false)">
+      <div class="review">
+        @if (offList().length) {
+          <div>
+            <h3 class="is-off">Turning off</h3>
+            <ul>@for (line of offList(); track line) { <li>{{ line }}</li> }</ul>
+          </div>
+        }
+        @if (onList().length) {
+          <div>
+            <h3 class="is-on">Turning on</h3>
+            <ul>@for (line of onList(); track line) { <li>{{ line }}</li> }</ul>
+          </div>
+        }
+        @if (risk()) { <p class="warning">{{ risk() }}</p> }
+        <label>
+          Reason (optional, kept in history)
+          <textarea class="desk-input" rows="2" maxlength="500" [ngModel]="reason()" (ngModelChange)="reason.set($event)"></textarea>
+        </label>
+        @if (error()) { <div class="desk-alert is-error" role="alert">{{ error() }}</div> }
+      </div>
+      <ng-container modal-actions>
+        <button type="button" class="ui-button" [disabled]="saving()" (click)="reviewing.set(false)">Keep editing</button>
+        <button type="button" class="book-primary" [disabled]="saving()" (click)="save()">{{ saving() ? 'Saving...' : 'Save access' }}</button>
+      </ng-container>
+    </app-modal>
+  } @else {
+    <div class="desk-alert is-error" role="alert">{{ error() }}</div>
+    <div class="book-actions"><button type="button" (click)="load()">Try again</button></div>
+  }
+</div>

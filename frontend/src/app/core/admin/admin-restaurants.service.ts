@@ -1,8 +1,9 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpContext } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { RegisteredAdmin, RegisterRestaurantRequest, RestaurantSummary } from '../models/admin.models';
+import { SKIP_UNAUTHORIZED_REDIRECT } from '../http/error.interceptor';
+import { AdminAccess, RegisteredAdmin, RegisterRestaurantRequest, RestaurantSummary } from '../models/admin.models';
 
 @Injectable({ providedIn: 'root' })
 export class AdminRestaurantsService {
@@ -42,6 +43,17 @@ export class AdminRestaurantsService {
 
   getAdmins(): Promise<RegisteredAdmin[]> {
     return firstValueFrom(this.http.get<RegisteredAdmin[]>(`${this.baseUrl}/admins`));
+  }
+
+  getAdminAccess(membershipId: string): Promise<AdminAccess> {
+    return firstValueFrom(this.http.get<AdminAccess>(`${this.baseUrl}/admins/${membershipId}/access`));
+  }
+
+  /** Sends only what changes: true switches a permission on, false switches it off. */
+  updateAdminAccess(membershipId: string, changes: Record<string, boolean>, reason: string | null): Promise<AdminAccess> {
+    // A refusal (such as the second sign-in step) shows on the page, so the unsaved switches stay.
+    return firstValueFrom(this.http.put<AdminAccess>(`${this.baseUrl}/admins/${membershipId}/access`, { changes, reason },
+      { context: new HttpContext().set(SKIP_UNAUTHORIZED_REDIRECT, true) }));
   }
 
   registerRestaurant(request: RegisterRestaurantRequest): Promise<RestaurantSummary> {

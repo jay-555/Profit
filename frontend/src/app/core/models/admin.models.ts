@@ -26,4 +26,20 @@ export interface RegisteredAdmin {
   tenantName: string;
   tenantSlug: string;
   createdAt: string;
+  /** Null until the server that sends each admin's access is deployed. */
+  permissions?: string[] | null;
+}
+
+export interface AdminAccessChange {
+  at: string;
+  changedBy: string | null;
+  turnedOn: string[];
+  turnedOff: string[];
+  reason: string | null;
+}
+
+export interface AdminAccess {
+  admin: RegisteredAdmin;
+  onlyActiveOwner: boolean;
+  history: AdminAccessChange[];
 }
