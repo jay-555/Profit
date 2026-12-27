@@ -411,7 +411,9 @@ public sealed partial class OrderRepository : IDiningTicketRepository
                    CASE WHEN NULLIF(to_jsonb(s)->>'waiter_member_id','') IS NULL THEN NULL
                         ELSE (SELECT COALESCE(NULLIF(btrim(pr.full_name),''), NULLIF(btrim(pr.email),''), initcap(replace(m.role,'_',' ')))
                               FROM public.tenant_members m LEFT JOIN public.profiles pr ON pr.id=m.user_id
-                              WHERE m.id=NULLIF(to_jsonb(s)->>'waiter_member_id','')::uuid AND m.tenant_id=@tenant) END
+                              WHERE m.id=NULLIF(to_jsonb(s)->>'waiter_member_id','')::uuid AND m.tenant_id=@tenant) END,
+                   (SELECT seat.area_id FROM public.dining_session_table_assignments sits JOIN public.dining_tables seat ON seat.id=sits.table_id
+                    WHERE sits.session_id=s.id AND sits.released_at IS NULL ORDER BY sits.assigned_at,sits.id LIMIT 1)
             FROM public.dining_sessions s WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet
             """);
 
@@ -472,11 +474,12 @@ public sealed partial class OrderRepository : IDiningTicketRepository
         await rd.ReadAsync(ct);
         var billIssued=rd.GetBoolean(0);
 
-        Guid? waiterMemberId=null; string? waiterName=null;
+        Guid? waiterMemberId=null; string? waiterName=null; Guid? areaId=null;
         await rd.NextResultAsync(ct);
-        if(await rd.ReadAsync(ct) && !rd.IsDBNull(0)){
-            waiterMemberId=rd.GetGuid(0);
+        if(await rd.ReadAsync(ct)){
+            waiterMemberId=rd.IsDBNull(0)?null:rd.GetGuid(0);
             waiterName=rd.IsDBNull(1)?null:rd.GetString(1);
+            areaId=rd.IsDBNull(2)?null:rd.GetGuid(2);
         }
 
         var result=new List<TicketRound>();
@@ -495,6 +498,6 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             if(round.Status is "confirmed" or "completed") subtotal+=details.Subtotal;
             version+=round.Version+kitchen.Sum(k=>k.Ticket.Version+1)+(cancelled.TryGetValue(round.Id,out var cancels)?cancels.Count:0)+(prints.TryGetValue(round.Id,out var jobs)?jobs.Sum(p=>p.Jobs):0);
         }
-        return new(session,open,billIssued,version,subtotal,drafts,result,waiterMemberId,waiterName);
+        return new(session,open,billIssued,version,subtotal,drafts,result,waiterMemberId,waiterName,areaId);
     }
 }

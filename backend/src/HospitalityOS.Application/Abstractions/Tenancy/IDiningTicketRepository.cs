@@ -26,13 +26,13 @@ public sealed record TicketPrint(Guid TicketId,int Jobs,string LastStatus,DateTi
 public sealed record TicketRound(Guid OrderId,int KotNumber,string Status,Guid SentBy,DateTimeOffset? SentAt,IReadOnlyList<TicketLine> Lines,IReadOnlyList<KotTicket> KitchenTickets,IReadOnlyList<TicketCancellation> Cancellations,IReadOnlyList<TicketPrint> Prints);
 
 /// <summary>The table ticket: every sent round on a session, newest last. Old-screen drafts are counted but not listed.</summary>
-public sealed record DiningTicket(Guid SessionId,bool SessionOpen,bool BillIssued,long TicketVersion,decimal Subtotal,int UnsentDraftCount,IReadOnlyList<TicketRound> Rounds,Guid? WaiterMemberId=null,string? WaiterName=null);
+public sealed record DiningTicket(Guid SessionId,bool SessionOpen,bool BillIssued,long TicketVersion,decimal Subtotal,int UnsentDraftCount,IReadOnlyList<TicketRound> Rounds,Guid? WaiterMemberId=null,string? WaiterName=null,Guid? AreaId=null);
 
 public sealed record TicketResult(int StatusCode,DiningTicket? Ticket=null,string? Error=null);
 
 /// <summary>
 /// Result of a send. <see cref="Code"/> names a refusal the screen can act on:
-/// invalid_round, round_conflict, price_changed, price_required, item_unavailable, no_station, session_closed, bill_issued.
+/// invalid_round, round_conflict, price_changed, price_required, item_unavailable, not_on_sale, no_station, session_closed, bill_issued.
 /// </summary>
 public sealed record SendRoundResult(int StatusCode,DiningTicket? Ticket=null,string? Error=null,string? Code=null,bool Replayed=false);
 

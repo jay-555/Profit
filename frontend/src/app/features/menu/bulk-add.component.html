@@ -23,7 +23,7 @@
     <section class="book-card desk-form">
       <p class="book-note">
         Upload a CSV file, or copy rows from Excel or Google Sheets with their column names and paste them. Petpooja's menu file works too.
-        For a dish with variants or add-ons, repeat its row once for each.
+        For a dish with variants or add-ons, repeat its row once for each. To use shared add-ons, write the group's name and leave Add-on blank.
       </p>
       <div class="bulk-inputs">
         <label>
@@ -69,6 +69,12 @@
             @if (list.ignoredColumns.length > 0) {
               <p class="book-note">Not added from your file: {{ list.ignoredColumns.join(', ') }}. Dishes without a tax category use "food".</p>
             }
+            @if (list.unknownGroups.length > 0) {
+              <p class="book-note">
+                No shared add-ons are named {{ list.unknownGroups.join(', ') }}, so these groups are not added.
+                <a routerLink="/menu/shared-addons">Make them in Shared add-ons</a> first, then check again.
+              </p>
+            }
           </div>
           <div class="book-actions">
             <label class="inline-check">
@@ -82,7 +88,7 @@
         <div class="book-table-wrap">
           <table class="book-table">
             <thead>
-              <tr><th>Row</th><th>Dish</th><th>Category</th><th>Price</th><th>Variants</th><th>Add-ons</th><th>Station</th><th>Tax</th></tr>
+              <tr><th>Row</th><th>Dish</th><th>Category</th><th>Price</th><th>Variants</th><th>Add-ons</th><th>Station</th><th>Tax</th><th>HSN</th><th>Packing</th></tr>
             </thead>
             <tbody>
               @for (entry of visibleDishes(); track entry.row) {
@@ -104,9 +110,11 @@
                   </td>
                   <td>{{ stationNameById(entry.dish.stationId) }}</td>
                   <td>{{ entry.dish.taxCategory }}</td>
+                  <td>{{ entry.dish.hsnCode || '—' }}</td>
+                  <td>{{ entry.dish.packingCharge ? (entry.dish.packingCharge | number: '1.2-2') : '—' }}</td>
                 </tr>
               } @empty {
-                <tr><td colspan="8" class="book-muted">No problems or warnings.</td></tr>
+                <tr><td colspan="10" class="book-muted">No problems or warnings.</td></tr>
               }
             </tbody>
           </table>

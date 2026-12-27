@@ -56,6 +56,9 @@ export interface BulkEditDishesRequest {
   /** Limits isAvailable to one outlet. */
   outletId?: string | null;
   reason?: string | null;
+  /** An empty code clears it. */
+  hsnCode?: string;
+  packingCharge?: number;
   checkOnly?: boolean;
 }
 
@@ -161,6 +164,8 @@ export interface ModifierGroup {
   maxSelections: number;
   sortOrder: number;
   options: ModifierOption[];
+  /** The shared group this one follows. Without it, the group belongs to this dish alone. */
+  sharedGroupId?: string | null;
 }
 
 export interface UpsertModifierGroupRequest {
@@ -170,6 +175,7 @@ export interface UpsertModifierGroupRequest {
   maxSelections: number;
   sortOrder: number;
   options: UpsertModifierOptionRequest[];
+  sharedGroupId?: string | null;
 }
 
 export interface OutletMenuItemOverride {
@@ -219,6 +225,65 @@ export interface MenuItem {
   outletOverrides: OutletMenuItemOverride[];
   effectivePrice?: number;
   effectiveAvailable?: boolean;
+  hsnCode?: string | null;
+  /** Added for each one sold as takeaway or delivery. */
+  packingCharge?: number;
+  /** What a combo holds. Empty for an ordinary dish. */
+  comboItems?: ComboItem[] | null;
+}
+
+export interface ComboItem {
+  menuItemId: string;
+  itemName: string;
+  variantId: string | null;
+  variantName: string | null;
+  quantity: number;
+}
+
+export interface SharedAddonGroup {
+  id: string;
+  name: string;
+  minSelections: number;
+  maxSelections: number;
+  options: { id: string; name: string; price: number; dietaryType: DietaryType; isAvailable: boolean; sortOrder: number }[];
+  dishIds: string[];
+}
+
+export interface SaveSharedAddonGroupRequest {
+  name: string;
+  minSelections: number;
+  maxSelections: number;
+  options: UpsertModifierOptionRequest[];
+  dishIds: string[];
+}
+
+/** Days run from 0, Sunday, to 6. A menu that ends before it starts runs past midnight. */
+export interface TimedMenu {
+  id: string;
+  name: string;
+  days: number[];
+  /** Such as 07:00:00. */
+  startsAt: string;
+  endsAt: string;
+  isOnNow: boolean;
+  dishIds: string[];
+}
+
+export type SaveTimedMenuRequest = Omit<TimedMenu, 'id' | 'isOnNow'>;
+
+/** What a dish costs at the tables of an area, or one of its variants when variantId is set. */
+export interface AreaPrice {
+  menuItemId: string;
+  variantId: string | null;
+  price: number;
+}
+
+export interface AreaPrices {
+  areaId: string;
+  areaName: string;
+  outletId: string;
+  outletName: string;
+  prices: AreaPrice[];
 }
 
 export interface UpsertMenuItemRequest {
@@ -240,6 +305,10 @@ export interface UpsertMenuItemRequest {
   taxCategory: string;
   variants: UpsertMenuItemVariantRequest[];
   modifierGroups: UpsertModifierGroupRequest[];
+  /** Left out, these three stay as saved. */
+  hsnCode?: string;
+  packingCharge?: number;
+  comboItems?: { menuItemId: string; variantId: string | null; quantity: number }[];
 }
 
 export interface MenuItemFilter {

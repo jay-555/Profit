@@ -11,6 +11,7 @@ import {
   MenuItem,
   MenuTaxCategory,
   Outlet,
+  SharedAddonGroup,
   UpsertKitchenStationRequest,
   UpsertMenuCategoryRequest,
   UpsertMenuItemRequest,
@@ -36,6 +37,8 @@ export class MenuStore {
   readonly items = signal<MenuItem[]>([]);
   /** Null when the tax categories could not be loaded, so missing rules are unknown. */
   readonly taxCategories = signal<MenuTaxCategory[] | null>(null);
+  /** Empty when they could not be loaded, such as before the database update that adds them. */
+  readonly sharedAddonGroups = signal<SharedAddonGroup[]>([]);
   readonly availabilityLogs = signal<MenuAvailabilityLog[]>([]);
 
   readonly selectedOutletId = signal<string | null>(null);
@@ -136,6 +139,15 @@ export class MenuStore {
     return item.isAvailable && (!override || (override.isEnabled && override.isAvailable));
   }
 
+  /** A dish inside this combo that is sold out, which stops the combo too. */
+  soldOutPart(item: MenuItem): string | null {
+    const part = item.comboItems?.find((each) => {
+      const dish = this.items().find((other) => other.id === each.menuItemId);
+      return dish && (!this.effectiveAvailability(dish) || dish.variants.find((variant) => variant.id === each.variantId)?.isAvailable === false);
+    });
+    return part?.itemName ?? null;
+  }
+
   /** True when this outlet cannot restore the dish because it is 86'd for all outlets. */
   isSoldOutEverywhere(item: MenuItem): boolean {
     return this.selectedOutletId() !== null && !item.isAvailable;
@@ -167,7 +179,7 @@ export class MenuStore {
     this.loadError.set(null);
     this.errorMessage.set(null);
     try {
-      const [outlets, stations, categories, items, taxCategories] = await Promise.all([
+      const [outlets, stations, categories, items, taxCategories, sharedAddonGroups] = await Promise.all([
         this.menuApi.getOutlets(),
         this.menuApi.getKitchenStations(),
         this.menuApi.getCategories(this.includeArchived()),
@@ -176,7 +188,8 @@ export class MenuStore {
           includeArchived: this.includeArchived()
         }),
         // The menu stays usable without them; only the missing tax rule warnings are lost.
-        this.menuApi.getTaxCategories().catch(() => null)
+        this.menuApi.getTaxCategories().catch(() => null),
+        this.canManageMenu() ? this.menuApi.getSharedAddonGroups().catch(() => []) : []
       ]);
       if (generation !== this.loadGeneration) return;
       this.outlets.set(outlets);
@@ -184,6 +197,7 @@ export class MenuStore {
       this.categories.set(categories);
       this.items.set(items);
       this.taxCategories.set(taxCategories);
+      this.sharedAddonGroups.set(sharedAddonGroups);
     } catch (error) {
       if (generation === this.loadGeneration) this.loadError.set(extractApiErrorMessage(error));
     } finally {

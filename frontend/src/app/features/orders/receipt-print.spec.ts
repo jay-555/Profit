@@ -19,6 +19,16 @@ describe('Printed bill', () => {
   });
   const text = (r: Receipt) => renderBill(document, r, r.paperWidth).textContent!;
 
+  it('prints the HSN code when the dish has one, and packing even when add-ons are hidden', () => {
+    const r = receipt({ showModifiers: false });
+    expect(text(r)).not.toContain('HSN');
+    const [line] = r.bill.lines;
+    r.bill.lines = [{ ...line, hsnCode: '996331', modifiers: [...line.modifiers, { groupName: 'Packing', optionName: 'Packing charge', unitMinor: 1000 }] }];
+    expect(text(r)).toContain('HSN 996331');
+    expect(text(r)).toContain('Packing charge 10.00');
+    expect(text(r)).not.toContain('Ghee');
+  });
+
   it('prints each detail only while its setting is on', () => {
     const cases: [keyof ReceiptLayout, string][] = [['showGstin', '08ABCDE1234F1Z5'], ['showFssai', 'F123'], ['showAddress', '12 MG Road, Jaipur'],
       ['showPhone', '0141 555'], ['showLegalName', 'Spice Route Pvt Ltd'], ['showItemRate', '240.00'], ['showModifiers', 'Ghee']];

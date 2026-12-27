@@ -1,4 +1,4 @@
-import { DietaryType, UpsertMenuItemRequest } from './models/menu.models';
+import { DietaryType, SharedAddonGroup, UpsertMenuItemRequest } from './models/menu.models';
 
 /** One dish read from the list. Several rows can describe one dish, each adding a variant or an add-on. */
 export interface BulkDish {
@@ -14,6 +14,8 @@ export interface BulkMenuList {
   dishes: BulkDish[];
   /** Filled-in columns that are not read, so nobody assumes they were. */
   ignoredColumns: string[];
+  /** Add-on groups named without their add-ons that match no shared group, as in a Petpooja file. */
+  unknownGroups: string[];
   error: string | null;
 }
 
@@ -28,6 +30,8 @@ const COLUMNS = {
   taxCategory: ['taxcategory'],
   description: ['description'],
   costPrice: ['costprice', 'cost'],
+  hsnCode: ['hsn', 'hsncode', 'saccode', 'hsnsac', 'hsnsaccode'],
+  packingCharge: ['packingcharge', 'packingcharges', 'packagingcharge', 'packagingcharges'],
   prepTime: ['preptime', 'preptimemin', 'preptimeminutes'],
   variant: ['variant', 'variantname', 'variation'],
   variantPrice: ['variantprice', 'variationprice'],
@@ -47,11 +51,11 @@ const REQUIRED: { column: Column; label: string }[] = [
 ];
 
 export const BULK_TEMPLATE = [
-  'Category,Name,Type,Price,Short code,Station,Tax category,Description,Variant,Variant price,Add-on group,Add-on,Add-on price,Add-on min,Add-on max',
-  'Starters,Paneer Tikka,veg,320,PTK,,food,Smoked cottage cheese,,,,,,,',
-  'Main Course,Butter Chicken,non-veg,,BCH,,food,,Half,280,Extras,Extra gravy,40,0,2',
-  'Main Course,Butter Chicken,non-veg,,,,,,Full,450,Extras,Butter,20,,',
-  'Beverages,Masala Chai,veg,40,,,food,,,,,,,,'
+  'Category,Name,Type,Price,Short code,Station,Tax category,Description,Variant,Variant price,Add-on group,Add-on,Add-on price,Add-on min,Add-on max,HSN code,Packing charge',
+  'Starters,Paneer Tikka,veg,320,PTK,,food,Smoked cottage cheese,,,,,,,,996331,10',
+  'Main Course,Butter Chicken,non-veg,,BCH,,food,,Half,280,Extras,Extra gravy,40,0,2,996331,15',
+  'Main Course,Butter Chicken,non-veg,,,,,,Full,450,Extras,Butter,20,,,,',
+  'Beverages,Masala Chai,veg,40,,,food,,,,,,,,,,'
 ].join('\r\n');
 
 /** Splits comma, semicolon or tab separated text into cells. Quoted cells may hold separators and line breaks. */
@@ -116,9 +120,10 @@ function sameText(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
-export function readBulkMenu(text: string): BulkMenuList {
+/** An add-on group named without an add-on means the shared group with that name. */
+export function readBulkMenu(text: string, sharedGroups: SharedAddonGroup[] = []): BulkMenuList {
   const [header, ...rows] = readCells(text);
-  const failed = (error: string): BulkMenuList => ({ dishes: [], ignoredColumns: [], error });
+  const failed = (error: string): BulkMenuList => ({ dishes: [], ignoredColumns: [], unknownGroups: [], error });
   if (!header?.some(Boolean)) return failed('Add a file or paste rows first.');
 
   const headerKeys = header.map((title) => title.toLowerCase().replace(/[^a-z]/g, ''));
@@ -128,8 +133,10 @@ export function readBulkMenu(text: string): BulkMenuList {
   }
   if (positions.category < 0) positions.category = positions.parentCategory;
   positions.parentCategory = -1;
-  // Petpooja's file names an add-on group but not the add-ons in it, so there is nothing to create.
-  if (positions.addon < 0) positions.addonGroup = positions.addonMin = positions.addonMax = -1;
+  // Petpooja's file names an add-on group but not the add-ons in it, so only a shared group can fill it in.
+  const namesAddons = positions.addon >= 0;
+  if (!namesAddons) positions.addonMin = positions.addonMax = -1;
+  const unknownGroups = new Set<string>();
   const missing = REQUIRED.filter(({ column }) => positions[column] < 0).map(({ label }) => label);
   if (missing.length > 0) {
     return failed(`The first row must hold the column names. Missing: ${missing.join(', ')}.`);
@@ -154,14 +161,17 @@ export function readBulkMenu(text: string): BulkMenuList {
       entry.problems.push(`Row ${row} repeats this dish without a new variant or add-on.`);
     }
     addVariant(entry, row, cell);
-    addAddon(entry, row, cell);
+    const shared = cell('addon') ? undefined : sharedGroups.find((group) => sameText(group.name, cell('addonGroup')));
+    if (shared) addSharedGroup(entry, shared);
+    else if (namesAddons) addAddon(entry, row, cell);
+    else if (cell('addonGroup')) unknownGroups.add(cell('addonGroup'));
   });
   if (dishes.length === 0) return failed('There are no dishes below the column names.');
 
   dishes.forEach((entry) => finishPrice(entry));
   const read = new Set(Object.values(positions));
   const ignoredColumns = header.filter((title, i) => title && !read.has(i) && rows.some((cells) => cells[i]));
-  return { dishes, ignoredColumns, error: null };
+  return { dishes, ignoredColumns, unknownGroups: [...unknownGroups], error: null };
 }
 
 type ReadCell = (column: Column) => string;
@@ -180,6 +190,8 @@ function startDish(row: number, cell: ReadCell): BulkDish {
   if (!dietaryType) {
     problems.push(cell('type') ? `Type '${cell('type')}' must be veg, non-veg, egg or vegan.` : 'Type is missing. Use veg, non-veg, egg or vegan.');
   }
+  const hsnCode = cell('hsnCode').replace(/\s/g, '');
+  if (hsnCode && !/^(\d{4}|\d{6}|\d{8})$/.test(hsnCode)) problems.push(`HSN code '${hsnCode}' must have 4, 6 or 8 digits.`);
   const prepTime = cell('prepTime') ? readWholeNumber(cell('prepTime')) : 15;
   if (!prepTime) problems.push(`Prep time '${cell('prepTime')}' must be whole minutes above 0.`);
   return {
@@ -201,6 +213,8 @@ function startDish(row: number, cell: ReadCell): BulkDish {
       costPrice: amount('costPrice', 'Cost price'),
       prepTimeMinutes: prepTime || 15,
       taxCategory: cell('taxCategory').toLowerCase() || 'food',
+      hsnCode,
+      packingCharge: amount('packingCharge', 'Packing charge'),
       variants: [],
       modifierGroups: []
     }
@@ -224,11 +238,24 @@ function addVariant(entry: BulkDish, row: number, cell: ReadCell): void {
   }
 }
 
+function addSharedGroup(entry: BulkDish, shared: SharedAddonGroup): void {
+  const groups = entry.dish.modifierGroups;
+  if (groups.some((group) => group.sharedGroupId === shared.id)) return;
+  groups.push({
+    sharedGroupId: shared.id,
+    name: shared.name,
+    minSelections: shared.minSelections,
+    maxSelections: shared.maxSelections,
+    sortOrder: groups.length,
+    options: shared.options.map(({ id: _, ...option }) => option)
+  });
+}
+
 function addAddon(entry: BulkDish, row: number, cell: ReadCell): void {
   const groupName = cell('addonGroup');
   const name = cell('addon');
   if (!name) {
-    if (groupName) entry.problems.push(`Row ${row}: name an add-on for the group '${groupName}'.`);
+    if (groupName) entry.problems.push(`Row ${row}: name an add-on for the group '${groupName}', or make a shared group with that name first.`);
     return;
   }
   if (!groupName) {
@@ -243,7 +270,7 @@ function addAddon(entry: BulkDish, row: number, cell: ReadCell): void {
     return;
   }
   const groups = entry.dish.modifierGroups;
-  let group = groups.find((candidate) => sameText(candidate.name, groupName));
+  let group = groups.find((candidate) => !candidate.sharedGroupId && sameText(candidate.name, groupName));
   if (!group) {
     group = { name: groupName, minSelections: min ?? 0, maxSelections: max ?? Math.max(1, min ?? 0), sortOrder: groups.length, options: [] };
     groups.push(group);

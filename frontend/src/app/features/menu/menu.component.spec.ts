@@ -103,12 +103,14 @@ describe('MenuComponent & MenuStore & RBAC', () => {
       'toggleOutletAvailability',
       'getAvailabilityLogs',
       'getTaxCategories',
+      'getSharedAddonGroups',
       'createMenuItem',
       'updateMenuItem',
       'upsertOutletOverride',
       'deleteKitchenStation'
     ]);
     api.getTaxCategories.and.resolveTo([{ name: 'food', outletsWithoutRule: [] }]);
+    api.getSharedAddonGroups.and.resolveTo([]);
     api.getOutlets.and.resolveTo([outletA]);
     api.getKitchenStations.and.resolveTo([]);
     api.getCategories.and.resolveTo([
@@ -397,6 +399,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     component.addVariantRow();
     component.addModifierGroup();
     component.addModifierOption(0);
+    component.addComboItem();
     component.openCategoryDrawer();
     component.openOutletsDrawer();
     fixture.detectChanges();
@@ -424,6 +427,79 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     expect(component.validateItemForm({ ...form, modifierGroups: [{ ...group, name: '' }] })).toContain('add-on group needs a name');
     expect(component.validateItemForm({ ...form, modifierGroups: [{ ...group, maxSelections: cleared }] })).toContain("choose in 'Extras'");
     expect(component.validateItemForm({ ...form, modifierGroups: [{ ...group, options: [{ ...option, name: '' }] }] })).toContain("option in 'Extras'");
+  });
+
+  it('saves a combo and says what its dishes cost one by one', async () => {
+    const curry: MenuItem = { ...vegDish, id: 'curry', name: 'Curry', variants: [
+      { id: 'half', tenantId: 'tenant-1', menuItemId: 'curry', name: 'Half', price: 120, costPrice: 0, sku: null, sortOrder: 0, isAvailable: true }
+    ] };
+    const { component, api, fixture, text } = await open({ items: [nonVegDish, curry, vegDish] });
+    api.updateMenuItem.and.resolveTo(vegDish);
+    component.openEditItemDrawer({ ...vegDish, basePrice: 500 });
+    const form = component.editingItemForm()!;
+    component.addComboItem();
+    expect(component.validateItemForm(form)).toContain('Choose each dish in the combo');
+    // The dish itself is not offered as one of its own parts.
+    expect(component.comboChoices().map((dish) => dish.name)).toEqual(['Butter Chicken', 'Curry']);
+    component.chooseComboDish(form.comboItems![0], 'curry');
+    expect(component.validateItemForm(form)).toBe('Choose a variant of Curry for the combo.');
+    form.comboItems![0].variantId = 'half';
+    component.addComboItem();
+    component.chooseComboDish(form.comboItems![1], 'item-2');
+    expect(component.comboSaving(form)).toBe('Bought one by one these cost ₹570. Guests save ₹70.');
+    expect(component.validateItemForm({ ...form, isOpenPrice: true })).toContain('cannot be an open price dish');
+    expect(component.validateItemForm({ ...form, comboItems: [form.comboItems![1], form.comboItems![1]] })).toContain('twice');
+    await component.saveItem();
+    expect(api.updateMenuItem.calls.mostRecent().args[1].comboItems).toEqual([
+      { menuItemId: 'curry', variantId: 'half', quantity: 1 }, { menuItemId: 'item-2', variantId: null, quantity: 1 }
+    ]);
+
+    // Butter Chicken is 86'd, so a combo with it says so in the list.
+    component.store.items.set([nonVegDish, { ...vegDish, comboItems: [{ menuItemId: 'item-2', itemName: 'Butter Chicken', variantId: null, variantName: null, quantity: 1 }] }]);
+    fixture.detectChanges();
+    expect(text()).toContain('Butter Chicken sold out');
+  });
+
+  it('adds a shared add-on group to a dish and can turn it into the dish\'s own', async () => {
+    const { component, api, fixture, text } = await open();
+    api.getSharedAddonGroups.and.resolveTo([{
+      id: 'shared-1', name: 'Dips', minSelections: 0, maxSelections: 1, dishIds: [],
+      options: [{ id: 'mint', name: 'Mint', price: 10, dietaryType: 'veg', isAvailable: true, sortOrder: 0 }]
+    }]);
+    await component.store.loadAll();
+    api.updateMenuItem.and.resolveTo(vegDish);
+    component.openEditItemDrawer(vegDish);
+    const form = component.editingItemForm()!;
+    component.addSharedGroup('shared-1');
+    fixture.detectChanges();
+    expect(text()).toContain('Mint +₹10');
+    expect(component.sharedGroupChoices(form)).toEqual([]);
+    expect(component.validateItemForm(form)).toBeNull();
+    await component.saveItem();
+    expect(api.updateMenuItem.calls.mostRecent().args[1].modifierGroups[0].sharedGroupId).toBe('shared-1');
+
+    component.openEditItemDrawer(vegDish);
+    component.addSharedGroup('shared-1');
+    const group = component.editingItemForm()!.modifierGroups[0];
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    [...root.querySelectorAll('button')].find((button) => button.textContent!.includes('Change for this dish only'))!.click();
+    fixture.detectChanges();
+    expect(group.sharedGroupId).toBeNull();
+    expect(root.querySelector('input[placeholder="e.g. Extras"]')).not.toBeNull();
+  });
+
+  it('checks the HSN code and sends blank packing as none', async () => {
+    const { component, api } = await open();
+    api.updateMenuItem.and.resolveTo(vegDish);
+    component.openEditItemDrawer(vegDish);
+    const form = component.editingItemForm()!;
+    form.hsnCode = '99633';
+    expect(component.validateItemForm(form)).toBe('An HSN code has 4, 6 or 8 digits, such as 996331.');
+    form.hsnCode = '9963 31';
+    form.packingCharge = null as unknown as number;
+    await component.saveItem();
+    expect(api.updateMenuItem.calls.mostRecent().args[1]).toEqual(jasmine.objectContaining({ hsnCode: '996331', packingCharge: 0, comboItems: [] }));
   });
 
   it('asks for a reason in the app before marking a dish 86', async () => {

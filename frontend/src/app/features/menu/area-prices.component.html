@@ -1,0 +1,81 @@
+<div class="book-page">
+  <header class="book-bar">
+    <div>
+      <p class="book-kicker">Menu Settings</p>
+      <h1 class="book-title">Prices by dining area</h1>
+    </div>
+    <div class="book-actions"><a routerLink="/menu/settings">Back to Menu Settings</a></div>
+  </header>
+  <p class="book-note">Charge a different price in one area, such as an AC hall or a rooftop. Takeaway, delivery and other areas keep the usual price.</p>
+
+  @if (loading()) {
+    <app-page-state kind="loading" heading="Loading prices…" />
+  } @else if (loadError()) {
+    <app-page-state kind="error" heading="Unable to load prices" [detail]="loadError()!" actionLabel="Try again" (action)="load()" />
+  } @else if (areas().length === 0) {
+    <app-page-state kind="empty" heading="No dining areas yet" detail="Add areas and tables in Setup first. Then set their prices here." />
+  } @else {
+    <section class="book-card desk-form">
+      <div class="area-tools">
+        <label>
+          Dining area
+          <select #areaSelect class="desk-input" name="area" [disabled]="saving()" (change)="chooseArea(areaSelect)">
+            @for (choice of areas(); track choice.areaId) {
+              <option [value]="choice.areaId" [selected]="choice.areaId === areaId()">{{ choice.areaName }} ({{ choice.outletName }})</option>
+            }
+          </select>
+          <small class="field-hint">Prices below are for tables in this area only.</small>
+        </label>
+        <label>
+          Find a dish
+          <input class="desk-input" type="search" name="find" placeholder="Name or category, e.g. Starters" [ngModel]="query()" (ngModelChange)="query.set($event)" />
+          <small class="field-hint">The buttons beside this change only the dishes listed.</small>
+        </label>
+        <label>
+          Raise usual prices by (%)
+          <input class="desk-input" type="number" step="0.5" name="raiseBy" placeholder="e.g. 10" [ngModel]="raiseBy()" (ngModelChange)="raiseBy.set($event)" [disabled]="saving()" />
+          <small class="field-hint">Fills in the prices below. You can still change each one.</small>
+        </label>
+        <label>
+          Round to
+          <select class="desk-input" name="roundTo" [ngModel]="roundTo()" (ngModelChange)="roundTo.set($event)" [disabled]="saving()">
+            <option [ngValue]="0">Keep paise</option>
+            <option [ngValue]="1">Nearest ₹1</option>
+            <option [ngValue]="5">Nearest ₹5</option>
+            <option [ngValue]="10">Nearest ₹10</option>
+          </select>
+        </label>
+      </div>
+      <div class="book-actions">
+        <button type="button" [disabled]="saving() || shownRows().length === 0" (click)="fill()">Fill in prices</button>
+        <button type="button" [disabled]="saving() || ownPriceCount() === 0" (click)="clearShown()">Back to usual prices</button>
+      </div>
+    </section>
+
+    <form class="book-card" (ngSubmit)="save()">
+      <table class="area-prices">
+        <thead><tr><th scope="col">Dish</th><th scope="col">Usual</th><th scope="col">In {{ area()?.areaName }}</th></tr></thead>
+        <tbody>
+          @for (row of shownRows(); track row.key) {
+            <tr>
+              <td>{{ row.name }}<small>{{ row.category }}</small></td>
+              <td>₹{{ row.usualPrice | number: '1.0-2' }}</td>
+              <td>
+                <input class="desk-input" type="number" min="0" step="0.01" placeholder="Usual price" [name]="row.key" [attr.aria-label]="'Price of ' + row.name + ' in ' + area()?.areaName"
+                  [ngModel]="prices().get(row.key) ?? null" (ngModelChange)="setPrice(row, $event)" [disabled]="saving()" />
+              </td>
+            </tr>
+          } @empty {
+            <tr><td colspan="3">{{ rows().length === 0 ? 'No dishes on the menu yet.' : 'No dish matches. Try another word.' }}</td></tr>
+          }
+        </tbody>
+      </table>
+      <div class="area-save">
+        @if (error()) { <div class="desk-alert is-error" role="alert">{{ error() }}</div> }
+        @if (message()) { <div class="desk-alert is-info" role="status">{{ message() }}</div> }
+        <span role="status">{{ ownPriceCount() === 0 ? 'Every dish has its usual price.' : ownPriceCount() + (ownPriceCount() === 1 ? ' price is' : ' prices are') + ' different here.' }}</span>
+        <button type="submit" class="book-primary" [disabled]="saving() || !changed()">{{ saving() ? 'Saving…' : 'Save prices' }}</button>
+      </div>
+    </form>
+  }
+</div>

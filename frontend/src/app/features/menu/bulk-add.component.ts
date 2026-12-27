@@ -17,6 +17,7 @@ interface CheckedList {
   dishes: CheckedDish[];
   newCategories: string[];
   ignoredColumns: string[];
+  unknownGroups: string[];
 }
 
 /** Adds many dishes from a file or pasted rows: check first, then save all of them or none. */
@@ -103,7 +104,7 @@ export class BulkAddComponent {
   async check(): Promise<void> {
     if (this.busy()) return;
     this.forgetCheck();
-    const list = readBulkMenu(this.text());
+    const list = readBulkMenu(this.text(), this.store.sharedAddonGroups());
     if (list.error) {
       this.error.set(list.error);
       return;
@@ -121,7 +122,8 @@ export class BulkAddComponent {
           return message ? { ...entry, problems: [message] } : entry;
         }),
         newCategories: result.newCategories,
-        ignoredColumns: list.ignoredColumns
+        ignoredColumns: list.ignoredColumns,
+        unknownGroups: list.unknownGroups
       });
       this.onlyProblems.set(this.problemCount() > 0);
     });

@@ -2,6 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { OrderScope } from '../../core/models/order.models';
+import { CustomDish } from '../orders/order-customization';
 import { TicketService } from './ticket.service';
 import { deviceOrderOwner } from '../../core/auth/till.service';
 import { REFUSALS, describe, isConnectionFailure, refusalCode } from './ticket-errors';
@@ -9,7 +10,7 @@ import { SendQueue } from './send-queue';
 import { CancelItemBody, DiningTicket, normaliseTicket } from './ticket.models';
 import {
   CART_STORAGE, Cart, CartLine, addLine, cartCount, cartKey, cartTotal, changeQuantity, emptyCart, loadCart, newId,
-  removeLine, roundSent, saveCart, sendBody, setNotes, setOpenPrice, setOrderNote,
+  removeLine, repriceLines, roundSent, saveCart, sendBody, setNotes, setOpenPrice, setOrderNote,
 } from './ticket-cart';
 
 export { CART_STORAGE };
@@ -167,6 +168,13 @@ export class TicketStore {
   setNote(lineId: string, notes: string): void { if (!this.locked()) this.setCart(setNotes(this.cart(), lineId, notes)); }
   setOpenPrice(lineId: string, price: number, addOns = 0): void { if (!this.locked()) this.setCart(setOpenPrice(this.cart(), lineId, price, addOns)); }
   setOrderNote(note: string): void { if (!this.locked()) this.setCart(setOrderNote(this.cart(), note)); }
+  /** Follows the menu's current prices. A refusal message stays, because staff have not changed anything yet. */
+  reprice(dishes: readonly CustomDish[]): void {
+    const next = this.locked() ? this.cart() : repriceLines(this.cart(), dishes);
+    if (next === this.cart()) return;
+    this.cart.set(next);
+    if (this.scope) saveCart(this.storage, this.key(), next);
+  }
   remove(lineId: string): void { if (!this.locked()) this.setCart(removeLine(this.cart(), lineId)); }
   clear(): void { if (!this.locked()) this.setCart(emptyCart()); }
 

@@ -95,9 +95,28 @@ describe('BulkEditComponent', () => {
     expect(saved.length).toBe(1);
   });
 
+  it('sets an HSN code or a packing charge, and refuses a wrong one', async () => {
+    const { api, page } = open();
+    api.bulkEditDishes.and.resolveTo({ savedCount: 2, prices: [], problems: [] });
+    page.edit(page.change, 'hsn');
+    page.edit(page.hsnCode, '99');
+    await page.submit();
+    expect(page.error()).toContain('4, 6 or 8 digits');
+    page.edit(page.hsnCode, '9963 31');
+    await page.submit();
+    expect(api.bulkEditDishes.calls.mostRecent().args[0].hsnCode).toBe('996331');
+
+    page.edit(page.change, 'packing');
+    await page.submit();
+    expect(page.error()).toBe('Enter the packing charge, or 0 for none.');
+    page.edit(page.packingCharge, 0);
+    await page.submit();
+    expect(api.bulkEditDishes.calls.mostRecent().args[0]).toEqual(jasmine.objectContaining({ packingCharge: 0, checkOnly: false }));
+  });
+
   it('labels and explains every input for each kind of change', () => {
     const { page, root, text } = open();
-    for (const change of ['price', 'category', 'station', 'soldOut', 'restore'] as const) {
+    for (const change of ['price', 'category', 'station', 'hsn', 'packing', 'soldOut', 'restore'] as const) {
       page.edit(page.change, change);
       text();
       expect(inputsWithoutHelp(root)).withContext(change).toEqual([]);

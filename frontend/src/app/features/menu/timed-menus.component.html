@@ -1,0 +1,71 @@
+<div class="book-page">
+  <header class="book-bar">
+    <div>
+      <p class="book-kicker">Menu Settings</p>
+      <h1 class="book-title">Timed menus</h1>
+    </div>
+    <div class="book-actions">
+      <a routerLink="/menu/settings">Back to Menu Settings</a>
+      <button type="button" class="book-primary" [disabled]="loading() || !!loadError()" (click)="open(null)">+ New Timed Menu</button>
+    </div>
+  </header>
+  <p class="book-note">Sell some dishes only at set times, such as Breakfast from 7 to 11. Dishes on no timed menu are sold all day.</p>
+
+  @if (error() && !draft()) { <div class="desk-alert is-error" role="alert">{{ error() }}</div> }
+  @if (message()) { <div class="desk-alert is-info" role="status">{{ message() }}</div> }
+
+  @if (loading()) {
+    <app-page-state kind="loading" heading="Loading timed menus…" />
+  } @else if (loadError()) {
+    <app-page-state kind="error" heading="Unable to load timed menus" [detail]="loadError()!" actionLabel="Try again" (action)="load()" />
+  } @else {
+    @for (menu of menus(); track menu.id) {
+      <section class="book-card">
+        <h2>{{ menu.name }} <span class="sa-pill" [class.is-active]="menu.isOnNow">{{ menu.isOnNow ? 'On now' : 'Off now' }}</span></h2>
+        <p class="book-note">{{ times(menu) }} · {{ dayNames(menu.days) }}</p>
+        <p class="book-note">{{ dishNames(menu) }}</p>
+        <div class="book-actions">
+          <button type="button" [disabled]="saving()" (click)="open(menu)">Edit</button>
+          <button type="button" class="btn-danger-outline" [disabled]="saving()" (click)="remove(menu)">Delete</button>
+        </div>
+      </section>
+    } @empty {
+      <app-page-state kind="empty" heading="No timed menus yet" detail="Every dish is sold all day. Make one for breakfast, lunch specials or late night." actionLabel="Make a timed menu" (action)="open(null)" />
+    }
+  }
+</div>
+
+@if (draft(); as menu) {
+  <app-modal [open]="true" size="wide" [heading]="menu.id ? 'Edit timed menu' : 'New timed menu'" (closed)="close()">
+    <form id="timed-menu-form" class="desk-form" (ngSubmit)="save()">
+      <label>
+        Name *
+        <input class="desk-input" name="menuName" maxlength="80" placeholder="e.g. Breakfast" [(ngModel)]="menu.name" [disabled]="saving()" />
+        <small class="field-hint">Staff see it on a dish that is not being served.</small>
+      </label>
+      <div class="extras-pair">
+        <label>
+          Starts at *
+          <input class="desk-input" type="time" name="menuStart" [(ngModel)]="menu.startsAt" [disabled]="saving()" />
+          <small class="field-hint">Orders are taken from this time.</small>
+        </label>
+        <label>
+          Ends at *
+          <input class="desk-input" type="time" name="menuEnd" [(ngModel)]="menu.endsAt" [disabled]="saving()" />
+          <small class="field-hint">{{ menu.startsAt && menu.endsAt && menu.endsAt < menu.startsAt ? 'This is the next day, after midnight.' : 'Orders stop at this time.' }}</small>
+        </label>
+      </div>
+      <fieldset class="extras-days">
+        <legend>Days</legend>
+        @for (entry of week; track entry.day) {
+          <label class="inline-check"><input type="checkbox" [checked]="menu.days.has(entry.day)" [disabled]="saving()" (change)="toggleDay(menu, entry.day)" /> {{ entry.name }}</label>
+        }
+      </fieldset>
+      <app-dish-picker heading="Dishes on this menu" hint="These dishes can be ordered only while this menu, or another one they are on, is running." [dishes]="dishes()"
+        [chosen]="menu.dishIds" [disabled]="saving()" (chosenChange)="menu.dishIds = $event" />
+      @if (error()) { <div class="desk-alert is-error" role="alert">{{ error() }}</div> }
+    </form>
+    <button modal-actions type="button" class="ui-button" [disabled]="saving()" (click)="close()">Cancel</button>
+    <button modal-actions type="submit" form="timed-menu-form" class="book-primary" [disabled]="saving()">{{ saving() ? 'Saving…' : 'Save timed menu' }}</button>
+  </app-modal>
+}

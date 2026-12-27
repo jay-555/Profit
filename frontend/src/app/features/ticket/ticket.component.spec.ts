@@ -570,4 +570,32 @@ describe('Table ticket screen', () => {
     await open();
     expect(button('Open item')).toBeUndefined();
   });
+
+  describe('prices for the place', () => {
+    const menu = {
+      items: [item('i1', 'Dal Tadka', { packingCharge: 10 }), item('i2', 'Poha')],
+      prices: { variants: [], options: [], areaPrices: [{ areaId: 'a', menuItemId: 'i1', variantId: null, price: 150 }, { areaId: 'b', menuItemId: 'i1', variantId: null, price: 170 }],
+        notOnSale: [{ menuItemId: 'i2', servedAt: 'Breakfast 07:00 to 11:00' }] },
+    };
+    const dish = (name: string) => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.tk-dish')).find(b => b.textContent?.includes(name))!;
+
+    it('shows and sends the area price of the table, and says when a timed dish is served', async () => {
+      await open('', [], 0, menu);
+      expect(dish('Dal Tadka').textContent).toContain('₹150');
+      expect(dish('Poha').textContent).toContain('Breakfast 07:00 to 11:00');
+      expect(dish('Poha').disabled).toBeTrue();
+      dish('Dal Tadka').click(); fixture.detectChanges();
+      button('KOT')!.click();
+      expect(http.expectOne(r => r.url.endsWith('/dining/sessions/s1/rounds')).request.body.expectedSubtotal).toBe(150);
+    });
+
+    it('adds packing to items already waiting once the order turns out to be a takeaway', async () => {
+      await open('', [], 0, menu);
+      dish('Dal Tadka').click(); fixture.detectChanges();
+      expect(fixture.componentInstance.store.total()).toBe(150);
+      fixture.componentInstance.takeaway.set({ sessionId: 's1', tokenNumber: 4, serviceDate: '', openedAt: '', customerName: null });
+      fixture.detectChanges();
+      expect(fixture.componentInstance.store.total()).toBe(130);
+    });
+  });
 });

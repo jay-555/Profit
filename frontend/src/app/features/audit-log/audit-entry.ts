@@ -105,6 +105,8 @@ const WHAT: Record<string, string> = {
 const THINGS: Record<string, string> = {
   menu_category: 'Menu category', kitchen_station: 'Kitchen station', dish: 'Dish', dish_size: 'Dish size', addon_group: 'Add-on group',
   addon: 'Add-on', outlet_dish: 'Dish settings at one outlet', outlet_size: 'Size price at one outlet', outlet_addon: 'Add-on price at one outlet',
+  shared_addon_group: 'Shared add-on group', shared_addon: 'Shared add-on', combo_dish: 'Dish in a combo',
+  timed_menu: 'Timed menu', timed_menu_dish: 'Dish on a timed menu', area_price: 'Price in one area',
   outlet: 'Outlet', opening_hours: 'Opening hours', closed_day: 'Closed day', tax: 'GST rate', coupon: 'Coupon', customer_tag: 'Customer tag',
   dining_area: 'Dining area', dining_table: 'Table', qr_ordering: 'QR ordering', qr_code: 'Table QR code', online_payment: 'Outlet payment settings',
   payment_account: 'Payment account', payment_methods: 'Payment methods', receipt: 'Printed bill', bill_rules: 'Bill rules',

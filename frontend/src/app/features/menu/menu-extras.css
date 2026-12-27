@@ -1,0 +1,8 @@
+.extras-line { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.extras-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
+.extras-option { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 10px; align-items: end; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--border-hairline); border-radius: var(--radius-md); min-width: 0; }
+.extras-option legend { padding: 0 4px; font-size: 12px; color: var(--ink-secondary); }
+.extras-option :is(.inline-check, button) { min-height: 44px; }
+.extras-days { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; border: 0; }
+.extras-days legend { padding: 0; font-weight: 600; }
+.extras-days label { min-height: 44px; }

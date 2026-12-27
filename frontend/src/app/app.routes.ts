@@ -290,6 +290,22 @@ export const routes: Routes = [
         loadComponent: () => import('./features/menu/bulk-add.component').then((m) => m.BulkAddComponent)
       },
       {
+        path: 'menu/shared-addons',
+        canActivate: [permissionGuard(DESK_ACCESS.menuSettings), setupRequiredGuard],
+        loadComponent: () => import('./features/menu/shared-addons.component').then((m) => m.SharedAddonsComponent)
+      },
+      {
+        path: 'menu/timed-menus',
+        canActivate: [permissionGuard(DESK_ACCESS.menuSettings), setupRequiredGuard],
+        loadComponent: () => import('./features/menu/timed-menus.component').then((m) => m.TimedMenusComponent)
+      },
+      {
+        path: 'menu/area-prices',
+        canActivate: [permissionGuard(DESK_ACCESS.menuSettings), setupRequiredGuard],
+        canDeactivate: [(page: { mayLeave(): Promise<boolean> }) => page.mayLeave()],
+        loadComponent: () => import('./features/menu/area-prices.component').then((m) => m.AreaPricesComponent)
+      },
+      {
         path: 'menu/settings',
         canActivate: [permissionGuard(DESK_ACCESS.menuSettings), setupRequiredGuard],
         data: { menuSettings: true },

@@ -77,6 +77,8 @@ public sealed class MenuExtrasIntegrationTests
         Assert.Equal("price_changed", (await shop.SendAsync(session, 200, new SendRoundLine(Guid.NewGuid(), tikka.Id, null, [], 1, null))).Code);
         var round = new SendRoundRequest(Guid.NewGuid(), [new(Guid.NewGuid(), tikka.Id, null, [], 1, null), new(Guid.NewGuid(), biryani.Id, full, [], 2, null)], 750, false);
         Assert.Equal(201, (await shop.Tickets.SendRoundAsync(shop.Tenant, shop.Outlet, shop.Owner, session, round, default)).StatusCode);
+        // The ticket names the area, so the order screen shows the same prices.
+        Assert.Equal(shop.Area, (await shop.Tickets.TicketAsync(shop.Tenant, shop.Outlet, shop.Owner, session, default)).Ticket!.AreaId);
         // The other size has no area price, so it costs what it always does.
         Assert.Equal(201, (await shop.SendAsync(session, 120, new SendRoundLine(Guid.NewGuid(), biryani.Id, biryani.Variants.Single(v => v.Name == "Half").Id, [], 1, null))).StatusCode);
         var effective = System.Text.Json.JsonSerializer.Serialize((await shop.Orders.EffectivePricesAsync(shop.Tenant, shop.Outlet, shop.Owner, default)).Data);

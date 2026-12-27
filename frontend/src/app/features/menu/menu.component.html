@@ -68,6 +68,21 @@
         <p class="book-note">Manage outlet names and codes and assign kitchen stations to an outlet or share them across outlets.</p>
         <div class="book-actions"><button type="button" (click)="openOutletsDrawer()" [disabled]="store.loading()">Outlets &amp; Stations</button></div>
       </section>
+      <section class="book-card">
+        <h2>Shared add-ons</h2>
+        <p class="book-note">Make a group such as Extra toppings once and offer it on many dishes. A change updates all of them.</p>
+        <div class="book-actions"><a routerLink="/menu/shared-addons">Open Shared Add-ons</a></div>
+      </section>
+      <section class="book-card">
+        <h2>Timed menus</h2>
+        <p class="book-note">Sell some dishes only at set times, such as Breakfast from 7 to 11.</p>
+        <div class="book-actions"><a routerLink="/menu/timed-menus">Open Timed Menus</a></div>
+      </section>
+      <section class="book-card">
+        <h2>Prices by dining area</h2>
+        <p class="book-note">Charge a different price in one area, such as an AC hall.</p>
+        <div class="book-actions"><a routerLink="/menu/area-prices">Open Area Prices</a></div>
+      </section>
       @if (store.errorMessage()) {
         <div class="book-actions"><button type="button" (click)="store.loadAll()" [disabled]="store.loading()">Retry loading menu</button></div>
       }
@@ -192,6 +207,8 @@
                   @if (item.isBestseller) {
                     <span class="sa-pill">Bestseller</span>
                   }
+                  @if (item.comboItems?.length) { <span class="sa-pill">Combo</span> }
+                  @if (!item.archivedAt && store.soldOutPart(item); as part) { <span class="sa-pill is-suspended">{{ part }} sold out</span> }
                   @if (item.archivedAt) {
                     <small class="book-muted">(Archived)</small>
                   } @else if (store.lacksTaxRule(item)) {
@@ -275,6 +292,8 @@
                 </span>
                 @if (item.shortCode) { <span class="sa-pill">{{ item.shortCode }}</span> }
                 @if (item.isBestseller) { <span class="sa-pill">Bestseller</span> }
+                @if (item.comboItems?.length) { <span class="sa-pill">Combo</span> }
+                @if (!item.archivedAt && store.soldOutPart(item); as part) { <span class="sa-pill is-suspended">{{ part }} sold out</span> }
                 @if (!item.stationName) { <span class="sa-pill is-suspended">No station</span> }
                 @if (!item.archivedAt && store.lacksTaxRule(item)) { <span class="sa-pill is-suspended">No tax rule</span> }
               </div>
@@ -426,6 +445,16 @@
             @if (taxCategoryWarning(form); as warning) { <small class="field-warning" role="status">{{ warning }}</small> }
             @else { <small class="field-hint">Decides the GST rate on the bill. Rates are set in Setup, under Billing &amp; Payments.</small> }
           </label>
+          <label>
+            HSN / SAC Code
+            <input class="desk-input" inputmode="numeric" maxlength="10" [(ngModel)]="form.hsnCode" name="itemHsn" placeholder="e.g. 996331" />
+            <small class="field-hint">Optional. The 4, 6 or 8 digit GST code printed on the bill. Restaurant food is usually 996331.</small>
+          </label>
+          <label>
+            Packing Charge (₹)
+            <input class="desk-input" type="number" min="0" step="0.01" [(ngModel)]="form.packingCharge" name="itemPacking" placeholder="0 for none" />
+            <small class="field-hint">Added for each one on takeaway and delivery orders, and taxed like the dish. Not added to Swiggy or Zomato orders.</small>
+          </label>
         </div>
 
         <div class="cost-preview">
@@ -479,14 +508,74 @@
         </div>
 
         <div class="nested-box">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
+          <div class="box-heading">
+            <strong>Combo ({{ form.comboItems?.length ?? 0 }})</strong>
+            <div class="book-actions">
+              <button type="button" (click)="addComboItem()">+ Add Dish to Combo</button>
+            </div>
+          </div>
+          <small class="field-hint">Optional. The dishes sold together at the base price above, such as a thali. The kitchen slip lists them, and the combo is sold out when one of them is.</small>
+          @for (part of form.comboItems ?? []; track $index; let ci = $index) {
+            <div class="editor-grid" style="align-items: end;">
+              <label>Dish *
+                <select class="desk-input" [ngModel]="part.menuItemId" (ngModelChange)="chooseComboDish(part, $event)" [name]="'cDish' + ci">
+                  <option value="">Choose a dish</option>
+                  @for (dish of comboChoices(); track dish.id) { <option [value]="dish.id">{{ dish.name }}</option> }
+                </select>
+              </label>
+              @if (variantsOf(part.menuItemId); as sizes) {
+                @if (sizes.length > 0) {
+                  <label>Variant *
+                    <select class="desk-input" [(ngModel)]="part.variantId" [name]="'cSize' + ci">
+                      <option [ngValue]="null">Choose a variant</option>
+                      @for (size of sizes; track size.id) { <option [ngValue]="size.id">{{ size.name }}</option> }
+                    </select>
+                  </label>
+                }
+              }
+              <label>Quantity *<input class="desk-input" type="number" min="1" max="20" placeholder="e.g. 2" [(ngModel)]="part.quantity" [name]="'cQty' + ci" /></label>
+              <div class="book-actions">
+                <button type="button" class="btn-danger-outline" (click)="removeComboItem(ci)">Remove</button>
+              </div>
+            </div>
+          }
+          @if (comboSaving(form); as saving) { <small class="field-hint" role="status">{{ saving }}</small> }
+        </div>
+
+        <div class="nested-box">
+          <div class="box-heading">
             <strong>Add-on Groups ({{ form.modifierGroups.length }})</strong>
             <div class="book-actions">
               <button type="button" (click)="addModifierGroup()">+ Add Group</button>
             </div>
           </div>
           <small class="field-hint">Optional. Extras or choices for this dish, such as Extra cheese or Spice level.</small>
+          @if (sharedGroupChoices(form); as shared) {
+            @if (shared.length > 0) {
+              <label>
+                Use a shared group
+                <select class="desk-input" name="sharedGroup" [ngModel]="''" (ngModelChange)="addSharedGroup($event)">
+                  <option value="">Choose a group to add</option>
+                  @for (group of shared; track group.id) { <option [value]="group.id">{{ group.name }} ({{ group.options.length }})</option> }
+                </select>
+                <small class="field-hint">Add-ons you keep in Menu Settings, under Shared add-ons, for many dishes.</small>
+              </label>
+            }
+          }
           @for (g of form.modifierGroups; track $index; let gi = $index) {
+            @if (g.sharedGroupId) {
+              <div class="nested-box" style="background: var(--bg-surface);">
+                <div class="box-heading">
+                  <strong>{{ g.name }} <span class="sa-pill">Shared</span></strong>
+                  <div class="book-actions">
+                    <button type="button" (click)="makeOwnCopy(g)">Change for this dish only</button>
+                    <button type="button" class="btn-danger-outline" (click)="removeModifierGroup(gi)">Remove Group</button>
+                  </div>
+                </div>
+                <small>{{ optionSummary(g) }}</small>
+                <small class="field-hint">Edit it in Menu Settings, under Shared add-ons, to change it on every dish that uses it.</small>
+              </div>
+            } @else {
             <div class="nested-box" style="background: var(--bg-surface);">
               <div class="editor-grid" style="align-items: end;">
                 <label>Group Name *<input class="desk-input" placeholder="e.g. Extras" [(ngModel)]="g.name" [name]="'gName' + gi" required /></label>
@@ -516,6 +605,7 @@
                 </div>
               }
             </div>
+            }
           }
         </div>
 

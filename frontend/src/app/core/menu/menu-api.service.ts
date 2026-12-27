@@ -3,6 +3,8 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
+  AreaPrice,
+  AreaPrices,
   BulkAddDish,
   BulkAddDishesResult,
   BulkEditDishesRequest,
@@ -16,6 +18,10 @@ import {
   Outlet,
   OutletMenuItemOverride,
   ReorderMenuCategoriesRequest,
+  SaveSharedAddonGroupRequest,
+  SaveTimedMenuRequest,
+  SharedAddonGroup,
+  TimedMenu,
   ToggleMenuAvailabilityRequest,
   ToggleOutletAvailabilityRequest,
   UpsertKitchenStationRequest,
@@ -215,5 +221,44 @@ export class MenuApiService {
 
   deleteMenuItem(itemId: string): Promise<void> {
     return firstValueFrom(this.http.delete<void>(`${this.menuBaseUrl}/items/${itemId}`));
+  }
+
+  getSharedAddonGroups(): Promise<SharedAddonGroup[]> {
+    return firstValueFrom(this.http.get<SharedAddonGroup[]>(`${this.menuBaseUrl}/addon-groups`));
+  }
+
+  saveSharedAddonGroup(id: string | null, request: SaveSharedAddonGroupRequest): Promise<SharedAddonGroup> {
+    const url = `${this.menuBaseUrl}/addon-groups`;
+    return firstValueFrom(id
+      ? this.http.put<SharedAddonGroup>(`${url}/${id}`, request)
+      : this.http.post<SharedAddonGroup>(url, request));
+  }
+
+  deleteSharedAddonGroup(id: string): Promise<void> {
+    return firstValueFrom(this.http.delete<void>(`${this.menuBaseUrl}/addon-groups/${id}`));
+  }
+
+  getTimedMenus(): Promise<TimedMenu[]> {
+    return firstValueFrom(this.http.get<TimedMenu[]>(`${this.menuBaseUrl}/timed-menus`));
+  }
+
+  saveTimedMenu(id: string | null, request: SaveTimedMenuRequest): Promise<TimedMenu> {
+    const url = `${this.menuBaseUrl}/timed-menus`;
+    return firstValueFrom(id
+      ? this.http.put<TimedMenu>(`${url}/${id}`, request)
+      : this.http.post<TimedMenu>(url, request));
+  }
+
+  deleteTimedMenu(id: string): Promise<void> {
+    return firstValueFrom(this.http.delete<void>(`${this.menuBaseUrl}/timed-menus/${id}`));
+  }
+
+  getAreaPrices(): Promise<AreaPrices[]> {
+    return firstValueFrom(this.http.get<AreaPrices[]>(`${this.menuBaseUrl}/area-prices`));
+  }
+
+  /** Saves every price of the area. A dish left out goes back to its usual price. */
+  saveAreaPrices(areaId: string, prices: AreaPrice[]): Promise<AreaPrices> {
+    return firstValueFrom(this.http.put<AreaPrices>(`${this.menuBaseUrl}/area-prices/${areaId}`, { prices }));
   }
 }

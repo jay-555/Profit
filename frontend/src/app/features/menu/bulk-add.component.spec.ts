@@ -15,13 +15,14 @@ describe('BulkAddComponent', () => {
 
   async function open() {
     const api = jasmine.createSpyObj<MenuApiService>('MenuApiService', [
-      'getOutlets', 'getKitchenStations', 'getCategories', 'getMenuItems', 'getTaxCategories', 'bulkAddDishes'
+      'getOutlets', 'getKitchenStations', 'getCategories', 'getMenuItems', 'getTaxCategories', 'getSharedAddonGroups', 'bulkAddDishes'
     ]);
     api.getOutlets.and.resolveTo([outlet]);
     api.getKitchenStations.and.resolveTo([tandoor, bar]);
     api.getCategories.and.resolveTo([]);
     api.getMenuItems.and.resolveTo([]);
     api.getTaxCategories.and.resolveTo([{ name: 'food', outletsWithoutRule: [] }]);
+    api.getSharedAddonGroups.and.resolveTo([]);
     api.bulkAddDishes.and.callFake(async (dishes, checkOnly) =>
       ({ savedCount: checkOnly ? 0 : dishes.length, newCategories: ['Breads'], problems: [] }));
     TestBed.configureTestingModule({

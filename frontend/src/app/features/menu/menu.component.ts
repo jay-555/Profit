@@ -26,11 +26,16 @@ import {
   KitchenStation,
   MenuCategory,
   MenuItem,
+  MenuItemVariant,
+  SharedAddonGroup,
   UpsertKitchenStationRequest,
   UpsertMenuCategoryRequest,
   UpsertMenuItemRequest,
+  UpsertModifierGroupRequest,
   UpsertOutletMenuItemRequest
 } from './models/menu.models';
+
+type ComboPart = NonNullable<UpsertMenuItemRequest['comboItems']>[number];
 
 interface OutletOverrideDraft {
   isEnabled: boolean;
@@ -51,6 +56,8 @@ function withoutBlankAmounts(form: UpsertMenuItemRequest): UpsertMenuItemRequest
   return {
     ...form,
     costPrice: form.costPrice ?? 0,
+    hsnCode: form.hsnCode?.replace(/\s/g, ''),
+    packingCharge: form.packingCharge ?? 0,
     variants: form.variants.map((variant) => ({ ...variant, costPrice: variant.costPrice ?? 0 })),
     modifierGroups: form.modifierGroups.map((group) => ({
       ...group,
@@ -218,8 +225,11 @@ export class MenuComponent implements OnInit {
       costPrice: 0,
       prepTimeMinutes: 15,
       taxCategory: 'food',
+      hsnCode: '',
+      packingCharge: 0,
       variants: [],
-      modifierGroups: []
+      modifierGroups: [],
+      comboItems: []
     });
 
     const drafts: Record<string, OutletOverrideDraft> = {};
@@ -302,6 +312,9 @@ export class MenuComponent implements OnInit {
       costPrice: item.costPrice,
       prepTimeMinutes: item.prepTimeMinutes,
       taxCategory: item.taxCategory,
+      hsnCode: item.hsnCode ?? '',
+      packingCharge: item.packingCharge ?? 0,
+      comboItems: (item.comboItems ?? []).map(({ menuItemId, variantId, quantity }) => ({ menuItemId, variantId, quantity })),
       variants: item.variants.map((v) => ({
         id: v.id,
         name: v.name,
@@ -317,6 +330,7 @@ export class MenuComponent implements OnInit {
         minSelections: g.minSelections,
         maxSelections: g.maxSelections,
         sortOrder: g.sortOrder,
+        sharedGroupId: g.sharedGroupId ?? null,
         options: g.options.map((o) => ({
         id: o.id,
           name: o.name,
@@ -466,6 +480,94 @@ export class MenuComponent implements OnInit {
     form.modifierGroups.splice(at, 1);
   }
 
+  /** Shared groups this dish does not offer yet. */
+  sharedGroupChoices(form: UpsertMenuItemRequest): SharedAddonGroup[] {
+    const used = new Set(form.modifierGroups.map((group) => group.sharedGroupId));
+    return this.store.sharedAddonGroups().filter((group) => !used.has(group.id));
+  }
+
+  addSharedGroup(id: string): void {
+    const form = this.editingItemForm();
+    const shared = this.store.sharedAddonGroups().find((group) => group.id === id);
+    if (!form || !shared) return;
+    form.modifierGroups.push({
+      sharedGroupId: shared.id,
+      name: shared.name,
+      minSelections: shared.minSelections,
+      maxSelections: shared.maxSelections,
+      sortOrder: form.modifierGroups.length,
+      options: shared.options.map(({ id: _, ...option }) => option)
+    });
+  }
+
+  /** The group stops following the shared one and can be edited here. */
+  makeOwnCopy(group: UpsertModifierGroupRequest): void {
+    group.sharedGroupId = null;
+  }
+
+  optionSummary(group: UpsertModifierGroupRequest): string {
+    return group.options.map((option) => (option.price > 0 ? `${option.name} +₹${option.price}` : option.name)).join(', ');
+  }
+
+  /** Dishes a combo can hold. */
+  comboChoices(): MenuItem[] {
+    return this.store.items()
+      .filter((item) => !item.archivedAt && !item.isOpenPrice && !item.comboItems?.length && item.id !== this.editingItemId())
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  variantsOf(itemId: string): MenuItemVariant[] {
+    return this.store.items().find((item) => item.id === itemId)?.variants ?? [];
+  }
+
+  addComboItem(): void {
+    const form = this.editingItemForm();
+    if (!form) return;
+    form.comboItems = [...(form.comboItems ?? []), { menuItemId: '', variantId: null, quantity: 1 }];
+  }
+
+  chooseComboDish(part: ComboPart, itemId: string): void {
+    part.menuItemId = itemId;
+    part.variantId = null;
+  }
+
+  removeComboItem(index: number): void {
+    const form = this.editingItemForm();
+    if (form) form.comboItems = form.comboItems?.filter((_, at) => at !== index);
+  }
+
+  /** What the combo's dishes cost one by one, to help set its price. */
+  comboSaving(form: UpsertMenuItemRequest): string | null {
+    const parts = form.comboItems ?? [];
+    if (parts.length === 0) return null;
+    let total = 0;
+    for (const part of parts) {
+      const dish = this.store.items().find((item) => item.id === part.menuItemId);
+      const price = dish?.variants.length ? dish.variants.find((variant) => variant.id === part.variantId)?.price : dish?.basePrice;
+      if (price === undefined || !isAmount(part.quantity)) return null;
+      total += price * part.quantity;
+    }
+    const saved = total - (form.basePrice ?? 0);
+    const separately = `Bought one by one these cost ₹${total.toLocaleString('en-IN')}.`;
+    return saved > 0 ? `${separately} Guests save ₹${saved.toLocaleString('en-IN')}.` : `${separately} The combo is not cheaper yet.`;
+  }
+
+  private comboProblem(form: UpsertMenuItemRequest): string | null {
+    const parts = form.comboItems ?? [];
+    if (parts.length === 0) return null;
+    if (form.variants.length > 0) return 'A combo cannot have variants. Make one combo for each size.';
+    if (form.isOpenPrice) return 'A combo cannot be an open price dish. Set its base price.';
+    if (parts.some((part) => !part.menuItemId)) return 'Choose each dish in the combo, or remove the empty row.';
+    const unsized = parts.find((part) => !part.variantId && this.variantsOf(part.menuItemId).length > 0);
+    if (unsized) return `Choose a variant of ${this.store.items().find((item) => item.id === unsized.menuItemId)?.name} for the combo.`;
+    if (parts.some((part) => !isAmount(part.quantity) || part.quantity < 1 || part.quantity > 20 || !Number.isInteger(part.quantity))) {
+      return 'Each dish in the combo needs a quantity from 1 to 20.';
+    }
+    return new Set(parts.map((part) => `${part.menuItemId}/${part.variantId}`)).size === parts.length
+      ? null
+      : 'A dish is in the combo twice. Raise its quantity instead.';
+  }
+
   addModifierOption(groupIndex: number): void {
     const group = this.editingItemForm()?.modifierGroups[groupIndex];
     if (!group) return;
@@ -523,9 +625,13 @@ export class MenuComponent implements OnInit {
     if (!isAmount(form.prepTimeMinutes) || form.prepTimeMinutes <= 0) {
       return 'Prep time must be greater than zero.';
     }
+    if (form.hsnCode && !/^(\d{4}|\d{6}|\d{8})$/.test(form.hsnCode.replace(/\s/g, ''))) {
+      return 'An HSN code has 4, 6 or 8 digits, such as 996331.';
+    }
     const amounts = [
       form.basePrice,
       form.costPrice,
+      form.packingCharge,
       ...form.variants.flatMap((variant) => [variant.price, variant.costPrice]),
       ...form.modifierGroups.flatMap((group) => group.options.map((option) => option.price)),
       ...(form.variants.length > 0 ? [] : Object.values(this.outletDrafts()).map((draft) => draft.priceOverride))
@@ -544,7 +650,9 @@ export class MenuComponent implements OnInit {
         return `Enter a price for the variant '${variant.name}'.`;
       }
     }
-    for (const group of form.modifierGroups) {
+    const comboProblem = this.comboProblem(form);
+    if (comboProblem) return comboProblem;
+    for (const group of form.modifierGroups.filter((each) => !each.sharedGroupId)) {
       if (!group.name.trim()) {
         return 'Every add-on group needs a name, such as Extras.';
       }

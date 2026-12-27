@@ -1,4 +1,5 @@
 import { BULK_TEMPLATE, decodeMenuFile, readBulkMenu, readCells } from './bulk-menu-file';
+import { SharedAddonGroup } from './models/menu.models';
 
 const HEADER = 'Category,Name,Type,Price,Variant,Variant price,Add-on group,Add-on,Add-on price,Add-on min,Add-on max';
 const read = (...rows: string[]) => readBulkMenu([HEADER, ...rows].join('\n'));
@@ -30,7 +31,29 @@ describe('readBulkMenu', () => {
     expect(list.dishes[0].categoryName).toBe('Main Course');
     expect(list.dishes[0].dish.basePrice).toBe(80);
     expect(list.dishes[1].dish.dietaryType).toBe('egg');
-    expect(list.ignoredColumns).toEqual(['Parent_Category', 'GST%', 'Addon_Group_Name', 'Addon_Group_Min']);
+    expect(list.ignoredColumns).toEqual(['Parent_Category', 'GST%', 'Addon_Group_Min']);
+    expect(list.unknownGroups).toEqual(['Choice of Sauces']);
+  });
+
+  it('fills an add-on group named without add-ons from the shared group with that name', () => {
+    const sauces: SharedAddonGroup = {
+      id: 'shared-1', name: 'Choice of Sauces', minSelections: 1, maxSelections: 2, dishIds: [],
+      options: [{ id: 'o1', name: 'Schezwan', price: 15, dietaryType: 'veg', isAvailable: true, sortOrder: 0 }]
+    };
+    const petpooja = 'Name,Category,Price,Type,Addon_Group_Name\nNoodles,Chinese,80,veg,choice of sauces\nRice,Chinese,90,veg,';
+    const [noodles, rice] = readBulkMenu(petpooja, [sauces]).dishes;
+    expect(noodles.dish.modifierGroups.map((g) => [g.sharedGroupId, g.options[0].name, g.options[0].id])).toEqual([['shared-1', 'Schezwan', undefined]]);
+    expect(rice.dish.modifierGroups).toEqual([]);
+
+    const ours = readBulkMenu([HEADER, 'Chinese,Noodles,veg,80,,,Choice of Sauces,,', 'Chinese,Momo,veg,80,,,Dips,,'].join('\n'), [sauces]);
+    expect(ours.dishes[0].problems).toEqual([]);
+    expect(ours.dishes[1].problems[0]).toContain('make a shared group with that name');
+  });
+
+  it('reads HSN codes and packing charges', () => {
+    const { dishes } = readBulkMenu('Name,Category,Type,Price,HSN_Code,Packing_Charges\nDal,Mains,veg,100,9963 31,10\nRaita,Mains,veg,50,99,ten');
+    expect([dishes[0].dish.hsnCode, dishes[0].dish.packingCharge]).toEqual(['996331', 10]);
+    expect(dishes[1].problems).toEqual(["HSN code '99' must have 4, 6 or 8 digits.", "Packing charge 'ten' is not an amount."]);
   });
 
   it('reads rows pasted from a spreadsheet, quoted cells and rupee amounts', () => {
