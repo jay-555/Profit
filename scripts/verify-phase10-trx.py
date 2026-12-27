@@ -14,6 +14,7 @@ required = {
     "Opening_a_customer_profile_is_recorded_once_without_their_name_or_number",
     "Menu_and_settings_changes_keep_who_the_old_value_and_the_new_one",
     "Reprints_are_recorded_and_repeats_are_counted_for_each_person",
+    "A_check_names_what_was_altered_and_downloads_are_recorded",
     "A_super_admin_limits_owners_and_admins_and_the_restaurant_cannot_undo_it",
     "A_person_keeps_several_devices_until_one_is_removed_or_the_pin_is_reset",
     "Codes_are_unique_per_restaurant_changeable_and_approval_tries_count_separately",
