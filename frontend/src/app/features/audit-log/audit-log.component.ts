@@ -1,4 +1,4 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, formatDate } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -8,12 +8,18 @@ import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { environment } from '../../../environments/environment';
 import { rupees } from './audit-changes';
+import { auditCsv } from './audit-csv';
 import { AuditEntry, CATEGORIES, facts, firstChange, needsAttention, roleName, whatHappened, whoDidIt } from './audit-entry';
 
 interface Option { id: string; name: string }
 interface Options { restaurants: Option[]; outlets: Option[]; people: Option[] }
 interface PersonCount {
   id: string; name: string; cancelled: number; discounts: number; discountMinor: number; corrections: number; correctionMinor: number; reprints: number;
+}
+interface Problem { kind: string; entryId: number | null; seal: number; at: string | null; action: string | null; tenantName: string | null }
+interface Check {
+  entries: number; problemCount: number; problems: Problem[];
+  copiesOn: boolean; copiesRead: boolean; newestCopy: string | null;
 }
 interface Page { entries: AuditEntry[]; next: string | null }
 
@@ -43,6 +49,8 @@ function indiaDay(offset = 0): string {
     dl {display:grid;grid-template-columns:minmax(7rem,11rem) minmax(0,1fr);gap:.4rem 1rem;margin:0;padding:.25rem 1rem 1rem calc(8.5rem + 2rem);font-size:.875rem}
     dt {color:var(--ink-muted)}
     dd {margin:0;overflow-wrap:anywhere}
+    .check {display:grid;gap:.35rem;margin-bottom:1rem}
+    .check p, .check ul {margin:0}
     .counts {margin-bottom:1rem}
     .counts summary {display:flex;gap:.5rem;padding-inline:0;font-weight:600}
     .counts summary::before {content:'▸'}
@@ -69,6 +77,10 @@ function indiaDay(offset = 0): string {
           <p class="book-note">{{ platform
             ? 'What people did across every restaurant. Entries can’t be changed or deleted. Opening this page is recorded too.'
             : 'Who did what, and when. Entries can’t be changed or deleted.' }}</p>
+        </div>
+        <div class="book-actions">
+          <button type="button" (click)="check()" [disabled]="checking()">{{ checking() ? 'Checking…' : 'Check log' }}</button>
+          @if (canExport) { <button type="button" (click)="exportLog()" [disabled]="exporting()">{{ exporting() ? 'Exporting…' : 'Export' }}</button> }
         </div>
       </header>
 
@@ -102,6 +114,24 @@ function indiaDay(offset = 0): string {
       </form>
 
       @if (error()) { <div class="desk-alert is-error" role="alert">{{ error() }}</div> }
+      @if (actionError()) { <div class="desk-alert is-error" role="alert">{{ actionError() }}</div> }
+      @if (exportNote()) { <p class="book-note" role="status">{{ exportNote() }}</p> }
+
+      @if (checked(); as result) {
+        <section class="desk-alert check" [class.is-error]="result.problemCount" [attr.role]="result.problemCount ? 'alert' : 'status'">
+          @if (result.problemCount) {
+            <strong>{{ result.problemCount === 1 ? 'One problem' : result.problemCount.toLocaleString('en-IN') + ' problems' }} found. Someone changed the log inside the database.</strong>
+            <ul>
+              @for (p of result.problems; track $index) { <li>{{ problem(p) }}@if (platform && p.tenantName) { ({{ p.tenantName }}) }</li> }
+            </ul>
+            @if (result.problemCount > result.problems.length) { <p>These are the first {{ result.problems.length }}.</p> }
+            <p>{{ platform ? 'Change the database password, and compare with a database backup from before the change.' : 'Take a picture of this and tell the platform’s support team.' }}</p>
+          } @else {
+            <strong>Nothing was altered. {{ result.entries.toLocaleString('en-IN') }} entries match their seals.</strong>
+          }
+          @if (copyNote(result); as note) { <p>{{ note }}</p> }
+        </section>
+      }
 
       @if (people().length) {
         <details class="counts" open>
@@ -175,6 +205,8 @@ export class AuditLogComponent implements OnInit {
   private readonly url = environment.apiBaseUrl + (this.platform ? '/admin/audit-log' : '/tenants/current/audit-log');
   readonly canOpenCustomers = !this.platform && inject(PermissionService).hasPermission('customers:read');
 
+  readonly canExport = this.platform || inject(PermissionService).hasPermission('audit:export');
+
   readonly categories = CATEGORIES;
   readonly what = whatHappened;
   readonly who = whoDidIt;
@@ -206,6 +238,11 @@ export class AuditLogComponent implements OnInit {
   readonly next = signal<string | null>(null);
   readonly loading = signal(false);
   readonly error = signal('');
+  readonly checking = signal(false);
+  readonly checked = signal<Check | null>(null);
+  readonly exporting = signal(false);
+  readonly exportNote = signal('');
+  readonly actionError = signal('');
   private request = 0;
   private optionsRequest = 0;
   private countRequest = 0;
@@ -224,6 +261,8 @@ export class AuditLogComponent implements OnInit {
     this.restaurant.set(id);
     this.outlet.set('');
     this.person.set('');
+    // It was about the restaurant chosen before.
+    this.checked.set(null);
     void this.loadOptions();
     void this.load();
   }
@@ -251,12 +290,8 @@ export class AuditLogComponent implements OnInit {
     const request = ++this.request;
     this.loading.set(true);
     this.error.set('');
-    let params = new HttpParams();
-    const values = {
-      from: this.from(), to: this.to(), tenantId: this.restaurant(), outletId: this.outlet(), personId: this.person(),
-      category: this.category(), search: this.search().trim(), cursor: older ? this.next() : ''
-    };
-    for (const [key, value] of Object.entries(values)) if (value) params = params.set(key, value);
+    let params = this.filters();
+    if (older && this.next()) params = params.set('cursor', this.next()!);
     try {
       const page = await firstValueFrom(this.http.get<Page>(this.url, { params }));
       if (request !== this.request) return;
@@ -270,6 +305,77 @@ export class AuditLogComponent implements OnInit {
     } finally {
       if (request === this.request) this.loading.set(false);
     }
+  }
+
+  /** Compares every entry with its seal: the whole log, whatever the filters say, except the Super Admin's restaurant. */
+  async check(): Promise<void> {
+    if (this.checking()) return;
+    const restaurant = this.restaurant();
+    this.checking.set(true);
+    this.checked.set(null);
+    this.actionError.set('');
+    try {
+      const params = restaurant ? new HttpParams().set('tenantId', restaurant) : new HttpParams();
+      const result = await firstValueFrom(this.http.post<Check>(this.url + '/check', null, { params }));
+      if (restaurant === this.restaurant()) this.checked.set(result);
+    } catch (error) {
+      this.actionError.set(extractApiErrorMessage(error));
+    } finally {
+      this.checking.set(false);
+    }
+  }
+
+  problem({ kind, entryId, seal, at, action }: Problem): string {
+    const sealed = at ? `, sealed ${formatDate(at, 'd MMM yyyy, h:mm a', 'en-US', '+0530')},` : '';
+    switch (kind) {
+      case 'entry_changed': return `Entry ${entryId}${sealed} was changed after it was saved. It now says “${whatHappened({ action } as AuditEntry)}”.`;
+      case 'entry_removed': return `Entry ${entryId}${sealed} was deleted.`;
+      case 'copy_differs': return `Seal ${seal} is not the one in the copy kept outside the database, so entries up to it may have been rewritten.`;
+      case 'seal_missing': return `Seal ${seal} was deleted.`;
+      default: return `Seal ${seal}${sealed} was changed, or entries under it were removed.`;
+    }
+  }
+
+  copyNote({ copiesOn, copiesRead, newestCopy, problems }: Check): string {
+    // Only the platform team can set the copies up.
+    if (!copiesOn) return !this.platform ? '' : 'No copy of the seals is kept outside the database yet, so someone with the database password could still redo them all.';
+    if (!copiesRead) return 'The copies kept outside the database could not be read, so the seals were checked only against each other. Try again later.';
+    if (problems.some(p => p.kind === 'copy_differs')) return '';
+    return newestCopy ? `The seals also match the copies kept outside the database, up to ${formatDate(newestCopy, 'd MMM yyyy', 'en-US')}.`
+      : 'The first copy outside the database has not been made yet.';
+  }
+
+  /** Downloads every entry that matches the filters. The server records who did it. */
+  async exportLog(): Promise<void> {
+    if (this.exporting()) return;
+    this.exporting.set(true);
+    this.exportNote.set('');
+    this.actionError.set('');
+    const name = `activity-log-${this.from()}-to-${this.to()}.csv`;
+    try {
+      const entries = await firstValueFrom(this.http.post<AuditEntry[]>(this.url + '/export', null, { params: this.filters() }));
+      const url = URL.createObjectURL(new Blob([auditCsv(entries, this.platform)], { type: 'text/csv;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.exportNote.set(`Downloaded ${name} with ${entries.length === 1 ? 'one entry' : entries.length.toLocaleString('en-IN') + ' entries'}. This export is in the log too.`);
+    } catch (error) {
+      this.actionError.set(extractApiErrorMessage(error));
+    } finally {
+      this.exporting.set(false);
+    }
+  }
+
+  private filters(): HttpParams {
+    let params = new HttpParams();
+    const values = {
+      from: this.from(), to: this.to(), tenantId: this.restaurant(), outletId: this.outlet(), personId: this.person(),
+      category: this.category(), search: this.search().trim()
+    };
+    for (const [key, value] of Object.entries(values)) if (value) params = params.set(key, value);
+    return params;
   }
 
   /** The counts follow the dates, restaurant and outlet only: narrowing them to one person or type would leave nothing to compare. */

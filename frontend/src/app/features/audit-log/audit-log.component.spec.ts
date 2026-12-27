@@ -4,6 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { PermissionService } from '../../core/auth/permission.service';
 import { AuditLogComponent } from './audit-log.component';
+import { auditCsv } from './audit-csv';
 import { AuditEntry, facts, firstChange, needsAttention, whatHappened, whoDidIt } from './audit-entry';
 
 function entry(over: Partial<AuditEntry> = {}): AuditEntry {
@@ -184,6 +185,81 @@ describe('AuditLogComponent', () => {
     expect(page().querySelector('table')).toBeNull();
   });
 
+  const button = (label: string) => [...page().querySelectorAll('button')].find(b => b.textContent!.trim() === label);
+  const clean = { entries: 1234, seals: 9, problemCount: 0, problems: [], copiesOn: true, copiesRead: true, newestCopy: '2026-12-27' };
+
+  it('checks the log and names the entry that was altered', async () => {
+    open();
+    filters().flush(options);
+    list().flush({ entries: [entry()], next: null });
+    await settle();
+    button('Check log')!.click();
+    http.expectOne(r => r.method === 'POST' && r.url === '/api/tenants/current/audit-log/check').flush(clean);
+    await settle();
+    expect(page().querySelector('.check')!.getAttribute('role')).toBe('status');
+    expect(text()).toContain('Nothing was altered. 1,234 entries match their seals.');
+    expect(text()).toContain('match the copies kept outside the database, up to 27 Dec 2026');
+
+    button('Check log')!.click();
+    http.expectOne(r => r.url.endsWith('/check')).flush({ ...clean, problemCount: 60, copiesOn: false, newestCopy: null, problems: [
+      { kind: 'entry_changed', entryId: 41, seal: 3, at: '2026-12-26T20:00:00Z', action: 'refund.approved', tenantName: 'Spice Court' },
+      { kind: 'entry_removed', entryId: 42, seal: 3, at: null, action: null, tenantName: null }
+    ] });
+    await settle();
+    expect(page().querySelector('.check')!.getAttribute('role')).toBe('alert');
+    expect(text()).toContain('60 problems found.');
+    expect(text()).toContain('Entry 41, sealed 27 Dec 2026, 1:30 AM, was changed after it was saved. It now says “Refund approved”.');
+    expect(text()).toContain('Entry 42 was deleted.');
+    expect(text()).toContain('These are the first 2.');
+    expect(text()).toContain('tell the platform’s support team');
+    expect(text()).not.toContain('database password');
+
+    button('Check log')!.click();
+    http.expectOne(r => r.url.endsWith('/check')).flush({ detail: 'Run the latest script.' }, { status: 409, statusText: 'Conflict' });
+    await settle();
+    expect(page().querySelector('.check')).toBeNull();
+    expect(page().querySelector('[role=alert]')!.textContent).toContain('Run the latest script.');
+  });
+
+  it('checks the restaurant the Super Admin chose, and forgets the result when they choose another', async () => {
+    open(true, { restaurant: 't1' });
+    button('Check log')!.click();
+    const request = http.expectOne(r => r.url.endsWith('/check'));
+    expect(request.request.urlWithParams).toBe('/api/admin/audit-log/check?tenantId=t1');
+    request.flush({ ...clean, copiesOn: false, newestCopy: null });
+    await settle();
+    expect(text()).toContain('No copy of the seals is kept outside the database yet');
+    fixture.componentInstance.chooseRestaurant('');
+    expect(fixture.componentInstance.checked()).toBeNull();
+  });
+
+  it('exports what the filters match, for people who may', async () => {
+    open();
+    expect(button('Export')).toBeUndefined();
+
+    TestBed.resetTestingModule();
+    open(false, {}, ['audit:export']);
+    const component = fixture.componentInstance;
+    component.set(component.category, 'team');
+    const saved: Blob[] = [];
+    spyOn(URL, 'createObjectURL').and.callFake(blob => { saved.push(blob as Blob); return 'blob:log'; });
+    const click = spyOn(HTMLAnchorElement.prototype, 'click');
+    button('Export')!.click();
+    const request = http.expectOne(r => r.method === 'POST' && r.url.endsWith('/audit-log/export'));
+    expect(request.request.params.get('category')).toBe('team');
+    request.flush([entry()]);
+    await settle();
+    expect(await saved[0].text()).toContain('Team member updated');
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(text()).toContain('with one entry. This export is in the log too.');
+
+    button('Export')!.click();
+    http.expectOne(r => r.url.endsWith('/export')).flush({ detail: 'More than 20,000 entries match.' }, { status: 413, statusText: 'Too large' });
+    await settle();
+    expect(page().querySelector('[role=alert]')!.textContent).toContain('More than 20,000 entries match.');
+    expect(saved.length).toBe(1);
+  });
+
   it('links a customer to their profile only for people who may open it', async () => {
     const viewed = entry({ category: 'customers', action: 'customer.viewed', subjectId: null, subjectName: null, details: { customerId: 'c0ffee00-1' } });
     open();
@@ -253,6 +329,22 @@ describe('money and order entries', () => {
     expect([whatHappened(edited), firstChange(edited)]).toEqual(['Bill edited', 'Total: ₹450 before, ₹350 now']);
     expect(needsAttention(edited)).toBeTrue();
     expect(whatHappened(money('due_collection.removed', { count: 2, amountMinor: 100 }))).toBe('Due collection removed');
+  });
+});
+
+describe('audit log file', () => {
+  it('uses the words of the page, India time, and cells a spreadsheet cannot run', () => {
+    const file = auditCsv([entry({ subjectName: '=HYPERLINK("x")', reason: 'Late,\nagain', outletId: null, outletName: null })], false);
+    const [head, ...rest] = file.split('\r\n');
+    expect(head.startsWith('\uFEFFEntry number,Date and time (India),Type,What happened,About,Who,Role,Outlet,Details')).toBeTrue();
+    expect(rest.join('')).toBe('7,2026-12-27 01:30:05,Team and roles,Team member updated,"\'=HYPERLINK(""x"")",Omar,Owner,Whole restaurant,'
+      + '"Role: Waiter before, Cashier now; Account: Active","Late,\nagain",,,');
+  });
+
+  it('adds the restaurant for the Super Admin, and prices as on the page', () => {
+    const file = auditCsv([entry({ action: 'dish.changed', category: 'menu', details: { changes: { base_price: [180, 200] } } })], true);
+    expect(file).toContain(',Role,Restaurant,Outlet,');
+    expect(file).toContain(',Owner,Spice Court,Main,"Price: ₹180 before, ₹200 now",');
   });
 });
 

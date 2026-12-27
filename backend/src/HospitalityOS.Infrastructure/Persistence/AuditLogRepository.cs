@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using HospitalityOS.Application.Abstractions.Audit;
+using HospitalityOS.Domain.Constants;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -12,21 +13,22 @@ public sealed class AuditLogRepository(IDbConnectionFactory db) : IAuditLogRepos
 {
     private static readonly TimeSpan India = TimeSpan.FromMinutes(330);
 
-    public async Task<AuditScope?> RestaurantScopeAsync(Guid tenantId, Guid userId, CancellationToken ct = default)
+    public async Task<AuditScope?> RestaurantScopeAsync(Guid tenantId, Guid userId, bool toExport = false, CancellationToken ct = default)
     {
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("""
-            SELECT m.role IN ('owner', 'admin') AND 'audit:read' = ANY(hospitality_private.effective_permissions(m.id)),
+            SELECT m.role IN ('owner', 'admin') AND @needs <@ hospitality_private.effective_permissions(m.id),
                 ARRAY(SELECT a.outlet_id FROM public.staff_outlet_assignments a
                     JOIN public.outlets o ON o.id = a.outlet_id AND o.tenant_id = a.tenant_id
                     WHERE a.tenant_id = m.tenant_id AND a.member_id = m.id AND m.role NOT IN ('owner', 'admin')
-                      AND 'audit:read' = ANY(hospitality_private.effective_permissions(m.id, a.outlet_id)))
+                      AND @needs <@ hospitality_private.effective_permissions(m.id, a.outlet_id))
             FROM public.tenant_members m
             JOIN public.tenants t ON t.id = m.tenant_id AND t.is_active
             WHERE m.tenant_id = @tenant AND m.user_id = @user AND m.is_active
             """, connection);
         command.Parameters.AddWithValue("tenant", tenantId);
         command.Parameters.AddWithValue("user", userId);
+        command.Parameters.AddWithValue("needs", toExport ? new[] { Permissions.AuditRead, Permissions.AuditExport } : [Permissions.AuditRead]);
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return null;
         if (reader.GetBoolean(0)) return new AuditScope(tenantId);
@@ -158,6 +160,21 @@ public sealed class AuditLogRepository(IDbConnectionFactory db) : IAuditLogRepos
         {
             command.Parameters.AddWithValue("actor", actorId);
             command.Parameters.AddWithValue("tenant", NpgsqlDbType.Uuid, (object?)tenantId ?? DBNull.Value);
+        }, ct);
+
+    public Task RecordLogExportedAsync(AuditScope scope, Guid actorId, AuditQuery query, int rows, CancellationToken ct = default) =>
+        ExecuteAsync("""
+            SELECT hospitality_private.write_audit('log', 'log.exported', @tenant, @outlet, @kind, @actor,
+                p_details => jsonb_build_object('firstDay', @first::text, 'lastDay', @last::text, 'rowCount', @rows))
+            """, command =>
+        {
+            command.Parameters.AddWithValue("kind", scope.TenantId is null ? "platform" : "member");
+            command.Parameters.AddWithValue("actor", actorId);
+            command.Parameters.AddWithValue("tenant", NpgsqlDbType.Uuid, (object?)(scope.TenantId ?? query.TenantId) ?? DBNull.Value);
+            command.Parameters.AddWithValue("outlet", NpgsqlDbType.Uuid, (object?)query.OutletId ?? DBNull.Value);
+            command.Parameters.AddWithValue("first", query.From.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            command.Parameters.AddWithValue("last", query.To.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            command.Parameters.AddWithValue("rows", rows);
         }, ct);
 
     public Task RecordCustomerViewedAsync(

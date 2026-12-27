@@ -81,6 +81,9 @@ public static class DependencyInjection
         services.AddScoped<IOutletModifierRepository, OutletModifierRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
+        services.Configure<SealCopyOptions>(configuration.GetSection(SealCopyOptions.SectionName));
+        services.AddSingleton<ISealCopies, S3SealCopies>();
+        services.AddScoped<IAuditSeals, AuditSeals>();
         services.AddScoped<IInventoryRepository, InventoryRepository>();
         services.AddScoped<ISupplyRepository, SupplyRepository>();
         services.AddScoped<ICashfreeOnboardingRepository, CashfreeOnboardingRepository>();

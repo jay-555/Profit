@@ -39,8 +39,9 @@ public sealed record AuditPersonCount(
 
 public interface IAuditLogRepository
 {
-    /// <summary>Null when this person may not read the restaurant's log.</summary>
-    Task<AuditScope?> RestaurantScopeAsync(Guid tenantId, Guid userId, CancellationToken ct = default);
+    /// <summary>Null when this person may not read the restaurant's log, or not download it.</summary>
+    /// <param name="toExport">Only what they may also download.</param>
+    Task<AuditScope?> RestaurantScopeAsync(Guid tenantId, Guid userId, bool toExport = false, CancellationToken ct = default);
 
     Task<AuditPage> SearchAsync(AuditScope scope, AuditQuery query, CancellationToken ct = default);
 
@@ -52,6 +53,9 @@ public interface IAuditLogRepository
 
     /// <summary>Records that a Super Admin read the log, once an hour for each restaurant.</summary>
     Task RecordLogViewedAsync(Guid actorId, Guid? tenantId, CancellationToken ct = default);
+
+    /// <summary>Records that someone downloaded the log, with the days and the number of entries.</summary>
+    Task RecordLogExportedAsync(AuditScope scope, Guid actorId, AuditQuery query, int rows, CancellationToken ct = default);
 
     /// <summary>Records that someone opened a customer's profile, once in ten minutes for each customer.</summary>
     Task RecordCustomerViewedAsync(Guid tenantId, Guid outletId, Guid actorId, Guid customerId, CancellationToken ct = default);

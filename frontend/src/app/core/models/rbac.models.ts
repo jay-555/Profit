@@ -46,6 +46,7 @@ export type Permission =
   | 'customers:erase'
   | 'reports:read'
   | 'audit:read'
+  | 'audit:export'
   | 'menu:read'
   | 'menu:manage'
   | 'menu:toggle_availability'
@@ -97,6 +98,7 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'customers:erase',
     'reports:read',
     'audit:read',
+    'audit:export',
     'menu:read',
     'menu:manage',
     'menu:toggle_availability',
