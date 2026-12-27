@@ -96,3 +96,6 @@ Profit-*-logins.txt
 
 # Live server settings
 deploy/.env
+
+# Local toolchain (portable Node and other machine-only tools)
+.tools/
