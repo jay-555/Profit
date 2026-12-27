@@ -202,7 +202,7 @@ public sealed class DiningSetupRepository : IDiningSetupRepository
         CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await connection.BeginNamedTransactionAsync(cancellationToken);
         var outletId = await FindOutletIdAsync(connection, transaction, tenantId, cancellationToken);
         if (outletId is null)
         {

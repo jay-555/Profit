@@ -73,7 +73,7 @@ public sealed class CashfreeOAuthRepository(IDbConnectionFactory dbConnectionFac
         CancellationToken ct)
     {
         await using var conn = await dbConnectionFactory.OpenConnectionAsync(ct);
-        await using var tx = await conn.BeginTransactionAsync(ct);
+        await using var tx = await conn.BeginNamedTransactionAsync(ct);
         await CashfreeLinkGuard.CheckAsync(tx, tenantId, merchantId, true, ct);
         await using var cmd = new NpgsqlCommand("""
             INSERT INTO public.cashfree_oauth_connections (
@@ -104,15 +104,18 @@ public sealed class CashfreeOAuthRepository(IDbConnectionFactory dbConnectionFac
     public async Task<bool> DisconnectAsync(Guid tenantId, string environment, CancellationToken ct)
     {
         await using var conn = await dbConnectionFactory.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginNamedTransactionAsync(ct);
         await using var cmd = new NpgsqlCommand("""
             UPDATE public.cashfree_oauth_connections
             SET active = false,
                 encrypted_grant = '',
                 updated_at = now()
             WHERE tenant_id = @tenantId AND environment = @environment AND active = true;
-            """, conn);
+            """, conn, tx);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
         cmd.Parameters.AddWithValue("environment", environment);
-        return await cmd.ExecuteNonQueryAsync(ct) == 1;
+        var disconnected = await cmd.ExecuteNonQueryAsync(ct) == 1;
+        await tx.CommitAsync(ct);
+        return disconnected;
     }
 }

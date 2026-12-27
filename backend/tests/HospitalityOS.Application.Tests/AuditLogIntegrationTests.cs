@@ -28,7 +28,7 @@ public sealed class AuditLogIntegrationTests
             builder.UseEnvironment("Testing");
             var settings=new Dictionary<string,string?>{
                 ["Supabase:Url"]="https://fixture.invalid",["Supabase:Audience"]="authenticated",["Supabase:JwtSecret"]=Key,
-                ["Database:AutoMigrate"]="false",["ConnectionStrings:DefaultConnection"]=connection
+                ["Database:AutoMigrate"]="false",["OutletPricing:Enabled"]="true",["ConnectionStrings:DefaultConnection"]=connection
             };
             foreach(var entry in settings)builder.UseSetting(entry.Key,entry.Value);
             builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(settings));
@@ -147,8 +147,9 @@ public sealed class AuditLogIntegrationTests
         await Sql("""
             INSERT INTO hospitality_private.sign_in_event(tenant_id,member_id,kind,method,device,outlet_id) VALUES(@t,@m,'signed_in','till','North desk',@o)
             """,("t",tenant),("m",leadMember),("o",north));
-        var seen=await Entries(Mine,lead);
+        var seen=await Entries(Mine+"?category=sign_in",lead);
         Assert.Equal("North desk",Text(Assert.Single(seen),"device"));
+        Assert.All(await Entries(Mine,lead),e=>Assert.Equal("North",Text(e,"outletName")));
         Assert.Empty(await Entries($"{Mine}?outletId={south}",lead));
         var options=await Page(Mine+"/filters",lead);
         Assert.Equal(["North"],options.GetProperty("outlets").EnumerateArray().Select(o=>Text(o,"name")));
@@ -232,5 +233,139 @@ public sealed class AuditLogIntegrationTests
         Assert.Equal(customer,entries[0].GetProperty("details").GetProperty("customerId").GetGuid());
         Assert.DoesNotContain("Meera",text);
         Assert.DoesNotContain("9800012345",text);
+    }
+
+    [InventoryIntegrationFact]
+    public async Task Menu_and_settings_changes_keep_who_the_old_value_and_the_new_one()
+    {
+        var connection=Environment.GetEnvironmentVariable("HOS_LIVE_TEST_CONNECTION")??throw new InvalidOperationException("Disposable connection required.");
+        await using var db=new NpgsqlConnection(connection);await db.OpenAsync();
+        Guid tenant=Guid.NewGuid(),north=Guid.NewGuid(),south=Guid.NewGuid(),owner=Guid.NewGuid();
+        async Task<object?> Sql(string sql,params (string,object)[] args)
+        {
+            await using var cmd=new NpgsqlCommand(sql,db);
+            foreach(var (key,value) in args)cmd.Parameters.AddWithValue(key,value);
+            return await cmd.ExecuteScalarAsync();
+        }
+        await Sql("""
+            INSERT INTO auth.users(id,email) VALUES(@owner,@email);
+            INSERT INTO public.profiles(id,email,full_name) VALUES(@owner,@email,'Omar') ON CONFLICT (id) DO UPDATE SET full_name='Omar';
+            INSERT INTO public.tenants(id,name,slug) VALUES(@tenant,'Settings Test',@slug);
+            INSERT INTO public.outlets(id,tenant_id,name) VALUES(@north,@tenant,'North'),(@south,@tenant,'South');
+            INSERT INTO public.tenant_members(tenant_id,user_id,role) VALUES(@tenant,@owner,'owner');
+            """,("owner",owner),("email",owner.ToString("N")+"@example.invalid"),("tenant",tenant),("slug","settings-"+tenant.ToString("N")),
+            ("north",north),("south",south));
+
+        await using var factory=new Factory(connection);
+        using var client=factory.CreateClient(new WebApplicationFactoryClientOptions{BaseAddress=new Uri("https://localhost"),AllowAutoRedirect=false});
+        client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Jwt(owner,Guid.NewGuid().ToString()));
+        client.DefaultRequestHeaders.Add("X-Tenant-Id",tenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Outlet-Id",north.ToString());
+        async Task<JsonElement> Save(HttpMethod method,string path,object? body=null)
+        {
+            var response=await client.SendAsync(new HttpRequestMessage(method,"/api/tenants/current/"+path){Content=body is null?null:JsonContent.Create(body)});
+            var text=await response.Content.ReadAsStringAsync();
+            Assert.True(response.IsSuccessStatusCode,$"{method} {path}: {(int)response.StatusCode} {text}");
+            return text.Length==0?default:JsonDocument.Parse(text).RootElement;
+        }
+        var seen=0L;
+        // The entries since the last call, oldest first. Every one has to name the owner unless a test says otherwise.
+        async Task<string[]> New(string actor="Omar")
+        {
+            var page=JsonDocument.Parse(await client.GetStringAsync(Mine+"?limit=100")).RootElement.GetProperty("entries").EnumerateArray()
+                .Where(e=>e.GetProperty("id").GetInt64()>seen).Reverse().ToArray();
+            if(page.Length>0)seen=page[^1].GetProperty("id").GetInt64();
+            Assert.All(page,e=>Assert.Equal(actor,e.GetProperty("actorName").GetString()??e.GetProperty("actorKind").GetString()));
+            return page.Select(e=>string.Join('|',e.GetProperty("action").GetString(),e.GetProperty("outletName").GetString()??"-",
+                e.GetProperty("subjectName").GetString()??"-")).ToArray();
+        }
+        async Task<string?> Change(string action,string field)=>(string?)await Sql("""
+            SELECT (details->'changes'->@field)::text FROM hospitality_private.audit_event WHERE tenant_id=@t AND action=@action ORDER BY id DESC LIMIT 1
+            """,("t",tenant),("action",action),("field",field));
+        await New("database");
+
+        // Menu
+        var category=(await Save(HttpMethod.Post,"menu/categories",new {name="Starters"})).GetProperty("id").GetGuid();
+        var station=(await Save(HttpMethod.Post,"kitchen-stations",new {name="Tandoor",outletId=north})).GetProperty("id").GetGuid();
+        // The page sends back when the dish was last saved.
+        string? savedAt=null;
+        object Dish(decimal price,decimal half,Guid? halfId=null)=>new {categoryId=category,stationId=station,name="Paneer Tikka",dietaryType="veg",isAvailable=true,
+            basePrice=price,costPrice=60,prepTimeMinutes=10,taxCategory="food",variants=new[]{new {name="Half",price=half,id=halfId}},expectedUpdatedAt=savedAt};
+        var dish=await Save(HttpMethod.Post,"menu/items",Dish(180,100));
+        Assert.Equal(["menu_category.added|-|Starters","kitchen_station.added|North|Tandoor","dish.added|-|Paneer Tikka","dish_size.added|-|Paneer Tikka · Half"],await New());
+        var item=dish.GetProperty("id").GetGuid();
+        var half=dish.GetProperty("variants")[0].GetProperty("id").GetGuid();
+        savedAt=dish.GetProperty("updatedAt").GetString();
+
+        savedAt=(await Save(HttpMethod.Put,$"menu/items/{item}",Dish(200,100,half))).GetProperty("updatedAt").GetString();
+        Assert.Equal(["dish.changed|-|Paneer Tikka"],await New());
+        Assert.Equal("[180.00, 200.00]",await Change("dish.changed","base_price"));
+        savedAt=(await Save(HttpMethod.Put,$"menu/items/{item}",Dish(200,120,half))).GetProperty("updatedAt").GetString();
+        Assert.Equal(["dish_size.changed|-|Paneer Tikka · Half"],await New());
+        savedAt=(await Save(HttpMethod.Put,$"menu/items/{item}",Dish(200,120,half))).GetProperty("updatedAt").GetString();
+        Assert.Empty(await New());
+        await Save(HttpMethod.Put,$"menu/items/{item}/outlets/{south}",new {isEnabled=true,isAvailable=true,priceOverride=220});
+        Assert.Equal(["outlet_dish.added|South|Paneer Tikka"],await New());
+        await Save(HttpMethod.Put,$"menu/variants/{half}/outlet-pricing",new {priceOverride=130,isAvailable=true});
+        await Save(HttpMethod.Delete,$"menu/variants/{half}/outlet-pricing");
+        Assert.Equal(["outlet_size.added|North|Paneer Tikka · Half","outlet_size.removed|North|Paneer Tikka · Half"],await New());
+
+        // Tax: only the rate that changed, and only at its own outlet.
+        object Tax(int food)=>new {policies=new[]{
+            new {taxCategory="food",treatment="intra_state",priceMode="inclusive",cgstBps=food,sgstBps=food,igstBps=0,isApproved=true},
+            new {taxCategory="bar",treatment="intra_state",priceMode="inclusive",cgstBps=900,sgstBps=900,igstBps=0,isApproved=true}}};
+        await Save(HttpMethod.Put,"setup/tax-policies",Tax(250));
+        Assert.Equal(["tax.added|North|food","tax.added|North|bar"],await New());
+        await Save(HttpMethod.Put,"setup/tax-policies",Tax(600));
+        Assert.Equal(["tax.changed|North|food"],await New());
+        Assert.Equal("[250, 600]",await Change("tax.changed","cgst_bps"));
+        async Task<int> TaxEntriesAt(Guid outlet)=>JsonDocument.Parse(await client.GetStringAsync($"{Mine}?category=settings&search=tax%20food&outletId={outlet}"))
+            .RootElement.GetProperty("entries").GetArrayLength();
+        Assert.Equal((2,0),(await TaxEntriesAt(north),await TaxEntriesAt(south)));
+
+        // The setup page saves everything at once. Only what differs is an entry.
+        object Setup(string opens,string? closed)=>new {tradingName="Settings Test",city="Pune",outletName="North",gstScheme="regular",taxMode="inclusive",
+            currency="INR",timezone="Asia/Kolkata",openTime=opens,closeTime="22:00",closures=closed is null?[]:new[]{new {closedOn=closed,reason="Holi"}}};
+        await Save(HttpMethod.Put,"setup/outlet",Setup("10:00","2027-03-22"));
+        Assert.Contains("opening_hours.changed|North|-",await New());
+        await Save(HttpMethod.Put,"setup/outlet",Setup("11:00","2027-03-22"));
+        Assert.Equal(["opening_hours.changed|North|-"],await New());
+        Assert.Equal("[\"10:00 to 22:00\", \"11:00 to 22:00\"]",await Change("opening_hours.changed","monday"));
+        await Save(HttpMethod.Put,"setup/outlet",Setup("11:00",null));
+        Assert.Equal(["closed_day.removed|North|2027-03-22"],await New());
+
+        // Restaurant-wide settings
+        await Save(HttpMethod.Put,"billing-rules",new {roundToRupee=true,cashierDiscountLimitBps=1000,cashierDiscountCapMinor=20000});
+        await Save(HttpMethod.Put,"loyalty-rules",new {enabled=true,spendPerPointMinor=20000,pointValueMinor=100,minRedeemPoints=50,maxRedeemBps=5000});
+        await Save(HttpMethod.Put,"payment-preferences",new {cash=true,upi=false,debitCard=true,creditCard=true});
+        await Save(HttpMethod.Put,"receipt-preferences",new {paperWidth=58,footer="Come again",showPayment=true});
+        Assert.Equal(["bill_rules.changed|-|-","loyalty.changed|-|-","payment_methods.changed|-|-","receipt.changed|-|-"],await New());
+
+        // Coupons, tags and the floor
+        var coupon=(await Save(HttpMethod.Post,"billing/coupons",new {code="DIWALI10",kind="percentage",value=1000,minSubtotalMinor=50000})).GetProperty("id").GetGuid();
+        await Save(HttpMethod.Post,$"billing/coupons/{coupon}/disable");
+        var customerTag=(await Save(HttpMethod.Post,"customer-tags",new {name="Regular",kind="general"})).GetProperty("id").GetGuid();
+        await Save(HttpMethod.Put,$"customer-tags/{customerTag}/discount",new {kind="percentage",value=500,minSubtotalMinor=0});
+        var floor=await Save(HttpMethod.Post,"dining/areas",new {name="Hall"});
+        var area=floor.GetProperty("areas")[0].GetProperty("id").GetGuid();
+        floor=await Save(HttpMethod.Post,"dining/tables",new {areaId=area,label="T1",seats=4});
+        var table=floor.GetProperty("areas")[0].GetProperty("tables")[0].GetProperty("id").GetGuid();
+        await Save(HttpMethod.Put,"dining/qr",new {enabled=true});
+        await Save(HttpMethod.Post,"dining/qr/codes");
+        await Save(HttpMethod.Post,$"dining/qr/tables/{table}/replace");
+        await Save(HttpMethod.Put,"live-tables/customer-capture",new {mode="off"});
+        Assert.Equal(["coupon.added|North|DIWALI10","coupon.changed|North|DIWALI10","customer_tag.added|-|Regular","customer_tag.changed|-|Regular",
+            "dining_area.added|North|Hall","dining_table.added|North|T1","qr_ordering.added|North|-","qr_code.replaced|North|T1","outlet.changed|North|North"],await New());
+
+        Assert.Equal("[null, 500]",await Change("customer_tag.changed","discount_bps"));
+
+        // Around the app: nobody is named, and the last person to use the app is not blamed.
+        await Sql("UPDATE public.menu_items SET base_price=1 WHERE id=@item",("item",item));
+        Assert.Equal(["dish.changed|-|Paneer Tikka"],await New("database"));
+
+        await Save(HttpMethod.Post,"outlets",new {name="East"});
+        await Save(HttpMethod.Delete,$"menu/items/{item}");
+        await Save(HttpMethod.Delete,$"kitchen-stations/{station}");
+        Assert.Equal(["outlet.added|East|East","dish.removed|-|Paneer Tikka","kitchen_station.removed|North|Tandoor"],await New());
     }
 }

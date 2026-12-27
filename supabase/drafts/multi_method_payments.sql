@@ -79,4 +79,12 @@ BEGIN
    EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC,anon,authenticated',relation_name);
  END LOOP;
 END $secure$;
+-- The settings changes here go to the activity log when that update is already in.
+DO $audit$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_settings_audit()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_settings_audit();
+    END IF;
+END;
+$audit$;
 COMMIT;

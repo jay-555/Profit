@@ -14,7 +14,7 @@ namespace HospitalityOS.Api.Controllers;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AuditLogController(IAuditLogRepository log, ITenantContext tenant, ICurrentUserService user) : ControllerBase
 {
-    private static readonly string[] Categories = ["sign_in", "team", "customers", "platform", "log"];
+    private static readonly string[] Categories = ["sign_in", "team", "customers", "menu", "settings", "platform", "log"];
 
     public sealed class Filters
     {

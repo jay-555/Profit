@@ -65,6 +65,7 @@ public sealed partial class BillingRepository
             if(change is not null)
             {
                 if(!setup || !change.Valid) return new(BillingOutcome.Invalid);
+                await tx.NameActorAsync(ct);
                 await LiveDiningRepository.LockOutlet(tx.Connection!,tx,s.TenantId,s.OutletId,s.ActorId,ct);
                 var current=await PolicyAsync(tx,s,ct);
                 if(current.Version!=change.Version) return new(BillingOutcome.Conflict);

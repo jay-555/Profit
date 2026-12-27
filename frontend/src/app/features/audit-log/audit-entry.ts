@@ -1,10 +1,11 @@
 import { Permission, ROLE_LABELS } from '../../core/models/rbac.models';
 import { permissionLabel } from '../../core/tenant/tenant-roles.service';
+import { changesOf } from './audit-changes';
 
 export interface AuditEntry {
   id: number; at: string; category: string; action: string;
   tenantId: string | null; tenantName: string | null; outletId: string | null; outletName: string | null;
-  actorKind: 'member' | 'platform' | 'database'; actorId: string | null; actorName: string | null; actorRole: string | null;
+  actorKind: 'member' | 'platform' | 'system' | 'database'; actorId: string | null; actorName: string | null; actorRole: string | null;
   subjectId: string | null; subjectName: string | null;
   details: Record<string, unknown>; reason: string | null; device: string | null; imported: boolean;
 }
@@ -13,6 +14,8 @@ export const CATEGORIES = [
   { key: 'sign_in', name: 'Sign-ins' },
   { key: 'team', name: 'Team and roles' },
   { key: 'customers', name: 'Customer data' },
+  { key: 'menu', name: 'Menu and prices' },
+  { key: 'settings', name: 'Settings' },
   { key: 'platform', name: 'Platform team' },
   { key: 'log', name: 'Opening this log' }
 ];
@@ -69,6 +72,16 @@ const WHAT: Record<string, string> = {
   'log.viewed': 'Activity log viewed'
 };
 
+// Menu and settings actions are the thing and then what happened to it.
+const THINGS: Record<string, string> = {
+  menu_category: 'Menu category', kitchen_station: 'Kitchen station', dish: 'Dish', dish_size: 'Dish size', addon_group: 'Add-on group',
+  addon: 'Add-on', outlet_dish: 'Dish settings at one outlet', outlet_size: 'Size price at one outlet', outlet_addon: 'Add-on price at one outlet',
+  outlet: 'Outlet', opening_hours: 'Opening hours', closed_day: 'Closed day', tax: 'GST rate', coupon: 'Coupon', customer_tag: 'Customer tag',
+  dining_area: 'Dining area', dining_table: 'Table', qr_ordering: 'QR ordering', qr_code: 'Table QR code', online_payment: 'Outlet payment settings',
+  payment_account: 'Payment account', payment_methods: 'Payment methods', receipt: 'Printed bill', bill_rules: 'Bill rules',
+  loyalty: 'Loyalty rules', restaurant_details: 'Restaurant details'
+};
+
 const METHODS = new Map([
   ['pin', 'Employee ID and PIN'], ['till', 'Shared till'], ['password', 'Email and password'], ['approval', 'Approval PIN'],
   ['account', 'Passkey or account']
@@ -80,18 +93,20 @@ const NAMES: Record<string, string> = {
 
 /** Ids and counters that mean nothing on screen, or that the entry already shows another way. */
 const HIDDEN = new Set(['id', 'key', 'userId', 'memberId', 'roleId', 'outletId', 'version', 'revision', 'changed', 'isSystem',
-  'previousRole', 'previous', 'permission', 'allowed', 'from', 'to', 'customerId', 'reportedByApp']);
+  'previousRole', 'previous', 'permission', 'allowed', 'from', 'to', 'customerId', 'reportedByApp', 'changes']);
 
 const sentence = (text: string) => { const words = text.replace(/[._]/g, ' ').trim(); return words.charAt(0).toUpperCase() + words.slice(1); };
 export const roleName = (role: unknown) => ROLE_LABELS[role as keyof typeof ROLE_LABELS] ?? sentence(String(role));
 const permissions = (keys: unknown[]) => keys.map(key => permissionLabel(key as Permission)).join(', ');
 
 export function whatHappened(entry: AuditEntry): string {
-  return WHAT[entry.action] ?? sentence(entry.action);
+  const [thing, verb] = entry.action.split('.');
+  return WHAT[entry.action] ?? (THINGS[thing] ? `${THINGS[thing]} ${verb}` : sentence(entry.action));
 }
 
 export function whoDidIt(entry: AuditEntry): string {
   if (entry.actorKind === 'database') return 'Direct database change';
+  if (entry.actorKind === 'system') return 'Done automatically by the app';
   if (entry.actorName) return entry.actorName;
   return entry.actorKind === 'platform' ? 'Platform team' : 'Someone no longer on record';
 }
@@ -101,11 +116,18 @@ export function needsAttention(entry: AuditEntry): boolean {
   return /wrong|locked/.test(entry.action) || entry.actorKind === 'database';
 }
 
+/** The first change, so a new price can be read without opening the entry. */
+export function firstChange(entry: AuditEntry): string {
+  if (/\.(added|removed)$/.test(entry.action)) return '';
+  const [first, ...others] = changesOf(entry.action, entry.details);
+  return first ? `${first.name}: ${first.value}${others.length ? ` (and ${others.length} more)` : ''}` : '';
+}
+
 /** The entry's old and new values and other facts, in plain words. */
 export function facts(entry: AuditEntry): { name: string; value: string }[] {
   // One older entry type was saved with capitalised names.
   const d = Object.fromEntries(Object.entries(entry.details ?? {}).map(([key, value]) => [key.charAt(0).toLowerCase() + key.slice(1), value]));
-  const rows: { name: string; value: string }[] = [];
+  const rows = changesOf(entry.action, entry.details);
   const add = (name: string, value: string) => { if (value) rows.push({ name, value }); };
 
   if (d['previousRole'] && d['role'] && d['previousRole'] !== d['role']) {

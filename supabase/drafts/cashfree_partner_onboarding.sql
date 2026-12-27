@@ -23,3 +23,12 @@ CREATE TABLE IF NOT EXISTS public.cashfree_partner_merchants (
 
 ALTER TABLE public.cashfree_partner_merchants ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.cashfree_partner_merchants FROM PUBLIC, anon, authenticated;
+
+-- Its changes go to the activity log when that update is already in.
+DO $audit$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_settings_audit()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_settings_audit();
+    END IF;
+END;
+$audit$;

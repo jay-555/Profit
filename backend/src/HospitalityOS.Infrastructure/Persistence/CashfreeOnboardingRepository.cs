@@ -9,7 +9,7 @@ public sealed class CashfreeOnboardingRepository(IDbConnectionFactory dbConnecti
         string? previousMerchantId, CancellationToken ct)
     {
         await using var conn = await dbConnectionFactory.OpenConnectionAsync(ct);
-        await using var tx = await conn.BeginTransactionAsync(ct);
+        await using var tx = await conn.BeginNamedTransactionAsync(ct);
         await CashfreeLinkGuard.CheckAsync(tx, tenantId, merchantId, false, ct);
         await using var cmd = new NpgsqlCommand("""
             INSERT INTO public.cashfree_partner_merchants AS m
@@ -65,6 +65,7 @@ public sealed class CashfreeOnboardingRepository(IDbConnectionFactory dbConnecti
         CancellationToken ct)
     {
         await using var conn = await dbConnectionFactory.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginNamedTransactionAsync(ct);
         await using var cmd = new NpgsqlCommand("""
             INSERT INTO public.cashfree_partner_merchants (
                 id, tenant_id, environment, merchant_id, onboarding_status, lease_until, created_by
@@ -79,7 +80,7 @@ public sealed class CashfreeOnboardingRepository(IDbConnectionFactory dbConnecti
                   AND (public.cashfree_partner_merchants.lease_until IS NULL
                        OR public.cashfree_partner_merchants.lease_until < now())
             RETURNING id, tenant_id, environment, merchant_id, onboarding_status, raw_status, last_synced_at;
-            """, conn);
+            """, conn, tx);
         cmd.Parameters.AddWithValue("id", Guid.NewGuid());
         cmd.Parameters.AddWithValue("tenantId", tenantId);
         cmd.Parameters.AddWithValue("environment", environment);
@@ -91,7 +92,10 @@ public sealed class CashfreeOnboardingRepository(IDbConnectionFactory dbConnecti
         {
             if (await reader.ReadAsync(ct))
             {
-                return ReadRecord(reader);
+                var leased = ReadRecord(reader);
+                await reader.DisposeAsync();
+                await tx.CommitAsync(ct);
+                return leased;
             }
         }
 
@@ -105,16 +109,18 @@ public sealed class CashfreeOnboardingRepository(IDbConnectionFactory dbConnecti
     public async Task ReleaseCreationLeaseAsync(Guid tenantId, string environment, CancellationToken ct)
     {
         await using var conn = await dbConnectionFactory.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginNamedTransactionAsync(ct);
         await using var cmd = new NpgsqlCommand("""
             DELETE FROM public.cashfree_partner_merchants
             WHERE tenant_id = @tenantId
               AND environment = @environment
               AND onboarding_status = @creating;
-            """, conn);
+            """, conn, tx);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
         cmd.Parameters.AddWithValue("environment", environment);
         cmd.Parameters.AddWithValue("creating", CashfreeOnboardingStatuses.Creating);
         await cmd.ExecuteNonQueryAsync(ct);
+        await tx.CommitAsync(ct);
     }
 
     public async Task<CashfreeMerchantRecord> SaveSyncedStatusAsync(
@@ -126,6 +132,7 @@ public sealed class CashfreeOnboardingRepository(IDbConnectionFactory dbConnecti
         CancellationToken ct)
     {
         await using var conn = await dbConnectionFactory.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginNamedTransactionAsync(ct);
         await using var cmd = new NpgsqlCommand("""
             UPDATE public.cashfree_partner_merchants
             SET merchant_id = @merchantId,
@@ -137,7 +144,7 @@ public sealed class CashfreeOnboardingRepository(IDbConnectionFactory dbConnecti
             WHERE tenant_id = @tenantId AND environment = @environment
               AND (merchant_id = @merchantId OR onboarding_status = 'creating')
             RETURNING id, tenant_id, environment, merchant_id, onboarding_status, raw_status, last_synced_at;
-            """, conn);
+            """, conn, tx);
         cmd.Parameters.AddWithValue("tenantId", tenantId);
         cmd.Parameters.AddWithValue("environment", environment);
         cmd.Parameters.AddWithValue("merchantId", merchantId);
@@ -149,7 +156,10 @@ public sealed class CashfreeOnboardingRepository(IDbConnectionFactory dbConnecti
         {
             throw CashfreeLinkGuard.Conflict();
         }
-        return ReadRecord(reader);
+        var synced = ReadRecord(reader);
+        await reader.DisposeAsync();
+        await tx.CommitAsync(ct);
+        return synced;
     }
 
     private static CashfreeMerchantRecord ReadRecord(NpgsqlDataReader reader) =>

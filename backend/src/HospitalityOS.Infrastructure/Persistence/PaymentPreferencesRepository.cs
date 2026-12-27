@@ -23,7 +23,8 @@ public sealed class PaymentPreferencesRepository(IConfiguration configuration) :
         var sql = preferences is null
             ? $"SELECT {columns} FROM public.tenants WHERE id = @tenantId"
             : $"UPDATE public.tenants SET payment_cash = @cash, payment_upi = @upi, payment_debit_card = @debit, payment_credit_card = @credit, updated_at = now() WHERE id = @tenantId RETURNING {columns}";
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var transaction = preferences is null ? null : await connection.BeginNamedTransactionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("tenantId", tenantId);
         if (preferences is not null)
         {
@@ -33,8 +34,11 @@ public sealed class PaymentPreferencesRepository(IConfiguration configuration) :
             command.Parameters.AddWithValue("credit", preferences.CreditCard);
         }
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken)
+        var saved = await reader.ReadAsync(cancellationToken)
             ? new PaymentPreferences(reader.GetBoolean(0), reader.GetBoolean(1), reader.GetBoolean(2), reader.GetBoolean(3))
             : null;
+        await reader.DisposeAsync();
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+        return saved;
     }
 }

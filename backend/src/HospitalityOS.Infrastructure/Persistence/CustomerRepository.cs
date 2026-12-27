@@ -18,7 +18,7 @@ public sealed class CustomerRepository(IConfiguration configuration) : ICustomer
         {
             await using var connection = Connection();
             await connection.OpenAsync(ct);
-            await using var transaction = await connection.BeginTransactionAsync(ct);
+            await using var transaction = await (write ? connection.BeginNamedTransactionAsync(ct) : connection.BeginTransactionAsync(ct).AsTask());
             await LiveDiningRepository.Authorize(connection, transaction, tenant, outlet, actor, permission, ct);
             var result = await work(connection, transaction);
             if (write && result.StatusCode is >= 200 and < 300) await transaction.CommitAsync(ct);

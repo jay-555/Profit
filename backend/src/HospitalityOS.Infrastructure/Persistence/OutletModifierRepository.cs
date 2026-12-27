@@ -15,7 +15,7 @@ public sealed class OutletModifierRepository(IConfiguration configuration):IOutl
         if(option==Guid.Empty||!OutletVariantRules.ValidPrice(price))return new(400,Error:"Invalid option or price.");
         try{
             await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
-            await c.OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
+            await c.OpenAsync(ct);await using var tx=await c.BeginNamedTransactionAsync(ct);
             await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.TenantManage,ct);
             if(write){await CatalogTransactionLock.Acquire(c,tx,tenant,ct);await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);}
             NpgsqlCommand Sql(string sql){

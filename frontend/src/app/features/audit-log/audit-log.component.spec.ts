@@ -4,7 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { PermissionService } from '../../core/auth/permission.service';
 import { AuditLogComponent } from './audit-log.component';
-import { AuditEntry, facts, needsAttention, whatHappened, whoDidIt } from './audit-entry';
+import { AuditEntry, facts, firstChange, needsAttention, whatHappened, whoDidIt } from './audit-entry';
 
 function entry(over: Partial<AuditEntry> = {}): AuditEntry {
   return {
@@ -147,6 +147,17 @@ describe('AuditLogComponent', () => {
     expect(page().querySelectorAll('li').length).toBe(0);
   });
 
+  it('shows both prices of a dish without opening the entry, and the rest inside it', async () => {
+    open();
+    filters().flush(options);
+    list().flush({ entries: [entry({ category: 'menu', action: 'dish.changed', subjectId: 'dish-1', subjectName: 'Paneer Tikka',
+      details: { changes: { base_price: [180, 200], is_available: [true, false] } } })], next: null });
+    await settle();
+    expect(page().querySelector('summary')!.textContent).toContain('Dish changed: Paneer Tikka');
+    expect(page().querySelector('summary .change')!.textContent).toBe('Price: ₹180 before, ₹200 now (and 1 more)');
+    expect(page().querySelector('dl')!.textContent).toContain('Availableyes before, no now');
+  });
+
   it('links a customer to their profile only for people who may open it', async () => {
     const viewed = entry({ category: 'customers', action: 'customer.viewed', subjectId: null, subjectName: null, details: { customerId: 'c0ffee00-1' } });
     open();
@@ -162,6 +173,35 @@ describe('AuditLogComponent', () => {
     await settle();
     expect(page().querySelector('dd a')).toBeNull();
     expect(text()).toContain('Record c0ffee00');
+  });
+});
+
+describe('menu and settings entries', () => {
+  const change = (action: string, changes: Record<string, unknown>) => entry({ category: 'settings', action, details: { changes } });
+  const lines = (over: AuditEntry) => facts(over).map(fact => `${fact.name}: ${fact.value}`);
+
+  it('writes rates, amounts and choices the way the settings pages do', () => {
+    expect(lines(change('tax.changed', { cgst_bps: [250, 900], treatment: ['exempt', 'intra_state'] })))
+      .toEqual(['CGST: 2.5% before, 9% now', 'GST treatment: exempt before, intra state now']);
+    expect(lines(change('bill_rules.changed', { cashier_discount_cap_minor: [null, 20050] }))).toEqual(['Largest cashier discount amount: none before, ₹200.50 now']);
+    expect(lines(change('coupon.added', { code: [null, 'TEN'], discount_bps: [null, 1000], active: [null, true] })))
+      .toEqual(['Code: TEN', 'Discount: 10%', 'Active: yes']);
+    expect(lines(change('dish.removed', { base_price: [180, null], description: [null, null], photo: ['abc', null] }))).toEqual(['Price: ₹180', 'Photo: removed']);
+    expect(lines(change('online_payment.changed', { DebitCard: [false, true] }))).toEqual(['Debit card: no before, yes now']);
+  });
+
+  it('shows one line when the whole week has the same hours, and days in order otherwise', () => {
+    const both = ['10:00 to 22:00', '11:00 to 22:00'];
+    const week = Object.fromEntries(['friday', 'monday', 'saturday', 'sunday', 'thursday', 'tuesday', 'wednesday'].map(day => [day, both]));
+    expect(lines(change('opening_hours.changed', week))).toEqual(['Every day: 10:00 to 22:00 before, 11:00 to 22:00 now']);
+    expect(lines(change('opening_hours.changed', { friday: both, monday: both })).map(line => line.split(':')[0])).toEqual(['Monday', 'Friday']);
+  });
+
+  it('names each kind of change, and the app when it acts on its own', () => {
+    expect(whatHappened(change('outlet_size.removed', {}))).toBe('Size price at one outlet removed');
+    expect(whatHappened(change('dish.archived', {}))).toBe('Dish archived');
+    expect(whoDidIt(entry({ actorKind: 'system', actorName: null }))).toBe('Done automatically by the app');
+    expect(firstChange(change('dish.added', { base_price: [null, 180] }))).toBe('');
   });
 });
 

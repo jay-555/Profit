@@ -379,7 +379,7 @@ public sealed partial class LiveDiningRepository
         {
             await using var connection = Connection();
             await connection.OpenAsync(ct);
-            await using var transaction = await connection.BeginTransactionAsync(ct);
+            await using var transaction = await connection.BeginNamedTransactionAsync(ct);
             await Authorize(connection, transaction, tenant, outlet, actor, Permissions.TenantManage, ct);
             await using var command = Command(connection, transaction,
                 "UPDATE public.outlets SET customer_capture = @mode WHERE id = @outlet AND tenant_id = @tenant", tenant, outlet, actor);
