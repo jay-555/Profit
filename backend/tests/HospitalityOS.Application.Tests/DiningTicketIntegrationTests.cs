@@ -273,6 +273,37 @@ public sealed class DiningTicketIntegrationTests
             await Assert.ThrowsAsync<LiveDiningAccessException>(()=>tickets.TicketAsync(tenant,outlet,Guid.NewGuid(),session,ct));
             await Assert.ThrowsAsync<LiveDiningAccessException>(()=>Send(new(Guid.NewGuid(),[Line(naan,1)],null,false),Guid.NewGuid()));
 
+            // Someone deletes another station while a round is sent: the send neither waits for them nor is refused.
+            await using(var editor=new NpgsqlConnection(connection)){
+                await editor.OpenAsync(ct);
+                async Task Station(NpgsqlTransaction edit,string sql,Guid station){
+                    await using var cmd=new NpgsqlCommand(sql,editor,edit);cmd.Parameters.AddWithValue("s",station);
+                    await cmd.ExecuteNonQueryAsync(ct);
+                }
+                await using(var edit=await editor.BeginTransactionAsync(ct)){
+                    await Station(edit,"UPDATE public.kitchen_stations SET sort_order=9 WHERE id=@s",idle);
+                    var during=Send(new(Guid.NewGuid(),[Line(naan,1)],null,false));
+                    await Task.WhenAny(during,Task.Delay(TimeSpan.FromSeconds(5),ct));
+                    await Station(edit,"DELETE FROM public.kitchen_stations WHERE id=@s",idle);
+                    await edit.CommitAsync(ct);
+                    var sentDuring=await during;
+                    Assert.True(sentDuring.StatusCode==201,sentDuring.Error);
+                }
+                // The dish's own station is being closed: the send waits for that change and then follows it.
+                await using(var edit=await editor.BeginTransactionAsync(ct)){
+                    await Station(edit,"UPDATE public.kitchen_stations SET is_active=false WHERE id=@s",hot);
+                    var closing=Send(new(Guid.NewGuid(),[Line(naan,1)],null,false));
+                    while((long)(await Sql("SELECT count(*) FROM pg_stat_activity WHERE @pid=ANY(pg_blocking_pids(pid))",("pid",editor.ProcessID)))! == 0L){
+                        Assert.False(closing.IsCompleted);
+                        await Task.Delay(20,ct);
+                    }
+                    await edit.CommitAsync(ct);
+                    var refused=await closing;
+                    Assert.Equal((409,"no_station"),(refused.StatusCode,refused.Code));
+                    await Sql("UPDATE public.kitchen_stations SET is_active=true WHERE id=@s",("s",hot));
+                }
+            }
+
             // Once billing has started, sending is refused with a clear code.
             await Sql("UPDATE public.restaurant_orders SET status='completed' WHERE id=@id",("id",first.RoundId));
             var billed=await Send(new(Guid.NewGuid(),[Line(naan,1)],null,false));

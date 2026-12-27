@@ -90,8 +90,9 @@ public sealed class GuestOrderDeskIntegrationTests
             Assert.True(await MarkedInKitchen(first));
             Assert.True(Assert.Single((await new KotPrintRepository(configuration).QueueAsync(tenant, outlet, owner, 10, ct)).Slips!).GuestQr);
             var typed = Guid.NewGuid();
-            Assert.Equal(201, (await ((IDiningTicketRepository)desk).SendRoundAsync(tenant, outlet, owner, visit,
-                new(typed, [new(Guid.NewGuid(), dal, null, [], 1, null)], 240m, false), ct)).StatusCode);
+            var typedRound = await ((IDiningTicketRepository)desk).SendRoundAsync(tenant, outlet, owner, visit,
+                new(typed, [new(Guid.NewGuid(), dal, null, [], 1, null)], 240m, false), ct);
+            Assert.True(typedRound.StatusCode == 201, typedRound.Error);
             Assert.False(await MarkedInKitchen(typed));
             Assert.Empty((await desk.WaitingAsync(tenant, outlet, owner, ct)).Orders);
             Assert.Equal("already_accepted", (await desk.DeclineAsync(tenant, outlet, owner, first, "Too late", ct)).Code);
