@@ -1876,7 +1876,18 @@ html {
   scrollbar-color: var(--border-hairline) transparent;
 }
 .restaurant-shell .platform-nav:hover { scrollbar-color: var(--border-control) transparent; }
-.restaurant-shell.platform-shell.is-rail .platform-nav { width: 56px; padding: 4px 6px; scrollbar-width: none; }
+.restaurant-shell.platform-shell.is-rail .platform-nav {
+  /* Center the icons horizontally, but keep the first link reachable when the list overflows. */
+  justify-content: flex-start;
+  align-items: center;
+  width: 56px;
+  padding: 4px 6px;
+  scrollbar-width: none;
+}
+.restaurant-shell.is-rail .platform-nav > * { flex-shrink: 0; }
+.restaurant-shell.is-rail .platform-nav-section { align-self: stretch; }
+.restaurant-shell.is-rail .platform-nav-section:first-child { display: none; }
+.restaurant-shell.is-rail .sidebar-edge { top: 15px; }
 .restaurant-shell.platform-shell.is-rail .platform-nav::-webkit-scrollbar { display: none; }
 
 /* The fades only appear when a link is out of view on that side. */
