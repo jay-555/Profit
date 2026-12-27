@@ -283,6 +283,22 @@ public sealed class MenuRepository : IMenuRepository
         return updated;
     }
 
+    public async Task<int> CountDishesAtStationAsync(
+        Guid tenantId,
+        Guid stationId,
+        CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            SELECT count(*)::int FROM public.menu_items
+            WHERE tenant_id = @tenantId AND station_id = @stationId AND archived_at IS NULL;
+            """;
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection);
+        cmd.Parameters.AddWithValue("tenantId", tenantId);
+        cmd.Parameters.AddWithValue("stationId", stationId);
+        return (int)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+    }
+
     public async Task<bool> DeleteKitchenStationAsync(
         Guid tenantId,
         Guid stationId,
@@ -1367,7 +1383,7 @@ public sealed class MenuRepository : IMenuRepository
             var overrides = overridesByItem.GetValueOrDefault(r.Id, []);
             var ov = outletIdFilter is Guid oid ? overrides.FirstOrDefault(o => o.OutletId == oid) : null;
             var effectivePrice = ov?.PriceOverride ?? r.BasePrice;
-            var effectiveAvailable = ov is null ? r.IsAvailable : (ov.IsEnabled && ov.IsAvailable);
+            var effectiveAvailable = r.IsAvailable && (ov is null || (ov.IsEnabled && ov.IsAvailable));
 
             return new MenuItemDto(
                 r.Id, r.TenantId, r.CategoryId, r.CategoryName, r.StationId, r.StationName,

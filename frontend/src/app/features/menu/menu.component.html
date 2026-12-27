@@ -169,6 +169,8 @@
                   }
                   @if (item.archivedAt) {
                     <small class="book-muted">(Archived)</small>
+                  } @else if (store.lacksTaxRule(item)) {
+                    <span class="sa-pill is-suspended" title="Bills with this dish fail until its tax category has a rule.">No tax rule</span>
                   }
                 </div>
                 @if (item.modifierGroups.length > 0) {
@@ -176,7 +178,11 @@
                 }
               </td>
               <td>{{ item.categoryName }}</td>
-              <td>{{ item.stationName || '—' }}</td>
+              <td>
+                @if (item.stationName) { {{ item.stationName }} } @else {
+                  <span class="sa-pill is-suspended" title="Orders with this dish are refused until it has a station.">No station</span>
+                }
+              </td>
               <td>{{ item.prepTimeMinutes }} min</td>
               <td>{{ item.variants.length > 0 ? item.variants.length + ' variant(s)' : 'Single' }}</td>
               <td>
@@ -243,6 +249,8 @@
                 </span>
                 @if (item.shortCode) { <span class="sa-pill">{{ item.shortCode }}</span> }
                 @if (item.isBestseller) { <span class="sa-pill">Bestseller</span> }
+                @if (!item.stationName) { <span class="sa-pill is-suspended">No station</span> }
+                @if (!item.archivedAt && store.lacksTaxRule(item)) { <span class="sa-pill is-suspended">No tax rule</span> }
               </div>
               <span
                 class="sa-pill"
@@ -289,7 +297,7 @@
           {{ editingItemId() ? 'Edit Dish' : 'Add Dish' }}
         </h2>
         <div class="book-actions">
-          <button type="button" (click)="closeItemDrawer()">Close (Esc)</button>
+          <button type="button" (click)="requestCloseItemDrawer()">Close (Esc)</button>
         </div>
       </div>
 
@@ -312,13 +320,14 @@
             </select>
           </label>
           <label>
-            Kitchen Station
+            Kitchen Station *
             <select class="desk-input" [(ngModel)]="form.stationId" name="itemStation">
-              <option [ngValue]="null">None</option>
-              @for (st of store.stations(); track st.id) {
-                <option [ngValue]="st.id">{{ st.name }}</option>
+              <option [ngValue]="null">Choose a station</option>
+              @for (st of stationChoices(form.stationId); track st.id) {
+                <option [ngValue]="st.id">{{ st.name }}{{ st.outletId ? ' (' + outletNameById(st.outletId) + ')' : '' }}</option>
               }
             </select>
+            @if (stationWarning(form); as warning) { <small class="field-warning" role="status">{{ warning }}</small> }
           </label>
           <label>
             Short Code
@@ -347,7 +356,12 @@
           </label>
           <label>
             Tax Category
-            <input class="desk-input" [(ngModel)]="form.taxCategory" name="itemTax" placeholder="food" />
+            <select class="desk-input" [(ngModel)]="form.taxCategory" name="itemTax">
+              @for (name of taxCategoryChoices(form.taxCategory); track name) {
+                <option [ngValue]="name">{{ name }}</option>
+              }
+            </select>
+            @if (taxCategoryWarning(form); as warning) { <small class="field-warning" role="status">{{ warning }}</small> }
           </label>
         </div>
 
@@ -437,6 +451,9 @@
 
         <div class="nested-box">
           <strong>Per-Outlet Price &amp; 86 Overrides</strong>
+          @if (editingItemId() && store.selectedOutletId()) {
+            <p class="book-muted">Only the outlet you selected is shown. Other outlets keep their settings.</p>
+          }
           @if (store.outlets().length === 0) {
             <p class="book-muted">No outlets configured yet.</p>
           } @else {
@@ -465,7 +482,7 @@
         </div>
 
         <div class="desk-form-actions">
-          <button type="button" class="pill-btn" (click)="closeItemDrawer()">Cancel</button>
+          <button type="button" class="pill-btn" (click)="requestCloseItemDrawer()">Cancel</button>
           <button type="submit" class="book-primary" [disabled]="store.saving()">
             {{ store.saving() ? 'Saving...' : 'Save Dish' }}
           </button>

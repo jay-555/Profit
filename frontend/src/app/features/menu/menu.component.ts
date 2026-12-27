@@ -71,6 +71,9 @@ export class MenuComponent implements OnInit {
   readonly editingItemForm = signal<UpsertMenuItemRequest | null>(null);
   readonly formErrorMessage = signal<string | null>(null);
   readonly outletDrafts = signal<Record<string, OutletOverrideDraft>>({});
+  /** The form and outlet drafts as they were when the drawer opened. */
+  private openedForm = '';
+  private openedDrafts: Record<string, string> = {};
 
   readonly editingCategoryId = signal<string | null>(null);
   categoryForm: UpsertMenuCategoryRequest = {
@@ -89,10 +92,15 @@ export class MenuComponent implements OnInit {
     isActive: true
   };
 
-  @HostListener('document:keydown.escape')
-  onEscapeKey(): void {
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscapeKey(event?: Event): void {
+    if (this.confirmDialog.request()) {
+      return;
+    }
     if (this.editingItemForm()) {
-      this.closeItemDrawer();
+      // Otherwise the browser uses this same key press to dismiss the question that opens.
+      event?.preventDefault();
+      void this.requestCloseItemDrawer();
     } else if (this.categoryDrawerOpen()) {
       this.closeCategoryDrawer();
     } else if (this.outletsDrawerOpen()) {
@@ -111,7 +119,7 @@ export class MenuComponent implements OnInit {
     if (event.target !== event.currentTarget) {
       return;
     }
-    if (target === 'item') this.closeItemDrawer();
+    if (target === 'item') void this.requestCloseItemDrawer();
     if (target === 'category') this.closeCategoryDrawer();
     if (target === 'outlets') this.outletsDrawerOpen.set(false);
     if (target === 'logs') this.logsPanelItem.set(null);
@@ -160,7 +168,7 @@ export class MenuComponent implements OnInit {
     this.editingItemId.set(null);
     this.editingItemForm.set({
       categoryId: defaultCategoryId,
-      stationId: null,
+      stationId: this.onlyStationId(),
       name: '',
       shortCode: '',
       description: '',
@@ -182,6 +190,7 @@ export class MenuComponent implements OnInit {
       drafts[outlet.id] = { isEnabled: true, isAvailable: true, priceOverride: null };
     }
     this.outletDrafts.set(drafts);
+    this.rememberOpenedItem();
     this.focusDishName();
   }
 
@@ -232,16 +241,100 @@ export class MenuComponent implements OnInit {
     });
 
     const drafts: Record<string, OutletOverrideDraft> = {};
-    for (const outlet of this.store.outlets()) {
+    // With one outlet selected, only that outlet's settings were loaded.
+    const selectedOutletId = this.store.selectedOutletId();
+    for (const outlet of this.store.outlets().filter((o) => !selectedOutletId || o.id === selectedOutletId)) {
       const existing = item.outletOverrides.find((o) => o.outletId === outlet.id);
       drafts[outlet.id] = {
         isEnabled: existing?.isEnabled ?? true,
-        isAvailable: existing?.isAvailable ?? item.isAvailable,
+        isAvailable: existing?.isAvailable ?? true,
         priceOverride: existing?.priceOverride ?? null
       };
     }
     this.outletDrafts.set(drafts);
+    this.rememberOpenedItem();
     this.focusDishName();
+  }
+
+  private rememberOpenedItem(): void {
+    this.openedForm = JSON.stringify(this.editingItemForm());
+    this.openedDrafts = Object.fromEntries(
+      Object.entries(this.outletDrafts()).map(([outletId, draft]) => [outletId, JSON.stringify(draft)])
+    );
+  }
+
+  private changedOutletDrafts(): [string, OutletOverrideDraft][] {
+    return Object.entries(this.outletDrafts()).filter(
+      ([outletId, draft]) => JSON.stringify(draft) !== this.openedDrafts[outletId]
+    );
+  }
+
+  private hasUnsavedItemChanges(): boolean {
+    return JSON.stringify(this.editingItemForm()) !== this.openedForm || this.changedOutletDrafts().length > 0;
+  }
+
+  async requestCloseItemDrawer(): Promise<void> {
+    const form = this.editingItemForm();
+    if (this.hasUnsavedItemChanges()) {
+      const discard = await this.confirmDialog.ask({
+        title: this.editingItemId() ? 'Discard your changes?' : 'Discard this dish?',
+        message: 'What you entered has not been saved.',
+        confirmLabel: 'Discard',
+        cancelLabel: 'Keep editing',
+        tone: 'danger'
+      });
+      if (!discard || this.editingItemForm() !== form) return;
+    }
+    this.closeItemDrawer();
+  }
+
+  /** Stations a dish can be sent to, plus the one it already has. */
+  stationChoices(currentStationId: string | null | undefined): KitchenStation[] {
+    return this.store.stations().filter((s) => s.isActive || s.id === currentStationId);
+  }
+
+  private onlyStationId(): string | null {
+    const choices = this.stationChoices(null);
+    return choices.length === 1 ? choices[0].id : null;
+  }
+
+  stationWarning(form: UpsertMenuItemRequest): string | null {
+    if (this.stationChoices(form.stationId).length === 0) {
+      return 'No kitchen station exists yet. Orders with this dish are refused until you add one in Menu Settings.';
+    }
+    const station = this.store.stations().find((s) => s.id === form.stationId);
+    if (!station) return null;
+    if (!station.isActive) {
+      return `${station.name} is switched off. Orders with this dish are refused until you choose another station.`;
+    }
+    const elsewhere = station.outletId ? this.sellingOutletIds().filter((id) => id !== station.outletId) : [];
+    return elsewhere.length > 0
+      ? `This station is only at ${this.outletNameById(station.outletId)}. Orders with this dish are refused at ${this.outletNames(elsewhere)}.`
+      : null;
+  }
+
+  taxCategoryChoices(current: string | null | undefined): string[] {
+    const names = (this.store.taxCategories() ?? []).map((c) => c.name);
+    return [...new Set([...names, 'food', ...(current ? [current] : [])])].sort();
+  }
+
+  taxCategoryWarning(form: UpsertMenuItemRequest): string | null {
+    const outlets = this.store.outletsWithoutTaxRule(form.taxCategory || 'food', this.sellingOutletIds());
+    return outlets.length > 0
+      ? `No tax rule for this category at ${this.outletNames(outlets)}. Bills with this dish fail there until you add one in Setup, under Billing & Payments.`
+      : null;
+  }
+
+  /** Active outlets that the open form keeps the dish enabled at. */
+  private sellingOutletIds(): string[] {
+    const drafts = this.outletDrafts();
+    return this.store.outlets()
+      .filter((o) => o.isActive && drafts[o.id]?.isEnabled)
+      .map((o) => o.id);
+  }
+
+  private outletNames(outletIds: string[]): string {
+    return outletIds.map((id) => this.outletNameById(id)).join(', ');
   }
 
   closeItemDrawer(): void {
@@ -339,6 +432,9 @@ export class MenuComponent implements OnInit {
     if (!form.categoryId) {
       return 'Category is required.';
     }
+    if (!form.stationId && this.stationChoices(null).length > 0) {
+      return 'Choose a kitchen station. Orders with this dish are refused without one.';
+    }
     if (form.basePrice < 0 || form.costPrice < 0) {
       return 'Base price and cost price must be non-negative.';
     }
@@ -371,25 +467,19 @@ export class MenuComponent implements OnInit {
 
     this.formErrorMessage.set(null);
     const overrides: { outletId: string; request: UpsertOutletMenuItemRequest }[] = [];
-    for (const [outletId, draft] of Object.entries(this.outletDrafts())) {
-      const hasOverride =
-        !draft.isEnabled ||
-        draft.isAvailable !== form.isAvailable ||
-        (draft.priceOverride !== null && draft.priceOverride !== undefined);
-      if (hasOverride || this.editingItemId()) {
-        overrides.push({
-          outletId,
-          request: {
-            isEnabled: draft.isEnabled,
-            isAvailable: draft.isAvailable,
-            priceOverride:
-              draft.priceOverride === null || draft.priceOverride === undefined
-                ? null
-                : Number(draft.priceOverride),
-            reason: null
-          }
-        });
-      }
+    for (const [outletId, draft] of this.changedOutletDrafts()) {
+      overrides.push({
+        outletId,
+        request: {
+          isEnabled: draft.isEnabled,
+          isAvailable: draft.isAvailable,
+          priceOverride:
+            draft.priceOverride === null || draft.priceOverride === undefined
+              ? null
+              : Number(draft.priceOverride),
+          reason: null
+        }
+      });
     }
 
     const saved = await this.store.createOrUpdateItem(this.editingItemId(), form, overrides);
@@ -402,6 +492,13 @@ export class MenuComponent implements OnInit {
 
   async quickToggle86(item: MenuItem): Promise<void> {
     if (!this.store.canToggle86()) {
+      return;
+    }
+    if (this.store.isSoldOutEverywhere(item)) {
+      this.store.successMessage.set(null);
+      this.store.errorMessage.set(
+        `${item.name} is 86'd for all outlets, so it cannot be restored here. The owner can restore it from All Outlets.`
+      );
       return;
     }
     const nextAvailable = !this.store.effectiveAvailability(item);
@@ -509,7 +606,23 @@ export class MenuComponent implements OnInit {
   }
 
   async deleteStation(station: KitchenStation): Promise<void> {
-    if (!(await this.confirmDialog.ask({ title: `Delete station '${station.name}'?`, confirmLabel: 'Delete', tone: 'danger' }))) return;
-    await this.store.deleteStation(station.id);
+    const dishes = this.store.items().filter((item) => item.stationId === station.id && !item.archivedAt);
+    const confirmed = await this.confirmDialog.ask({
+      title: `Delete station '${station.name}'?`,
+      message: dishes.length > 0 ? this.stationInUseMessage(dishes) : undefined,
+      confirmLabel: dishes.length > 0 ? 'Delete anyway' : 'Delete',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
+    await this.store.deleteStation(station.id, dishes.length > 0);
+  }
+
+  private stationInUseMessage(dishes: MenuItem[]): string {
+    if (dishes.length === 1) {
+      return `${dishes[0].name} uses it. Orders with this dish are refused until you choose another station for it.`;
+    }
+    const named = dishes.slice(0, 2).map((dish) => dish.name).join(', ');
+    const examples = dishes.length > 2 ? `${named} and ${dishes.length - 2} more` : named;
+    return `${dishes.length} dishes use it (${examples}). Orders with them are refused until you choose another station for each.`;
   }
 }

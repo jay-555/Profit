@@ -343,6 +343,7 @@ public class InventoryServiceTests
         public Task<bool> KitchenStationNameExistsAsync(Guid t, Guid? o, string n, Guid? e = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<KitchenStationDto> CreateKitchenStationAsync(Guid t, UpsertKitchenStationRequest r, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<KitchenStationDto?> UpdateKitchenStationAsync(Guid t, Guid s, UpsertKitchenStationRequest r, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<int> CountDishesAtStationAsync(Guid t, Guid s, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<bool> DeleteKitchenStationAsync(Guid t, Guid s, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<MenuCategoryDto>> GetCategoriesAsync(Guid t, bool a = false, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuCategoryDto?> GetCategoryByIdAsync(Guid t, Guid c, CancellationToken ct = default) => throw new NotImplementedException();

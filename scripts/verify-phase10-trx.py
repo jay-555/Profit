@@ -29,6 +29,7 @@ required = {
     "TableTicketSendsRetriesAndRefusals",
     "SentItemsAreCancelledBillCorrectlyWithApproval",
     "OneBillCoversEveryKotOnTheTableThenIsPaidAndSettled",
+    "TableBillUsesTheTaxRulesSavedForTheOutlet",
     "WaiterLinksChangesAndRemovesTheCustomerAndTheBillKeepsACopy",
     "ManagerFindsACustomerSeesTheirHistoryAndEditsTheProfile",
     "ManagerTagsACustomerAndTheTicketShowsTheTagsAndAllergyNote",

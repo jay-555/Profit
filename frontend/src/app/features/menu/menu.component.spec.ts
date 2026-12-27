@@ -7,7 +7,8 @@ import { TenantSummary } from '../../core/models/tenant.models';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { MenuComponent } from './menu.component';
-import { MenuItem, Outlet } from './models/menu.models';
+import { ConfirmService } from '../../shared/ui/confirm.service';
+import { KitchenStation, MenuItem, MenuTaxCategory, Outlet } from './models/menu.models';
 
 describe('MenuComponent & MenuStore & RBAC', () => {
   const outletA: Outlet = {
@@ -15,6 +16,19 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     tenantId: 'tenant-1',
     name: 'Indiranagar',
     code: 'IND',
+    isActive: true,
+    createdAt: '2026-12-05T00:00:00Z',
+    updatedAt: '2026-12-05T00:00:00Z'
+  };
+
+  const outletB: Outlet = { ...outletA, id: 'outlet-2', name: 'Airport', code: 'AIR' };
+
+  const tandoor: KitchenStation = {
+    id: 'station-1',
+    tenantId: 'tenant-1',
+    outletId: null,
+    name: 'Tandoor',
+    sortOrder: 0,
     isActive: true,
     createdAt: '2026-12-05T00:00:00Z',
     updatedAt: '2026-12-05T00:00:00Z'
@@ -86,8 +100,14 @@ describe('MenuComponent & MenuStore & RBAC', () => {
       'setCategoryArchived',
       'toggleAvailability',
       'toggleOutletAvailability',
-      'getAvailabilityLogs'
+      'getAvailabilityLogs',
+      'getTaxCategories',
+      'createMenuItem',
+      'updateMenuItem',
+      'upsertOutletOverride',
+      'deleteKitchenStation'
     ]);
+    api.getTaxCategories.and.resolveTo([{ name: 'food', outletsWithoutRule: [] }]);
     api.getOutlets.and.resolveTo([outletA]);
     api.getKitchenStations.and.resolveTo([]);
     api.getCategories.and.resolveTo([
@@ -203,6 +223,173 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     expect(component.store.soldOutCount()).toBe(2);
   });
 
+  async function open(options: { stations?: KitchenStation[]; outlets?: Outlet[]; items?: MenuItem[]; tax?: MenuTaxCategory[] } = {}) {
+    const context = setup('owner');
+    if (options.stations) context.api.getKitchenStations.and.resolveTo(options.stations);
+    if (options.outlets) context.api.getOutlets.and.resolveTo(options.outlets);
+    if (options.items) context.api.getMenuItems.and.resolveTo(options.items);
+    if (options.tax) context.api.getTaxCategories.and.resolveTo(options.tax);
+    const ask = spyOn(TestBed.inject(ConfirmService), 'ask').and.resolveTo(false);
+    context.fixture.detectChanges();
+    await context.fixture.whenStable();
+    context.fixture.detectChanges();
+    const text = () => (context.fixture.nativeElement as HTMLElement).textContent ?? '';
+    return { ...context, ask, text };
+  }
+
+  it('shows a dish 86d for all outlets as sold out at an outlet and does not offer to restore it there', async () => {
+    const soldOut: MenuItem = {
+      ...vegDish,
+      isAvailable: false,
+      outletOverrides: [{ ...vegDish.outletOverrides[0], isAvailable: true }]
+    };
+    const { component, api } = await open({ items: [soldOut] });
+    const prompt = spyOn(window, 'prompt');
+    await component.store.setOutlet('outlet-1');
+    expect(component.store.effectiveAvailability(soldOut)).toBeFalse();
+
+    await component.quickToggle86(soldOut);
+    expect(component.store.errorMessage()).toContain("86'd for all outlets");
+    expect(prompt).not.toHaveBeenCalled();
+    expect(api.toggleOutletAvailability).not.toHaveBeenCalled();
+  });
+
+  it('asks before closing a dish form with changes and keeps the form when the answer is no', async () => {
+    const { component, ask } = await open();
+    component.openNewItemDrawer();
+    component.editingItemForm()!.name = 'Masala Dosa';
+
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    component.onEscapeKey(escape);
+    await Promise.resolve();
+    expect(escape.defaultPrevented).toBeTrue();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(component.editingItemForm()!.name).toBe('Masala Dosa');
+
+    ask.and.resolveTo(true);
+    await component.requestCloseItemDrawer();
+    expect(component.editingItemForm()).toBeNull();
+  });
+
+  it('asks before closing when only an outlet price changed, and closes an untouched form at once', async () => {
+    const { component, ask } = await open();
+    component.openEditItemDrawer(vegDish);
+    await component.requestCloseItemDrawer();
+    expect(ask).not.toHaveBeenCalled();
+    expect(component.editingItemForm()).toBeNull();
+
+    component.openEditItemDrawer(vegDish);
+    component.outletDrafts()['outlet-1'].priceOverride = 400;
+    await component.requestCloseItemDrawer();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(component.editingItemForm()).not.toBeNull();
+  });
+
+  it('leaves the open question alone when Escape is pressed again', async () => {
+    const { component, ask } = await open();
+    component.openNewItemDrawer();
+    component.editingItemForm()!.name = 'Masala Dosa';
+    ask.and.callThrough();
+    component.onEscapeKey();
+    component.onEscapeKey();
+    expect(ask).toHaveBeenCalledTimes(1);
+    TestBed.inject(ConfirmService).settle(false);
+  });
+
+  it('requires a kitchen station and picks the only one for a new dish', async () => {
+    const bar: KitchenStation = { ...tandoor, id: 'station-2', name: 'Bar' };
+    const { component, api } = await open({ stations: [tandoor, bar] });
+    component.openNewItemDrawer();
+    const form = component.editingItemForm()!;
+    expect(form.stationId).toBeNull();
+    form.name = 'Masala Dosa';
+    await component.saveItem();
+    expect(component.formErrorMessage()).toContain('Choose a kitchen station');
+    expect(api.createMenuItem).not.toHaveBeenCalled();
+
+    component.closeItemDrawer();
+    component.store.stations.set([tandoor, { ...bar, isActive: false }]);
+    component.openNewItemDrawer();
+    expect(component.editingItemForm()!.stationId).toBe('station-1');
+  });
+
+  it('warns about a missing station or one at another outlet', async () => {
+    const { component, text } = await open({ outlets: [outletA, outletB] });
+    expect(text()).toContain('No station');
+    component.openNewItemDrawer();
+    const form = component.editingItemForm()!;
+    expect(component.validateItemForm({ ...form, name: 'Tea' })).toBeNull();
+    expect(component.stationWarning(form)).toContain('No kitchen station exists yet');
+
+    component.store.stations.set([{ ...tandoor, outletId: 'outlet-1' }]);
+    form.stationId = 'station-1';
+    expect(component.stationWarning(form)).toContain('refused at Airport');
+    component.outletDrafts()['outlet-2'].isEnabled = false;
+    expect(component.stationWarning(form)).toBeNull();
+  });
+
+  it('names the dishes that use a station before deleting it', async () => {
+    const atTandoor = (id: string, name: string): MenuItem => ({ ...vegDish, id, name, stationId: 'station-1' });
+    const { component, api, ask } = await open({
+      stations: [tandoor],
+      items: [atTandoor('1', 'Naan'), atTandoor('2', 'Roti'), atTandoor('3', 'Kebab')]
+    });
+    api.deleteKitchenStation.and.resolveTo();
+    await component.deleteStation(tandoor);
+    expect(ask.calls.mostRecent().args[0].message).toContain('3 dishes use it (Naan, Roti and 1 more)');
+    expect(api.deleteKitchenStation).not.toHaveBeenCalled();
+
+    ask.and.resolveTo(true);
+    await component.deleteStation(tandoor);
+    expect(api.deleteKitchenStation).toHaveBeenCalledOnceWith('station-1', true);
+  });
+
+  it('offers known tax categories and names the outlets that cannot bill the chosen one', async () => {
+    const { component, fixture, text } = await open({
+      outlets: [outletA, outletB],
+      items: [{ ...vegDish, taxCategory: 'alcohol' }],
+      tax: [{ name: 'alcohol', outletsWithoutRule: ['outlet-1', 'outlet-2'] }, { name: 'food', outletsWithoutRule: ['outlet-2'] }]
+    });
+    expect(text()).toContain('No tax rule');
+    component.openNewItemDrawer();
+    fixture.detectChanges();
+    const options = [...(fixture.nativeElement as HTMLElement).querySelectorAll('select[name="itemTax"] option')];
+    expect(options.map((o) => o.textContent)).toEqual(['alcohol', 'food']);
+
+    const form = component.editingItemForm()!;
+    expect(component.taxCategoryWarning(form)).toContain('at Airport.');
+    component.outletDrafts()['outlet-2'].isEnabled = false;
+    expect(component.taxCategoryWarning(form)).toBeNull();
+    form.taxCategory = 'alcohol';
+    expect(component.taxCategoryWarning(form)).toContain('at Indiranagar.');
+  });
+
+  it('keeps the menu usable without tax warnings when the tax categories cannot be loaded', async () => {
+    const { api, component, text } = await open();
+    api.getTaxCategories.and.rejectWith(new Error('offline'));
+    await component.store.loadAll();
+    expect(component.store.loadError()).toBeNull();
+    expect(text()).not.toContain('No tax rule');
+    expect(component.taxCategoryChoices('food')).toEqual(['food']);
+  });
+
+  it('saves only the outlet settings that were changed', async () => {
+    const { component, api } = await open({ outlets: [outletA, outletB], stations: [tandoor] });
+    api.updateMenuItem.and.resolveTo(vegDish);
+    api.upsertOutletOverride.and.resolveTo(vegDish.outletOverrides[0]);
+    component.openEditItemDrawer({ ...vegDish, stationId: 'station-1' });
+    component.outletDrafts()['outlet-2'].priceOverride = 410;
+    await component.saveItem();
+    expect(api.upsertOutletOverride).toHaveBeenCalledOnceWith('item-1', 'outlet-2', {
+      isEnabled: true, isAvailable: true, priceOverride: 410, reason: null
+    });
+
+    // One outlet's view does not load the others' settings, so it must not show or save them.
+    await component.store.setOutlet('outlet-1');
+    component.openEditItemDrawer(vegDish);
+    expect(Object.keys(component.outletDrafts())).toEqual(['outlet-1']);
+  });
+
   it('validates Item Editor drawer inputs, computes food cost %, and closes on Escape', async () => {
     const { fixture, component } = setup('admin');
     fixture.detectChanges();
@@ -223,6 +410,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     await component.saveItem();
     expect(component.formErrorMessage()).toContain('Prep time');
 
+    form.prepTimeMinutes = vegDish.prepTimeMinutes;
     component.onEscapeKey();
     expect(component.editingItemForm()).toBeNull();
   });

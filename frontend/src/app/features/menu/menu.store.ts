@@ -9,6 +9,7 @@ import {
   MenuAvailabilityLog,
   MenuCategory,
   MenuItem,
+  MenuTaxCategory,
   Outlet,
   UpsertKitchenStationRequest,
   UpsertMenuCategoryRequest,
@@ -33,6 +34,8 @@ export class MenuStore {
   readonly stations = signal<KitchenStation[]>([]);
   readonly categories = signal<MenuCategory[]>([]);
   readonly items = signal<MenuItem[]>([]);
+  /** Null when the tax categories could not be loaded, so missing rules are unknown. */
+  readonly taxCategories = signal<MenuTaxCategory[] | null>(null);
   readonly availabilityLogs = signal<MenuAvailabilityLog[]>([]);
 
   readonly selectedOutletId = signal<string | null>(null);
@@ -121,7 +124,32 @@ export class MenuStore {
       return item.effectiveAvailable ?? item.isAvailable;
     }
     const override = item.outletOverrides.find((o) => o.outletId === outletId);
-    return override ? override.isEnabled && override.isAvailable : item.isAvailable;
+    return item.isAvailable && (!override || (override.isEnabled && override.isAvailable));
+  }
+
+  /** True when this outlet cannot restore the dish because it is 86'd for all outlets. */
+  isSoldOutEverywhere(item: MenuItem): boolean {
+    return this.selectedOutletId() !== null && !item.isAvailable;
+  }
+
+  /** Of the given outlets, those that cannot bill a dish with this tax category. */
+  outletsWithoutTaxRule(taxCategory: string, outletIds: string[]): string[] {
+    const known = this.taxCategories();
+    if (!known) {
+      return [];
+    }
+    const name = taxCategory.trim().toLowerCase();
+    const category = known.find((c) => c.name === name);
+    return category ? outletIds.filter((id) => category.outletsWithoutRule.includes(id)) : outletIds;
+  }
+
+  lacksTaxRule(item: MenuItem): boolean {
+    const selected = this.selectedOutletId();
+    const sellingOutlets = this.outlets()
+      .filter((o) => o.isActive && (!selected || o.id === selected))
+      .filter((o) => item.outletOverrides.find((ov) => ov.outletId === o.id)?.isEnabled !== false)
+      .map((o) => o.id);
+    return this.outletsWithoutTaxRule(item.taxCategory, sellingOutlets).length > 0;
   }
 
   async loadAll(): Promise<void> {
@@ -130,20 +158,23 @@ export class MenuStore {
     this.loadError.set(null);
     this.errorMessage.set(null);
     try {
-      const [outlets, stations, categories, items] = await Promise.all([
+      const [outlets, stations, categories, items, taxCategories] = await Promise.all([
         this.menuApi.getOutlets(),
         this.menuApi.getKitchenStations(),
         this.menuApi.getCategories(this.includeArchived()),
         this.menuApi.getMenuItems({
           outletId: this.selectedOutletId(),
           includeArchived: this.includeArchived()
-        })
+        }),
+        // The menu stays usable without them; only the missing tax rule warnings are lost.
+        this.menuApi.getTaxCategories().catch(() => null)
       ]);
       if (generation !== this.loadGeneration) return;
       this.outlets.set(outlets);
       this.stations.set(stations);
       this.categories.set(categories);
       this.items.set(items);
+      this.taxCategories.set(taxCategories);
     } catch (error) {
       if (generation === this.loadGeneration) this.loadError.set(extractApiErrorMessage(error));
     } finally {
@@ -331,9 +362,9 @@ export class MenuStore {
     return result === true;
   }
 
-  async deleteStation(stationId: string): Promise<boolean> {
+  async deleteStation(stationId: string, leaveDishesWithoutStation: boolean): Promise<boolean> {
     const result = await this.runMutation(async () => {
-      await this.menuApi.deleteKitchenStation(stationId);
+      await this.menuApi.deleteKitchenStation(stationId, leaveDishesWithoutStation);
       await this.loadAll();
       return true;
     });

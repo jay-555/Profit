@@ -34,6 +34,12 @@ export interface UpsertKitchenStationRequest {
   isActive: boolean;
 }
 
+/** A tax category a dish can use, with the outlets that have no approved tax rule for it. */
+export interface MenuTaxCategory {
+  name: string;
+  outletsWithoutRule: string[];
+}
+
 export interface MenuCategory {
   id: string;
   tenantId: string;

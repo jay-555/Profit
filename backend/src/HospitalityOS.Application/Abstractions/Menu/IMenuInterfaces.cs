@@ -15,6 +15,7 @@ public interface IMenuRepository
     Task<bool> KitchenStationNameExistsAsync(Guid tenantId, Guid? outletId, string name, Guid? excludeStationId = null, CancellationToken cancellationToken = default);
     Task<KitchenStationDto> CreateKitchenStationAsync(Guid tenantId, UpsertKitchenStationRequest request, CancellationToken cancellationToken = default);
     Task<KitchenStationDto?> UpdateKitchenStationAsync(Guid tenantId, Guid stationId, UpsertKitchenStationRequest request, CancellationToken cancellationToken = default);
+    Task<int> CountDishesAtStationAsync(Guid tenantId, Guid stationId, CancellationToken cancellationToken = default);
     Task<bool> DeleteKitchenStationAsync(Guid tenantId, Guid stationId, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<MenuCategoryDto>> GetCategoriesAsync(Guid tenantId, bool includeArchived = false, CancellationToken cancellationToken = default);
@@ -75,7 +76,7 @@ public interface IMenuService
     Task<IReadOnlyList<KitchenStationDto>> GetKitchenStationsAsync(Guid tenantId, Guid? outletId = null, CancellationToken cancellationToken = default);
     Task<MenuResult<KitchenStationDto>> CreateKitchenStationAsync(Guid tenantId, UpsertKitchenStationRequest request, CancellationToken cancellationToken = default);
     Task<MenuResult<KitchenStationDto>> UpdateKitchenStationAsync(Guid tenantId, Guid stationId, UpsertKitchenStationRequest request, CancellationToken cancellationToken = default);
-    Task<MenuResult<bool>> DeleteKitchenStationAsync(Guid tenantId, Guid stationId, CancellationToken cancellationToken = default);
+    Task<MenuResult<bool>> DeleteKitchenStationAsync(Guid tenantId, Guid stationId, bool leaveDishesWithoutStation = false, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<MenuCategoryDto>> GetCategoriesAsync(Guid tenantId, bool includeArchived = false, CancellationToken cancellationToken = default);
     Task<MenuResult<MenuCategoryDto>> CreateCategoryAsync(Guid tenantId, UpsertMenuCategoryRequest request, CancellationToken cancellationToken = default);

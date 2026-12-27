@@ -267,6 +267,52 @@ public class MenuServiceTests
     }
 
     [Fact]
+    public async Task GetMenuItems_ShowsADishAsSoldOutAtEveryOutlet_WhenItIs86dForAllOutlets()
+    {
+        var outlet = (await _service.CreateOutletAsync(_tenantId, new UpsertOutletRequest("Airport", "AIR"))).Data!;
+        var category = (await _service.CreateCategoryAsync(_tenantId, new UpsertMenuCategoryRequest("Grill"))).Data!;
+        var dish = (await _service.CreateMenuItemAsync(_tenantId, ValidItemRequest(category.Id))).Data!;
+        await _service.UpsertOutletMenuItemAsync(
+            _tenantId,
+            outlet.Id,
+            dish.Id,
+            new UpsertOutletMenuItemRequest(IsEnabled: true, IsAvailable: true, PriceOverride: 380m),
+            Guid.NewGuid());
+        Assert.True((await _service.GetMenuItemsAsync(_tenantId, outletId: outlet.Id))[0].EffectiveAvailable);
+
+        await _service.ToggleAvailabilityAsync(_tenantId, dish.Id, new ToggleMenuAvailabilityRequest(false), Guid.NewGuid());
+        Assert.False((await _service.GetMenuItemsAsync(_tenantId, outletId: outlet.Id))[0].EffectiveAvailable);
+
+        await _service.ToggleAvailabilityAsync(_tenantId, dish.Id, new ToggleMenuAvailabilityRequest(true), Guid.NewGuid());
+        Assert.True((await _service.GetMenuItemsAsync(_tenantId, outletId: outlet.Id))[0].EffectiveAvailable);
+    }
+
+    [Fact]
+    public async Task DeleteStation_RemovesAnUnusedStation_AndReportsAMissingOne()
+    {
+        var station = (await _service.CreateKitchenStationAsync(_tenantId, new UpsertKitchenStationRequest("Tandoor"))).Data!;
+
+        Assert.Equal(204, (await _service.DeleteKitchenStationAsync(_tenantId, station.Id)).StatusCode);
+        Assert.Equal(404, (await _service.DeleteKitchenStationAsync(_tenantId, station.Id)).StatusCode);
+    }
+
+    [Fact]
+    public async Task DeleteStation_IsRefusedWhileDishesUseIt_UnlessTheCallerAcceptsThat()
+    {
+        var category = (await _service.CreateCategoryAsync(_tenantId, new UpsertMenuCategoryRequest("Grill"))).Data!;
+        var station = (await _service.CreateKitchenStationAsync(_tenantId, new UpsertKitchenStationRequest("Tandoor"))).Data!;
+        await _service.CreateMenuItemAsync(_tenantId, ValidItemRequest(category.Id) with { StationId = station.Id });
+
+        var refused = await _service.DeleteKitchenStationAsync(_tenantId, station.Id);
+        Assert.Equal(409, refused.StatusCode);
+        Assert.Contains("1 dish uses this station", refused.ErrorMessage);
+        Assert.Single(await _service.GetKitchenStationsAsync(_tenantId));
+
+        var accepted = await _service.DeleteKitchenStationAsync(_tenantId, station.Id, leaveDishesWithoutStation: true);
+        Assert.Equal(204, accepted.StatusCode);
+    }
+
+    [Fact]
     public async Task TenantIsolation_OtherTenantCannotReadOrMutateMenu()
     {
         var otherTenantId = Guid.NewGuid();
@@ -362,6 +408,9 @@ public class MenuServiceTests
             _stations[idx] = updated;
             return Task.FromResult<KitchenStationDto?>(updated);
         }
+
+        public Task<int> CountDishesAtStationAsync(Guid tenantId, Guid stationId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(_items.Count(x => x.TenantId == tenantId && x.StationId == stationId && x.ArchivedAt is null));
 
         public Task<bool> DeleteKitchenStationAsync(Guid tenantId, Guid stationId, CancellationToken cancellationToken = default) =>
             Task.FromResult(_stations.RemoveAll(x => x.TenantId == tenantId && x.Id == stationId) > 0);

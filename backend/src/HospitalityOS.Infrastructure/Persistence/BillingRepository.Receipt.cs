@@ -21,41 +21,13 @@ public sealed partial class BillingRepository
         return new(series,name,address,gstin);
     }
 
-    private static async Task<(bool HasRows, Dictionary<string, GstPolicy> Approved)> LoadDbTaxPoliciesAsync(
-        NpgsqlConnection c,
-        NpgsqlTransaction tx,
-        Guid tenant,
-        Guid outlet,
-        CancellationToken ct)
+    /// <summary>The approved seller settings, or the restaurant's own details once the outlet has saved its tax rules.</summary>
+    private async Task<ReceiptPolicy?> ReadSellerAsync(
+        NpgsqlConnection c, NpgsqlTransaction tx, BillingScope scope, OutletTaxRules taxRules, CancellationToken ct)
     {
-        var policies = new Dictionary<string, GstPolicy>(StringComparer.OrdinalIgnoreCase);
-        var hasRows = false;
-        try
-        {
-            await using var cmd = new NpgsqlCommand("""
-                SELECT tax_category, treatment, price_mode, cgst_bps, sgst_bps, igst_bps, is_approved
-                FROM public.outlet_tax_policies
-                WHERE tenant_id = @tenant AND outlet_id = @outlet
-                """, c, tx);
-            cmd.Parameters.AddWithValue("tenant", tenant);
-            cmd.Parameters.AddWithValue("outlet", outlet);
-            await using var rd = await cmd.ExecuteReaderAsync(ct);
-            while (await rd.ReadAsync(ct))
-            {
-                hasRows = true;
-                if (!rd.GetBoolean(6)) continue;
-                var category = rd.GetString(0).Trim().ToLowerInvariant();
-                if (!OutletTaxPolicyRules.TryParseTreatment(rd.GetString(1), out var treatment) ||
-                    !OutletTaxPolicyRules.TryParsePriceMode(rd.GetString(2), out var mode))
-                    continue;
-                policies[category] = new GstPolicy(treatment, mode, rd.GetInt32(3), rd.GetInt32(4), rd.GetInt32(5));
-            }
-        }
-        catch (PostgresException ex) when (ex.SqlState == "42P01")
-        {
-            return (false, policies);
-        }
-        return (hasRows, policies);
+        var approved = ReadReceiptPolicy(configuration.GetSection($"Billing:Policies:{scope.TenantId:D}:{scope.OutletId:D}"));
+        if (approved is not null || !taxRules.AreSaved) return approved;
+        return await ReadDbReceiptPolicyAsync(c, tx, scope.TenantId, scope.OutletId, ct);
     }
 
     private static async Task<ReceiptPolicy?> ReadDbReceiptPolicyAsync(

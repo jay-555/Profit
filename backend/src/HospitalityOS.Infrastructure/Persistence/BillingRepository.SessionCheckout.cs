@@ -151,8 +151,8 @@ public sealed partial class BillingRepository : ISessionCheckout
             var totals = new BillTotals(checkout.EnteredSubtotalMinor, checkout.DiscountMinor,
                 checkout.Calculation.ServiceMinor, checkout.Calculation.TaxableMinor, checkout.Calculation.TaxMinor,
                 checkout.RoundingMinor, checkout.PayableMinor);
-            var policy = configuration.GetSection($"Billing:Policies:{scope.TenantId:D}:{scope.OutletId:D}");
-            if (ReadReceiptPolicy(policy) is not { } seller) return new(BillingOutcome.Unavailable);
+            var taxRules = await OutletTaxRules.LoadAsync(c, tx, configuration, scope.TenantId, scope.OutletId, ct);
+            if (await ReadSellerAsync(c, tx, scope, taxRules, ct) is not { } seller) return new(BillingOutcome.Unavailable);
             await using (var preferences = Sql("SELECT id FROM public.tenants WHERE id=@tenant FOR SHARE"))
                 await preferences.ExecuteNonQueryAsync(ct);
             var receipt = await CaptureReceiptLayoutAsync(c, tx, scope.TenantId, scope.OutletId, seller, ct);

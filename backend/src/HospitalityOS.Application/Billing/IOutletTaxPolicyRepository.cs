@@ -33,8 +33,14 @@ public sealed record SaveOutletTaxPolicyItem(
 
 public sealed record SaveOutletTaxPoliciesRequest(IReadOnlyList<SaveOutletTaxPolicyItem> Policies);
 
+/// <summary>A tax category a dish can use, and the outlets that cannot bill it because they have no approved rule for it.</summary>
+public sealed record MenuTaxCategoryDto(string Name, IReadOnlyList<Guid> OutletsWithoutRule);
+
 public interface IOutletTaxPolicyRepository
 {
+    /// <summary>Every tax category that has a rule at some active outlet or is already used by a dish.</summary>
+    Task<IReadOnlyList<MenuTaxCategoryDto>> GetMenuCategoriesAsync(Guid tenantId, CancellationToken ct = default);
+
     Task<OutletTaxPolicyOverviewDto?> GetAsync(Guid tenantId, Guid outletId, CancellationToken ct = default);
 
     Task<OutletTaxPolicyOverviewDto?> SaveAsync(

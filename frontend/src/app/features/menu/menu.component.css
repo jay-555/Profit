@@ -159,3 +159,9 @@
   .editor-grid { grid-template-columns: minmax(0,1fr); }
   .item-card .book-row-actions button { flex: 1 1 auto; justify-content: center; }
 }
+
+.field-warning {
+  color: var(--status-warning-ink);
+  font-weight: 500;
+  line-height: 1.4;
+}

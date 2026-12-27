@@ -147,8 +147,17 @@ public sealed partial class MenuService : IMenuService
     public async Task<MenuResult<bool>> DeleteKitchenStationAsync(
         Guid tenantId,
         Guid stationId,
+        bool leaveDishesWithoutStation = false,
         CancellationToken cancellationToken = default)
     {
+        if (!leaveDishesWithoutStation &&
+            await _repository.CountDishesAtStationAsync(tenantId, stationId, cancellationToken) is var dishes and > 0)
+        {
+            return Fail<bool>(409, dishes == 1
+                ? "1 dish uses this station. It cannot be sent to the kitchen without one."
+                : $"{dishes} dishes use this station. They cannot be sent to the kitchen without one.");
+        }
+
         var deleted = await _repository.DeleteKitchenStationAsync(tenantId, stationId, cancellationToken);
         return deleted ? Ok(204, true) : Fail<bool>(404, "Kitchen station not found.");
     }
@@ -630,9 +639,8 @@ public sealed partial class MenuService : IMenuService
 
         var ov = item.OutletOverrides.FirstOrDefault(o => o.OutletId == outletId.Value);
         var effectivePrice = ov?.PriceOverride ?? item.BasePrice;
-        var effectiveAvailable = ov is null
-            ? item.IsAvailable
-            : (ov.IsEnabled && ov.IsAvailable);
+        // Orders refuse a dish that is 86'd for all outlets, whatever the outlet's own setting says.
+        var effectiveAvailable = item.IsAvailable && (ov is null || (ov.IsEnabled && ov.IsAvailable));
 
         return item with
         {

@@ -72,14 +72,15 @@ public sealed class KitchenStationsController : MenuControllerBase
     [RequirePermission(Permissions.MenuManage)]
     public async Task<IActionResult> DeleteKitchenStation(
         Guid stationId,
-        CancellationToken cancellationToken)
+        [FromQuery] bool leaveDishesWithoutStation = false,
+        CancellationToken cancellationToken = default)
     {
         if (!TryGetTenantId(out var tenantId, out var errorResult))
         {
             return errorResult!;
         }
 
-        var result = await _menuService.DeleteKitchenStationAsync(tenantId, stationId, cancellationToken);
+        var result = await _menuService.DeleteKitchenStationAsync(tenantId, stationId, leaveDishesWithoutStation, cancellationToken);
         return ToActionResult(result);
     }
 }

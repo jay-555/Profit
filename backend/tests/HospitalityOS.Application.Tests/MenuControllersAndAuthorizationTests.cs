@@ -69,6 +69,8 @@ public class MenuControllersAndAuthorizationTests
         Assert.Equal(Permissions.MenuToggleAvailability, patchToggleMethod.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
         Assert.Equal(Permissions.MenuManage, reorderMethod.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
         Assert.Equal(Permissions.MenuRead, getStationsMethod.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
+        var getTaxCategories = typeof(MenuTaxCategoriesController).GetMethod(nameof(MenuTaxCategoriesController.GetTaxCategories))!;
+        Assert.Equal(Permissions.MenuRead, getTaxCategories.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
     }
 
     [Fact]
@@ -151,7 +153,7 @@ public class MenuControllersAndAuthorizationTests
         public Task<IReadOnlyList<KitchenStationDto>> GetKitchenStationsAsync(Guid tenantId, Guid? outletId = null, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<KitchenStationDto>>([]);
         public Task<MenuResult<KitchenStationDto>> CreateKitchenStationAsync(Guid tenantId, UpsertKitchenStationRequest req, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuResult<KitchenStationDto>> UpdateKitchenStationAsync(Guid tenantId, Guid stationId, UpsertKitchenStationRequest req, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<MenuResult<bool>> DeleteKitchenStationAsync(Guid tenantId, Guid stationId, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<MenuResult<bool>> DeleteKitchenStationAsync(Guid tenantId, Guid stationId, bool leaveDishesWithoutStation = false, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<MenuCategoryDto>> GetCategoriesAsync(Guid tenantId, bool includeArchived = false, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<MenuCategoryDto>>([]);
         public Task<MenuResult<MenuCategoryDto>> CreateCategoryAsync(Guid tenantId, UpsertMenuCategoryRequest req, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuResult<MenuCategoryDto>> UpdateCategoryAsync(Guid tenantId, Guid categoryId, UpsertMenuCategoryRequest req, CancellationToken ct = default) => throw new NotImplementedException();

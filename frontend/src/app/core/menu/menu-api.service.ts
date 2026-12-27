@@ -8,6 +8,7 @@ import {
   MenuCategory,
   MenuItem,
   MenuItemFilter,
+  MenuTaxCategory,
   Outlet,
   OutletMenuItemOverride,
   ReorderMenuCategoriesRequest,
@@ -63,9 +64,17 @@ export class MenuApiService {
     );
   }
 
-  deleteKitchenStation(stationId: string): Promise<void> {
+  /** The server refuses to delete a station that dishes use unless leaveDishesWithoutStation is true. */
+  deleteKitchenStation(stationId: string, leaveDishesWithoutStation = false): Promise<void> {
+    const params = new HttpParams().set('leaveDishesWithoutStation', leaveDishesWithoutStation);
     return firstValueFrom(
-      this.http.delete<void>(`${this.tenantBaseUrl}/kitchen-stations/${stationId}`)
+      this.http.delete<void>(`${this.tenantBaseUrl}/kitchen-stations/${stationId}`, { params })
+    );
+  }
+
+  getTaxCategories(): Promise<MenuTaxCategory[]> {
+    return firstValueFrom(
+      this.http.get<MenuTaxCategory[]>(`${this.tenantBaseUrl}/menu/tax-categories`)
     );
   }
 
