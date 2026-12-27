@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { RegisteredAdmin, RestaurantSummary } from '../../core/models/admin.models';
+import { ConfirmService } from '../../shared/ui/confirm.service';
 
 interface RestaurantRow extends RestaurantSummary {
   primaryAdminName: string;
@@ -119,6 +120,7 @@ interface RestaurantRow extends RestaurantSummary {
 })
 export class SuperAdminRestaurantsComponent implements OnInit {
   private readonly adminService = inject(AdminRestaurantsService);
+  private readonly confirmDialog = inject(ConfirmService);
 
   readonly loading = signal(true);
   readonly errorMessage = signal<string | null>(null);
@@ -161,6 +163,16 @@ export class SuperAdminRestaurantsComponent implements OnInit {
   }
 
   async toggleStatus(restaurant: RestaurantRow): Promise<void> {
+    if (restaurant.isActive) {
+      const confirmed = await this.confirmDialog.ask({
+        title: `Suspend "${restaurant.name}"?`,
+        message: 'Members will lose access until it is activated again.',
+        confirmLabel: 'Suspend',
+        tone: 'danger'
+      });
+      if (!confirmed) return;
+    }
+
     this.errorMessage.set(null);
     this.updatingId.set(restaurant.tenantId);
 
