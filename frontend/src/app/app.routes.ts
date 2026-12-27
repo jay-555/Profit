@@ -9,6 +9,7 @@ import { waiterWorkspaceGuard } from './core/auth/waiter-workspace.guard';
 import { openAppGuard } from './core/pwa/open-app.guard';
 import { setupRequiredGuard } from './core/tenant/setup.guard';
 import { tenantGuard } from './core/tenant/tenant.guard';
+import { unsavedAccessGuard } from './features/super-admin/unsaved-access.guard';
 
 export const routes: Routes = [
   {
@@ -92,6 +93,14 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./features/super-admin/super-admin-register.component').then(
             (m) => m.SuperAdminRegisterComponent
+          )
+      },
+      {
+        path: 'admins/:membershipId/access',
+        canDeactivate: [unsavedAccessGuard],
+        loadComponent: () =>
+          import('./features/super-admin/super-admin-access.component').then(
+            (m) => m.SuperAdminAccessComponent
           )
       }
     ]
