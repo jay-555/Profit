@@ -4,6 +4,7 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { AuthService } from '../auth/auth.service';
 import { PermissionService } from '../auth/permission.service';
+import { NotificationService } from '../notifications/notification.service';
 import { GuestOrdersService, WaitingGuestOrder } from './guest-orders.service';
 import { RealtimeAccess } from './live-tables-realtime.service';
 import { OutletSelectionService } from './outlet-selection.service';
@@ -32,6 +33,7 @@ describe('GuestOrdersService', () => {
   function start() {
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(),
       { provide: AuthService, useValue: { user: () => ({ id: 'u' }) } },
+      { provide: NotificationService, useValue: { available: () => false } },
       { provide: TenantService, useValue: { activeTenantId: signal('t') } },
       { provide: OutletSelectionService, useValue: { selected: outlet } },
       { provide: PermissionService, useValue: { hasPermission: (p: string) => perms.includes(p) } }] });

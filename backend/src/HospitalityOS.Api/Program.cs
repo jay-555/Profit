@@ -27,6 +27,7 @@ builder.Services.AddScoped<HospitalityOS.Api.Controllers.PaymentGateways>();
 builder.Services.AddHostedService<HospitalityOS.Api.Controllers.CashfreeRecoveryWorker>();
 builder.Services.AddHostedService<HospitalityOS.Api.Controllers.PaymentRecoveryWorker>();
 builder.Services.AddHostedService<HospitalityOS.Api.Services.AuditSealWorker>();
+builder.Services.AddHostedService<HospitalityOS.Api.Services.NotificationWorker>();
 var databaseConnection = builder.Configuration.GetConnectionString("DefaultConnection");
 if (!string.IsNullOrWhiteSpace(databaseConnection)
     && databaseConnection.IndexOf("Maximum Pool Size", StringComparison.OrdinalIgnoreCase) < 0

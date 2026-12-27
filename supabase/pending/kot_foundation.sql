@@ -37,3 +37,12 @@ ALTER TABLE public.restaurant_kot_tickets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurant_kot_lines ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurant_kot_events ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.restaurant_kot_tickets,public.restaurant_kot_lines,public.restaurant_kot_events FROM PUBLIC,anon,authenticated;
+
+-- Its alerts reach staff when the notifications update is already in.
+DO $notify$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_notifications()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_notifications();
+    END IF;
+END;
+$notify$;

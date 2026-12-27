@@ -27,3 +27,12 @@ ALTER TABLE public.tenants
 
 COMMENT ON COLUMN public.dining_sessions.waiter_member_id IS 'Staff member serving this visit. Null when nobody is assigned.';
 COMMENT ON COLUMN public.tenants.receipt_show_waiter IS 'When true, the assigned waiter prints on the customer bill and kitchen slip.';
+
+-- Its alerts reach staff when the notifications update is already in.
+DO $notify$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_notifications()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_notifications();
+    END IF;
+END;
+$notify$;

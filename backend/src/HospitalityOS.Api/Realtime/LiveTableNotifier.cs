@@ -93,8 +93,11 @@ public sealed class LiveTableNotificationSender(IHubContext<LiveTablesHub> hub, 
             : configuration.GetValue<bool>("Realtime:LiveTablesEnabled");
     }
 
-    public static string PermissionFor(string eventName) => eventName switch
+    /// <summary>The permission a screen needs for this event, or null when any live read permission will do.</summary>
+    public static string? PermissionFor(string eventName) => eventName switch
     {
+        // Carries no data. What each person may see is checked when their screen fetches the alerts.
+        "NotificationsChanged" => null,
         "BillingChanged" => Permissions.BillingRead,
         "KitchenChanged" => Permissions.KotRead,
         OrderRealtimeContract.EventName => Permissions.OrdersRead,

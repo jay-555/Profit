@@ -12,6 +12,7 @@ import { TenantService } from '../../core/tenant/tenant.service';
 import { RestaurantShellComponent } from './restaurant-shell.component';
 import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
 import { ReadyAlertsService } from '../../core/tenant/ready-alerts.service';
+import { NotificationService } from '../../core/notifications/notification.service';
 
 @Component({ standalone: true, changeDetection: ChangeDetectionStrategy.Eager, template: '' })
 class RouteStubComponent {}
@@ -50,6 +51,7 @@ describe('RestaurantShellComponent', () => {
       imports: [RestaurantShellComponent],
       providers: [
         { provide: GuestOrdersService, useValue: guestOrders },
+        { provide: NotificationService, useValue: { available: signal(false), sounds: { blocked: signal(false) } } },
         { provide: ReadyAlertsService, useValue: { readyCount: readyCount, readyMore: signal(false) } },
         provideRouter([{ path: 'live-tables', component: RouteStubComponent }, { path: 'pos', component: RouteStubComponent }, { path: 'ticket/session/:id', component: RouteStubComponent }, { path: 'setup', component: RouteStubComponent }, { path: 'setup/general', component: RouteStubComponent }]),
         PermissionService,

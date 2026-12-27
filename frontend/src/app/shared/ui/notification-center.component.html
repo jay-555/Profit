@@ -1,0 +1,102 @@
+@if (alerts.available()) {
+  @if (alerts.sounds.blocked() && !alerts.settings().muted) {
+    <button type="button" class="nc-unlock" (click)="alerts.sounds.unlock()">Turn on sound</button>
+  }
+  <button type="button" class="nc-bell" aria-controls="notification-panel" [attr.aria-expanded]="open()"
+    [attr.aria-label]="alerts.unread() ? 'Notifications, ' + alerts.unread() + ' unread' : 'Notifications'"
+    [class.is-ringing]="alerts.ringing().length" (click)="toggle($event)">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4" />
+      @if (alerts.settings().muted) { <path d="M3 3l18 18" /> }
+    </svg>
+    @if (alerts.unread()) { <span class="nc-count" aria-hidden="true">{{ alerts.unread() > 99 ? '99+' : alerts.unread() }}</span> }
+  </button>
+
+  @if (open()) {
+    <section class="nc-panel" id="notification-panel" aria-label="Notifications">
+      <header class="nc-head">
+        <div class="nc-tabs">
+          <button type="button" [class.is-on]="tab() === 'alerts'" [attr.aria-pressed]="tab() === 'alerts'" (click)="tab.set('alerts')">Alerts</button>
+          <button type="button" [class.is-on]="tab() === 'settings'" [attr.aria-pressed]="tab() === 'settings'" (click)="tab.set('settings')">Settings</button>
+        </div>
+        @if (tab() === 'alerts' && alerts.unread()) {
+          <button type="button" class="nc-link" (click)="alerts.markAllRead()">Mark all read</button>
+        }
+      </header>
+
+      @if (tab() === 'alerts') {
+        <ul class="nc-list">
+          @for (item of alerts.items(); track item.id) {
+            <li>
+              <button type="button" class="nc-item" [class]="'nc-item is-' + item.priority" [class.is-unread]="!item.read && !item.resolved"
+                [class.is-done]="item.resolved" (click)="view(item)">
+                <span class="nc-title">{{ item.title }}</span>
+                <span class="nc-time">{{ age(item) }}</span>
+                @if (item.body) { <span class="nc-body">{{ item.body }}</span> }
+                @if (item.resolved) { <span class="nc-state">Done</span> }
+              </button>
+            </li>
+          } @empty {
+            <li class="nc-empty">No alerts in the last 24 hours.</li>
+          }
+        </ul>
+      } @else {
+        <div class="nc-settings">
+          <label class="nc-row">
+            <span>Mute all sounds</span>
+            <input type="checkbox" [checked]="alerts.settings().muted" (change)="setMuted($any($event.target).checked)" />
+          </label>
+          <label class="nc-row">
+            <span>Volume</span>
+            <input type="range" min="0" max="100" step="10" [value]="alerts.settings().volume" [disabled]="alerts.settings().muted"
+              (change)="setVolume($any($event.target).value)" />
+          </label>
+
+          <table>
+            <thead><tr><th scope="col">Alerts</th><th scope="col">Sound</th><th scope="col">Pop-up</th></tr></thead>
+            <tbody>
+              @for (group of groups; track group.id) {
+                <tr>
+                  <th scope="row">{{ group.label }}<small>{{ group.detail }}</small></th>
+                  <td><input type="checkbox" [attr.aria-label]="group.label + ' sound'" [checked]="alerts.settings().groups[group.id].sound"
+                    (change)="setGroup(group.id, 'sound', $any($event.target).checked)" /></td>
+                  <td><input type="checkbox" [attr.aria-label]="group.label + ' pop-up'" [checked]="alerts.settings().groups[group.id].popup"
+                    (change)="setGroup(group.id, 'popup', $any($event.target).checked)" /></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+          @if (!alerts.settings().groups.orders.sound || alerts.settings().muted) {
+            <p class="nc-warning">You won’t hear new customer orders.</p>
+          }
+
+          <p class="nc-label">Hear the sounds</p>
+          <div class="nc-tests">
+            @for (sample of tests; track sample.sound) { <button type="button" (click)="test(sample.sound)">{{ sample.label }}</button> }
+          </div>
+
+          @if (permission() === 'default') {
+            <button type="button" class="nc-primary" (click)="allowSystemNotifications()">Notify me when the app is in the background</button>
+          } @else if (permission() === 'granted') {
+            <p class="nc-note">This device also notifies you while the app is in the background.</p>
+          } @else if (permission() === 'denied') {
+            <p class="nc-note">Notifications are blocked for this site. Allow them in your browser’s settings.</p>
+          }
+        </div>
+      }
+    </section>
+  }
+
+  <div class="nc-popups">
+    @for (item of alerts.popups(); track item.id) {
+      <article [class]="'nc-popup is-' + item.priority" [attr.role]="item.priority === 'critical' ? 'alert' : 'status'">
+        <strong>{{ item.title }}</strong>
+        @if (item.body) { <p>{{ item.body }}</p> }
+        <div class="nc-actions">
+          <button type="button" class="nc-primary" (click)="view(item)">Open</button>
+          <button type="button" (click)="alerts.markRead([item.id])">{{ item.priority === 'critical' ? 'Silence' : 'Dismiss' }}</button>
+        </div>
+      </article>
+    }
+  </div>
+}

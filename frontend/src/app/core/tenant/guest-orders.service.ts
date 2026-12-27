@@ -6,6 +6,7 @@ import { playAlertTone } from '../../shared/alert-tone';
 import { AuthService } from '../auth/auth.service';
 import { GUEST_ORDER_ACCESS } from '../auth/desk-access';
 import { PermissionService } from '../auth/permission.service';
+import { NotificationService } from '../notifications/notification.service';
 import { SKIP_UNAUTHORIZED_REDIRECT } from '../http/error.interceptor';
 import { RealtimeAccess } from './live-tables-realtime.service';
 import { OutletSelectionService } from './outlet-selection.service';
@@ -52,6 +53,7 @@ export class GuestOrdersService {
   private readonly permissions = inject(PermissionService);
   private readonly realtime = inject(RealtimeAccess);
   private readonly zone = inject(NgZone);
+  private readonly notifications = inject(NotificationService);
 
   readonly enabled = signal(false);
   readonly orders = signal<readonly WaitingGuestOrder[]>([]);
@@ -135,7 +137,8 @@ export class GuestOrdersService {
   private soundForNew(orders: readonly WaitingGuestOrder[]): void {
     const previous = this.known;
     this.known = new Set(orders.map(order => order.id));
-    if (previous && this.canDecide() && orders.some(order => !previous.has(order.id))) playAlertTone();
+    // The alert centre rings for these itself; this beep is for a database that doesn't have it yet.
+    if (previous && !this.notifications.available() && this.canDecide() && orders.some(order => !previous.has(order.id))) playAlertTone();
   }
 
   private url(): string { return environment.apiBaseUrl + '/tenants/current/guest-orders'; }

@@ -81,6 +81,7 @@ public static class DependencyInjection
         services.AddScoped<IOutletModifierRepository, OutletModifierRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
+        services.AddScoped<HospitalityOS.Application.Abstractions.Notifications.INotificationRepository, NotificationRepository>();
         services.Configure<SealCopyOptions>(configuration.GetSection(SealCopyOptions.SectionName));
         services.AddSingleton<ISealCopies, S3SealCopies>();
         services.AddScoped<IAuditSeals, AuditSeals>();
