@@ -103,6 +103,10 @@ public sealed class StaffOutletAssignmentsController(
                 assignments = normalized
             });
         }
+        catch (RoleMutationException ex)
+        {
+            return Problem(statusCode: ex.Status, detail: ex.Message);
+        }
         catch (MembershipMutationConflictException)
         {
             return Problem(statusCode: 409, detail: "Membership changed. Refresh and retry.");
