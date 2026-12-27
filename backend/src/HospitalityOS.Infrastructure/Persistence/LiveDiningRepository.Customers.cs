@@ -366,7 +366,9 @@ public sealed partial class LiveDiningRepository
         await using var connection = Connection();
         await connection.OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
-        await Authorize(connection, transaction, tenant, outlet, actor, Permissions.TablesRead, ct);
+        try { await Authorize(connection, transaction, tenant, outlet, actor, Permissions.TablesRead, ct); }
+        // Setup shows and changes this rule too.
+        catch (LiveDiningAccessException) { await Authorize(connection, transaction, tenant, outlet, actor, Permissions.TenantManage, ct); }
         return await CustomerCaptureAsync(connection, transaction, tenant, outlet, ct);
     }
 

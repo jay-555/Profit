@@ -37,6 +37,8 @@ describe('DashboardComponent', () => {
     expect(text).not.toContain('No open orders');
     expect(text).not.toContain('₹');
     expect(text).not.toMatch(/\d/);
+    // Without a feature there is no shortcut to it.
+    expect(fixture.nativeElement.querySelector('.quick-action')).toBeNull();
   });
 
   it('updates the outlet name when selection changes', () => {

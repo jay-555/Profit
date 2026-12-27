@@ -6,6 +6,8 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, NgZone, computed, effect, inject, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { environment } from '../../../environments/environment';
+import { DESK_ACCESS, POS_ACCESS } from '../../core/auth/desk-access';
+import { Permission } from '../../core/models/rbac.models';
 import { PermissionService } from '../../core/auth/permission.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
@@ -85,15 +87,19 @@ export class DashboardComponent {
   });
   readonly switching = computed(() => !!this.outlet.loading?.() ||
     (!!this.outlet.selected() && !this.selection()));
-  readonly canRead = computed(() => this.owner() || this.permissions.hasAllPermissions([
+  readonly canRead = computed(() => this.permissions.hasAllPermissions([
     'tenant:read', 'reports:read', 'billing:read'
   ]));
+  readonly access = DESK_ACCESS;
+  readonly posAccess = POS_ACCESS;
+  readonly canSetup = computed(() => this.owner() && this.can(DESK_ACCESS.setup));
   readonly summary = signal<DashboardSummary | null>(null);
   private shownTenant: string | null = null;
   private readonly readyAlerts = inject(ReadyAlertsService);
   /** Ticks every minute so "waiting over 20 minutes" stays current between refreshes. */
   private readonly clock = signal(Date.now());
-  readonly alerts = computed(() => todayAlerts(this.summary(), this.readyAlerts.readyCount(), this.clock()));
+  readonly alerts = computed(() => todayAlerts(this.summary(), this.readyAlerts.readyCount(), this.clock())
+    .filter(alert => this.can(alert.link === '/inventory' ? DESK_ACCESS.inventory : DESK_ACCESS.kitchen)));
   readonly collectedMinor = computed(() =>
     this.summary()?.tenderMix.reduce((sum, entry) => sum + entry.amountMinor, 0) ?? 0
   );
@@ -153,6 +159,10 @@ export class DashboardComponent {
       }));
       onCleanup(() => request.unsubscribe());
     });
+  }
+
+  can(...permissions: Permission[]): boolean {
+    return this.permissions.hasAllPermissions(permissions);
   }
 
   refresh(): void {

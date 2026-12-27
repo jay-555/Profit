@@ -300,9 +300,10 @@ function readSidebarChoice(): 'full' | 'rail' | null {
                 </div>
               } @else {
                 <h1 id="choose-outlet">No outlet available</h1>
-                @if (permissionService.isTenantOwner()) {
+                @if (permissionService.isTenantOwner() && permissionService.hasTenantPermission('tenant:manage')) {
                   <a routerLink="/setup/outlets">Set up an active outlet</a>
-                } @else { <p>Ask your owner to assign you an active outlet.</p> }
+                } @else if (permissionService.isTenantOwner()) { <p>Setup is off for your account. Ask your platform administrator to turn it on.</p> }
+                @else { <p>Ask your owner to assign you an active outlet.</p> }
                 <button (click)="outlets.reload()">Refresh access</button>
               }
             </section>

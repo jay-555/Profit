@@ -24,7 +24,7 @@ public sealed class OutletsController : MenuControllerBase
     }
 
     [HttpGet]
-    [RequirePermission(Permissions.MenuRead)]
+    [RequirePermission(Permissions.MenuRead, orSetup: true)]
     public async Task<IActionResult> GetOutlets(CancellationToken cancellationToken)
     {
         if (!TryGetTenantId(out var tenantId, out var errorResult))
@@ -37,7 +37,7 @@ public sealed class OutletsController : MenuControllerBase
     }
 
     [HttpPost]
-    [RequirePermission(Permissions.MenuManage)]
+    [RequirePermission(Permissions.MenuManage, orSetup: true)]
     public async Task<IActionResult> CreateOutlet(
         [FromBody] UpsertOutletRequest request,
         CancellationToken cancellationToken)
@@ -57,7 +57,7 @@ public sealed class OutletsController : MenuControllerBase
     }
 
     [HttpPut("{outletId:guid}")]
-    [RequirePermission(Permissions.MenuManage)]
+    [RequirePermission(Permissions.MenuManage, orSetup: true)]
     public async Task<IActionResult> UpdateOutlet(
         Guid outletId,
         [FromBody] UpsertOutletRequest request,

@@ -20,7 +20,9 @@ public sealed class PermissionHandler : AuthorizationHandler<PermissionRequireme
         if (context.User.Identities.Any(identity => identity.IsAuthenticated) &&
             _tenantContext.HasTenant &&
             Permissions.All.Contains(requirement.Permission) &&
-            _tenantContext.EffectivePermissions?.Contains(requirement.Permission) == true)
+            _tenantContext.EffectivePermissions is { } granted &&
+            (granted.Contains(requirement.Permission) ||
+             (requirement.OrSetup && granted.Contains(Permissions.TenantManage))))
         {
             context.Succeed(requirement);
         }

@@ -92,7 +92,7 @@ public sealed class LoyaltyPointsTests
     {
         var type = typeof(LoyaltyRulesController);
         Assert.Contains(type.GetCustomAttributes<AuthorizeAttribute>(), a => a.Policy == PolicyNames.RequireTenant);
-        Assert.Equal(Permissions.BillingRead, type.GetMethod("Get")!.GetCustomAttribute<RequirePermissionAttribute>()!.Policy);
+        Assert.Equal(RequirePermissionAttribute.OrSetup(Permissions.BillingRead), type.GetMethod("Get")!.GetCustomAttribute<RequirePermissionAttribute>()!.Policy);
         Assert.Equal(Permissions.TenantManage, type.GetMethod("Save")!.GetCustomAttribute<RequirePermissionAttribute>()!.Policy);
     }
 }

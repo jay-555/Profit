@@ -7,10 +7,14 @@ namespace HospitalityOS.Api.Authorization;
 /// </summary>
 public sealed class PermissionRequirement : IAuthorizationRequirement
 {
-    public PermissionRequirement(string permission)
+    public PermissionRequirement(string permission, bool orSetup = false)
     {
         Permission = permission;
+        OrSetup = orSetup;
     }
 
     public string Permission { get; }
+
+    /// <summary>Being able to change restaurant setup is enough as well.</summary>
+    public bool OrSetup { get; }
 }

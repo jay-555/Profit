@@ -126,11 +126,11 @@
                       @if (permissionService.hasTenantPermission('roles:read') && permissionService.hasTenantPermission('roles:manage') && member.role !== 'owner' && !isOwnMembership(member)) {
                         <a [routerLink]="['/members', member.memberId, 'access']">Staff access</a>
                       }
-                      @if (permissionService.isTenantOwner() && member.role !== 'owner') {
+                      @if (canManageAsOwner() && member.role !== 'owner') {
                         <button type="button" [disabled]="saving() || !!editing()" (click)="openAssignments(member)">Manage outlets</button>
                         @if (!saving() && !editing()) { <app-employee-details [memberId]="member.memberId"/> }
                       }
-                      @if (permissionService.isTenantOwner() && member.role !== 'owner') {
+                      @if (canManageAsOwner() && member.role !== 'owner') {
                         <button type="button" [disabled]="saving() || !!editing()" (click)="changeActivation(member)">{{member.isActive ? 'Deactivate' : 'Reactivate'}}</button>
                       }
                       <button
