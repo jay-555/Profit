@@ -95,9 +95,12 @@ public sealed class AggregatorOrdersIntegrationTests
 
             var zomato = await channels.SimulateAsync(tenant, outlet, owner, "zomato", includeUnmapped: false, ct);
             Assert.Equal(201, zomato.StatusCode);
+            // As the request pipeline does, so the activity log can name who rejected it.
+            ActingUser.Set(owner);
             var rejected = await channels.RejectAsync(tenant, outlet, owner, zomato.Order!.Id, "Kitchen closed", ct);
             Assert.Equal(200, rejected.StatusCode);
             Assert.Equal("rejected", rejected.Order!.Status);
+            Assert.Equal(owner, await Sql("SELECT actor_id FROM hospitality_private.audit_event WHERE outlet_id=@o AND action='online_order.rejected' AND reason='Kitchen closed'", ("o", outlet)));
             Assert.Equal(1, Convert.ToInt32(await Sql("SELECT COUNT(*) FROM public.restaurant_channel_sync_log WHERE channel_order_id=@id AND action='reject'", ("id", zomato.Order.Id))));
 
             var roundId = (Guid)(await Sql("SELECT id FROM public.restaurant_orders WHERE session_id=@s", ("s", accepted.Order.SessionId!)))!;

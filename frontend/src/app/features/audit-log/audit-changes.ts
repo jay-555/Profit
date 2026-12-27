@@ -19,7 +19,7 @@ const FIELDS: Record<string, string> = {
   receipt_paper_width: 'Paper width (mm)', receipt_show_gstin: 'Show GST number', receipt_show_fssai: 'Show FSSAI number'
 };
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-const rupees = (amount: number) => amount.toLocaleString('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: Number.isInteger(amount) ? 0 : 2 });
+export const rupees = (amount: number) => amount.toLocaleString('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: Number.isInteger(amount) ? 0 : 2 });
 
 const sentence = (text: string) => { const words = text.replace(/_/g, ' ').trim(); return words.charAt(0).toUpperCase() + words.slice(1); };
 const nameOf = (field: string) => FIELDS[field]

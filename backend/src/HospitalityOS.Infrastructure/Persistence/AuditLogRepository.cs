@@ -38,32 +38,19 @@ public sealed class AuditLogRepository(IDbConnectionFactory db) : IAuditLogRepos
     {
         await using var connection = await db.OpenConnectionAsync(ct);
         await using var command = new NpgsqlCommand("", connection);
-        var where = new List<string> { "e.at >= @from", "e.at < @until" };
-        void Filter(string condition, string name, object? value)
-        {
-            if (value is null) return;
-            where.Add(condition);
-            command.Parameters.AddWithValue(name, value);
-        }
-
-        command.Parameters.AddWithValue("from", StartOf(query.From));
-        command.Parameters.AddWithValue("until", StartOf(query.To.AddDays(1)));
-        // A restaurant is told that the platform team did something, not who on it.
+        var where = Within(command, scope, query);
         var hidesPlatform = scope.TenantId is not null;
-        Filter("e.tenant_id = @tenant", "tenant", scope.TenantId ?? query.TenantId);
-        Filter("e.outlet_id = ANY(@outlets)", "outlets", scope.OutletIds?.ToArray());
-        Filter("e.outlet_id = @outlet", "outlet", query.OutletId);
-        Filter(hidesPlatform
-            ? "((e.actor_id = @person AND e.actor_kind <> 'platform') OR e.subject_id = @person)"
-            : "(e.actor_id = @person OR e.subject_id = @person)", "person", query.PersonId);
-        Filter("e.category = @category", "category", query.Category);
         const string seenName = "CASE WHEN @hidesPlatform AND e.actor_kind = 'platform' THEN 'Platform team' ELSE e.actor_name END";
         // Every word has to appear somewhere in the entry, in any order.
         var words = (query.Search ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(Pattern).ToArray();
-        Filter($"""
-            concat_ws(' ', {seenName}, e.actor_role, e.subject_name, e.outlet_name, e.tenant_name, translate(e.action, '._', '  '),
-                e.reason, CASE WHEN NOT (@hidesPlatform AND e.actor_kind = 'platform') THEN e.device END, e.details::text) ILIKE ALL(@words)
-            """, "words", words.Length == 0 ? null : words);
+        if (words.Length > 0)
+        {
+            where.Add($"""
+                concat_ws(' ', {seenName}, e.actor_role, e.subject_name, e.outlet_name, e.tenant_name, translate(e.action, '._', '  '),
+                    e.reason, CASE WHEN NOT (@hidesPlatform AND e.actor_kind = 'platform') THEN e.device END, e.details::text) ILIKE ALL(@words)
+                """);
+            command.Parameters.AddWithValue("words", words);
+        }
         if (ReadCursor(query.Cursor) is var (at, id))
         {
             where.Add("(e.at, e.id) < (@beforeAt, @beforeId)");
@@ -98,6 +85,35 @@ public sealed class AuditLogRepository(IDbConnectionFactory db) : IAuditLogRepos
         entries.RemoveAt(entries.Count - 1);
         var last = entries[^1];
         return new AuditPage(entries, string.Create(CultureInfo.InvariantCulture, $"{last.At.UtcTicks}-{last.Id}"));
+    }
+
+    public async Task<IReadOnlyList<AuditPersonCount>> PeopleAsync(AuditScope scope, AuditQuery query, CancellationToken ct = default)
+    {
+        await using var connection = await db.OpenConnectionAsync(ct);
+        await using var command = new NpgsqlCommand("", connection);
+        var where = Within(command, scope, query);
+        // A restaurant is told that the platform team did something, not who on it.
+        if (scope.TenantId is not null) where.Add("e.actor_kind <> 'platform'");
+        command.CommandText = $"""
+            SELECT e.actor_id, COALESCE((array_agg(e.actor_name ORDER BY e.id DESC) FILTER (WHERE e.actor_name IS NOT NULL))[1], 'No name'),
+                count(*) FILTER (WHERE e.action IN ('item.cancelled', 'order.cancelled')),
+                count(*) FILTER (WHERE e.action = 'bill.discounted'),
+                COALESCE(sum((e.details->>'discountMinor')::bigint) FILTER (WHERE e.action = 'bill.discounted'), 0)::bigint,
+                count(*) FILTER (WHERE e.action IN ('refund.requested', 'void.requested', 'comp.requested')),
+                COALESCE(sum((e.details->>'amountMinor')::bigint) FILTER (WHERE e.action IN ('refund.requested', 'void.requested', 'comp.requested')), 0)::bigint,
+                count(*) FILTER (WHERE e.action IN ('bill.reprinted', 'kitchen_ticket.reprinted'))
+            FROM hospitality_private.audit_event e
+            WHERE {string.Join(" AND ", where)} AND e.actor_id IS NOT NULL
+              AND e.action IN ('item.cancelled', 'order.cancelled', 'bill.discounted', 'refund.requested', 'void.requested', 'comp.requested',
+                  'bill.reprinted', 'kitchen_ticket.reprinted')
+            GROUP BY e.actor_id ORDER BY count(*) DESC, 2, 1 LIMIT 50
+            """;
+        var people = new List<AuditPersonCount>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            people.Add(new AuditPersonCount(reader.GetGuid(0), reader.GetString(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4),
+                reader.GetInt64(5), reader.GetInt64(6), reader.GetInt64(7)));
+        return people;
     }
 
     public async Task<AuditFilterOptions> FilterOptionsAsync(AuditScope scope, Guid? tenantId, CancellationToken ct = default)
@@ -158,6 +174,29 @@ public sealed class AuditLogRepository(IDbConnectionFactory db) : IAuditLogRepos
             command.Parameters.AddWithValue("customer", customerId);
         }, ct);
 
+    public async Task RecordBillReprintedAsync(Guid tenantId, Guid outletId, Guid actorId, Guid billId, CancellationToken ct = default)
+    {
+        try
+        {
+            await ExecuteAsync("""
+                SELECT hospitality_private.write_audit('money', 'bill.reprinted', b.tenant_id, b.outlet_id,
+                    hospitality_private.acting_kind(@actor), @actor, p_subject_name => b.bill_number,
+                    p_details => jsonb_build_object('totalMinor', b.total_minor))
+                FROM public.restaurant_bills b WHERE b.id = @bill AND b.tenant_id = @tenant AND b.outlet_id = @outlet
+                """, command =>
+            {
+                command.Parameters.AddWithValue("tenant", tenantId);
+                command.Parameters.AddWithValue("outlet", outletId);
+                command.Parameters.AddWithValue("actor", actorId);
+                command.Parameters.AddWithValue("bill", billId);
+            }, ct);
+        }
+        catch (PostgresException error) when (error is { SqlState: PostgresErrorCodes.CheckViolation, ConstraintName: "audit_event_category_check" })
+        {
+            // The app can go live before the log accepts money entries.
+        }
+    }
+
     public Task RecordSuperAdminSignInAsync(
         Guid userId, string kind, string method, string? device, string? sessionId = null, CancellationToken ct = default) =>
         ExecuteAsync("""
@@ -209,6 +248,30 @@ public sealed class AuditLogRepository(IDbConnectionFactory db) : IAuditLogRepos
         {
             // The app can go live before the activity log's database script has been run.
         }
+    }
+
+    /// <summary>The entries a reader may see that match every filter except the search words.</summary>
+    private static List<string> Within(NpgsqlCommand command, AuditScope scope, AuditQuery query)
+    {
+        var where = new List<string> { "e.at >= @from", "e.at < @until" };
+        void Filter(string condition, string name, object? value)
+        {
+            if (value is null) return;
+            where.Add(condition);
+            command.Parameters.AddWithValue(name, value);
+        }
+
+        command.Parameters.AddWithValue("from", StartOf(query.From));
+        command.Parameters.AddWithValue("until", StartOf(query.To.AddDays(1)));
+        Filter("e.tenant_id = @tenant", "tenant", scope.TenantId ?? query.TenantId);
+        Filter("e.outlet_id = ANY(@outlets)", "outlets", scope.OutletIds?.ToArray());
+        Filter("e.outlet_id = @outlet", "outlet", query.OutletId);
+        // A restaurant is told that the platform team did something, not who on it.
+        Filter(scope.TenantId is not null
+            ? "((e.actor_id = @person AND e.actor_kind <> 'platform') OR e.subject_id = @person)"
+            : "(e.actor_id = @person OR e.subject_id = @person)", "person", query.PersonId);
+        Filter("e.category = @category", "category", query.Category);
+        return where;
     }
 
     private static DateTime StartOf(DateOnly day) => new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), India).UtcDateTime;

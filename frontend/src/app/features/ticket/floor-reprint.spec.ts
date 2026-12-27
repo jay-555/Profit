@@ -30,6 +30,8 @@ describe('Reprint from the floor', () => {
     await tick();
     http.expectOne(r => r.url.endsWith('/billing/bills/b1/receipt')).flush(receipt('b1'));
     expect(await done).toBe('printed');
+    // The activity log hears about it, and the paper is out whether or not that works.
+    http.expectOne(r => r.method === 'POST' && r.url.endsWith('/billing/bills/b1/reprints') && r.headers.get('X-Outlet-Id') === 'o').flush(null, { status: 404, statusText: 'Not Found' });
     expect(printer.print).toHaveBeenCalledWith(target, jasmine.objectContaining({ gstin: '08ABCDE1234F1Z5' }));
   });
 

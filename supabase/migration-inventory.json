@@ -30,7 +30,8 @@
     "20261229000001_second_step.sql",
     "20261230000001_admin_feature_access.sql",
     "20261231000001_audit_log.sql",
-    "20261231000002_audit_settings_and_menu.sql"
+    "20261231000002_audit_settings_and_menu.sql",
+    "20261231000003_audit_money_and_orders.sql"
   ],
   "stages": [
     {

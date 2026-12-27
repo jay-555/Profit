@@ -157,8 +157,8 @@ public sealed class AuditLogIntegrationTests
         Assert.Empty(options.GetProperty("restaurants").EnumerateArray());
 
         // No permission, another restaurant, or the Super Admin's page: refused.
-        foreach(var path in new[]{Mine,Mine+"/filters"})Assert.Equal(HttpStatusCode.Forbidden,(await Send(HttpMethod.Get,path,cashier)).StatusCode);
-        foreach(var path in new[]{All,All+"/filters"})Assert.Equal(HttpStatusCode.Forbidden,(await Send(HttpMethod.Get,path,owner)).StatusCode);
+        foreach(var path in new[]{Mine,Mine+"/filters",Mine+"/people"})Assert.Equal(HttpStatusCode.Forbidden,(await Send(HttpMethod.Get,path,cashier)).StatusCode);
+        foreach(var path in new[]{All,All+"/filters",All+"/people"})Assert.Equal(HttpStatusCode.Forbidden,(await Send(HttpMethod.Get,path,owner)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized,(await Send(HttpMethod.Get,Mine)).StatusCode);
         // Asking for someone else's restaurant changes nothing; the caller's own always wins.
         Assert.All(await Entries($"{Mine}?tenantId={tenant}",rival),e=>Assert.Equal(other,e.GetProperty("tenantId").GetGuid()));
@@ -182,7 +182,7 @@ public sealed class AuditLogIntegrationTests
         Assert.Empty(await Entries($"{Mine}?from={today.AddDays(-3):yyyy-MM-dd}&to={today.AddDays(-1):yyyy-MM-dd}",owner));
         Assert.Empty(await Entries(Mine+"?search=%25",owner));
         Assert.Equal(HttpStatusCode.BadRequest,(await Send(HttpMethod.Get,$"{Mine}?from={today:yyyy-MM-dd}&to={today.AddDays(-1):yyyy-MM-dd}",owner)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest,(await Send(HttpMethod.Get,Mine+"?category=orders",owner)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await Send(HttpMethod.Get,Mine+"?category=everything",owner)).StatusCode);
 
         // Removing someone keeps their entries, and says who was removed.
         Assert.True((await Send(HttpMethod.Delete,$"/api/tenants/current/members/{cashierMember}",owner)).IsSuccessStatusCode);
@@ -367,5 +367,96 @@ public sealed class AuditLogIntegrationTests
         await Save(HttpMethod.Delete,$"menu/items/{item}");
         await Save(HttpMethod.Delete,$"kitchen-stations/{station}");
         Assert.Equal(["outlet.added|East|East","dish.removed|-|Paneer Tikka","kitchen_station.removed|North|Tandoor"],await New());
+    }
+
+    [InventoryIntegrationFact]
+    public async Task Reprints_are_recorded_and_repeats_are_counted_for_each_person()
+    {
+        var connection=Environment.GetEnvironmentVariable("HOS_LIVE_TEST_CONNECTION")??throw new InvalidOperationException("Disposable connection required.");
+        await using var db=new NpgsqlConnection(connection);await db.OpenAsync();
+        Guid tenant=Guid.NewGuid(),north=Guid.NewGuid(),south=Guid.NewGuid(),bill=Guid.NewGuid();
+        Guid super=Guid.NewGuid(),owner=Guid.NewGuid(),cashier=Guid.NewGuid(),lead=Guid.NewGuid();
+        async Task Sql(string sql,params (string,object)[] args)
+        {
+            await using var cmd=new NpgsqlCommand(sql,db);
+            foreach(var (key,value) in args.Append(("tenant",tenant)).Append(("north",north)).Append(("south",south)))cmd.Parameters.AddWithValue(key,value);
+            await cmd.ExecuteNonQueryAsync();
+        }
+        await Sql("""
+            INSERT INTO public.tenants(id,name,slug) VALUES(@tenant,'Count Test',@slug);
+            INSERT INTO public.outlets(id,tenant_id,name) VALUES(@north,@tenant,'North'),(@south,@tenant,'South');
+            """,("slug","count-"+tenant.ToString("N")));
+        foreach(var (user,name,role) in new[]{(super,"Sam",""),(owner,"Omar","owner"),(cashier,"Chitra","cashier"),(lead,"Lata","manager")})
+            await Sql("""
+                INSERT INTO auth.users(id,email) VALUES(@id,@email);
+                INSERT INTO public.profiles(id,email,full_name) VALUES(@id,@email,@name) ON CONFLICT (id) DO UPDATE SET full_name=excluded.full_name;
+                INSERT INTO public.platform_admins(user_id) SELECT @id WHERE @role='';
+                INSERT INTO public.tenant_members(tenant_id,user_id,role) SELECT @tenant,@id,@role WHERE @role<>'';
+                INSERT INTO public.staff_outlet_assignments(tenant_id,member_id,outlet_id) SELECT tenant_id,id,@north FROM public.tenant_members WHERE user_id=@id AND role NOT IN ('owner','admin');
+                INSERT INTO public.tenant_permission_overrides(member_id,permission_key,allowed) SELECT id,'audit:read',true FROM public.tenant_members WHERE user_id=@id AND role='manager';
+                """,("id",user),("email",user.ToString("N")+"@example.invalid"),("name",name),("role",role));
+        // One plain paid bill, so its reprint has something to point at.
+        await Sql("""
+            INSERT INTO public.dining_sessions(id,tenant_id,outlet_id,guest_count,opened_by,billing_mode,service_mode,token_number,service_date,opening_operation_id)
+            VALUES(@bill,@tenant,@north,1,@user,'session','takeaway',1,DATE '2026-12-24',@bill);
+            INSERT INTO public.restaurant_orders(id,tenant_id,outlet_id,session_id,status,created_by) VALUES(@bill,@tenant,@north,@bill,'confirmed',@user);
+            INSERT INTO public.session_bill_requests(id,tenant_id,outlet_id,session_id,operation_id,requested_by,revision) VALUES(@bill,@tenant,@north,@bill,@bill,@user,'one');
+            INSERT INTO public.restaurant_bills(id,tenant_id,outlet_id,session_id,request_id,currency,bill_number,operation_id,request_hash,calculation_version,policy_snapshot,
+              receipt_snapshot,subtotal_minor,discount_minor,service_minor,taxable_minor,tax_minor,rounding_minor,total_minor,issued_by)
+            VALUES(@bill,@tenant,@north,@bill,@bill,'INR','CT-1',@bill,repeat('a',64),'fixture','{}','{}',10000,0,0,10000,0,0,10000,@user);
+            """,("bill",bill),("user",cashier));
+        // What staff did today, and one thing that was too long ago to count.
+        async Task Did(Guid who,Guid outlet,string action,string details="{}",string kind="member",int daysAgo=0)=>await Sql("""
+            SELECT hospitality_private.write_audit(CASE WHEN @action LIKE '%cancelled' OR @action LIKE 'table%' THEN 'orders' ELSE 'money' END,@action,@tenant,@outlet,@kind,@who,
+                p_details=>@details::jsonb,p_at=>now()-make_interval(days=>@days))
+            """,("who",who),("outlet",outlet),("action",action),("details",details),("kind",kind),("days",daysAgo));
+        foreach(var _ in Enumerable.Range(0,3))await Did(cashier,north,"item.cancelled");
+        await Did(cashier,south,"order.cancelled");
+        await Did(cashier,north,"item.cancelled",daysAgo:20);
+        await Did(cashier,north,"bill.discounted","""{"discountMinor":5000}""");
+        await Did(cashier,north,"bill.discounted","""{"discountMinor":2550}""");
+        await Did(lead,north,"refund.requested","""{"amountMinor":9000}""");
+        await Did(owner,north,"refund.approved","""{"amountMinor":9000}""");
+        await Did(owner,north,"table.moved");
+        await Did(super,north,"item.cancelled",kind:"platform");
+
+        await using var factory=new Factory(connection);
+        using var client=factory.CreateClient(new WebApplicationFactoryClientOptions{BaseAddress=new Uri("https://localhost"),AllowAutoRedirect=false});
+        async Task<HttpResponseMessage> Send(HttpMethod method,string path,Guid user,Guid? outlet=null)
+        {
+            var request=new HttpRequestMessage(method,path);
+            request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",Jwt(user,Guid.NewGuid().ToString()));
+            if(user!=super)request.Headers.Add("X-Tenant-Id",tenant.ToString());
+            if(outlet is Guid at)request.Headers.Add("X-Outlet-Id",at.ToString());
+            return await client.SendAsync(request);
+        }
+        async Task<string[]> People(string path,Guid user)
+        {
+            var response=await Send(HttpMethod.Get,path,user);
+            var text=await response.Content.ReadAsStringAsync();
+            Assert.True(response.IsSuccessStatusCode,text);
+            return JsonDocument.Parse(text).RootElement.EnumerateArray().Select(p=>string.Join('|',new[]{"name","cancelled","discounts","discountMinor",
+                "corrections","correctionMinor","reprints"}.Select(key=>p.GetProperty(key).ToString()))).ToArray();
+        }
+
+        // A reprint names the person and the bill. A bill of another outlet, or one that isn't there, records nothing.
+        string Reprint(Guid id)=>$"/api/tenants/current/billing/bills/{id}/reprints";
+        Assert.Equal(HttpStatusCode.NoContent,(await Send(HttpMethod.Post,Reprint(bill),cashier,north)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,(await Send(HttpMethod.Post,Reprint(bill),owner,south)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,(await Send(HttpMethod.Post,Reprint(Guid.NewGuid()),cashier,north)).StatusCode);
+        var printed=JsonDocument.Parse(await (await Send(HttpMethod.Get,Mine+"?category=money&search=reprinted",owner)).Content.ReadAsStringAsync())
+            .RootElement.GetProperty("entries").EnumerateArray().ToArray();
+        var entry=Assert.Single(printed);
+        Assert.Equal(("Chitra","CT-1","North",10000L),(entry.GetProperty("actorName").GetString(),entry.GetProperty("subjectName").GetString(),
+            entry.GetProperty("outletName").GetString(),entry.GetProperty("details").GetProperty("totalMinor").GetInt64()));
+
+        // Most first. Ordinary work and approvals are not counted, and a restaurant is not told who on the platform team it was.
+        Assert.Equal(["Chitra|4|2|7550|0|0|1","Lata|0|0|0|1|9000|0"],await People(Mine+"/people",owner));
+        Assert.Equal(["Chitra|3|2|7550|0|0|1","Lata|0|0|0|1|9000|0"],await People(Mine+"/people",lead));
+        Assert.Equal(["Chitra|1|0|0|0|0|0"],await People($"{Mine}/people?outletId={south}",owner));
+        var from=DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-25);
+        Assert.Equal("Chitra|5|2|7550|0|0|1",(await People($"{Mine}/people?from={from:yyyy-MM-dd}",owner))[0]);
+        Assert.Equal(["Chitra|4|2|7550|0|0|1","Lata|0|0|0|1|9000|0","Sam|1|0|0|0|0|0"],await People($"{All}/people?tenantId={tenant}",super));
+        Assert.Equal(HttpStatusCode.BadRequest,(await Send(HttpMethod.Get,Mine+"/people?from=2026-02-02&to=2026-02-01",owner)).StatusCode);
     }
 }

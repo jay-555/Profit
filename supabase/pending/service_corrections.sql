@@ -39,3 +39,12 @@ CREATE INDEX idx_kot_print_jobs_ticket ON public.restaurant_kot_print_jobs(tenan
 ALTER TABLE public.restaurant_financial_corrections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurant_kot_print_jobs ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.restaurant_financial_corrections, public.restaurant_kot_print_jobs FROM PUBLIC, anon, authenticated;
+
+-- Its entries go to the activity log when that update is already in.
+DO $audit$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_money_audit()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_money_audit();
+    END IF;
+END;
+$audit$;

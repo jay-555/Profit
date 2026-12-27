@@ -25,3 +25,12 @@ INSERT INTO public.dining_session_table_assignments(session_id,table_id,tenant_i
 SELECT id,table_id,tenant_id,outlet_id,opened_at,opened_by,closed_at,closed_by FROM public.dining_sessions;
 -- Keep legacy table_id and its unique index until repository cutover is verified.
 -- Assignment rows become authoritative only after all readers/writers are migrated.
+
+-- Its entries go to the activity log when that update is already in.
+DO $audit$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_money_audit()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_money_audit();
+    END IF;
+END;
+$audit$;

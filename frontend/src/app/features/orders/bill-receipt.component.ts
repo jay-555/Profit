@@ -6,6 +6,7 @@ import { HttpClient } from '@angular/common/http';
 import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { OrderScope } from '../../core/models/order.models';
+import { recordReprint } from './record-reprint';
 import { writeReceipt } from './receipt-print';
 import { CustomerBusiness } from '../../core/tenant/customer-business';
 import { BillPaperComponent } from './bill-paper.component';
@@ -60,5 +61,6 @@ export class BillReceiptComponent{
   if(!doc){this.error.set('Allow pop-ups to print the receipt.');return;}
   writeReceipt(doc,r,this.width(),this.statusLabel());
   doc.focus();doc.print();
+  recordReprint(this.http,this.scope(),this.billId());
  }
 }

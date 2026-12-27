@@ -158,6 +158,32 @@ describe('AuditLogComponent', () => {
     expect(page().querySelector('dl')!.textContent).toContain('Availableyes before, no now');
   });
 
+  it('counts repeats for each person, and one press shows what that person did', async () => {
+    const counts = () => http.expectOne(r => r.url.endsWith('/audit-log/people'));
+    open();
+    filters().flush(options);
+    list().flush({ entries: [entry()], next: null });
+    counts().flush([{ id: 'u9', name: 'Chitra', cancelled: 4, discounts: 2, discountMinor: 7550, corrections: 0, correctionMinor: 0, reprints: 1 }]);
+    await settle();
+    expect([...page().querySelectorAll('tbody td')].map(cell => cell.textContent!.trim())).toEqual(['Chitra', '4', '2₹75.50', '0', '1']);
+
+    const component = fixture.componentInstance;
+    component.set(component.outlet, 'o1');
+    list().flush({ entries: [], next: null });
+    counts().flush([{ id: 'u9', name: 'Chitra', cancelled: 1, discounts: 0, discountMinor: 0, corrections: 0, correctionMinor: 0, reprints: 0 }]);
+    await settle();
+    page().querySelector<HTMLButtonElement>('tbody button')!.click();
+    expect(list().request.params.get('personId')).toBe('u9');
+    // The counts stay for everyone, so there is something to compare with.
+    const everyone = counts();
+    expect(everyone.request.params.keys().sort()).toEqual(['from', 'outletId', 'to']);
+    everyone.flush(null, { status: 500, statusText: 'Error' });
+    await settle();
+    // Chitra has left, so the list of people does not have them.
+    expect(component.peopleOptions().map(o => o.name)).toEqual(['Asha', 'Chitra']);
+    expect(page().querySelector('table')).toBeNull();
+  });
+
   it('links a customer to their profile only for people who may open it', async () => {
     const viewed = entry({ category: 'customers', action: 'customer.viewed', subjectId: null, subjectName: null, details: { customerId: 'c0ffee00-1' } });
     open();
@@ -202,6 +228,31 @@ describe('menu and settings entries', () => {
     expect(whatHappened(change('dish.archived', {}))).toBe('Dish archived');
     expect(whoDidIt(entry({ actorKind: 'system', actorName: null }))).toBe('Done automatically by the app');
     expect(firstChange(change('dish.added', { base_price: [null, 180] }))).toBe('');
+  });
+});
+
+describe('money and order entries', () => {
+  const money = (action: string, details: Record<string, unknown>) => entry({ category: 'money', action, details });
+  const lines = (over: AuditEntry) => facts(over).map(fact => `${fact.name}: ${fact.value}`);
+
+  it('shows the amount and the second person without opening the entry', () => {
+    expect(firstChange(money('bill.discounted', { discountMinor: 5000, subtotalMinor: 50000, totalMinor: 45000 }))).toBe('₹50 off ₹500');
+    expect(firstChange(money('refund.approved', { amountMinor: 9050, requestedBy: 'Chitra' }))).toBe('₹90.50, asked for by Chitra');
+    expect(firstChange(money('item.cancelled', { quantity: 1, quantityBefore: 3, valueMinor: 18000, approvedBy: 'Mira' }))).toBe('1 of 3, worth ₹180, approved by Mira');
+  });
+
+  it('writes amounts, rates and codes in plain words', () => {
+    expect(lines(money('bill.discounted', { discountMinor: 5000, discountBps: 1000, coupon: 'TEN' }))).toEqual(['Discount: ₹50', 'Discount rate: 10%', 'Coupon: TEN']);
+    expect(lines(money('item.cancelled', { quantity: 1, quantityBefore: 3, kitchen: 'preparing', stillCharged: false, place: 'Table 4' })))
+      .toEqual(['Cancelled: 1 of 3', 'Kitchen: Being cooked', 'Guest still pays: No', 'Where: Table 4']);
+    expect(lines(money('due.collected', { amountMinor: 20000, paymentMethod: 'cash', customerId: 'c1' }))).toEqual(['Amount: ₹200', 'Paid by: Cash']);
+  });
+
+  it('marks a saved bill edited later as worth a look, with both amounts', () => {
+    const edited = money('bill.edited', { changes: { total_minor: [45000, 35000] } });
+    expect([whatHappened(edited), firstChange(edited)]).toEqual(['Bill edited', 'Total: ₹450 before, ₹350 now']);
+    expect(needsAttention(edited)).toBeTrue();
+    expect(whatHappened(money('due_collection.removed', { count: 2, amountMinor: 100 }))).toBe('Due collection removed');
   });
 });
 

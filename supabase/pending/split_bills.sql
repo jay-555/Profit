@@ -283,3 +283,12 @@ BEGIN
 END $$;
 
 REVOKE ALL ON FUNCTION public.default_sold_quantity() FROM PUBLIC, anon, authenticated;
+
+-- Its entries go to the activity log when that update is already in.
+DO $audit$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_money_audit()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_money_audit();
+    END IF;
+END;
+$audit$;

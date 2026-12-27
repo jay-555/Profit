@@ -7,6 +7,7 @@ import { environment } from '../../../environments/environment';
 import { PermissionService } from '../../core/auth/permission.service';
 import { LiveTablesService } from '../../core/tenant/live-tables.service';
 import { Receipt, validReceipt } from '../orders/bill-receipt.component';
+import { recordReprint } from '../orders/record-reprint';
 import { Ledger, PaymentRecordingComponent, equalShares } from '../orders/payment-recording.component';
 import { BillView, CashAttempt, CashDesk, CashLedger, PrintTarget, ReceiptPrinter, billView, cashAttemptKey, paymentMethodLabel, validCashLedger } from './bill-settle';
 import { CashPanelComponent } from './cash-panel.component';
@@ -879,13 +880,14 @@ export class TableBillComponent implements OnInit {
   }
 
   /** Prints the receipt into a window opened in the tap. Printing never changes the bill. */
-  private async printReceipt(billId: string, target: PrintTarget | null) {
+  private async printReceipt(billId: string, target: PrintTarget | null, again = false) {
     if (!target) { this.receiptNote.set('Printing could not start on this device, so nothing printed. Tap Reprint to try again.'); return; }
     try {
       const r = await this.fetchReceipt(billId);
       const total = this.ledger()?.totalMinor ?? r.bill?.totals?.totalMinor;
       if (!validReceipt(r, billId, total)) throw new Error('receipt');
       this.printer.print(target, r);
+      if (again) recordReprint(this.http, this.scope(), billId);
       if (this.alive) this.receiptNote.set('');
     } catch {
       this.printer.close(target);
@@ -898,7 +900,7 @@ export class TableBillComponent implements OnInit {
     if (!billId || this.busy() || this.reprinting()) return;
     this.reprinting.set(true);
     this.clearLeaveTimer();
-    try { await this.printReceipt(billId, this.printer.open()); }
+    try { await this.printReceipt(billId, this.printer.open(), true); }
     finally {
       if (this.alive) {
         this.reprinting.set(false);

@@ -1117,6 +1117,13 @@ describe('Table bill step', () => {
       http.expectOne(isPost('/live-tables/t1/close')).flush(null);
       await settle();
       expect(text()).toContain('Table freed');
+      // Printing it again is reported once the paper is on its way.
+      action('reprint')!.click();
+      await settle();
+      http.expectOne(isGet('/bills/b9/receipt')).flush(receipt);
+      await settle();
+      http.expectOne(isPost('/bills/b9/reprints')).flush(null);
+      expect(printer.print).toHaveBeenCalledTimes(1);
       expect(action('leave')).toBeTruthy();
       action('leave')!.click();
       expect(left).toBe(1);

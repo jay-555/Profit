@@ -125,6 +125,7 @@ public sealed class TableBillIntegrationTests
             var issued=await billing.IssueSessionAsync(cashierScope,session,new(receipt.RequestId,Guid.NewGuid(),preview.PreviewFingerprint,new(DiscountKind.Percentage,1000),"SAVE10"),ct);
             Assert.Equal(BillingOutcome.Created,issued.Outcome);
             var billId=issued.Data!.BillId!.Value;
+            Assert.Equal(cashier,await Sql("SELECT actor_id FROM hospitality_private.audit_event WHERE outlet_id=@o AND action='bill.discounted' AND details @> '{\"coupon\":\"SAVE10\",\"discountMinor\":6000}'",("o",outlet)));
             Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bills WHERE outlet_id=@o",("o",outlet)))!);
             Assert.Equal(2L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_orders WHERE bill_id=@b",("b",billId)))!);
             var afterIssue=Assert.IsType<WaiterBillStatus>((await billing.CashierStatusAsync(scope with {ActorId=cashier},session,ct)).Data);
@@ -249,8 +250,11 @@ public sealed class TableBillIntegrationTests
             var splitStatus=Assert.IsType<WaiterBillStatus>((await billing.CashierStatusAsync(cashierScope,splitSession,ct)).Data);
             Assert.Equal(2,splitStatus.SplitBills!.Count);
             Assert.True((await tickets.TicketAsync(tenant,outlet,owner,splitSession,ct)).Ticket!.BillIssued);
+            // As the request pipeline does, so the activity log can name who undid it.
+            ActingUser.Set(cashier);
             var undone=await billing.UndoSplitAsync(cashierScope,splitSession,new(Guid.NewGuid()),ct);
             Assert.Equal(BillingOutcome.Success,undone.Outcome);
+            Assert.Equal(cashier,await Sql("SELECT actor_id FROM hospitality_private.audit_event WHERE outlet_id=@o AND action='bill.split_undone'",("o",outlet)));
             var restored=Assert.IsType<WaiterBillStatus>((await billing.CashierStatusAsync(cashierScope,splitSession,ct)).Data);
             Assert.Null(restored.SplitBills);
             Assert.Equal("issued",restored.Status);

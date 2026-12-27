@@ -7,10 +7,14 @@ import { firstValueFrom } from 'rxjs';
 import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { environment } from '../../../environments/environment';
+import { rupees } from './audit-changes';
 import { AuditEntry, CATEGORIES, facts, firstChange, needsAttention, roleName, whatHappened, whoDidIt } from './audit-entry';
 
 interface Option { id: string; name: string }
 interface Options { restaurants: Option[]; outlets: Option[]; people: Option[] }
+interface PersonCount {
+  id: string; name: string; cancelled: number; discounts: number; discountMinor: number; corrections: number; correctionMinor: number; reprints: number;
+}
 interface Page { entries: AuditEntry[]; next: string | null }
 
 /** Today in India, plus or minus some days, as the date boxes want it. */
@@ -39,6 +43,16 @@ function indiaDay(offset = 0): string {
     dl {display:grid;grid-template-columns:minmax(7rem,11rem) minmax(0,1fr);gap:.4rem 1rem;margin:0;padding:.25rem 1rem 1rem calc(8.5rem + 2rem);font-size:.875rem}
     dt {color:var(--ink-muted)}
     dd {margin:0;overflow-wrap:anywhere}
+    .counts {margin-bottom:1rem}
+    .counts summary {display:flex;gap:.5rem;padding-inline:0;font-weight:600}
+    .counts summary::before {content:'▸'}
+    .counts[open] summary::before {content:'▾'}
+    .counts .book-table-wrap {max-height:22rem;overflow:auto}
+    .counts table {min-width:34rem}
+    .counts td, .counts th {vertical-align:middle;overflow-wrap:normal;word-break:normal}
+    .counts td + td, .counts th + th {text-align:right;font-variant-numeric:tabular-nums}
+    .counts td small {display:block;color:var(--ink-secondary)}
+    .counts button {background:none;border:0;padding:0;min-height:44px;color:var(--accent-primary);font:inherit;text-decoration:underline;cursor:pointer;text-align:left}
     @media (max-width:640px) {
       summary {grid-template-columns:minmax(0,1fr)}
       .pills {justify-content:flex-start}
@@ -77,7 +91,7 @@ function indiaDay(offset = 0): string {
         </select></label>
         <label>{{ platform && !restaurant() ? 'Admin' : 'Person' }}<select class="desk-input" name="person" [ngModel]="person()" (ngModelChange)="set(person, $event)">
           <option value="">Everyone</option>
-          @for (o of options().people; track o.id) { <option [value]="o.id">{{ o.name }}</option> }
+          @for (o of peopleOptions(); track o.id) { <option [value]="o.id">{{ o.name }}</option> }
         </select></label>
         <label>Type<select class="desk-input" name="category" [ngModel]="category()" (ngModelChange)="set(category, $event)">
           <option value="">All types</option>
@@ -88,6 +102,28 @@ function indiaDay(offset = 0): string {
       </form>
 
       @if (error()) { <div class="desk-alert is-error" role="alert">{{ error() }}</div> }
+
+      @if (people().length) {
+        <details class="counts" open>
+          <summary>Cancellations, discounts, refunds and reprints by person</summary>
+          <div class="book-table-wrap">
+            <table class="book-table">
+              <thead><tr><th scope="col">Person</th><th scope="col">Cancelled</th><th scope="col">Discounts</th><th scope="col">Refunds, voids and free items</th><th scope="col">Reprints</th></tr></thead>
+              <tbody>
+                @for (p of people(); track p.id) {
+                  <tr>
+                    <td><button type="button" (click)="choosePerson(p)" [attr.aria-label]="'Show what ' + p.name + ' did'">{{ p.name }}</button></td>
+                    <td>{{ p.cancelled }}</td>
+                    <td>{{ p.discounts }}@if (p.discountMinor) { <small>{{ money(p.discountMinor / 100) }}</small> }</td>
+                    <td>{{ p.corrections }}@if (p.correctionMinor) { <small>{{ money(p.correctionMinor / 100) }}</small> }</td>
+                    <td>{{ p.reprints }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </details>
+      }
 
       @if (entries().length) {
         <ul class="log" [attr.aria-label]="platform ? 'Audit logs' : 'Activity log'">
@@ -146,6 +182,7 @@ export class AuditLogComponent implements OnInit {
   readonly factsOf = facts;
   readonly changeOf = firstChange;
   readonly role = roleName;
+  readonly money = rupees;
 
   readonly search = signal('');
   readonly from = signal(indiaDay(-6));
@@ -158,12 +195,20 @@ export class AuditLogComponent implements OnInit {
     || this.from() !== indiaDay(-6) || this.to() !== indiaDay());
 
   readonly options = signal<Options>({ restaurants: [], outlets: [], people: [] });
+  readonly people = signal<PersonCount[]>([]);
+  // Someone chosen from the counts may have left, or not be an admin, and is then missing from the list.
+  private readonly chosen = signal<Option | null>(null);
+  readonly peopleOptions = computed(() => {
+    const listed = this.options().people, chosen = this.chosen();
+    return chosen && chosen.id === this.person() && !listed.some(o => o.id === chosen.id) ? [...listed, chosen] : listed;
+  });
   readonly entries = signal<AuditEntry[]>([]);
   readonly next = signal<string | null>(null);
   readonly loading = signal(false);
   readonly error = signal('');
   private request = 0;
   private optionsRequest = 0;
+  private countRequest = 0;
 
   async ngOnInit(): Promise<void> {
     await Promise.all([this.loadOptions(), this.load()]);
@@ -183,6 +228,11 @@ export class AuditLogComponent implements OnInit {
     void this.load();
   }
 
+  choosePerson({ id, name }: Option): void {
+    this.chosen.set({ id, name });
+    this.set(this.person, id);
+  }
+
   clear(): void {
     this.search.set('');
     this.from.set(indiaDay(-6));
@@ -197,6 +247,7 @@ export class AuditLogComponent implements OnInit {
   }
 
   async load(older = false): Promise<void> {
+    if (!older) void this.loadPeople();
     const request = ++this.request;
     this.loading.set(true);
     this.error.set('');
@@ -218,6 +269,22 @@ export class AuditLogComponent implements OnInit {
       this.error.set(extractApiErrorMessage(error));
     } finally {
       if (request === this.request) this.loading.set(false);
+    }
+  }
+
+  /** The counts follow the dates, restaurant and outlet only: narrowing them to one person or type would leave nothing to compare. */
+  private async loadPeople(): Promise<void> {
+    const request = ++this.countRequest;
+    let params = new HttpParams();
+    for (const [key, value] of Object.entries({ from: this.from(), to: this.to(), tenantId: this.restaurant(), outletId: this.outlet() })) {
+      if (value) params = params.set(key, value);
+    }
+    try {
+      const people = await firstValueFrom(this.http.get<PersonCount[]>(this.url + '/people', { params }));
+      if (request === this.countRequest) this.people.set(people);
+    } catch {
+      // The list says what is wrong. Counts for other dates would mislead.
+      if (request === this.countRequest) this.people.set([]);
     }
   }
 

@@ -84,3 +84,12 @@ CREATE INDEX idx_due_collections_payment ON public.restaurant_due_collections (d
 -- Backend only, like every other billing table.
 ALTER TABLE public.restaurant_due_collections ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.restaurant_due_collections FROM PUBLIC, anon, authenticated;
+
+-- Its entries go to the activity log when that update is already in.
+DO $audit$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_money_audit()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_money_audit();
+    END IF;
+END;
+$audit$;
