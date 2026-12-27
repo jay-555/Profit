@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
 import { RegisteredAdmin, RestaurantSummary } from '../../core/models/admin.models';
+import { ConfirmService } from '../../shared/ui/confirm.service';
 import { SuperAdminRestaurantsComponent } from './super-admin-restaurants.component';
 
 describe('SuperAdminRestaurantsComponent', () => {
@@ -72,13 +73,26 @@ describe('SuperAdminRestaurantsComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('No restaurants are registered yet.');
   });
 
-  it('suspends an active restaurant', async () => {
+  it('keeps a restaurant active when suspending is cancelled', async () => {
+    const confirm = TestBed.inject(ConfirmService);
+    const suspend = fixture.nativeElement.querySelector('tbody .book-row-actions button') as HTMLButtonElement;
+    suspend.click();
+    expect(confirm.request()?.title).toBe('Suspend "Amber House"?');
+    confirm.settle(false);
+    await fixture.whenStable();
+
+    expect(platform.setRestaurantStatus).not.toHaveBeenCalled();
+  });
+
+  it('suspends an active restaurant once confirmed', async () => {
     platform.setRestaurantStatus.and.resolveTo({ ...amber, isActive: false });
 
     const suspend = [...fixture.nativeElement.querySelectorAll('button')].find((button) =>
       (button as HTMLButtonElement).textContent?.includes('Suspend')
     ) as HTMLButtonElement;
     suspend.click();
+    expect(platform.setRestaurantStatus).not.toHaveBeenCalled();
+    TestBed.inject(ConfirmService).settle(true);
     await fixture.whenStable();
     fixture.detectChanges();
 

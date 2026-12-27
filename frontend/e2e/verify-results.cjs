@@ -6,7 +6,7 @@ const baseline={
  'checkout.spec.cjs':['checkout previews GST and issues only after explicit confirmation','lost bill response recovers identical issuance after reload'],
  'kitchen.spec.cjs':['confirmed dispatch and kitchen lifecycle with conflict recovery','lost kitchen dispatch response retries identical request after reload','kitchen terminals synchronize and recover missed events after reconnect'],
  'auth-smoke.spec.cjs':['anonymous protected routes redirect to login','login form requires valid email and password'],
- 'authenticated-context.spec.cjs':['owner restores outlet selection across reload','multiple memberships require organization selection','viewer cannot navigate to order workspace'],
+ 'authenticated-context.spec.cjs':['owner restores outlet selection across reload','multiple memberships require organization selection','viewer cannot navigate to order workspace','platform admin with no restaurant lands on the Super Admin dashboard'],
  'live-dining.spec.cjs':['floor filters and dining lifecycle','transfer, merge and release preserve session link'],
  'order-customization.spec.cjs':['required selections, effective pricing and editing customization'],
  'order-items.spec.cjs':['create draft, edit items, reopen and remove'],
