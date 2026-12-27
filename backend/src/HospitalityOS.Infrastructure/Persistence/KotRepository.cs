@@ -48,10 +48,14 @@ public sealed partial class KotRepository(IConfiguration configuration) : IKotRe
         }
         await using(var active=Sql("SELECT 1 FROM public.restaurant_orders o JOIN public.dining_sessions s ON s.id=o.session_id AND s.tenant_id=o.tenant_id AND s.outlet_id=o.outlet_id WHERE o.id=@order AND o.tenant_id=@tenant AND o.outlet_id=@outlet AND o.status='confirmed' AND o.version=@version AND s.closed_at IS NULL FOR UPDATE OF s"))
             if(await active.ExecuteScalarAsync(ct) is null) return new(409,Error:"Order must be confirmed at the current version on an active visit.");
-        // Freeze catalog routing for this transaction; existing catalog writers need not share advisory locks.
-        await using(var locks=Sql("LOCK TABLE public.menu_items,public.kitchen_stations IN SHARE MODE"))
-            await locks.ExecuteNonQueryAsync(ct);
         const string scope="i.order_id=@order AND i.tenant_id=@tenant AND i.outlet_id=@outlet";
+        // Freeze this order's dishes, then their stations, until the ticket is saved; catalog writers need not share advisory locks.
+        // Only these rows are locked: a lock on the whole tables made every restaurant's menu edits and sends wait for each other,
+        // and could deadlock with a station being deleted, which also updates menu_items.
+        await using(var dishes=Sql("SELECT m.id FROM public.menu_items m WHERE m.tenant_id=@tenant AND m.id IN (SELECT i.menu_item_id FROM public.restaurant_order_items i WHERE "+scope+") ORDER BY m.id FOR SHARE"))
+            await dishes.ExecuteNonQueryAsync(ct);
+        await using(var routes=Sql("SELECT s.id FROM public.kitchen_stations s WHERE s.tenant_id=@tenant AND s.id IN (SELECT CASE WHEN coalesce((to_jsonb(i)->>'is_open_item')::boolean,false) THEN NULLIF(to_jsonb(i)->>'station_id','')::uuid ELSE m.station_id END FROM public.restaurant_order_items i LEFT JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id WHERE "+scope+") ORDER BY s.id FOR SHARE"))
+            await routes.ExecuteNonQueryAsync(ct);
         const string route=" LEFT JOIN public.menu_items m ON m.id=i.menu_item_id AND m.tenant_id=i.tenant_id AND m.archived_at IS NULL JOIN public.kitchen_stations s ON s.id=CASE WHEN coalesce((to_jsonb(i)->>'is_open_item')::boolean,false) THEN NULLIF(to_jsonb(i)->>'station_id','')::uuid ELSE m.station_id END AND s.tenant_id=i.tenant_id AND (s.outlet_id=i.outlet_id OR s.outlet_id IS NULL) AND s.is_active ";
         long count;
         await using(var total=Sql("SELECT count(*) FROM public.restaurant_order_items i WHERE "+scope))
