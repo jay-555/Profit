@@ -3,6 +3,7 @@ import { CanActivateFn, Router } from '@angular/router';
 import { Permission } from '../models/rbac.models';
 import { TenantService } from '../tenant/tenant.service';
 import { PermissionService } from './permission.service';
+import { RefusedAccessService } from './refused-access.service';
 
 /**
  * Protects routes by requiring all specified permissions in the active tenant.
@@ -20,6 +21,7 @@ function scopedGuard(requiredPermissions: Permission[], tenantOnly: boolean): Ca
     const tenantService = inject(TenantService);
     const permissionService = inject(PermissionService);
     const router = inject(Router);
+    const refused = inject(RefusedAccessService);
 
     if (!tenantService.isLoaded()) {
       try {
@@ -33,12 +35,13 @@ function scopedGuard(requiredPermissions: Permission[], tenantOnly: boolean): Ca
       return router.createUrlTree(['/select-tenant']);
     }
 
-    const allowed = tenantOnly
-      ? requiredPermissions.every(key => permissionService.hasTenantPermission(key))
-      : permissionService.hasAllPermissions(requiredPermissions);
-    if (requiredPermissions.length > 0 && allowed) {
+    const missing = requiredPermissions.find(key =>
+      !(tenantOnly ? permissionService.hasTenantPermission(key) : permissionService.hasAllPermissions([key])));
+    if (requiredPermissions.length > 0 && !missing) {
       return true;
     }
+
+    refused.permission = missing ?? null;
 
     return router.createUrlTree(['/unauthorized']);
   };

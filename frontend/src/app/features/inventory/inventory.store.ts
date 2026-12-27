@@ -47,6 +47,8 @@ export class InventoryStore {
   readonly searchQuery = signal('');
 
   readonly selectedOutletId = computed(() => this.outletSelection.selected()?.id ?? null);
+  /** Recipes belong to dishes, so they need the menu. */
+  readonly canReadMenu = computed(() => this.permissionService.hasPermission('menu:read'));
   readonly canManageInventory = computed(() =>
     this.permissionService.hasPermission('inventory:manage')
   );
@@ -93,7 +95,7 @@ export class InventoryStore {
         this.api.getSuppliers(),
         this.api.getItems(),
         this.api.getRecipes(),
-        this.menuApi.getMenuItems()
+        this.canReadMenu() ? this.menuApi.getMenuItems() : []
       ]);
       if (seq !== this.loadAllSeq) return;
       this.suppliers.set(suppliers);

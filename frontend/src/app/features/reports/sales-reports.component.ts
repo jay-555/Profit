@@ -326,7 +326,7 @@ export class SalesReportsComponent {
   readonly filterError = signal('');
   readonly supportRef = signal<string | null>(null);
   readonly loading = signal(false);
-  readonly allowed = computed(() => this.tenants.activeTenant()?.role === 'owner' || this.permissions.hasAllPermissions(['tenant:read', 'reports:read', 'billing:read']));
+  readonly allowed = computed(() => this.permissions.hasAllPermissions(['tenant:read', 'reports:read', 'billing:read']));
   readonly scope = computed(() => {
     const tenantId = this.tenants.activeTenantId();
     const outlet = this.outlets.selected();

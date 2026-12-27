@@ -17,7 +17,7 @@ public sealed class LoyaltyRulesController(ILoyaltyRulesRepository repository, I
     ICurrentUserService user) : ControllerBase
 {
     [HttpGet]
-    [RequirePermission(Permissions.BillingRead)]
+    [RequirePermission(Permissions.BillingRead, orSetup: true)]
     public async Task<IActionResult> Get(CancellationToken ct)
     {
         if (tenantContext.TenantId is not Guid tenantId) return Forbid();

@@ -74,11 +74,12 @@ public sealed class AdminFeatureAccessIntegrationTests
 
         await using var factory=new Factory(connection);
         using var client=factory.CreateClient(new WebApplicationFactoryClientOptions{BaseAddress=new Uri("https://localhost"),AllowAutoRedirect=false});
-        async Task<HttpResponseMessage> Send(HttpMethod method,string path,Guid user,object? body=null)
+        async Task<HttpResponseMessage> Send(HttpMethod method,string path,Guid user,object? body=null,Guid? at=null)
         {
             var request=new HttpRequestMessage(method,path){Content=body is null?null:JsonContent.Create(body)};
             request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",Jwt(user));
             if(user!=super)request.Headers.Add("X-Tenant-Id",tenant.ToString());
+            if(at is not null)request.Headers.Add("X-Outlet-Id",at.ToString());
             return await client.SendAsync(request);
         }
         async Task<HttpStatusCode> Get(string path,Guid user)=>(await Send(HttpMethod.Get,"/api/tenants/current/"+path,user)).StatusCode;
@@ -129,6 +130,14 @@ public sealed class AdminFeatureAccessIntegrationTests
         Assert.Equal(HttpStatusCode.Forbidden,(await Send(HttpMethod.Put,members+viewerMember+"/outlets",owner,OutletRole("admin"))).StatusCode);
         Assert.Equal(HttpStatusCode.OK,(await Send(HttpMethod.Put,members+viewerMember+"/outlets",owner,OutletRole("waiter"))).StatusCode);
 
+        // Setup works on its own: whoever has it reads and changes its settings with Menu, Bills and Floor off.
+        await Set(ownerMember,new(){["tenant:manage"]=true,["menu:read"]=false,["menu:manage"]=false,["billing:read"]=false,["tables:read"]=false,["tables:manage"]=false});
+        Assert.Equal(HttpStatusCode.OK,(await Send(HttpMethod.Put,"/api/tenants/current/outlets/"+outlet,owner,outletBody)).StatusCode);
+        foreach(var setting in new[]{"outlets","billing-rules","loyalty-rules","setup/tax-policies","live-tables/customer-capture"})
+            Assert.Equal((setting,HttpStatusCode.OK),(setting,(await Send(HttpMethod.Get,"/api/tenants/current/"+setting,owner,null,outlet)).StatusCode));
+        Assert.Equal(HttpStatusCode.Forbidden,await Get("menu/items",owner));
+        await Set(ownerMember,new(){["tenant:manage"]=false,["menu:read"]=true,["menu:manage"]=true,["billing:read"]=true,["tables:read"]=true,["tables:manage"]=true});
+
         // Removing an admin and adding them again keeps their limits and history.
         await Set(adminMember,new(){["menu:manage"]=false,["tenant:manage"]=true});
         await Sql("DELETE FROM public.tenant_members WHERE id=@id",("id",adminMember));
@@ -138,7 +147,8 @@ public sealed class AdminFeatureAccessIntegrationTests
         Assert.DoesNotContain("menu:manage",grants);
         Assert.Contains("tenant:manage",grants);
         Assert.Single(again.GetProperty("history").EnumerateArray());
-        Assert.Equal(HttpStatusCode.Forbidden,(await Send(HttpMethod.Put,"/api/tenants/current/outlets/"+outlet,admin,outletBody)).StatusCode);
+        // Their added Setup covers outlets even with the menu off.
+        Assert.Equal(HttpStatusCode.OK,(await Send(HttpMethod.Put,"/api/tenants/current/outlets/"+outlet,admin,outletBody)).StatusCode);
 
         // In another role the added feature goes, the block stays, and the Super Admin can still find them.
         await Sql("UPDATE public.tenant_members SET role='viewer' WHERE id=@id",("id",adminMember));

@@ -61,7 +61,7 @@ public class LiveTableAuthorizationContractTests
                 nameof(LiveTablesController.Get) or nameof(LiveTablesController.GetOne) or nameof(LiveTablesController.ReadTakeaways) or nameof(LiveTablesController.ReadDeliveries) => Permissions.TablesRead,
                 nameof(LiveTablesController.FindCustomer) => Permissions.GuestsRead,
                 nameof(LiveTablesController.AttachCustomer) or nameof(LiveTablesController.DetachCustomer) or nameof(LiveTablesController.SetCustomerConsent) or nameof(LiveTablesController.SetCustomerBusiness) => Permissions.GuestsManage,
-                nameof(LiveTablesController.ReadCustomerCapture) => Permissions.TablesRead,
+                nameof(LiveTablesController.ReadCustomerCapture) => RequirePermissionAttribute.OrSetup(Permissions.TablesRead),
                 nameof(LiveTablesController.SaveCustomerCapture) => Permissions.TenantManage,
                 _ => Permissions.TablesManage
             };

@@ -234,7 +234,7 @@ public sealed class LiveTablesController(ILiveDiningRepository repository, ITena
     }
 
     /// <summary>The outlet's customer rule: off, optional or required_before_bill.</summary>
-    [HttpGet("customer-capture")] [RequirePermission(Permissions.TablesRead)]
+    [HttpGet("customer-capture")] [RequirePermission(Permissions.TablesRead, orSetup: true)]
     public async Task<IActionResult> ReadCustomerCapture(CancellationToken ct)
     {
         if (tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
