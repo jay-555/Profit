@@ -4,12 +4,14 @@ import { RouterLink } from '@angular/router';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { RegisteredAdmin } from '../../core/models/admin.models';
+import { accessSummary } from './admin-features';
 
 @Component({
   selector: 'app-super-admin-admins',
   standalone: true,
   imports: [FormsModule, RouterLink],
   changeDetection: ChangeDetectionStrategy.Eager,
+  styles: '.no-wrap { white-space: nowrap; }',
   template: `
     <div class="book-page">
       <header class="book-bar">
@@ -51,9 +53,10 @@ import { RegisteredAdmin } from '../../core/models/admin.models';
       <div class="book-filters directory-controls">
         <label>Access
           <select class="desk-input" [ngModel]="access()" (ngModelChange)="access.set($event)">
-            <option value="all">All statuses</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
+            <option value="all">All admins</option>
+            <option value="full">Full access</option>
+            <option value="limited">Limited</option>
+            <option value="disabled">Disabled</option>
           </select>
         </label>
         <label class="book-search">
@@ -89,11 +92,14 @@ import { RegisteredAdmin } from '../../core/models/admin.models';
                 <th>Restaurant</th>
                 <th>Email</th>
                 <th>Role</th>
+                <th>Feature access</th>
                 <th>Status</th>
+                <th><span class="book-muted">Actions</span></th>
               </tr>
             </thead>
             <tbody>
               @for (admin of filteredAdmins(); track admin.membershipId) {
+                @let summary = summaryOf(admin);
                 <tr>
                   <td><strong>{{ admin.name }}</strong></td>
                   <td data-label="Restaurant">
@@ -102,10 +108,23 @@ import { RegisteredAdmin } from '../../core/models/admin.models';
                   </td>
                   <td>{{ admin.email }}</td>
                   <td data-label="Role">{{ roleLabel(admin.role) }}</td>
+                  <td data-label="Feature access">
+                    @if (summary) {
+                      <strong>{{ summary.label }}</strong>
+                      @if (summary.off) { <div class="book-muted">Off: {{ summary.off }}</div> }
+                      @if (summary.limited) { <div class="book-muted">Limited: {{ summary.limited }}</div> }
+                    }
+                  </td>
                   <td>
                     <span class="sa-pill" [class.is-active]="admin.isActive" [class.is-suspended]="!admin.isActive">
                       {{ admin.isActive ? 'Active' : 'Disabled' }}
                     </span>
+                  </td>
+                  <td>
+                    <div class="book-actions">
+                      <a class="no-wrap" [routerLink]="['/super-admin/admins', admin.membershipId, 'access']" [attr.aria-label]="'Manage access for ' + admin.name + ' at ' + admin.tenantName">Manage access</a>
+                      <a class="no-wrap" routerLink="/super-admin/audit-logs" [queryParams]="{ restaurant: admin.tenantId, person: admin.userId }" [attr.aria-label]="'Activity of ' + admin.name + ' at ' + admin.tenantName">Activity</a>
+                    </div>
                   </td>
                 </tr>
               }
@@ -131,7 +150,8 @@ export class SuperAdminAdminsComponent implements OnInit {
   readonly filteredAdmins = computed(() => {
     const query = this.searchQuery().trim().toLowerCase();
     const access = this.access();
-    const rows = this.admins().filter(row => access === 'all' || row.isActive === (access === 'active'));
+    const rows = this.admins().filter(row => access === 'all'
+      || (access === 'disabled' ? !row.isActive : row.isActive && this.summaryOf(row)?.full === (access === 'full')));
     if (!query) return rows;
 
     return rows.filter((admin) =>
@@ -158,6 +178,10 @@ export class SuperAdminAdminsComponent implements OnInit {
   }
 
   roleLabel(role: string): string {
-    return role === 'owner' ? 'Primary admin' : 'Admin';
+    return role === 'owner' ? 'Primary admin' : role === 'admin' ? 'Admin' : 'Staff';
+  }
+
+  summaryOf(admin: RegisteredAdmin) {
+    return admin.permissions ? accessSummary(admin.permissions) : null;
   }
 }

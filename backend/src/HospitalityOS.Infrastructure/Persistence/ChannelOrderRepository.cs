@@ -243,7 +243,7 @@ public sealed class ChannelOrderRepository(
         if (note.Length > 300) return new(400, Error: "The reject reason can be at most 300 characters.");
         try
         {
-            await using var c = Connect(); await c.OpenAsync(ct); await using var tx = await c.BeginTransactionAsync(ct);
+            await using var c = Connect(); await c.OpenAsync(ct); await using var tx = await c.BeginNamedTransactionAsync(ct);
             await LiveDiningRepository.Authorize(c, tx, tenant, outlet, actor, Permissions.OrdersCreate, ct);
             await using (var update = Cmd(c, tx, """
                 UPDATE public.restaurant_channel_orders

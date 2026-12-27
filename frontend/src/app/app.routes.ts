@@ -8,7 +8,9 @@ import { ticketFirstGuard } from './features/ticket/ticket-redirect.guard';
 import { waiterWorkspaceGuard } from './core/auth/waiter-workspace.guard';
 import { openAppGuard } from './core/pwa/open-app.guard';
 import { setupRequiredGuard } from './core/tenant/setup.guard';
+import { selectTenantGuard } from './core/tenant/select-tenant.guard';
 import { tenantGuard } from './core/tenant/tenant.guard';
+import { unsavedAccessGuard } from './features/super-admin/unsaved-access.guard';
 
 export const routes: Routes = [
   {
@@ -53,7 +55,7 @@ export const routes: Routes = [
   },
   {
     path: 'select-tenant',
-    canActivate: [authGuard],
+    canActivate: [authGuard, selectTenantGuard],
     loadComponent: () =>
       import('./features/tenant/select-tenant.component').then((m) => m.SelectTenantComponent)
   },
@@ -93,16 +95,27 @@ export const routes: Routes = [
           import('./features/super-admin/super-admin-register.component').then(
             (m) => m.SuperAdminRegisterComponent
           )
+      },
+      {
+        path: 'admins/:membershipId/access',
+        canDeactivate: [unsavedAccessGuard],
+        loadComponent: () =>
+          import('./features/super-admin/super-admin-access.component').then(
+            (m) => m.SuperAdminAccessComponent
+          )
+      },
+      {
+        path: 'audit-logs',
+        data: { platform: true },
+        loadComponent: () => import('./features/audit-log/audit-log.component').then(m => m.AuditLogComponent)
       }
     ]
   },
   {
+    // The old Platform Admin page, for saved links.
     path: 'admin/restaurants',
-    canActivate: [authGuard, platformAdminGuard],
-    loadComponent: () =>
-      import('./features/admin/admin-restaurants.component').then(
-        (m) => m.AdminRestaurantsComponent
-      )
+    redirectTo: '/super-admin',
+    pathMatch: 'full'
   },
   {
     path: 'unauthorized',
@@ -307,6 +320,11 @@ export const routes: Routes = [
         canActivate: [tenantPermissionGuard('roles:read')],
         loadComponent: () =>
           import('./features/members/tenant-roles.component').then(m => m.TenantRolesComponent)
+      },
+      {
+        path: 'activity-log',
+        canActivate: [permissionGuard(DESK_ACCESS.activityLog)],
+        loadComponent: () => import('./features/audit-log/audit-log.component').then(m => m.AuditLogComponent)
       },
       {
         path: 'settings',

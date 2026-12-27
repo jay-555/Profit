@@ -42,9 +42,11 @@
     <button type="button" role="tab" class="ops-segment" [class.is-active]="activeTab() === 'supply'" (click)="activeTab.set('supply')">
       Purchases &amp; transfers
     </button>
-    <button type="button" role="tab" class="ops-segment" [class.is-active]="activeTab() === 'recipes'" (click)="activeTab.set('recipes')">
-      Dish Recipes (BOM)
-    </button>
+    @if (store.canReadMenu()) {
+      <button type="button" role="tab" class="ops-segment" [class.is-active]="activeTab() === 'recipes'" (click)="activeTab.set('recipes')">
+        Dish Recipes (BOM)
+      </button>
+    }
     <button type="button" role="tab" class="ops-segment" [class.is-active]="activeTab() === 'ledger'" (click)="activeTab.set('ledger')">
       Stock Ledger ({{ store.movements().length }})
     </button>

@@ -129,7 +129,18 @@ describe('Order Bill & Settle (POS takeaway)', () => {
     http.expectOne(isGet(`/orders/${ORDER}/bill`)).flush({ ...bill, status: 'paid' });
     await settle();
     expect(fixture.componentInstance.stage()).toBe('done');
-    expect(action('reprint')).toBeTruthy();
+    action('reprint')!.click();
+    await settle();
+    http.expectOne(isGet(`/bills/${BILL}/receipt`)).flush({
+      sellerLegalName: 'Spice Route Pvt Ltd', sellerAddress: 'MG Road, Jaipur', gstin: '08ABCDE1234F1Z5', paperWidth: 80, footer: '', showPayment: false,
+      paidMinor: 10500, remainingMinor: 0, payments: [], bill: { ...bill, status: 'paid', issuedAt: '2026-12-24T10:00:00Z' }
+    });
+    await settle();
+    expect(printer.print).toHaveBeenCalledTimes(1);
+    // Reported to the activity log, and nothing on the screen depends on it.
+    http.expectOne(isPost(`/bills/${BILL}/reprints`)).flush(null, { status: 503, statusText: 'x' });
+    await settle();
+    expect(text()).not.toContain('could not be printed');
   });
 
   it('records cash but leaves completion to someone with access', async () => {

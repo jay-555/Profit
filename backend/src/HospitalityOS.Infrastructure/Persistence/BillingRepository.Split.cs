@@ -209,6 +209,8 @@ public sealed partial class BillingRepository
             IsolationLevel.ReadCommitted, async tx =>
         {
             var c = tx.Connection!;
+            // The split keeps who made it, not who undid it, so the activity log needs the name.
+            await tx.NameActorAsync(ct);
             await LiveDiningRepository.LockOutlet(c, tx, scope.TenantId, scope.OutletId, scope.ActorId, ct);
             NpgsqlCommand Sql(string sql, params (string Name, object? Value)[] args)
             {

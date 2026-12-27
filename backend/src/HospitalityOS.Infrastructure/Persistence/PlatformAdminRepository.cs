@@ -7,7 +7,7 @@ using Npgsql;
 
 namespace HospitalityOS.Infrastructure.Persistence;
 
-public sealed class PlatformAdminRepository : IPlatformAdminRepository
+public sealed partial class PlatformAdminRepository : IPlatformAdminRepository
 {
     private readonly string _connectionString;
 
@@ -79,59 +79,6 @@ public sealed class PlatformAdminRepository : IPlatformAdminRepository
         return list;
     }
 
-    public async Task<IReadOnlyList<RegisteredAdminDto>> GetRegisteredAdminsAsync(
-        CancellationToken cancellationToken = default)
-    {
-        const string sql = """
-            SELECT
-                tm.id,
-                tm.user_id,
-                COALESCE(
-                    NULLIF(p.full_name, ''),
-                    NULLIF(u.raw_user_meta_data ->> 'full_name', ''),
-                    split_part(COALESCE(NULLIF(p.email, ''), u.email, ''), '@', 1)
-                ) AS display_name,
-                COALESCE(NULLIF(p.email, ''), u.email, '') AS email,
-                tm.role,
-                tm.is_active,
-                t.id,
-                t.name,
-                t.slug,
-                tm.created_at
-            FROM public.tenant_members tm
-            INNER JOIN public.tenants t ON t.id = tm.tenant_id
-            LEFT JOIN public.profiles p ON p.id = tm.user_id
-            LEFT JOIN auth.users u ON u.id = tm.user_id
-            WHERE tm.role IN ('owner', 'admin')
-            ORDER BY tm.created_at DESC;
-            """;
-
-        var list = new List<RegisteredAdminDto>();
-
-        await using var connection = new NpgsqlConnection(_connectionString);
-        await connection.OpenAsync(cancellationToken);
-
-        await using var command = new NpgsqlCommand(sql, connection);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            list.Add(new RegisteredAdminDto(
-                MembershipId: reader.GetGuid(0),
-                UserId: reader.GetGuid(1),
-                Name: reader.GetString(2),
-                Email: reader.GetString(3),
-                Role: reader.GetString(4),
-                IsActive: reader.GetBoolean(5),
-                TenantId: reader.GetGuid(6),
-                TenantName: reader.GetString(7),
-                TenantSlug: reader.GetString(8),
-                CreatedAt: reader.GetFieldValue<DateTimeOffset>(9)));
-        }
-
-        return list;
-    }
-
     public async Task<bool> SlugExistsAsync(
         string slug,
         CancellationToken cancellationToken = default)
@@ -190,12 +137,14 @@ public sealed class PlatformAdminRepository : IPlatformAdminRepository
         string name,
         string slug,
         Guid ownerUserId,
+        Guid actorId,
         string? ownerName = null,
         CancellationToken cancellationToken = default)
     {
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await SetActorAsync(connection, transaction, actorId, cancellationToken);
 
         const string syncProfileSql = """
             INSERT INTO public.profiles (id, email, full_name)
@@ -261,6 +210,7 @@ public sealed class PlatformAdminRepository : IPlatformAdminRepository
     public async Task<RestaurantSummaryDto?> UpdateRestaurantStatusAsync(
         Guid tenantId,
         bool isActive,
+        Guid actorId,
         CancellationToken cancellationToken = default)
     {
         const string sql = """
@@ -285,22 +235,40 @@ public sealed class PlatformAdminRepository : IPlatformAdminRepository
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
 
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await SetActorAsync(connection, transaction, actorId, cancellationToken);
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("isActive", isActive);
         command.Parameters.AddWithValue("tenantId", tenantId);
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
+        RestaurantSummaryDto restaurant;
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            return null;
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return null;
+            }
+
+            restaurant = new RestaurantSummaryDto(
+                TenantId: reader.GetGuid(0),
+                Name: reader.GetString(1),
+                Slug: reader.GetString(2),
+                IsActive: reader.GetBoolean(3),
+                ActiveMemberCount: reader.GetInt32(4),
+                CreatedAt: reader.GetFieldValue<DateTimeOffset>(5));
         }
 
-        return new RestaurantSummaryDto(
-            TenantId: reader.GetGuid(0),
-            Name: reader.GetString(1),
-            Slug: reader.GetString(2),
-            IsActive: reader.GetBoolean(3),
-            ActiveMemberCount: reader.GetInt32(4),
-            CreatedAt: reader.GetFieldValue<DateTimeOffset>(5));
+        await transaction.CommitAsync(cancellationToken);
+        return restaurant;
+    }
+
+    /// <summary>Tells the activity log, which the database writes, who is making this change.</summary>
+    private static async Task SetActorAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Guid actorId, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("SELECT set_config('app.actor', @actor, true)", connection, transaction);
+        command.Parameters.AddWithValue("actor", actorId.ToString());
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 }

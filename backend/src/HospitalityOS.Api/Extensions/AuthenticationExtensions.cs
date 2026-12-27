@@ -64,6 +64,9 @@ public static class AuthenticationExtensions
                 options.AddPolicy(permission, policy =>
                     policy.RequireAuthenticatedUser()
                           .AddRequirements(new PermissionRequirement(permission)));
+                options.AddPolicy(RequirePermissionAttribute.OrSetup(permission), policy =>
+                    policy.RequireAuthenticatedUser()
+                          .AddRequirements(new PermissionRequirement(permission, orSetup: true)));
             }
         });
 

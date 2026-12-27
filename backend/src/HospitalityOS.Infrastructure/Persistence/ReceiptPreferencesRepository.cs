@@ -44,6 +44,7 @@ public sealed class ReceiptPreferencesRepository(IConfiguration configuration) :
         var waiter = current.ShowWaiter is not null;
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
+        await using var transaction = await connection.BeginNamedTransactionAsync(ct);
         await using var command = new NpgsqlCommand($"""
             UPDATE public.tenants
                SET receipt_paper_width = @width, receipt_footer = @footer, receipt_show_payment = @payment,
@@ -69,7 +70,7 @@ public sealed class ReceiptPreferencesRepository(IConfiguration configuration) :
                    """ : "")}
                    updated_at = now()
              WHERE id = @tenantId
-            """, connection);
+            """, connection, transaction);
         void Add(string name, NpgsqlDbType type, object? v) => command.Parameters.AddWithValue(name, type, v ?? DBNull.Value);
         command.Parameters.AddWithValue("tenantId", tenantId);
         command.Parameters.AddWithValue("width", value.PaperWidth);
@@ -96,6 +97,8 @@ public sealed class ReceiptPreferencesRepository(IConfiguration configuration) :
         }
         if (waiter)
             Add("show_waiter", NpgsqlDbType.Boolean, value.ShowWaiter);
-        return await command.ExecuteNonQueryAsync(ct) == 1 ? await GetAsync(tenantId, ct) : null;
+        if (await command.ExecuteNonQueryAsync(ct) != 1) return null;
+        await transaction.CommitAsync(ct);
+        return await GetAsync(tenantId, ct);
     }
 }

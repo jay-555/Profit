@@ -268,7 +268,9 @@ public sealed partial class TenantMembershipRepository : ITenantMembershipReposi
         await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
         await LockTenantAsync(connection, transaction, tenantId, cancellationToken);
         var actorGrants = await VerifyActorAsync(connection, transaction, tenantId, actorId, actorRole, cancellationToken);
-        await CheckAssignableAsync(connection, transaction, tenantId, role, actorGrants, cancellationToken);
+        // Switching someone off hands out nothing, so an owner with fewer features can still do it.
+        if (isActive || role != expected.Role || actorRole != AppRoles.Owner)
+            await CheckAssignableAsync(connection, transaction, tenantId, role, actorGrants, cancellationToken);
         if (actorRole != AppRoles.Owner)
             await VerifyTargetGrantsAsync(connection, transaction, tenantId, memberId, actorGrants, cancellationToken);
         await using var command = new NpgsqlCommand(sql, connection, transaction);
@@ -319,7 +321,7 @@ public sealed partial class TenantMembershipRepository : ITenantMembershipReposi
             throw new MembershipMutationConflictException();
 
         await AuditAsync(connection, transaction, tenantId, actorId, "member.removed", memberId,
-            new { role = expected.Role }, cancellationToken);
+            new { role = expected.Role, userId = expected.UserId }, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 

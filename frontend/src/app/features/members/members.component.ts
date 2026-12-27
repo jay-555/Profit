@@ -79,6 +79,8 @@ export class MembersComponent {
   readonly assignmentReady = signal(false);
   readonly assignmentError = signal<string | null>(null);
   readonly hiddenAssignments = signal(false);
+  readonly canManageAsOwner = computed(() =>
+    this.permissionService.isTenantOwner() && this.permissionService.hasTenantPermission('members:manage'));
   readonly nonOwnerAssignableRoles = computed(() =>
     this.assignableRoles().filter(role => role.id.toLowerCase() !== 'owner')
   );
@@ -127,7 +129,7 @@ export class MembersComponent {
     });
   }
   async openAssignments(member: TenantMember): Promise<void> {
-    if (!this.permissionService.isTenantOwner() || member.role === 'owner' || this.saving()) return;
+    if (!this.canManageAsOwner() || member.role === 'owner' || this.saving()) return;
     this.closeAssignments();
     const generation = this.generation;
     this.editing.set(member); this.assignmentBusy.set(true);
@@ -158,7 +160,7 @@ export class MembersComponent {
   async saveAssignments(): Promise<void> {
     const member = this.editing();
     if (this.hiddenAssignments() && !this.acknowledgeRemoval()) return;
-    if (!member?.isActive || !this.permissionService.isTenantOwner() || !this.assignmentReady() || this.assignmentBusy()) return;
+    if (!member?.isActive || !this.canManageAsOwner() || !this.assignmentReady() || this.assignmentBusy()) return;
     const generation = this.generation;
     this.assignmentBusy.set(true); this.assignmentError.set(null);
     try {
@@ -275,7 +277,7 @@ export class MembersComponent {
   }
 
   async changeActivation(member: TenantMember): Promise<void> {
-    if (this.saving() || this.editing() || !this.permissionService.isTenantOwner() || member.role === 'owner') return;
+    if (this.saving() || this.editing() || !this.canManageAsOwner() || member.role === 'owner') return;
     const active = !member.isActive;
     const message = active ? 'Reactivate this member and restore eligible outlet assignments?' : 'Deactivate this member? Their restaurant access will be blocked, but outlet assignments will be retained.';
     if (!(await this.confirmDialog.ask({ title: active ? 'Reactivate member?' : 'Deactivate member?', message, confirmLabel: active ? 'Reactivate' : 'Deactivate', tone: active ? 'default' : 'danger' }))) return;

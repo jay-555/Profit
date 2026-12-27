@@ -9,10 +9,18 @@
 
   @if (selection() && !switching()) {
     <nav class="quick-actions" aria-label="Quick actions">
-      <a class="quick-action is-primary" routerLink="/pos"><span class="qa-icon" aria-hidden="true">+</span><span><strong>Take order</strong><small>Dine-in, takeaway or counter</small></span></a>
-      <a class="quick-action" routerLink="/live-tables"><span class="qa-icon" aria-hidden="true">▦</span><span><strong>Floor and tables</strong><small>{{ summary() ? summary()!.occupiedTables + ' of ' + summary()!.totalTables + ' tables in use' : 'See who is seated' }}</small></span></a>
-      <a class="quick-action" routerLink="/kitchen"><span class="qa-icon" aria-hidden="true">♨</span><span><strong>Kitchen</strong><small>{{ summary() ? summary()!.pendingKotCount + ' tickets open' : 'New, cooking and ready' }}</small></span></a>
-      <a class="quick-action" routerLink="/billing/history"><span class="qa-icon" aria-hidden="true">▤</span><span><strong>Bills</strong><small>{{ summary() ? summary()!.ticketCount + ' bills today' : 'Find and reprint bills' }}</small></span></a>
+      @if (can(...posAccess)) {
+        <a class="quick-action is-primary" routerLink="/pos"><span class="qa-icon" aria-hidden="true">+</span><span><strong>Take order</strong><small>Dine-in, takeaway or counter</small></span></a>
+      }
+      @if (can(access.liveTables)) {
+        <a class="quick-action" routerLink="/live-tables"><span class="qa-icon" aria-hidden="true">▦</span><span><strong>Floor and tables</strong><small>{{ summary() ? summary()!.occupiedTables + ' of ' + summary()!.totalTables + ' tables in use' : 'See who is seated' }}</small></span></a>
+      }
+      @if (can(access.kitchen)) {
+        <a class="quick-action" routerLink="/kitchen"><span class="qa-icon" aria-hidden="true">♨</span><span><strong>Kitchen</strong><small>{{ summary() ? summary()!.pendingKotCount + ' tickets open' : 'New, cooking and ready' }}</small></span></a>
+      }
+      @if (can(access.billingHistory)) {
+        <a class="quick-action" routerLink="/billing/history"><span class="qa-icon" aria-hidden="true">▤</span><span><strong>Bills</strong><small>{{ summary() ? summary()!.ticketCount + ' bills today' : 'Find and reprint bills' }}</small></span></a>
+      }
     </nav>
   }
   @if (switching() || (loading() && !summary())) {
@@ -98,7 +106,7 @@
         @for (ticket of s.liveTickets; track ticket.orderId) {
           <div class="line">
             <div>
-              @if (selection()?.id === ticket.outletId) {
+              @if (selection()?.id === ticket.outletId && can(...posAccess)) {
                 <a [routerLink]="['/ticket/session', ticket.sessionId]" [queryParams]="{ outlet: ticket.outletId }">{{ ticket.tableLabel }}</a>
               } @else { <strong>{{ ticket.outletName }} · {{ ticket.tableLabel }}</strong> }
               <p class="ops-panel-sub">{{ ticket.itemCount }} items · <app-status-badge [status]="ticket.status" /> · Kitchen <app-status-badge [status]="ticket.kitchenStatus" /></p>
@@ -113,7 +121,7 @@
       <span>{{ s.lowStockCount }} low-stock items</span>
     </div>
   }
-  @if (owner()) {
+  @if (canSetup()) {
     <details class="setup-check" (toggle)="checklistOpen.set($any($event.target).open)"><summary>Restaurant setup checklist</summary>@if(checklistOpen()){<app-readiness-summary />}</details>
   }
 </main>

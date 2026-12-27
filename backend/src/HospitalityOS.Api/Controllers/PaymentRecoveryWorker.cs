@@ -35,6 +35,7 @@ public sealed class PaymentWebhookController(IConfiguration config,RazorpayClien
             ? p.GetProperty("entity").GetProperty("order_id").GetString() : null;
         await using var c=gateway.Database();
         await c.OpenAsync(ct);
+        await using var tx=await c.BeginNamedTransactionAsync(ct);
         await using var cmd=new NpgsqlCommand("""
             WITH received AS (
               INSERT INTO public.payment_webhook_inbox(mode,event_id,merchant,kind,resource_id)
@@ -47,13 +48,14 @@ public sealed class PaymentWebhookController(IConfiguration config,RazorpayClien
             UPDATE public.restaurant_payment_attempts a SET next_check=now()
               FROM public.payment_connections c WHERE c.id=a.connection_id AND c.mode=@mode AND c.merchant=@merchant
               AND a.provider_order=@order AND a.status='pending' AND EXISTS(SELECT FROM received)
-            """,c);
+            """,c,tx);
         cmd.Parameters.AddWithValue("mode",gateway.Mode);
         cmd.Parameters.AddWithValue("merchant",merchant);
         cmd.Parameters.AddWithValue("id",eventId);
         cmd.Parameters.AddWithValue("kind",kind);
         cmd.Parameters.AddWithValue("order",resource??"");
         await cmd.ExecuteNonQueryAsync(ct);
+        await tx.CommitAsync(ct);
         return Ok();
     }
 }

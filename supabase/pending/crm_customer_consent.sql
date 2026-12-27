@@ -78,3 +78,12 @@ SET permission_keys = ARRAY(
     revision = revision + 1
 WHERE role_key = 'owner' AND is_system
   AND NOT permission_keys @> ARRAY['customers:export','customers:erase'];
+
+-- Copy these into the activity log when that update is already in.
+DO $audit$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_customer_audit()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_customer_audit();
+    END IF;
+END;
+$audit$;

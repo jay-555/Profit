@@ -44,6 +44,7 @@ public sealed class OutletCouponRepository(IConfiguration configuration) : IOutl
         try
         {
             await using var connection = await OpenAsync(ct);
+            await using var transaction = await connection.BeginNamedTransactionAsync(ct);
             await using var command = Command(connection, """
                 INSERT INTO public.restaurant_coupons (tenant_id, outlet_id, code, kind, value, min_subtotal_minor, active)
                 SELECT @tenant, o.id, @code, @kind, @value, @min, true
@@ -57,7 +58,10 @@ public sealed class OutletCouponRepository(IConfiguration configuration) : IOutl
             command.Parameters.AddWithValue("min", coupon.MinSubtotalMinor);
             await using var reader = await command.ExecuteReaderAsync(ct);
             if (!await reader.ReadAsync(ct)) return new(CouponWriteOutcome.NotFound);
-            return new(CouponWriteOutcome.Saved, Read(reader));
+            var saved = Read(reader);
+            await reader.DisposeAsync();
+            await transaction.CommitAsync(ct);
+            return new(CouponWriteOutcome.Saved, saved);
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UndefinedTable)
         {
@@ -75,6 +79,7 @@ public sealed class OutletCouponRepository(IConfiguration configuration) : IOutl
         try
         {
             await using var connection = await OpenAsync(ct);
+            await using var transaction = await connection.BeginNamedTransactionAsync(ct);
             await using var command = Command(connection, """
                 UPDATE public.restaurant_coupons
                    SET active = false
@@ -84,7 +89,10 @@ public sealed class OutletCouponRepository(IConfiguration configuration) : IOutl
             command.Parameters.AddWithValue("id", couponId);
             await using var reader = await command.ExecuteReaderAsync(ct);
             if (!await reader.ReadAsync(ct)) return new(CouponWriteOutcome.NotFound);
-            return new(CouponWriteOutcome.Saved, Read(reader));
+            var saved = Read(reader);
+            await reader.DisposeAsync();
+            await transaction.CommitAsync(ct);
+            return new(CouponWriteOutcome.Saved, saved);
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UndefinedTable)
         {

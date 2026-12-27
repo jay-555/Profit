@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { Receipt, validReceipt } from '../orders/bill-receipt.component';
+import { recordReprint } from '../orders/record-reprint';
 import { PrintTarget, ReceiptPrinter } from './bill-settle';
 
 export type ReprintOutcome = 'printed' | 'blocked' | 'no_bill' | 'failed';
@@ -30,6 +31,7 @@ export async function reprintSessionBill(http: HttpClient, printer: ReceiptPrint
     const receipt = await firstValueFrom(http.get<Receipt>(base + 'bills/' + encodeURIComponent(status.billId) + '/receipt', options).pipe(timeout(15000)));
     if (!validReceipt(receipt, status.billId, receipt?.bill?.totals?.totalMinor)) throw new Error('receipt');
     printer.print(target, receipt);
+    recordReprint(http, scope, status.billId);
     return 'printed';
   } catch {
     printer.close(target);

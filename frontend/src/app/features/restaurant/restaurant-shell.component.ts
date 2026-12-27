@@ -25,8 +25,8 @@ import { TenantService } from '../../core/tenant/tenant.service';
 import { PlatformSidebarMode, platformSidebarMode } from '../super-admin/platform-sidebar-mode';
 
 const SIDEBAR_CHOICE_KEY = 'hospitality_os_sidebar_mode';
-/** Pages that live under the Admin group: Team, Roles and permissions, and Setup. */
-const ADMIN_ROUTE = /^\/(members|settings\/roles|setup)(\/|$)/;
+/** Pages that live under the Admin group: Team, Roles and permissions, Activity log, and Setup. */
+const ADMIN_ROUTE = /^\/(members|settings\/roles|activity-log|setup)(\/|$)/;
 
 function isAdminUrl(url: string): boolean {
   return ADMIN_ROUTE.test(url.split(/[?#]/)[0]);
@@ -154,7 +154,7 @@ function readSidebarChoice(): 'full' | 'rail' | null {
               <span class="platform-link-label">Inventory</span>
             </a>
           }
-          @if (permissionService.hasTenantPermission(access.team) || permissionService.hasTenantPermission('roles:read') || (!waiterNavigation() && permissionService.hasPermission(access.setup))) {
+          @if (permissionService.hasTenantPermission(access.team) || permissionService.hasTenantPermission('roles:read') || permissionService.hasPermission(access.activityLog) || (!waiterNavigation() && permissionService.hasPermission(access.setup))) {
             @if (mode() === 'rail') {
               <span class="platform-nav-section" aria-hidden="true">Admin</span>
             } @else {
@@ -183,6 +183,12 @@ function readSidebarChoice(): 'full' | 'rail' | null {
                 ariaCurrentWhenActive="page" data-tooltip="Roles and permissions" (click)="closeNav()">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/></svg>
                 <span class="platform-link-label">Roles and permissions</span>
+              </a>
+            }
+            @if (permissionService.hasPermission(access.activityLog)) {
+              <a class="platform-link" routerLink="/activity-log" routerLinkActive="is-active" ariaCurrentWhenActive="page" aria-label="Activity log" data-tooltip="Activity log" (click)="closeNav()">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h3" /></svg>
+                <span class="platform-link-label">Activity log</span>
               </a>
             }
             @if (!waiterNavigation() && permissionService.hasPermission(access.setup)) {
@@ -300,9 +306,10 @@ function readSidebarChoice(): 'full' | 'rail' | null {
                 </div>
               } @else {
                 <h1 id="choose-outlet">No outlet available</h1>
-                @if (permissionService.isTenantOwner()) {
+                @if (permissionService.isTenantOwner() && permissionService.hasTenantPermission('tenant:manage')) {
                   <a routerLink="/setup/outlets">Set up an active outlet</a>
-                } @else { <p>Ask your owner to assign you an active outlet.</p> }
+                } @else if (permissionService.isTenantOwner()) { <p>Setup is off for your account. Ask your platform administrator to turn it on.</p> }
+                @else { <p>Ask your owner to assign you an active outlet.</p> }
                 <button (click)="outlets.reload()">Refresh access</button>
               }
             </section>
@@ -350,7 +357,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   readonly outlets = inject(OutletSelectionService);
   get needsOutlet(): boolean {
     // Keep restaurant setup and staff administration reachable before the first outlet exists.
-    return !/^\/(setup(?:\/outlets|\/general|\/onboarding)?|members(?:\/.*)?|settings\/roles)\/?$/.test(this.router.url.split(/[?#]/)[0]);
+    return !/^\/(setup(?:\/outlets|\/general|\/onboarding)?|members(?:\/.*)?|settings\/roles|activity-log)\/?$/.test(this.router.url.split(/[?#]/)[0]);
   }
 
   constructor() {
@@ -418,7 +425,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   private readonly toast = inject(ToastService);
   readonly installer = inject(InstallService);
   readonly tip = signal<{ text: string; top: number } | null>(null);
-  /** True while the page shown is Team, Roles and permissions, or Setup. */
+  /** True while the page shown is Team, Roles and permissions, Activity log, or Setup. */
   readonly adminRoute = signal(isAdminUrl(this.router.url));
   /** The Admin group starts open on its own pages and closed everywhere else. */
   readonly adminOpen = signal(this.adminRoute());

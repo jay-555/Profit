@@ -36,6 +36,9 @@ public static class Permissions
 
     public const string ReportsRead = "reports:read";
 
+    /// <summary>Open the activity log. Owners and admins see the whole restaurant, other roles only their outlets.</summary>
+    public const string AuditRead = "audit:read";
+
     // Reserved identifiers: not granted until their enforcement is implemented.
     public const string MembersActivate = "members:activate";
     public const string MembersAssignOutlets = "members:assign_outlets";
@@ -123,6 +126,14 @@ public static class Permissions
         MenuToggleAvailability,
         InventoryRead,
         InventoryManage,
-        ReportsRead
+        ReportsRead,
+        AuditRead
     ];
+
+    /// <summary>
+    /// What the Super Admin can switch on or off for one restaurant admin. Opening the workspace always stays on
+    /// (disable the account instead), and properties and bookings have no screens yet.
+    /// </summary>
+    public static readonly IReadOnlyList<string> SuperAdminControlled = Array.AsReadOnly(
+        All.Except([TenantRead, PropertiesRead, PropertiesManage, BookingsRead, BookingsManage]).ToArray());
 }

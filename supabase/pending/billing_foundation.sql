@@ -96,3 +96,12 @@ ALTER TABLE public.restaurant_bill_payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurant_bill_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurant_bill_sequences ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.restaurant_bills,public.restaurant_bill_lines,public.restaurant_bill_tax_components,public.restaurant_bill_payments,public.restaurant_bill_events,public.restaurant_bill_sequences FROM PUBLIC,anon,authenticated;
+
+-- Its entries go to the activity log when that update is already in.
+DO $audit$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_money_audit()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_money_audit();
+    END IF;
+END;
+$audit$;

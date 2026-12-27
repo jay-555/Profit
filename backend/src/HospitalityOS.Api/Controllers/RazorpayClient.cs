@@ -256,19 +256,24 @@ public sealed class MerchantController(RazorpayClient gateway,ITenantContext ten
         }
         await using var c=gateway.Database();
         await c.OpenAsync(ct);
+        await using var tx=await c.BeginNamedTransactionAsync(ct);
         await using var cmd=new NpgsqlCommand("""
             INSERT INTO public.payment_connections AS p(id,tenant_id,mode,merchant,auth_type,connected_by)
             VALUES(@id,@tenant,'test',@fingerprint,'api_key',@actor)
             ON CONFLICT(mode,merchant) DO UPDATE SET active=true,connected_by=@actor
               WHERE p.tenant_id=@tenant AND p.auth_type='api_key'
-            """,c);
+            """,c,tx);
         cmd.Parameters.AddWithValue("id",Guid.NewGuid());
         cmd.Parameters.AddWithValue("tenant",tenantId);
         cmd.Parameters.AddWithValue("actor",actor);
         gateway.BindAccess(cmd);
         try
         {
-            if(await cmd.ExecuteNonQueryAsync(ct)==1) return Ok(new {connected=true});
+            if(await cmd.ExecuteNonQueryAsync(ct)==1)
+            {
+                await tx.CommitAsync(ct);
+                return Ok(new {connected=true});
+            }
         }
         catch(PostgresException e) when(e.SqlState=="23505")
         {
@@ -302,7 +307,14 @@ public sealed class MerchantController(RazorpayClient gateway,ITenantContext ten
         cmd.Parameters.AddWithValue("merchant",grant.Merchant);
         cmd.Parameters.AddWithValue("credentials",gateway.Protect(t,grant));
         cmd.Parameters.AddWithValue("expires",grant.Expires);
-        try {return await cmd.ExecuteNonQueryAsync(ct)==1?Ok():Conflict();}
+        await using var tx=await c.BeginNamedTransactionAsync(ct);
+        cmd.Transaction=tx;
+        try
+        {
+            if(await cmd.ExecuteNonQueryAsync(ct)!=1) return Conflict();
+            await tx.CommitAsync(ct);
+            return Ok();
+        }
         catch(PostgresException e) when(e.SqlState=="23505"){return Conflict();}
     }
 
@@ -312,15 +324,18 @@ public sealed class MerchantController(RazorpayClient gateway,ITenantContext ten
         if(tenant.TenantId is not Guid t || !gateway.Access.Allows(t)) return Forbid();
         await using var c=gateway.Database();
         await c.OpenAsync(ct);
+        await using var tx=await c.BeginNamedTransactionAsync(ct);
         await using var cmd=new NpgsqlCommand("""
             UPDATE public.payment_connections p SET active=false,credentials=CASE WHEN auth_type='oauth' THEN '' END
             WHERE tenant_id=@t AND mode=@mode AND active AND auth_type=@auth
               AND (@auth='oauth' OR merchant=@fingerprint) AND NOT EXISTS
               (SELECT 1 FROM public.restaurant_payment_attempts WHERE connection_id=p.id AND status IN ('creating','pending','review'))
-            """,c);
+            """,c,tx);
         cmd.Parameters.AddWithValue("t",t);
         gateway.BindAccess(cmd);
         cmd.Parameters.AddWithValue("mode",gateway.Mode!);
-        return await cmd.ExecuteNonQueryAsync(ct)==1 ? Ok() : Conflict();
+        if(await cmd.ExecuteNonQueryAsync(ct)!=1) return Conflict();
+        await tx.CommitAsync(ct);
+        return Ok();
     }
 }

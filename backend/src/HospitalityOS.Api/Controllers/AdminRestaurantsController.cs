@@ -5,6 +5,7 @@ using HospitalityOS.Application.Abstractions.Authentication;
 using HospitalityOS.Application.DTOs.Admin;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Npgsql;
 
 namespace HospitalityOS.Api.Controllers;
 
@@ -33,6 +34,11 @@ public class AdminRestaurantsController : ControllerBase
 
     public sealed record UpdateStatusRequest(bool IsActive);
 
+    /// <summary>Only the permissions that change: true switches one on, false switches it off.</summary>
+    public sealed record UpdateAdminAccessRequest(
+        [Required] Dictionary<string, bool> Changes,
+        [StringLength(500)] string? Reason = null);
+
     /// <summary>
     /// Checks whether the signed-in user has platform admin access.
     /// </summary>
@@ -56,6 +62,52 @@ public class AdminRestaurantsController : ControllerBase
     {
         var admins = await _platformAdminService.GetRegisteredAdminsAsync(cancellationToken);
         return Ok(admins);
+    }
+
+    /// <summary>
+    /// One restaurant admin's current access and the Super Admin's past changes to it.
+    /// </summary>
+    [HttpGet("admins/{membershipId:guid}/access")]
+    [Authorize(Policy = PolicyNames.RequirePlatformAdmin)]
+    [ProducesResponseType(typeof(AdminAccessDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetAdminAccess(Guid membershipId, CancellationToken cancellationToken)
+    {
+        var access = await _platformAdminService.GetAdminAccessAsync(membershipId, cancellationToken);
+        return access is null ? Problem(statusCode: 404, detail: "Admin not found.") : Ok(access);
+    }
+
+    /// <summary>
+    /// Switches features on or off for one restaurant admin. It applies from their next request.
+    /// </summary>
+    [HttpPut("admins/{membershipId:guid}/access")]
+    [Authorize(Policy = PolicyNames.RequirePlatformAdmin)]
+    [RequiresSecondStep]
+    [ProducesResponseType(typeof(AdminAccessDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateAdminAccess(
+        Guid membershipId,
+        [FromBody] UpdateAdminAccessRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (_currentUser.UserId is not Guid actorId)
+        {
+            return Unauthorized();
+        }
+
+        try
+        {
+            var result = await _platformAdminService.SetAdminAccessAsync(
+                membershipId, actorId, request.Changes, request.Reason, cancellationToken);
+            return result.Succeeded
+                ? Ok(result.Access)
+                : Problem(statusCode: result.StatusCode, detail: result.ErrorMessage);
+        }
+        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedFunction)
+        {
+            return Problem(statusCode: 409, detail: "Run the admin feature access database script first, then try again.");
+        }
     }
 
     /// <summary>
@@ -83,10 +135,16 @@ public class AdminRestaurantsController : ControllerBase
         [FromBody] RegisterRestaurantRequest request,
         CancellationToken cancellationToken)
     {
+        if (_currentUser.UserId is not Guid actorId)
+        {
+            return Unauthorized();
+        }
+
         var result = await _platformAdminService.RegisterRestaurantAsync(
             request.Name,
             request.Slug,
             request.OwnerEmail,
+            actorId,
             request.OwnerPassword,
             request.OwnerName,
             cancellationToken);
@@ -111,9 +169,15 @@ public class AdminRestaurantsController : ControllerBase
         [FromBody] UpdateStatusRequest request,
         CancellationToken cancellationToken)
     {
+        if (_currentUser.UserId is not Guid actorId)
+        {
+            return Unauthorized();
+        }
+
         var result = await _platformAdminService.SetRestaurantStatusAsync(
             tenantId,
             request.IsActive,
+            actorId,
             cancellationToken);
 
         if (!result.Succeeded)

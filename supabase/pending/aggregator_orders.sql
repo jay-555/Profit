@@ -105,3 +105,12 @@ COMMENT ON TABLE public.restaurant_channel_orders IS 'Incoming Swiggy and Zomato
 COMMENT ON TABLE public.restaurant_channel_order_items IS 'Aggregator lines. Unmapped items stay on the order with mapped = false.';
 COMMENT ON TABLE public.restaurant_channel_item_maps IS 'Saved outlet mapping from an aggregator item name to a menu dish.';
 COMMENT ON TABLE public.restaurant_channel_sync_log IS 'Accept, reject and ready-for-pickup calls recorded by the channel adapter.';
+
+-- Its entries go to the activity log when that update is already in.
+DO $audit$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_money_audit()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_money_audit();
+    END IF;
+END;
+$audit$;

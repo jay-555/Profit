@@ -14,7 +14,8 @@ export const DESK_ACCESS = {
   customers: 'customers:read',
   customersManage: 'customers:manage',
   setup: 'tenant:manage',
-  team: 'members:read'
+  team: 'members:read',
+  activityLog: 'audit:read'
 } as const satisfies Record<string, Permission>;
 
 /** Accepting a guest's QR order sends it to the kitchen, so it needs the same rights as sending a KOT. */
@@ -43,6 +44,7 @@ export function deskLandingPath(role: string | undefined, permissions: readonly 
     { path: '/customers', grants: [DESK_ACCESS.customers] },
     { path: '/members', grants: [DESK_ACCESS.team] },
     { path: '/settings/roles', grants: ['roles:read'] },
+    { path: '/activity-log', grants: [DESK_ACCESS.activityLog] },
     { path: '/setup', grants: [DESK_ACCESS.setup] }
   ];
   const preferred = role === 'manager' ? '/live-tables' :

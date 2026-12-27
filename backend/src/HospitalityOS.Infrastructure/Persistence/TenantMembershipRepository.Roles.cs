@@ -190,7 +190,7 @@ public sealed partial class TenantMembershipRepository : ITenantRoleRepository
         reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetBoolean(3),
         reader.GetFieldValue<string[]>(4), reader.GetInt64(5));
 
-    private static void EnsureDelegable(string[] actorGrants, IEnumerable<string> grants)
+    internal static void EnsureDelegable(string[] actorGrants, IEnumerable<string> grants)
     {
         if (grants.Except(actorGrants).Any())
             throw new RoleMutationException(403, "You can only delegate permissions you hold.");

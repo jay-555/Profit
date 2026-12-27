@@ -14,3 +14,12 @@ CREATE TABLE public.outlet_variant_overrides (
 );
 ALTER TABLE public.outlet_variant_overrides ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.outlet_variant_overrides FROM PUBLIC,anon,authenticated;
+
+-- Its changes go to the activity log when that update is already in.
+DO $audit$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_settings_audit()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_settings_audit();
+    END IF;
+END;
+$audit$;

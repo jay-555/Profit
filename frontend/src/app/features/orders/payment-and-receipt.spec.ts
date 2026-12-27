@@ -60,6 +60,7 @@ describe('Split payments and receipt', () => {
       throw Error('Unexpected request ' + url);
     };
     post = jasmine.createSpy('post').and.callFake((url, body, options) => {
+      if (url.endsWith('/bills/' + id + '/reprints')) return of(null);
       expect(url).toContain('/bills/' + id + '/payments');
       expect(options.headers['X-Outlet-Id']).toBe(scope.outletId);
       expect(body.expectedVersion).toBe(ledger.version);
@@ -151,7 +152,8 @@ describe('Split payments and receipt', () => {
       expect(document.head.textContent).toContain('@page{size:' + width + 'mm ');
       expect(document.querySelector<HTMLElement>('.bill')!.style.width).toBe(width === 58 ? '48mm' : '72mm');
     }
-    expect(post).not.toHaveBeenCalled();
+    // Only the two reprints are reported.
+    expect(post.calls.allArgs().map(([url]) => String(url).split('/').at(-1))).toEqual(['reprints', 'reprints']);
   });
 
   it('recovers from an interrupted response without taking the payment twice', async () => {

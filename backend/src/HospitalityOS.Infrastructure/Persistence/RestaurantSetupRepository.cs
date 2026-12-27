@@ -34,7 +34,7 @@ public sealed class RestaurantSetupRepository : IRestaurantSetupRepository
     {
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await connection.BeginNamedTransactionAsync(cancellationToken);
 
         const string updateTenant = """
             UPDATE public.tenants
@@ -105,41 +105,49 @@ public sealed class RestaurantSetupRepository : IRestaurantSetupRepository
             await updateOutletCommand.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        // Only what differs is written, so the activity log shows what changed and not the whole form again.
         await using (var deleteHours = new NpgsqlCommand(
-            "DELETE FROM public.outlet_hours WHERE outlet_id = @outletId;",
+            "DELETE FROM public.outlet_hours WHERE outlet_id = @outletId AND day_of_week <> ALL(@days);",
             connection,
             transaction))
         {
             deleteHours.Parameters.AddWithValue("outletId", outletId.Value);
+            deleteHours.Parameters.AddWithValue("days", write.Hours.Select(hour => (short)hour.DayOfWeek).ToArray());
             await deleteHours.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        const string insertHour = """
-            INSERT INTO public.outlet_hours (outlet_id, day_of_week, open_time, close_time)
-            VALUES (@outletId, @dayOfWeek, @openTime, @closeTime);
-            """;
-        foreach (var hour in write.Hours)
+        if (write.Hours.Count > 0)
         {
-            await using var insertHourCommand = new NpgsqlCommand(insertHour, connection, transaction);
-            insertHourCommand.Parameters.AddWithValue("outletId", outletId.Value);
-            insertHourCommand.Parameters.AddWithValue("dayOfWeek", hour.DayOfWeek);
-            insertHourCommand.Parameters.AddWithValue("openTime", hour.OpenTime);
-            insertHourCommand.Parameters.AddWithValue("closeTime", hour.CloseTime);
-            await insertHourCommand.ExecuteNonQueryAsync(cancellationToken);
+            const string saveHours = """
+                INSERT INTO public.outlet_hours AS saved (outlet_id, day_of_week, open_time, close_time)
+                SELECT @outletId, h.day, h.opens, h.closes FROM unnest(@days, @opens, @closes) AS h(day, opens, closes)
+                ON CONFLICT (outlet_id, day_of_week) DO UPDATE
+                    SET open_time = excluded.open_time, close_time = excluded.close_time
+                    WHERE (saved.open_time, saved.close_time) IS DISTINCT FROM (excluded.open_time, excluded.close_time);
+                """;
+            await using var save = new NpgsqlCommand(saveHours, connection, transaction);
+            save.Parameters.AddWithValue("outletId", outletId.Value);
+            save.Parameters.AddWithValue("days", write.Hours.Select(hour => (short)hour.DayOfWeek).ToArray());
+            save.Parameters.AddWithValue("opens", write.Hours.Select(hour => hour.OpenTime).ToArray());
+            save.Parameters.AddWithValue("closes", write.Hours.Select(hour => hour.CloseTime).ToArray());
+            await save.ExecuteNonQueryAsync(cancellationToken);
         }
 
         await using (var deleteClosures = new NpgsqlCommand(
-            "DELETE FROM public.outlet_closures WHERE outlet_id = @outletId;",
+            "DELETE FROM public.outlet_closures WHERE outlet_id = @outletId AND closed_on <> ALL(@days);",
             connection,
             transaction))
         {
             deleteClosures.Parameters.AddWithValue("outletId", outletId.Value);
+            deleteClosures.Parameters.AddWithValue("days", write.Closures.Select(closure => DateOnly.Parse(closure.ClosedOn)).ToArray());
             await deleteClosures.ExecuteNonQueryAsync(cancellationToken);
         }
 
         const string insertClosure = """
-            INSERT INTO public.outlet_closures (outlet_id, closed_on, reason)
-            VALUES (@outletId, @closedOn, @reason);
+            INSERT INTO public.outlet_closures AS saved (outlet_id, closed_on, reason)
+            VALUES (@outletId, @closedOn, @reason)
+            ON CONFLICT (outlet_id, closed_on) DO UPDATE SET reason = excluded.reason
+                WHERE saved.reason IS DISTINCT FROM excluded.reason;
             """;
         foreach (var closure in write.Closures)
         {

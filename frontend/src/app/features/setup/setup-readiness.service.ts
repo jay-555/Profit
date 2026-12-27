@@ -41,12 +41,16 @@ export class SetupReadinessService implements OnDestroy {
     });
   }
   ngOnDestroy(): void { ++this.generation; }
+  private canSetUp(): boolean {
+    const tenant = this.tenant.activeTenant();
+    return tenant?.role === 'owner' && !!tenant.permissions?.includes('tenant:manage');
+  }
   async refresh(): Promise<void> {
     const generation = ++this.generation;
     const tenant = this.tenant.activeTenantId(), user = this.auth.user()?.id;
     const id = this.outlet.selected()?.tenantId === tenant ? this.outlet.selected()?.id : undefined;
     this.steps.set(initial); this.loading.set(false);
-    if (!tenant || !user || this.tenant.activeTenant()?.role !== 'owner') return;
+    if (!tenant || !user || !this.canSetUp()) return;
     this.loading.set(true);
     const statuses = await Promise.all([
       check(async () => (await this.setup.get()).isComplete),
@@ -71,7 +75,7 @@ export class SetupReadinessService implements OnDestroy {
         return approved.size > 0 && overview.menuTaxCategories.every(category => approved.has(category.trim().toLowerCase()));
       }) : Promise.resolve('unknown' as const)
     ]);
-    if (generation !== this.generation || tenant !== this.tenant.activeTenantId() || user !== this.auth.user()?.id || this.tenant.activeTenant()?.role !== 'owner' || id !== (this.outlet.selected()?.tenantId === tenant ? this.outlet.selected()?.id : undefined)) return;
+    if (generation !== this.generation || tenant !== this.tenant.activeTenantId() || user !== this.auth.user()?.id || !this.canSetUp() || id !== (this.outlet.selected()?.tenantId === tenant ? this.outlet.selected()?.id : undefined)) return;
     this.steps.set(initial.map((s,i) => ({...s,status:statuses[i]}))); this.loading.set(false);
   }
 }
