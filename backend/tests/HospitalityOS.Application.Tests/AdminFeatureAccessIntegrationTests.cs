@@ -125,6 +125,10 @@ public sealed class AdminFeatureAccessIntegrationTests
         Assert.Equal(HttpStatusCode.Forbidden,(await Send(HttpMethod.Patch,members+adminMember,owner,new {role="admin",isActive=true})).StatusCode);
         await Sql("UPDATE public.tenant_members SET is_active=true WHERE id=@id",("id",adminMember));
 
+        object OutletRole(string role)=>new {assignments=new[]{new {outletId=outlet,roleKey=role}}};
+        Assert.Equal(HttpStatusCode.Forbidden,(await Send(HttpMethod.Put,members+viewerMember+"/outlets",owner,OutletRole("admin"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,(await Send(HttpMethod.Put,members+viewerMember+"/outlets",owner,OutletRole("waiter"))).StatusCode);
+
         // Removing an admin and adding them again keeps their limits and history.
         await Set(adminMember,new(){["menu:manage"]=false,["tenant:manage"]=true});
         await Sql("DELETE FROM public.tenant_members WHERE id=@id",("id",adminMember));
