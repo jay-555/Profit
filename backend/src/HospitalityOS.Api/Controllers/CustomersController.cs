@@ -1,9 +1,11 @@
 using HospitalityOS.Api.Authorization;
+using HospitalityOS.Application.Abstractions.Audit;
 using HospitalityOS.Application.Abstractions.Authentication;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Npgsql;
 
 namespace HospitalityOS.Api.Controllers;
 
@@ -11,15 +13,25 @@ namespace HospitalityOS.Api.Controllers;
 [ApiController, Authorize(Policy = PolicyNames.RequireTenant), RequireOutlet(AllowAssigned = true)]
 [Route("api/tenants/current/customers")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class CustomersController(ICustomerRepository repository, ITenantContext tenant, IOutletContext outlet, ICurrentUserService user) : ControllerBase
+public sealed class CustomersController(ICustomerRepository repository, ITenantContext tenant, IOutletContext outlet, ICurrentUserService user,
+    IAuditLogRepository audit, ILogger<CustomersController> logger) : ControllerBase
 {
     [HttpGet] [RequirePermission(Permissions.CustomersRead)]
     public Task<IActionResult> List(CancellationToken ct, string? q = null, Guid? tag = null, int offset = 0, int limit = 25)
         => Run((t, o, u) => repository.ListAsync(t, o, u, q, tag, offset, limit, ct));
 
     [HttpGet("{id:guid}")] [RequirePermission(Permissions.CustomersRead)]
-    public Task<IActionResult> Profile(Guid id, CancellationToken ct)
-        => Run((t, o, u) => repository.ProfileAsync(t, o, u, id, ct));
+    public async Task<IActionResult> Profile(Guid id, CancellationToken ct)
+    {
+        var result = await Run((t, o, u) => repository.ProfileAsync(t, o, u, id, ct));
+        if (result is OkObjectResult && tenant.TenantId is Guid t && outlet.OutletId is Guid o && user.UserId is Guid u)
+        {
+            try { await audit.RecordCustomerViewedAsync(t, o, u, id, ct); }
+            // A guest is waiting at the counter; not being able to note the view must not hide the profile.
+            catch (NpgsqlException error) { logger.LogError(error, "Opening a customer profile was not recorded in the activity log."); }
+        }
+        return result;
+    }
 
     [HttpGet("{id:guid}/bills")] [RequirePermission(Permissions.CustomersRead)]
     public Task<IActionResult> Bills(Guid id, CancellationToken ct, int offset = 0, int limit = 20)

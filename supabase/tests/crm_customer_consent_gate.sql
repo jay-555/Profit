@@ -65,6 +65,12 @@ BEGIN
 
     INSERT INTO public.customer_data_events (tenant_id, customer_id, action, actor) VALUES (t, c, 'erased', actor);
     INSERT INTO public.customer_data_events (tenant_id, action, actor, detail) VALUES (t, 'exported', actor, '{"rows":1}');
+    IF to_regclass('hospitality_private.audit_event') IS NOT NULL AND (
+        SELECT array_agg(e.action || ' ' || e.details::text ORDER BY e.id) FROM hospitality_private.audit_event e
+        WHERE e.tenant_id = t AND e.actor_id = actor AND e.category = 'customers')
+        IS DISTINCT FROM ARRAY['customer.erased ' || jsonb_build_object('customerId', c)::text, 'customer.exported {"rows": 1}'] THEN
+        RAISE EXCEPTION 'Customer data events must reach the activity log, as a reference and never a name';
+    END IF;
     BEGIN
         INSERT INTO public.customer_data_events (tenant_id, action, actor) VALUES (t, 'erased', actor);
         RAISE EXCEPTION 'Erasure events name the customer';

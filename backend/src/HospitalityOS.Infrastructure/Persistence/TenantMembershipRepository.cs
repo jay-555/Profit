@@ -321,7 +321,7 @@ public sealed partial class TenantMembershipRepository : ITenantMembershipReposi
             throw new MembershipMutationConflictException();
 
         await AuditAsync(connection, transaction, tenantId, actorId, "member.removed", memberId,
-            new { role = expected.Role }, cancellationToken);
+            new { role = expected.Role, userId = expected.UserId }, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 

@@ -27,7 +27,8 @@ public static class RolePermissions
                 Permissions.MenuToggleAvailability,
                 Permissions.InventoryRead,
                 Permissions.InventoryManage,
-                Permissions.ReportsRead
+                Permissions.ReportsRead,
+                Permissions.AuditRead
             },
             [AppRoles.Staff] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {

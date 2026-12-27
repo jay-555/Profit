@@ -61,6 +61,7 @@ public sealed partial class PlatformAdminService : IPlatformAdminService
         string name,
         string slug,
         string ownerEmail,
+        Guid actorId,
         string? ownerPassword = null,
         string? ownerName = null,
         CancellationToken cancellationToken = default)
@@ -119,6 +120,7 @@ public sealed partial class PlatformAdminService : IPlatformAdminService
             trimmedName,
             normalizedSlug,
             ownerUserId,
+            actorId,
             trimmedOwnerName,
             cancellationToken);
 
@@ -128,9 +130,10 @@ public sealed partial class PlatformAdminService : IPlatformAdminService
     public async Task<RestaurantMutationResult> SetRestaurantStatusAsync(
         Guid tenantId,
         bool isActive,
+        Guid actorId,
         CancellationToken cancellationToken = default)
     {
-        var updated = await _repository.UpdateRestaurantStatusAsync(tenantId, isActive, cancellationToken);
+        var updated = await _repository.UpdateRestaurantStatusAsync(tenantId, isActive, actorId, cancellationToken);
         if (updated is null)
         {
             return new RestaurantMutationResult(false, 404, "Restaurant not found.");

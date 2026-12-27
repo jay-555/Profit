@@ -30,7 +30,7 @@ describe('SuperAdminAdminsComponent', () => {
     const page = fixture.componentInstance;
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Full access');
-    expect(text).toContain('10 of 11 features');
+    expect(text).toContain('11 of 12 features');
     expect(text).toContain('Off: Setup');
     expect(fixture.nativeElement.querySelector('a[href="/super-admin/admins/meera/access"]')).not.toBeNull();
     const ids = (filter: string) => { page.access.set(filter); return page.filteredAdmins().map(row => row.membershipId); };

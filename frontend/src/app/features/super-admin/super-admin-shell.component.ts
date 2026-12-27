@@ -53,6 +53,10 @@ import { platformSidebarMode } from './platform-sidebar-mode';
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
             <span class="platform-link-label">Register Admin</span>
           </a>
+          <a class="platform-link" routerLink="/super-admin/audit-logs" routerLinkActive="is-active" aria-label="Audit logs" data-tooltip="Audit logs" (click)="closeNav()">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h3" /></svg>
+            <span class="platform-link-label">Audit logs</span>
+          </a>
         </nav>
 
         <button type="button" class="platform-link platform-signout" aria-label="Sign out" data-tooltip="Sign out" (click)="logout()">

@@ -95,6 +95,10 @@ export class AuthService {
     });
 
     if (error) {
+      if (error.code === 'invalid_credentials') {
+        // For the activity log: only this page learns that the password was wrong. Telling it must not hold up the answer.
+        void firstValueFrom(this.http.post(`${environment.apiBaseUrl}/sign-ins/failed`, { email: credentials.email })).catch(() => undefined);
+      }
       const messages: Record<string, string> = {
         invalid_credentials: 'Email or password is incorrect. Check both, or reset your password.',
         email_not_confirmed: 'Open your confirmation or invitation email before signing in.',

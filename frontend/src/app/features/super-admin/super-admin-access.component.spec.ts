@@ -93,7 +93,7 @@ describe('SuperAdminAccessComponent', () => {
     await open(access({}, ['reports:read']));
     expect(text()).toContain('Reports also needs');
     await click('Full access');
-    expect(text()).toContain('11 of 11 features on');
+    expect(text()).toContain('12 of 12 features on');
     expect(text()).not.toContain('Reports also needs');
   });
 

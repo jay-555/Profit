@@ -6,7 +6,7 @@ describe('admin features', () => {
 
   it('lists each permission once', () => {
     expect(new Set(ACTION_KEYS).size).toBe(ACTION_KEYS.length);
-    expect(FEATURES.length).toBe(11);
+    expect(FEATURES.length).toBe(12);
   });
 
   it('closes a feature when its first action goes and opens it when another is added', () => {
@@ -30,7 +30,7 @@ describe('admin features', () => {
   it('sums up access for the list', () => {
     expect(accessSummary([...ACTION_KEYS, 'tenant:read']).label).toBe('Full access');
     const view = accessSummary([...PRESETS[2].keys]);
-    expect(view.label).toBe('10 of 11 features');
+    expect(view.label).toBe('11 of 12 features');
     expect(view.off).toBe('Setup');
     expect(view.limited).toContain('Orders');
     expect(view.limited).not.toContain('Reports');

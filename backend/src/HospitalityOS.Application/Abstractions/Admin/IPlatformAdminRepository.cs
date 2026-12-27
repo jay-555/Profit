@@ -37,11 +37,13 @@ public interface IPlatformAdminRepository
         string name,
         string slug,
         Guid ownerUserId,
+        Guid actorId,
         string? ownerName = null,
         CancellationToken cancellationToken = default);
 
     Task<RestaurantSummaryDto?> UpdateRestaurantStatusAsync(
         Guid tenantId,
         bool isActive,
+        Guid actorId,
         CancellationToken cancellationToken = default);
 }

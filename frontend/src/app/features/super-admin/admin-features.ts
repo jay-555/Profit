@@ -40,6 +40,7 @@ export const FEATURE_GROUPS: { name: string; features: AdminFeature[] }[] = [
       ['staff:register', 'Register waiters, cashiers and kitchen staff']),
     feature('Roles and permissions', 'What each staff role can do',
       ['roles:read', 'See roles'], ['roles:manage', 'Change roles']),
+    feature('Activity log', 'Who did what, and when', ['audit:read', 'See the activity log']),
     feature('Setup', 'Outlets, tables, taxes and payments', ['tenant:manage', 'Change restaurant setup'])
   ] }
 ];
@@ -69,6 +70,7 @@ export const MENU_PREVIEW: { name: string; pages: { name: string; needs: string[
   { name: 'Admin', pages: [
     { name: 'Team', needs: ['members:read'] },
     { name: 'Roles and permissions', needs: ['roles:read'] },
+    { name: 'Activity log', needs: ['audit:read'] },
     { name: 'Setup', needs: ['tenant:manage'] }
   ] }
 ];
