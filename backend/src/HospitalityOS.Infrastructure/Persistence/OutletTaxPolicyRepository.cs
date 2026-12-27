@@ -37,29 +37,38 @@ public sealed class OutletTaxPolicyRepository(IConfiguration configuration) : IO
 
         await using var db = new NpgsqlConnection(ConnectionString);
         await db.OpenAsync(ct);
-        await using var tx = await db.BeginTransactionAsync(ct);
+        await using var tx = await db.BeginNamedTransactionAsync(ct);
 
         if (!await LockActiveOutletAsync(db, tx, tenantId, outletId, ct))
             return null;
 
+        // Only what differs is written, so the activity log shows which rate changed and not every rate again.
         await using (var deleteCmd = new NpgsqlCommand(
-            "DELETE FROM public.outlet_tax_policies WHERE tenant_id = @tenant AND outlet_id = @outlet",
+            "DELETE FROM public.outlet_tax_policies WHERE tenant_id = @tenant AND outlet_id = @outlet AND tax_category <> ALL(@categories)",
             db, tx))
         {
             deleteCmd.Parameters.AddWithValue("tenant", tenantId);
             deleteCmd.Parameters.AddWithValue("outlet", outletId);
+            deleteCmd.Parameters.AddWithValue("categories", normalized.Select(x => x.TaxCategory).ToArray());
             await deleteCmd.ExecuteNonQueryAsync(ct);
         }
 
         foreach (var item in normalized)
         {
             await using var insertCmd = new NpgsqlCommand("""
-                INSERT INTO public.outlet_tax_policies (
+                INSERT INTO public.outlet_tax_policies AS saved (
                     tenant_id, outlet_id, tax_category, treatment, price_mode,
                     cgst_bps, sgst_bps, igst_bps, is_approved, updated_by, updated_at)
                 VALUES (
                     @tenant, @outlet, @category, @treatment, @priceMode,
                     @cgst, @sgst, @igst, @approved, @actor, now())
+                ON CONFLICT (tenant_id, outlet_id, tax_category) DO UPDATE SET
+                    treatment = excluded.treatment, price_mode = excluded.price_mode, cgst_bps = excluded.cgst_bps,
+                    sgst_bps = excluded.sgst_bps, igst_bps = excluded.igst_bps, is_approved = excluded.is_approved,
+                    updated_by = excluded.updated_by, updated_at = excluded.updated_at
+                WHERE (saved.treatment, saved.price_mode, saved.cgst_bps, saved.sgst_bps, saved.igst_bps, saved.is_approved)
+                    IS DISTINCT FROM (excluded.treatment, excluded.price_mode, excluded.cgst_bps, excluded.sgst_bps,
+                        excluded.igst_bps, excluded.is_approved)
                 """, db, tx);
             insertCmd.Parameters.AddWithValue("tenant", tenantId);
             insertCmd.Parameters.AddWithValue("outlet", outletId);

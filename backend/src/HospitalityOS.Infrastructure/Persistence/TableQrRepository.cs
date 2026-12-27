@@ -112,7 +112,7 @@ public sealed class TableQrRepository(IConfiguration configuration) : ITableQrRe
         try
         {
             await using var connection = await OpenAsync(ct);
-            await using var transaction = await connection.BeginTransactionAsync(ct);
+            await using var transaction = await connection.BeginNamedTransactionAsync(ct);
             await using (var outlet = Command(connection, transaction,
                 "SELECT 1 FROM public.outlets WHERE id = @outlet AND tenant_id = @tenant AND is_active", tenantId, outletId))
                 if (await outlet.ExecuteScalarAsync(ct) is null) return TableQrWriteResult.OutletMissing;

@@ -182,6 +182,12 @@ app.Use(async (context,next) =>
     }
     await next(context);
 });
+// The database's activity log asks who is behind a change.
+app.Use(async (context,next) =>
+{
+    ActingUser.Set(context.RequestServices.GetRequiredService<HospitalityOS.Application.Abstractions.Authentication.ICurrentUserService>().UserId);
+    await next(context);
+});
 app.UseMiddleware<TenantResolutionMiddleware>();
 app.UseMiddleware<OutletResolutionMiddleware>();
 app.UseAuthorization();

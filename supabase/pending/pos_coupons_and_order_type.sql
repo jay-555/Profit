@@ -25,3 +25,12 @@ CREATE TABLE IF NOT EXISTS public.restaurant_coupons (
 
 ALTER TABLE public.restaurant_coupons ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.restaurant_coupons FROM PUBLIC, anon, authenticated;
+
+-- Its changes go to the activity log when that update is already in.
+DO $audit$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_settings_audit()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_settings_audit();
+    END IF;
+END;
+$audit$;

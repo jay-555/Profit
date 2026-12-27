@@ -7,7 +7,7 @@ import { firstValueFrom } from 'rxjs';
 import { PermissionService } from '../../core/auth/permission.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { environment } from '../../../environments/environment';
-import { AuditEntry, CATEGORIES, facts, needsAttention, roleName, whatHappened, whoDidIt } from './audit-entry';
+import { AuditEntry, CATEGORIES, facts, firstChange, needsAttention, roleName, whatHappened, whoDidIt } from './audit-entry';
 
 interface Option { id: string; name: string }
 interface Options { restaurants: Option[]; outlets: Option[]; people: Option[] }
@@ -33,6 +33,7 @@ function indiaDay(offset = 0): string {
     time {font-variant-numeric:tabular-nums;color:var(--ink-secondary);font-size:.875rem}
     .what {display:grid;gap:.15rem;min-width:0;overflow-wrap:anywhere}
     .what span {color:var(--ink-secondary);font-size:.875rem}
+    .what .change {color:inherit}
     .warn .what strong {color:var(--status-danger-ink)}
     .pills {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.35rem}
     dl {display:grid;grid-template-columns:minmax(7rem,11rem) minmax(0,1fr);gap:.4rem 1rem;margin:0;padding:.25rem 1rem 1rem calc(8.5rem + 2rem);font-size:.875rem}
@@ -98,6 +99,7 @@ function indiaDay(offset = 0): string {
                   <span class="what">
                     <strong>{{ what(entry) }}{{ entry.subjectName && !(entry.subjectId && entry.subjectId === entry.actorId) ? ': ' + entry.subjectName : '' }}</strong>
                     <span>{{ who(entry) }}{{ entry.actorRole ? ' (' + role(entry.actorRole) + ')' : '' }}</span>
+                    @if (changeOf(entry); as change) { <span class="change">{{ change }}</span> }
                   </span>
                   <span class="pills">
                     @if (platform && entry.tenantName) { <span class="sa-pill">{{ entry.tenantName }}</span> }
@@ -142,6 +144,7 @@ export class AuditLogComponent implements OnInit {
   readonly who = whoDidIt;
   readonly warns = needsAttention;
   readonly factsOf = facts;
+  readonly changeOf = firstChange;
   readonly role = roleName;
 
   readonly search = signal('');

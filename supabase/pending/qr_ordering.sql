@@ -96,3 +96,12 @@ COMMENT ON TABLE public.guest_order_requests IS 'Orders sent by guests from a ta
 COMMENT ON COLUMN public.guest_order_requests.session_id IS 'Table visit that was open when the guest ordered, or the visit the order joined once accepted.';
 COMMENT ON COLUMN public.guest_order_requests.guest_key_hash IS 'SHA-256 of the secret kept on the guest phone. Only that phone can read the order status.';
 COMMENT ON TABLE public.guest_order_request_items IS 'Dishes in a guest order, with the names and prices the guest saw. unit_price includes add-ons.';
+
+-- Its changes go to the activity log when that update is already in.
+DO $audit$
+BEGIN
+    IF to_regprocedure('hospitality_private.attach_settings_audit()') IS NOT NULL THEN
+        PERFORM hospitality_private.attach_settings_audit();
+    END IF;
+END;
+$audit$;
