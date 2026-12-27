@@ -41,6 +41,8 @@ public interface IMenuRepository
     Task<MenuItemDto?> GetMenuItemByIdAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default);
     Task<bool> ShortCodeExistsAsync(Guid tenantId, string shortCode, Guid? excludeItemId = null, CancellationToken cancellationToken = default);
     Task<MenuItemDto> CreateMenuItemAsync(Guid tenantId, UpsertMenuItemRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Saves every category and dish together. Returns false, saving nothing, when the menu changed since it was checked.</summary>
+    Task<bool> TryAddDishesAsync(Guid tenantId, IReadOnlyList<NewMenuCategory> categories, IReadOnlyList<UpsertMenuItemRequest> dishes, CancellationToken cancellationToken = default);
     Task<MenuItemDto?> UpdateMenuItemAsync(Guid tenantId, Guid itemId, UpsertMenuItemRequest request, CancellationToken cancellationToken = default);
     Task<MenuItemDto?> SetMenuItemArchivedAsync(Guid tenantId, Guid itemId, bool archived, CancellationToken cancellationToken = default);
     Task<bool> MenuItemHasDependenciesAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default) => Task.FromResult(false);
@@ -96,6 +98,7 @@ public interface IMenuService
         CancellationToken cancellationToken = default);
     Task<MenuResult<MenuItemDto>> GetMenuItemByIdAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default);
     Task<MenuResult<MenuItemDto>> CreateMenuItemAsync(Guid tenantId, UpsertMenuItemRequest request, CancellationToken cancellationToken = default);
+    Task<MenuResult<BulkAddDishesResult>> BulkAddDishesAsync(Guid tenantId, BulkAddDishesRequest request, CancellationToken cancellationToken = default);
     Task<MenuResult<MenuItemDto>> UpdateMenuItemAsync(Guid tenantId, Guid itemId, UpsertMenuItemRequest request, CancellationToken cancellationToken = default);
     Task<MenuResult<MenuItemDto>> SetMenuItemArchivedAsync(Guid tenantId, Guid itemId, bool archived, CancellationToken cancellationToken = default);
     Task<MenuResult<bool>> DeleteMenuItemAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default);

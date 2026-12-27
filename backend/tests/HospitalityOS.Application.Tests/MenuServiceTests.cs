@@ -312,6 +312,89 @@ public class MenuServiceTests
         Assert.Equal(204, accepted.StatusCode);
     }
 
+    private static BulkAddDish BulkRow(int row, string category, string name, string? shortCode = null, decimal price = 100m) =>
+        new(row, category, ValidItemRequest(Guid.Empty) with { Name = name, ShortCode = shortCode, BasePrice = price });
+
+    [Fact]
+    public async Task BulkAdd_AddsDishesAndCreatesEachMissingCategoryOnce()
+    {
+        await _service.CreateCategoryAsync(_tenantId, new UpsertMenuCategoryRequest("Main Course"));
+        var request = new BulkAddDishesRequest(
+        [
+            BulkRow(2, "main course", "Dal Makhani", "DM"),
+            BulkRow(3, "Starters", "Paneer Tikka"),
+            BulkRow(4, "STARTERS", "Hara Bhara Kebab"),
+            BulkRow(5, "मिठाई", "Gulab Jamun")
+        ]);
+
+        var check = await _service.BulkAddDishesAsync(_tenantId, request with { CheckOnly = true });
+        Assert.Empty(check.Data!.Problems);
+        Assert.Equal(["Starters", "मिठाई"], check.Data.NewCategories);
+        Assert.Empty(await _service.GetMenuItemsAsync(_tenantId));
+
+        var saved = await _service.BulkAddDishesAsync(_tenantId, request);
+        Assert.Equal(4, saved.Data!.SavedCount);
+        Assert.Equal(4, (await _service.GetMenuItemsAsync(_tenantId)).Count);
+        Assert.Equal(["Main Course", "Starters", "मिठाई"], (await _service.GetCategoriesAsync(_tenantId)).Select(c => c.Name));
+    }
+
+    [Fact]
+    public async Task BulkAdd_ReportsEveryBadRow_AndSavesNothing()
+    {
+        var category = (await _service.CreateCategoryAsync(_tenantId, new UpsertMenuCategoryRequest("Grill"))).Data!;
+        await _service.CreateMenuItemAsync(_tenantId, ValidItemRequest(category.Id) with { Name = "Seekh Kebab", ShortCode = "SK" });
+        var impossible = new UpsertModifierGroupRequest("Dips", MinSelections: 2, MaxSelections: 2, Options: [new("Mint")]);
+
+        var result = (await _service.BulkAddDishesAsync(_tenantId, new BulkAddDishesRequest(
+        [
+            BulkRow(2, "Grill", "Good dish"),
+            BulkRow(3, "Grill", "seekh kebab"),
+            BulkRow(4, "Grill", "Tikka", "sk"),
+            BulkRow(5, "", "Naan"),
+            BulkRow(6, "Grill", "Roti", price: -5m),
+            BulkRow(7, "Grill", "Kulcha", price: 1_000_000_000m),
+            BulkRow(8, "Grill", new string('x', 201)),
+            BulkRow(9, "Grill", "GOOD DISH"),
+            new(10, "Grill", BulkRow(10, "Grill", "Platter").Dish with { ModifierGroups = [impossible] })
+        ]))).Data!;
+
+        Assert.Equal(0, result.SavedCount);
+        Assert.Equal([3, 4, 5, 6, 7, 8, 9, 10], result.Problems.Select(p => p.Row));
+        Assert.Contains("already in Grill", result.Problems[0].Message);
+        Assert.Contains("Short code 'sk'", result.Problems[1].Message);
+        Assert.Single(await _service.GetMenuItemsAsync(_tenantId));
+    }
+
+    [Fact]
+    public async Task BulkAdd_NeedsAKnownStation_OnceTheRestaurantHasOne()
+    {
+        var station = (await _service.CreateKitchenStationAsync(_tenantId, new UpsertKitchenStationRequest("Tandoor"))).Data!;
+        BulkAddDish At(int row, Guid? stationId) => new(row, "Grill", ValidItemRequest(Guid.Empty) with { Name = $"Dish {row}", ShortCode = null, StationId = stationId });
+
+        var result = (await _service.BulkAddDishesAsync(_tenantId, new BulkAddDishesRequest(
+            [At(2, station.Id), At(3, null), At(4, Guid.NewGuid())]))).Data!;
+
+        Assert.Equal([3, 4], result.Problems.Select(p => p.Row));
+        Assert.Contains("Choose a kitchen station", result.Problems[0].Message);
+        Assert.Contains("not found", result.Problems[1].Message);
+    }
+
+    [Fact]
+    public async Task BulkAdd_RefusesAnArchivedCategory_AnEmptyList_AndAMenuThatChangedMeanwhile()
+    {
+        var category = (await _service.CreateCategoryAsync(_tenantId, new UpsertMenuCategoryRequest("Old"))).Data!;
+        await _service.SetCategoryArchivedAsync(_tenantId, category.Id, true);
+        var archived = await _service.BulkAddDishesAsync(_tenantId, new BulkAddDishesRequest([BulkRow(2, "old", "Tea")]));
+        Assert.Contains("archived", Assert.Single(archived.Data!.Problems).Message);
+
+        Assert.Equal(400, (await _service.BulkAddDishesAsync(_tenantId, new BulkAddDishesRequest([]))).StatusCode);
+
+        _repository.RefuseBulkSave = true;
+        var conflict = await _service.BulkAddDishesAsync(_tenantId, new BulkAddDishesRequest([BulkRow(2, "New", "Tea")]));
+        Assert.Equal(409, conflict.StatusCode);
+        Assert.Contains("nothing was saved", conflict.ErrorMessage);
+    }
+
     [Fact]
     public async Task TenantIsolation_OtherTenantCannotReadOrMutateMenu()
     {
@@ -500,6 +583,18 @@ public class MenuServiceTests
             var dto = BuildMenuItem(tenantId, itemId, request);
             _items.Add(dto);
             return Task.FromResult(dto);
+        }
+
+        /// <summary>Set to act as if another person changed the menu between the check and the save.</summary>
+        public bool RefuseBulkSave { get; set; }
+
+        public async Task<bool> TryAddDishesAsync(Guid tenantId, IReadOnlyList<NewMenuCategory> categories, IReadOnlyList<UpsertMenuItemRequest> dishes, CancellationToken cancellationToken = default)
+        {
+            if (RefuseBulkSave) return false;
+            var now = DateTimeOffset.UtcNow;
+            _categories.AddRange(categories.Select(c => new MenuCategoryDto(c.Id, tenantId, c.Name, c.Slug, null, c.SortOrder, true, null, now, now)));
+            foreach (var dish in dishes) await CreateMenuItemAsync(tenantId, dish, cancellationToken);
+            return true;
         }
 
         public Task<MenuItemDto?> UpdateMenuItemAsync(Guid tenantId, Guid itemId, UpsertMenuItemRequest request, CancellationToken cancellationToken = default)

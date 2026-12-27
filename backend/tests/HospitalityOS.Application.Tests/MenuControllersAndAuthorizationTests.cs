@@ -69,6 +69,8 @@ public class MenuControllersAndAuthorizationTests
         Assert.Equal(Permissions.MenuToggleAvailability, patchToggleMethod.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
         Assert.Equal(Permissions.MenuManage, reorderMethod.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
         Assert.Equal(Permissions.MenuRead, getStationsMethod.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
+        var bulkAdd = typeof(MenuItemsController).GetMethod(nameof(MenuItemsController.BulkAddDishes))!;
+        Assert.Equal(Permissions.MenuManage, bulkAdd.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
         var getTaxCategories = typeof(MenuTaxCategoriesController).GetMethod(nameof(MenuTaxCategoriesController.GetTaxCategories))!;
         Assert.Equal(Permissions.MenuRead, getTaxCategories.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
     }
@@ -164,6 +166,7 @@ public class MenuControllersAndAuthorizationTests
         public Task<IReadOnlyList<MenuItemDto>> GetMenuItemsAsync(Guid tenantId, Guid? categoryId = null, Guid? outletId = null, bool includeArchived = false, string? dietaryType = null, bool only86 = false, string? search = null, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<MenuItemDto>>([]);
         public Task<MenuResult<MenuItemDto>> GetMenuItemByIdAsync(Guid tenantId, Guid itemId, CancellationToken ct = default) => throw new NotImplementedException();
 
+        public Task<MenuResult<BulkAddDishesResult>> BulkAddDishesAsync(Guid tenantId, BulkAddDishesRequest request, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuResult<MenuItemDto>> CreateMenuItemAsync(Guid tenantId, UpsertMenuItemRequest req, CancellationToken ct = default)
         {
             var now = DateTimeOffset.UtcNow;

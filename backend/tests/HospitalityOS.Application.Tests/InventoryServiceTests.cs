@@ -357,6 +357,7 @@ public class InventoryServiceTests
         public Task<bool> DeleteCategoryAsync(Guid t, Guid c, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<MenuItemDto>> GetMenuItemsAsync(Guid t, Guid? c = null, Guid? o = null, bool i = false, string? d = null, bool b = false, string? s = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<bool> ShortCodeExistsAsync(Guid t, string s, Guid? e = null, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<bool> TryAddDishesAsync(Guid t, IReadOnlyList<NewMenuCategory> c, IReadOnlyList<UpsertMenuItemRequest> d, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuItemDto> CreateMenuItemAsync(Guid t, UpsertMenuItemRequest r, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuItemDto?> UpdateMenuItemAsync(Guid t, Guid i, UpsertMenuItemRequest r, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuItemDto?> SetMenuItemArchivedAsync(Guid t, Guid i, bool a, CancellationToken ct = default) => throw new NotImplementedException();

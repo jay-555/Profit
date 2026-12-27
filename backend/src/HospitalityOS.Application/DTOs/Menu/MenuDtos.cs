@@ -178,6 +178,22 @@ public sealed record UpsertMenuItemRequest(
     // Null (an older screen) leaves the saved setting as it is.
     bool? IsOpenPrice = null);
 
+/// <summary>One dish from a bulk list. Row is its line in the person's list; CategoryName replaces the dish's CategoryId.</summary>
+public sealed record BulkAddDish(int Row, string CategoryName, UpsertMenuItemRequest Dish);
+
+/// <summary>CheckOnly reports problems without saving anything.</summary>
+public sealed record BulkAddDishesRequest(IReadOnlyList<BulkAddDish> Dishes, bool CheckOnly = false);
+
+public sealed record BulkAddProblem(int Row, string Message);
+
+/// <summary>Nothing is saved while any row has a problem.</summary>
+public sealed record BulkAddDishesResult(
+    int SavedCount,
+    IReadOnlyList<string> NewCategories,
+    IReadOnlyList<BulkAddProblem> Problems);
+
+public sealed record NewMenuCategory(Guid Id, string Name, string Slug, int SortOrder);
+
 public sealed record ToggleMenuAvailabilityRequest(
     bool IsAvailable,
     Guid? OutletId = null,

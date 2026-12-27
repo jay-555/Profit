@@ -29,7 +29,7 @@ public sealed class AuditCoverageTests
         // Customer data
         "Customers.SetConsent", "Customers.Erase", "LiveTables.SetCustomerConsent",
         // Menu
-        "MenuItems.CreateMenuItem", "MenuItems.UpdateMenuItem", "MenuItems.SetMenuItemArchived", "MenuItems.UpsertOutletMenuItem",
+        "MenuItems.CreateMenuItem", "MenuItems.BulkAddDishes", "MenuItems.UpdateMenuItem", "MenuItems.SetMenuItemArchived", "MenuItems.UpsertOutletMenuItem",
         "MenuItems.ToggleAvailability", "MenuItems.ToggleOutletAvailability", "MenuItems.DeleteMenuItem",
         "MenuCategories.CreateCategory", "MenuCategories.UpdateCategory", "MenuCategories.SetCategoryArchived", "MenuCategories.DeleteCategory",
         "KitchenStations.CreateKitchenStation", "KitchenStations.UpdateKitchenStation", "KitchenStations.DeleteKitchenStation",

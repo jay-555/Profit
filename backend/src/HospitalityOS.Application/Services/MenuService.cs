@@ -509,6 +509,35 @@ public sealed partial class MenuService : IMenuService
         Guid? existingItemId,
         CancellationToken cancellationToken)
     {
+        var normalized = NormalizeItem(request);
+        if (!normalized.Succeeded)
+        {
+            return normalized;
+        }
+
+        var category = await _repository.GetCategoryByIdAsync(tenantId, request.CategoryId, cancellationToken);
+        if (category is null)
+        {
+            return Fail<UpsertMenuItemRequest>(404, "Category not found.");
+        }
+
+        if (request.StationId is Guid stationId &&
+            await _repository.GetKitchenStationByIdAsync(tenantId, stationId, cancellationToken) is null)
+        {
+            return Fail<UpsertMenuItemRequest>(404, "Kitchen station not found.");
+        }
+
+        if (normalized.Data!.ShortCode is { } shortCode &&
+            await _repository.ShortCodeExistsAsync(tenantId, shortCode, existingItemId, cancellationToken))
+        {
+            return Fail<UpsertMenuItemRequest>(409, $"Short code '{shortCode}' is already in use.");
+        }
+
+        return normalized;
+    }
+
+    private static MenuResult<UpsertMenuItemRequest> NormalizeItem(UpsertMenuItemRequest request)
+    {
         var name = request.Name?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -532,25 +561,6 @@ public sealed partial class MenuService : IMenuService
         }
 
         var taxCategory = string.IsNullOrWhiteSpace(request.TaxCategory) ? "food" : request.TaxCategory.Trim().ToLowerInvariant();
-
-        var category = await _repository.GetCategoryByIdAsync(tenantId, request.CategoryId, cancellationToken);
-        if (category is null)
-        {
-            return Fail<UpsertMenuItemRequest>(404, "Category not found.");
-        }
-
-        if (request.StationId is Guid stationId &&
-            await _repository.GetKitchenStationByIdAsync(tenantId, stationId, cancellationToken) is null)
-        {
-            return Fail<UpsertMenuItemRequest>(404, "Kitchen station not found.");
-        }
-
-        var shortCode = NormalizeOptional(request.ShortCode);
-        if (shortCode is not null &&
-            await _repository.ShortCodeExistsAsync(tenantId, shortCode, existingItemId, cancellationToken))
-        {
-            return Fail<UpsertMenuItemRequest>(409, $"Short code '{shortCode}' is already in use.");
-        }
 
         var normalizedVariants = new List<UpsertMenuItemVariantRequest>();
         var variantNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -616,7 +626,7 @@ public sealed partial class MenuService : IMenuService
         return Ok(200, request with
         {
             Name = name,
-            ShortCode = shortCode,
+            ShortCode = NormalizeOptional(request.ShortCode),
             Description = NormalizeOptional(request.Description),
             ImageUrl = NormalizeOptional(request.ImageUrl),
             DietaryType = dietaryType,

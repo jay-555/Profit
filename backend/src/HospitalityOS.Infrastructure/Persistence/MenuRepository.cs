@@ -5,7 +5,7 @@ using NpgsqlTypes;
 
 namespace HospitalityOS.Infrastructure.Persistence;
 
-public sealed class MenuRepository : IMenuRepository
+public sealed partial class MenuRepository : IMenuRepository
 {
     private readonly IDbConnectionFactory _connectionFactory;
 
