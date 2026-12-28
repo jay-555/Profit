@@ -38,7 +38,7 @@ import { InstallCardComponent } from '../../shared/ui/install-card.component';
         <section class="auth-card">
           <div>
             <h1 class="auth-title">Sign in</h1>
-            <p class="auth-sub">{{staff ? 'Use your employee ID and PIN.' : 'Sign in with your work email and password.'}}</p>
+            <p class="auth-sub">{{staff ? (byId ? 'Use your employee ID and PIN.' : 'Use your mobile number and PIN.') : 'Sign in with your work email and password.'}}</p>
           </div>
 
           <div class="auth-tabs" role="group" aria-label="Sign-in method">
@@ -51,9 +51,15 @@ import { InstallCardComponent } from '../../shared/ui/install-card.component';
 
           <form (ngSubmit)="loginForm.valid && onSubmit()" #loginForm="ngForm" class="auth-form">
             @if(staff){
+              @if(byId){
               <label class="auth-field">Employee ID
                 <input class="auth-input" name="employee" required autocomplete="username" autocapitalize="characters" spellcheck="false" [(ngModel)]="employeeId" placeholder="Such as W04" />
               </label>
+              } @else {
+              <label class="auth-field">Mobile number
+                <input class="auth-input" name="mobile" type="tel" inputmode="tel" required maxlength="20" [pattern]="mobilePattern" autocomplete="username" [(ngModel)]="employeeId" placeholder="98765 43210" />
+              </label>
+              }
               <label class="auth-field">{{first ? 'Temporary or usual PIN' : 'PIN'}}
                 <input class="auth-input" name="pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{4}|[0-9]{6}" required autocomplete="current-password" [(ngModel)]="pin"/>
               </label>
@@ -110,7 +116,10 @@ import { InstallCardComponent } from '../../shared/ui/install-card.component';
             <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="signInWithPasskey()">Sign in with fingerprint or face</button>
           }
 
-          @if(staff){<p class="auth-sub">Forgot your PIN or changed devices? Ask the owner to reset access.</p>} @else {
+          @if(staff){
+            <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="useId(!byId)">{{byId ? 'Use mobile number' : 'Use employee ID instead'}}</button>
+            <p class="auth-sub">Forgot your PIN or changed devices? Ask the owner to reset access.</p>
+          } @else {
           <div class="auth-footer">
             <a routerLink="/forgot-password">Forgot password?</a>
             <span>New here? Ask your owner to add you.</span>
@@ -140,6 +149,14 @@ export class LoginComponent implements OnInit {
   readonly otherWay = signal(false);
   employeeId=lastEmployeeId();
   staff=!!this.employeeId;
+  /** Most people know their mobile number, so that is asked first. Someone who last used an ID on this device sees that. */
+  byId=/[A-Z]/i.test(this.employeeId);
+  readonly mobilePattern='[+]?[0-9 ()\\-]{8,19}';
+  useId(byId:boolean){
+    this.byId=byId;
+    this.employeeId='';
+    this.switchMode(true);
+  }
   first=false;
   pin='';
   code='';

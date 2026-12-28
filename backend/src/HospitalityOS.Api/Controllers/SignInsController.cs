@@ -34,7 +34,7 @@ public sealed class SignInsController(IDbConnectionFactory db, ITenantContext te
                 SELECT a.created_at,m.id,substr(a.action,8),'change',COALESCE(a.details->>'device',''),NULL,a.actor_id
                 FROM public.tenant_role_audit a JOIN public.tenant_members m ON m.tenant_id=a.tenant_id AND m.id::text=a.target
                 WHERE a.tenant_id=@t AND a.action IN ('member.pin_registered','member.pin_reset','member.pin_changed',
-                    'member.device_removed','member.device_code_issued','member.code_changed','member.signed_out','member.pin_unlocked')
+                    'member.device_removed','member.device_code_issued','member.code_changed','member.signed_out','member.pin_unlocked','member.mobile_changed')
             )
             SELECT h.at,h.member_id,COALESCE(NULLIF(pr.full_name,''),p.employee_id,pr.email),h.kind,h.method,h.device,o.name,
                 COALESCE(NULLIF(by_profile.full_name,''),by_profile.email)

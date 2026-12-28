@@ -70,6 +70,8 @@ public class StaffPinTests
     [InlineData("A",false)]
     [InlineData("ABCDEFGHIJKLM",false)]
     [InlineData("RA VI",false)]
+    [InlineData("98765 43210",true)]
+    [InlineData("+91 98765-43210",true)]
     public void Sign_in_accepts_custom_and_older_codes(string code,bool expected)
     {
         var login=new StaffPinController.Login {EmployeeId=code,Pin="482915",Device="test"};

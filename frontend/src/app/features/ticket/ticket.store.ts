@@ -23,8 +23,8 @@ export type CancelOutcome = { status: 'done' } | { status: 'refused' | 'unknown'
 
 const CANCEL_REFUSALS: Record<string, string> = {
   invalid_cancel: 'Check the quantity and reason, then try again.',
-  approval_required: 'Cooking has started. A manager must approve: enter their employee ID and PIN.',
-  approval_invalid: 'That employee ID or PIN is not right, or that person cannot approve cancels.',
+  approval_required: 'Cooking has started. A manager must approve: enter their mobile number or employee ID, and PIN.',
+  approval_invalid: 'That number, ID or PIN is not right, or that person cannot approve cancels.',
   already_cancelled: 'This item is already cancelled. The ticket was refreshed.',
   not_cancellable: 'This item can no longer be cancelled. The ticket was refreshed.',
   operation_conflict: 'This cancel clashed with an earlier one. Close this and check the ticket.',

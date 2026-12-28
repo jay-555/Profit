@@ -9,7 +9,8 @@ import { environment } from '../../../environments/environment';
 
 interface Staff { memberId:string; employeeId:string; name:string; role:string; active:boolean; temporary:boolean; email:string|null;
   /** PIN length their role needs. lockedMinutes is -1 when someone has to unlock them. */
-  pinDigits:number; lockedMinutes:number; approvalsLocked:boolean }
+  pinDigits:number; lockedMinutes:number; approvalsLocked:boolean;
+  mobile:string|null }
 interface Setup { employeeId:string; setupCode:string }
 interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|null; signedIn:boolean }
 
@@ -40,15 +41,17 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
         @if(setup();as result){
           <section class="setup" role="status">
             <strong>Share these details privately with {{savedName}}</strong>
+            @if(savedMobile){<span>Mobile number <code>{{savedMobile}}</code></span>}
             <span>Employee ID <code>{{result.employeeId}}</code></span>
             <span>Setup code <code>{{result.setupCode}}</code></span>
             <span>Valid for 24 hours. Share the temporary PIN separately. The person uses Staff PIN and First sign-in on their browser.</span>
             <div class="book-actions"><button type="button" class="book-primary" (click)="finish()">Done and hide code</button></div>
           </section>
         } @else {
-          <p class="book-note">They sign in with their employee ID and this temporary PIN, then choose their own PIN.</p>
+          <p class="book-note">They sign in with their mobile number and this temporary PIN, then choose their own PIN. Without a mobile number they use their employee ID.</p>
           <form #form="ngForm" aria-label="Register new member" (ngSubmit)="form.valid && save()">
             <label>Full name<input class="desk-input" name="name" required maxlength="100" [(ngModel)]="name" [disabled]="busy()"/></label>
+            <label>Mobile number<input class="desk-input" type="tel" name="mobile" maxlength="20" autocomplete="off" placeholder="98765 43210" [(ngModel)]="mobile" [disabled]="busy()"/></label>
             <label>Email (optional)<input class="desk-input" type="email" email name="email" maxlength="254" [(ngModel)]="email" [disabled]="busy()"/></label>
             <label>Role<select class="desk-input" name="role" required [(ngModel)]="role" (ngModelChange)="suggestCode($event)" [disabled]="busy()">
               <option value="">Choose a role</option>
@@ -100,6 +103,19 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
           </form>
         </section>
       }
+      @if(mobileOf;as person){
+        <section class="book-card">
+          <h2>Mobile number for {{person.name}} · {{person.employeeId}}</h2>
+          <p class="book-note">They sign in with this number and their PIN. Leave it empty to use only the employee ID.</p>
+          <form #mobileForm="ngForm" aria-label="Change mobile number" (ngSubmit)="mobileForm.valid && changeMobile()">
+            <label>Mobile number<input class="desk-input" type="tel" name="newMobile" maxlength="20" autocomplete="off" placeholder="98765 43210" [(ngModel)]="newMobile" [disabled]="busy()"/></label>
+            <div class="book-actions">
+              <button type="button" [disabled]="busy()" (click)="editMobile(null)">Cancel</button>
+              <button type="submit" class="book-primary" [disabled]="busy()">{{busy()?'Saving…':'Save mobile number'}}</button>
+            </div>
+          </form>
+        </section>
+      }
       @if(devicesOf();as person){
         <section class="book-card">
           <h2>Devices for {{person.name}} · {{person.employeeId}}</h2>
@@ -129,6 +145,7 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
         @if(setup();as result){
           <section class="setup" role="status">
             <strong>Share these details privately with {{savedName}}</strong>
+            @if(savedMobile){<span>Mobile number <code>{{savedMobile}}</code></span>}
             <span>Employee ID <code>{{result.employeeId}}</code></span>
             <span>Setup code <code>{{result.setupCode}}</code></span>
             <span>Valid for 24 hours. Share the temporary PIN separately. The person uses Staff PIN and First sign-in on their browser.</span>
@@ -140,11 +157,12 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
         @if(!canManage()){<p class="book-note">You can reset PINs for waiters, cashiers and kitchen staff who work only at your outlets.</p>}
         @for(s of rows();track s.memberId){
           <article><div><strong>{{s.name}} · {{s.employeeId}}</strong>
-            <span>{{s.role}} · {{!s.active?'Inactive':s.temporary?'Awaiting first sign-in':'Paired'}} {{s.email}}</span>
+            <span>{{s.role}} · {{!s.active?'Inactive':s.temporary?'Awaiting first sign-in':'Paired'}} {{s.mobile || 'No mobile number'}} {{s.email}}</span>
             @if(lockText(s);as lock){<span class="locked">{{lock}}</span>}</div>
             <span class="book-actions">
               @if(lockText(s)){<button type="button" [disabled]="busy() || !!setup()" (click)="unlock(s)">Unlock</button>}
               @if(canManage()){<button type="button" [disabled]="busy() || !!setup()" (click)="rename(s)">Change ID</button>}
+              <button type="button" [disabled]="busy() || !!setup()" (click)="editMobile(s)">{{s.mobile?'Change mobile':'Add mobile'}}</button>
               <button type="button" [disabled]="busy() || !!setup()" (click)="showDevices(s)">Devices</button>
               <button class="book-primary" [disabled]="!s.active || busy() || !!setup()" (click)="edit(s)">Reset PIN</button>
             </span>
@@ -173,7 +191,7 @@ export class StaffPinComponent implements OnInit {
   readonly setup=signal<Setup|null>(null);
   readonly error=signal('');
   readonly registerOpen=signal(false);
-  name='';email='';role='';outlet='';pin='';savedName='';
+  name='';email='';mobile='';savedMobile='';newMobile='';mobileOf:Staff|null=null;role='';outlet='';pin='';savedName='';
   reset:Staff|null=null;
   readonly devicesOf=signal<Staff|null>(null);
   readonly devices=signal<Device[]>([]);
@@ -199,7 +217,7 @@ export class StaffPinComponent implements OnInit {
   }
   openRegister(){
     if(this.busy())return;
-    this.edit(null);this.setup.set(null);this.error.set('');this.name=this.email=this.role=this.outlet=this.pin=this.employeeCode=this.suggested='';
+    this.edit(null);this.setup.set(null);this.error.set('');this.name=this.email=this.mobile=this.role=this.outlet=this.pin=this.employeeCode=this.suggested='';
     this.registerOpen.set(true);
     if(!this.outlets().length)void this.loadOutlets();
     if(!this.roles().length)void this.loadRoles();
@@ -209,8 +227,21 @@ export class StaffPinComponent implements OnInit {
   dismiss(event:Event){if(this.busy())event.preventDefault();else this.registerOpen.set(false);}
   close(){if(this.busy())return;this.registerDialog()?.nativeElement.close();this.registerOpen.set(false);}
   finish(){this.setup.set(null);if(this.registerOpen())this.close();}
-  edit(row:Staff|null){this.reset=row;this.renaming=null;this.devicesOf.set(null);this.deviceCode.set(null);this.signedOut.set(false);this.pin='';this.error.set('');}
+  edit(row:Staff|null){this.reset=row;this.renaming=null;this.mobileOf=null;this.devicesOf.set(null);this.deviceCode.set(null);this.signedOut.set(false);this.pin='';this.error.set('');}
   rename(row:Staff|null){this.edit(null);this.renaming=row;this.newCode='';}
+  editMobile(row:Staff|null){this.edit(null);this.mobileOf=row;this.newMobile=row?.mobile??'';}
+  async changeMobile(){
+    const person=this.mobileOf;
+    if(this.busy() || !person)return;
+    this.busy.set(true);this.error.set('');
+    try {
+      await firstValueFrom(this.http.put(this.api+'/'+person.memberId+'/mobile',{mobile:this.newMobile.trim()||null}));
+      if(this.destroy.destroyed)return;
+      this.mobileOf=null;
+      await this.loadDirectory();
+    } catch(e){this.error.set(extractApiErrorMessage(e));}
+    finally{this.busy.set(false);}
+  }
   /** Fills in the next free ID for the role, unless someone has typed their own. */
   async suggestCode(role:string){
     if(!this.canManage() || !role || (this.employeeCode && this.employeeCode!==this.suggested))return;
@@ -297,15 +328,16 @@ export class StaffPinComponent implements OnInit {
     this.busy.set(true);this.error.set('');
     const creating=!this.reset;
     const data=this.reset?{memberId:this.reset.memberId,pin:this.pin}:
-      {name:this.name.trim(),email:this.email.trim()||null,role:this.role,outletId:this.outlet,pin:this.pin,
+      {name:this.name.trim(),mobile:this.mobile.trim()||null,email:this.email.trim()||null,role:this.role,outletId:this.outlet,pin:this.pin,
         // An untouched suggestion is left to the server, which assigns whatever is free at that moment.
         ...(this.employeeCode.trim() && this.employeeCode!==this.suggested?{employeeCode:this.employeeCode.trim()}:{})};
     this.savedName=this.reset?.name??this.name;
+    this.savedMobile=(this.reset?this.reset.mobile:this.mobile.trim())??'';
     try {
       const result=await firstValueFrom(this.http.post<Setup>(this.api,data));
       if(this.destroy.destroyed)return;
       this.setup.set(result);
-      this.reset=null;this.name=this.email=this.role=this.outlet='';
+      this.reset=null;this.name=this.email=this.mobile=this.role=this.outlet='';
       this.changed.emit();
       await Promise.all([this.loadOutlets(),this.loadDirectory()]);
       if(creating)this.registerOpen.set(true);

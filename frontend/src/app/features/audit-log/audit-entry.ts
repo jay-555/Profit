@@ -44,6 +44,7 @@ const WHAT: Record<string, string> = {
   'member.pin_reset': 'PIN reset',
   'member.pin_changed': 'PIN changed',
   'member.pin_unlocked': 'PIN unlocked',
+  'member.mobile_changed': 'Sign-in mobile number changed',
   'member.device_removed': 'Device removed',
   'member.device_code_issued': 'New device code issued',
   'member.code_changed': 'Employee ID changed',
@@ -116,7 +117,7 @@ const THINGS: Record<string, string> = {
 };
 
 const METHODS = new Map([
-  ['pin', 'Employee ID and PIN'], ['till', 'Shared till'], ['password', 'Email and password'], ['approval', 'Approval PIN'],
+  ['pin', 'PIN on their own device'], ['till', 'Shared till'], ['password', 'Email and password'], ['approval', 'Approval PIN'],
   ['account', 'Passkey or account']
 ]);
 const CODES: Record<string, Record<string, string>> = {
