@@ -42,6 +42,8 @@ export class PosComponent {
   /** Staff who can send to the kitchen land straight on dishes and the order; others on the takeaway list. */
   readonly canOrder = computed(() => this.permissions.hasAllPermissions(['orders:create', 'kot:create']));
   readonly serviceMode = signal<Mode>(modeFrom(this.route.snapshot.queryParamMap.get('mode')));
+  /** A new order is being taken here, under the same header as the lists. */
+  readonly ordering = computed(() => !!this.scope() && this.serviceMode() === 'new' && this.canOrder());
 
   constructor() {
     if (this.serviceMode() === 'dine-in') this.openFloor();

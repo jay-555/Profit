@@ -382,6 +382,15 @@ describe('Table ticket screen', () => {
     expect(req.request.body.lines[0].notes).toBe('No onion | ORDER: Birthday table');
     req.flush({ replayed: false, ticket: { sessionId: 's1', sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 120, unsentDraftCount: 0, rounds: [] } }, { status: 201, statusText: 'Created' });
   });
+  it('puts guests and the order note above the dishes, and the note on the dish name', async () => {
+    await open();
+    expect(q('.tk-ticket .tk-details .tk-guests')).toBeTruthy();
+    expect(q('.tk-head .tk-guests')).toBeNull();
+    expect(q<HTMLButtonElement>('button[aria-label="Note for the whole order"]').disabled).toBeTrue();
+    addDal();
+    expect(q<HTMLButtonElement>('button[aria-label="Note for the whole order"]').disabled).toBeFalse();
+    expect(q<HTMLElement>('.tk-line button.tk-name').textContent).toContain('Dal Tadka');
+  });
   it('hides send buttons from staff who cannot create orders and kitchen tickets', async () => {
     grants.set(['orders:read', 'menu:read', 'tables:read']);
     await open();

@@ -1,18 +1,21 @@
-@if(scope() && serviceMode()==='new' && canOrder()){<app-ticket />}@else{
-<section class="pos-page">
- <header class="pos-header"><div><p class="book-note">OPERATIONS · POS</p><h1 class="book-title">Point of Sale</h1></div></header>
- @if(!allowed()){<p role="alert">POS access is unavailable.</p>}
- @else if(!scope()){<section class="book-card"><h2>{{outlets.loading()?'Loading outlet…':'Select an outlet'}}</h2><p>Choose an accessible outlet using the restaurant header.</p>@if(outlets.error()){<p role="alert">{{outlets.error()}}</p>}</section>}
- @else{
- <div class="pos-context book-card">
-  <div><small>Active outlet</small><strong>{{outlets.selected()?.name}}</strong></div>
+<section class="pos-page" [class.ordering]="ordering()">
+ <header class="pos-header">
+  <div class="pos-title"><h1 class="book-title">Point of Sale</h1>@if(scope()){<small>{{outlets.selected()?.name}}</small>}</div>
+  @if(scope()){
   <div class="mode" role="group" aria-label="Service mode">
-    @if(canOrder()){<button type="button" [attr.aria-pressed]="false" (click)="show('new')">New order</button>}
+    @if(canOrder()){<button type="button" [attr.aria-pressed]="serviceMode()==='new'" (click)="show('new')">New order</button>}
     <button type="button" [attr.aria-pressed]="serviceMode()==='dine-in'" (click)="openFloor()">Dine-in</button>
-    <button type="button" [attr.aria-pressed]="serviceMode()==='takeaway' || serviceMode()==='new'" (click)="show('takeaway')">Takeaway</button>
+    <button type="button" [attr.aria-pressed]="serviceMode()==='takeaway' || (serviceMode()==='new' && !canOrder())" (click)="show('takeaway')">Takeaway</button>
     <button type="button" [attr.aria-pressed]="serviceMode()==='delivery'" (click)="show('delivery')">Delivery</button>
     <button type="button" [attr.aria-pressed]="serviceMode()==='bills'" (click)="show('bills')">Active bills</button>
   </div>
+  }
+ </header>
+ @if(!allowed()){<p role="alert">POS access is unavailable.</p>}
+ @else if(!scope()){<section class="book-card"><h2>{{outlets.loading()?'Loading outlet…':'Select an outlet'}}</h2><p>Choose an accessible outlet using the restaurant header.</p>@if(outlets.error()){<p role="alert">{{outlets.error()}}</p>}</section>}
+ @else if(ordering()){<app-ticket />}
+ @else{
+ <div class="pos-context book-card">
   @if(diningScope();as ctx){
     @if(serviceMode()==='bills'){
       <app-active-bills [scope]="ctx" [userId]="userId()" [canReadBilling]="canReadBilling()" [canFindCustomers]="canReadCustomer()"
@@ -24,4 +27,3 @@
  </div>
  }
 </section>
-}

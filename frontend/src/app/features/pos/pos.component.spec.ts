@@ -42,6 +42,15 @@ describe('Point of Sale', () => {
     expect((fixture.nativeElement as HTMLElement).querySelector('app-ticket')).not.toBeNull();
   });
 
+  it('keeps the page header and mode buttons on a new order', () => {
+    create(undefined, true);
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('.pos-header h1')?.textContent).toContain('Point of Sale');
+    const pressed = host.querySelector('.mode button[aria-pressed="true"]');
+    expect(pressed?.textContent?.trim()).toBe('New order');
+    expect(host.querySelector('app-ticket')).not.toBeNull();
+  });
+
   it('shows the takeaway list to someone who cannot send to the kitchen', () => {
     create();
     const host = fixture.nativeElement as HTMLElement;

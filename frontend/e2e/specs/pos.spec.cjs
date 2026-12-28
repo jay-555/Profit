@@ -380,3 +380,17 @@ test('settles from Active bills without leaving the page',async({context,page})=
  await expect(page).toHaveURL(/\/pos/);
  expect(f.paymentAttempts).toHaveLength(1);
 });
+test('a new order keeps the POS header above the order screen',async({context,page})=>{
+ await installOrders(context);
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto('/pos');
+ await expect(page.getByRole('heading',{level:1,name:'Point of Sale'})).toBeVisible();
+ await expect(page.getByRole('group',{name:'Service mode'}).getByRole('button',{name:'New order'})).toHaveAttribute('aria-pressed','true');
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await expect(page.locator('.tk-total')).toContainText('₹125');
+ await expect(page.getByRole('button',{name:'Note for Paneer'})).toBeVisible();
+ await page.setViewportSize({width:360,height:800});
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+ await page.getByRole('button',{name:'View order ›'}).click();
+ await expect(page.getByRole('complementary',{name:'Table ticket'}).getByRole('button',{name:'Note for the whole order'})).toBeVisible();
+});
