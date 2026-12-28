@@ -5,7 +5,6 @@ using HospitalityOS.Application.Abstractions.Authentication;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Npgsql;
@@ -19,10 +18,9 @@ namespace HospitalityOS.Api.Controllers;
 /// </summary>
 [ApiController, Route("api/tills"), ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
 public sealed class TillController(IDbConnectionFactory db, ITenantContext tenant, ICurrentUserService actor,
-    IConfiguration configuration) : ControllerBase
+    IConfiguration configuration, PinHasher hasher) : ControllerBase
 {
     public const string TokenHeader="X-Till-Token";
-    private readonly PasswordHasher<string> hasher=new();
 
     /// <summary>The off switch. Setting SharedTill:Enabled to false returns staff to employee ID and PIN.</summary>
     public static bool Enabled(IConfiguration configuration)=>configuration.GetValue("SharedTill:Enabled",true);
@@ -237,7 +235,8 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
         // A temporary PIN alone is not enough: the first sign-in also needs the setup code given to that person.
         if(temporary && (!codeOpen || !CryptographicOperations.FixedTimeEquals(pairing,Digest((input.SetupCode??"").Trim().ToUpperInvariant()))))
             return Problem(statusCode:400,detail:"Enter the setup code you were given. It works for 24 hours.");
-        if(hasher.VerifyHashedPassword("",hash,input.Pin)==PasswordVerificationResult.Failed)
+        var (right,outdated)=hasher.Verify(hash,input.Pin);
+        if(!right)
         {
             var wrong=await PinPolicy.WrongAsync(cmd,input.MemberId,"till",till.Name,till.Outlet,ct);
             await tx.CommitAsync(ct);
@@ -246,7 +245,7 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
         var replace=temporary || length<digits;
         if(StaffPinController.ChosenPin(this,replace,input.NewPin,input.Pin,digits) is { } refused)return refused;
         var token="pin_"+Secret();
-        cmd.Parameters.AddWithValue("pin",replace?hasher.HashPassword("",input.NewPin!):hash);
+        cmd.Parameters.AddWithValue("pin",replace?hasher.Hash(input.NewPin!):outdated?hasher.Hash(input.Pin):hash);
         cmd.Parameters.AddWithValue("length",replace?input.NewPin!.Length:length);
         cmd.Parameters.AddWithValue("till",till.Id);
         cmd.Parameters.AddWithValue("session",Digest(token));

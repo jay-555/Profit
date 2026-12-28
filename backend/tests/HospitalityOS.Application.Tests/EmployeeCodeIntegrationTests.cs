@@ -60,9 +60,9 @@ public sealed class EmployeeCodeIntegrationTests
             var context=new TenantContext();
             context.SetTenant(at.Tenant,"Code Test","code","owner");
             context.SetEffectivePermissions(RolePermissions.GetPermissionsForRole("owner"));
-            return new StaffPinController(factory,context,new Actor(at.Owner),null!);
+            return new StaffPinController(factory,context,new Actor(at.Owner),null!,Pins.Hasher());
         }
-        var anonymous=new StaffPinController(factory,null!,null!,null!);
+        var anonymous=new StaffPinController(factory,null!,null!,null!,Pins.Hasher());
         async Task<IActionResult> SignIn(string code,string device,string pin="739201",string? newPin=null,params string[] others)=>
             await anonymous.SignIn(new StaffPinController.Login {EmployeeId=code,Pin=pin,Device=device,NewPin=newPin,OtherDevices=others},default);
         static T Read<T>(IActionResult result,string name)
@@ -120,14 +120,14 @@ public sealed class EmployeeCodeIntegrationTests
         Assert.Equal(409,Assert.IsType<ObjectResult>(await Number(two,other.Member,"9876500000")).StatusCode);
         Assert.Equal(400,Assert.IsType<ObjectResult>(await owner.ChangeCode(other.Member,
             new StaffPinController.CodeChange {EmployeeCode="9876500000"},default)).StatusCode);
-        Assert.Equal(first.User,await new ApprovalPinVerifier(factory).VerifyAsync(one.Tenant,"98765 43210","482915",default));
+        Assert.Equal(first.User,await new ApprovalPinVerifier(factory,Pins.Hasher()).VerifyAsync(one.Tenant,"98765 43210","482915",default));
         // The log says the number changed and never holds the number.
         Assert.Equal(true,await Sql("SELECT count(*)=1 AND bool_and(details='{}') FROM public.tenant_role_audit WHERE tenant_id=@t AND action='member.mobile_changed'",("t",one.Tenant)));
         Assert.IsType<OkObjectResult>(await Number(one,first.Member," "));
         Assert.IsType<ObjectResult>(await SignIn("9876543210",deviceOne,"482915"));
 
         // Wrong approval tries lock approvals only; the manager can still sign in.
-        var approvals=new ApprovalPinVerifier(factory);
+        var approvals=new ApprovalPinVerifier(factory,Pins.Hasher());
         Assert.Equal(first.User,await approvals.VerifyAsync(one.Tenant,"boss1","482915",default));
         for(var i=0;i<5;i++)Assert.Null(await approvals.VerifyAsync(one.Tenant,"BOSS1","000000",default));
         Assert.Null(await approvals.VerifyAsync(one.Tenant,"BOSS1","482915",default));

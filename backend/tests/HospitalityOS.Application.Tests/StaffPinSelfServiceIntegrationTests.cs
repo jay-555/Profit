@@ -65,7 +65,7 @@ public sealed class StaffPinSelfServiceIntegrationTests
         var context=new TenantContext();
         context.SetTenant(tenant,"Reset Test","reset","manager");
         context.SetEffectivePermissions(RolePermissions.GetPermissionsForRole("manager"));
-        var controller=new StaffPinController(factory,context,new Actor(manager.User),null!);
+        var controller=new StaffPinController(factory,context,new Actor(manager.User),null!,Pins.Hasher());
 
         var listed=Assert.IsType<List<object>>(Assert.IsType<OkObjectResult>(await controller.Directory(default)).Value)
             .Select(row=>(string)row.GetType().GetProperty("employeeId")!.GetValue(row)!).Order();
@@ -95,7 +95,7 @@ public sealed class StaffPinSelfServiceIntegrationTests
         var token="pin_"+StaffPinHandler.Secret();
         await Sql("INSERT INTO hospitality_private.staff_device(member_id,device_hash,session_hash,expires_at) VALUES(@member,@hash,@hash,now()+interval '1 hour')",
             ("hash",StaffPinHandler.Digest(token)),("member",elsewhere.Member));
-        var self=new StaffPinController(factory,null!,null!,null!) {ControllerContext=new ControllerContext {HttpContext=new DefaultHttpContext()}};
+        var self=new StaffPinController(factory,null!,null!,null!,Pins.Hasher()) {ControllerContext=new ControllerContext {HttpContext=new DefaultHttpContext()}};
         self.Request.Headers.Authorization="Bearer "+token;
         async Task<IActionResult> Change(string current,string next)=>
             await self.ChangeMyPin(new StaffPinController.PinChange {CurrentPin=current,NewPin=next},default);
