@@ -554,7 +554,13 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         cmd.Parameters.AddWithValue("member",signingIn);
         // Nothing to check for someone who has yet to choose a PIN: their one-time setup code got them here.
         var unchosen=temporary && hash==PinPolicy.NotChosen;
-        if(!unchosen && input.Pin is null)return Problem(statusCode:400,detail:temporary?"Enter the temporary PIN you were given.":"Enter your PIN.");
+        if(!unchosen && input.Pin is null)
+        {
+            // Tells the page which PIN to ask for next.
+            var ask=new ProblemDetails {Status=400,Detail=temporary?"Enter the temporary PIN you were given.":"Enter your PIN."};
+            ask.Extensions["pinNeeded"]=temporary?"temporary":"usual";
+            return new ObjectResult(ask) {StatusCode=400};
+        }
         var (right,outdated)=unchosen?(true,false):hasher.Verify(hash,input.Pin!);
         if(!right)
         {

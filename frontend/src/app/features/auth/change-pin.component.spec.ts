@@ -15,24 +15,30 @@ describe('Change my PIN', () => {
   }
 
   it('asks for as many digits as the role needs', async () => {
-    const { fixture } = setup();
+    const { fixture, component } = setup();
+    component.currentPin.set('4829');
+    component.next();
     await new Promise(resolve => setTimeout(resolve));
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('New 4-digit PIN');
+    expect(fixture.nativeElement.textContent).toContain('Choose your own 4-digit PIN');
   });
 
-  it('does not send two different new PINs', async () => {
-    const { component, http } = setup();
-    Object.assign(component, { currentPin: '739201', newPin: '482915', repeatPin: '482916' });
-    await component.save();
-    http.expectNone(environment.apiBaseUrl + '/staff-pin/my-pin');
-    expect(component.error()).toContain('don’t match');
+  it('asks for all of the current PIN before the new one', () => {
+    const { component } = setup();
+    component.currentPin.set('48');
+    component.next();
+    expect(component.checked()).toBeFalse();
+    expect(component.error()).toContain('all the digits');
+    component.currentPin.set('4829');
+    component.next();
+    expect(component.checked()).toBeTrue();
+    expect(component.error()).toBe('');
   });
 
   it('sends the current and new PIN, then says it changed', async () => {
     const { fixture, component, http } = setup();
-    Object.assign(component, { currentPin: '739201', newPin: '482915', repeatPin: '482915' });
-    const pending = component.save();
+    component.currentPin.set('739201');
+    const pending = component.save('482915');
     const request = http.expectOne(environment.apiBaseUrl + '/staff-pin/my-pin');
     expect(request.request.body).toEqual({ currentPin: '739201', newPin: '482915' });
     request.flush(null, { status: 204, statusText: 'No Content' });
@@ -43,11 +49,13 @@ describe('Change my PIN', () => {
 
   it('shows why the server refused', async () => {
     const { component, http } = setup();
-    Object.assign(component, { currentPin: '000000', newPin: '482915', repeatPin: '482915' });
-    const pending = component.save();
+    component.currentPin.set('000000');
+    component.next();
+    const pending = component.save('482915');
     http.expectOne(environment.apiBaseUrl + '/staff-pin/my-pin')
       .flush({ detail: 'That isn’t your current PIN.' }, { status: 400, statusText: 'Bad Request' });
     await pending;
     expect(component.error()).toContain('current PIN');
+    expect(component.checked()).toBeFalse();
   });
 });

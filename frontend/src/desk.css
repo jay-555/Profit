@@ -107,6 +107,8 @@ html {
 .auth-account { padding-block: clamp(24px, 8vh, 72px) 24px; }
 .auth-form { display: grid; gap: 14px; }
 .auth-form .auth-input { font-size: 16px; }
+/* A typed PIN: hidden like a password, but not a password field, so browsers don't save it or fill one in. */
+.pin-text { -webkit-text-security: disc; }
 .auth-password { position: relative; }
 .auth-password .auth-input { padding-inline-end: 72px; }
 .auth-visibility {
