@@ -10,19 +10,23 @@ import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.serv
 import { AuthService } from '../../core/auth/auth.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { deskLandingPath } from '../../core/auth/desk-access';
-import { lastEmployeeId } from '../../core/auth/last-sign-in';
+import { SharedDeviceService } from '../../core/auth/shared-device.service';
+import { NewPinComponent } from '../../shared/ui/new-pin.component';
+import { PinPadComponent } from '../../shared/ui/pin-pad.component';
+import { forgetPinDigits, lastEmployeeId, lastPinDigits } from '../../core/auth/last-sign-in';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { TillService } from '../../core/auth/till.service';
 import { SetupDetails, readSetupLink } from '../../core/auth/setup-link';
-import { newPinDigits } from '../../core/auth/new-pin';
+import { newPinDigits, pinNeeded } from '../../core/auth/new-pin';
 import { TillSignInComponent } from './till-sign-in.component';
 import { InstallCardComponent } from '../../shared/ui/install-card.component';
 
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [FormsModule, RouterLink, TillSignInComponent, SecondStepComponent, InstallCardComponent],
+  imports: [FormsModule, RouterLink, PinPadComponent, NewPinComponent, TillSignInComponent, SecondStepComponent, InstallCardComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
+  styles: [`.shared{display:flex;align-items:center;gap:8px;min-height:44px}`],
   template: `
     @if (tills.till() && !otherWay()) {
       <app-till-sign-in (otherWay)="otherWay.set(true)" />
@@ -42,7 +46,7 @@ import { InstallCardComponent } from '../../shared/ui/install-card.component';
         <section class="auth-card">
           <div>
             <h1 class="auth-title">Sign in</h1>
-            <p class="auth-sub">{{scanned() ? 'Setting up this device for ' + scanned()!.signInName + '.' : staff ? (byId ? 'Use your employee ID and PIN.' : 'Use your mobile number and PIN.') : 'Sign in with your work email and password.'}}</p>
+            <p class="auth-sub">{{scanned() ? 'Setting up this device for ' + scanned()!.signInName + '.' : staff ? (first ? 'Set up this device for the first time.' : byId ? 'Use your employee ID and PIN.' : 'Use your mobile number and PIN.') : 'Sign in with your work email and password.'}}</p>
           </div>
 
           <div class="auth-tabs" role="group" aria-label="Sign-in method">
@@ -53,33 +57,35 @@ import { InstallCardComponent } from '../../shared/ui/install-card.component';
             <div class="auth-alert is-error" role="alert">{{ errorMessage() }}</div>
           }
 
-          <form (ngSubmit)="loginForm.valid && onSubmit()" #loginForm="ngForm" class="auth-form">
+          <form (ngSubmit)="submit()" class="auth-form">
             @if(staff){
-              @if(!scanned() && byId){
-              <label class="auth-field">Employee ID
-                <input class="auth-input" name="employee" required autocomplete="username" autocapitalize="characters" spellcheck="false" [(ngModel)]="employeeId" placeholder="Such as W04" />
-              </label>
-              } @else if(!scanned()){
-              <label class="auth-field">Mobile number
-                <input class="auth-input" name="mobile" type="tel" inputmode="tel" required maxlength="20" [pattern]="mobilePattern" autocomplete="username" [(ngModel)]="employeeId" placeholder="98765 43210" />
-              </label>
-              }
-              @if(!scanned()?.choose){
-              <label class="auth-field">{{scanned() ? (scanned()!.newDevice ? 'Your PIN' : 'Temporary PIN you were given') : first ? 'PIN, if you were given one or already have one' : 'PIN'}}
-                <input class="auth-input" name="pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{4}|[0-9]{6}" [required]="!first || !!scanned()" autocomplete="current-password" [(ngModel)]="pin"/>
-              </label>
-              }
-              @if(!scanned()){<label><input type="checkbox" name="first" [(ngModel)]="first"/> First sign-in, new device or PIN reset</label>}
-              @if(first && !scanned()){
-                <label class="auth-field">One-time setup code
-                  <input class="auth-input" name="code" required autocomplete="off" [(ngModel)]="code"/>
-                </label>
-                <p class="auth-sub">First time here, or was your PIN reset? You choose your own PIN next; leave the PIN empty unless you were given a temporary one. Adding a device? Enter your usual PIN. Only do this on a device you trust.</p>
-              }
               @if(newPinDigits(); as digits){
-                <label class="auth-field">Choose your own {{digits}}-digit PIN
-                  <input class="auth-input" name="newPin" type="password" inputmode="numeric" [attr.maxlength]="digits" [pattern]="'[0-9]{'+digits+'}'" required autocomplete="new-password" [(ngModel)]="newPin"/>
-                </label>
+                <app-new-pin [digits]="digits" [disabled]="submitting()" (chosen)="newPin=$event;onSubmit()"/>
+              } @else {
+                @if(!scanned() && !(first && asking())){
+                  @if(byId){
+                  <label class="auth-field">Employee ID
+                    <input class="auth-input" name="employee" autocomplete="off" autocapitalize="characters" spellcheck="false" [(ngModel)]="employeeId" placeholder="Such as W04" />
+                  </label>
+                  } @else {
+                  <label class="auth-field">Mobile number
+                    <input class="auth-input" name="mobile" type="tel" inputmode="tel" maxlength="20" autocomplete="off" [(ngModel)]="employeeId" placeholder="98765 43210" />
+                  </label>
+                  }
+                }
+                @if(first && !asking()){
+                  <label class="auth-field">Setup code
+                    <input class="auth-input" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" [(ngModel)]="code"/>
+                  </label>
+                  <p class="auth-sub">Ask your manager or owner for the code, or scan their QR code with your camera.</p>
+                } @else {
+                  <app-pin-pad [label]="asking() === 'temporary' ? 'Temporary PIN you were given' : 'PIN'" [digits]="knownDigits() ?? 6" [exact]="knownDigits() !== null"
+                    [disabled]="submitting()" [value]="pin" (valueChange)="pin=$event" (complete)="submit()"/>
+                }
+                @if(!scanned()){
+                  <label class="shared"><input type="checkbox" name="shared" [(ngModel)]="shared"/> Other people use this device too</label>
+                  @if(shared){<p class="auth-sub">It won't remember you, and it signs you out after 5 minutes without use.</p>}
+                }
               }
             } @else {
             <label class="auth-field">
@@ -114,19 +120,26 @@ import { InstallCardComponent } from '../../shared/ui/install-card.component';
             </div>
 
             }
-            <button type="submit" class="auth-primary" [disabled]="submitting() || !loginForm.valid">
-              {{ submitting() ? 'Signing in...' : 'Sign In to Workspace' }}
+            @if(!staff || !newPinDigits()){
+            <button type="submit" class="auth-primary" [disabled]="submitting()">
+              {{ submitting() ? 'Signing in...' : staff ? (first && !asking() ? 'Continue' : 'Sign in') : 'Sign In to Workspace' }}
             </button>
+            }
           </form>
           @if(!staff && passkeyAvailable()){
             <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="signInWithPasskey()">Sign in with fingerprint or face</button>
           }
 
           @if(scanned()){
-            <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="scanned.set(null)">Type the details instead</button>
+            <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="typeInstead()">Type the details instead</button>
           } @else if(staff){
-            <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="useId(!byId)">{{byId ? 'Use mobile number' : 'Use employee ID instead'}}</button>
-            <p class="auth-sub">Forgot your PIN or changed devices? Ask the owner to reset access.</p>
+            @if(first && (asking() || newPinDigits())){
+              <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="setUp(true)">Start again</button>
+            } @else {
+              <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="setUp(!first)">{{first ? 'I already use this device' : 'First time here, new phone or PIN reset?'}}</button>
+              <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="useId(!byId)">{{byId ? 'Use mobile number' : 'Use employee ID instead'}}</button>
+            }
+            <p class="auth-sub">Forgot your PIN? Ask your manager or owner to reset it.</p>
           } @else {
           <div class="auth-footer">
             <a routerLink="/forgot-password">Forgot password?</a>
@@ -156,15 +169,32 @@ export class LoginComponent implements OnInit {
   readonly tills = inject(TillService);
   readonly otherWay = signal(false);
   employeeId=lastEmployeeId();
-  staff=!!this.employeeId;
+  staff=!!this.employeeId || inject(SharedDeviceService).shared()===true;
   /** Most people know their mobile number, so that is asked first. Someone who last used an ID on this device sees that. */
   byId=/[A-Z]/i.test(this.employeeId);
-  readonly mobilePattern='[+]?[0-9 ()\\-]{8,19}';
   useId(byId:boolean){
+    const first=this.first;
+    this.switchMode(true);
     this.byId=byId;
     this.employeeId='';
-    this.switchMode(true);
+    this.first=first;
   }
+  /** Setting this device up with a setup code, or back to the usual sign-in. */
+  setUp(first:boolean){
+    this.switchMode(true);
+    this.first=first;
+  }
+  typeInstead(){
+    this.scanned.set(null);
+    this.asking.set(null);
+    this.newPinDigits.set(null);
+  }
+  /** Which PIN is being asked for while setting up a device. The server says, once it has seen the setup code. */
+  readonly asking=signal<'temporary'|'usual'|null>(null);
+  private readonly sharedDevice=inject(SharedDeviceService);
+  shared=this.sharedDevice.suggestion();
+  /** Whoever used this device last signs in with their last digit; for anyone else the length isn't known. */
+  knownDigits(){return !this.first && this.employeeId && this.employeeId===lastEmployeeId() ? lastPinDigits() : null;}
   first=false;
   /** Set when the page was opened from a setup QR code or link: only the PIN is left to enter. */
   readonly scanned=signal<SetupDetails|null>(null);
@@ -180,6 +210,7 @@ export class LoginComponent implements OnInit {
       this.code=setup.setupCode;
       this.first=true;
       this.scanned.set(setup);
+      this.asking.set(setup.newDevice ? 'usual' : 'temporary');
       this.newPinDigits.set(setup.choose);
     });
   }
@@ -190,6 +221,8 @@ export class LoginComponent implements OnInit {
   readonly newPinDigits=signal<number|null>(null);
   switchMode(staff:boolean){
     this.staff=staff;
+    this.first=false;
+    this.asking.set(null);
     this.scanned.set(null);
     this.errorMessage.set(null);
     this.newPinDigits.set(null);
@@ -210,11 +243,31 @@ export class LoginComponent implements OnInit {
     }
   }
 
+  /** What still has to be filled in, or null. */
+  private missing(): string | null {
+    if (!this.staff) return !this.email.trim() ? 'Enter your work email.' : !/^\S+@\S+$/.test(this.email.trim()) ? 'Check your email address.'
+      : !this.password ? 'Enter your password.' : null;
+    const name = this.employeeId.trim();
+    if (!name) return this.byId ? 'Enter your employee ID, such as W04.' : 'Enter your mobile number.';
+    if (!this.byId && !/^[+]?[0-9 ()-]{8,19}$/.test(name)) return 'Check your mobile number. It needs 10 digits.';
+    if (this.byId && !/^[A-Z0-9]{2,13}$/i.test(name)) return 'Check your employee ID. It has only letters and numbers, such as W04.';
+    if (this.first && !this.code.trim()) return 'Enter the setup code you were given.';
+    if ((!this.first || this.asking()) && !/^([0-9]{4}|[0-9]{6})$/.test(this.pin)) return 'Enter all the digits of your PIN.';
+    return null;
+  }
+
+  submit(): void {
+    const missing = this.missing();
+    if (missing) this.errorMessage.set(missing);
+    else void this.onSubmit();
+  }
+
   async onSubmit(): Promise<void> {
     if (this.submitting()) return;
 
     this.errorMessage.set(null);
     this.submitting.set(true);
+    if (this.staff) this.sharedDevice.set(this.shared);
 
     try {
       const result = this.staff ? await this.authService.loginStaff(this.employeeId.trim().toUpperCase(),this.pin,
@@ -244,8 +297,15 @@ export class LoginComponent implements OnInit {
       const asking = digits !== null && !this.newPin;
       if (digits !== this.newPinDigits()) this.newPin = '';
       this.newPinDigits.set(digits);
-      // Being asked to choose a PIN is the next step, not a mistake.
-      this.errorMessage.set(asking ? null : extractApiErrorMessage(error));
+      const needed = this.staff ? pinNeeded(error) : null;
+      if (needed && this.first) this.asking.set(needed);
+      if (this.staff && digits === null) {
+        this.pin = '';
+        // Their PIN may have a new length, so stop signing in on the old last digit.
+        forgetPinDigits();
+      }
+      // Being asked for a PIN or to choose one is the next step, not a mistake.
+      this.errorMessage.set(asking || needed ? null : extractApiErrorMessage(error));
     } finally {
       this.submitting.set(false);
     }

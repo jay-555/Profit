@@ -9,6 +9,7 @@ import { supabaseAuth } from '../config/supabase.client';
 import { ApiMeResponse, AuthActionResult, AuthCredentials } from '../models/auth.models';
 import { TenantService } from '../tenant/tenant.service';
 import { forgetEmployeeId, rememberEmployeeId } from './last-sign-in';
+import { SharedDeviceService } from './shared-device.service';
 import { pairedDevices, rememberDevice } from './paired-devices';
 import { passkeyProblem } from './passkey.service';
 import { TILL_ACTIVE_KEY } from './till.service';
@@ -21,6 +22,7 @@ export class AuthService {
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
   private readonly tenantService = inject(TenantService);
+  private readonly sharedDevice = inject(SharedDeviceService);
 
   private readonly _session = signal<Session | null>(null);
   private readonly _user = signal<User | null>(null);
@@ -173,7 +175,8 @@ export class AuthService {
     this.startTillClock();
     localStorage.setItem(this.staffKey,JSON.stringify(staff));
     this.applyStaff(staff);
-    rememberEmployeeId(employeeId);
+    if(this.sharedDevice.shared())forgetEmployeeId();
+    else rememberEmployeeId(employeeId,(newPin || pin).length);
     return {success:true};
   }
 

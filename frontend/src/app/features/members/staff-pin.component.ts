@@ -63,7 +63,7 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
             }
             @if(role==='manager'){
             <p class="book-note">A manager's PIN approves things at the till, so they also need a temporary PIN from you.</p>
-            <label>Temporary PIN · {{pinDigits(role)}} digits<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" required name="pin" [pattern]="'[0-9]{'+pinDigits(role)+'}'" [attr.maxlength]="pinDigits(role)" [(ngModel)]="pin" [disabled]="busy()"/></label>
+            <label>Temporary PIN · {{pinDigits(role)}} digits<input class="desk-input pin-text" type="text" inputmode="numeric" autocomplete="off" data-1p-ignore data-lpignore="true" required name="pin" [pattern]="'[0-9]{'+pinDigits(role)+'}'" [attr.maxlength]="pinDigits(role)" [(ngModel)]="pin" [disabled]="busy()"/></label>
             }
             <div class="book-actions">
               <button type="button" [disabled]="busy()" (click)="close()">Cancel</button>
@@ -80,7 +80,7 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
           <h2>Reset PIN for {{reset.name}} · {{reset.employeeId}}</h2>
           <p class="book-note">This signs them out everywhere and removes their paired devices. {{reset.needsTemporaryPin?'Their PIN can approve things at the till, so they need a temporary PIN from you.':'They scan a new QR code and choose a new PIN.'}}</p>
           <form #resetForm="ngForm" aria-label="Reset PIN" (ngSubmit)="resetForm.valid && save()">
-            @if(reset.needsTemporaryPin){<label>Temporary PIN · {{reset.pinDigits}} digits<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" required name="resetPin" [pattern]="'[0-9]{'+reset.pinDigits+'}'" [attr.maxlength]="reset.pinDigits" [(ngModel)]="pin" [disabled]="busy()"/></label>}
+            @if(reset.needsTemporaryPin){<label>Temporary PIN · {{reset.pinDigits}} digits<input class="desk-input pin-text" type="text" inputmode="numeric" autocomplete="off" data-1p-ignore data-lpignore="true" required name="resetPin" [pattern]="'[0-9]{'+reset.pinDigits+'}'" [attr.maxlength]="reset.pinDigits" [(ngModel)]="pin" [disabled]="busy()"/></label>}
             <div class="book-actions">
               <button type="button" [disabled]="busy()" (click)="edit(null)">Cancel</button>
               <button type="submit" class="book-primary" [disabled]="busy() || !resetForm.valid">{{busy()?'Saving…':'Confirm PIN reset'}}</button>

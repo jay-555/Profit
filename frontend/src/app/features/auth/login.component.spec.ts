@@ -59,7 +59,7 @@ describe('LoginComponent', () => {
     fixture.detectChanges();
   });
 
-  afterEach(() => localStorage.removeItem('profit.staff.last-employee'));
+  afterEach(() => { for (const key of ['last-employee', 'pin-digits', 'shared']) localStorage.removeItem('profit.staff.' + key); });
 
   it('opens on Staff PIN with the last employee ID used on this browser', async () => {
     expect(fixture.componentInstance.staff).toBeFalse();
@@ -316,7 +316,7 @@ describe('LoginComponent', () => {
     await TestBed.inject(Router).navigateByUrl('/#setup=ABCD1234&as=W04');
     const page = TestBed.createComponent(LoginComponent);
     page.detectChanges();
-    page.componentInstance.scanned.set(null);
+    page.componentInstance.typeInstead();
     page.detectChanges();
     await page.whenStable();
     expect((page.nativeElement.querySelector('input[name=employee]') as HTMLInputElement).value).toBe('W04');
@@ -338,5 +338,65 @@ describe('LoginComponent', () => {
     expect(auth.loginStaff).toHaveBeenCalledOnceWith('W04', '', 'ABCD1234', '4829');
     expect(page.componentInstance.errorMessage()).toContain('Check your setup code');
     expect(field()).not.toBeNull();
+  });
+
+  it('says what is missing instead of leaving a dead button', () => {
+    const page = fixture.componentInstance;
+    page.submit();
+    expect(page.errorMessage()).toBe('Enter your work email.');
+    page.switchMode(true);
+    fixture.detectChanges();
+    const button = fixture.nativeElement.querySelector('button[type=submit]') as HTMLButtonElement;
+    expect(button.disabled).toBeFalse();
+    button.click();
+    expect(page.errorMessage()).toBe('Enter your mobile number.');
+    page.employeeId = '9876';
+    page.submit();
+    expect(page.errorMessage()).toContain('10 digits');
+    page.employeeId = '98765 43210';
+    page.pin = '482';
+    page.submit();
+    expect(page.errorMessage()).toBe('Enter all the digits of your PIN.');
+    page.setUp(true);
+    page.submit();
+    expect(page.errorMessage()).toBe('Enter the setup code you were given.');
+    expect(auth.loginStaff).not.toHaveBeenCalled();
+  });
+
+  it('sends the setup code first and then asks for the PIN the server wants', async () => {
+    const page = fixture.componentInstance;
+    page.switchMode(true);
+    page.setUp(true);
+    page.employeeId = '98765 43210';
+    page.code = 'abcd1234';
+    auth.loginStaff.and.rejectWith(new HttpErrorResponse({ status: 400, error: { detail: 'Enter your PIN.', pinNeeded: 'usual' } }));
+    await page.onSubmit();
+    fixture.detectChanges();
+    expect(page.errorMessage()).toBeNull();
+    expect(fixture.nativeElement.querySelector('app-pin-pad')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('input[name=code]')).toBeNull();
+    auth.loginStaff.and.resolveTo({ success: false, error: 'stop here' });
+    page.pin = '4829';
+    page.submit();
+    expect(auth.loginStaff).toHaveBeenCalledWith('98765 43210', '4829', 'ABCD1234', '');
+  });
+
+  it('signs a returning person in on their last digit', async () => {
+    localStorage.setItem('profit.staff.last-employee', '98765 43210');
+    localStorage.setItem('profit.staff.pin-digits', '4');
+    const returning = TestBed.createComponent(LoginComponent);
+    returning.detectChanges();
+    await returning.whenStable();
+    returning.detectChanges();
+    auth.loginStaff.and.rejectWith(new HttpErrorResponse({ status: 400, error: { detail: 'Wrong PIN. 4 tries left.' } }));
+    const box = returning.nativeElement.querySelector('app-pin-pad input') as HTMLInputElement;
+    for (const key of '4829') {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      returning.detectChanges();
+    }
+    expect(auth.loginStaff).toHaveBeenCalledOnceWith('98765 43210', '4829', '', '');
+    await new Promise(resolve => setTimeout(resolve));
+    expect(returning.componentInstance.pin).toBe('');
+    expect(returning.componentInstance.knownDigits()).toBeNull();
   });
 });

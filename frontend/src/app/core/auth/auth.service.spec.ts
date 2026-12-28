@@ -8,6 +8,7 @@ import { supabaseAuth } from '../config/supabase.client';
 import { TenantService } from '../tenant/tenant.service';
 import { AuthService } from './auth.service';
 import { lastEmployeeId } from './last-sign-in';
+import { SharedDeviceService } from './shared-device.service';
 
 describe('AuthService session', () => {
   let service: AuthService;
@@ -144,6 +145,17 @@ describe('AuthService session', () => {
     expect(lastEmployeeId()).toBe('EMP0123456789');
     expect(await service.renewAccessToken('pin_token')).toBeNull();
     expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it('does not remember who signed in on a shared computer', async () => {
+    TestBed.inject(SharedDeviceService).set(true);
+    const pending = service.loginStaff('W01', '4829', 'setup', '');
+    TestBed.inject(HttpTestingController).expectOne(environment.apiBaseUrl + '/staff-pin/login')
+      .flush({ token: 'pin_token', userId: 'staff', device: 'device' });
+    await pending;
+    expect(lastEmployeeId()).toBe('');
+    expect(localStorage.getItem('profit.staff.pin-digits')).toBeNull();
+    localStorage.removeItem('profit.staff.shared');
   });
 
   it('offers every pairing on this browser, because a code can change or repeat', async () => {

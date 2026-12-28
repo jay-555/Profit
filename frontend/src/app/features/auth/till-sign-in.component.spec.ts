@@ -76,6 +76,10 @@ describe('Till sign-in', () => {
     fixture.nativeElement.querySelector('.names button').click();
     fixture.detectChanges();
     expect([...fixture.nativeElement.querySelectorAll('input')].map((i: HTMLInputElement) => i.name)).toEqual(['setupCode', 'newPin']);
+    component.newPin = '4829';
+    void component.signIn();
+    http.expectNone(base + '/sign-in');
+    expect(component.error()).toContain('setup code');
     component.setupCode = 'abcd1234';
     component.newPin = '4829';
     void component.signIn();
@@ -89,10 +93,11 @@ describe('Till sign-in', () => {
     await settle();
     component.choose(promoted);
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Choose your own 6-digit PIN');
     expect(fixture.nativeElement.querySelector('input[name=setupCode]')).toBeNull();
     component.typed('4829');
     http.expectNone(base + '/sign-in');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Choose your own 6-digit PIN');
     component.newPin = '739201';
     void component.signIn();
     expect(http.expectOne(base + '/sign-in').request.body).toEqual({ memberId: 'm1', pin: '4829', setupCode: null, newPin: '739201' });
