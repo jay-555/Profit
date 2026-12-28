@@ -99,6 +99,7 @@ public sealed class StaffTillIntegrationTests
         Assert.Equal(HttpStatusCode.OK,(await SignIn(newcomer,setup:"SETUPW03",newPin:"4829")).StatusCode);
 
         var first=(await Json(await SignIn(asha))).GetProperty("token").GetString()!;
+        Assert.StartsWith("argon2id$",(string)(await Sql("SELECT pin_hash FROM hospitality_private.staff_pin WHERE member_id=@id",("id",asha)))!);
         // A change of own PIN proves the session is alive without needing any other data.
         async Task<HttpStatusCode> Probe(string session,Guid? outlet=null)=>
             (await Send(HttpMethod.Post,"/api/staff-pin/my-pin",new {currentPin="000000",newPin="582931"},session,outlet:outlet)).StatusCode;

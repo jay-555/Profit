@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using HospitalityOS.Api.Authorization;
 using HospitalityOS.Application.Abstractions.Admin;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using Microsoft.AspNetCore.Diagnostics;
@@ -75,6 +76,13 @@ public sealed class ApiExceptionHandler(
     public static (int Status, string Title, string Detail, string ErrorCode, bool IsServerFault) MapException(Exception exception) =>
         exception switch
         {
+            PinSecretMismatchException =>
+                (StatusCodes.Status503ServiceUnavailable,
+                 "PIN sign-in is unavailable",
+                 "The server's PIN secret is missing or was changed, so PINs can't be checked. Ask whoever looks after the server to put it back.",
+                 "pin_secret_mismatch",
+                 true),
+
             PostgresException pg when pg.SqlState == PostgresErrorCodes.UndefinedTable || pg.SqlState == PostgresErrorCodes.UndefinedColumn =>
                 (StatusCodes.Status503ServiceUnavailable,
                  "Database schema unavailable",

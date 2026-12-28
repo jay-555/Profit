@@ -49,8 +49,8 @@ public sealed class StaffDeviceIntegrationTests
         var context=new TenantContext();
         context.SetTenant(tenant,"Device Test","device","owner");
         context.SetEffectivePermissions(RolePermissions.GetPermissionsForRole("owner"));
-        var manage=new StaffPinController(factory,context,new Actor(owner),null!);
-        var anonymous=new StaffPinController(factory,null!,null!,null!);
+        var manage=new StaffPinController(factory,context,new Actor(owner),null!,Pins.Hasher());
+        var anonymous=new StaffPinController(factory,null!,null!,null!,Pins.Hasher());
         Task<IActionResult> SignIn(string device,string pin="482915",string? newPin=null)=>
             anonymous.SignIn(new StaffPinController.Login {EmployeeId="W01",Pin=pin,Device=device,NewPin=newPin},default);
         static string Read(IActionResult result,string name)

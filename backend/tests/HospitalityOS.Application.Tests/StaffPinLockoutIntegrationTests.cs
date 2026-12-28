@@ -18,7 +18,7 @@ public sealed class StaffPinLockoutIntegrationTests
         await using var factory=new NpgsqlDbConnectionFactory(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
             ["ConnectionStrings:DefaultConnection"]=AppLogin.For(connection)
         }).Build());
-        var controller=new StaffPinController(factory,null!,null!,null!);
+        var controller=new StaffPinController(factory,null!,null!,null!,Pins.Hasher());
         await using var db=new NpgsqlConnection(connection);await db.OpenAsync();
         async Task<object?> Sql(string sql,params (string,object)[] args)
         {
@@ -50,6 +50,19 @@ public sealed class StaffPinLockoutIntegrationTests
         Assert.Contains("too easy",Assert.IsType<ProblemDetails>(easy.Value).Detail);
         var first=Assert.IsType<OkObjectResult>(await SignIn("739201","setup-code","482915"));
         var device=(string)first.Value!.GetType().GetProperty("device")!.GetValue(first.Value)!;
+
+        // A PIN stored the earlier way works once more and is then stored the new way, once.
+        async Task<string> Stored()=>(string)(await Sql("SELECT pin_hash FROM hospitality_private.staff_pin WHERE employee_id=@id",("id",employee)))!;
+        Assert.StartsWith("argon2id$",await Stored());
+        await Sql("UPDATE hospitality_private.staff_pin SET pin_hash=@pin WHERE employee_id=@id",
+            ("id",employee),("pin",new PasswordHasher<string>().HashPassword("","482915")));
+        Assert.IsType<ObjectResult>(await SignIn("000000",device));
+        Assert.DoesNotContain("argon2id",await Stored());
+        Assert.IsType<OkObjectResult>(await SignIn("482915",device));
+        var upgraded=await Stored();
+        Assert.StartsWith("argon2id$",upgraded);
+        Assert.IsType<OkObjectResult>(await SignIn("482915",device));
+        Assert.Equal(upgraded,await Stored());
 
         for(var i=0;i<8;i++)Assert.IsType<ObjectResult>(await SignIn("000000","someone-elses-browser"));
         Assert.Equal(false,await Locked());
