@@ -345,6 +345,21 @@ describe('RestaurantShellComponent', () => {
     expect(navLabels(fixture)).toEqual(['Today','Floor and tables','Take order','Kitchen','Print station','Bills','Due Amount','Shift close','Menu','Customers','Inventory','Team']);
   });
 
+  it('keeps the first and last links reachable on a short icon rail', () => {
+    const fixture = render('owner', 1000);
+    const sidebar: HTMLElement = fixture.nativeElement.querySelector('.platform-sidebar');
+    const nav = sidebar.querySelector<HTMLElement>('.platform-nav')!;
+    const links = nav.querySelectorAll<HTMLElement>('.platform-link');
+    sidebar.style.height = '320px';
+    expect(nav.scrollHeight).toBeGreaterThan(nav.clientHeight);
+    nav.scrollTop = 0;
+    expect(links[0].getBoundingClientRect().top).toBeGreaterThanOrEqual(nav.getBoundingClientRect().top);
+    nav.scrollTop = nav.scrollHeight;
+    const last = links[links.length - 1].getBoundingClientRect();
+    expect(last.bottom).toBeLessThanOrEqual(nav.getBoundingClientRect().bottom + 1);
+    expect(last.top).toBeGreaterThanOrEqual(nav.getBoundingClientRect().top);
+  });
+
   it('starts as the icon rail below 1440px and the menu button expands it', () => {
     const fixture = render('owner', 1000);
     const shell: HTMLElement = fixture.nativeElement.querySelector('.platform-shell');
