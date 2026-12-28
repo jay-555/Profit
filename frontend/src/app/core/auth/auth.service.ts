@@ -166,7 +166,7 @@ export class AuthService {
     const [device,...otherDevices]=setupCode ? [setupCode] : pairedDevices(employeeId);
     if (!device) return {success:false,error:'Use First sign-in on this browser. Ask your owner for a setup code.'};
     const result=await firstValueFrom(this.http.post<{token:string; userId:string; device:string; employeeId:string}>(
-      environment.apiBaseUrl+'/staff-pin/login',{employeeId,pin,device,newPin:newPin || null,...(otherDevices.length ? {otherDevices} : {})}));
+      environment.apiBaseUrl+'/staff-pin/login',{employeeId,pin:pin || null,device,newPin:newPin || null,...(otherDevices.length ? {otherDevices} : {})}));
     rememberDevice(employeeId,result.device);
     // What the desk shows is their employee ID, even when they typed a mobile number.
     const staff={employeeId:result.employeeId,token:result.token,userId:result.userId};

@@ -322,4 +322,21 @@ describe('LoginComponent', () => {
     expect((page.nativeElement.querySelector('input[name=employee]') as HTMLInputElement).value).toBe('W04');
     expect((page.nativeElement.querySelector('input[name=code]') as HTMLInputElement).value).toBe('ABCD1234');
   });
+
+  it('goes straight to choosing a PIN when no temporary one was given', async () => {
+    await TestBed.inject(Router).navigateByUrl('/#setup=ABCD1234&as=W04&choose=4');
+    const page = TestBed.createComponent(LoginComponent);
+    page.detectChanges();
+    await page.whenStable();
+    page.detectChanges();
+    const field = () => (page.nativeElement as HTMLElement).querySelector('input[name=newPin]');
+    expect((page.nativeElement as HTMLElement).querySelector('input[name=pin]')).toBeNull();
+    page.componentInstance.newPin = '4829';
+    auth.loginStaff.and.rejectWith(new HttpErrorResponse({ status: 400, error: { detail: 'Check your setup code.' } }));
+    await page.componentInstance.onSubmit();
+    page.detectChanges();
+    expect(auth.loginStaff).toHaveBeenCalledOnceWith('W04', '', 'ABCD1234', '4829');
+    expect(page.componentInstance.errorMessage()).toContain('Check your setup code');
+    expect(field()).not.toBeNull();
+  });
 });

@@ -9,7 +9,7 @@ describe('StaffSetupCardComponent', () => {
 
   beforeEach(() => {
     fixture = TestBed.createComponent(StaffSetupCardComponent);
-    fixture.componentRef.setInput('setup', { name: 'Asha', mobile: '98765 43210', employeeId: 'W04', setupCode: 'ABCD1234ABCD1234', newDevice: false });
+    fixture.componentRef.setInput('setup', { name: 'Asha', mobile: '98765 43210', employeeId: 'W04', setupCode: 'ABCD1234ABCD1234', newDevice: false, newPinDigits: 4 });
     closed = 0;
     fixture.componentInstance.closed.subscribe(() => closed++);
     fixture.detectChanges();
@@ -36,7 +36,7 @@ describe('StaffSetupCardComponent', () => {
     expect(fixture.nativeElement.textContent).toContain("didn't allow copying");
     button('Done').click();
     const confirm = TestBed.inject(ConfirmService);
-    expect(confirm.request()?.message).toContain('reset their PIN');
+    expect(confirm.request()?.message).toContain('New setup code');
     confirm.settle(false);
     await fixture.whenStable();
     expect(closed).toBe(0);

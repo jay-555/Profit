@@ -64,6 +64,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     }
 
     private ObjectResult PinTooShort()=>Problem(statusCode:400,detail:$"This role needs a {PinPolicy.Long}-digit PIN.");
+    private ObjectResult TemporaryPinNeeded()=>Problem(statusCode:400,detail:"This person needs a temporary PIN as well as the setup code, because their PIN can approve things at the till.");
     private ObjectResult CodeTaken(string code)=>Problem(statusCode:409,detail:$"Another person in this restaurant already uses {code}. Choose a different code.");
 
     [HttpGet("next-code"),Authorize(Policy=PolicyNames.RequireTenant)]
@@ -158,7 +159,8 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
 
     public sealed class Provision
     {
-        [Required,RegularExpression(PinPolicy.Format)] public string Pin {get;set;}="";
+        /// <summary>A temporary PIN, only needed where <see cref="PinPolicy.NeedsTemporary"/> says so. Without one the setup code is enough to choose a PIN.</summary>
+        [MinLength(PinPolicy.Short),RegularExpression(PinPolicy.Format)] public string? Pin {get;set;}
         [MaxLength(100)] public string? Name {get;set;}
         [EmailAddress,MaxLength(254)] public string? Email {get;set;}
         /// <summary>The number they sign in with. Without one they use their employee ID. Only for a new person.</summary>
@@ -234,7 +236,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         if(await LiveActor(cmd,tid,uid,false,ct) is null)return Forbid();
         cmd.CommandText=$"""
             SELECT p.member_id,p.employee_id,pr.full_name,p.contact_email,m.role,p.temporary,m.is_active,
-                {PinPolicy.Digits},{PinPolicy.LockMinutes},p.approval_locked_until>now(),p.mobile
+                {PinPolicy.Digits},{PinPolicy.LockMinutes},p.approval_locked_until>now(),p.mobile,{PinPolicy.NeedsTemporary}
             FROM hospitality_private.staff_pin p JOIN public.tenant_members m ON m.id=p.member_id
             JOIN public.profiles pr ON pr.id=m.user_id WHERE p.tenant_id=@t AND {Resettable} ORDER BY pr.full_name
             """;
@@ -244,7 +246,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             name=r.IsDBNull(2)?r.GetString(1):r.GetString(2),email=r.IsDBNull(3)?null:r.GetString(3),
             role=r.GetString(4),temporary=r.GetBoolean(5),active=r.GetBoolean(6),
             pinDigits=r.GetInt32(7),lockedMinutes=r.GetInt32(8),approvalsLocked=!r.IsDBNull(9) && r.GetBoolean(9),
-            mobile=r.IsDBNull(10)?null:r.GetString(10)});
+            mobile=r.IsDBNull(10)?null:r.GetString(10),needsTemporaryPin=r.GetBoolean(11)});
         return Ok(rows);
     }
 
@@ -284,6 +286,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     [HttpPost,Authorize(Policy=PolicyNames.RequireTenant)]
     public async Task<IActionResult> Save(Provision input,CancellationToken ct)
     {
+        ObjectResult NotTheirs()=>Problem(statusCode:409,detail:"Select an active PIN account that you can manage.");
         if(tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
         var claimed=AssignableRoles(tenant.EffectivePermissions);
         if(claimed.Length==0)return Forbid();
@@ -291,7 +294,8 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             return Problem(statusCode:400,detail:"Enter a name and choose a staff role.");
         if(input.MemberId is null && !claimed.Contains(input.Role!))
             return Problem(statusCode:403,detail:"You can't register staff with this role.");
-        if(input.MemberId is null && input.Pin.Length<PinPolicy.DigitsFor(input.Role!))return PinTooShort();
+        if(input.MemberId is null && input.Pin is null && PinPolicy.NeedsTemporaryFor(input.Role!))return TemporaryPinNeeded();
+        if(input.MemberId is null && input.Pin?.Length<PinPolicy.DigitsFor(input.Role!))return PinTooShort();
         var mobile=DiningCustomerRules.NormalizePhone(input.Mobile);
         if(input.MemberId is null && mobile is null && !string.IsNullOrWhiteSpace(input.Mobile))return BadMobile();
         await using var c=await db.OpenConnectionAsync(ct);
@@ -306,16 +310,24 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         if(chosen is not null && LooksLikeMobile(chosen))return MobileCode();
         var code=Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
         cmd.Parameters.AddWithValue("pair",Digest(code));
-        cmd.Parameters.AddWithValue("hash",hasher.Hash(input.Pin));
-        cmd.Parameters.AddWithValue("length",input.Pin.Length);
+        cmd.Parameters.AddWithValue("hash",input.Pin is null?PinPolicy.NotChosen:hasher.Hash(input.Pin));
+        int digits;
         if(input.MemberId is Guid member)
         {
             cmd.Parameters.AddWithValue("member",member);
-            cmd.CommandText=$"SELECT {PinPolicy.Digits} FROM public.tenant_members m WHERE m.tenant_id=@t AND m.id=@member AND {Resettable}";
-            if(await cmd.ExecuteScalarAsync(ct) is int digits && input.Pin.Length<digits)return PinTooShort();
+            cmd.CommandText=$"SELECT {PinPolicy.Digits},{PinPolicy.NeedsTemporary} FROM public.tenant_members m WHERE m.tenant_id=@t AND m.id=@member AND {Resettable}";
+            bool needsTemporary;
+            await using(var r=await cmd.ExecuteReaderAsync(ct))
+            {
+                if(!await r.ReadAsync(ct))return NotTheirs();
+                digits=r.GetInt32(0);needsTemporary=r.GetBoolean(1);
+            }
+            if(input.Pin is null && needsTemporary)return TemporaryPinNeeded();
+            if(input.Pin?.Length<digits)return PinTooShort();
+            cmd.Parameters.AddWithValue("length",input.Pin?.Length??digits);
             cmd.CommandText=$"""
                 UPDATE hospitality_private.staff_pin p SET pin_hash=@hash,pin_length=@length,pairing_hash=@pair,temporary=true,
-                    pair_until=now()+interval '24 hours',session_hash=NULL,expires_at=NULL,failures=0,
+                    pair_until=now()+{PinPolicy.SetupCodeLife},session_hash=NULL,expires_at=NULL,failures=0,
                     locked_until=NULL,approval_failures=0,approval_locked_until=NULL,changed_by=@actor,changed_at=now()
                 FROM public.tenant_members m WHERE m.id=p.member_id AND m.tenant_id=p.tenant_id
                     AND p.tenant_id=@t AND p.member_id=@member AND m.is_active AND m.role<>'owner' AND {Resettable}
@@ -324,7 +336,9 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         }
         else
         {
-            cmd.Parameters.AddWithValue("role",input.Role);
+            digits=PinPolicy.DigitsFor(input.Role!);
+            cmd.Parameters.AddWithValue("length",input.Pin?.Length??digits);
+            cmd.Parameters.AddWithValue("role",input.Role!);
             cmd.Parameters.AddWithValue("outlet",input.OutletId);
             cmd.CommandText="""
                 SELECT o.id FROM public.outlets o JOIN public.tenant_roles r ON r.tenant_id=o.tenant_id
@@ -349,11 +363,11 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             if(await cmd.ExecuteScalarAsync(ct) is true)return MobileTaken();
             // Never bind an owner-provided email to a verified Supabase identity.
             var user=await admin.CreateConfirmedUserAsync(employee.ToLowerInvariant()+"."+Guid.NewGuid().ToString("N")+"@staff.invalid",
-                Secret()+"a#9",input.Name.Trim(),ct);
+                Secret()+"a#9",input.Name!.Trim(),ct);
             cmd.Parameters.AddWithValue("user",user);
             cmd.Parameters.AddWithValue("employee",employee);
             cmd.Parameters.AddWithValue("email",input.Email?.Trim()??"");
-            cmd.CommandText="""
+            cmd.CommandText=$"""
                 WITH member AS (
                     INSERT INTO public.tenant_members(tenant_id,user_id,role,is_active)
                     VALUES(@t,@user,@role,true) RETURNING id
@@ -361,12 +375,11 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
                     INSERT INTO public.staff_outlet_assignments(tenant_id,member_id,outlet_id)
                     SELECT @t,id,@outlet FROM member RETURNING member_id
                 )
-                INSERT INTO hospitality_private.staff_pin(member_id,tenant_id,employee_id,contact_email,mobile,pin_hash,pin_length,pairing_hash,changed_by)
-                SELECT member_id,@t,@employee,NULLIF(@email,''),NULLIF(@mobile,''),@hash,@length,@pair,@actor FROM assigned RETURNING employee_id
+                INSERT INTO hospitality_private.staff_pin(member_id,tenant_id,employee_id,contact_email,mobile,pin_hash,pin_length,pairing_hash,pair_until,changed_by)
+                SELECT member_id,@t,@employee,NULLIF(@email,''),NULLIF(@mobile,''),@hash,@length,@pair,now()+{PinPolicy.SetupCodeLife},@actor FROM assigned RETURNING employee_id
                 """;
         }
-        if(await cmd.ExecuteScalarAsync(ct) is not string employeeId)
-            return Problem(statusCode:409,detail:"Select an active PIN account that you can manage.");
+        if(await cmd.ExecuteScalarAsync(ct) is not string employeeId)return NotTheirs();
         cmd.Parameters.AddWithValue("employeeId",employeeId);
         if(input.MemberId is not null)
         {
@@ -384,7 +397,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             """;
         await cmd.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);
-        return Ok(new {employeeId,setupCode=code});
+        return Ok(new {employeeId,setupCode=code,newPinDigits=input.Pin is null?digits:(int?)null});
     }
 
     [HttpGet("{memberId:guid}/devices"),Authorize(Policy=PolicyNames.RequireTenant)]
@@ -449,7 +462,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         cmd.Parameters.AddWithValue("member",memberId);
         cmd.Parameters.AddWithValue("pair",Digest(code));
         cmd.CommandText=$"""
-            UPDATE hospitality_private.staff_pin p SET pairing_hash=@pair,pair_until=now()+interval '24 hours',
+            UPDATE hospitality_private.staff_pin p SET pairing_hash=@pair,pair_until=now()+{PinPolicy.SetupCodeLife},
                 changed_by=@actor,changed_at=now()
             FROM public.tenant_members m WHERE m.id=p.member_id AND m.tenant_id=p.tenant_id AND p.tenant_id=@t
                 AND p.member_id=@member AND m.is_active AND m.role<>'owner' AND NOT p.temporary AND {Resettable}
@@ -470,7 +483,8 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     {
         /// <summary>A mobile number or an employee ID. The name is from before mobile numbers.</summary>
         [Required,RegularExpression(SignInNamePattern)] public string EmployeeId {get;set;}="";
-        [Required,RegularExpression(PinPolicy.Format)] public string Pin {get;set;}="";
+        /// <summary>Left out by someone with a setup code who hasn't chosen a PIN yet.</summary>
+        [MinLength(PinPolicy.Short),RegularExpression(PinPolicy.Format)] public string? Pin {get;set;}
         [Required,MaxLength(64)] public string Device {get;set;}="";
         /// <summary>Other pairings this browser holds. Codes repeat between restaurants and can change.</summary>
         [MaxLength(20)] public string[]? OtherDevices {get;set;}
@@ -482,7 +496,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     /// longer PIN; the answer then says how many digits so the page can ask. Otherwise a new PIN is refused rather than
     /// ignored, so nobody leaves believing they changed it.
     /// </summary>
-    internal static IActionResult? ChosenPin(ControllerBase page,bool replace,string? chosen,string current,int digits)
+    internal static IActionResult? ChosenPin(ControllerBase page,bool replace,string? chosen,string? current,int digits)
     {
         if(!replace)return chosen is null?null:page.Problem(statusCode:400,
             detail:"You already have your own PIN. Sign in with it, then use Change my PIN in the account menu.");
@@ -495,7 +509,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     [HttpPost("login"),AllowAnonymous,EnableRateLimiting("pin")]
     public async Task<IActionResult> SignIn(Login input,CancellationToken ct)
     {
-        IActionResult Denied()=>Problem(statusCode:400,detail:"Check your mobile number or employee ID, and your setup code. If this device was removed, ask your manager or owner for a new code.");
+        IActionResult Denied()=>Problem(statusCode:400,detail:"Check your mobile number or employee ID, and your setup code. A code works once, for an hour. Ask your manager or owner for a new one.");
         await using var c=await db.OpenConnectionAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
         // The pairing picks the person, because two restaurants may use the same code. It also means only a
@@ -538,7 +552,10 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         // Only a paired device or an unused setup code gets this far, so this tells a stranger nothing.
         if(locked!=0)return Problem(statusCode:400,detail:PinPolicy.Locked(locked));
         cmd.Parameters.AddWithValue("member",signingIn);
-        var (right,outdated)=hasher.Verify(hash,input.Pin);
+        // Nothing to check for someone who has yet to choose a PIN: their one-time setup code got them here.
+        var unchosen=temporary && hash==PinPolicy.NotChosen;
+        if(!unchosen && input.Pin is null)return Problem(statusCode:400,detail:temporary?"Enter the temporary PIN you were given.":"Enter your PIN.");
+        var (right,outdated)=unchosen?(true,false):hasher.Verify(hash,input.Pin!);
         if(!right)
         {
             var wrong=await PinPolicy.WrongAsync(cmd,signingIn,"pin",DeviceLabel(HttpContext?.Request.Headers.UserAgent.ToString()),null,ct);
@@ -549,7 +566,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         if(ChosenPin(this,replace,input.NewPin,input.Pin,digits) is { } refused)return refused;
         var device=paired is null?Secret():matched;
         var token="pin_"+Secret();
-        cmd.Parameters.AddWithValue("pin",replace?hasher.Hash(input.NewPin!):outdated?hasher.Hash(input.Pin):hash);
+        cmd.Parameters.AddWithValue("pin",replace?hasher.Hash(input.NewPin!):outdated?hasher.Hash(input.Pin!):hash);
         cmd.Parameters.AddWithValue("length",replace?input.NewPin!.Length:length);
         cmd.Parameters.AddWithValue("session",Digest(token));
         cmd.Parameters.AddWithValue("device",Digest(device));

@@ -98,6 +98,17 @@ public sealed class StaffTillIntegrationTests
         Assert.Equal(HttpStatusCode.BadRequest,(await SignIn(newcomer,newPin:"482915")).StatusCode);
         Assert.Equal(HttpStatusCode.OK,(await SignIn(newcomer,setup:"SETUPW03",newPin:"4829")).StatusCode);
 
+        // Someone registered without a temporary PIN needs only the setup code and a PIN of their own.
+        var unset=await Staff("W05","Kiran",main,temporary:true);
+        await Sql("UPDATE hospitality_private.staff_pin SET pin_hash='' WHERE member_id=@id",("id",unset));
+        var kiran=(await Json(await Send(HttpMethod.Get,"/api/tills/current",tillToken:token))).GetProperty("staff").EnumerateArray().Single(s=>s.GetProperty("name").GetString()=="Kiran");
+        Assert.False(kiran.GetProperty("hasPin").GetBoolean());
+        Task<HttpResponseMessage> Choose(string? setup,string? newPin)=>
+            Send(HttpMethod.Post,"/api/tills/sign-in",new {memberId=unset,setupCode=setup,newPin},tillToken:token);
+        Assert.Equal(HttpStatusCode.BadRequest,(await Choose(null,"4829")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await Choose("SETUPW05",null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,(await Choose("SETUPW05","4829")).StatusCode);
+
         var first=(await Json(await SignIn(asha))).GetProperty("token").GetString()!;
         Assert.StartsWith("argon2id$",(string)(await Sql("SELECT pin_hash FROM hospitality_private.staff_pin WHERE member_id=@id",("id",asha)))!);
         // A change of own PIN proves the session is alive without needing any other data.

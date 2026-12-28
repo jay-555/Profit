@@ -64,15 +64,17 @@ import { InstallCardComponent } from '../../shared/ui/install-card.component';
                 <input class="auth-input" name="mobile" type="tel" inputmode="tel" required maxlength="20" [pattern]="mobilePattern" autocomplete="username" [(ngModel)]="employeeId" placeholder="98765 43210" />
               </label>
               }
-              <label class="auth-field">{{scanned() ? (scanned()!.newDevice ? 'Your PIN' : 'Temporary PIN you were given') : first ? 'Temporary or usual PIN' : 'PIN'}}
-                <input class="auth-input" name="pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{4}|[0-9]{6}" required autocomplete="current-password" [(ngModel)]="pin"/>
+              @if(!scanned()?.choose){
+              <label class="auth-field">{{scanned() ? (scanned()!.newDevice ? 'Your PIN' : 'Temporary PIN you were given') : first ? 'PIN, if you were given one or already have one' : 'PIN'}}
+                <input class="auth-input" name="pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{4}|[0-9]{6}" [required]="!first || !!scanned()" autocomplete="current-password" [(ngModel)]="pin"/>
               </label>
+              }
               @if(!scanned()){<label><input type="checkbox" name="first" [(ngModel)]="first"/> First sign-in, new device or PIN reset</label>}
               @if(first && !scanned()){
                 <label class="auth-field">One-time setup code
                   <input class="auth-input" name="code" required autocomplete="off" [(ngModel)]="code"/>
                 </label>
-                <p class="auth-sub">First time here, or was your PIN reset? Enter the temporary PIN you were given; you choose your own next. Adding a device? Enter your usual PIN. Only do this on a device you trust.</p>
+                <p class="auth-sub">First time here, or was your PIN reset? You choose your own PIN next; leave the PIN empty unless you were given a temporary one. Adding a device? Enter your usual PIN. Only do this on a device you trust.</p>
               }
               @if(newPinDigits(); as digits){
                 <label class="auth-field">Choose your own {{digits}}-digit PIN
@@ -178,6 +180,7 @@ export class LoginComponent implements OnInit {
       this.code=setup.setupCode;
       this.first=true;
       this.scanned.set(setup);
+      this.newPinDigits.set(setup.choose);
     });
   }
   pin='';
@@ -237,7 +240,7 @@ export class LoginComponent implements OnInit {
       }
       await this.enter();
     } catch (error) {
-      const digits = this.staff ? newPinDigits(error) : null;
+      const digits = this.staff ? newPinDigits(error) ?? this.scanned()?.choose ?? null : null;
       const asking = digits !== null && !this.newPin;
       if (digits !== this.newPinDigits()) this.newPin = '';
       this.newPinDigits.set(digits);

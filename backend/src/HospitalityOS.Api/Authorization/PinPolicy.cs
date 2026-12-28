@@ -26,6 +26,32 @@ public static class PinPolicy
               AND (r.role_key IS NULL OR r.role_key NOT IN ('waiter','kitchen_staff'))) THEN 4 ELSE 6 END)
         """;
 
+    /// <summary>
+    /// Stored in place of a hash while someone still has to choose their first PIN. No PIN matches it; only their one-time
+    /// setup code lets them in, and then they choose one.
+    /// </summary>
+    public const string NotChosen="";
+
+    /// <summary>How long a setup code works. Whoever has it can choose the person's PIN, so it is short.</summary>
+    public const string SetupCodeLife="interval '1 hour'";
+
+    /// <summary>
+    /// Whether a base role gets a temporary PIN besides the setup code. A manager's PIN approves things at the till, so a
+    /// setup code that reached the wrong person must not be enough. <see cref="NeedsTemporary"/> also looks at extra rights.
+    /// </summary>
+    public static bool NeedsTemporaryFor(string role)=>role is "manager";
+
+    /// <summary>The same for a person, for queries with tenant_members as m: anyone with a manager's or custom role, or extra rights.</summary>
+    public const string NeedsTemporary="""
+        (m.role NOT IN ('waiter','cashier','kitchen_staff','accountant') OR EXISTS (
+            SELECT FROM public.staff_outlet_assignments held
+            LEFT JOIN public.tenant_roles r ON r.tenant_id=held.tenant_id AND r.id=held.role_id
+            WHERE held.tenant_id=m.tenant_id AND held.member_id=m.id AND held.role_id IS NOT NULL
+              AND (r.role_key IS NULL OR r.role_key NOT IN ('waiter','cashier','kitchen_staff','accountant')))
+          OR EXISTS (SELECT FROM public.tenant_permission_overrides g
+            WHERE g.member_id=m.id AND g.allowed AND (g.expires_at IS NULL OR g.expires_at>now())))
+        """;
+
     /// <summary>Whole minutes until a person may try again: 0 when not locked, -1 when someone has to unlock them.</summary>
     public const string LockMinutes="""
         (CASE WHEN p.locked_until='infinity' THEN -1 WHEN p.locked_until>now()
@@ -79,7 +105,7 @@ public static class PinPolicy
     }
 
     /// <summary>Why a PIN someone chose can't be used, or null. A longer PIN than needed is fine.</summary>
-    public static string? Refuse(string? chosen,string current,int digits)=>
+    public static string? Refuse(string? chosen,string? current,int digits)=>
         chosen is null?$"Choose your own {digits}-digit PIN."
         :chosen.Length<digits?$"Your PIN needs {digits} digits."
         :chosen==current?"Choose a PIN different from the one you have now."

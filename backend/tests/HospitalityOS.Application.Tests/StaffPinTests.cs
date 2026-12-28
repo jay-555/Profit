@@ -106,6 +106,25 @@ public class StaffPinTests
     }
 
     [Fact]
+    public async Task A_manager_needs_a_temporary_pin_as_well_as_the_setup_code()
+    {
+        var context=new TenantContext();
+        context.SetTenant(Guid.NewGuid(),"Demo","demo","admin");
+        context.SetEffectivePermissions(RolePermissions.GetPermissionsForRole("admin"));
+        var controller=new StaffPinController(null!,context,new Actor(Guid.NewGuid()),null!,Pins.Hasher());
+        var result=Assert.IsType<ObjectResult>(await controller.Save(new StaffPinController.Provision { Name="Asha", Role="manager" },default));
+        Assert.Equal(400,result.StatusCode);
+        Assert.Contains("temporary PIN",Assert.IsType<ProblemDetails>(result.Value).Detail);
+        Assert.Equal(["manager"],StaffPinController.StaffRoles.Where(PinPolicy.NeedsTemporaryFor));
+    }
+
+    [Fact]
+    public void No_pin_matches_an_account_that_has_none()
+    {
+        foreach(var guess in new[]{"","0000","482915"})Assert.False(Pins.Hasher().Verify(PinPolicy.NotChosen,guess).Right);
+    }
+
+    [Fact]
     public async Task Create_rejects_missing_name_and_disallowed_role()
     {
         var context=new TenantContext();

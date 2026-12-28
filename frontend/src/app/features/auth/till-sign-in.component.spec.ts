@@ -11,7 +11,7 @@ import { TillSignInComponent } from './till-sign-in.component';
 describe('Till sign-in', () => {
   const base = environment.apiBaseUrl + '/tills';
   const screen = { id: 't1', name: 'Front desk', outletId: 'main', outletName: 'Main hall', restaurantName: 'Amber House', idleMinutes: 5,
-    staff: [{ memberId: 'm1', name: 'Asha', firstSignIn: false, pinDigits: 6, newPinDigits: null }] };
+    staff: [{ memberId: 'm1', name: 'Asha', firstSignIn: false, hasPin: true, pinDigits: 6, newPinDigits: null }] };
   let auth: { signInAtTill: jasmine.Spy };
   let router: { navigateByUrl: jasmine.Spy };
 
@@ -65,6 +65,21 @@ describe('Till sign-in', () => {
     http.expectNone(base + '/sign-in');
     component.typed('4829');
     expect(http.expectOne(base + '/sign-in').request.body.pin).toBe('4829');
+  });
+
+  it('asks a new person only for their setup code and a PIN of their own', async () => {
+    const { fixture, component, http, request } = await render();
+    const newcomer = { ...screen.staff[0], firstSignIn: true, hasPin: false, pinDigits: 4, newPinDigits: 4 };
+    request.flush({ ...screen, staff: [newcomer] });
+    await settle();
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('.names button').click();
+    fixture.detectChanges();
+    expect([...fixture.nativeElement.querySelectorAll('input')].map((i: HTMLInputElement) => i.name)).toEqual(['setupCode', 'newPin']);
+    component.setupCode = 'abcd1234';
+    component.newPin = '4829';
+    void component.signIn();
+    expect(http.expectOne(base + '/sign-in').request.body).toEqual({ memberId: 'm1', pin: null, setupCode: 'ABCD1234', newPin: '4829' });
   });
 
   it('asks someone whose role now needs a longer PIN to choose one', async () => {

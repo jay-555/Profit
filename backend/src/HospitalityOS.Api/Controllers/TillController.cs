@@ -164,7 +164,7 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
         await using var c=await db.OpenConnectionAsync(ct);
         if(await Current(c,null,ct) is not { } till)return Removed();
         await using var cmd=new NpgsqlCommand($"""
-            SELECT p.member_id,COALESCE(NULLIF(pr.full_name,''),p.employee_id),p.temporary,p.pin_length,{PinPolicy.Digits}
+            SELECT p.member_id,COALESCE(NULLIF(pr.full_name,''),p.employee_id),p.temporary,p.pin_length,{PinPolicy.Digits},p.pin_hash<>@notChosen
             FROM hospitality_private.staff_pin p
             JOIN public.profiles pr ON pr.id=(SELECT user_id FROM public.tenant_members WHERE id=p.member_id)
             {Active} AND p.tenant_id=@t AND EXISTS (SELECT FROM public.staff_outlet_assignments here
@@ -173,12 +173,13 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
             """,c);
         cmd.Parameters.AddWithValue("t",till.Tenant);
         cmd.Parameters.AddWithValue("outlet",till.Outlet);
+        cmd.Parameters.AddWithValue("notChosen",PinPolicy.NotChosen);
         await using var r=await cmd.ExecuteReaderAsync(ct);
         var staff=new List<object>();
         while(await r.ReadAsync(ct))
         {
             int length=r.GetInt32(3),digits=r.GetInt32(4);
-            staff.Add(new {memberId=r.GetGuid(0),name=r.GetString(1),firstSignIn=r.GetBoolean(2),pinDigits=length,
+            staff.Add(new {memberId=r.GetGuid(0),name=r.GetString(1),firstSignIn=r.GetBoolean(2),hasPin=r.GetBoolean(5),pinDigits=length,
                 newPinDigits=r.GetBoolean(2) || length<digits?digits:(int?)null});
         }
         return Ok(new {id=till.Id,name=till.Name,outletId=till.Outlet,outletName=till.OutletName,
@@ -188,7 +189,8 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
     public sealed class TillSignIn
     {
         public Guid MemberId {get;set;}
-        [Required,RegularExpression(PinPolicy.Format)] public string Pin {get;set;}="";
+        /// <summary>Left out by someone with a setup code who hasn't chosen a PIN yet.</summary>
+        [MinLength(PinPolicy.Short),RegularExpression(PinPolicy.Format)] public string? Pin {get;set;}
         [MaxLength(64)] public string? SetupCode {get;set;}
         [RegularExpression(PinPolicy.Format)] public string? NewPin {get;set;}
     }
@@ -232,10 +234,12 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
             locked=r.GetInt32(8);
         }
         if(locked!=0)return Problem(statusCode:400,detail:PinPolicy.Locked(locked));
-        // A temporary PIN alone is not enough: the first sign-in also needs the setup code given to that person.
+        // The first sign-in needs the setup code given to that person, with or without a temporary PIN.
         if(temporary && (!codeOpen || !CryptographicOperations.FixedTimeEquals(pairing,Digest((input.SetupCode??"").Trim().ToUpperInvariant()))))
-            return Problem(statusCode:400,detail:"Enter the setup code you were given. It works for 24 hours.");
-        var (right,outdated)=hasher.Verify(hash,input.Pin);
+            return Problem(statusCode:400,detail:"Enter the setup code you were given. It works for an hour; ask your manager or owner for a new one.");
+        var unchosen=temporary && hash==PinPolicy.NotChosen;
+        if(!unchosen && input.Pin is null)return Problem(statusCode:400,detail:temporary?"Enter the temporary PIN you were given.":"Enter your PIN.");
+        var (right,outdated)=unchosen?(true,false):hasher.Verify(hash,input.Pin!);
         if(!right)
         {
             var wrong=await PinPolicy.WrongAsync(cmd,input.MemberId,"till",till.Name,till.Outlet,ct);
@@ -245,7 +249,7 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
         var replace=temporary || length<digits;
         if(StaffPinController.ChosenPin(this,replace,input.NewPin,input.Pin,digits) is { } refused)return refused;
         var token="pin_"+Secret();
-        cmd.Parameters.AddWithValue("pin",replace?hasher.Hash(input.NewPin!):outdated?hasher.Hash(input.Pin):hash);
+        cmd.Parameters.AddWithValue("pin",replace?hasher.Hash(input.NewPin!):outdated?hasher.Hash(input.Pin!):hash);
         cmd.Parameters.AddWithValue("length",replace?input.NewPin!.Length:length);
         cmd.Parameters.AddWithValue("till",till.Id);
         cmd.Parameters.AddWithValue("session",Digest(token));

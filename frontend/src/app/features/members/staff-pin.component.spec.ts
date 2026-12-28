@@ -6,7 +6,7 @@ import { ConfirmService } from '../../shared/ui/confirm.service';
 import { environment } from '../../../environments/environment';
 import { StaffPinComponent } from './staff-pin.component';
 
-const unlocked = { pinDigits: 4, lockedMinutes: 0, approvalsLocked: false, mobile: null };
+const unlocked = { pinDigits: 4, lockedMinutes: 0, approvalsLocked: false, mobile: null, needsTemporaryPin: false };
 
 describe('Staff PIN registration dialog', () => {
   let fixture: ComponentFixture<StaffPinComponent>;
@@ -58,11 +58,10 @@ describe('Staff PIN registration dialog', () => {
     fixture.componentInstance.mobile = ' 98765 43210 ';
     fixture.componentInstance.role = 'waiter';
     fixture.componentInstance.outlet = 'outlet-1';
-    fixture.componentInstance.pin = '123456';
     const pending = fixture.componentInstance.save();
     const request = http.expectOne(environment.apiBaseUrl + '/staff-pin');
-    expect(request.request.body).toEqual({ name: 'Asha', mobile: '98765 43210', email: null, role: 'waiter', outletId: 'outlet-1', pin: '123456' });
-    request.flush({ employeeId: 'EMP0123456789', setupCode: 'ABCD1234ABCD1234' });
+    expect(request.request.body).toEqual({ name: 'Asha', mobile: '98765 43210', email: null, role: 'waiter', outletId: 'outlet-1', pin: null });
+    request.flush({ employeeId: 'EMP0123456789', setupCode: 'ABCD1234ABCD1234', newPinDigits: 4 });
     await Promise.resolve();
     http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([]);
     await pending;
@@ -91,8 +90,54 @@ describe('Staff PIN registration dialog', () => {
     confirm.settle(true);
     await fixture.whenStable();
     fixture.detectChanges();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([]);
     expect(dialog.open).toBeFalse();
     expect(fixture.nativeElement.textContent).not.toContain('ABCD1234ABCD1234');
+  });
+
+  it('asks for a temporary PIN only for a manager', async () => {
+    fixture.componentRef.setInput('canManage', false);
+    fixture.componentInstance.roles.set([...roles, { id: 'manager', label: 'Manager' }]);
+    fixture.componentInstance.openRegister();
+    fixture.detectChanges();
+    const choose = async (role: string) => {
+      const select = form().querySelector('select[name=role]') as HTMLSelectElement;
+      select.value = role;
+      select.dispatchEvent(new Event('change'));
+      await fixture.whenStable();
+      fixture.detectChanges();
+      return form().querySelector('input[name=pin]');
+    };
+    await fixture.whenStable();
+    expect(await choose('waiter')).toBeNull();
+    expect(await choose('manager')).not.toBeNull();
+  });
+
+  it('gives someone who has not signed in a new code in one tap, and asks before resetting anyone else', async () => {
+    const newcomer = { memberId: 'm1', employeeId: 'W01', name: 'Ravi', role: 'waiter', active: true, temporary: true, email: null, ...unlocked };
+    fixture.componentInstance.rows.set([newcomer]);
+    fixture.detectChanges();
+    const button = [...fixture.nativeElement.querySelectorAll('article button')].find(b => b.textContent.trim() === 'New setup code') as HTMLButtonElement;
+    button.click();
+    http.expectOne({ method: 'GET', url: environment.apiBaseUrl + '/staff-pin' }).flush([newcomer]);
+    await new Promise(resolve => setTimeout(resolve));
+    const request = http.expectOne(environment.apiBaseUrl + '/staff-pin');
+    expect(request.request.body).toEqual({ memberId: 'm1', pin: null });
+    request.flush({ employeeId: 'W01', setupCode: 'ABCD1234ABCD1234', newPinDigits: 4 });
+    await new Promise(resolve => setTimeout(resolve));
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([newcomer]);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('dialog').textContent).toContain('choose their own 4-digit PIN');
+    fixture.componentInstance.finish();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([newcomer]);
+    await new Promise(resolve => setTimeout(resolve));
+    expect(fixture.componentInstance.busy()).toBeFalse();
+    // They signed in after this list was loaded: ask first, because a reset would sign them out.
+    const started = fixture.componentInstance.startReset(newcomer);
+    http.expectOne({ method: 'GET', url: environment.apiBaseUrl + '/staff-pin' }).flush([{ ...newcomer, temporary: false }]);
+    await started;
+    expect(fixture.componentInstance.reset?.memberId).toBe('m1');
   });
 
   it('suggests the next employee ID and sends only an ID the person typed', async () => {
