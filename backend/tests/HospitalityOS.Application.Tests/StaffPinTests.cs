@@ -82,7 +82,7 @@ public class StaffPinTests
     public async Task Missing_tenant_or_actor_cannot_list_create_or_reset_staff_pins()
     {
         var context=new TenantContext();
-        var controller=new StaffPinController(null!,context,new Actor(null),null!);
+        var controller=new StaffPinController(null!,context,new Actor(null),null!,Pins.Hasher());
         Assert.IsType<ForbidResult>(await controller.Directory(default));
         var request=new StaffPinController.Provision { Pin="000123", Name="Asha", Role="waiter" };
         Assert.IsType<ForbidResult>(await controller.Save(request,default));
@@ -99,7 +99,7 @@ public class StaffPinTests
         var context=new TenantContext();
         context.SetTenant(Guid.NewGuid(),"Demo","demo","admin");
         context.SetEffectivePermissions(RolePermissions.GetPermissionsForRole("admin"));
-        var controller=new StaffPinController(null!,context,new Actor(Guid.NewGuid()),null!);
+        var controller=new StaffPinController(null!,context,new Actor(Guid.NewGuid()),null!,Pins.Hasher());
         var result=Assert.IsType<ObjectResult>(await controller.Save(new StaffPinController.Provision { Pin="0123", Name="Asha", Role=role },default));
         Assert.Equal(400,result.StatusCode);
         Assert.Contains("6-digit",Assert.IsType<ProblemDetails>(result.Value).Detail);
@@ -111,7 +111,7 @@ public class StaffPinTests
         var context=new TenantContext();
         context.SetTenant(Guid.NewGuid(),"Demo","demo","admin");
         context.SetEffectivePermissions(RolePermissions.GetPermissionsForRole("admin"));
-        var controller=new StaffPinController(null!,context,new Actor(Guid.NewGuid()),null!);
+        var controller=new StaffPinController(null!,context,new Actor(Guid.NewGuid()),null!,Pins.Hasher());
         var missingName=Assert.IsType<ObjectResult>(await controller.Save(new StaffPinController.Provision { Pin="000123", Role="waiter" },default));
         Assert.Equal(400,missingName.StatusCode);
         var ownerRole=Assert.IsType<ObjectResult>(await controller.Save(new StaffPinController.Provision { Pin="000123", Name="Asha", Role="owner" },default));
@@ -178,7 +178,7 @@ public class StaffPinTests
         var context=new TenantContext();
         context.SetTenant(Guid.NewGuid(),"Demo","demo",role);
         context.SetEffectivePermissions(RolePermissions.GetPermissionsForRole(role));
-        var controller=new StaffPinController(null!,context,new Actor(Guid.NewGuid()),null!);
+        var controller=new StaffPinController(null!,context,new Actor(Guid.NewGuid()),null!,Pins.Hasher());
         Assert.IsType<ForbidResult>(await controller.Save(new StaffPinController.Provision { Pin="000123", Name="Asha", Role="waiter" },default));
         Assert.IsType<ForbidResult>(await controller.Roles(default));
     }
@@ -188,7 +188,7 @@ public class StaffPinTests
         var context=new TenantContext();
         context.SetTenant(Guid.NewGuid(),"Demo","demo","manager");
         context.SetEffectivePermissions(RolePermissions.GetPermissionsForRole("manager"));
-        return new StaffPinController(null!,context,new Actor(Guid.NewGuid()),null!);
+        return new StaffPinController(null!,context,new Actor(Guid.NewGuid()),null!,Pins.Hasher());
     }
 
     private sealed class Actor(Guid? id):ICurrentUserService

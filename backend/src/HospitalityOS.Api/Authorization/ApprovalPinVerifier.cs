@@ -1,6 +1,5 @@
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Infrastructure.Persistence;
-using Microsoft.AspNetCore.Identity;
 using Npgsql;
 using static HospitalityOS.Api.Authorization.StaffPinHandler;
 namespace HospitalityOS.Api.Authorization;
@@ -10,10 +9,8 @@ namespace HospitalityOS.Api.Authorization;
 /// counts, and it never signs anyone in. Wrong tries lock approvals only, never the manager's own sign-in: five for 15 minutes,
 /// then every fifth for an hour. They never stop approvals for good, or anyone at a till could switch a manager's off.
 /// </summary>
-public sealed class ApprovalPinVerifier(IDbConnectionFactory db) : IApprovalPinVerifier
+public sealed class ApprovalPinVerifier(IDbConnectionFactory db,PinHasher hasher) : IApprovalPinVerifier
 {
-    private readonly PasswordHasher<string> hasher=new();
-
     public async Task<Guid?> VerifyAsync(Guid tenant,string employeeId,string pin,CancellationToken ct)
     {
         if(string.IsNullOrWhiteSpace(employeeId) || employeeId.Length>64 || pin is not { Length: PinPolicy.Long } || !pin.All(char.IsAsciiDigit)) return null;
@@ -33,7 +30,7 @@ public sealed class ApprovalPinVerifier(IDbConnectionFactory db) : IApprovalPinV
             user=r.GetGuid(0);hash=r.GetString(1);member=r.GetGuid(2);
         }
         cmd.Parameters.AddWithValue("member",member);
-        if(hasher.VerifyHashedPassword("",hash,pin)==PasswordVerificationResult.Failed){
+        if(!hasher.Verify(hash,pin).Right){
             cmd.CommandText="""
                 UPDATE hospitality_private.staff_pin SET approval_failures=approval_failures+1,
                 approval_locked_until=CASE WHEN approval_failures=4 THEN now()+interval '15 minutes'

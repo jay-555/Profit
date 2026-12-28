@@ -62,6 +62,7 @@ builder.Services.AddScoped<HospitalityOS.Api.Realtime.LiveTableNotifier>();
 builder.Services.AddSingleton<HospitalityOS.Api.Realtime.LiveTableNotificationQueue>();
 builder.Services.AddScoped<HospitalityOS.Api.Realtime.LiveTableNotificationSender>();
 builder.Services.AddHostedService<HospitalityOS.Api.Realtime.LiveTableNotificationWorker>();
+builder.Services.AddSingleton<HospitalityOS.Api.Authorization.PinHasher>();
 builder.Services.AddScoped<HospitalityOS.Application.Abstractions.Tenancy.IApprovalPinVerifier,HospitalityOS.Api.Authorization.ApprovalPinVerifier>();
 builder.Services.PostConfigure<JwtBearerOptions>(
     JwtBearerDefaults.AuthenticationScheme, options =>
@@ -141,6 +142,8 @@ builder.Services
     .AddHostedApp();
 
 var app = builder.Build();
+// Made now, so a secret that is too short stops the release instead of the first sign-in.
+app.Services.GetRequiredService<HospitalityOS.Api.Authorization.PinHasher>();
 
 if (builder.Configuration.GetValue("Database:AutoMigrate", false))
 {

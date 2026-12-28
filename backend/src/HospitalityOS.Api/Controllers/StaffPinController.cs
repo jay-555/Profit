@@ -8,7 +8,6 @@ using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Domain.Constants;
 using HospitalityOS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Npgsql;
@@ -18,9 +17,8 @@ namespace HospitalityOS.Api.Controllers;
 
 [ApiController, Route("api/staff-pin"), ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
 public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext tenant, ICurrentUserService actor,
-    ISupabaseAuthAdminClient admin) : ControllerBase
+    ISupabaseAuthAdminClient admin, PinHasher hasher) : ControllerBase
 {
-    private readonly PasswordHasher<string> hasher=new();
     public const string CodePattern="^[A-Za-z0-9]{2,12}$";
     /// <summary>Custom codes, plus the older generated EMP codes.</summary>
     public const string SignInCodePattern="^([A-Za-z0-9]{2,12}|[Ee][Mm][Pp][A-Fa-f0-9]{10})$";
@@ -308,7 +306,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         if(chosen is not null && LooksLikeMobile(chosen))return MobileCode();
         var code=Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
         cmd.Parameters.AddWithValue("pair",Digest(code));
-        cmd.Parameters.AddWithValue("hash",hasher.HashPassword("",input.Pin));
+        cmd.Parameters.AddWithValue("hash",hasher.Hash(input.Pin));
         cmd.Parameters.AddWithValue("length",input.Pin.Length);
         if(input.MemberId is Guid member)
         {
@@ -540,7 +538,8 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         // Only a paired device or an unused setup code gets this far, so this tells a stranger nothing.
         if(locked!=0)return Problem(statusCode:400,detail:PinPolicy.Locked(locked));
         cmd.Parameters.AddWithValue("member",signingIn);
-        if(hasher.VerifyHashedPassword("",hash,input.Pin)==PasswordVerificationResult.Failed)
+        var (right,outdated)=hasher.Verify(hash,input.Pin);
+        if(!right)
         {
             var wrong=await PinPolicy.WrongAsync(cmd,signingIn,"pin",DeviceLabel(HttpContext?.Request.Headers.UserAgent.ToString()),null,ct);
             await tx.CommitAsync(ct);
@@ -550,7 +549,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         if(ChosenPin(this,replace,input.NewPin,input.Pin,digits) is { } refused)return refused;
         var device=paired is null?Secret():matched;
         var token="pin_"+Secret();
-        cmd.Parameters.AddWithValue("pin",replace?hasher.HashPassword("",input.NewPin!):hash);
+        cmd.Parameters.AddWithValue("pin",replace?hasher.Hash(input.NewPin!):outdated?hasher.Hash(input.Pin):hash);
         cmd.Parameters.AddWithValue("length",replace?input.NewPin!.Length:length);
         cmd.Parameters.AddWithValue("session",Digest(token));
         cmd.Parameters.AddWithValue("device",Digest(device));
@@ -630,14 +629,14 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         }
         if(locked!=0)return Problem(statusCode:400,detail:PinPolicy.Locked(locked));
         cmd.Parameters.AddWithValue("member",member);
-        if(hasher.VerifyHashedPassword("",hash,input.CurrentPin)==PasswordVerificationResult.Failed)
+        if(!hasher.Verify(hash,input.CurrentPin).Right)
         {
             var wrong=await PinPolicy.WrongAsync(cmd,member,"account",DeviceLabel(HttpContext?.Request.Headers.UserAgent.ToString()),null,ct);
             await tx.CommitAsync(ct);
             return Problem(statusCode:400,detail:wrong.Replace("Wrong PIN.","That isn't your current PIN.",StringComparison.Ordinal));
         }
         if(PinPolicy.Refuse(input.NewPin,input.CurrentPin,digits) is { } why)return Problem(statusCode:400,detail:why);
-        cmd.Parameters.AddWithValue("pin",hasher.HashPassword("",input.NewPin));
+        cmd.Parameters.AddWithValue("pin",hasher.Hash(input.NewPin));
         cmd.Parameters.AddWithValue("length",input.NewPin.Length);
         cmd.Parameters.AddWithValue("t",tenantId);
         cmd.Parameters.AddWithValue("actor",user);
