@@ -8,7 +8,8 @@ import { PermissionService } from '../../core/auth/permission.service';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { SendQueue } from '../ticket/send-queue';
 import { TableBillComponent, TableBillScope } from '../ticket/table-bill.component';
-import { CART_STORAGE, cartKey, loadCart } from '../ticket/ticket-cart';
+import { pendingOnDevice } from '../ticket/pending-items';
+import { CART_STORAGE } from '../ticket/ticket-cart';
 import { DiningTicket, TicketKitchenTicket, TicketRound, normaliseTicket } from '../ticket/ticket.models';
 import { TicketService } from '../ticket/ticket.service';
 
@@ -81,10 +82,7 @@ export class TableBillViewComponent {
   readyTickets(r: TicketRound) { return r.kitchenTickets.filter(k => k.status === 'ready'); }
 
   private countPending(): number {
-    const s = this.scope(), t = this.table();
-    const cart = loadCart(this.storage, cartKey(s.tenantId, s.outletId, s.userId, t.sessionId));
-    this.queue.attach(s);
-    return cart.lines.length + this.queue.entries().filter(e => e.session === t.sessionId).length;
+    return pendingOnDevice(this.storage, this.queue, this.scope(), this.table().sessionId);
   }
 
   async load() {

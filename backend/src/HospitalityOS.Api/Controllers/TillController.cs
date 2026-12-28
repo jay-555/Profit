@@ -5,7 +5,6 @@ using HospitalityOS.Application.Abstractions.Authentication;
 using HospitalityOS.Application.Abstractions.Tenancy;
 using HospitalityOS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Npgsql;
@@ -19,10 +18,9 @@ namespace HospitalityOS.Api.Controllers;
 /// </summary>
 [ApiController, Route("api/tills"), ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
 public sealed class TillController(IDbConnectionFactory db, ITenantContext tenant, ICurrentUserService actor,
-    IConfiguration configuration) : ControllerBase
+    IConfiguration configuration, PinHasher hasher) : ControllerBase
 {
     public const string TokenHeader="X-Till-Token";
-    private readonly PasswordHasher<string> hasher=new();
 
     /// <summary>The off switch. Setting SharedTill:Enabled to false returns staff to employee ID and PIN.</summary>
     public static bool Enabled(IConfiguration configuration)=>configuration.GetValue("SharedTill:Enabled",true);
@@ -166,7 +164,8 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
         await using var c=await db.OpenConnectionAsync(ct);
         if(await Current(c,null,ct) is not { } till)return Removed();
         await using var cmd=new NpgsqlCommand($"""
-            SELECT p.member_id,COALESCE(NULLIF(pr.full_name,''),p.employee_id),p.temporary FROM hospitality_private.staff_pin p
+            SELECT p.member_id,COALESCE(NULLIF(pr.full_name,''),p.employee_id),p.temporary,p.pin_length,{PinPolicy.Digits},p.pin_hash<>@notChosen
+            FROM hospitality_private.staff_pin p
             JOIN public.profiles pr ON pr.id=(SELECT user_id FROM public.tenant_members WHERE id=p.member_id)
             {Active} AND p.tenant_id=@t AND EXISTS (SELECT FROM public.staff_outlet_assignments here
                 WHERE here.tenant_id=p.tenant_id AND here.member_id=p.member_id AND here.outlet_id=@outlet)
@@ -174,9 +173,15 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
             """,c);
         cmd.Parameters.AddWithValue("t",till.Tenant);
         cmd.Parameters.AddWithValue("outlet",till.Outlet);
+        cmd.Parameters.AddWithValue("notChosen",PinPolicy.NotChosen);
         await using var r=await cmd.ExecuteReaderAsync(ct);
         var staff=new List<object>();
-        while(await r.ReadAsync(ct))staff.Add(new {memberId=r.GetGuid(0),name=r.GetString(1),firstSignIn=r.GetBoolean(2)});
+        while(await r.ReadAsync(ct))
+        {
+            int length=r.GetInt32(3),digits=r.GetInt32(4);
+            staff.Add(new {memberId=r.GetGuid(0),name=r.GetString(1),firstSignIn=r.GetBoolean(2),hasPin=r.GetBoolean(5),pinDigits=length,
+                newPinDigits=r.GetBoolean(2) || length<digits?digits:(int?)null});
+        }
         return Ok(new {id=till.Id,name=till.Name,outletId=till.Outlet,outletName=till.OutletName,
             restaurantName=till.Restaurant,idleMinutes=till.IdleMinutes,staff});
     }
@@ -184,23 +189,25 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
     public sealed class TillSignIn
     {
         public Guid MemberId {get;set;}
-        [Required,RegularExpression("^[0-9]{6}$")] public string Pin {get;set;}="";
+        /// <summary>Left out by someone with a setup code who hasn't chosen a PIN yet.</summary>
+        [MinLength(PinPolicy.Short),RegularExpression(PinPolicy.Format)] public string? Pin {get;set;}
         [MaxLength(64)] public string? SetupCode {get;set;}
-        [RegularExpression("^[0-9]{6}$")] public string? NewPin {get;set;}
+        [RegularExpression(PinPolicy.Format)] public string? NewPin {get;set;}
     }
 
     [HttpPost("sign-in"),AllowAnonymous,EnableRateLimiting("pin")]
     public async Task<IActionResult> SignIn(TillSignIn input,CancellationToken ct)
     {
         if(!Enabled(configuration))return Off();
-        IActionResult Denied()=>Problem(statusCode:400,detail:"That didn't match. After five wrong tries wait 15 minutes or ask a manager.");
+        IActionResult Denied()=>Problem(statusCode:400,detail:"You can't sign in on this till. Ask your manager or owner.");
         await using var c=await db.OpenConnectionAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
         if(await Current(c,tx,ct) is not { } till)return Removed();
         await using var cmd=new NpgsqlCommand($"""
-            SELECT m.user_id,p.pin_hash,p.temporary,p.pairing_hash,p.pair_until>now(),p.employee_id
+            SELECT m.user_id,p.pin_hash,p.temporary,p.pairing_hash,p.pair_until>now(),p.employee_id,
+                p.pin_length,{PinPolicy.Digits},{PinPolicy.LockMinutes}
             FROM hospitality_private.staff_pin p
-            {Active} AND p.tenant_id=@t AND p.member_id=@member AND (p.locked_until IS NULL OR p.locked_until<=now())
+            {Active} AND p.tenant_id=@t AND p.member_id=@member
             AND EXISTS (SELECT FROM public.staff_outlet_assignments here
                 WHERE here.tenant_id=p.tenant_id AND here.member_id=p.member_id AND here.outlet_id=@outlet)
             FOR UPDATE OF p
@@ -212,6 +219,7 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
         string hash,employee;
         byte[] pairing;
         bool temporary,codeOpen;
+        int length,digits,locked;
         await using(var r=await cmd.ExecuteReaderAsync(ct))
         {
             if(!await r.ReadAsync(ct))return Denied();
@@ -221,27 +229,33 @@ public sealed class TillController(IDbConnectionFactory db, ITenantContext tenan
             pairing=r.GetFieldValue<byte[]>(3);
             codeOpen=r.GetBoolean(4);
             employee=r.GetString(5);
+            length=r.GetInt32(6);
+            digits=r.GetInt32(7);
+            locked=r.GetInt32(8);
         }
-        // A temporary PIN alone is not enough: the first sign-in also needs the setup code given to that person.
+        if(locked!=0)return Problem(statusCode:400,detail:PinPolicy.Locked(locked));
+        // The first sign-in needs the setup code given to that person, with or without a temporary PIN.
         if(temporary && (!codeOpen || !CryptographicOperations.FixedTimeEquals(pairing,Digest((input.SetupCode??"").Trim().ToUpperInvariant()))))
-            return Problem(statusCode:400,detail:"Enter the setup code you were given. It works for 24 hours.");
-        if(hasher.VerifyHashedPassword("",hash,input.Pin)==PasswordVerificationResult.Failed)
+            return Problem(statusCode:400,detail:"Enter the setup code you were given. It works for an hour; ask your manager or owner for a new one.");
+        var unchosen=temporary && hash==PinPolicy.NotChosen;
+        if(!unchosen && input.Pin is null)return Problem(statusCode:400,detail:temporary?"Enter the temporary PIN you were given.":"Enter your PIN.");
+        var (right,outdated)=unchosen?(true,false):hasher.Verify(hash,input.Pin!);
+        if(!right)
         {
-            await StaffPinController.WrongPinAsync(cmd,input.MemberId,"till",till.Name,till.Outlet,ct);
+            var wrong=await PinPolicy.WrongAsync(cmd,input.MemberId,"till",till.Name,till.Outlet,ct);
             await tx.CommitAsync(ct);
-            return Denied();
+            return Problem(statusCode:400,detail:wrong);
         }
-        if(temporary && (input.NewPin?.Length!=6 || input.NewPin==input.Pin))
-            return Problem(statusCode:400,detail:"Choose a new six-digit PIN different from the temporary PIN.");
-        if(temporary && StaffPinController.IsEasyPin(input.NewPin!))
-            return Problem(statusCode:400,detail:"That PIN is too easy to guess. Avoid repeats like 111111 and runs like 123456.");
+        var replace=temporary || length<digits;
+        if(StaffPinController.ChosenPin(this,replace,input.NewPin,input.Pin,digits) is { } refused)return refused;
         var token="pin_"+Secret();
-        cmd.Parameters.AddWithValue("pin",temporary?hasher.HashPassword("",input.NewPin!):hash);
+        cmd.Parameters.AddWithValue("pin",replace?hasher.Hash(input.NewPin!):outdated?hasher.Hash(input.Pin!):hash);
+        cmd.Parameters.AddWithValue("length",replace?input.NewPin!.Length:length);
         cmd.Parameters.AddWithValue("till",till.Id);
         cmd.Parameters.AddWithValue("session",Digest(token));
         // One person at a time: signing in ends whoever used this till before.
         cmd.CommandText="""
-            UPDATE hospitality_private.staff_pin SET pin_hash=@pin,temporary=false,failures=0,locked_until=NULL,
+            UPDATE hospitality_private.staff_pin SET pin_hash=@pin,pin_length=@length,temporary=false,failures=0,locked_until=NULL,
                 pair_until=CASE WHEN temporary THEN now() ELSE pair_until END
             WHERE member_id=@member;
             UPDATE hospitality_private.staff_device SET session_hash=NULL,expires_at=NULL WHERE till_id=@till;

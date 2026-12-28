@@ -5,7 +5,13 @@ import { environment } from '../../../environments/environment';
 
 /** What this computer remembers once an owner or manager has set it up as a till. */
 export interface StoredTill { id: string; token: string; outletId: string; name: string; idleMinutes: number; }
-export interface TillPerson { memberId: string; name: string; firstSignIn: boolean; }
+export interface TillPerson { memberId: string; name: string; firstSignIn: boolean;
+  /** False until they choose their first PIN; their setup code is enough for that. */
+  hasPin: boolean;
+  /** Length of the PIN they have now, so the last digit signs them in. */
+  pinDigits: number;
+  /** Set when they must choose a PIN to sign in: how long it has to be. */
+  newPinDigits: number | null; }
 export interface TillScreen {
   id: string; name: string; outletId: string; outletName: string; restaurantName: string; idleMinutes: number; staff: TillPerson[];
 }
@@ -77,7 +83,7 @@ export class TillService {
     return screen;
   }
 
-  signIn(body: { memberId: string; pin: string; setupCode: string | null; newPin: string | null }): Promise<TillSession> {
+  signIn(body: { memberId: string; pin: string | null; setupCode: string | null; newPin: string | null }): Promise<TillSession> {
     return firstValueFrom(this.http.post<TillSession>(this.url + '/sign-in', body, { headers: this.headers() }));
   }
 }

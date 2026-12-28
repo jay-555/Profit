@@ -9,6 +9,7 @@ import { supabaseAuth } from '../config/supabase.client';
 import { ApiMeResponse, AuthActionResult, AuthCredentials } from '../models/auth.models';
 import { TenantService } from '../tenant/tenant.service';
 import { forgetEmployeeId, rememberEmployeeId } from './last-sign-in';
+import { SharedDeviceService } from './shared-device.service';
 import { pairedDevices, rememberDevice } from './paired-devices';
 import { passkeyProblem } from './passkey.service';
 import { TILL_ACTIVE_KEY } from './till.service';
@@ -21,6 +22,7 @@ export class AuthService {
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
   private readonly tenantService = inject(TenantService);
+  private readonly sharedDevice = inject(SharedDeviceService);
 
   private readonly _session = signal<Session | null>(null);
   private readonly _user = signal<User | null>(null);
@@ -119,6 +121,7 @@ export class AuthService {
   }
 
   private signedInByEmail(session: Session | null): AuthActionResult {
+    this.startTillClock();
     this.clearStaff();
     this.applySession(session);
     forgetEmployeeId();
@@ -164,13 +167,16 @@ export class AuthService {
   async loginStaff(employeeId:string, pin:string, setupCode:string, newPin:string):Promise<AuthActionResult> {
     const [device,...otherDevices]=setupCode ? [setupCode] : pairedDevices(employeeId);
     if (!device) return {success:false,error:'Use First sign-in on this browser. Ask your owner for a setup code.'};
-    const result=await firstValueFrom(this.http.post<{token:string; userId:string; device:string}>(
-      environment.apiBaseUrl+'/staff-pin/login',{employeeId,pin,device,newPin:newPin || null,...(otherDevices.length ? {otherDevices} : {})}));
+    const result=await firstValueFrom(this.http.post<{token:string; userId:string; device:string; employeeId:string}>(
+      environment.apiBaseUrl+'/staff-pin/login',{employeeId,pin:pin || null,device,newPin:newPin || null,...(otherDevices.length ? {otherDevices} : {})}));
     rememberDevice(employeeId,result.device);
-    const staff={employeeId,token:result.token,userId:result.userId};
+    // What the desk shows is their employee ID, even when they typed a mobile number.
+    const staff={employeeId:result.employeeId,token:result.token,userId:result.userId};
+    this.startTillClock();
     localStorage.setItem(this.staffKey,JSON.stringify(staff));
     this.applyStaff(staff);
-    rememberEmployeeId(employeeId);
+    if(this.sharedDevice.shared())forgetEmployeeId();
+    else rememberEmployeeId(employeeId,(newPin || pin).length);
     return {success:true};
   }
 
@@ -178,8 +184,13 @@ export class AuthService {
   signInAtTill(session: {token:string; userId:string; employeeId:string}, outletId: string): void {
     const staff = {...session, tillOutletId: outletId};
     localStorage.setItem(this.staffKey, JSON.stringify(staff));
-    localStorage.setItem(TILL_ACTIVE_KEY, String(Date.now()));
+    this.startTillClock();
     this.applyStaff(staff);
+  }
+
+  /** On a till that stood idle, a fresh sign-in must not be locked straight away by the last person's clock. */
+  private startTillClock(): void {
+    try { localStorage.setItem(TILL_ACTIVE_KEY, String(Date.now())); } catch { /* The till still locks by this tab's clock. */ }
   }
 
   async logout(redirectTo = '/login'): Promise<void> {

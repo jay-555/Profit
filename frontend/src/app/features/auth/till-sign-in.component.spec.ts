@@ -11,7 +11,7 @@ import { TillSignInComponent } from './till-sign-in.component';
 describe('Till sign-in', () => {
   const base = environment.apiBaseUrl + '/tills';
   const screen = { id: 't1', name: 'Front desk', outletId: 'main', outletName: 'Main hall', restaurantName: 'Amber House', idleMinutes: 5,
-    staff: [{ memberId: 'm1', name: 'Asha', firstSignIn: false }] };
+    staff: [{ memberId: 'm1', name: 'Asha', firstSignIn: false, hasPin: true, pinDigits: 6, newPinDigits: null }] };
   let auth: { signInAtTill: jasmine.Spy };
   let router: { navigateByUrl: jasmine.Spy };
 
@@ -53,6 +53,54 @@ describe('Till sign-in', () => {
     await settle();
     expect(auth.signInAtTill).toHaveBeenCalledWith({ userId: 'u1', token: 'pin_x', employeeId: 'W01' }, 'main');
     expect(router.navigateByUrl).toHaveBeenCalled();
+  });
+
+  it('signs a waiter in on the fourth digit', async () => {
+    const { component, http, request } = await render();
+    const waiter = { ...screen.staff[0], pinDigits: 4 };
+    request.flush({ ...screen, staff: [waiter] });
+    await settle();
+    component.choose(waiter);
+    component.typed('482');
+    http.expectNone(base + '/sign-in');
+    component.typed('4829');
+    expect(http.expectOne(base + '/sign-in').request.body.pin).toBe('4829');
+  });
+
+  it('asks a new person only for their setup code and a PIN of their own', async () => {
+    const { fixture, component, http, request } = await render();
+    const newcomer = { ...screen.staff[0], firstSignIn: true, hasPin: false, pinDigits: 4, newPinDigits: 4 };
+    request.flush({ ...screen, staff: [newcomer] });
+    await settle();
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('.names button').click();
+    fixture.detectChanges();
+    expect([...fixture.nativeElement.querySelectorAll('input')].map((i: HTMLInputElement) => i.name)).toEqual(['setupCode', 'newPin']);
+    component.newPin = '4829';
+    void component.signIn();
+    http.expectNone(base + '/sign-in');
+    expect(component.error()).toContain('setup code');
+    component.setupCode = 'abcd1234';
+    component.newPin = '4829';
+    void component.signIn();
+    expect(http.expectOne(base + '/sign-in').request.body).toEqual({ memberId: 'm1', pin: null, setupCode: 'ABCD1234', newPin: '4829' });
+  });
+
+  it('asks someone whose role now needs a longer PIN to choose one', async () => {
+    const { fixture, component, http, request } = await render();
+    const promoted = { ...screen.staff[0], pinDigits: 4, newPinDigits: 6 };
+    request.flush({ ...screen, staff: [promoted] });
+    await settle();
+    component.choose(promoted);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('input[name=setupCode]')).toBeNull();
+    component.typed('4829');
+    http.expectNone(base + '/sign-in');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Choose your own 6-digit PIN');
+    component.newPin = '739201';
+    void component.signIn();
+    expect(http.expectOne(base + '/sign-in').request.body).toEqual({ memberId: 'm1', pin: '4829', setupCode: null, newPin: '739201' });
   });
 
   it('returns to the order that was open when the till locked', async () => {

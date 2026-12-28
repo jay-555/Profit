@@ -35,6 +35,7 @@
         <button type="button" [attr.aria-pressed]="paymentDue()" (click)="filter(true)">To collect</button>
       </div>
     }
+    @if(printNotice()){<p role="status">{{printNotice()}}</p>}
     @let result=current();
     @if(result?.failed){<p role="alert">Active bills could not be loaded. Refresh bills to try again.</p>}
     @else if(!result?.page){<p role="status">Loading active bills…</p>}
@@ -60,10 +61,13 @@
             @if(row.status==='awaiting-accept'){
               <button type="button" (click)="select(row)">Review order</button>
             } @else {
+              <div class="bill-row-actions">
+              @if(canPrint(row)){<button type="button" data-action="print-bill" (click)="openPrint(row)" [attr.aria-label]="(row.invoiceNumber?'Reprint bill for ':'Print bill for ')+panelPlace(row)">{{row.invoiceNumber?'Reprint':'Print bill'}}</button>}
               <a [routerLink]="['/ticket/session',row.sessionId]"
                 [queryParams]="row.status==='draft' && !paymentAction(row) ? {outlet:scope().outletId} : {outlet:scope().outletId, bill:1}">
                 {{paymentAction(row)?'Continue payment':row.status==='draft'?'Resume cart':'Open bill'}}
               </a>
+              </div>
             }
           </li>
         } @empty {
@@ -209,7 +213,7 @@
       @if(row.invoiceNumber){<p class="book-note">Issued bills stay frozen. Use billing corrections to void or refund.</p>}
       @if(hasDraft()){<p class="book-note">Send unsent items before settling.</p>}
       <button type="button" class="bill-action bill-action-primary" (click)="openSection('cart')">Add items to this bill</button>
-      <button type="button" class="bill-action" (click)="openSection('billing')">{{row.invoiceNumber?'Reprint bill':'Print bill'}}</button>
+      <button type="button" class="bill-action" (click)="canPrint(row) ? openPrint(row) : openSection('billing')">{{row.invoiceNumber?'Reprint bill':'Print bill'}}</button>
       <button type="button" class="bill-action" [disabled]="hasDraft()" (click)="openSection('billing')">
         Settle@if(row.amount!==null){ · {{row.amount | currency:'INR'}}}
       </button>
@@ -225,3 +229,8 @@
     }
   </aside>
 </section>
+@if(printOrder();as order){
+  @if(billScope();as sc){
+    <app-quick-bill [scope]="sc" [order]="order" (closed)="closePrint()" (printed)="billPrinted(order)" (settled)="refresh()" (left)="closePrint()" />
+  }
+}

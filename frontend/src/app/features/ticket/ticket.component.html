@@ -254,8 +254,13 @@
               {{ starting() || store.sendState() === 'sending' ? 'Sending…' : 'KOT & Print' }}
             </button>
           }
-          @if (canBill() && !newOrder()) { <button type="button" class="tk-bill" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="billOpen.set(true)">Bill</button> }
         </div>
+        @if (canBill() && !newOrder()) {
+          <div class="tk-actions">
+            @if (canPrintBill()) { <button type="button" class="tk-bill" data-action="print-bill" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="openPrint()">Print bill</button> }
+            <button type="button" class="tk-bill" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="billOpen.set(true)">Bill</button>
+          </div>
+        }
       </footer>
     </aside>
   </div>
@@ -274,6 +279,12 @@
       (settled)="onBillSettled()" (leave)="returnAfterSettle()" />
   }
 </app-modal>
+
+@if (printOrder(); as order) {
+  @if (scope(); as sc) {
+    <app-quick-bill [scope]="sc" [order]="order" [orderLink]="false" (closed)="closePrint()" (printed)="billPrinted()" (settled)="onBillSettled()" (left)="returnAfterSettle()" />
+  }
+}
 
 <app-modal [open]="!!cancelDraft()" [heading]="'Cancel ' + (cancelDraft()?.line?.itemName ?? '')" (closed)="cancelDraft()?.busy ? null : cancelDraft.set(null)">
   @if (cancelDraft(); as d) {
@@ -300,8 +311,8 @@
     }
     @if (needsApproval(d)) {
       <fieldset class="tk-group"><legend>Manager approval</legend>
-        <label>Employee ID <input type="text" autocomplete="off" maxlength="64" [value]="d.employeeId" (input)="patchCancel({ employeeId: $any($event.target).value })" /></label>
-        <label>PIN <input type="password" inputmode="numeric" autocomplete="off" maxlength="6" [value]="d.pin" (input)="patchCancel({ pin: $any($event.target).value })" /></label>
+        <label>Mobile number or employee ID <input type="text" autocomplete="off" maxlength="64" [value]="d.employeeId" (input)="patchCancel({ employeeId: $any($event.target).value })" /></label>
+        <label>PIN <input class="pin-text" type="text" inputmode="numeric" autocomplete="off" data-1p-ignore data-lpignore="true" maxlength="6" [value]="d.pin" (input)="patchCancel({ pin: $any($event.target).value })" /></label>
       </fieldset>
     }
     @if (d.error) { <p class="tk-notice" role="alert">{{ d.error }}</p> }

@@ -17,6 +17,7 @@ Use the anon or publishable key from Supabase, Project Settings, API keys. Every
 | `ConnectionStrings__DefaultConnection` | `Host=…;Port=5432;Database=postgres;Username=postgres.<project>;Password=…;SSL Mode=Require`, with the host and user name of Supabase's Session pooler |
 | `Orders__Enabled`, `Kot__Enabled` | `true` |
 | `Database__AutoMigrate` | `false` |
+| `StaffPins__Secret` | A long random text made once with `openssl rand -hex 32`. See Staff PIN secret, further down |
 | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `true`, only when the host or a proxy in front adds `X-Forwarded-For` and the container cannot be reached directly |
 | `Billing__…`, `WaiterOpening__FingerprintKey` and others in use | The same values as today. `dotnet user-secrets list` in `backend/src/HospitalityOS.Api` shows them; write each `:` as `__` |
 
@@ -25,6 +26,18 @@ Limited database login, further down, has a safer user name for the connection.
 The image leaves out `appsettings.Development.json`, so anything set only there, such as table billing for an outlet, needs its own setting.
 
 Without the forwarded headers setting, the server sees every visitor as the proxy, and all devices share one limit of 30 staff PIN sign-ins a minute.
+
+## Staff PIN secret
+
+Staff PINs are never stored, only a hash (Argon2id). A PIN is so short that anyone with a copy of the database could still find it by trying them all, so each PIN is first mixed with a secret that only the server has.
+
+1. Run `openssl rand -hex 32` and put the result in `StaffPins__Secret`, before the first release that has this setting.
+2. Keep a copy somewhere off the server, such as a password manager, and not beside the database backups.
+
+- **Don't change or lose it.** PINs stored with it can't be checked without it: PIN sign-in then says it is unavailable, and works again once the original is back. If it is gone for good, set a new one and reset every staff PIN from Team.
+- Without the setting, sign-in works and the server's log has a warning at each start. PINs stored meanwhile move to the secret at each person's next sign-in, as do PINs from before Argon2id. Approvals with a manager's PIN don't move it; their next sign-in does.
+- Every server that uses the same database needs the same secret, a developer's computer included.
+- Going back to a release from before this setting leaves anyone who has signed in since unable to use their PIN until it is reset or the newer release is back.
 
 ## Limited database login
 
