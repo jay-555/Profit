@@ -6,6 +6,9 @@ import { OrdersService } from '../../core/tenant/orders.service';
 import { LiveTablesService } from '../../core/tenant/live-tables.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { ChannelOrdersService } from '../../core/tenant/channel-orders.service';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { AuthService } from '../../core/auth/auth.service';
 import { ActiveBillsComponent } from './active-bills.component';
 
 describe('Active bills', () => {
@@ -39,7 +42,8 @@ describe('Active bills', () => {
     await TestBed.configureTestingModule({
       imports: [ActiveBillsComponent],
       providers: [
-        provideRouter([]),
+        provideRouter([]), provideHttpClient(), provideHttpClientTesting(),
+        { provide: AuthService, useValue: { user: () => ({ id: 'cashier' }) } },
         { provide: OrdersService, useValue: api },
         { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: { name: 'Kavya', phone: '98765 11234' } }) } },
         { provide: PermissionService, useValue: { hasPermission: () => true, hasAllPermissions: () => true } },
@@ -181,7 +185,8 @@ describe('Active bills', () => {
     await TestBed.configureTestingModule({
       imports: [ActiveBillsComponent],
       providers: [
-        provideRouter([]),
+        provideRouter([]), provideHttpClient(), provideHttpClientTesting(),
+        { provide: AuthService, useValue: { user: () => ({ id: 'cashier' }) } },
         { provide: OrdersService, useValue: api },
         { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: { name: 'Kavya', phone: '98765 11234' } }) } },
         { provide: PermissionService, useValue: { hasPermission: (key: string) => key !== 'tables:manage' && key !== 'billing:checkout', hasAllPermissions: () => false } },
@@ -243,7 +248,8 @@ describe('Active bills', () => {
     await TestBed.configureTestingModule({
       imports: [ActiveBillsComponent],
       providers: [
-        provideRouter([]),
+        provideRouter([]), provideHttpClient(), provideHttpClientTesting(),
+        { provide: AuthService, useValue: { user: () => ({ id: 'cashier' }) } },
         { provide: OrdersService, useValue: api },
         { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: null }) } },
         { provide: PermissionService, useValue: { hasPermission: (key: string) => key !== 'orders:cancel', hasAllPermissions: () => true } },
@@ -278,7 +284,8 @@ describe('Active bills', () => {
     await TestBed.configureTestingModule({
       imports: [ActiveBillsComponent],
       providers: [
-        provideRouter([]),
+        provideRouter([]), provideHttpClient(), provideHttpClientTesting(),
+        { provide: AuthService, useValue: { user: () => ({ id: 'cashier' }) } },
         { provide: OrdersService, useValue: api },
         { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: null }) } },
         { provide: PermissionService, useValue: { hasPermission: () => true, hasAllPermissions: () => true } },
@@ -308,5 +315,47 @@ describe('Active bills', () => {
     expect(fixture.nativeElement.textContent).not.toContain('Receive sample');
     expect(fixture.nativeElement.textContent).not.toContain('Sample orders use the local simulated channel');
     expect(fixture.nativeElement.textContent).toContain('Swiggy');
+  });
+
+  const printButton = () => fixture.nativeElement.querySelector('.active-bill [data-action="print-bill"]') as HTMLButtonElement | null;
+  const show = async (row: object) => {
+    api.activeBills.and.returnValue(of({ rows: [{ ...page.rows[0], ...row }], nextCursor: null }));
+    fixture.componentInstance.refresh();
+    await render(); await render();
+  };
+
+  it('prints a bill from its row in a window over the list, then says so', async () => {
+    const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    await show({ status: 'served' });
+    expect(printButton()!.textContent).toContain('Print bill');
+    printButton()!.click(); fixture.detectChanges();
+    // The request is left waiting on purpose, so the page never settles while the window is open.
+    TestBed.inject(HttpTestingController).expectOne(r => r.url.endsWith('/billing/sessions/session-1/bill-request'));
+    expect(fixture.nativeElement.querySelector('app-quick-bill')?.textContent).toContain('T07');
+    expect(navigate).not.toHaveBeenCalled();
+    fixture.componentInstance.billPrinted(fixture.componentInstance.printOrder()!); fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-quick-bill')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('bill sent to the printer');
+  });
+
+  it('keeps the table with the bill, so settling from More options can free it', async () => {
+    spyOn(TestBed.inject(LiveTablesService), 'get').and.returnValue(of([{ tableId: 't7', sessionId: 'session-1', status: 'occupied' }] as never) as never);
+    await show({ status: 'served' });
+    await fixture.componentInstance.openPrint(fixture.componentInstance.current()!.page!.rows[0]);
+    expect(fixture.componentInstance.printOrder()!.tableId).toBe('t7');
+  });
+
+  it('still opens the bill when the floor cannot be read', async () => {
+    spyOn(TestBed.inject(LiveTablesService), 'get').and.returnValue(throwError(() => ({ status: 503 })) as never);
+    await show({ status: 'served' });
+    await fixture.componentInstance.openPrint(fixture.componentInstance.current()!.page!.rows[0]);
+    expect(fixture.componentInstance.printOrder()).toEqual(jasmine.objectContaining({ sessionId: 'session-1', tableId: null }));
+  });
+
+  it('says Reprint once a bill exists, and has no print button on a draft', async () => {
+    await show({ status: 'served', invoiceNumber: 'B-1' });
+    expect(printButton()!.textContent).toContain('Reprint');
+    await show({ status: 'draft' });
+    expect(printButton()).toBeNull();
   });
 });

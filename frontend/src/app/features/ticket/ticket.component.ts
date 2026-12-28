@@ -15,6 +15,7 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { TenantService } from '../../core/tenant/tenant.service';
 import { SendQueueListComponent } from './send-queue-banner.component';
 import { SendQueue } from './send-queue';
+import { QuickBillComponent, QuickBillOrder } from './quick-bill.component';
 import { TableBillComponent } from './table-bill.component';
 import { TicketCustomerComponent } from './ticket-customer.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
@@ -50,7 +51,7 @@ interface Choice { dish: CustomDish; variantId: string | null; optionIds: string
 @Component({
   selector: 'app-ticket',
   standalone: true,
-  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, TableBillComponent, SendQueueListComponent, TicketCustomerComponent],
+  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, QuickBillComponent, TableBillComponent, SendQueueListComponent, TicketCustomerComponent],
   providers: [TicketStore, LiveTablesRealtimeService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './ticket.component.html',
@@ -222,6 +223,9 @@ export class TicketComponent {
     return k?.customerName ?? '';
   });
   readonly billOpen = signal(false);
+  /** The order whose bill is about to be printed, in the short window. Kept as it was opened. */
+  readonly printOrder = signal<QuickBillOrder | null>(null);
+  readonly canPrintBill = computed(() => this.permissions.hasAllPermissions(['billing:read', 'billing:checkout']));
   /** Opened from a "Bill printed" table on the floor: go straight to the cash panel, once. */
   private readonly query = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
   private billAsked = false;
@@ -347,7 +351,7 @@ export class TicketComponent {
         if (this.newOrder()) {
           this.floor.readTakeaways(scope).pipe(catchError(() => of(null))).subscribe(list => this.openTakeaways.set(Array.isArray(list) ? list.length : null));
         }
-        this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? (this.billOpen() ? this.table() : null)
+        this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? (this.billOpen() || this.printOrder() ? this.table() : null)
           : floor.find(t => t.tableId === tableId) ?? null);
         const here = this.table();
         this.store.setLabel(here?.label ?? '');
@@ -356,9 +360,9 @@ export class TicketComponent {
         else if (!session && here && here.status !== 'available') this.tableNotice.set('This table is being cleaned. Mark it ready from the floor before taking an order.');
         else this.tableNotice.set('');
         // A session that is not on a table may be a takeaway. Only then ask for takeaways, so outlets without takeaway never see a 404.
-        const keepTakeaway = this.billOpen() ? this.takeaway() : null;
+        const keepTakeaway = this.billOpen() || this.printOrder() ? this.takeaway() : null;
         this.takeaway.set(null);
-        const keepDelivery = this.billOpen() ? this.delivery() : null;
+        const keepDelivery = this.billOpen() || this.printOrder() ? this.delivery() : null;
         this.delivery.set(null);
         if (session && !this.table()) {
           this.floor.readTakeaways(scope).pipe(catchError(() => of([] as TakeawaySession[]))).subscribe(list => {
@@ -716,6 +720,14 @@ export class TicketComponent {
     this.reload();
   }
 
+  openPrint() {
+    const table = this.table();
+    this.printOrder.set({ sessionId: this.session(), label: table ? `Table ${table.label}` : this.title(), tableId: table?.tableId ?? null,
+      type: table ? 'dine-in' : this.delivery() ? 'delivery' : this.takeaway() ? 'takeaway' : 'dine-in' });
+  }
+  closePrint() { this.printOrder.set(null); void this.store.refresh(); }
+  billPrinted() { this.closePrint(); this.toast.success('Bill sent to the printer.'); }
+
   /** Closing the bill dialog after settle returns to the floor, the same as Done. */
   closeBillDialog() {
     if (this.billDialog()?.justSettled()) { this.billDialog()!.leaveNow(); return; }
@@ -726,7 +738,7 @@ export class TicketComponent {
   returnAfterSettle() {
     if (this.returningAfterSettle) return;
     this.returningAfterSettle = true;
-    this.billOpen.set(false);
+    this.billOpen.set(false); this.printOrder.set(null);
     if (this.settleReturn === 'delivery' || this.delivery()) void this.router.navigate(['/pos'], { queryParams: { mode: 'delivery' } });
     else if (this.settleReturn === 'takeaway' || this.takeaway()) void this.router.navigate(['/pos'], { queryParams: { mode: 'takeaway' } });
     else void this.router.navigateByUrl('/live-tables');

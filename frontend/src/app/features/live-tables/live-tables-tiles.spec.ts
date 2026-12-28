@@ -14,6 +14,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
 import { ReceiptPrinter } from '../ticket/bill-settle';
 
 describe('Floor tiles open the ticket', () => {
@@ -29,6 +30,7 @@ describe('Floor tiles open the ticket', () => {
     const orders = jasmine.createSpyObj('OrdersService', ['list', 'sessionSummaries']);
     orders.sessionSummaries.and.returnValue(of(rows.filter(r => r.sessionId).map(r => ({ sessionId: r.sessionId, currency: 'INR', draftCount: 0, confirmedCount: 1, cancelledCount: 0, completedCount: 0, draftSubtotal: 0, confirmedSubtotal: 100, billIssued, partiallyPaid }))));
     TestBed.configureTestingModule({ imports: [LiveTablesComponent], providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting(), { provide: ReceiptPrinter, useValue: printer },
+      { provide: GuestOrdersService, useValue: { enabled: () => false, canDecide: () => false, orders: () => [], refresh: () => {} } },
       { provide: ActivatedRoute, useValue: { snapshot: { data: {} } } },
       { provide: TenantService, useValue: { activeTenant: signal({ tenantId: tenant }), accessRevision: signal(0) } },
       { provide: OutletSelectionService, useValue: { selected: signal({ id: outlet, tenantId: tenant, name: 'Outlet', isActive: true }), selectionRevision: signal(0), registerBlocker: () => () => {} } },
@@ -137,6 +139,34 @@ describe('Floor tiles open the ticket', () => {
     expect(printer.close).toHaveBeenCalled();
     expect(printer.print).not.toHaveBeenCalled();
     TestBed.inject(HttpTestingController).verify();
+    discardPeriodicTasks();
+  }));
+
+  const running = row({ tableId: 't-run', label: 'T2', status: 'occupied', sessionId: 's-2', guestCount: 2 });
+
+  it('puts Print bill on a running table and opens the bill over the floor', fakeAsync(() => {
+    const root = mount([running], cashier);
+    const icon = root.querySelector('[data-action="print-bill"]') as HTMLButtonElement;
+    expect(icon.getAttribute('aria-label')).toBe('Print bill for table T2');
+    icon.click(); flushMicrotasks(); mounted.detectChanges();
+    expect(root.querySelector('app-quick-bill')?.textContent).toContain('Bill · Table T2');
+    TestBed.inject(HttpTestingController).expectOne(r => r.url.endsWith('/billing/sessions/s-2/bill-request'));
+    discardPeriodicTasks();
+  }));
+
+  it('closes the bill window and says so on the floor once it is printed', fakeAsync(() => {
+    const root = mount([running], cashier);
+    (root.querySelector('[data-action="print-bill"]') as HTMLButtonElement).click(); flushMicrotasks(); mounted.detectChanges();
+    mounted.componentInstance.billPrinted(mounted.componentInstance.printOrder()!); flushMicrotasks(); mounted.detectChanges();
+    expect(root.querySelector('app-quick-bill')).toBeNull();
+    expect(root.textContent).toContain('Table T2: bill sent to the printer.');
+    discardPeriodicTasks();
+  }));
+
+  it('hides Print bill from staff who cannot make bills, and once the bill is printed', fakeAsync(() => {
+    expect(mount([running], all).querySelector('[data-action="print-bill"]')).toBeNull();
+    TestBed.resetTestingModule();
+    expect(mount([billed], cashier, true).querySelector('[data-action="print-bill"]')).toBeNull();
     discardPeriodicTasks();
   }));
 });

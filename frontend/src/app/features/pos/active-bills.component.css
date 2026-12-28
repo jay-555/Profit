@@ -23,6 +23,8 @@
   text-decoration: none; text-align: center;
 }
 .active-bills button[aria-pressed=true], .active-bill a:hover { background: var(--accent-tint); border-color: var(--accent-primary); }
+
+.bill-row-actions { display: grid; gap: 6px; }
 .bill-state { justify-self: start; padding: 4px 8px; border-radius: 6px; background: var(--accent-tint); color: var(--accent-ink); }
 .bill-state[data-due=true] { color: #6b4519; background: #faeedb; }
 .channel-alert { padding: 10px 12px; border-radius: 10px; background: #fff0d1; color: #8a5200; font-weight: 700; }
@@ -90,6 +92,6 @@
 }
 @media(max-width: 600px) {
   .active-bill { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
-  .active-bill a { grid-column: 2; }
+  .active-bill .bill-row-actions { grid-column: 2; }
   .bill-line { flex-wrap: wrap; }
 }
