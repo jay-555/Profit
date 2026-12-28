@@ -19,7 +19,7 @@ public sealed class AuditCoverageTests
         "AuditLog.RestaurantExport", "AuditLog.PlatformExport", "AuditLog.RestaurantCheck", "AuditLog.PlatformCheck",
         "SignIns.Record", "SignIns.Failed", "SignIns.SignOutEverywhere", "SecondStep.Set",
         "StaffPin.ChangeCode", "StaffPin.Save", "StaffPin.RemoveDevice", "StaffPin.AddDeviceCode", "StaffPin.SignIn",
-        "StaffPin.ChangeMyPin", "StaffPin.SignOutStaff", "StaffPin.SignOutEverywhere",
+        "StaffPin.ChangeMyPin", "StaffPin.SignOutStaff", "StaffPin.Unlock", "StaffPin.SignOutEverywhere",
         "Till.Create", "Till.Update", "Till.Remove", "Till.SignIn",
         "TenantMembers.AddMember", "TenantMembers.UpdateMember", "TenantMembers.RemoveMember",
         "TenantRoles.Create", "TenantRoles.Edit", "TenantRoles.Delete", "TenantRoles.SetOverride",

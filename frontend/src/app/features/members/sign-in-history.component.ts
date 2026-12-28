@@ -14,14 +14,15 @@ interface Entry {
 const WHAT: Record<string, string> = {
   signed_in: 'Signed in',
   wrong_pin: 'Wrong PIN',
-  locked: 'Locked for 15 minutes',
+  locked: 'PIN locked after wrong tries',
   approval_wrong: 'Wrong PIN at an approval',
-  approval_locked: 'Approvals locked for 15 minutes',
+  approval_locked: 'Approvals locked after wrong tries',
   signed_out_everywhere: 'Signed out everywhere',
   signed_out: 'Signed out everywhere',
   pin_registered: 'PIN account created',
   pin_reset: 'PIN reset',
   pin_changed: 'Changed their PIN',
+  pin_unlocked: 'PIN unlocked',
   device_removed: 'Device removed',
   device_code_issued: 'New device code issued',
   code_changed: 'Employee ID changed'

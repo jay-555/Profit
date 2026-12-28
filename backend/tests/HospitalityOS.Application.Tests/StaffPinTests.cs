@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using HospitalityOS.Api.Authorization;
 using HospitalityOS.Api.Controllers;
 using HospitalityOS.Application.Abstractions.Authentication;
 using HospitalityOS.Application.Services;
@@ -17,7 +18,9 @@ public class StaffPinTests
     [InlineData("12345 ",false)]
     [InlineData("12345a",false)]
     [InlineData("",false)]
-    public void Pin_is_exactly_six_digits_and_email_is_optional(string pin,bool expected)
+    [InlineData("0123",true)]
+    [InlineData("123",false)]
+    public void Pin_is_four_or_six_digits_and_email_is_optional(string pin,bool expected)
     {
         var create=new StaffPinController.Provision {Pin=pin};
         var login=new StaffPinController.Login {EmployeeId="EMP0000ABCDEF",Pin=pin,Device="test"};
@@ -41,7 +44,15 @@ public class StaffPinTests
     [InlineData("054321",false)]
     [InlineData("112244",false)]
     [InlineData("482915",false)]
-    public void Easy_pins_are_recognised(string pin,bool easy)=>Assert.Equal(easy,StaffPinController.IsEasyPin(pin));
+    [InlineData("1111",true)]
+    [InlineData("1212",true)]
+    [InlineData("1234",true)]
+    [InlineData("8901",true)]
+    [InlineData("4321",true)]
+    [InlineData("1122",true)]
+    [InlineData("1221",false)]
+    [InlineData("4829",false)]
+    public void Easy_pins_are_recognised(string pin,bool easy)=>Assert.Equal(easy,PinPolicy.IsEasy(pin));
 
     [Theory]
     [InlineData("waiter","W01,W03","W04")]
@@ -75,6 +86,21 @@ public class StaffPinTests
         Assert.IsType<ForbidResult>(await controller.Save(request,default));
         request.MemberId=Guid.NewGuid();
         Assert.IsType<ForbidResult>(await controller.Save(request,default));
+    }
+
+    [Theory]
+    [InlineData("cashier")]
+    [InlineData("manager")]
+    [InlineData("accountant")]
+    public async Task Roles_that_handle_money_or_approvals_need_six_digits(string role)
+    {
+        var context=new TenantContext();
+        context.SetTenant(Guid.NewGuid(),"Demo","demo","admin");
+        context.SetEffectivePermissions(RolePermissions.GetPermissionsForRole("admin"));
+        var controller=new StaffPinController(null!,context,new Actor(Guid.NewGuid()),null!);
+        var result=Assert.IsType<ObjectResult>(await controller.Save(new StaffPinController.Provision { Pin="0123", Name="Asha", Role=role },default));
+        Assert.Equal(400,result.StatusCode);
+        Assert.Contains("6-digit",Assert.IsType<ProblemDetails>(result.Value).Detail);
     }
 
     [Fact]

@@ -5,6 +5,8 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 import { environment } from '../../../environments/environment';
 import { StaffPinComponent } from './staff-pin.component';
 
+const unlocked = { pinDigits: 4, lockedMinutes: 0, approvalsLocked: false };
+
 describe('Staff PIN registration dialog', () => {
   let fixture: ComponentFixture<StaffPinComponent>;
   let http: HttpTestingController;
@@ -87,7 +89,7 @@ describe('Staff PIN registration dialog', () => {
   });
 
   it('changes an employee ID and reloads the list', async () => {
-    fixture.componentInstance.rename({ memberId: 'm1', employeeId: 'W01', name: 'Ravi', role: 'waiter', active: true, temporary: false, email: null });
+    fixture.componentInstance.rename({ memberId: 'm1', employeeId: 'W01', name: 'Ravi', role: 'waiter', active: true, temporary: false, email: null, ...unlocked });
     fixture.componentInstance.newCode = 'RAVI';
     const pending = fixture.componentInstance.changeCode();
     const request = http.expectOne(environment.apiBaseUrl + '/staff-pin/m1/code');
@@ -100,9 +102,31 @@ describe('Staff PIN registration dialog', () => {
     expect(fixture.componentInstance.renaming).toBeNull();
   });
 
+  it('asks for 4 digits for waiters and kitchen staff and 6 for everyone else', async () => {
+    fixture.componentInstance.openRegister();
+    for (const [role, digits] of [['waiter', 4], ['kitchen_staff', 4], ['cashier', 6], ['manager', 6], ['accountant', 6]] as const) {
+      expect(fixture.componentInstance.pinDigits(role)).toBe(digits);
+    }
+  });
+
+  it('shows who is locked and unlocks them', async () => {
+    const ravi = { memberId: 'm1', employeeId: 'W01', name: 'Ravi', role: 'waiter', active: true, temporary: false, email: null, ...unlocked };
+    fixture.componentInstance.rows.set([{ ...ravi, lockedMinutes: -1 }]);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('article').textContent).toContain('until you unlock it');
+    const button = [...fixture.nativeElement.querySelectorAll('article button')].find(b => b.textContent.trim() === 'Unlock') as HTMLButtonElement;
+    button.click();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin/m1/unlock').flush(null, { status: 204, statusText: 'No Content' });
+    await new Promise(resolve => setTimeout(resolve));
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([ravi]);
+    await new Promise(resolve => setTimeout(resolve));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('article').textContent).not.toContain('Unlock');
+  });
+
   it('lists a person’s devices, removes one and issues a code for another', async () => {
     const base = environment.apiBaseUrl + '/staff-pin/m1';
-    const person = { memberId: 'm1', employeeId: 'W01', name: 'Ravi', role: 'waiter', active: true, temporary: false, email: null };
+    const person = { memberId: 'm1', employeeId: 'W01', name: 'Ravi', role: 'waiter', active: true, temporary: false, email: null, ...unlocked };
     const shown = fixture.componentInstance.showDevices(person);
     const phone = { id: 'd1', label: 'Chrome on Android', addedAt: '2026-12-01T10:00:00Z', lastUsedAt: null, signedIn: true };
     http.expectOne(base + '/devices').flush([phone]);
@@ -159,7 +183,7 @@ describe('Staff PIN registration dialog', () => {
     fixture.detectChanges();
     http.expectOne(environment.apiBaseUrl + '/staff-pin/roles').flush([{ id: 'waiter', label: 'Waiter' }]);
     http.expectOne(environment.apiBaseUrl + '/staff-pin').flush(
-      [{ memberId: 'm1', employeeId: 'W01', name: 'Ravi', role: 'waiter', active: true, temporary: false, email: null }]);
+      [{ memberId: 'm1', employeeId: 'W01', name: 'Ravi', role: 'waiter', active: true, temporary: false, email: null, ...unlocked }]);
     await fixture.whenStable();
     fixture.detectChanges();
     const buttons = [...fixture.nativeElement.querySelectorAll('article button')].map(button => (button as HTMLElement).textContent?.trim());

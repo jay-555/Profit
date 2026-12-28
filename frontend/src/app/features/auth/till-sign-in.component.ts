@@ -38,12 +38,12 @@ import { TenantService } from '../../core/tenant/tenant.service';
                 <label class="auth-field">Setup code<input class="auth-input" name="setupCode" required autocomplete="off" [(ngModel)]="setupCode"/></label>
               }
               <label class="auth-field">{{ chosen.firstSignIn ? 'Temporary PIN' : 'PIN' }}
-                <input #pinInput class="auth-input pin" name="pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required autocomplete="off"
+                <input #pinInput class="auth-input pin" name="pin" type="password" inputmode="numeric" [attr.maxlength]="chosen.pinDigits" [pattern]="'[0-9]{'+chosen.pinDigits+'}'" required autocomplete="off"
                   [ngModel]="pin" (ngModelChange)="typed($event)" [disabled]="busy()"/>
               </label>
-              @if (chosen.firstSignIn) {
-                <label class="auth-field">Choose your own six-digit PIN
-                  <input class="auth-input pin" name="newPin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required autocomplete="off" [(ngModel)]="newPin"/>
+              @if (chosen.newPinDigits; as digits) {
+                <label class="auth-field">Choose your own {{ digits }}-digit PIN
+                  <input class="auth-input pin" name="newPin" type="password" inputmode="numeric" [attr.maxlength]="digits" [pattern]="'[0-9]{'+digits+'}'" required autocomplete="off" [(ngModel)]="newPin"/>
                 </label>
                 <button type="submit" class="auth-primary" [disabled]="busy() || !form.valid">{{ busy() ? 'Signing in...' : 'Sign in' }}</button>
               }
@@ -107,10 +107,11 @@ export class TillSignInComponent implements OnInit {
     this.person.set(person);
   }
 
-  /** An ordinary sign-in needs no button: the sixth digit is enough. */
+  /** An ordinary sign-in needs no button: the last digit is enough. */
   typed(value: string): void {
     this.pin = value;
-    if (/^[0-9]{6}$/.test(value) && !this.person()?.firstSignIn) void this.signIn();
+    const person = this.person();
+    if (person && !person.newPinDigits && /^[0-9]+$/.test(value) && value.length === person.pinDigits) void this.signIn();
   }
 
   async signIn(): Promise<void> {
@@ -122,7 +123,7 @@ export class TillSignInComponent implements OnInit {
       const session = await this.tills.signIn({
         memberId: person.memberId, pin: this.pin,
         setupCode: person.firstSignIn ? this.setupCode.trim().toUpperCase() : null,
-        newPin: person.firstSignIn ? this.newPin : null
+        newPin: person.newPinDigits ? this.newPin : null
       });
       this.pin = this.newPin = this.setupCode = '';
       this.auth.signInAtTill(session, this.screen()!.outletId);

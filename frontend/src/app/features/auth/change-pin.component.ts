@@ -21,14 +21,14 @@ import { environment } from '../../../environments/environment';
     <dialog #dialog aria-labelledby="change-pin-title" (cancel)="close($event)">
       <h2 id="change-pin-title">Change my PIN</h2>
       @if (done()) {
-        <p role="status">Your PIN is changed. Use the new one next time you sign in.</p>
+        <p role="status">Your PIN is changed. Use the new one next time you sign in. Your other devices are signed out.</p>
         <div class="book-actions"><button type="button" class="book-primary" (click)="close()">Done</button></div>
       } @else {
         @if (error()) { <p role="alert" class="desk-alert is-error">{{ error() }}</p> }
         <form #form="ngForm" aria-label="Change my PIN" (ngSubmit)="form.valid && save()">
-          <label>Current PIN<input class="desk-input" type="password" inputmode="numeric" autocomplete="current-password" name="currentPin" required pattern="[0-9]{6}" maxlength="6" [(ngModel)]="currentPin" [disabled]="busy()"/></label>
-          <label>New six-digit PIN<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" name="newPin" required pattern="[0-9]{6}" maxlength="6" [(ngModel)]="newPin" [disabled]="busy()"/></label>
-          <label>New PIN again<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" name="repeatPin" required pattern="[0-9]{6}" maxlength="6" [(ngModel)]="repeatPin" [disabled]="busy()"/></label>
+          <label>Current PIN<input class="desk-input" type="password" inputmode="numeric" autocomplete="current-password" name="currentPin" required pattern="[0-9]{4}|[0-9]{6}" maxlength="6" [(ngModel)]="currentPin" [disabled]="busy()"/></label>
+          <label>New {{ digits() }}-digit PIN<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" name="newPin" required [pattern]="'[0-9]{'+digits()+'}'" [attr.maxlength]="digits()" [(ngModel)]="newPin" [disabled]="busy()"/></label>
+          <label>New PIN again<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" name="repeatPin" required [pattern]="'[0-9]{'+digits()+'}'" [attr.maxlength]="digits()" [(ngModel)]="repeatPin" [disabled]="busy()"/></label>
           <div class="book-actions">
             <button type="button" [disabled]="busy()" (click)="close()">Cancel</button>
             <button type="submit" class="book-primary" [disabled]="busy() || !form.valid">{{ busy() ? 'Saving…' : 'Change PIN' }}</button>
@@ -44,6 +44,7 @@ export class ChangePinComponent implements AfterViewInit {
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
   readonly busy = signal(false);
   readonly done = signal(false);
+  readonly digits = signal(6);
   readonly error = signal('');
   currentPin = '';
   newPin = '';
@@ -51,6 +52,8 @@ export class ChangePinComponent implements AfterViewInit {
 
   ngAfterViewInit(): void {
     this.dialog().nativeElement.showModal();
+    void firstValueFrom(this.http.get<{ digits: number }>(environment.apiBaseUrl + '/staff-pin/my-pin'))
+      .then(rule => this.digits.set(rule.digits)).catch(error => this.error.set(extractApiErrorMessage(error)));
   }
 
   close(event?: Event): void {

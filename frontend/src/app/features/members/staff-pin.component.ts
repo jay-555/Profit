@@ -7,7 +7,9 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { environment } from '../../../environments/environment';
 
-interface Staff { memberId:string; employeeId:string; name:string; role:string; active:boolean; temporary:boolean; email:string|null }
+interface Staff { memberId:string; employeeId:string; name:string; role:string; active:boolean; temporary:boolean; email:string|null;
+  /** PIN length their role needs. lockedMinutes is -1 when someone has to unlock them. */
+  pinDigits:number; lockedMinutes:number; approvalsLocked:boolean }
 interface Setup { employeeId:string; setupCode:string }
 interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|null; signedIn:boolean }
 
@@ -21,6 +23,7 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
     article div,.setup {display:grid;gap:.4rem;overflow-wrap:anywhere}
     .setup {background:var(--accent-tint);padding:1rem;border-radius:var(--radius-md)}
     code {font-size:1.1rem;user-select:all}
+    .locked {color:var(--status-danger-ink);font-weight:600}
     button {min-height:44px}
     dialog {box-sizing:border-box;width:min(100% - 28px,32rem);max-height:calc(100dvh - 32px);margin:auto;padding:0;border:1px solid var(--border-hairline);border-radius:var(--radius-lg,16px);background:var(--bg-surface);color:var(--ink-primary)}
     dialog::backdrop {background:rgb(16 28 24 / 54%)}
@@ -60,7 +63,7 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
             } @else {
               <p class="book-note">A short employee ID such as W04 is assigned when you save.</p>
             }
-            <label>Temporary PIN · 6 digits<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" required name="pin" pattern="[0-9]{6}" maxlength="6" [(ngModel)]="pin" [disabled]="busy()"/></label>
+            <label>Temporary PIN · {{pinDigits(role)}} digits<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" required name="pin" [pattern]="'[0-9]{'+pinDigits(role)+'}'" [attr.maxlength]="pinDigits(role)" [(ngModel)]="pin" [disabled]="busy()"/></label>
             <div class="book-actions">
               <button type="button" [disabled]="busy()" (click)="close()">Cancel</button>
               <button type="submit" class="book-primary" [disabled]="busy() || !form.valid">{{busy()?'Saving…':'Create PIN account'}}</button>
@@ -76,7 +79,7 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
           <h2>Reset PIN for {{reset.name}} · {{reset.employeeId}}</h2>
           <p class="book-note">This signs them out everywhere and removes their paired devices.</p>
           <form #resetForm="ngForm" aria-label="Reset PIN" (ngSubmit)="resetForm.valid && save()">
-            <label>Temporary PIN · 6 digits<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" required name="resetPin" pattern="[0-9]{6}" maxlength="6" [(ngModel)]="pin" [disabled]="busy()"/></label>
+            <label>Temporary PIN · {{reset.pinDigits}} digits<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" required name="resetPin" [pattern]="'[0-9]{'+reset.pinDigits+'}'" [attr.maxlength]="reset.pinDigits" [(ngModel)]="pin" [disabled]="busy()"/></label>
             <div class="book-actions">
               <button type="button" [disabled]="busy()" (click)="edit(null)">Cancel</button>
               <button type="submit" class="book-primary" [disabled]="busy() || !resetForm.valid">{{busy()?'Saving…':'Confirm PIN reset'}}</button>
@@ -137,8 +140,10 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
         @if(!canManage()){<p class="book-note">You can reset PINs for waiters, cashiers and kitchen staff who work only at your outlets.</p>}
         @for(s of rows();track s.memberId){
           <article><div><strong>{{s.name}} · {{s.employeeId}}</strong>
-            <span>{{s.role}} · {{!s.active?'Inactive':s.temporary?'Awaiting first sign-in':'Paired'}} {{s.email}}</span></div>
+            <span>{{s.role}} · {{!s.active?'Inactive':s.temporary?'Awaiting first sign-in':'Paired'}} {{s.email}}</span>
+            @if(lockText(s);as lock){<span class="locked">{{lock}}</span>}</div>
             <span class="book-actions">
+              @if(lockText(s)){<button type="button" [disabled]="busy() || !!setup()" (click)="unlock(s)">Unlock</button>}
               @if(canManage()){<button type="button" [disabled]="busy() || !!setup()" (click)="rename(s)">Change ID</button>}
               <button type="button" [disabled]="busy() || !!setup()" (click)="showDevices(s)">Devices</button>
               <button class="book-primary" [disabled]="!s.active || busy() || !!setup()" (click)="edit(s)">Reset PIN</button>
@@ -255,6 +260,23 @@ export class StaffPinComponent implements OnInit {
     try {
       await firstValueFrom(this.http.delete(this.api+'/'+person.memberId+'/devices/'+device.id));
       await this.loadDevices(person);
+    } catch(e){this.error.set(extractApiErrorMessage(e));}
+    finally{this.busy.set(false);}
+  }
+  /** Waiters and kitchen staff have short PINs. The server has the same rule and the last word. */
+  pinDigits(role:string){return role==='waiter' || role==='kitchen_staff'?4:6;}
+  lockText(person:Staff){
+    const minutes=person.lockedMinutes;
+    if(minutes<0)return 'PIN locked after too many wrong tries, until you unlock it';
+    if(minutes>0)return `PIN locked after wrong tries, for ${minutes} more minute${minutes===1?'':'s'}`;
+    return person.approvalsLocked?'Approvals locked after wrong tries':'';
+  }
+  async unlock(person:Staff){
+    if(this.busy())return;
+    this.busy.set(true);this.error.set('');
+    try {
+      await firstValueFrom(this.http.post(this.api+'/'+person.memberId+'/unlock',{}));
+      await this.loadDirectory();
     } catch(e){this.error.set(extractApiErrorMessage(e));}
     finally{this.busy.set(false);}
   }

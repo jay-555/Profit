@@ -5,7 +5,11 @@ import { environment } from '../../../environments/environment';
 
 /** What this computer remembers once an owner or manager has set it up as a till. */
 export interface StoredTill { id: string; token: string; outletId: string; name: string; idleMinutes: number; }
-export interface TillPerson { memberId: string; name: string; firstSignIn: boolean; }
+export interface TillPerson { memberId: string; name: string; firstSignIn: boolean;
+  /** Length of the PIN they have now, so the last digit signs them in. */
+  pinDigits: number;
+  /** Set when they must choose a PIN to sign in: how long it has to be. */
+  newPinDigits: number | null; }
 export interface TillScreen {
   id: string; name: string; outletId: string; outletName: string; restaurantName: string; idleMinutes: number; staff: TillPerson[];
 }

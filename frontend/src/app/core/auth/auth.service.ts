@@ -119,6 +119,7 @@ export class AuthService {
   }
 
   private signedInByEmail(session: Session | null): AuthActionResult {
+    this.startTillClock();
     this.clearStaff();
     this.applySession(session);
     forgetEmployeeId();
@@ -168,6 +169,7 @@ export class AuthService {
       environment.apiBaseUrl+'/staff-pin/login',{employeeId,pin,device,newPin:newPin || null,...(otherDevices.length ? {otherDevices} : {})}));
     rememberDevice(employeeId,result.device);
     const staff={employeeId,token:result.token,userId:result.userId};
+    this.startTillClock();
     localStorage.setItem(this.staffKey,JSON.stringify(staff));
     this.applyStaff(staff);
     rememberEmployeeId(employeeId);
@@ -178,8 +180,13 @@ export class AuthService {
   signInAtTill(session: {token:string; userId:string; employeeId:string}, outletId: string): void {
     const staff = {...session, tillOutletId: outletId};
     localStorage.setItem(this.staffKey, JSON.stringify(staff));
-    localStorage.setItem(TILL_ACTIVE_KEY, String(Date.now()));
+    this.startTillClock();
     this.applyStaff(staff);
+  }
+
+  /** On a till that stood idle, a fresh sign-in must not be locked straight away by the last person's clock. */
+  private startTillClock(): void {
+    try { localStorage.setItem(TILL_ACTIVE_KEY, String(Date.now())); } catch { /* The till still locks by this tab's clock. */ }
   }
 
   async logout(redirectTo = '/login'): Promise<void> {

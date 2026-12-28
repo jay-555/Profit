@@ -35,7 +35,8 @@
     "20261231000004_audit_seals_and_export.sql",
     "20261231000005_limited_app_login.sql",
     "20261231000006_notifications.sql",
-    "20261231000007_menu_extras.sql"
+    "20261231000007_menu_extras.sql",
+    "20261231000008_pin_length.sql"
   ],
   "stages": [
     {

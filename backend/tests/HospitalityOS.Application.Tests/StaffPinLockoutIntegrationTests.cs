@@ -57,6 +57,40 @@ public sealed class StaffPinLockoutIntegrationTests
 
         for(var i=0;i<5;i++)Assert.IsType<ObjectResult>(await SignIn("000000",device));
         Assert.Equal(true,await Locked());
-        Assert.IsType<ObjectResult>(await SignIn("482915",device));
+        string Detail(IActionResult result)=>Assert.IsType<ProblemDetails>(Assert.IsType<ObjectResult>(result).Value).Detail!;
+        Assert.Contains("Try again in 15 minutes",Detail(await SignIn("482915",device)));
+
+        // A new PIN typed by someone who already has one is refused, not quietly dropped.
+        async Task LockRunsOut()=>await Sql("UPDATE hospitality_private.staff_pin SET locked_until=now()-interval '1 second' WHERE employee_id=@id",("id",employee));
+        await LockRunsOut();
+        Assert.Contains("already have your own PIN",Detail(await SignIn("482915",device,"591738")));
+        Assert.IsType<OkObjectResult>(await SignIn("482915",device));
+
+        // Six digits: 15 minutes at five, an hour at ten, then someone has to unlock it.
+        async Task<string> Wrong(int times){var last="";for(var i=0;i<times;i++)last=Detail(await SignIn("000000",device));return last;}
+        Assert.Contains("One more",await Wrong(4));
+        Assert.Contains("15 minutes",await Wrong(1));await LockRunsOut();
+        Assert.Contains("60 minutes",await Wrong(5));await LockRunsOut();
+        Assert.Contains("unlock",await Wrong(5));
+        Assert.Contains("Ask your manager",Detail(await SignIn("482915",device)));
+        async Task Unlock()=>await Sql("UPDATE hospitality_private.staff_pin SET locked_until=NULL,failures=0 WHERE employee_id=@id",("id",employee));
+
+        // Four digits: stopped at ten.
+        await Unlock();
+        await Sql("UPDATE hospitality_private.staff_pin SET pin_length=4,pin_hash=@pin WHERE employee_id=@id",
+            ("id",employee),("pin",new PasswordHasher<string>().HashPassword("","4829")));
+        await Wrong(5);await LockRunsOut();
+        Assert.Contains("Ask your manager",await Wrong(5));
+        await Unlock();
+        Assert.IsType<OkObjectResult>(await SignIn("4829",device));
+
+        // A waiter who becomes a cashier chooses a longer PIN at the next sign-in, on the same device.
+        await Sql("UPDATE public.tenant_members SET role='cashier' WHERE user_id=@user",("user",user));
+        var ask=Assert.IsType<ProblemDetails>(Assert.IsType<ObjectResult>(await SignIn("4829",device)).Value);
+        Assert.Equal(6,ask.Extensions["newPinDigits"]);
+        Assert.IsType<ObjectResult>(await SignIn("4829",device,"5917"));
+        Assert.IsType<OkObjectResult>(await SignIn("4829",device,"591738"));
+        Assert.IsType<OkObjectResult>(await SignIn("591738",device));
+        Assert.Equal(6,await Sql("SELECT pin_length FROM hospitality_private.staff_pin WHERE employee_id=@id",("id",employee)));
     }
 }
