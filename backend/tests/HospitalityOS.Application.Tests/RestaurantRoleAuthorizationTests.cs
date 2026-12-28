@@ -26,7 +26,10 @@ public sealed class RestaurantRoleAuthorizationTests
     [InlineData(AppRoles.Accountant, Permissions.BillingRead, true)]
     [InlineData(AppRoles.Accountant, Permissions.PaymentsCollect, false)]
     [InlineData(AppRoles.Manager, Permissions.MembersManage, false)]
-    [InlineData(AppRoles.Manager, Permissions.BillingCheckout, false)]
+    [InlineData(AppRoles.Manager, Permissions.BillingCheckout, true)]
+    [InlineData(AppRoles.Manager, Permissions.PaymentsCollect, true)]
+    [InlineData(AppRoles.Manager, Permissions.BillingSettle, true)]
+    [InlineData(AppRoles.Manager, Permissions.TenantManage, false)]
     public async Task Effective_role_grants_control_api_authorization(string role, string permission, bool allowed)
     {
         var tenant = new TenantContext();

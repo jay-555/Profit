@@ -258,6 +258,7 @@
         @if (canBill() && !newOrder()) {
           <div class="tk-actions">
             @if (canPrintBill()) { <button type="button" class="tk-bill" data-action="print-bill" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="openPrint()">Print bill</button> }
+            @if (canSettleBill()) { <button type="button" class="tk-bill" data-action="quick-settle" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="openPrint(true)">Settle</button> }
             <button type="button" class="tk-bill" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="billOpen.set(true)">Bill</button>
           </div>
         }

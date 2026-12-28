@@ -35,7 +35,7 @@ describe('Floor tiles open the ticket', () => {
       { provide: TenantService, useValue: { activeTenant: signal({ tenantId: tenant }), accessRevision: signal(0) } },
       { provide: OutletSelectionService, useValue: { selected: signal({ id: outlet, tenantId: tenant, name: 'Outlet', isActive: true }), selectionRevision: signal(0), registerBlocker: () => () => {} } },
       { provide: AuthService, useValue: { user: signal({ id: 'user' }) } },
-      { provide: PermissionService, useValue: { hasPermission: (p: string) => grants.includes(p), hasAllPermissions: (ps: string[]) => ps.every(p => grants.includes(p)) } },
+      { provide: PermissionService, useValue: { hasPermission: (p: string) => grants.includes(p), hasAllPermissions: (ps: string[]) => ps.every(p => grants.includes(p)), permissions: () => grants } },
       { provide: LiveTablesService, useValue: api }, { provide: OrdersService, useValue: orders }] });
     TestBed.overrideComponent(LiveTablesComponent, { set: { providers: [{ provide: LiveTablesRealtimeService, useValue: { state: signal('subscribed'), connect: () => () => {} } }, WaiterSessionOpening, WaiterSessionRetrieval] } });
     const fixture = TestBed.createComponent(LiveTablesComponent);
@@ -167,6 +167,35 @@ describe('Floor tiles open the ticket', () => {
     expect(mount([running], all).querySelector('[data-action="print-bill"]')).toBeNull();
     TestBed.resetTestingModule();
     expect(mount([billed], cashier, true).querySelector('[data-action="print-bill"]')).toBeNull();
+    discardPeriodicTasks();
+  }));
+
+  const settler = [...cashier, 'payments:collect', 'billing:settle'];
+
+  it('puts Settle on a Bill printed table, opens the bill over the floor and says when it is settled', fakeAsync(() => {
+    const root = mount([billed], settler, true);
+    const button = root.querySelector('[data-action="quick-settle"]') as HTMLButtonElement;
+    expect(button.getAttribute('aria-label')).toBe('Settle bill for table T7');
+    button.click(); flushMicrotasks(); mounted.detectChanges();
+    const order = mounted.componentInstance.printOrder()!;
+    expect(order).toEqual(jasmine.objectContaining({ sessionId: 's-7', tableId: 't-bill', settle: true }));
+    mounted.componentInstance.billPaid(order); flushMicrotasks(); mounted.detectChanges();
+    expect(root.querySelector('app-quick-bill')).toBeNull();
+    expect(root.textContent).toContain('Table T7: bill settled.');
+    discardPeriodicTasks();
+  }));
+
+  it('hides Settle on running tables and from staff who cannot close bills', fakeAsync(() => {
+    expect(mount([running], settler).querySelector('[data-action="quick-settle"]')).toBeNull();
+    TestBed.resetTestingModule();
+    expect(mount([billed], [...cashier, 'payments:collect'], true).querySelector('[data-action="quick-settle"]')).toBeNull();
+    discardPeriodicTasks();
+  }));
+
+  it('offers Print bill once every KOT is served', fakeAsync(() => {
+    mount([running], cashier);
+    const served = { sessionId: 's-2', currency: 'INR', draftCount: 0, confirmedCount: 1, cancelledCount: 0, completedCount: 0, draftSubtotal: 0, confirmedSubtotal: 100, sentCount: 1, servedCount: 1 };
+    expect(mounted.componentInstance.canPrint(served as never)).toBeTrue();
     discardPeriodicTasks();
   }));
 });

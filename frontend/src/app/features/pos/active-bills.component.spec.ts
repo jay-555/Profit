@@ -49,7 +49,7 @@ describe('Active bills', () => {
         { provide: AuthService, useValue: { user: () => ({ id: 'cashier' }) } },
         { provide: OrdersService, useValue: api },
         { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: { name: 'Kavya', phone: '98765 11234' } }) } },
-        { provide: PermissionService, useValue: { hasPermission: () => true, hasAllPermissions: () => true } },
+        { provide: PermissionService, useValue: { hasPermission: () => true, hasAllPermissions: () => true, permissions: () => [] } },
         { provide: ChannelOrdersService, useValue: { list: () => of({ orders: [], simulatedFeed: true }), simulate: () => of({}), mapItem: () => of({}), accept: () => of({}), reject: () => of({}), ready: () => of({}), menuItems: () => of([]) } }
       ]
     }).overrideComponent(ActiveBillsComponent, {set: {providers: [
@@ -129,7 +129,7 @@ describe('Active bills', () => {
     fixture.componentInstance.filter(true);
     await render();
     expect(fixture.nativeElement.textContent).toContain('To collect');
-    expect(fixture.nativeElement.textContent).toContain('Continue payment');
+    expect(fixture.nativeElement.textContent).toContain('Settle');
     const pay: HTMLAnchorElement = fixture.nativeElement.querySelector('a[href*="/ticket/session/session-1"]');
     expect(pay.getAttribute('href')).toContain('bill=1');
     expect(api.activeBills).toHaveBeenCalledWith(scope, '', true, null);
@@ -143,7 +143,7 @@ describe('Active bills', () => {
     fixture.componentInstance.refresh();
     await render();
     expect(fixture.nativeElement.textContent).toContain('Partially paid');
-    expect(fixture.nativeElement.textContent).toContain('Continue payment');
+    expect(fixture.nativeElement.textContent).toContain('Settle');
   });
 
   it('filters takeaway bills and shows the selected bill panel', async () => {
@@ -299,7 +299,7 @@ describe('Active bills', () => {
         { provide: AuthService, useValue: { user: () => ({ id: 'cashier' }) } },
         { provide: OrdersService, useValue: api },
         { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: null }) } },
-        { provide: PermissionService, useValue: { hasPermission: (key: string) => key !== 'orders:cancel', hasAllPermissions: () => true } },
+        { provide: PermissionService, useValue: { hasPermission: (key: string) => key !== 'orders:cancel', hasAllPermissions: () => true, permissions: () => [] } },
         { provide: ChannelOrdersService, useValue: { list: () => of({ orders: [], simulatedFeed: false }), simulate: () => of({}), mapItem: () => of({}), accept: () => of({}), reject: () => of({}), ready: () => of({}), menuItems: () => of([]) } }
       ]
     }).compileComponents();
@@ -335,7 +335,7 @@ describe('Active bills', () => {
         { provide: AuthService, useValue: { user: () => ({ id: 'cashier' }) } },
         { provide: OrdersService, useValue: api },
         { provide: LiveTablesService, useValue: { get: () => of([]), groupChange: () => of(undefined), readSessionCustomer: () => of({ customer: null }) } },
-        { provide: PermissionService, useValue: { hasPermission: () => true, hasAllPermissions: () => true } },
+        { provide: PermissionService, useValue: { hasPermission: () => true, hasAllPermissions: () => true, permissions: () => [] } },
         { provide: ChannelOrdersService, useValue: { list: () => of({ orders: [incoming], simulatedFeed: true }), simulate: () => of(incoming), mapItem: () => of(incoming), accept: () => of(incoming), reject: () => of(incoming), ready: () => of(incoming), menuItems: () => of([{ id: 'dish', name: 'Paneer' }]) } }
       ]
     }).compileComponents();
@@ -404,5 +404,26 @@ describe('Active bills', () => {
     expect(printButton()!.textContent).toContain('Reprint');
     await show({ status: 'draft' });
     expect(printButton()).toBeNull();
+  });
+
+  const settleButton = () => fixture.nativeElement.querySelector('.active-bill [data-action="quick-settle"]') as HTMLButtonElement | null;
+
+  it('settles a printed bill from its row, then says so', async () => {
+    const navigate = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    await show({ status: 'payment-due', invoiceNumber: 'B-1' });
+    settleButton()!.click(); fixture.detectChanges();
+    const order = fixture.componentInstance.printOrder()!;
+    expect(order.settle).toBeTrue();
+    expect(navigate).not.toHaveBeenCalled();
+    fixture.componentInstance.billPaid(order); fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-quick-bill')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('bill settled.');
+  });
+
+  it('keeps Continue payment for staff who cannot close bills', async () => {
+    spyOn(TestBed.inject(PermissionService), 'hasAllPermissions').and.returnValue(false);
+    await show({ status: 'payment-due', invoiceNumber: 'B-1' });
+    expect(settleButton()).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Continue payment');
   });
 });

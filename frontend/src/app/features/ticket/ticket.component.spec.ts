@@ -38,7 +38,7 @@ describe('Table ticket screen', () => {
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: GuestOrdersService, useValue: { enabled: () => false, canDecide: () => false, orders: () => [] } },
         { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ sessionId: 's1' }), queryParamMap: convertToParamMap(query) }, paramMap: of(convertToParamMap({ sessionId: 's1' })), queryParamMap: of(convertToParamMap(query)) } },
-        { provide: PermissionService, useValue: { hasAllPermissions: (p: string[]) => p.every(x => grants().includes(x)), hasPermission: (p: string) => grants().includes(p) } },
+        { provide: PermissionService, useValue: { hasAllPermissions: (p: string[]) => p.every(x => grants().includes(x)), hasPermission: (p: string) => grants().includes(p), permissions: () => grants() } },
         { provide: TenantService, useValue: { activeTenant: () => ({ tenantId: 't' }) } },
         { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'o', tenantId: 't', isActive: true }) } },
         { provide: AuthService, useValue: { user: () => ({ id: 'u' }) } },
@@ -616,5 +616,20 @@ describe('Table ticket screen', () => {
     await open('served');
     expect(button('Bill')).toBeTruthy();
     expect(button('Print bill')).toBeUndefined();
+  });
+
+  it('offers Settle to staff who may take payment and close the bill', async () => {
+    grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
+    await open('served');
+    button('Settle')!.click(); fixture.detectChanges();
+    http.expectOne(r => r.url.endsWith('/billing/sessions/s1/bill-request'));
+    expect(fixture.componentInstance.printOrder()).toEqual(jasmine.objectContaining({ sessionId: 's1', tableId: 'x', settle: true }));
+  });
+
+  it('hides Settle from staff who can print but not close bills', async () => {
+    grants.set([...grants(), 'billing:checkout', 'payments:collect']);
+    await open('served');
+    expect(button('Print bill')).toBeTruthy();
+    expect(button('Settle')).toBeUndefined();
   });
 });

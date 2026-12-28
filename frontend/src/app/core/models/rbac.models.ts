@@ -166,6 +166,9 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     'kot:create',
     'kot:update_status',
     'billing:read',
+    'billing:checkout',
+    'billing:settle',
+    'payments:collect',
     'inventory:read',
     'inventory:manage'
   ],

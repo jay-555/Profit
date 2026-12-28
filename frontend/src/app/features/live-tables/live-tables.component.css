@@ -68,6 +68,8 @@ a.live-open:focus-visible { outline: 3px solid var(--accent-primary); outline-of
 .tile-view[aria-pressed=true] { background: var(--accent-primary); color: #fff; }
 .tile-reprint { bottom: 42px; }
 .tile-reprint:disabled { opacity: .6; cursor: progress; }
+.tile-settle { position: absolute; left: 6px; right: 42px; bottom: 6px; min-height: 32px; padding: 0; border: 0; border-radius: 8px; background: var(--accent-primary); color: #fff; font: inherit; font-size: .85rem; font-weight: 700; cursor: pointer; }
+.floor-area .has-settle a.live-open { padding-bottom: 44px; }
 
 /* The bill sits beside the tables, or slides over them on a narrower screen. */
 .floor-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }

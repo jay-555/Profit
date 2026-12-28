@@ -399,18 +399,23 @@ export class ActiveBillsComponent implements OnDestroy {
   canPrint(row: ActiveBill) {
     return this.canReadBilling() && this.canCheckoutBill() && !!this.billScope() && !!row.sessionId && row.status !== 'draft' && row.status !== 'awaiting-accept';
   }
-  async openPrint(row: ActiveBill) {
+  /** One-tap settle, for staff who may take the payment and close the bill. Others keep the full screen. */
+  canSettle(row: ActiveBill) {
+    return this.canPrint(row) && this.permissions.hasAllPermissions(['billing:read', 'billing:checkout', 'payments:collect', 'billing:settle']);
+  }
+  async openPrint(row: ActiveBill, settle = false) {
     if (!this.canPrint(row)) return;
     this.printNotice.set('');
-    const order: QuickBillOrder = { sessionId: row.sessionId, label: this.panelPlace(row), tableId: null, type: row.type };
+    const order: QuickBillOrder = { sessionId: row.sessionId, label: this.panelPlace(row), tableId: null, type: row.type, settle };
     this.printOrder.set(order);
     if (row.type !== 'dine-in') return;
-    // Only needed to free the table if staff go on to settle, so the bill does not wait for it.
+    // Only needed to free the table once the bill is settled, so the bill does not wait for it.
     const floor = await firstValueFrom(this.floor.get(this.scope().tenantId, this.scope().outletId)).catch(() => []);
     const table = (Array.isArray(floor) ? floor : []).find(t => t.sessionId === row.sessionId && t.status === 'occupied');
     if (table && this.printOrder() === order) this.printOrder.set({ ...order, tableId: table.tableId });
   }
   closePrint() { this.printOrder.set(null); this.refresh(); }
+  billPaid(order: QuickBillOrder) { this.printNotice.set(`${order.label}: bill settled.`); this.closePrint(); }
   billPrinted(order: QuickBillOrder) { this.printNotice.set(`${order.label}: bill sent to the printer.`); this.closePrint(); }
   async openSection(section: 'cart' | 'billing') {
     const row = this.selected();

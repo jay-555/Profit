@@ -293,7 +293,7 @@ public sealed class OrderHttpAuthenticationTests
     [InlineData("waiter", 503, 503, 403, 403, 403)]
     [InlineData("kitchen_staff", 403, 503, 503, 403, 403)]
     [InlineData("accountant", 403, 403, 403, 503, 403)]
-    [InlineData("manager", 503, 503, 503, 503, 403)]
+    [InlineData("manager", 503, 503, 503, 503, 503)]
     public async Task AssignedRestaurantRoleHttpPermissions(string role, int orders, int kitchen, int kitchenUpdate, int billing, int collect)
     {
         using var factory = new Factory(role, assignedOutlets: () => new[] { Outlet });

@@ -1,7 +1,7 @@
 const {installOwner}=require('./owner.cjs');
 const base='/api/tenants/current';
 const session='50000000-0000-0000-0000-000000000002';
-async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false,loseBill=false,losePayment=false,staff={},available=false,takeaway=false,delivery=false,sessionBilling=false}={}){
+async function installOrders(context,{custom=false, conflict=false, loseCreate=false, loseDispatch=false, kitchenConflict=false,loseBill=false,losePayment=false,staff={},available=false,takeaway=false,delivery=false,sessionBilling=false,freesTable=false}={}){
  const tenantId='10000000-0000-0000-0000-000000000001';
  const category={id:'60000000-0000-0000-0000-000000000001',tenantId,name:'Mains',isActive:true,archivedAt:null,sortOrder:0};
  const dish={id:'70000000-0000-0000-0000-000000000001',tenantId,categoryId:category.id,name:'Paneer',description:null,dietaryType:'veg',basePrice:125,isAvailable:true,archivedAt:null,outletOverrides:[],variants:[],modifierGroups:[]};
@@ -293,6 +293,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
       amount:subtotal(),amountKind:'estimate',updatedAt:'2026-12-06T10:00:00Z',consolidated:false,readyCount:0,sentCount:ticket?1:0,pickupToken:takeawayOpen?'P001':null}]:[],nextCursor:null});
    }
    if(path===base+'/live-tables')return send([table]);
+   if(freesTable&&path===base+'/live-tables/'+table.tableId)return send(table);
    if(path===base+'/menu/favourites')return send({available:false,itemIds:[]});
    if(path===base+'/live-tables/customer-capture')return send({mode:delivery?'optional':'off'});
    if(path===base+'/live-tables/sessions/'+session+'/customer')return send({customer:deliverySession?{phone:deliverySession.dto.customerPhone,name:deliverySession.dto.customerName}:null});
