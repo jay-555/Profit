@@ -1,7 +1,9 @@
 import { PasskeyService } from '../../core/auth/passkey.service';
 import { SecondStepService } from '../../core/auth/second-step.service';
 import { SecondStepComponent } from './second-step.component';
+import { Location } from '@angular/common';
 import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AdminRestaurantsService } from '../../core/admin/admin-restaurants.service';
@@ -11,6 +13,7 @@ import { deskLandingPath } from '../../core/auth/desk-access';
 import { lastEmployeeId } from '../../core/auth/last-sign-in';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { TillService } from '../../core/auth/till.service';
+import { SetupDetails, readSetupLink } from '../../core/auth/setup-link';
 import { newPinDigits } from '../../core/auth/new-pin';
 import { TillSignInComponent } from './till-sign-in.component';
 import { InstallCardComponent } from '../../shared/ui/install-card.component';
@@ -33,12 +36,13 @@ import { InstallCardComponent } from '../../shared/ui/install-card.component';
           </span>
         </div>
 
-        <app-install-card />
+        <!-- An iPhone's home screen icon would not know the scanned code. -->
+        @if (!scanned()) { <app-install-card /> }
 
         <section class="auth-card">
           <div>
             <h1 class="auth-title">Sign in</h1>
-            <p class="auth-sub">{{staff ? (byId ? 'Use your employee ID and PIN.' : 'Use your mobile number and PIN.') : 'Sign in with your work email and password.'}}</p>
+            <p class="auth-sub">{{scanned() ? 'Setting up this device for ' + scanned()!.signInName + '.' : staff ? (byId ? 'Use your employee ID and PIN.' : 'Use your mobile number and PIN.') : 'Sign in with your work email and password.'}}</p>
           </div>
 
           <div class="auth-tabs" role="group" aria-label="Sign-in method">
@@ -51,20 +55,20 @@ import { InstallCardComponent } from '../../shared/ui/install-card.component';
 
           <form (ngSubmit)="loginForm.valid && onSubmit()" #loginForm="ngForm" class="auth-form">
             @if(staff){
-              @if(byId){
+              @if(!scanned() && byId){
               <label class="auth-field">Employee ID
                 <input class="auth-input" name="employee" required autocomplete="username" autocapitalize="characters" spellcheck="false" [(ngModel)]="employeeId" placeholder="Such as W04" />
               </label>
-              } @else {
+              } @else if(!scanned()){
               <label class="auth-field">Mobile number
                 <input class="auth-input" name="mobile" type="tel" inputmode="tel" required maxlength="20" [pattern]="mobilePattern" autocomplete="username" [(ngModel)]="employeeId" placeholder="98765 43210" />
               </label>
               }
-              <label class="auth-field">{{first ? 'Temporary or usual PIN' : 'PIN'}}
+              <label class="auth-field">{{scanned() ? (scanned()!.newDevice ? 'Your PIN' : 'Temporary PIN you were given') : first ? 'Temporary or usual PIN' : 'PIN'}}
                 <input class="auth-input" name="pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{4}|[0-9]{6}" required autocomplete="current-password" [(ngModel)]="pin"/>
               </label>
-              <label><input type="checkbox" name="first" [(ngModel)]="first"/> First sign-in, new device or PIN reset</label>
-              @if(first){
+              @if(!scanned()){<label><input type="checkbox" name="first" [(ngModel)]="first"/> First sign-in, new device or PIN reset</label>}
+              @if(first && !scanned()){
                 <label class="auth-field">One-time setup code
                   <input class="auth-input" name="code" required autocomplete="off" [(ngModel)]="code"/>
                 </label>
@@ -116,7 +120,9 @@ import { InstallCardComponent } from '../../shared/ui/install-card.component';
             <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="signInWithPasskey()">Sign in with fingerprint or face</button>
           }
 
-          @if(staff){
+          @if(scanned()){
+            <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="scanned.set(null)">Type the details instead</button>
+          } @else if(staff){
             <button type="button" class="btn btn-secondary" [disabled]="submitting()" (click)="useId(!byId)">{{byId ? 'Use mobile number' : 'Use employee ID instead'}}</button>
             <p class="auth-sub">Forgot your PIN or changed devices? Ask the owner to reset access.</p>
           } @else {
@@ -158,6 +164,22 @@ export class LoginComponent implements OnInit {
     this.switchMode(true);
   }
   first=false;
+  /** Set when the page was opened from a setup QR code or link: only the PIN is left to enter. */
+  readonly scanned=signal<SetupDetails|null>(null);
+  private readonly location=inject(Location);
+  constructor(){
+    this.route.fragment.pipe(takeUntilDestroyed()).subscribe(fragment=>{
+      const setup=readSetupLink(fragment);
+      if(!setup)return;
+      this.switchMode(true);
+      this.otherWay.set(true);
+      this.employeeId=setup.signInName;
+      this.byId=/[A-Z]/i.test(setup.signInName);
+      this.code=setup.setupCode;
+      this.first=true;
+      this.scanned.set(setup);
+    });
+  }
   pin='';
   code='';
   newPin='';
@@ -165,6 +187,7 @@ export class LoginComponent implements OnInit {
   readonly newPinDigits=signal<number|null>(null);
   switchMode(staff:boolean){
     this.staff=staff;
+    this.scanned.set(null);
     this.errorMessage.set(null);
     this.newPinDigits.set(null);
     this.pin=this.code=this.newPin=this.password='';
@@ -204,6 +227,8 @@ export class LoginComponent implements OnInit {
 
       this.pin=this.code=this.newPin='';
       this.newPinDigits.set(null);
+      // The code is used up, so going back shouldn't offer it again.
+      if (this.scanned()) this.location.replaceState('/login');
       this.usedPassword = !this.staff;
       // An account with an authenticator app finishes signing in with its code.
       if (!this.staff && await this.secondStep.needsCode()) {

@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { TenantMembersService } from '../../core/tenant/tenant-members.service';
+import { ConfirmService } from '../../shared/ui/confirm.service';
 import { environment } from '../../../environments/environment';
 import { StaffPinComponent } from './staff-pin.component';
 
@@ -68,8 +69,29 @@ describe('Staff PIN registration dialog', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('EMP0123456789');
     expect(fixture.nativeElement.textContent).toContain('ABCD1234ABCD1234');
-    fixture.nativeElement.querySelector('.setup button').click();
+    const confirm = TestBed.inject(ConfirmService);
+    const done = [...fixture.nativeElement.querySelectorAll('.setup button')].find(b => b.textContent.trim() === 'Done') as HTMLButtonElement;
+    done.click();
+    expect(confirm.request()?.title).toContain('without copying');
+    confirm.settle(false);
+    await fixture.whenStable();
     fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('ABCD1234ABCD1234');
+    // Escape asks too, and a browser that closes the window anyway has it opened again.
+    const dialog = fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;
+    const escape = new Event('cancel', { cancelable: true });
+    dialog.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBeTrue();
+    expect(confirm.request()).not.toBeNull();
+    dialog.close();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(dialog.open).toBeTrue();
+    expect(confirm.request()).toBeNull();
+    done.click();
+    confirm.settle(true);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(dialog.open).toBeFalse();
     expect(fixture.nativeElement.textContent).not.toContain('ABCD1234ABCD1234');
   });
 
