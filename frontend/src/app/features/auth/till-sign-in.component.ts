@@ -25,7 +25,7 @@ import { TenantService } from '../../core/tenant/tenant.service';
           @if (screen(); as till) {
             <div>
               <h1 class="auth-title">{{ person() ? person()!.name : till.outletName }}</h1>
-              <p class="auth-sub">{{ person() ? 'Enter your PIN.' : 'Tap your name. ' + till.restaurantName + ' · ' + till.name }}</p>
+              <p class="auth-sub">{{ person() ? (person()!.hasPin ? 'Enter your PIN.' : 'Enter your setup code and choose a PIN.') : 'Tap your name. ' + till.restaurantName + ' · ' + till.name }}</p>
             </div>
           } @else {
             <h1 class="auth-title">Till</h1>
@@ -37,10 +37,12 @@ import { TenantService } from '../../core/tenant/tenant.service';
               @if (chosen.firstSignIn) {
                 <label class="auth-field">Setup code<input class="auth-input" name="setupCode" required autocomplete="off" [(ngModel)]="setupCode"/></label>
               }
+              @if (chosen.hasPin) {
               <label class="auth-field">{{ chosen.firstSignIn ? 'Temporary PIN' : 'PIN' }}
                 <input #pinInput class="auth-input pin" name="pin" type="password" inputmode="numeric" [attr.maxlength]="chosen.pinDigits" [pattern]="'[0-9]{'+chosen.pinDigits+'}'" required autocomplete="off"
                   [ngModel]="pin" (ngModelChange)="typed($event)" [disabled]="busy()"/>
               </label>
+              }
               @if (chosen.newPinDigits; as digits) {
                 <label class="auth-field">Choose your own {{ digits }}-digit PIN
                   <input class="auth-input pin" name="newPin" type="password" inputmode="numeric" [attr.maxlength]="digits" [pattern]="'[0-9]{'+digits+'}'" required autocomplete="off" [(ngModel)]="newPin"/>
@@ -121,7 +123,7 @@ export class TillSignInComponent implements OnInit {
     this.error.set('');
     try {
       const session = await this.tills.signIn({
-        memberId: person.memberId, pin: this.pin,
+        memberId: person.memberId, pin: person.hasPin ? this.pin : null,
         setupCode: person.firstSignIn ? this.setupCode.trim().toUpperCase() : null,
         newPin: person.newPinDigits ? this.newPin : null
       });

@@ -12,8 +12,10 @@ import { environment } from '../../../environments/environment';
 interface Staff { memberId:string; employeeId:string; name:string; role:string; active:boolean; temporary:boolean; email:string|null;
   /** PIN length their role needs. lockedMinutes is -1 when someone has to unlock them. */
   pinDigits:number; lockedMinutes:number; approvalsLocked:boolean;
-  mobile:string|null }
-type IssuedCode=Pick<StaffSetup,'employeeId'|'setupCode'>;
+  mobile:string|null;
+  /** Their PIN can approve things at the till, so a setup code alone isn't enough to choose it. */
+  needsTemporaryPin:boolean }
+type IssuedCode=Pick<StaffSetup,'employeeId'|'setupCode'> & {newPinDigits?:number|null};
 interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|null; signedIn:boolean }
 
 @Component({
@@ -41,7 +43,7 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
         @if(setup();as result){
           <app-staff-setup-card [setup]="result" (closed)="finish()"/>
         } @else {
-          <p class="book-note">They sign in with their mobile number and this temporary PIN, then choose their own PIN. Without a mobile number they use their employee ID.</p>
+          <p class="book-note">Next you get a QR code. They scan it with their phone and choose their own PIN. After that they sign in with their mobile number, or their employee ID if they have none here.</p>
           <form #form="ngForm" aria-label="Register new member" (ngSubmit)="form.valid && save()">
             <label>Full name<input class="desk-input" name="name" required maxlength="100" [(ngModel)]="name" [disabled]="busy()"/></label>
             <label>Mobile number<input class="desk-input" type="tel" name="mobile" maxlength="20" autocomplete="off" placeholder="98765 43210" [(ngModel)]="mobile" [disabled]="busy()"/></label>
@@ -59,7 +61,10 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
             } @else {
               <p class="book-note">A short employee ID such as W04 is assigned when you save.</p>
             }
+            @if(role==='manager'){
+            <p class="book-note">A manager's PIN approves things at the till, so they also need a temporary PIN from you.</p>
             <label>Temporary PIN · {{pinDigits(role)}} digits<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" required name="pin" [pattern]="'[0-9]{'+pinDigits(role)+'}'" [attr.maxlength]="pinDigits(role)" [(ngModel)]="pin" [disabled]="busy()"/></label>
+            }
             <div class="book-actions">
               <button type="button" [disabled]="busy()" (click)="close()">Cancel</button>
               <button type="submit" class="book-primary" [disabled]="busy() || !form.valid">{{busy()?'Saving…':'Create PIN account'}}</button>
@@ -73,9 +78,9 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
       @if(reset){
         <section class="book-card">
           <h2>Reset PIN for {{reset.name}} · {{reset.employeeId}}</h2>
-          <p class="book-note">This signs them out everywhere and removes their paired devices.</p>
+          <p class="book-note">This signs them out everywhere and removes their paired devices. {{reset.needsTemporaryPin?'Their PIN can approve things at the till, so they need a temporary PIN from you.':'They scan a new QR code and choose a new PIN.'}}</p>
           <form #resetForm="ngForm" aria-label="Reset PIN" (ngSubmit)="resetForm.valid && save()">
-            <label>Temporary PIN · {{reset.pinDigits}} digits<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" required name="resetPin" [pattern]="'[0-9]{'+reset.pinDigits+'}'" [attr.maxlength]="reset.pinDigits" [(ngModel)]="pin" [disabled]="busy()"/></label>
+            @if(reset.needsTemporaryPin){<label>Temporary PIN · {{reset.pinDigits}} digits<input class="desk-input" type="password" inputmode="numeric" autocomplete="new-password" required name="resetPin" [pattern]="'[0-9]{'+reset.pinDigits+'}'" [attr.maxlength]="reset.pinDigits" [(ngModel)]="pin" [disabled]="busy()"/></label>}
             <div class="book-actions">
               <button type="button" [disabled]="busy()" (click)="edit(null)">Cancel</button>
               <button type="submit" class="book-primary" [disabled]="busy() || !resetForm.valid">{{busy()?'Saving…':'Confirm PIN reset'}}</button>
@@ -137,7 +142,7 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
               @if(canManage()){<button type="button" [disabled]="busy() || !!setup()" (click)="rename(s)">Change ID</button>}
               <button type="button" [disabled]="busy() || !!setup()" (click)="editMobile(s)">{{s.mobile?'Change mobile':'Add mobile'}}</button>
               <button type="button" [disabled]="busy() || !!setup()" (click)="showDevices(s)">Devices</button>
-              <button class="book-primary" [disabled]="!s.active || busy() || !!setup()" (click)="edit(s)">Reset PIN</button>
+              <button class="book-primary" [disabled]="!s.active || busy() || !!setup()" (click)="startReset(s)">{{s.temporary?'New setup code':'Reset PIN'}}</button>
             </span>
           </article>
         } @empty {<p class="book-note">Only accounts created with a PIN appear here.</p>}
@@ -216,8 +221,28 @@ export class StaffPinComponent implements OnInit {
     this.openDialog();
   }
   close(){if(this.busy())return;this.registerDialog()?.nativeElement.close();this.registerOpen.set(false);}
-  finish(){this.setup.set(null);this.registerDialog()?.nativeElement.close();this.registerOpen.set(false);}
+  finish(){
+    this.setup.set(null);this.registerDialog()?.nativeElement.close();this.registerOpen.set(false);
+    // They may have signed in while the code was on screen.
+    void this.loadDirectory();
+  }
   edit(row:Staff|null){this.reset=row;this.renaming=null;this.mobileOf=null;this.devicesOf.set(null);this.signedOut.set(false);this.pin='';this.error.set('');}
+  /**
+   * Someone who hasn't signed in yet has nothing to lose, so a new code needs no question first. They may have signed in
+   * since this list was loaded, and a new code would then sign them out, so it is loaded again to be sure.
+   */
+  async startReset(row:Staff){
+    if(!row.temporary || row.needsTemporaryPin){this.edit(row);return;}
+    if(this.busy())return;
+    this.edit(null);
+    this.busy.set(true);
+    await this.loadDirectory();
+    this.busy.set(false);
+    const now=this.rows().find(s=>s.memberId===row.memberId);
+    if(this.error() || !now)return;
+    this.edit(now);
+    if(now.temporary)await this.save();
+  }
   rename(row:Staff|null){this.edit(null);this.renaming=row;this.newCode='';}
   editMobile(row:Staff|null){this.edit(null);this.mobileOf=row;this.newMobile=row?.mobile??'';}
   async changeMobile(){
@@ -258,7 +283,7 @@ export class StaffPinComponent implements OnInit {
     this.busy.set(true);this.error.set('');
     try {
       const code=await firstValueFrom(this.http.post<IssuedCode>(this.api+'/'+person.memberId+'/device-code',{}));
-      if(this.devicesOf()===person)this.showSetup({...code,name:person.name,mobile:person.mobile??'',newDevice:true});
+      if(this.devicesOf()===person)this.showSetup({...code,name:person.name,mobile:person.mobile??'',newDevice:true,newPinDigits:null});
     } catch(e){this.error.set(extractApiErrorMessage(e));}
     finally{this.busy.set(false);}
   }
@@ -316,15 +341,15 @@ export class StaffPinComponent implements OnInit {
   async save(){
     if(this.busy())return;
     this.busy.set(true);this.error.set('');
-    const data=this.reset?{memberId:this.reset.memberId,pin:this.pin}:
-      {name:this.name.trim(),mobile:this.mobile.trim()||null,email:this.email.trim()||null,role:this.role,outletId:this.outlet,pin:this.pin,
+    const data=this.reset?{memberId:this.reset.memberId,pin:this.reset.needsTemporaryPin?this.pin:null}:
+      {name:this.name.trim(),mobile:this.mobile.trim()||null,email:this.email.trim()||null,role:this.role,outletId:this.outlet,pin:this.role==='manager'?this.pin:null,
         // An untouched suggestion is left to the server, which assigns whatever is free at that moment.
         ...(this.employeeCode.trim() && this.employeeCode!==this.suggested?{employeeCode:this.employeeCode.trim()}:{})};
     const person={name:this.reset?.name??this.name.trim(),mobile:(this.reset?this.reset.mobile:this.mobile.trim())??'',newDevice:false};
     try {
       const result=await firstValueFrom(this.http.post<IssuedCode>(this.api,data));
       if(this.destroy.destroyed)return;
-      this.showSetup({...result,...person});
+      this.showSetup({...result,...person,newPinDigits:result.newPinDigits??null});
       this.reset=null;this.name=this.email=this.mobile=this.role=this.outlet='';
       this.changed.emit();
       await Promise.all([this.loadOutlets(),this.loadDirectory()]);

@@ -10,6 +10,8 @@ export interface StaffSetup {
   setupCode: string;
   /** They already have their own PIN and are only adding a phone or computer. */
   newDevice: boolean;
+  /** How long a PIN they choose straight after scanning. Null when they were given a temporary one first. */
+  newPinDigits: number | null;
 }
 
 /** The one-time code that lets someone sign in on their phone: scan it, or copy it to send. It can't be shown again. */
@@ -37,11 +39,12 @@ export interface StaffSetup {
         @if (image()) { <img [src]="image()" [alt]="'Setup QR code for ' + setup().name"> } @else { <span></span> }
         <ol class="steps">
           <li>{{ setup().name }} points their phone's camera at the code and opens the link.</li>
-          <li>{{ setup().newDevice ? 'They enter their usual PIN.' : 'They enter the temporary PIN you give them, then choose their own.' }}</li>
+          <li>{{ setup().newDevice ? 'They enter their usual PIN.' : setup().newPinDigits ? 'They choose their own ' + setup().newPinDigits + '-digit PIN and are signed in.' : 'They enter the temporary PIN you give them, then choose their own.' }}</li>
         </ol>
       </div>
       @if (!reachable) { <p class="desk-alert is-error">This page is open on a local address, so phones can't open the QR code. Use the live web address.</p> }
-      <p class="note">Can't scan? They choose Staff PIN on the sign-in page, tick First sign-in and type these details. The code works once, for 24 hours.</p>
+      <p class="note">Can't scan? They choose Staff PIN on the sign-in page, tick First sign-in and type these details. </p>
+      <p class="note">The code works once, for 1 hour.{{ setup().newPinDigits ? ' Whoever uses it first chooses the PIN, so share it only with ' + setup().name + '.' : '' }}</p>
       <dl>
         @if (setup().mobile) { <div><dt>Mobile number</dt><dd><code>{{ setup().mobile }}</code></dd></div> }
         <div><dt>Employee ID</dt><dd><code>{{ setup().employeeId }}</code></dd></div>
@@ -50,7 +53,7 @@ export interface StaffSetup {
       <p role="status" class="note">{{ message() }}</p>
       <div class="book-actions">
         <button type="button" (click)="copy(setup().setupCode, 'Setup code copied.')">Copy setup code</button>
-        <button type="button" (click)="copy(link(), 'Setup link copied. Send it only to ' + setup().name + ', and the PIN separately.')">Copy setup link</button>
+        <button type="button" (click)="copy(link(), 'Setup link copied. Send it only to ' + setup().name + (setup().newDevice || setup().newPinDigits ? '.' : ', and the temporary PIN separately.'))">Copy setup link</button>
         <button type="button" class="book-primary" (click)="close()">Done</button>
       </div>
     </section>
@@ -89,8 +92,8 @@ export class StaffSetupCardComponent {
     const { name, newDevice } = this.setup();
     if (this.copied() || await this.confirm.ask({
       title: 'Close without copying the setup code?',
-      message: `It can't be shown again. If ${name} hasn't used it yet, you'll have to ` +
-        (newDevice ? 'add the device again for a new one.' : 'reset their PIN for a new one.'),
+      message: `It can't be shown again. If ${name} hasn't used it yet, make a new one ` +
+        (newDevice ? 'with Add a device.' : 'with New setup code under Staff PIN.'),
       confirmLabel: 'Close anyway',
       cancelLabel: 'Go back'
     })) this.closed.emit();

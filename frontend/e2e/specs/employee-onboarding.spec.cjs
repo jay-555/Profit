@@ -129,7 +129,7 @@ test('register new member creates a PIN account and shows the setup code',async(
    if(url.pathname==='/api/staff-pin'&&method==='POST'){
     const body=route.request().postDataJSON();
     created.push({memberId:'60000000-0000-4000-8000-000000000001',employeeId:'EMP0123456789',name:body.name,role:body.role,active:true,temporary:true,email:body.email,pinDigits:4,lockedMinutes:0,approvalsLocked:false});
-    await respond({employeeId:'EMP0123456789',setupCode:'ABCD1234ABCD1234'});
+    await respond({employeeId:'EMP0123456789',setupCode:'ABCD1234ABCD1234',newPinDigits:4});
     return true;
    }
    return false;
@@ -143,11 +143,12 @@ test('register new member creates a PIN account and shows the setup code',async(
  await dialog.getByLabel('Full name').fill('Asha');
  await dialog.getByLabel('Role').selectOption('waiter');
  await dialog.getByLabel('Outlet').selectOption({label:'Main hall'});
- await dialog.getByLabel('Temporary PIN · 4 digits').fill('7391');
+ await expect(dialog.getByLabel('Temporary PIN')).toHaveCount(0);
  await dialog.getByRole('button',{name:'Create PIN account'}).click();
  dialog=page.getByRole('dialog',{name:"Set up Asha's phone"});
  await expect(dialog).toContainText('EMP0123456789');
  await expect(dialog).toContainText('ABCD1234ABCD1234');
+ await expect(dialog).toContainText('They choose their own 4-digit PIN');
  await expect(dialog.getByRole('img',{name:'Setup QR code for Asha'})).toBeVisible();
  await dialog.getByRole('button',{name:'Done'}).click();
  const warning=page.getByRole('dialog',{name:'Close without copying the setup code?'});
