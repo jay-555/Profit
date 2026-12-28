@@ -15,12 +15,23 @@ test('anonymous protected routes redirect to login', async ({ page }) => {
   }
 });
 test('login form requires valid email and password', async ({ page }) => {
+  const sent = [];
+  page.on('request', request => { if (request.method() === 'POST') sent.push(request.url()); });
   await page.goto('/login');
   const submit = page.getByRole('button', { name: 'Sign In to Workspace' });
-  await expect(submit).toBeDisabled();
+  const alert = page.getByRole('alert');
+  await submit.click();
+  await expect(alert).toHaveText('Enter your work email.');
   await page.getByLabel('Work Email').fill('invalid');
   await page.getByLabel('Password', { exact: true }).fill('fixture-password');
-  await expect(submit).toBeDisabled();
+  await submit.click();
+  await expect(alert).toHaveText('Check your email address.');
   await page.getByLabel('Work Email').fill('fixture@example.invalid');
-  await expect(submit).toBeEnabled();
+  await page.getByLabel('Password', { exact: true }).fill('');
+  await submit.click();
+  await expect(alert).toHaveText('Enter your password.');
+  expect(sent).toEqual([]);
+  await page.getByLabel('Password', { exact: true }).fill('fixture-password');
+  await submit.click();
+  await expect.poll(() => sent.length).toBeGreaterThan(0);
 });
