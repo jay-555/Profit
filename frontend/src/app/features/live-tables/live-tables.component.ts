@@ -27,11 +27,12 @@ import { CurrencyPipe } from '@angular/common';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { SessionOrderSummary } from '../../core/models/order.models';
 import { WaiterSessionSummaryComponent } from '../waiter/waiter-session-summary.component';
+import { QuickBillComponent, QuickBillOrder } from '../ticket/quick-bill.component';
 import { BillViewTable, TableBillViewComponent } from './table-bill-view.component';
 import { uniqueSessions, aggregateSummaries, tileState, TILE_LABEL, elapsedLabel } from './session-summary';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
- selector:'app-live-tables', standalone:true, imports:[TableBillViewComponent,OperationsHeaderComponent,FloorFilterComponent,RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent,WaiterSessionSummaryComponent,SendQueueFloorComponent],
+ selector:'app-live-tables', standalone:true, imports:[QuickBillComponent,TableBillViewComponent,OperationsHeaderComponent,FloorFilterComponent,RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent,WaiterSessionSummaryComponent,SendQueueFloorComponent],
  providers:[LiveTablesRealtimeService,WaiterSessionOpening,WaiterSessionRetrieval],
  templateUrl:'./live-tables.component.html', changeDetection: ChangeDetectionStrategy.Eager, styleUrls:['../../shared/ui/floor.css','./live-tables.component.css']
 })
@@ -245,6 +246,24 @@ export class LiveTablesComponent {
    if(!s||!t.sessionId)return;
    if(this.billTable()?.sessionId===t.sessionId){this.closeBill();return;}
    this.billOpen.set({key:this.key(s),table:{tableId:t.tableId,sessionId:t.sessionId,label:t.label,areaName:t.areaName,guestCount:t.guestCount,waiterName:t.waiterName}});
+ }
+ /** The table whose bill is about to be printed, in a window over the floor. */
+ private readonly printOpen=signal<{key:string;order:QuickBillOrder}|null>(null);
+ readonly printOrder=computed(()=>{const s=this.scope(),p=this.printOpen();return s&&p?.key===this.key(s)?p.order:null;});
+ /** Print is offered once something was sent to the kitchen; an issued bill has Reprint instead. */
+ canPrint(row:SessionOrderSummary|undefined){return !!row&&this.canCollect()&&['running','food_ready'].includes(tileState(row));}
+ openPrint(t:LiveTable){
+   const s=this.scope();
+   if(!s||!t.sessionId)return;
+   // Only one bill screen at a time, so F7 always means the one on top.
+   this.billOpen.set(null);
+   this.printOpen.set({key:this.key(s),order:{sessionId:t.sessionId,label:`Table ${t.label}`,tableId:t.tableId,type:'dine-in'}});
+ }
+ closePrint(){this.printOpen.set(null);this.refreshCount.update(n=>n+1);}
+ billPrinted(order:QuickBillOrder){
+   const s=this.scope();
+   if(s)this.feedback.set({key:this.key(s),message:`${order.label}: bill sent to the printer.`,error:false});
+   this.closePrint();
  }
  closeBill(){this.billOpen.set(null);this.refreshCount.update(n=>n+1);}
  floorChanged(){this.refreshCount.update(n=>n+1);}

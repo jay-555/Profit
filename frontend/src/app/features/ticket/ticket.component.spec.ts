@@ -598,4 +598,23 @@ describe('Table ticket screen', () => {
       expect(fixture.componentInstance.store.total()).toBe(130);
     });
   });
+
+  it('offers Print bill to billing staff and opens the bill without leaving the order', async () => {
+    grants.set([...grants(), 'billing:checkout']);
+    await open('served');
+    button('Print bill')!.click(); fixture.detectChanges();
+    http.expectOne(r => r.url.endsWith('/billing/sessions/s1/bill-request'));
+    const box = fixture.nativeElement.querySelector('app-quick-bill') as HTMLElement;
+    expect(box.textContent).toContain('Bill · Table T4');
+    fixture.componentInstance.billPrinted(); fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-quick-bill')).toBeNull();
+    // The order is read again, because a printed bill locks it.
+    http.expectOne(r => r.url.endsWith('/dining/sessions/s1/ticket'));
+  });
+
+  it('hides Print bill from staff who can only read bills', async () => {
+    await open('served');
+    expect(button('Bill')).toBeTruthy();
+    expect(button('Print bill')).toBeUndefined();
+  });
 });

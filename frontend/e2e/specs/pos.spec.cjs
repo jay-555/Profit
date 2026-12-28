@@ -286,7 +286,7 @@ test('POS dine-in session billing requests a visit invoice after serve',async({c
  await page.goto('/pos/session/'+f.session+'?outlet='+f.outlets[0].id+'&order=80000000-0000-0000-0000-000000000001&section=billing&bill=1');
  await expect(page).toHaveURL(/\/ticket\/session\//);
  await expect(page.getByRole('dialog',{name:/Bill/})).toBeVisible();
- await expect(page.getByRole('button',{name:/^Print bill/})).toBeVisible();
+ await expect(page.getByRole('dialog',{name:/Bill/}).getByRole('button',{name:/^Print bill/})).toBeVisible();
  await page.screenshot({path:'/opt/cursor/artifacts/p2-04-old-bill-url-ticket-dialog.png',fullPage:true});
 });
 test('Active bills opens the ticket bill dialog',async({context,page})=>{
@@ -298,3 +298,29 @@ test('Active bills opens the ticket bill dialog',async({context,page})=>{
  await expect(page.getByRole('dialog',{name:/Bill/})).toBeVisible();
  await page.screenshot({path:'/opt/cursor/artifacts/p2-04-active-bills-ticket-dialog.png',fullPage:true});
 });
+async function printsWithoutLeaving(context,page,path){
+ const f=await installOrders(context,{sessionBilling:true});
+ await page.setViewportSize({width:1440,height:900});
+ await page.addInitScript(()=>{
+  window.__receipts=[];
+  new MutationObserver(list=>list.forEach(m=>m.addedNodes.forEach(n=>{
+   if(n instanceof HTMLIFrameElement&&n.hasAttribute('data-receipt-frame'))n.contentWindow.print=function(){window.__receipts.push(this.document.body.textContent);};
+  }))).observe(document,{childList:true,subtree:true});
+ });
+ await page.goto(path.endsWith('/session/')?path+f.session+'?outlet='+f.outlets[0].id:path);
+ await page.locator('[data-action="print-bill"]').first().click();
+ const url=page.url();
+ const bill=page.getByRole('dialog',{name:/Bill/});
+ await expect(bill).toContainText('₹131.26');
+ expect(f.billAttempts).toHaveLength(0);
+ await bill.getByRole('button',{name:/^Print ₹131\.26/}).click();
+ await expect(bill).toBeHidden();
+ await expect(page.getByText(/bill sent to the printer/i).first()).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>window.__receipts.length)).toBe(1);
+ expect(await page.evaluate(()=>window.__receipts[0])).toContain('TEST/000000001');
+ expect(f.billAttempts).toHaveLength(1);
+ expect(page.url()).toBe(url);
+}
+test('prints a bill from the floor without leaving the page',async({context,page})=>{await printsWithoutLeaving(context,page,'/live-tables');});
+test('prints a bill from the order without leaving the page',async({context,page})=>{await printsWithoutLeaving(context,page,'/ticket/session/');});
+test('prints a bill from Active bills without leaving the page',async({context,page})=>{await printsWithoutLeaving(context,page,'/pos?mode=bills');});

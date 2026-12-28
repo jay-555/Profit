@@ -138,6 +138,8 @@
            <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label" title="Manage">⋮</button>
            @if (billed) { <button type="button" class="tile-icon tile-reprint" data-action="reprint" [disabled]="!!reprinting()" (click)="reprint(t)" [attr.aria-label]="'Reprint bill for table ' + t.label" title="Reprint bill">
              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 18H4v-7h16v7h-3M7 15h10v6H7z"/></svg></button> }
+           @if (canPrint(sum)) { <button type="button" class="tile-icon tile-reprint" data-action="print-bill" (click)="openPrint(t)" [attr.aria-label]="'Print bill for table ' + t.label" title="Print bill">
+             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 18H4v-7h16v7h-3M7 15h10v6H7z"/></svg></button> }
            <button type="button" class="tile-icon tile-view" data-action="view-bill" (click)="viewBill(t)" [attr.aria-pressed]="billTable()?.sessionId===t.sessionId" [attr.aria-label]="'View bill for table ' + t.label" title="View bill">
              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
          } @else {
@@ -221,5 +223,8 @@
        </div>
      </dialog>
    }
+ }
+ @if (printOrder(); as order) {
+   <app-quick-bill [scope]="billScope()!" [order]="order" (closed)="closePrint()" (printed)="billPrinted(order)" (settled)="floorChanged()" (left)="closePrint()" />
  }
 </section>

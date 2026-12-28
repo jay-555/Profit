@@ -10,6 +10,8 @@ import { OrdersService } from '../../core/tenant/orders.service';
 import { ChannelOrder, ChannelOrdersService } from '../../core/tenant/channel-orders.service';
 import { LiveTable, LiveTablesService } from '../../core/tenant/live-tables.service';
 import { PermissionService } from '../../core/auth/permission.service';
+import { AuthService } from '../../core/auth/auth.service';
+import { QuickBillComponent, QuickBillOrder } from '../ticket/quick-bill.component';
 
 const statuses: Record<string,string> = {
   draft: 'Draft', 'awaiting-kitchen': 'Awaiting kitchen', 'in-kitchen': 'In kitchen',
@@ -21,7 +23,7 @@ const statuses: Record<string,string> = {
 @Component({
   selector: 'app-active-bills',
   standalone: true,
-  imports: [CurrencyPipe, RouterLink],
+  imports: [CurrencyPipe, RouterLink, QuickBillComponent],
   templateUrl: './active-bills.component.html',
   styleUrl: './active-bills.component.css'
 })
@@ -36,6 +38,7 @@ export class ActiveBillsComponent implements OnDestroy {
   private readonly floor = inject(LiveTablesService);
   private readonly router = inject(Router);
   private readonly permissions = inject(PermissionService);
+  private readonly auth = inject(AuthService);
   private readonly zone = inject(NgZone);
   readonly query = signal('');
   readonly paymentDue = signal(false);
@@ -344,6 +347,29 @@ export class ActiveBillsComponent implements OnDestroy {
     if (!this.canCancelLine(round)) return;
     await this.openSection(this.selected()?.invoiceNumber ? 'billing' : 'cart');
   }
+  /** The order whose bill is about to be printed, in a window over this list. */
+  readonly printOrder = signal<QuickBillOrder | null>(null);
+  readonly printNotice = signal('');
+  readonly billScope = computed(() => {
+    const user = this.auth.user()?.id, s = this.scope();
+    return user ? { tenantId: s.tenantId, outletId: s.outletId, userId: user } : null;
+  });
+  canPrint(row: ActiveBill) {
+    return this.canReadBilling() && this.canCheckoutBill() && !!this.billScope() && !!row.sessionId && row.status !== 'draft' && row.status !== 'awaiting-accept';
+  }
+  async openPrint(row: ActiveBill) {
+    if (!this.canPrint(row)) return;
+    this.printNotice.set('');
+    const order: QuickBillOrder = { sessionId: row.sessionId, label: this.panelPlace(row), tableId: null, type: row.type };
+    this.printOrder.set(order);
+    if (row.type !== 'dine-in') return;
+    // Only needed to free the table if staff go on to settle, so the bill does not wait for it.
+    const floor = await firstValueFrom(this.floor.get(this.scope().tenantId, this.scope().outletId)).catch(() => []);
+    const table = (Array.isArray(floor) ? floor : []).find(t => t.sessionId === row.sessionId && t.status === 'occupied');
+    if (table && this.printOrder() === order) this.printOrder.set({ ...order, tableId: table.tableId });
+  }
+  closePrint() { this.printOrder.set(null); this.refresh(); }
+  billPrinted(order: QuickBillOrder) { this.printNotice.set(`${order.label}: bill sent to the printer.`); this.closePrint(); }
   async openSection(section: 'cart' | 'billing') {
     const row = this.selected();
     if (!row) return;

@@ -97,6 +97,46 @@ export const BILL_BLOCKERS: Record<string, string> = {
         <button type="button" class="tb-btn" [disabled]="busy()" (click)="load()">Try again</button>
       }
       @default {
+        @if (quick() && (stage() === 'review' || stage() === 'pay')) {
+        <section class="tb-quick" aria-label="Print bill" [attr.aria-busy]="busy() || printing()">
+          @if (stage() === 'review') {
+            @if (preview(); as p) {
+              <div class="tb-due"><span>Bill total with tax</span><strong>{{ p.totals.totalMinor / 100 | currency:'INR' }}</strong></div>
+              @if (view(); as v) {
+                @if (v.discountMinor) { <p class="tb-muted">{{ v.discountLabel }} of {{ v.discountMinor / 100 | currency:'INR' }} applied</p> }
+              }
+              @if (pointsOffer(); as offer) {
+                @if (offer.usable && !points()) { <p class="tb-muted">This customer can use {{ offer.usable }} loyalty points. Open More options to use them.</p> }
+              }
+              @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
+              @if (waitingGuestOrders(); as waiting) {
+                <p class="tb-note" role="alert" data-note="guest-orders">{{ waiting === 1 ? '1 guest order' : waiting + ' guest orders' }} from this table will not be on this bill. Accept or decline {{ waiting === 1 ? 'it' : 'them' }} before you print.
+                  @if (guestOrders.canDecide()) { <a routerLink="/guest-orders">Review guest orders</a> }</p>
+              }
+              <button type="button" class="tb-btn tb-primary" data-action="print-bill" [disabled]="busy()" (click)="printBill(true)">
+                {{ busy() ? 'Printing…' : 'Print' }} {{ p.totals.totalMinor / 100 | currency:'INR' }} <kbd>F7</kbd>
+              </button>
+              <p class="tb-muted">Items can't be added or cancelled after the bill is printed.</p>
+              <button type="button" class="tb-link" data-action="more" [disabled]="busy()" (click)="more.emit()">More options: discount, coupon, split</button>
+            } @else if (busy() || !message()) {
+              <p class="tb-muted" role="status">Preparing the bill…</p>
+            } @else {
+              <p class="tb-note" role="alert">{{ message() }}</p>
+              <button type="button" class="tb-btn" (click)="review()">Try again</button>
+            }
+          } @else if (printing()) {
+            <p class="tb-muted" role="status">Printing the bill…</p>
+          } @else {
+            <div class="tb-due"><span>{{ receiptNote() ? 'Bill made, but not on paper yet' : partiallyPaid() ? 'Bill printed, partially paid' : 'Bill already printed' }}</span>
+              @if (ledger(); as l) { <strong>{{ l.totalMinor / 100 | currency:'INR' }}</strong> }</div>
+            @if (view()?.billNumber; as no) { <p class="tb-muted">Bill {{ no }}</p> }
+            @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
+            @if (receiptNote()) { <p class="tb-note" role="alert">{{ receiptNote() }}</p> }
+            <button type="button" class="tb-btn tb-primary" data-action="reprint" [disabled]="busy() || reprinting()" (click)="reprint()">{{ reprinting() ? 'Printing…' : 'Print again' }}</button>
+            <button type="button" class="tb-btn" data-action="more" [disabled]="busy() || reprinting()" (click)="more.emit()">{{ canCollect() ? 'Take payment' : 'Open full bill' }}</button>
+          }
+        </section>
+        } @else {
         <div class="tb-layout">
           <section class="tb-bill" aria-label="Bill">
             <header class="tb-head">
@@ -293,6 +333,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
             }
           </section>
         </div>
+        }
       }
     }
   `,
@@ -301,6 +342,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
     .tb-layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr); gap: 20px; align-items: start; }
     @media (max-width: 720px) { .tb-layout { grid-template-columns: minmax(0, 1fr); } }
     @container (max-width: 520px) { .tb-layout { grid-template-columns: minmax(0, 1fr); } .tb-cash { position: static; } }
+    .tb-quick { display: grid; gap: 12px; }
     .tb-bill, .tb-cash { display: grid; gap: 12px; min-width: 0; }
     .tb-cash { background: var(--surface-muted, #F5F6FB); border-radius: 14px; padding: 16px; position: sticky; top: 0; }
     .tb-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -352,6 +394,12 @@ export class TableBillComponent implements OnInit {
   readonly delivery = input(false);
   /** Coupon chosen on Active bills, applied once the itemised bill is ready. */
   readonly startCoupon = input<string | null>(null);
+  /** Shows only the total and Print. Same bill, same calls: turning it off carries on in the full screen. */
+  readonly quick = input(false);
+  /** Quick view: staff asked for the full screen. */
+  readonly more = output<void>();
+  /** Quick view: the bill went to the printer. */
+  readonly printed = output<void>();
   readonly closed = output<void>();
   readonly settled = output<void>();
   /** After a fresh settle, the host should return to the floor or takeaway list. */
@@ -428,6 +476,8 @@ export class TableBillComponent implements OnInit {
   /** True only after this screen settled the bill, so reopening a paid bill does not leave on its own. */
   readonly justSettled = signal(false);
   readonly reprinting = signal(false);
+  /** From the Print bill tap until the paper is sent. Closing the screen in between would issue the bill but print nothing. */
+  readonly printing = signal(false);
   /** The correction panel loads its own data, so it is only built once opened. */
   readonly splitting = signal(false);
   readonly splitBills = signal<SplitBillRow[]>([]);
@@ -842,7 +892,7 @@ export class TableBillComponent implements OnInit {
     const preview = this.preview();
     if (this.stage() !== 'review' || !preview || !this.requestId || this.busy()) return;
     const target = print ? this.printer.open() : null;
-    this.busy.set(true); this.message.set(''); this.receiptNote.set('');
+    this.busy.set(true); this.printing.set(print); this.message.set(''); this.receiptNote.set('');
     try {
       const issueBody = this.tag()
         ? { requestId: this.requestId, operationId: this.issueOp, previewFingerprint: preview.previewFingerprint, customerTagId: this.tag() }
@@ -859,6 +909,7 @@ export class TableBillComponent implements OnInit {
       this.ledger.set(null); this.stage.set('pay');
       void this.afterIssue(bill.billId, target, print);
     } catch (e) {
+      this.printing.set(false);
       this.printer.close(target);
       if (!this.alive) return;
       if (e instanceof HttpErrorResponse && e.status >= 400 && e.status < 500) this.issueOp = crypto.randomUUID();
@@ -876,12 +927,16 @@ export class TableBillComponent implements OnInit {
     } catch {
       if (this.alive) this.message.set('Could not read the bill balance. Close and reopen Bill to take cash.');
     }
-    if (print) await this.printReceipt(billId, target);
+    if (!print) return;
+    const sent = await this.printReceipt(billId, target);
+    this.printing.set(false);
+    if (sent && this.alive && this.quick()) this.printed.emit();
   }
 
   /** Prints the receipt into a window opened in the tap. Printing never changes the bill. */
-  private async printReceipt(billId: string, target: PrintTarget | null, again = false) {
-    if (!target) { this.receiptNote.set('Printing could not start on this device, so nothing printed. Tap Reprint to try again.'); return; }
+  private async printReceipt(billId: string, target: PrintTarget | null, again = false): Promise<boolean> {
+    const retry = this.quick() ? 'Print again' : 'Reprint';
+    if (!target) { this.receiptNote.set(`Printing could not start on this device, so nothing printed. Tap ${retry} to try again.`); return false; }
     try {
       const r = await this.fetchReceipt(billId);
       const total = this.ledger()?.totalMinor ?? r.bill?.totals?.totalMinor;
@@ -889,9 +944,11 @@ export class TableBillComponent implements OnInit {
       this.printer.print(target, r);
       if (again) recordReprint(this.http, this.scope(), billId);
       if (this.alive) this.receiptNote.set('');
+      return true;
     } catch {
       this.printer.close(target);
-      if (this.alive) this.receiptNote.set('The receipt could not be printed. The bill is safe; tap Reprint to try again.');
+      if (this.alive) this.receiptNote.set(`The receipt could not be printed. The bill is safe; tap ${retry} to try again.`);
+      return false;
     }
   }
 
@@ -900,7 +957,7 @@ export class TableBillComponent implements OnInit {
     if (!billId || this.busy() || this.reprinting()) return;
     this.reprinting.set(true);
     this.clearLeaveTimer();
-    try { await this.printReceipt(billId, this.printer.open(), true); }
+    try { if (await this.printReceipt(billId, this.printer.open(), true) && this.alive && this.quick()) this.printed.emit(); }
     finally {
       if (this.alive) {
         this.reprinting.set(false);
