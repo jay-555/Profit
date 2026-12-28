@@ -1,3 +1,4 @@
+import { Location } from '@angular/common';
 import { signal } from '@angular/core';
 import { PasskeyService } from '../../core/auth/passkey.service';
 import { SecondStepService } from '../../core/auth/second-step.service';
@@ -291,5 +292,34 @@ describe('LoginComponent', () => {
     fixture.detectChanges();
 
     expect(fixture.nativeElement.textContent).toContain('Unable to reach the server');
+  });
+
+  it('asks only for the PIN after a setup code was scanned, and drops the code once used', async () => {
+    const page = await TestBed.inject(Router).navigateByUrl('/#setup=ABCD1234&as=%2B919876543210').then(() => TestBed.createComponent(LoginComponent));
+    auth.loginStaff.and.resolveTo({ success: true });
+    tenants.loadUserTenants.and.resolveTo([]);
+    page.detectChanges();
+    await page.whenStable();
+    page.detectChanges();
+    const el = page.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Setting up this device for +919876543210');
+    expect(el.querySelector('input[name=mobile]')).toBeNull();
+    expect(el.querySelector('input[name=code]')).toBeNull();
+    const replaced = spyOn(TestBed.inject(Location), 'replaceState');
+    page.componentInstance.pin = '7391';
+    await page.componentInstance.onSubmit();
+    expect(auth.loginStaff).toHaveBeenCalledOnceWith('+919876543210', '7391', 'ABCD1234', '');
+    expect(replaced).toHaveBeenCalledWith('/login');
+  });
+
+  it('lets someone type the scanned details instead', async () => {
+    await TestBed.inject(Router).navigateByUrl('/#setup=ABCD1234&as=W04');
+    const page = TestBed.createComponent(LoginComponent);
+    page.detectChanges();
+    page.componentInstance.scanned.set(null);
+    page.detectChanges();
+    await page.whenStable();
+    expect((page.nativeElement.querySelector('input[name=employee]') as HTMLInputElement).value).toBe('W04');
+    expect((page.nativeElement.querySelector('input[name=code]') as HTMLInputElement).value).toBe('ABCD1234');
   });
 });

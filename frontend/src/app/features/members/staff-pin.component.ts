@@ -5,25 +5,25 @@ import { DatePipe } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
 import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 import { extractApiErrorMessage } from '../../core/http/error.interceptor';
+import { ConfirmService } from '../../shared/ui/confirm.service';
+import { StaffSetup, StaffSetupCardComponent } from './staff-setup-card.component';
 import { environment } from '../../../environments/environment';
 
 interface Staff { memberId:string; employeeId:string; name:string; role:string; active:boolean; temporary:boolean; email:string|null;
   /** PIN length their role needs. lockedMinutes is -1 when someone has to unlock them. */
   pinDigits:number; lockedMinutes:number; approvalsLocked:boolean;
   mobile:string|null }
-interface Setup { employeeId:string; setupCode:string }
+type IssuedCode=Pick<StaffSetup,'employeeId'|'setupCode'>;
 interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|null; signedIn:boolean }
 
 @Component({
-  selector:'app-staff-pin',standalone:true,imports:[FormsModule,DatePipe],
+  selector:'app-staff-pin',standalone:true,imports:[FormsModule,DatePipe,StaffSetupCardComponent],
   styles:[`
     :host,form,label {display:grid;gap:.75rem;min-width:0}
     form {grid-template-columns:1fr;align-items:end}
     label {gap:.35rem;font-weight:600}
     article {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;padding:.85rem 0;border-bottom:1px solid var(--border-strong)}
-    article div,.setup {display:grid;gap:.4rem;overflow-wrap:anywhere}
-    .setup {background:var(--accent-tint);padding:1rem;border-radius:var(--radius-md)}
-    code {font-size:1.1rem;user-select:all}
+    article div {display:grid;gap:.4rem;overflow-wrap:anywhere}
     .locked {color:var(--status-danger-ink);font-weight:600}
     button {min-height:44px}
     dialog {box-sizing:border-box;width:min(100% - 28px,32rem);max-height:calc(100dvh - 32px);margin:auto;padding:0;border:1px solid var(--border-hairline);border-radius:var(--radius-lg,16px);background:var(--bg-surface);color:var(--ink-primary)}
@@ -34,19 +34,12 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
     @media(max-width:600px){dialog{width:100%;max-width:100%;margin:auto 0 0;border-radius:18px 18px 0 0}}
   `],
   template:`
-    <dialog #registerDialog aria-labelledby="register-user-title" (cancel)="dismiss($event)" (close)="registerOpen.set(false)">
+    <dialog #registerDialog aria-labelledby="register-user-title" (cancel)="dismiss($event)" (close)="closedByBrowser()">
       <div class="pin-dialog-body">
         @if(error()){<p role="alert" class="desk-alert is-error">{{error()}}</p>}
-        <h2 id="register-user-title">Register new member</h2>
+        <h2 id="register-user-title">@if(setup();as person){Set up {{person.name}}'s phone}@else{Register new member}</h2>
         @if(setup();as result){
-          <section class="setup" role="status">
-            <strong>Share these details privately with {{savedName}}</strong>
-            @if(savedMobile){<span>Mobile number <code>{{savedMobile}}</code></span>}
-            <span>Employee ID <code>{{result.employeeId}}</code></span>
-            <span>Setup code <code>{{result.setupCode}}</code></span>
-            <span>Valid for 24 hours. Share the temporary PIN separately. The person uses Staff PIN and First sign-in on their browser.</span>
-            <div class="book-actions"><button type="button" class="book-primary" (click)="finish()">Done and hide code</button></div>
-          </section>
+          <app-staff-setup-card [setup]="result" (closed)="finish()"/>
         } @else {
           <p class="book-note">They sign in with their mobile number and this temporary PIN, then choose their own PIN. Without a mobile number they use their employee ID.</p>
           <form #form="ngForm" aria-label="Register new member" (ngSubmit)="form.valid && save()">
@@ -126,32 +119,12 @@ interface Device { id:string; label:string; addedAt:string; lastUsedAt:string|nu
             </article>
           } @empty {<p class="book-note">No paired devices.</p>}
           @if(signedOut()){<p class="book-note" role="status">Signed out on every device and till. They can sign in again with their PIN; remove a device to stop that too.</p>}
-          @if(deviceCode();as added){
-            <div class="setup" role="status">
-              <strong>Share this privately with {{person.name}}</strong>
-              <span>Employee ID <code>{{added.employeeId}}</code></span>
-              <span>Setup code <code>{{added.setupCode}}</code></span>
-              <span>Valid for 24 hours, once. On the new device they choose Staff PIN, tick the new device box and use their usual PIN.</span>
-            </div>
-          }
           <div class="book-actions">
             <button type="button" [disabled]="busy()" (click)="showDevices(null)">Close</button>
             <button type="button" [disabled]="busy() || person.temporary" (click)="signOutEverywhere()">Sign out everywhere</button>
             <button type="button" class="book-primary" [disabled]="busy() || person.temporary || !person.active" (click)="addDevice()">Add a device</button>
           </div>
         </section>
-      }
-      @if(setup() && !registerOpen()){
-        @if(setup();as result){
-          <section class="setup" role="status">
-            <strong>Share these details privately with {{savedName}}</strong>
-            @if(savedMobile){<span>Mobile number <code>{{savedMobile}}</code></span>}
-            <span>Employee ID <code>{{result.employeeId}}</code></span>
-            <span>Setup code <code>{{result.setupCode}}</code></span>
-            <span>Valid for 24 hours. Share the temporary PIN separately. The person uses Staff PIN and First sign-in on their browser.</span>
-            <div class="book-actions"><button type="button" class="book-primary" (click)="finish()">Done and hide code</button></div>
-          </section>
-        }
       }
       <section class="book-card"><h2>PIN accounts</h2>
         @if(!canManage()){<p class="book-note">You can reset PINs for waiters, cashiers and kitchen staff who work only at your outlets.</p>}
@@ -182,20 +155,21 @@ export class StaffPinComponent implements OnInit {
   private readonly api=environment.apiBaseUrl+'/staff-pin';
   private readonly http=inject(HttpClient);
   private readonly members=inject(TenantMembersService);
+  private readonly confirm=inject(ConfirmService);
   private readonly destroy=inject(DestroyRef);
   private readonly changes=inject(ChangeDetectorRef);
   private readonly registerDialog=viewChild<ElementRef<HTMLDialogElement>>('registerDialog');
+  private readonly setupCard=viewChild(StaffSetupCardComponent);
   readonly outlets=signal<{id:string;name:string}[]>([]);
   readonly rows=signal<Staff[]>([]);
   readonly busy=signal(false);
-  readonly setup=signal<Setup|null>(null);
+  readonly setup=signal<StaffSetup|null>(null);
   readonly error=signal('');
   readonly registerOpen=signal(false);
-  name='';email='';mobile='';savedMobile='';newMobile='';mobileOf:Staff|null=null;role='';outlet='';pin='';savedName='';
+  name='';email='';mobile='';newMobile='';mobileOf:Staff|null=null;role='';outlet='';pin='';
   reset:Staff|null=null;
   readonly devicesOf=signal<Staff|null>(null);
   readonly devices=signal<Device[]>([]);
-  readonly deviceCode=signal<Setup|null>(null);
   readonly signedOut=signal(false);
   renaming:Staff|null=null;
   employeeCode='';newCode='';
@@ -218,16 +192,32 @@ export class StaffPinComponent implements OnInit {
   openRegister(){
     if(this.busy())return;
     this.edit(null);this.setup.set(null);this.error.set('');this.name=this.email=this.mobile=this.role=this.outlet=this.pin=this.employeeCode=this.suggested='';
-    this.registerOpen.set(true);
     if(!this.outlets().length)void this.loadOutlets();
     if(!this.roles().length)void this.loadRoles();
+    this.openDialog();
+  }
+  private openDialog(){
+    this.registerOpen.set(true);
     const dialog=this.registerDialog()?.nativeElement;
     if(dialog && !dialog.open)dialog.showModal();
   }
-  dismiss(event:Event){if(this.busy())event.preventDefault();else this.registerOpen.set(false);}
+  private showSetup(setup:StaffSetup){this.setup.set(setup);this.openDialog();}
+  /** Escape. A setup code asks first, because it can't be shown again. */
+  dismiss(event:Event){
+    if(!this.busy() && !this.setup())return;
+    event.preventDefault();
+    void this.setupCard()?.close();
+  }
+  /** Browsers close a dialog on a second Escape whatever the page says. */
+  closedByBrowser(){
+    if(!this.setup()){this.registerOpen.set(false);return;}
+    // The question would end up behind the reopened window.
+    this.confirm.settle(false);
+    this.openDialog();
+  }
   close(){if(this.busy())return;this.registerDialog()?.nativeElement.close();this.registerOpen.set(false);}
-  finish(){this.setup.set(null);if(this.registerOpen())this.close();}
-  edit(row:Staff|null){this.reset=row;this.renaming=null;this.mobileOf=null;this.devicesOf.set(null);this.deviceCode.set(null);this.signedOut.set(false);this.pin='';this.error.set('');}
+  finish(){this.setup.set(null);this.registerDialog()?.nativeElement.close();this.registerOpen.set(false);}
+  edit(row:Staff|null){this.reset=row;this.renaming=null;this.mobileOf=null;this.devicesOf.set(null);this.signedOut.set(false);this.pin='';this.error.set('');}
   rename(row:Staff|null){this.edit(null);this.renaming=row;this.newCode='';}
   editMobile(row:Staff|null){this.edit(null);this.mobileOf=row;this.newMobile=row?.mobile??'';}
   async changeMobile(){
@@ -267,8 +257,8 @@ export class StaffPinComponent implements OnInit {
     if(this.busy() || !person)return;
     this.busy.set(true);this.error.set('');
     try {
-      const code=await firstValueFrom(this.http.post<Setup>(this.api+'/'+person.memberId+'/device-code',{}));
-      if(this.devicesOf()===person)this.deviceCode.set(code);
+      const code=await firstValueFrom(this.http.post<IssuedCode>(this.api+'/'+person.memberId+'/device-code',{}));
+      if(this.devicesOf()===person)this.showSetup({...code,name:person.name,mobile:person.mobile??'',newDevice:true});
     } catch(e){this.error.set(extractApiErrorMessage(e));}
     finally{this.busy.set(false);}
   }
@@ -326,21 +316,18 @@ export class StaffPinComponent implements OnInit {
   async save(){
     if(this.busy())return;
     this.busy.set(true);this.error.set('');
-    const creating=!this.reset;
     const data=this.reset?{memberId:this.reset.memberId,pin:this.pin}:
       {name:this.name.trim(),mobile:this.mobile.trim()||null,email:this.email.trim()||null,role:this.role,outletId:this.outlet,pin:this.pin,
         // An untouched suggestion is left to the server, which assigns whatever is free at that moment.
         ...(this.employeeCode.trim() && this.employeeCode!==this.suggested?{employeeCode:this.employeeCode.trim()}:{})};
-    this.savedName=this.reset?.name??this.name;
-    this.savedMobile=(this.reset?this.reset.mobile:this.mobile.trim())??'';
+    const person={name:this.reset?.name??this.name.trim(),mobile:(this.reset?this.reset.mobile:this.mobile.trim())??'',newDevice:false};
     try {
-      const result=await firstValueFrom(this.http.post<Setup>(this.api,data));
+      const result=await firstValueFrom(this.http.post<IssuedCode>(this.api,data));
       if(this.destroy.destroyed)return;
-      this.setup.set(result);
+      this.showSetup({...result,...person});
       this.reset=null;this.name=this.email=this.mobile=this.role=this.outlet='';
       this.changed.emit();
       await Promise.all([this.loadOutlets(),this.loadDirectory()]);
-      if(creating)this.registerOpen.set(true);
     } catch(e){this.error.set(extractApiErrorMessage(e));}
     finally{this.pin='';this.busy.set(false);}
   }
