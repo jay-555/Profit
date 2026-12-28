@@ -14,7 +14,6 @@ import { normalizeDiningCustomer } from '../../core/tenant/dining-customer-rules
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { SendQueueListComponent } from './send-queue-banner.component';
-import { SendQueue } from './send-queue';
 import { QuickBillComponent, QuickBillOrder } from './quick-bill.component';
 import { TableBillComponent } from './table-bill.component';
 import { TicketCustomerComponent } from './ticket-customer.component';
@@ -48,6 +47,13 @@ interface CancelDraft {
 interface Choice { dish: CustomDish; variantId: string | null; optionIds: string[]; quantity: number; notes: string; /** Typed price of an open price dish. */ price: string; }
 
 /** One screen for a table: pick dishes, see what was already sent, send, then go to the bill. */
+import { HeldOrder, MAX_HELD, heldCount, heldKey, heldPlace, heldTotal, loadHeld, saveHeld } from './held-orders';
+import { pendingOnDevice } from './pending-items';
+import { SendQueue } from './send-queue';
+import { deviceOrderOwner } from '../../core/auth/till.service';
+import { CART_STORAGE } from './ticket-cart';
+import { ConfirmService } from '../../shared/ui/confirm.service';
+
 @Component({
   selector: 'app-ticket',
   standalone: true,
@@ -223,6 +229,17 @@ export class TicketComponent {
     return k?.customerName ?? '';
   });
   readonly billOpen = signal(false);
+  /** Settle & Save, inside the order panel. It is only made when staff ask, because reading a bill records that it was asked for. */
+  readonly settleOpen = signal(false);
+  readonly settlePending = signal(0);
+  /** The panel shows the payment in place of the send and bill buttons. Dishes added since take it away again. */
+  readonly settling = computed(() => this.settleOpen() && !this.store.cart().lines.length);
+  /** New orders set aside on this device. */
+  readonly held = signal<readonly HeldOrder[]>([]);
+  readonly heldListOpen = signal(false);
+  readonly heldCount = heldCount;
+  readonly heldPlace = heldPlace;
+  readonly heldTotal = heldTotal;
   readonly billRevision = signal(0);
   /** The order whose bill is about to be printed, in the short window. Kept as it was opened. */
   readonly printOrder = signal<QuickBillOrder | null>(null);
@@ -275,7 +292,10 @@ export class TicketComponent {
 
   private readonly priceInput = viewChild<ElementRef<HTMLInputElement>>('priceInput');
   private readonly searchInput = viewChild<ElementRef<HTMLInputElement>>('searchInput');
-  private readonly billDialog = viewChild(TableBillComponent);
+  private readonly storage = inject(CART_STORAGE);
+  private readonly confirm = inject(ConfirmService);
+  private readonly billDialog = viewChild<TableBillComponent>('dialogBill');
+  private readonly settleBill = viewChild<TableBillComponent>('settleBill');
   private returningAfterSettle = false;
   /** Captured at settle time so a later floor refresh cannot send takeaway back to Live tables. */
   private settleReturn: 'dine-in' | 'takeaway' | 'delivery' | null = null;
@@ -283,6 +303,11 @@ export class TicketComponent {
   constructor() {
     // Staff can type the price as soon as its dialog opens; a suggested price is selected so typing replaces it.
     afterRenderEffect(() => this.priceInput()?.nativeElement.select());
+    // A split or an old-style bill needs the room of the full bill window.
+    effect(() => {
+      const stage = this.settleBill()?.stage();
+      if (stage === 'split' || stage === 'old') untracked(() => { if (this.settleOpen()) this.moreFromSettle(); });
+    });
     effect(() => {
       const scope = this.scope(), session = this.session(), tableId = this.tableId();
       if (!scope || !this.canSee()) return;
@@ -290,12 +315,14 @@ export class TicketComponent {
         if (session) void this.store.open(scope, session); else if (tableId) void this.store.openTable(scope, tableId); else void this.store.openNew(scope);
         this.favouritesAvailable.set(false); this.favouriteIds.set(new Set()); this.editingFavourites.set(false);
         this.category.set(''); this.categoryChosen = false;
+        this.settleOpen.set(false); this.heldListOpen.set(false);
+        this.held.set(loadHeld(this.storage, this.heldStoreKey(scope)));
         this.loadMenu(scope, session);
         void this.loadWaiters();
         const refresh = () => {
           if (this.scope() !== scope) return;
           void this.store.refresh();
-          if (this.billOpen()) this.billRevision.update(n => n + 1);
+          if (this.billOpen() || this.settleOpen()) this.billRevision.update(n => n + 1);
         };
         const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, refresh, refresh, refresh, refresh);
         this.destroyRef.onDestroy(stop);
@@ -357,7 +384,7 @@ export class TicketComponent {
         if (this.newOrder()) {
           this.floor.readTakeaways(scope).pipe(catchError(() => of(null))).subscribe(list => this.openTakeaways.set(Array.isArray(list) ? list.length : null));
         }
-        this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? (this.billOpen() || this.printOrder() ? this.table() : null)
+        this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? (this.billOpen() || this.settleOpen() || this.printOrder() ? this.table() : null)
           : floor.find(t => t.tableId === tableId) ?? null);
         const here = this.table();
         this.store.setLabel(here?.label ?? '');
@@ -366,9 +393,9 @@ export class TicketComponent {
         else if (!session && here && here.status !== 'available') this.tableNotice.set('This table is being cleaned. Mark it ready from the floor before taking an order.');
         else this.tableNotice.set('');
         // A session that is not on a table may be a takeaway. Only then ask for takeaways, so outlets without takeaway never see a 404.
-        const keepTakeaway = this.billOpen() || this.printOrder() ? this.takeaway() : null;
+        const keepTakeaway = this.billOpen() || this.settleOpen() || this.printOrder() ? this.takeaway() : null;
         this.takeaway.set(null);
-        const keepDelivery = this.billOpen() || this.printOrder() ? this.delivery() : null;
+        const keepDelivery = this.billOpen() || this.settleOpen() || this.printOrder() ? this.delivery() : null;
         this.delivery.set(null);
         if (session && !this.table()) {
           this.floor.readTakeaways(scope).pipe(catchError(() => of([] as TakeawaySession[]))).subscribe(list => {
@@ -631,6 +658,66 @@ export class TicketComponent {
   // ---- older items that were never sent ----
   async sendOlder(round: TicketRound, print: boolean) {
     if (await this.store.sendOlder(round.orderId, print)) this.toast.success(print ? 'Sent to kitchen. Print queued.' : 'Sent to kitchen.');
+  }
+
+  // ---- settle on the order screen ----
+  openSettle() {
+    const scope = this.scope();
+    if (!scope) return;
+    this.settlePending.set(pendingOnDevice(this.storage, this.queue, scope, this.session()));
+    this.settleOpen.set(true);
+  }
+  /** Stays while the bill is being made or paid, and finishes the way Done does once it is paid. */
+  closeSettle() {
+    const bill = this.settleBill();
+    if (bill?.printing() || bill?.paying()) return;
+    if (bill?.justSettled()) { bill.leaveNow(); return; }
+    this.settleOpen.set(false);
+    void this.store.refresh();
+  }
+  moreFromSettle() { this.settleOpen.set(false); this.billOpen.set(true); }
+
+  // ---- hold ----
+  private heldStoreKey(scope: { tenantId: string; outletId: string; userId: string }) {
+    return heldKey(scope.tenantId, scope.outletId, deviceOrderOwner(scope.userId));
+  }
+  private keepHeld(next: readonly HeldOrder[]): boolean {
+    const scope = this.scope();
+    if (!scope || !saveHeld(this.storage, this.heldStoreKey(scope), next)) return false;
+    this.held.set(next);
+    return true;
+  }
+  /** The order on screen, as it would be held. */
+  private snapshot(): HeldOrder {
+    const table = this.orderType() === 'dine-in' ? this.floorTables().find(t => t.tableId === this.pickedTable()) : undefined;
+    return { id: newId(), at: new Date().toISOString(), orderType: this.orderType(), tableId: table?.tableId ?? '', tableLabel: table?.label ?? '',
+      delivery: { phone: this.deliveryPhone(), name: this.deliveryName(), address: this.deliveryAddress() }, cart: this.store.cart() };
+  }
+  hold() {
+    if (!this.newOrder() || this.store.locked() || !this.store.cart().lines.length) return;
+    if (this.held().length >= MAX_HELD) { this.toast.error('Too many held orders. Resume or discard one first.'); return; }
+    if (!this.keepHeld([...this.held(), this.snapshot()])) { this.toast.error('This device could not hold the order. It is still on screen.'); return; }
+    this.store.takeNew();
+    this.pickedTable.set(''); this.deliveryPhone.set(''); this.deliveryName.set(''); this.deliveryAddress.set('');
+    this.orderType.set('dine-in'); this.sheetOpen.set(false);
+    this.toast.success('Order held on this device.');
+  }
+  /** Brings a held order back. Whatever is on screen is held in its place, so nothing typed is lost. */
+  resume(entry: HeldOrder) {
+    if (!this.newOrder() || this.store.locked()) return;
+    const rest = this.held().filter(h => h.id !== entry.id);
+    const next = this.store.cart().lines.length ? [...rest, this.snapshot()] : rest;
+    if (!this.keepHeld(next)) { this.toast.error('This device could not swap the orders. Nothing changed.'); return; }
+    this.orderType.set(entry.orderType);
+    this.deliveryPhone.set(entry.delivery.phone); this.deliveryName.set(entry.delivery.name); this.deliveryAddress.set(entry.delivery.address);
+    this.pickedTable.set(this.openTables().some(t => t.tableId === entry.tableId) ? entry.tableId : '');
+    this.store.putNew(entry.cart);
+    this.heldListOpen.set(false); this.sheetOpen.set(true);
+  }
+  async discardHeld(entry: HeldOrder) {
+    const ok = await this.confirm.ask({ title: 'Discard this held order?', message: `${heldPlace(entry)}, ${heldCount(entry)} ${heldCount(entry) === 1 ? 'item' : 'items'}. This cannot be undone.`, confirmLabel: 'Discard', cancelLabel: 'Keep it' });
+    if (ok) this.keepHeld(this.held().filter(h => h.id !== entry.id));
+    if (!this.held().length) this.heldListOpen.set(false);
   }
 
   // ---- sending ----

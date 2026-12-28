@@ -627,18 +627,21 @@ describe('Table ticket screen', () => {
     expect(button('Print bill')).toBeUndefined();
   });
 
-  it('offers Settle to staff who may take payment and close the bill', async () => {
+  it('offers Settle & Save in the order panel to staff who may take payment and close the bill', async () => {
     grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
     await open('served');
-    button('Settle')!.click(); fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.tk-settle')).toBeNull();
+    button('Settle & Save')!.click(); fixture.detectChanges();
     http.expectOne(r => r.url.endsWith('/billing/sessions/s1/bill-request'));
-    expect(fixture.componentInstance.printOrder()).toEqual(jasmine.objectContaining({ sessionId: 's1', tableId: 'x', settle: true }));
+    expect(fixture.nativeElement.querySelector('.tk-settle app-table-bill')).not.toBeNull();
+    fixture.componentInstance.closeSettle(); fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.tk-settle')).toBeNull();
   });
 
   it('hides Settle from staff who can print but not close bills', async () => {
     grants.set([...grants(), 'billing:checkout', 'payments:collect']);
     await open('served');
     expect(button('Print bill')).toBeTruthy();
-    expect(button('Settle')).toBeUndefined();
+    expect(button('Settle & Save')).toBeUndefined();
   });
 });
