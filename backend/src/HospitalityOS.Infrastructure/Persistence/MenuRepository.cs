@@ -5,7 +5,7 @@ using NpgsqlTypes;
 
 namespace HospitalityOS.Infrastructure.Persistence;
 
-public sealed class MenuRepository : IMenuRepository
+public sealed partial class MenuRepository : IMenuRepository
 {
     private readonly IDbConnectionFactory _connectionFactory;
 
@@ -281,6 +281,22 @@ public sealed class MenuRepository : IMenuRepository
         await reader.DisposeAsync();
         await tx.CommitAsync(cancellationToken);
         return updated;
+    }
+
+    public async Task<int> CountDishesAtStationAsync(
+        Guid tenantId,
+        Guid stationId,
+        CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            SELECT count(*)::int FROM public.menu_items
+            WHERE tenant_id = @tenantId AND station_id = @stationId AND archived_at IS NULL;
+            """;
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var cmd = new NpgsqlCommand(sql, connection);
+        cmd.Parameters.AddWithValue("tenantId", tenantId);
+        cmd.Parameters.AddWithValue("stationId", stationId);
+        return (int)(await cmd.ExecuteScalarAsync(cancellationToken))!;
     }
 
     public async Task<bool> DeleteKitchenStationAsync(
@@ -568,7 +584,8 @@ public sealed class MenuRepository : IMenuRepository
                 mi.name, mi.short_code, mi.description, mi.image_url, mi.dietary_type,
                 mi.is_bestseller, mi.is_available, mi.base_price, mi.cost_price,
                 mi.prep_time_minutes, mi.tax_category, mi.archived_at, mi.created_at, mi.updated_at,
-                coalesce((to_jsonb(mi)->>'is_open_price')::boolean, false) AS is_open_price
+                coalesce((to_jsonb(mi)->>'is_open_price')::boolean, false) AS is_open_price,
+                to_jsonb(mi)->>'hsn_code' AS hsn_code, coalesce((to_jsonb(mi)->>'packing_charge')::numeric, 0) AS packing_charge
             FROM public.menu_items mi
             INNER JOIN public.menu_categories mc ON mc.id = mi.category_id
             LEFT JOIN public.kitchen_stations ks ON ks.id = mi.station_id
@@ -680,6 +697,7 @@ public sealed class MenuRepository : IMenuRepository
         }
 
         await SaveOpenPriceAsync(connection, tx, tenantId, itemId, request.IsOpenPrice, cancellationToken);
+        await SaveExtrasAsync(connection, tx, tenantId, itemId, request, cancellationToken);
         await ReplaceVariantsAndModifiersAsync(connection, tx, tenantId, itemId, request, cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
@@ -732,6 +750,7 @@ public sealed class MenuRepository : IMenuRepository
         }
 
         await SaveOpenPriceAsync(connection, tx, tenantId, itemId, request.IsOpenPrice, cancellationToken);
+        await SaveExtrasAsync(connection, tx, tenantId, itemId, request, cancellationToken);
         await ReplaceVariantsAndModifiersAsync(connection, tx, tenantId, itemId, request, cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
@@ -747,7 +766,7 @@ public sealed class MenuRepository : IMenuRepository
         const string sql = """
             UPDATE public.menu_items
             SET archived_at = CASE WHEN @archived THEN now() ELSE NULL END,
-                is_available = CASE WHEN @archived THEN false ELSE is_available END,
+                is_available = CASE WHEN @archived THEN false WHEN archived_at IS NOT NULL THEN true ELSE is_available END,
                 updated_at = now()
             WHERE id = @itemId AND tenant_id = @tenantId;
             """;
@@ -1094,9 +1113,11 @@ public sealed class MenuRepository : IMenuRepository
             await using(var rd=await cmd.ExecuteReaderAsync(cancellationToken))
                 while(await rd.ReadAsync(cancellationToken))removed.Add(rd.GetGuid(0));
             if(removed.Any(id=>!(request.DeleteChildIds??[]).Contains(id)))throw new CatalogIdentityException();
+            if(removed.Count==0)return;
             await using var del=new NpgsqlCommand($"DELETE FROM public.{table} WHERE tenant_id=@tenant AND {parent}=@parent AND id=ANY(@removed)",connection,tx);
             del.Parameters.AddWithValue("tenant",tenantId);del.Parameters.AddWithValue("parent",parentId);del.Parameters.AddWithValue("removed",removed.ToArray());
-            await del.ExecuteNonQueryAsync(cancellationToken);
+            try{await del.ExecuteNonQueryAsync(cancellationToken);}
+            catch(PostgresException ex) when(ex.SqlState==PostgresErrorCodes.ForeignKeyViolation&&ex.TableName=="menu_combo_items"){throw new UsedInComboException();}
         }
         var variants=request.Variants??[];
         var groups=request.ModifierGroups??[];
@@ -1110,8 +1131,27 @@ public sealed class MenuRepository : IMenuRepository
                 if(g.Id.HasValue)await Check("modifier_options","modifier_group_id",g.Id.Value,o.Id);
             }
         }
+        var extras = await MenuExtrasSql.ForAsync(connection, tx, cancellationToken);
         await Prune("menu_item_variants","menu_item_id",itemId,variants.Where(v=>v.Id.HasValue).Select(v=>v.Id!.Value).ToArray());
         await Prune("modifier_groups","menu_item_id",itemId,groups.Where(g=>g.Id.HasValue).Select(g=>g.Id!.Value).ToArray());
+        // Two variants can trade names in one save. The one whose new name is still taken steps aside first.
+        const string stepAsideSql = """
+            UPDATE public.menu_item_variants v SET name = v.id::text
+            FROM unnest(@ids, @names) AS wanted(id, name)
+            WHERE v.id = wanted.id AND v.tenant_id = @tenantId AND v.menu_item_id = @itemId
+              AND EXISTS (SELECT 1 FROM public.menu_item_variants other
+                          WHERE other.menu_item_id = v.menu_item_id AND other.id <> v.id AND lower(other.name) = lower(wanted.name));
+            """;
+        var kept = variants.Where(v => v.Id.HasValue).ToArray();
+        await using (var stepAside = new NpgsqlCommand(stepAsideSql, connection, tx))
+        {
+            stepAside.Parameters.AddWithValue("tenantId", tenantId);
+            stepAside.Parameters.AddWithValue("itemId", itemId);
+            stepAside.Parameters.AddWithValue("ids", kept.Select(v => v.Id!.Value).ToArray());
+            stepAside.Parameters.AddWithValue("names", kept.Select(v => v.Name).ToArray());
+            await stepAside.ExecuteNonQueryAsync(cancellationToken);
+        }
+
         const string insertVariantSql = """
             INSERT INTO public.menu_item_variants (tenant_id, menu_item_id, name, price, cost_price, sku, sort_order, is_available)
             VALUES (@tenantId, @itemId, @name, @price, @costPrice, @sku, @sortOrder, @isAvailable);
@@ -1143,6 +1183,12 @@ public sealed class MenuRepository : IMenuRepository
 
         foreach (var g in request.ModifierGroups ?? [])
         {
+            if (g.SharedGroupId is Guid sharedGroupId)
+            {
+                await SaveSharedGroupOnDishAsync(connection, tx, extras, tenantId, itemId, g, sharedGroupId, cancellationToken);
+                continue;
+            }
+
             Guid groupId;
             await using (var gCmd = new NpgsqlCommand(g.Id.HasValue ? "UPDATE public.modifier_groups SET name=@name,min_selections=@minSel,max_selections=@maxSel,sort_order=@sortOrder WHERE id=@id AND tenant_id=@tenantId AND menu_item_id=@itemId RETURNING id" : insertGroupSql, connection, tx))
             {
@@ -1155,6 +1201,7 @@ public sealed class MenuRepository : IMenuRepository
                 gCmd.Parameters.AddWithValue("sortOrder", g.SortOrder);
                 groupId = (Guid)(await gCmd.ExecuteScalarAsync(cancellationToken))!;
             }
+            if (extras.Applied && g.Id.HasValue) await MakeOwnGroupAsync(connection, tx, groupId, cancellationToken);
 
             await Prune("modifier_options","modifier_group_id",groupId,(g.Options??[]).Where(o=>o.Id.HasValue).Select(o=>o.Id!.Value).ToArray());
             foreach (var o in g.Options ?? [])
@@ -1187,7 +1234,8 @@ public sealed class MenuRepository : IMenuRepository
                 mi.name, mi.short_code, mi.description, mi.image_url, mi.dietary_type,
                 mi.is_bestseller, mi.is_available, mi.base_price, mi.cost_price,
                 mi.prep_time_minutes, mi.tax_category, mi.archived_at, mi.created_at, mi.updated_at,
-                coalesce((to_jsonb(mi)->>'is_open_price')::boolean, false) AS is_open_price
+                coalesce((to_jsonb(mi)->>'is_open_price')::boolean, false) AS is_open_price,
+                to_jsonb(mi)->>'hsn_code' AS hsn_code, coalesce((to_jsonb(mi)->>'packing_charge')::numeric, 0) AS packing_charge
             FROM public.menu_items mi
             INNER JOIN public.menu_categories mc ON mc.id = mi.category_id
             LEFT JOIN public.kitchen_stations ks ON ks.id = mi.station_id
@@ -1258,12 +1306,13 @@ public sealed class MenuRepository : IMenuRepository
 
         // Modifier Groups
         const string grpSql = """
-            SELECT id, tenant_id, menu_item_id, name, min_selections, max_selections, sort_order
-            FROM public.modifier_groups
-            WHERE tenant_id = @tenantId AND menu_item_id = ANY(@itemIds)
+            SELECT g.id, g.tenant_id, g.menu_item_id, g.name, g.min_selections, g.max_selections, g.sort_order,
+                   (to_jsonb(g)->>'shared_group_id')::uuid
+            FROM public.modifier_groups g
+            WHERE g.tenant_id = @tenantId AND g.menu_item_id = ANY(@itemIds)
             ORDER BY sort_order ASC, name ASC;
             """;
-        var rawGroups = new List<(Guid Id, Guid TenantId, Guid MenuItemId, string Name, int Min, int Max, int Sort)>();
+        var rawGroups = new List<(Guid Id, Guid TenantId, Guid MenuItemId, string Name, int Min, int Max, int Sort, Guid? Shared)>();
         await using (var cmd = new NpgsqlCommand(grpSql, connection, tx))
         {
             cmd.Parameters.AddWithValue("tenantId", tenantId);
@@ -1278,7 +1327,8 @@ public sealed class MenuRepository : IMenuRepository
                     reader.GetString(3),
                     reader.GetInt32(4),
                     reader.GetInt32(5),
-                    reader.GetInt32(6)));
+                    reader.GetInt32(6),
+                    reader.IsDBNull(7) ? null : reader.GetGuid(7)));
             }
         }
 
@@ -1332,7 +1382,8 @@ public sealed class MenuRepository : IMenuRepository
                 g.Min,
                 g.Max,
                 g.Sort,
-                optionsByGroup.GetValueOrDefault(g.Id, [])));
+                optionsByGroup.GetValueOrDefault(g.Id, []),
+                g.Shared));
         }
 
         // Outlet Overrides
@@ -1362,12 +1413,14 @@ public sealed class MenuRepository : IMenuRepository
             }
         }
 
+        var combos = await LoadComboItemsAsync(connection, tx, tenantId, itemIds, cancellationToken);
+
         return rows.Select(r =>
         {
             var overrides = overridesByItem.GetValueOrDefault(r.Id, []);
             var ov = outletIdFilter is Guid oid ? overrides.FirstOrDefault(o => o.OutletId == oid) : null;
             var effectivePrice = ov?.PriceOverride ?? r.BasePrice;
-            var effectiveAvailable = ov is null ? r.IsAvailable : (ov.IsEnabled && ov.IsAvailable);
+            var effectiveAvailable = r.IsAvailable && (ov is null || (ov.IsEnabled && ov.IsAvailable));
 
             return new MenuItemDto(
                 r.Id, r.TenantId, r.CategoryId, r.CategoryName, r.StationId, r.StationName,
@@ -1379,7 +1432,10 @@ public sealed class MenuRepository : IMenuRepository
                 overrides,
                 effectivePrice,
                 effectiveAvailable,
-                r.IsOpenPrice);
+                r.IsOpenPrice,
+                r.HsnCode,
+                r.PackingCharge,
+                combos.GetValueOrDefault(r.Id, []));
         }).ToList();
     }
 
@@ -1500,11 +1556,14 @@ public sealed class MenuRepository : IMenuRepository
             reader.IsDBNull(17) ? null : reader.GetFieldValue<DateTimeOffset>(17),
             reader.GetFieldValue<DateTimeOffset>(18),
             reader.GetFieldValue<DateTimeOffset>(19),
-            reader.GetBoolean(20));
+            reader.GetBoolean(20),
+            reader.IsDBNull(21) ? null : reader.GetString(21),
+            reader.GetDecimal(22));
 
     private sealed record MenuItemRow(
         Guid Id, Guid TenantId, Guid CategoryId, string CategoryName, Guid? StationId, string? StationName,
         string Name, string? ShortCode, string? Description, string? ImageUrl, string DietaryType,
         bool IsBestseller, bool IsAvailable, decimal BasePrice, decimal CostPrice, int PrepTimeMinutes,
-        string TaxCategory, DateTimeOffset? ArchivedAt, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, bool IsOpenPrice);
+        string TaxCategory, DateTimeOffset? ArchivedAt, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, bool IsOpenPrice,
+        string? HsnCode, decimal PackingCharge);
 }

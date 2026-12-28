@@ -11,10 +11,12 @@
       <h3>{{ editingId() ? 'Edit outlet' : 'Add outlet' }}</h3>
       <div class="desk-grid">
         <label>Outlet name
-          <input class="desk-input" name="outletName" required [(ngModel)]="form.name" [disabled]="saving()" />
+          <input class="desk-input" name="outletName" required placeholder="e.g. Indiranagar" [(ngModel)]="form.name" [disabled]="saving()" />
+      <small class="field-hint">The branch name staff pick and see on screen.</small>
         </label>
         <label>Outlet code (optional)
-          <input class="desk-input" name="outletCode" [(ngModel)]="form.code" [disabled]="saving()" />
+          <input class="desk-input" name="outletCode" placeholder="e.g. IND" [(ngModel)]="form.code" [disabled]="saving()" />
+      <small class="field-hint">A short code to tell branches apart. Each outlet needs its own.</small>
         </label>
       </div>
       <div class="book-actions">

@@ -20,7 +20,7 @@ import { TicketCustomerComponent } from './ticket-customer.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
 import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
-import { EffectivePrices, browseMenu, browseWaiterMenu } from '../orders/order-menu';
+import { AreaDishPrice, EffectivePrices, OrderPlace, browseWaiterMenu, menuAt } from '../orders/order-menu';
 import { CartLine, MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, allergyOrderNote, lineFor, lineTotal, needsChoice, newId, openItemLine, parseOpenPrice } from './ticket-cart';
 import { dishForEnter, rankSearchMatches } from './ticket-search';
 import { CANCEL_REASONS, CancelReason, TicketLine, TicketRound } from './ticket.models';
@@ -143,13 +143,25 @@ export class TicketComponent {
     this.delivery.update(d => d && { ...d, customerName: customer?.name ?? null, customerPhone: customer?.phone ?? null });
   }
 
-  readonly dishes = signal<CustomDish[]>([]);
+  private readonly menu = signal<{ items: CustomDish[]; areaPrices: AreaDishPrice[] }>({ items: [], areaPrices: [] });
   readonly categories = signal<{ id: string; name: string }[]>([]);
   readonly table = signal<LiveTable | null>(null);
   readonly takeaway = signal<TakeawaySession | null>(null);
   readonly delivery = signal<DeliverySession | null>(null);
   readonly canDeliver = computed(() => this.permissions.hasPermission('tables:manage') && this.canManageCustomer());
   readonly counterOrder = computed(() => !!this.takeaway() || !!this.delivery());
+  /** Where this order is served, which decides its prices. Null until the floor and takeaway lists have loaded. */
+  private readonly place = computed<OrderPlace | null>(() => {
+    if (this.newOrder()) {
+      if (this.orderType() !== 'dine-in') return { areaId: null, packed: true };
+      return { areaId: this.floorTables().find(t => t.tableId === this.pickedTable())?.areaId ?? null, packed: false };
+    }
+    if (this.counterOrder()) return { areaId: null, packed: true };
+    const areaId = this.store.ticket()?.areaId ?? this.table()?.areaId;
+    return areaId ? { areaId, packed: false } : null;
+  }, { equal: (a, b) => a?.areaId === b?.areaId && a?.packed === b?.packed });
+  /** The menu at this order's prices. */
+  readonly dishes = computed(() => menuAt(this.menu().items, this.place() ?? { areaId: null, packed: false }, this.menu().areaPrices));
   readonly menuError = signal('');
   readonly menuLoading = signal(false);
   readonly category = signal('');
@@ -295,6 +307,12 @@ export class TicketComponent {
         if (changed) void this.router.navigateByUrl(url, { replaceUrl: true });
       });
     });
+    // Waiting items cost what this place pays: packing on takeaway and delivery, and the table's area prices.
+    effect(() => {
+      const dishes = this.dishes(), placed = !!this.place();
+      this.store.cart(); this.store.locked();
+      if (placed) untracked(() => this.store.reprice(dishes));
+    });
     // The first KOT opened the table: move to the running table's own address so a refresh keeps working.
     effect(() => {
       const started = this.store.startedSession(), outlet = this.scope()?.outletId;
@@ -320,7 +338,7 @@ export class TicketComponent {
       next: r => {
         try {
           const menu = browseWaiterMenu(r.categories, r.items, scope, r.prices);
-          this.dishes.set(menu.items);
+          this.menu.set({ items: menu.items, areaPrices: r.prices.areaPrices ?? [] });
           this.categories.set(menu.categories.map(c => ({ id: c.id, name: c.name })));
         } catch { this.menuError.set('Menu prices could not be checked. Reload to try again.'); }
         const tableId = this.tableId();
@@ -483,8 +501,9 @@ export class TicketComponent {
     const d = this.priceDraft(), price = parseOpenPrice(d?.text ?? '');
     if (!d || price === null) return;
     const line = this.store.cart().lines.find(l => l.lineId === d.lineId);
-    const addOns = this.dishes().find(x => x.id === line?.menuItemId)?.groups.flatMap(g => g.options)
-      .filter(o => line?.optionIds.includes(o.id)).reduce((sum, o) => sum + o.price, 0) ?? 0;
+    const dish = this.dishes().find(x => x.id === line?.menuItemId);
+    const addOns = (dish?.packingCharge ?? 0) + (dish?.groups.flatMap(g => g.options)
+      .filter(o => line?.optionIds.includes(o.id)).reduce((sum, o) => sum + o.price, 0) ?? 0);
     if (line?.openItem) this.store.setOpenPrice(d.lineId, price, 0);
     else this.store.setOpenPrice(d.lineId, price, addOns);
     this.priceDraft.set(null);
@@ -685,7 +704,7 @@ export class TicketComponent {
     if (outcome === 'sent') this.toast.success(print ? 'Sent to kitchen. Print queued.' : 'Sent to kitchen.');
     if (outcome === 'queued') this.toast.success('No connection. Saved on this device; it will send by itself.');
     // A price change means the menu on screen is old, so reload it before the next try.
-    if (outcome === 'refused' && ['price_changed', 'price_required', 'item_unavailable'].includes(this.store.refusal())) {
+    if (outcome === 'refused' && ['price_changed', 'price_required', 'item_unavailable', 'not_on_sale'].includes(this.store.refusal())) {
       const scope = this.scope();
       if (scope) this.loadMenu(scope, this.session());
     }

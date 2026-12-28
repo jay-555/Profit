@@ -5,6 +5,7 @@ export const REFUSALS: Record<string, string> = {
   price_changed: 'A price changed while you were ordering. Check the new total, then send again.',
   price_required: 'A dish needs a price. Tap its price in the list to enter it, then send again.',
   item_unavailable: 'A dish is no longer available. Remove it and send again.',
+  not_on_sale: 'A dish is not on sale right now. Remove it and send again.',
   no_station: 'A dish has no kitchen station set up, so it cannot be sent.',
   session_closed: 'This table is closed. Items cannot be added.',
   bill_issued: 'The bill is already printed. Ask a cashier to reopen the table to add items.',

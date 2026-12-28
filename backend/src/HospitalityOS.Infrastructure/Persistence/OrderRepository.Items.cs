@@ -107,16 +107,28 @@ public sealed partial class OrderRepository
     /// <summary>Snapshots one priced line and its modifiers from the current catalog. Returns an error message when the item, variant or selection is not orderable.</summary>
     private async Task<string?> InsertLineSnapshotAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,Guid item,Guid menuItem,Guid? variantId,int quantity,string? notes,Guid[] ids,CancellationToken ct,decimal? openPrice=null)
     {
-        var (insertCommand,snapshotCommand)=LineSnapshotCommands(c,tx,tenant,outlet,order,item,menuItem,variantId,quantity,notes,ids,openPrice);
+        var extras=await MenuExtrasSql.ForAsync(c,tx,ct);
+        var (insertCommand,snapshotCommand)=LineSnapshotCommands(c,tx,extras,tenant,outlet,order,item,menuItem,variantId,quantity,notes,ids,openPrice);
         await using var insert=insertCommand;
         await using var snapshot=snapshotCommand;
         if(await insert.ExecuteNonQueryAsync(ct)!=1){
             await using var open=Scoped(c,tx,tenant,outlet,$"SELECT 1 FROM public.menu_items m WHERE m.id=@menu AND m.tenant_id=@tenant AND {IsOpenPriceSql}");
             open.Parameters.AddWithValue("menu",menuItem);
-            return await open.ExecuteScalarAsync(ct) is null?UnavailableLine:OpenPriceLine;
+            return await open.ExecuteScalarAsync(ct) is null?await WhyUnavailableAsync(c,tx,extras,tenant,outlet,menuItem,ct):OpenPriceLine;
         }
         if((bool)(await snapshot.ExecuteScalarAsync(ct))! == false) return InvalidModifiers;
         return null;
+    }
+
+    /// <summary>Names a dish that is outside its serving times, or a combo with a sold out part. Any other reason gets the general message.</summary>
+    private async Task<string> WhyUnavailableAsync(NpgsqlConnection c,NpgsqlTransaction tx,MenuExtrasSql extras,Guid tenant,Guid outlet,Guid menuItem,CancellationToken ct)
+    {
+        await using var why=Scoped(c,tx,tenant,outlet,EffectiveSql($"SELECT m.name,{extras.ServedNow},{extras.ComboComplete} FROM public.menu_items m WHERE m.id=@menu AND m.tenant_id=@tenant"));
+        why.Parameters.AddWithValue("menu",menuItem);
+        await using var rd=await why.ExecuteReaderAsync(ct);
+        if(!await rd.ReadAsync(ct)) return UnavailableLine;
+        if(!rd.GetBoolean(1)) return $"{rd.GetString(0)} is not served at this time.";
+        return rd.GetBoolean(2)?UnavailableLine:$"Part of the combo {rd.GetString(0)} is sold out.";
     }
 
     private const string UnavailableLine="Menu item or variant unavailable or invalid.";
@@ -131,6 +143,7 @@ public sealed partial class OrderRepository
     /// </summary>
     private async Task<string?> InsertLineSnapshotsAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,IReadOnlyList<SendRoundLine> lines,CancellationToken ct)
     {
+        var extras=await MenuExtrasSql.ForAsync(c,tx,ct);
         await using var batch=new NpgsqlBatch(c,tx);
         if(lines.Any(SendRoundRules.IsOpenItem)){
             foreach(var line in lines){
@@ -144,7 +157,7 @@ public sealed partial class OrderRepository
             return null;
         }
         foreach(var line in lines){
-            var (insert,snapshot)=LineSnapshotCommands(c,tx,tenant,outlet,order,line.LineId,line.MenuItemId,line.VariantId,line.Quantity,line.Notes,line.ModifierOptionIds.ToArray(),line.UnitPrice);
+            var (insert,snapshot)=LineSnapshotCommands(c,tx,extras,tenant,outlet,order,line.LineId,line.MenuItemId,line.VariantId,line.Quantity,line.Notes,line.ModifierOptionIds.ToArray(),line.UnitPrice);
             foreach(var cmd in new[]{insert,snapshot}){
                 await using(cmd){
                     var step=new NpgsqlBatchCommand(cmd.CommandText);
@@ -162,24 +175,24 @@ public sealed partial class OrderRepository
         }
         if(snapshots.Count!=lines.Count) throw new InvalidOperationException("Line snapshot results missing.");
         for(var i=0;i<lines.Count;i++){
-            if(batch.BatchCommands[2*i].RecordsAffected!=1) return UnavailableLine;
+            if(batch.BatchCommands[2*i].RecordsAffected!=1) return await WhyUnavailableAsync(c,tx,extras,tenant,outlet,lines[i].MenuItemId,ct);
             if(!snapshots[i]) return InvalidModifiers;
         }
         return null;
     }
 
-    private (NpgsqlCommand Insert,NpgsqlCommand Snapshot) LineSnapshotCommands(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,Guid order,Guid item,Guid menuItem,Guid? variantId,int quantity,string? notes,Guid[] ids,decimal? openPrice=null)
+    private (NpgsqlCommand Insert,NpgsqlCommand Snapshot) LineSnapshotCommands(NpgsqlConnection c,NpgsqlTransaction tx,MenuExtrasSql extras,Guid tenant,Guid outlet,Guid order,Guid item,Guid menuItem,Guid? variantId,int quantity,string? notes,Guid[] ids,decimal? openPrice=null)
     {
         NpgsqlCommand Sql(string sql){
             var cmd=Scoped(c,tx,tenant,outlet,EffectiveSql(sql));
             cmd.Parameters.AddWithValue("order",order);cmd.Parameters.AddWithValue("item",item);
             return cmd;
         }
-        // Variant price is absolute; base-item outlet overrides do not override variant prices.
+        // Variant price is absolute; base-item outlet overrides do not override variant prices. A price for the table's area comes before both.
         // An open price dish is saved only with the price staff typed; any other dish only ever gets its menu price.
         var insert=Sql($"""
             INSERT INTO public.restaurant_order_items(id,order_id,tenant_id,outlet_id,menu_item_id,variant_id,item_name,variant_name,tax_category,unit_price,quantity,notes)
-            SELECT @item,@order,@tenant,@outlet,m.id,v.id,m.name,v.name,m.tax_category,CASE WHEN {IsOpenPriceSql} THEN @open_price WHEN v.id IS NOT NULL THEN v.price ELSE coalesce(o.price_override,m.base_price) END,@quantity,@notes
+            SELECT @item,@order,@tenant,@outlet,m.id,v.id,m.name,v.name,m.tax_category,CASE WHEN {IsOpenPriceSql} THEN @open_price ELSE coalesce({extras.AreaPrice(MenuExtrasSql.AreaOfOrder,"v.id")},v.price,o.price_override,m.base_price) END,@quantity,@notes
             FROM public.menu_items m JOIN public.menu_categories k ON k.id=m.category_id AND k.tenant_id=m.tenant_id
             LEFT JOIN public.outlet_menu_items o ON o.menu_item_id=m.id AND o.tenant_id=@tenant AND o.outlet_id=@outlet
             LEFT JOIN public.menu_item_variants v ON v.id=@variant AND v.menu_item_id=m.id AND v.tenant_id=m.tenant_id
@@ -188,7 +201,7 @@ public sealed partial class OrderRepository
               AND char_length(btrim(m.name)) BETWEEN 1 AND 200
               AND ((@variant IS NULL AND NOT EXISTS(SELECT 1 FROM public.menu_item_variants x WHERE x.menu_item_id=m.id))
                 OR (v.id IS NOT NULL AND v.is_available AND char_length(btrim(v.name))>0))
-              AND (NOT {IsOpenPriceSql} OR @open_price>0)
+              AND (NOT {IsOpenPriceSql} OR @open_price>0) AND {extras.OnSale}
             """);
         insert.Parameters.AddWithValue("menu",menuItem);
         insert.Parameters.AddWithValue("variant",NpgsqlTypes.NpgsqlDbType.Uuid,(object?)variantId??DBNull.Value);
@@ -197,7 +210,7 @@ public sealed partial class OrderRepository
         insert.Parameters.AddWithValue("notes",NpgsqlTypes.NpgsqlDbType.Text,(object?)notes??DBNull.Value);
         // Validate group counts and selected options in the same statement that snapshots them.
         // Modifiers are only saved for a line whose insert landed (in a batch the snapshot runs even when it did not).
-        var snapshot=Sql("""
+        var snapshot=Sql($"""
             WITH groups AS (
                 SELECT id,name,min_selections,max_selections FROM public.modifier_groups
                 WHERE tenant_id=@tenant AND menu_item_id=@menu
@@ -215,6 +228,12 @@ public sealed partial class OrderRepository
                 SELECT @item,@tenant,@outlet,s.id,s.group_name,s.name,s.price FROM selected s CROSS JOIN valid WHERE valid.ok
                   AND EXISTS(SELECT 1 FROM public.restaurant_order_items li WHERE li.id=@item AND li.order_id=@order AND li.tenant_id=@tenant AND li.outlet_id=@outlet)
                 RETURNING id
+            ), packed AS (
+                INSERT INTO public.restaurant_order_item_modifiers(order_item_id,tenant_id,outlet_id,modifier_option_id,group_name,option_name,unit_price)
+                SELECT @item,@tenant,@outlet,m.id,'{MenuExtrasSql.PackingGroup}','{MenuExtrasSql.PackingName}',{MenuExtrasSql.PackingCharge}
+                FROM public.menu_items m CROSS JOIN valid
+                WHERE valid.ok AND m.id=@menu AND m.tenant_id=@tenant AND {MenuExtrasSql.PackingCharge}>0 AND {MenuExtrasSql.PackedOrder}
+                  AND EXISTS(SELECT 1 FROM public.restaurant_order_items li WHERE li.id=@item AND li.order_id=@order AND li.tenant_id=@tenant AND li.outlet_id=@outlet)
             )
             SELECT ok AND (SELECT count(*) FROM saved)=cardinality(@ids) FROM valid
             """);

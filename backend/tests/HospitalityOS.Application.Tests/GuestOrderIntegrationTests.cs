@@ -121,6 +121,15 @@ public sealed class GuestOrderIntegrationTests
                 VALUES(@t,@o,@r,@s,'INR','GUEST-1',gen_random_uuid(),repeat('0',64),'v1','{}','{}',0,0,0,0,0,0,0,@u);
                 """, ("r", Guid.NewGuid()), ("t", tenant), ("o", outlet), ("s", session), ("u", owner));
             Assert.Contains("bill", (await guests.MenuAsync(token, ct))!.OrderingNote);
+            // A price for the table's area comes before the outlet's own. A dish outside its serving times is not listed.
+            await Sql("INSERT INTO public.area_menu_prices(tenant_id,outlet_id,area_id,menu_item_id,variant_id,price) SELECT @t,@o,id,@d,NULL,350 FROM public.dining_areas WHERE outlet_id=@o", ("t", tenant), ("o", outlet), ("d", paneer));
+            await Sql("INSERT INTO public.area_menu_prices(tenant_id,outlet_id,area_id,menu_item_id,variant_id,price) SELECT @t,@o,id,@d,@v,210 FROM public.dining_areas WHERE outlet_id=@o", ("t", tenant), ("o", outlet), ("d", pizza), ("v", small));
+            var priced = (await guests.MenuAsync(token, ct))!.Categories.SelectMany(group => group.Items).ToDictionary(dish => dish.Id);
+            Assert.Equal((350m, 210m), (priced[paneer].Price, priced[pizza].Variants.Single(size => size.Id == small).Price));
+            var neverOn = (Guid)(await Sql("INSERT INTO public.timed_menus(tenant_id,name,days,starts_at,ends_at) SELECT id,@n,ARRAY[(EXTRACT(dow FROM now() AT TIME ZONE timezone)::int+3)%7]::smallint[],'10:00','11:00' FROM public.tenants WHERE id=@t RETURNING id", ("t", tenant), ("n", outlet.ToString())))!;
+            await Sql("INSERT INTO public.timed_menu_items(timed_menu_id,menu_item_id,tenant_id) VALUES(@m,@d,@t)", ("m", neverOn), ("d", pizza), ("t", tenant));
+            Assert.DoesNotContain((await guests.MenuAsync(token, ct))!.Categories.SelectMany(group => group.Items), dish => dish.Id == pizza);
+            await Sql("DELETE FROM public.timed_menus WHERE id=@m", ("m", neverOn));
             var billed = await guests.PlaceAsync(token, firstPhone, Paneer(), ct);
             Assert.Equal(409, billed.StatusCode);
             Assert.Contains("bill", billed.Error);

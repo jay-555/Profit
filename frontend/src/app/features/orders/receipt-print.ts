@@ -107,7 +107,9 @@ export function renderBill(doc: Document, r: Receipt, width: number, statusLabel
     // The amount as entered, before discount and GST, so the column adds up to the subtotal.
     tr.append(el('td', 'num', amount(l.grossMinor ?? l.totalMinor)));
     body.append(tr);
-    if (layout.showModifiers) for (const m of l.modifiers) under('+ ' + m.optionName + (m.unitMinor ? ' ' + amount(m.unitMinor) : ''));
+    if (l.hsnCode) under('HSN ' + l.hsnCode);
+    // A packing charge is part of the amount, so it prints even when add-ons are hidden.
+    for (const m of l.modifiers) if (layout.showModifiers || m.groupName === 'Packing') under('+ ' + m.optionName + (m.unitMinor ? ' ' + amount(m.unitMinor) : ''));
     if (layout.showItemTax) for (const c of l.taxComponents) under(c.code + ' ' + c.rateBps / 100 + '%: ' + amount(c.amountMinor));
   }
   root.append(table);

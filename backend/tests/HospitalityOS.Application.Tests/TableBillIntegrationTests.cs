@@ -299,6 +299,96 @@ public sealed class TableBillIntegrationTests
         }
     }
 
+    /// <summary>The table bill uses the tax rules saved in Billing setup, and a missing rule can be added while guests are seated.</summary>
+    [OrderDisposableFact]
+    public async Task TableBillUsesTheTaxRulesSavedForTheOutlet()
+    {
+        var connection = Environment.GetEnvironmentVariable("HOS_ORDER_TEST_CONNECTION")
+            ?? throw new InvalidOperationException("Set disposable test connection.");
+        var tenant = Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_TENANT")!);
+        var owner = Guid.Parse(Environment.GetEnvironmentVariable("HOS_ORDER_TEST_OWNER")!);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["ConnectionStrings:DefaultConnection"] = AppLogin.For(connection) }).Build();
+        IDiningTicketRepository tickets = new OrderRepository(config);
+        var dining = new LiveDiningRepository(config);
+        var kot = new KotRepository(config);
+        var billing = new BillingRepository(config);
+        var taxRules = new OutletTaxPolicyRepository(config);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ct = timeout.Token;
+        await using var db = new NpgsqlConnection(connection);
+        await db.OpenAsync(ct);
+        async Task<object?> Sql(string sql, params (string, object)[] args)
+        {
+            await using var cmd = new NpgsqlCommand(sql, db);
+            foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
+            return await cmd.ExecuteScalarAsync(ct);
+        }
+        Assert.Equal("YES", await Sql("SELECT current_setting('hospitalityos.disposable',true)"));
+        Guid outlet = Guid.NewGuid(), category = Guid.NewGuid(), station = Guid.NewGuid(), naan = Guid.NewGuid(), beer = Guid.NewGuid();
+        var scope = new BillingScope(tenant, outlet, owner);
+        await Sql("INSERT INTO public.outlets(id,tenant_id,name,address) VALUES(@o,@t,'Tax rule fixture','1 Test Road')", ("o", outlet), ("t", tenant));
+        var area = (Guid)(await Sql("INSERT INTO public.dining_areas(outlet_id,name) VALUES(@o,'Main') RETURNING id", ("o", outlet)))!;
+        var table = (Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'T1',4) RETURNING id", ("o", outlet), ("a", area)))!;
+        await Sql("INSERT INTO public.menu_categories(id,tenant_id,name,slug) VALUES(@c,@t,'Tax rules',@slug)", ("c", category), ("t", tenant), ("slug", category.ToString()));
+        await Sql("INSERT INTO public.kitchen_stations(id,tenant_id,outlet_id,name) VALUES(@s,@t,@o,'Bar')", ("s", station), ("t", tenant), ("o", outlet));
+        await Sql("INSERT INTO public.menu_items(id,tenant_id,category_id,station_id,name,base_price,tax_category) VALUES(@naan,@t,@c,@s,'Naan',100,'food'),(@beer,@t,@c,@s,'Beer',200,'alcohol')",
+            ("naan", naan), ("beer", beer), ("t", tenant), ("c", category), ("s", station));
+        try
+        {
+            // The server settings only know food at 5%.
+            var policy = $"Billing:Policies:{tenant:D}:{outlet:D}:";
+            foreach (var (key, value) in new[] { ("Approved", "true"), ("TableBillEnabled", "true"), ("Categories:food:Treatment", "IntraState"),
+                ("Categories:food:PriceMode", "Exclusive"), ("Categories:food:CgstBps", "250"), ("Categories:food:SgstBps", "250"), ("Categories:food:IgstBps", "0") })
+                config[policy + key] = value;
+            Assert.Equal(204, (await dining.ChangeAsync(tenant, outlet, owner, table, LiveTableAction.Open, 0, 2, ct)).StatusCode);
+            var session = (await dining.ReadAsync(tenant, outlet, owner, ct)).Single(x => x.TableId == table).SessionId!.Value;
+            Task<SendRoundResult> Send(Guid dish) =>
+                tickets.SendRoundAsync(tenant, outlet, owner, session, new(Guid.NewGuid(), [new(Guid.NewGuid(), dish, null, [], 1, null)], null, false), ct);
+            async Task<long?> Payable() => (await billing.CashierEstimateAsync(scope, session, ct)).Data?.ConfirmedPayableMinor;
+            async Task<Guid[]?> OutletsWithoutRule(string name) =>
+                (await taxRules.GetMenuCategoriesAsync(tenant, ct)).SingleOrDefault(x => x.Name == name)?.OutletsWithoutRule.ToArray();
+
+            Assert.Equal(201, (await Send(naan)).StatusCode);
+            Assert.Equal(10500L, await Payable());
+            Assert.DoesNotContain(outlet, (await OutletsWithoutRule("food"))!);
+            Assert.Contains(outlet, (await OutletsWithoutRule("alcohol"))!);
+
+            // A dish whose tax category has no rule blocks the bill, and the menu can tell beforehand.
+            Assert.Equal(201, (await Send(beer)).StatusCode);
+            Assert.Equal(BillingOutcome.Unavailable, (await billing.CashierEstimateAsync(scope, session, ct)).Outcome);
+
+            // Saving rules in Billing setup is enough to bill the table, without changing the server settings.
+            Task Save(params SaveOutletTaxPolicyItem[] items) => taxRules.SaveAsync(tenant, outlet, owner, new(items), ct);
+            await Save(new("food", "intra_state", "exclusive", 900, 900, 0, true), new("alcohol", "exempt", "exclusive", 0, 0, 0, true));
+            Assert.Equal(11800L + 20000L, await Payable());
+            Assert.DoesNotContain(outlet, (await OutletsWithoutRule("alcohol"))!);
+
+            // A saved rule that is not approved does not count, and the server settings do not fill the gap.
+            await Save(new("food", "intra_state", "exclusive", 900, 900, 0, false), new("alcohol", "exempt", "exclusive", 0, 0, 0, true));
+            Assert.Equal(BillingOutcome.Unavailable, (await billing.CashierEstimateAsync(scope, session, ct)).Outcome);
+            Assert.Contains(outlet, (await OutletsWithoutRule("food"))!);
+
+            // With saved rules the bill takes the seller's name and address from the restaurant's own details.
+            await Save(new("food", "intra_state", "exclusive", 900, 900, 0, true), new("alcohol", "exempt", "exclusive", 0, 0, 0, true));
+            foreach (var kitchenTicket in (await tickets.TicketAsync(tenant, outlet, owner, session, ct)).Ticket!.Rounds.SelectMany(r => r.KitchenTickets))
+            {
+                var version = kitchenTicket.Version;
+                foreach (var step in new[] { "start", "ready", "serve" })
+                    Assert.Equal(200, (await kot.TransitionAsync(tenant, outlet, owner, kitchenTicket.Id, version++, step, ct)).StatusCode);
+            }
+            var estimate = Assert.IsType<SessionEstimate>((await billing.CashierEstimateAsync(scope, session, ct)).Data);
+            var request = Assert.IsType<BillRequestReceipt>((await billing.CashierRequestAsync(scope, session, new(Guid.NewGuid(), estimate.Revision), ct)).Data);
+            var preview = await billing.PreviewSessionAsync(scope, session, new(request.RequestId, estimate.Revision), ct);
+            Assert.Equal((BillingOutcome.Success, 31800L), (preview.Outcome, preview.Data!.Totals.TotalMinor));
+        }
+        finally
+        {
+            // The tenant's menu is shared with the other fixtures; the outlet's own rows are left for the disposable database.
+            await Sql("UPDATE public.menu_items SET archived_at=now() WHERE category_id=@c", ("c", category));
+        }
+    }
+
     /// <summary>Shift close against a disposable database: IST business dates, settled items, empty days, and cash variance.</summary>
     [OrderDisposableFact]
     public async Task LoadsPaidDaysEmptyDaysAndCashVarianceWithoutThrowing()

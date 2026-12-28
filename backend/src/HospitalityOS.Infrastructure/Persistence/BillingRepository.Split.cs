@@ -126,8 +126,8 @@ public sealed partial class BillingRepository
                 return new(BillingOutcome.Invalid, ErrorCode: "invalid_split");
             }
 
-            var policy = configuration.GetSection($"Billing:Policies:{scope.TenantId:D}:{scope.OutletId:D}");
-            if (ReadReceiptPolicy(policy) is not { } seller) return new(BillingOutcome.Unavailable);
+            var taxRules = await OutletTaxRules.LoadAsync(c, tx, configuration, scope.TenantId, scope.OutletId, ct);
+            if (await ReadSellerAsync(c, tx, scope, taxRules, ct) is not { } seller) return new(BillingOutcome.Unavailable);
             var receipt = await CaptureReceiptLayoutAsync(c, tx, scope.TenantId, scope.OutletId, seller, ct);
             var group = Guid.NewGuid();
             var splitId = Guid.NewGuid();

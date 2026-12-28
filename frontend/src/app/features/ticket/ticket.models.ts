@@ -49,6 +49,8 @@ export interface DiningTicket {
   rounds: TicketRound[];
   waiterMemberId?: string | null;
   waiterName?: string | null;
+  /** The dining area whose prices this visit pays. Null for takeaway and delivery. */
+  areaId?: string | null;
 }
 export interface SendRoundResponse { replayed: boolean; ticket: DiningTicket; }
 
@@ -75,7 +77,7 @@ export interface SendRoundBody {
 
 /** Refusal codes the server sends with a 4xx on a send. */
 export type SendRefusal =
-  | 'invalid_round' | 'round_conflict' | 'price_changed' | 'price_required' | 'item_unavailable'
+  | 'invalid_round' | 'round_conflict' | 'price_changed' | 'price_required' | 'item_unavailable' | 'not_on_sale'
   | 'no_station' | 'session_closed' | 'bill_issued';
 
 export const CANCEL_REASONS = [

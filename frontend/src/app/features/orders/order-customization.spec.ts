@@ -8,6 +8,7 @@ describe('Order customization',()=>{
     expect(validCustomization(item,'v',['a','a'],1,'')).toBeFalse();
     expect(validCustomization(item,'v',['a'],2,'')).toBeTrue();
     expect(estimatedTotal(item,'v',['a'],2)).toBe(450);
+    expect(estimatedTotal({...item,packingCharge:10},'v',['a'],2)).toBe(470);
   });
   it('rejects unavailable dishes, oversized notes and wrong variants',()=>{
     expect(validCustomization({...item,available:false},'v',['a'],1,'')).toBeFalse();

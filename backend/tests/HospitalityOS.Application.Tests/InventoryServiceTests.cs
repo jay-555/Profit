@@ -343,6 +343,7 @@ public class InventoryServiceTests
         public Task<bool> KitchenStationNameExistsAsync(Guid t, Guid? o, string n, Guid? e = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<KitchenStationDto> CreateKitchenStationAsync(Guid t, UpsertKitchenStationRequest r, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<KitchenStationDto?> UpdateKitchenStationAsync(Guid t, Guid s, UpsertKitchenStationRequest r, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<int> CountDishesAtStationAsync(Guid t, Guid s, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<bool> DeleteKitchenStationAsync(Guid t, Guid s, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<MenuCategoryDto>> GetCategoriesAsync(Guid t, bool a = false, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuCategoryDto?> GetCategoryByIdAsync(Guid t, Guid c, CancellationToken ct = default) => throw new NotImplementedException();
@@ -356,6 +357,8 @@ public class InventoryServiceTests
         public Task<bool> DeleteCategoryAsync(Guid t, Guid c, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<MenuItemDto>> GetMenuItemsAsync(Guid t, Guid? c = null, Guid? o = null, bool i = false, string? d = null, bool b = false, string? s = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<bool> ShortCodeExistsAsync(Guid t, string s, Guid? e = null, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<bool> TryEditDishesAsync(Guid t, BulkEditDishesRequest r, IReadOnlyList<BulkNewPrice> p, Guid? a, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<bool> TryAddDishesAsync(Guid t, IReadOnlyList<NewMenuCategory> c, IReadOnlyList<UpsertMenuItemRequest> d, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuItemDto> CreateMenuItemAsync(Guid t, UpsertMenuItemRequest r, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuItemDto?> UpdateMenuItemAsync(Guid t, Guid i, UpsertMenuItemRequest r, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuItemDto?> SetMenuItemArchivedAsync(Guid t, Guid i, bool a, CancellationToken ct = default) => throw new NotImplementedException();

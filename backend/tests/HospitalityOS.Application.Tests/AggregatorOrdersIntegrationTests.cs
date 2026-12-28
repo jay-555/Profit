@@ -54,6 +54,7 @@ public sealed class AggregatorOrdersIntegrationTests
                 ("c", category), ("t", tenant), ("slug", "agg-" + category.ToString("N")[..8]));
             await Sql("INSERT INTO public.menu_items(id,tenant_id,category_id,station_id,name,short_code,base_price) VALUES(@i,@t,@c,@s,'Paneer','PN',125)",
                 ("i", paneer), ("t", tenant), ("c", category), ("s", station));
+            await Sql("UPDATE public.menu_items SET packing_charge=10 WHERE id=@i", ("i", paneer));
 
             var incoming = await channels.ReceiveAsync(tenant, outlet, owner, new(
                 "swiggy", "SW-1001", "Riya Shah", "9876500101", "12 MG Road, Jaipur",
@@ -82,6 +83,8 @@ public sealed class AggregatorOrdersIntegrationTests
             Assert.Equal("SW-1001", await Sql("SELECT external_order_id FROM public.dining_sessions WHERE id=@s", ("s", accepted.Order.SessionId!)));
             Assert.Equal(2, Convert.ToInt32(await Sql("SELECT COUNT(*) FROM public.restaurant_order_items WHERE outlet_id=@o", ("o", outlet))));
             Assert.Equal(1, Convert.ToInt32(await Sql("SELECT COUNT(*) FROM public.restaurant_kot_tickets WHERE outlet_id=@o", ("o", outlet))));
+            // Swiggy collects its own packing charge.
+            Assert.Equal(0, Convert.ToInt32(await Sql("SELECT COUNT(*) FROM public.restaurant_order_item_modifiers WHERE outlet_id=@o", ("o", outlet))));
             Assert.Equal(1, Convert.ToInt32(await Sql("SELECT COUNT(*) FROM public.restaurant_channel_sync_log WHERE channel_order_id=@id AND action='accept' AND succeeded", ("id", incoming.Order.Id))));
 
             var listed = await channels.ListAsync(tenant, outlet, owner, ct);

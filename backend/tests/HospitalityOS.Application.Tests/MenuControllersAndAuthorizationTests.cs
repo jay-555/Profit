@@ -69,6 +69,12 @@ public class MenuControllersAndAuthorizationTests
         Assert.Equal(Permissions.MenuToggleAvailability, patchToggleMethod.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
         Assert.Equal(Permissions.MenuManage, reorderMethod.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
         Assert.Equal(Permissions.MenuRead, getStationsMethod.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
+        var bulkAdd = typeof(MenuItemsController).GetMethod(nameof(MenuItemsController.BulkAddDishes))!;
+        var bulkEdit = typeof(MenuItemsController).GetMethod(nameof(MenuItemsController.BulkEditDishes))!;
+        Assert.Equal(Permissions.MenuManage, bulkEdit.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
+        Assert.Equal(Permissions.MenuManage, bulkAdd.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
+        var getTaxCategories = typeof(MenuTaxCategoriesController).GetMethod(nameof(MenuTaxCategoriesController.GetTaxCategories))!;
+        Assert.Equal(Permissions.MenuRead, getTaxCategories.GetCustomAttribute<RequirePermissionAttribute>()?.Policy);
     }
 
     [Fact]
@@ -151,7 +157,7 @@ public class MenuControllersAndAuthorizationTests
         public Task<IReadOnlyList<KitchenStationDto>> GetKitchenStationsAsync(Guid tenantId, Guid? outletId = null, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<KitchenStationDto>>([]);
         public Task<MenuResult<KitchenStationDto>> CreateKitchenStationAsync(Guid tenantId, UpsertKitchenStationRequest req, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuResult<KitchenStationDto>> UpdateKitchenStationAsync(Guid tenantId, Guid stationId, UpsertKitchenStationRequest req, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<MenuResult<bool>> DeleteKitchenStationAsync(Guid tenantId, Guid stationId, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<MenuResult<bool>> DeleteKitchenStationAsync(Guid tenantId, Guid stationId, bool leaveDishesWithoutStation = false, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<MenuCategoryDto>> GetCategoriesAsync(Guid tenantId, bool includeArchived = false, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<MenuCategoryDto>>([]);
         public Task<MenuResult<MenuCategoryDto>> CreateCategoryAsync(Guid tenantId, UpsertMenuCategoryRequest req, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuResult<MenuCategoryDto>> UpdateCategoryAsync(Guid tenantId, Guid categoryId, UpsertMenuCategoryRequest req, CancellationToken ct = default) => throw new NotImplementedException();
@@ -162,6 +168,8 @@ public class MenuControllersAndAuthorizationTests
         public Task<IReadOnlyList<MenuItemDto>> GetMenuItemsAsync(Guid tenantId, Guid? categoryId = null, Guid? outletId = null, bool includeArchived = false, string? dietaryType = null, bool only86 = false, string? search = null, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<MenuItemDto>>([]);
         public Task<MenuResult<MenuItemDto>> GetMenuItemByIdAsync(Guid tenantId, Guid itemId, CancellationToken ct = default) => throw new NotImplementedException();
 
+        public Task<MenuResult<BulkEditDishesResult>> BulkEditDishesAsync(Guid tenantId, BulkEditDishesRequest request, Guid? actorUserId, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<MenuResult<BulkAddDishesResult>> BulkAddDishesAsync(Guid tenantId, BulkAddDishesRequest request, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuResult<MenuItemDto>> CreateMenuItemAsync(Guid tenantId, UpsertMenuItemRequest req, CancellationToken ct = default)
         {
             var now = DateTimeOffset.UtcNow;

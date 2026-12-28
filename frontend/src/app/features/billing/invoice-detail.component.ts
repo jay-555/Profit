@@ -20,7 +20,7 @@ import { Ledger, validLedger } from '../orders/payment-recording.component';
 interface BillDetail {
  id:string;orderId:string|null;sessionId?:string|null;billNumber:string;currency:string;status:string;issuedAt:string;version:number;
  totals:{subtotalMinor:number;discountMinor:number;serviceMinor:number;taxableMinor:number;taxMinor:number;roundingMinor:number;totalMinor:number};
- lines:{orderItemId:string;itemName:string;quantity:number;unitMinor:number;totalMinor:number;taxComponents:{code:string;rateBps:number;amountMinor:number}[]}[];
+ lines:{orderItemId:string;itemName:string;hsnCode?:string|null;quantity:number;unitMinor:number;totalMinor:number;taxComponents:{code:string;rateBps:number;amountMinor:number}[]}[];
 }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const minor=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=100000000000;

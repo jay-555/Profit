@@ -140,6 +140,11 @@
   cursor: pointer;
 }
 
+/* The form and filter styles stack label and input; a tick box reads better beside its words. */
+:is(.desk-form, .book-filters) label.inline-check { flex-direction: row; font-size: 13px; }
+.inline-check input { flex-shrink: 0; }
+.editor-grid > .form-row { grid-column: 1 / -1; }
+
 .item-card, .editor-grid > *, .nested-box { min-width: 0; overflow-wrap: anywhere; }
 .drawer-panel { box-sizing: border-box; min-width: 0; max-width: 100%; overscroll-behavior: contain; }
 .menu-outlet { width: auto; min-width: min(210px, 100%); max-width: 100%; min-height: 38px; }
@@ -158,4 +163,25 @@
 @media (max-width: 520px) {
   .editor-grid { grid-template-columns: minmax(0,1fr); }
   .item-card .book-row-actions button { flex: 1 1 auto; justify-content: center; }
+}
+
+.field-warning {
+  color: var(--status-warning-ink);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.select-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 44px; }
+.select-dish { display: inline-flex; align-items: center; gap: 8px; min-width: 44px; min-height: 44px; cursor: pointer; }
+.select-dish input { inline-size: 18px; block-size: 18px; flex-shrink: 0; }
+.select-bar [role="status"] { font-size: 14px; }
+.book-table .price-cell { white-space: nowrap; }
+.book-table .select-cell { width: 1px; padding-right: 0; }
+
+.box-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
 }

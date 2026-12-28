@@ -34,6 +34,55 @@ export interface UpsertKitchenStationRequest {
   isActive: boolean;
 }
 
+export interface BulkAddDish {
+  row: number;
+  categoryName: string;
+  dish: UpsertMenuItemRequest;
+}
+
+export interface BulkAddDishesResult {
+  savedCount: number;
+  newCategories: string[];
+  problems: { row: number; message: string }[];
+}
+
+export interface BulkEditDishesRequest {
+  /** expectedUpdatedAt is the version on screen, so an edit never lands on a dish that changed since. */
+  dishes: { id: string; expectedUpdatedAt: string }[];
+  categoryId?: string;
+  stationId?: string;
+  priceChange?: { kind: 'percent' | 'amount'; value: number; roundTo: number };
+  isAvailable?: boolean;
+  /** Limits isAvailable to one outlet. */
+  outletId?: string | null;
+  reason?: string | null;
+  /** An empty code clears it. */
+  hsnCode?: string;
+  packingCharge?: number;
+  checkOnly?: boolean;
+}
+
+/** A base price, or a variant's price when variantId is set. */
+export interface BulkNewPrice {
+  dishId: string;
+  variantId: string | null;
+  name: string;
+  oldPrice: number;
+  newPrice: number;
+}
+
+export interface BulkEditDishesResult {
+  savedCount: number;
+  prices: BulkNewPrice[];
+  problems: { dishId: string; message: string }[];
+}
+
+/** A tax category a dish can use, with the outlets that have no approved tax rule for it. */
+export interface MenuTaxCategory {
+  name: string;
+  outletsWithoutRule: string[];
+}
+
 export interface MenuCategory {
   id: string;
   tenantId: string;
@@ -115,6 +164,8 @@ export interface ModifierGroup {
   maxSelections: number;
   sortOrder: number;
   options: ModifierOption[];
+  /** The shared group this one follows. Without it, the group belongs to this dish alone. */
+  sharedGroupId?: string | null;
 }
 
 export interface UpsertModifierGroupRequest {
@@ -124,6 +175,7 @@ export interface UpsertModifierGroupRequest {
   maxSelections: number;
   sortOrder: number;
   options: UpsertModifierOptionRequest[];
+  sharedGroupId?: string | null;
 }
 
 export interface OutletMenuItemOverride {
@@ -173,6 +225,65 @@ export interface MenuItem {
   outletOverrides: OutletMenuItemOverride[];
   effectivePrice?: number;
   effectiveAvailable?: boolean;
+  hsnCode?: string | null;
+  /** Added for each one sold as takeaway or delivery. */
+  packingCharge?: number;
+  /** What a combo holds. Empty for an ordinary dish. */
+  comboItems?: ComboItem[] | null;
+}
+
+export interface ComboItem {
+  menuItemId: string;
+  itemName: string;
+  variantId: string | null;
+  variantName: string | null;
+  quantity: number;
+}
+
+export interface SharedAddonGroup {
+  id: string;
+  name: string;
+  minSelections: number;
+  maxSelections: number;
+  options: { id: string; name: string; price: number; dietaryType: DietaryType; isAvailable: boolean; sortOrder: number }[];
+  dishIds: string[];
+}
+
+export interface SaveSharedAddonGroupRequest {
+  name: string;
+  minSelections: number;
+  maxSelections: number;
+  options: UpsertModifierOptionRequest[];
+  dishIds: string[];
+}
+
+/** Days run from 0, Sunday, to 6. A menu that ends before it starts runs past midnight. */
+export interface TimedMenu {
+  id: string;
+  name: string;
+  days: number[];
+  /** Such as 07:00:00. */
+  startsAt: string;
+  endsAt: string;
+  isOnNow: boolean;
+  dishIds: string[];
+}
+
+export type SaveTimedMenuRequest = Omit<TimedMenu, 'id' | 'isOnNow'>;
+
+/** What a dish costs at the tables of an area, or one of its variants when variantId is set. */
+export interface AreaPrice {
+  menuItemId: string;
+  variantId: string | null;
+  price: number;
+}
+
+export interface AreaPrices {
+  areaId: string;
+  areaName: string;
+  outletId: string;
+  outletName: string;
+  prices: AreaPrice[];
 }
 
 export interface UpsertMenuItemRequest {
@@ -194,6 +305,10 @@ export interface UpsertMenuItemRequest {
   taxCategory: string;
   variants: UpsertMenuItemVariantRequest[];
   modifierGroups: UpsertModifierGroupRequest[];
+  /** Left out, these three stay as saved. */
+  hsnCode?: string;
+  packingCharge?: number;
+  comboItems?: { menuItemId: string; variantId: string | null; quantity: number }[];
 }
 
 export interface MenuItemFilter {

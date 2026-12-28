@@ -15,6 +15,7 @@ public interface IMenuRepository
     Task<bool> KitchenStationNameExistsAsync(Guid tenantId, Guid? outletId, string name, Guid? excludeStationId = null, CancellationToken cancellationToken = default);
     Task<KitchenStationDto> CreateKitchenStationAsync(Guid tenantId, UpsertKitchenStationRequest request, CancellationToken cancellationToken = default);
     Task<KitchenStationDto?> UpdateKitchenStationAsync(Guid tenantId, Guid stationId, UpsertKitchenStationRequest request, CancellationToken cancellationToken = default);
+    Task<int> CountDishesAtStationAsync(Guid tenantId, Guid stationId, CancellationToken cancellationToken = default);
     Task<bool> DeleteKitchenStationAsync(Guid tenantId, Guid stationId, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<MenuCategoryDto>> GetCategoriesAsync(Guid tenantId, bool includeArchived = false, CancellationToken cancellationToken = default);
@@ -40,9 +41,16 @@ public interface IMenuRepository
     Task<MenuItemDto?> GetMenuItemByIdAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default);
     Task<bool> ShortCodeExistsAsync(Guid tenantId, string shortCode, Guid? excludeItemId = null, CancellationToken cancellationToken = default);
     Task<MenuItemDto> CreateMenuItemAsync(Guid tenantId, UpsertMenuItemRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Saves every category and dish together. Returns false, saving nothing, when the menu changed since it was checked.</summary>
+    Task<bool> TryAddDishesAsync(Guid tenantId, IReadOnlyList<NewMenuCategory> categories, IReadOnlyList<UpsertMenuItemRequest> dishes, CancellationToken cancellationToken = default);
+    /// <summary>Applies a checked edit to every dish together. Returns false, saving nothing, when any dish changed since it was checked.</summary>
+    Task<bool> TryEditDishesAsync(Guid tenantId, BulkEditDishesRequest request, IReadOnlyList<BulkNewPrice> prices, Guid? actorUserId, CancellationToken cancellationToken = default);
     Task<MenuItemDto?> UpdateMenuItemAsync(Guid tenantId, Guid itemId, UpsertMenuItemRequest request, CancellationToken cancellationToken = default);
     Task<MenuItemDto?> SetMenuItemArchivedAsync(Guid tenantId, Guid itemId, bool archived, CancellationToken cancellationToken = default);
     Task<bool> MenuItemHasDependenciesAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default) => Task.FromResult(false);
+    /// <summary>The names of the combos that hold a dish.</summary>
+    Task<IReadOnlyList<string>> GetCombosWithDishAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
     Task<bool> DeleteMenuItemAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default);
 
     Task<OutletMenuItemOverrideDto> UpsertOutletMenuItemAsync(
@@ -75,7 +83,7 @@ public interface IMenuService
     Task<IReadOnlyList<KitchenStationDto>> GetKitchenStationsAsync(Guid tenantId, Guid? outletId = null, CancellationToken cancellationToken = default);
     Task<MenuResult<KitchenStationDto>> CreateKitchenStationAsync(Guid tenantId, UpsertKitchenStationRequest request, CancellationToken cancellationToken = default);
     Task<MenuResult<KitchenStationDto>> UpdateKitchenStationAsync(Guid tenantId, Guid stationId, UpsertKitchenStationRequest request, CancellationToken cancellationToken = default);
-    Task<MenuResult<bool>> DeleteKitchenStationAsync(Guid tenantId, Guid stationId, CancellationToken cancellationToken = default);
+    Task<MenuResult<bool>> DeleteKitchenStationAsync(Guid tenantId, Guid stationId, bool leaveDishesWithoutStation = false, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<MenuCategoryDto>> GetCategoriesAsync(Guid tenantId, bool includeArchived = false, CancellationToken cancellationToken = default);
     Task<MenuResult<MenuCategoryDto>> CreateCategoryAsync(Guid tenantId, UpsertMenuCategoryRequest request, CancellationToken cancellationToken = default);
@@ -95,6 +103,8 @@ public interface IMenuService
         CancellationToken cancellationToken = default);
     Task<MenuResult<MenuItemDto>> GetMenuItemByIdAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default);
     Task<MenuResult<MenuItemDto>> CreateMenuItemAsync(Guid tenantId, UpsertMenuItemRequest request, CancellationToken cancellationToken = default);
+    Task<MenuResult<BulkAddDishesResult>> BulkAddDishesAsync(Guid tenantId, BulkAddDishesRequest request, CancellationToken cancellationToken = default);
+    Task<MenuResult<BulkEditDishesResult>> BulkEditDishesAsync(Guid tenantId, BulkEditDishesRequest request, Guid? actorUserId, CancellationToken cancellationToken = default);
     Task<MenuResult<MenuItemDto>> UpdateMenuItemAsync(Guid tenantId, Guid itemId, UpsertMenuItemRequest request, CancellationToken cancellationToken = default);
     Task<MenuResult<MenuItemDto>> SetMenuItemArchivedAsync(Guid tenantId, Guid itemId, bool archived, CancellationToken cancellationToken = default);
     Task<MenuResult<bool>> DeleteMenuItemAsync(Guid tenantId, Guid itemId, CancellationToken cancellationToken = default);

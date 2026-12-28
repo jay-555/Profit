@@ -1,4 +1,4 @@
-import { browseMenu, browseWaiterMenu } from './order-menu';
+import { browseMenu, browseWaiterMenu, menuAt } from './order-menu';
 import { MenuCategory, MenuItem } from '../../core/models/menu.models';
 
 describe('Order menu browsing', () => {
@@ -63,6 +63,21 @@ describe('Order menu browsing', () => {
     expect(result.items[0].price).toBe(0);
     expect(result.items[0].available).toBeFalse();
     expect(result.items[0].shortCode).toBeNull();
+
+    const open = { ...item, outletOverrides: [], packingCharge: 10, variants: [{ id: 'half', tenantId: 't', menuItemId: 'i', name: 'Half', price: 60, costPrice: 0, sku: null, sortOrder: 0, isAvailable: true }] };
+    const notOnSale = [{ menuItemId: 'i', servedAt: 'Breakfast 07:00 to 11:00' }];
+    expect(browseMenu([category], [open], scope, { variants: [], options: [], notOnSale }).items[0]).toEqual(jasmine.objectContaining({ available: false, servedAt: 'Breakfast 07:00 to 11:00' }));
+
+    // The hall has its own price for the dish and its size; packing is charged only when the order is packed.
+    const dishes = browseMenu([category], [open], scope).items;
+    const areaPrices = [{ areaId: 'hall', menuItemId: 'i', variantId: null, price: 130 }, { areaId: 'hall', menuItemId: 'i', variantId: 'half', price: 0 }];
+    const paid = (place: { areaId: string | null; packed: boolean }) => {
+      const [dish] = menuAt(dishes, place, areaPrices);
+      return [dish.price, dish.variants[0].price, dish.packingCharge];
+    };
+    expect(paid({ areaId: 'hall', packed: false })).toEqual([130, 0, 0]);
+    expect(paid({ areaId: 'roof', packed: false })).toEqual([100, 60, 0]);
+    expect(paid({ areaId: null, packed: true })).toEqual([100, 60, 10]);
     expect(browseMenu([category], [{ ...item, shortCode: 'DAL', outletOverrides: [] }], scope).items[0].shortCode).toBe('DAL');
     const available={...item,outletOverrides:[]};
     const variant={id:'v',tenantId:'t',menuItemId:'i',name:'Large',price:150,costPrice:0,sku:null,sortOrder:0,isAvailable:true};

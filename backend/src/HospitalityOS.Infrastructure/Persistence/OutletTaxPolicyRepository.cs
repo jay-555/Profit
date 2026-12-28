@@ -17,6 +17,34 @@ public sealed class OutletTaxPolicyRepository(IConfiguration configuration) : IO
         return await LoadOverviewAsync(db, null, tenantId, outletId, ct);
     }
 
+    public async Task<IReadOnlyList<MenuTaxCategoryDto>> GetMenuCategoriesAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        await using var db = new NpgsqlConnection(ConnectionString);
+        await db.OpenAsync(ct);
+
+        var outlets = new List<Guid>();
+        await using (var cmd = new NpgsqlCommand(
+            "SELECT id FROM public.outlets WHERE tenant_id = @tenant AND is_active ORDER BY name, id", db))
+        {
+            cmd.Parameters.AddWithValue("tenant", tenantId);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct)) outlets.Add(reader.GetGuid(0));
+        }
+
+        var rules = new List<(Guid Outlet, OutletTaxRules Rules)>();
+        foreach (var outlet in outlets)
+            rules.Add((outlet, await OutletTaxRules.LoadAsync(db, null, configuration, tenantId, outlet, ct)));
+
+        return (await ReadMenuCategoriesAsync(db, null, tenantId, ct))
+            .Concat(rules.SelectMany(x => x.Rules.Categories))
+            .Select(name => name.ToLowerInvariant())
+            .Distinct()
+            .Order(StringComparer.Ordinal)
+            .Select(name => new MenuTaxCategoryDto(
+                name, rules.Where(x => x.Rules.Find(name) is null).Select(x => x.Outlet).ToArray()))
+            .ToArray();
+    }
+
     public async Task<OutletTaxPolicyOverviewDto?> SaveAsync(
         Guid tenantId,
         Guid outletId,
@@ -191,28 +219,7 @@ public sealed class OutletTaxPolicyRepository(IConfiguration configuration) : IO
             // Table not migrated yet.
         }
 
-        var categories = new List<string>();
-        try
-        {
-            await using var catCmd = new NpgsqlCommand("""
-                SELECT DISTINCT LOWER(btrim(tax_category))
-                FROM public.menu_items
-                WHERE tenant_id = @tenant AND btrim(tax_category) <> ''
-                ORDER BY 1
-                """, db, tx);
-            catCmd.Parameters.AddWithValue("tenant", tenantId);
-            await using var rd = await catCmd.ExecuteReaderAsync(ct);
-            while (await rd.ReadAsync(ct))
-            {
-                categories.Add(rd.GetString(0));
-            }
-        }
-        catch (PostgresException ex) when (ex.SqlState == "42P01")
-        {
-            categories.Add("food");
-        }
-
-        if (categories.Count == 0) categories.Add("food");
+        var categories = await ReadMenuCategoriesAsync(db, tx, tenantId, ct);
 
         return new OutletTaxPolicyOverviewDto(
             outletId,
@@ -223,5 +230,30 @@ public sealed class OutletTaxPolicyRepository(IConfiguration configuration) : IO
             gstin,
             policies,
             categories);
+    }
+
+    private static async Task<List<string>> ReadMenuCategoriesAsync(
+        NpgsqlConnection db, NpgsqlTransaction? tx, Guid tenantId, CancellationToken ct)
+    {
+        var categories = new List<string>();
+        try
+        {
+            await using var cmd = new NpgsqlCommand("""
+                SELECT DISTINCT LOWER(btrim(tax_category))
+                FROM public.menu_items
+                WHERE tenant_id = @tenant AND btrim(tax_category) <> ''
+                ORDER BY 1
+                """, db, tx);
+            cmd.Parameters.AddWithValue("tenant", tenantId);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct)) categories.Add(reader.GetString(0));
+        }
+        catch (PostgresException ex) when (ex.SqlState == "42P01")
+        {
+            // Table not migrated yet.
+        }
+
+        if (categories.Count == 0) categories.Add("food");
+        return categories;
     }
 }

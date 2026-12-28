@@ -11,5 +11,5 @@ export function validCustomization(item:CustomDish,variant:string|null,ids:strin
 }
 export function estimatedTotal(item:CustomDish,variant:string|null,ids:string[],quantity:number){
   const price=item.variants.find(v=>v.id===variant)?.price??item.price;
-  return (Math.round(price*100)+item.groups.flatMap(g=>g.options).filter(o=>ids.includes(o.id)).reduce((sum,o)=>sum+Math.round(o.price*100),0))*quantity/100;
+  return (Math.round(price*100)+Math.round((item.packingCharge??0)*100)+item.groups.flatMap(g=>g.options).filter(o=>ids.includes(o.id)).reduce((sum,o)=>sum+Math.round(o.price*100),0))*quantity/100;
 }

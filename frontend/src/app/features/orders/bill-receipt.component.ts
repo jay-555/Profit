@@ -11,7 +11,7 @@ import { writeReceipt } from './receipt-print';
 import { CustomerBusiness } from '../../core/tenant/customer-business';
 import { BillPaperComponent } from './bill-paper.component';
 
-export interface ReceiptLine {orderItemId:string;itemName:string;variantName:string|null;quantity:number;unitMinor:number;modifierMinor:number;modifiers:{groupName:string;optionName:string;unitMinor:number}[];grossMinor:number;taxableMinor:number;taxMinor:number;totalMinor:number;taxComponents:{code:string;rateBps:number;amountMinor:number}[];}
+export interface ReceiptLine {orderItemId:string;itemName:string;hsnCode?:string|null;variantName:string|null;quantity:number;unitMinor:number;modifierMinor:number;modifiers:{groupName:string;optionName:string;unitMinor:number}[];grossMinor:number;taxableMinor:number;taxMinor:number;totalMinor:number;taxComponents:{code:string;rateBps:number;amountMinor:number}[];}
 /** The restaurant's receipt settings and the outlet details they show, kept with the bill when it was issued. */
 export interface ReceiptLayout {
   tradingName: string | null; outletName: string | null; phone: string | null; fssai: string | null;

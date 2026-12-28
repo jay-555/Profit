@@ -1,0 +1,41 @@
+.bulk-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.bulk-text {
+  width: 100%;
+  min-height: 160px;
+  resize: vertical;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  white-space: pre;
+  overflow: auto;
+}
+
+.bulk-result { margin-top: 20px; }
+.bulk-dish { min-width: 240px; }
+
+.bulk-problem,
+.bulk-warning {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.bulk-problem { color: var(--status-danger-ink); }
+.bulk-warning { color: var(--status-warning-ink); }
+.bulk-type { margin-left: 6px; }
+
+.pill-btn {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}

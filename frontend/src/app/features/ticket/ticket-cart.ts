@@ -104,12 +104,30 @@ export function lineFor(dish: CustomDish, variantId: string | null, optionIds: s
   const variant = dish.variants.find(v => v.id === variantId) ?? null;
   const options = dish.groups.flatMap(g => g.options).filter(o => optionIds.includes(o.id));
   const typed = dish.openPrice ? openPrice : undefined;
-  const unitPrice = (cents(typed ?? variant?.price ?? dish.price) + options.reduce((sum, o) => sum + cents(o.price), 0)) / 100;
+  const unitPrice = (cents(typed ?? variant?.price ?? dish.price) + cents(dish.packingCharge ?? 0) + options.reduce((sum, o) => sum + cents(o.price), 0)) / 100;
   return {
     lineId: newId(), menuItemId: dish.id, name: dish.name, variantId, variantName: variant?.name ?? null,
     optionIds: [...optionIds], optionNames: options.map(o => o.name), unitPrice, quantity, notes,
     ...(typed === undefined ? {} : { openPrice: typed }),
   };
+}
+
+/**
+ * Prices waiting lines from the menu as it is now, for example after the order becomes a takeaway or moves to another area.
+ * A line whose dish, size or add-ons left the menu keeps its price; the send says what is wrong with it.
+ */
+export function repriceLines(cart: Cart, dishes: readonly CustomDish[]): Cart {
+  let changed = false;
+  const lines = cart.lines.map(line => {
+    const dish = line.openItem ? undefined : dishes.find(d => d.id === line.menuItemId);
+    if (!dish || (dish.openPrice && line.openPrice === undefined)) return line;
+    const now = lineFor(dish, line.variantId, line.optionIds, line.quantity, line.notes, line.openPrice);
+    const complete = now.optionNames.length === line.optionIds.length && (!line.variantId || now.variantName !== null);
+    if (!complete || now.unitPrice === line.unitPrice) return line;
+    changed = true;
+    return { ...line, unitPrice: now.unitPrice };
+  });
+  return changed ? { ...cart, lines } : cart;
 }
 
 /** Builds a cart line for an open item: custom name, typed price, quantity and kitchen station. */

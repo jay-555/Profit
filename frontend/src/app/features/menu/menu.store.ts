@@ -9,7 +9,9 @@ import {
   MenuAvailabilityLog,
   MenuCategory,
   MenuItem,
+  MenuTaxCategory,
   Outlet,
+  SharedAddonGroup,
   UpsertKitchenStationRequest,
   UpsertMenuCategoryRequest,
   UpsertMenuItemRequest,
@@ -33,6 +35,10 @@ export class MenuStore {
   readonly stations = signal<KitchenStation[]>([]);
   readonly categories = signal<MenuCategory[]>([]);
   readonly items = signal<MenuItem[]>([]);
+  /** Null when the tax categories could not be loaded, so missing rules are unknown. */
+  readonly taxCategories = signal<MenuTaxCategory[] | null>(null);
+  /** Empty when they could not be loaded, such as before the database update that adds them. */
+  readonly sharedAddonGroups = signal<SharedAddonGroup[]>([]);
   readonly availabilityLogs = signal<MenuAvailabilityLog[]>([]);
 
   readonly selectedOutletId = signal<string | null>(null);
@@ -97,7 +103,16 @@ export class MenuStore {
     });
   });
 
+  /** Guests pay a variant's own price, so the list shows the lowest one. */
+  lowestVariantPrice(item: MenuItem): number | null {
+    return item.variants.length > 0 ? Math.min(...item.variants.map((variant) => variant.price)) : null;
+  }
+
   effectivePrice(item: MenuItem): number {
+    const fromVariants = this.lowestVariantPrice(item);
+    if (fromVariants !== null) {
+      return fromVariants;
+    }
     const outletId = this.selectedOutletId();
     if (!outletId) {
       return item.effectivePrice ?? item.basePrice;
@@ -108,7 +123,7 @@ export class MenuStore {
 
   hasPriceOverride(item: MenuItem): boolean {
     const outletId = this.selectedOutletId();
-    if (!outletId) {
+    if (!outletId || item.variants.length > 0) {
       return false;
     }
     const override = item.outletOverrides.find((o) => o.outletId === outletId);
@@ -121,7 +136,41 @@ export class MenuStore {
       return item.effectiveAvailable ?? item.isAvailable;
     }
     const override = item.outletOverrides.find((o) => o.outletId === outletId);
-    return override ? override.isEnabled && override.isAvailable : item.isAvailable;
+    return item.isAvailable && (!override || (override.isEnabled && override.isAvailable));
+  }
+
+  /** A dish inside this combo that is sold out, which stops the combo too. */
+  soldOutPart(item: MenuItem): string | null {
+    const part = item.comboItems?.find((each) => {
+      const dish = this.items().find((other) => other.id === each.menuItemId);
+      return dish && (!this.effectiveAvailability(dish) || dish.variants.find((variant) => variant.id === each.variantId)?.isAvailable === false);
+    });
+    return part?.itemName ?? null;
+  }
+
+  /** True when this outlet cannot restore the dish because it is 86'd for all outlets. */
+  isSoldOutEverywhere(item: MenuItem): boolean {
+    return this.selectedOutletId() !== null && !item.isAvailable;
+  }
+
+  /** Of the given outlets, those that cannot bill a dish with this tax category. */
+  outletsWithoutTaxRule(taxCategory: string, outletIds: string[]): string[] {
+    const known = this.taxCategories();
+    if (!known) {
+      return [];
+    }
+    const name = taxCategory.trim().toLowerCase();
+    const category = known.find((c) => c.name === name);
+    return category ? outletIds.filter((id) => category.outletsWithoutRule.includes(id)) : outletIds;
+  }
+
+  lacksTaxRule(item: MenuItem): boolean {
+    const selected = this.selectedOutletId();
+    const sellingOutlets = this.outlets()
+      .filter((o) => o.isActive && (!selected || o.id === selected))
+      .filter((o) => item.outletOverrides.find((ov) => ov.outletId === o.id)?.isEnabled !== false)
+      .map((o) => o.id);
+    return this.outletsWithoutTaxRule(item.taxCategory, sellingOutlets).length > 0;
   }
 
   async loadAll(): Promise<void> {
@@ -130,20 +179,25 @@ export class MenuStore {
     this.loadError.set(null);
     this.errorMessage.set(null);
     try {
-      const [outlets, stations, categories, items] = await Promise.all([
+      const [outlets, stations, categories, items, taxCategories, sharedAddonGroups] = await Promise.all([
         this.menuApi.getOutlets(),
         this.menuApi.getKitchenStations(),
         this.menuApi.getCategories(this.includeArchived()),
         this.menuApi.getMenuItems({
           outletId: this.selectedOutletId(),
           includeArchived: this.includeArchived()
-        })
+        }),
+        // The menu stays usable without them; only the missing tax rule warnings are lost.
+        this.menuApi.getTaxCategories().catch(() => null),
+        this.canManageMenu() ? this.menuApi.getSharedAddonGroups().catch(() => []) : []
       ]);
       if (generation !== this.loadGeneration) return;
       this.outlets.set(outlets);
       this.stations.set(stations);
       this.categories.set(categories);
       this.items.set(items);
+      this.taxCategories.set(taxCategories);
+      this.sharedAddonGroups.set(sharedAddonGroups);
     } catch (error) {
       if (generation === this.loadGeneration) this.loadError.set(extractApiErrorMessage(error));
     } finally {
@@ -243,7 +297,7 @@ export class MenuStore {
   async setItemArchived(itemId: string, archived: boolean): Promise<boolean> {
     const result = await this.runMutation(async () => {
       await this.menuApi.setMenuItemArchived(itemId, archived);
-      this.successMessage.set(archived ? 'Dish archived.' : 'Dish unarchived.');
+      this.successMessage.set(archived ? 'Dish archived.' : 'Dish restored and back in stock.');
       await this.reloadItems();
       return true;
     });
@@ -331,9 +385,9 @@ export class MenuStore {
     return result === true;
   }
 
-  async deleteStation(stationId: string): Promise<boolean> {
+  async deleteStation(stationId: string, leaveDishesWithoutStation: boolean): Promise<boolean> {
     const result = await this.runMutation(async () => {
-      await this.menuApi.deleteKitchenStation(stationId);
+      await this.menuApi.deleteKitchenStation(stationId, leaveDishesWithoutStation);
       await this.loadAll();
       return true;
     });

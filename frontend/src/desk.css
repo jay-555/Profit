@@ -1921,3 +1921,12 @@ html {
 @media (prefers-reduced-motion: reduce) {
   .restaurant-shell .platform-group-toggle .platform-chevron { transition: none; }
 }
+
+/* A line under an input that says what it is for or what to enter. */
+.field-hint {
+  display: block;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+}

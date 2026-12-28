@@ -147,8 +147,17 @@ public sealed partial class MenuService : IMenuService
     public async Task<MenuResult<bool>> DeleteKitchenStationAsync(
         Guid tenantId,
         Guid stationId,
+        bool leaveDishesWithoutStation = false,
         CancellationToken cancellationToken = default)
     {
+        if (!leaveDishesWithoutStation &&
+            await _repository.CountDishesAtStationAsync(tenantId, stationId, cancellationToken) is var dishes and > 0)
+        {
+            return Fail<bool>(409, dishes == 1
+                ? "1 dish uses this station. It cannot be sent to the kitchen without one."
+                : $"{dishes} dishes use this station. They cannot be sent to the kitchen without one.");
+        }
+
         var deleted = await _repository.DeleteKitchenStationAsync(tenantId, stationId, cancellationToken);
         return deleted ? Ok(204, true) : Fail<bool>(404, "Kitchen station not found.");
     }
@@ -170,12 +179,12 @@ public sealed partial class MenuService : IMenuService
             return Fail<MenuCategoryDto>(400, "Category name is required.");
         }
 
-        var slug = NormalizeSlug(string.IsNullOrWhiteSpace(request.Slug) ? name : request.Slug);
-        if (string.IsNullOrWhiteSpace(slug))
+        if (await CategoryNameExistsAsync(tenantId, name, null, cancellationToken))
         {
-            return Fail<MenuCategoryDto>(400, "Category slug must contain letters or numbers.");
+            return Fail<MenuCategoryDto>(409, $"A category named '{name}' already exists.");
         }
 
+        var slug = CategorySlug(request.Slug, name) ?? $"category-{Guid.NewGuid():N}";
         if (await _repository.CategorySlugExistsAsync(tenantId, slug, null, cancellationToken))
         {
             return Fail<MenuCategoryDto>(409, $"A category with slug '{slug}' already exists.");
@@ -201,16 +210,18 @@ public sealed partial class MenuService : IMenuService
             return Fail<MenuCategoryDto>(400, "Category name is required.");
         }
 
-        if (await _repository.GetCategoryByIdAsync(tenantId, categoryId, cancellationToken) is null)
+        if (await _repository.GetCategoryByIdAsync(tenantId, categoryId, cancellationToken) is not { } existing)
         {
             return Fail<MenuCategoryDto>(404, "Category not found.");
         }
 
-        var slug = NormalizeSlug(string.IsNullOrWhiteSpace(request.Slug) ? name : request.Slug);
-        if (string.IsNullOrWhiteSpace(slug))
+        if (!existing.Name.Equals(name, StringComparison.OrdinalIgnoreCase) &&
+            await CategoryNameExistsAsync(tenantId, name, categoryId, cancellationToken))
         {
-            return Fail<MenuCategoryDto>(400, "Category slug must contain letters or numbers.");
+            return Fail<MenuCategoryDto>(409, $"A category named '{name}' already exists.");
         }
+
+        var slug = CategorySlug(request.Slug, name) ?? existing.Slug;
 
         if (await _repository.CategorySlugExistsAsync(tenantId, slug, categoryId, cancellationToken))
         {
@@ -375,8 +386,7 @@ public sealed partial class MenuService : IMenuService
 
         try { var created = await _repository.CreateMenuItemAsync(tenantId, normalizedResult.Data, cancellationToken);
         return Ok(201, created); }
-        catch(CatalogIdentityException){return Fail<MenuItemDto>(409,"Invalid or stale catalog identity; reload menu.");}
-        catch(OpenPriceUnavailableException){return Fail<MenuItemDto>(503,"Open price needs a database update. Apply the open price script, then save again.");}
+        catch(Exception ex) when(SaveProblem(ex) is not null){return SaveProblem(ex)!;}
     }
 
     public async Task<MenuResult<MenuItemDto>> UpdateMenuItemAsync(
@@ -385,12 +395,12 @@ public sealed partial class MenuService : IMenuService
         UpsertMenuItemRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (await _repository.GetMenuItemByIdAsync(tenantId, itemId, cancellationToken) is null)
+        if (await _repository.GetMenuItemByIdAsync(tenantId, itemId, cancellationToken) is not { } existing)
         {
             return Fail<MenuItemDto>(404, "Menu item not found.");
         }
 
-        var normalizedResult = await ValidateAndNormalizeItemAsync(tenantId, request, itemId, cancellationToken);
+        var normalizedResult = await ValidateAndNormalizeItemAsync(tenantId, request, existing, cancellationToken);
         if (!normalizedResult.Succeeded || normalizedResult.Data is null)
         {
             return Fail<MenuItemDto>(normalizedResult.StatusCode, normalizedResult.ErrorMessage!);
@@ -398,9 +408,18 @@ public sealed partial class MenuService : IMenuService
 
         try { var updated = await _repository.UpdateMenuItemAsync(tenantId, itemId, normalizedResult.Data, cancellationToken);
         return updated is null ? Fail<MenuItemDto>(404, "Menu item not found.") : Ok(200, updated); }
-        catch(CatalogIdentityException){return Fail<MenuItemDto>(409,"Invalid or stale catalog identity; reload menu.");}
-        catch(OpenPriceUnavailableException){return Fail<MenuItemDto>(503,"Open price needs a database update. Apply the open price script, then save again.");}
+        catch(Exception ex) when(SaveProblem(ex) is not null){return SaveProblem(ex)!;}
     }
+
+    private static MenuResult<MenuItemDto>? SaveProblem(Exception ex) => ex switch
+    {
+        CatalogIdentityException => Fail<MenuItemDto>(409, "Invalid or stale catalog identity; reload menu."),
+        SharedAddonGroupMissingException => Fail<MenuItemDto>(409, "A shared add-on group on this dish was deleted. Reload the menu and try again."),
+        UsedInComboException => Fail<MenuItemDto>(409, "A combo uses a variant you removed. Take it out of the combo first."),
+        OpenPriceUnavailableException => Fail<MenuItemDto>(503, "Open price needs a database update. Apply the open price script, then save again."),
+        MenuExtrasUnavailableException => Fail<MenuItemDto>(503, MenuExtrasService.UpdateNeeded),
+        _ => null
+    };
 
     public async Task<MenuResult<MenuItemDto>> SetMenuItemArchivedAsync(
         Guid tenantId,
@@ -408,6 +427,17 @@ public sealed partial class MenuService : IMenuService
         bool archived,
         CancellationToken cancellationToken = default)
     {
+        if (!archived &&
+            await _repository.GetMenuItemByIdAsync(tenantId, itemId, cancellationToken) is { } dish &&
+            await _repository.GetCategoryByIdAsync(tenantId, dish.CategoryId, cancellationToken) is { ArchivedAt: not null } category)
+        {
+            return Fail<MenuItemDto>(409, ArchivedCategoryMessage(category.Name));
+        }
+        if (archived && await ComboProblemAsync(tenantId, itemId, cancellationToken) is { } problem)
+        {
+            return Fail<MenuItemDto>(409, problem);
+        }
+
         var updated = await _repository.SetMenuItemArchivedAsync(tenantId, itemId, archived, cancellationToken);
         return updated is null ? Fail<MenuItemDto>(404, "Menu item not found.") : Ok(200, updated);
     }
@@ -420,6 +450,10 @@ public sealed partial class MenuService : IMenuService
         if (await _repository.MenuItemHasDependenciesAsync(tenantId, itemId, cancellationToken))
         {
             return Fail<bool>(409, "Cannot delete a menu item that has pantry recipes or order history. Archive it instead.");
+        }
+        if (await ComboProblemAsync(tenantId, itemId, cancellationToken) is { } problem)
+        {
+            return Fail<bool>(409, problem);
         }
 
         var deleted = await _repository.DeleteMenuItemAsync(tenantId, itemId, cancellationToken);
@@ -437,6 +471,11 @@ public sealed partial class MenuService : IMenuService
         if (request.PriceOverride is < 0)
         {
             return Fail<OutletMenuItemOverrideDto>(400, "Price override must be zero or positive.");
+        }
+
+        if (request.PriceOverride > MaxPrice)
+        {
+            return Fail<OutletMenuItemOverrideDto>(400, PriceTooLarge);
         }
 
         if (await _repository.GetOutletByIdAsync(tenantId, outletId, cancellationToken) is null)
@@ -497,8 +536,44 @@ public sealed partial class MenuService : IMenuService
     private async Task<MenuResult<UpsertMenuItemRequest>> ValidateAndNormalizeItemAsync(
         Guid tenantId,
         UpsertMenuItemRequest request,
-        Guid? existingItemId,
+        MenuItemDto? existing,
         CancellationToken cancellationToken)
+    {
+        var normalized = NormalizeItem(request);
+        if (!normalized.Succeeded)
+        {
+            return normalized;
+        }
+
+        var category = await _repository.GetCategoryByIdAsync(tenantId, request.CategoryId, cancellationToken);
+        if (category is null)
+        {
+            return Fail<UpsertMenuItemRequest>(404, "Category not found.");
+        }
+
+        if (category.ArchivedAt is not null && existing?.CategoryId != category.Id)
+        {
+            return Fail<UpsertMenuItemRequest>(409, ArchivedCategoryMessage(category.Name));
+        }
+
+        if (request.StationId is Guid stationId &&
+            await _repository.GetKitchenStationByIdAsync(tenantId, stationId, cancellationToken) is null)
+        {
+            return Fail<UpsertMenuItemRequest>(404, "Kitchen station not found.");
+        }
+
+        if (normalized.Data!.ShortCode is { } shortCode &&
+            await _repository.ShortCodeExistsAsync(tenantId, shortCode, existing?.Id, cancellationToken))
+        {
+            return Fail<UpsertMenuItemRequest>(409, $"Short code '{shortCode}' is already in use.");
+        }
+
+        return await ComboContentsProblemAsync(tenantId, normalized.Data, existing, cancellationToken) is { } problem
+            ? Fail<UpsertMenuItemRequest>(400, problem)
+            : normalized;
+    }
+
+    private static MenuResult<UpsertMenuItemRequest> NormalizeItem(UpsertMenuItemRequest request)
     {
         var name = request.Name?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(name))
@@ -523,25 +598,6 @@ public sealed partial class MenuService : IMenuService
         }
 
         var taxCategory = string.IsNullOrWhiteSpace(request.TaxCategory) ? "food" : request.TaxCategory.Trim().ToLowerInvariant();
-
-        var category = await _repository.GetCategoryByIdAsync(tenantId, request.CategoryId, cancellationToken);
-        if (category is null)
-        {
-            return Fail<UpsertMenuItemRequest>(404, "Category not found.");
-        }
-
-        if (request.StationId is Guid stationId &&
-            await _repository.GetKitchenStationByIdAsync(tenantId, stationId, cancellationToken) is null)
-        {
-            return Fail<UpsertMenuItemRequest>(404, "Kitchen station not found.");
-        }
-
-        var shortCode = NormalizeOptional(request.ShortCode);
-        if (shortCode is not null &&
-            await _repository.ShortCodeExistsAsync(tenantId, shortCode, existingItemId, cancellationToken))
-        {
-            return Fail<UpsertMenuItemRequest>(409, $"Short code '{shortCode}' is already in use.");
-        }
 
         var normalizedVariants = new List<UpsertMenuItemVariantRequest>();
         var variantNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -571,6 +627,12 @@ public sealed partial class MenuService : IMenuService
         var normalizedGroups = new List<UpsertModifierGroupRequest>();
         foreach (var group in request.ModifierGroups ?? [])
         {
+            if (group.SharedGroupId is not null)
+            {
+                normalizedGroups.Add(group with { Name = group.Name ?? string.Empty, Options = [], MinSelections = 0 });
+                continue;
+            }
+
             var gName = group.Name?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(gName))
             {
@@ -604,17 +666,21 @@ public sealed partial class MenuService : IMenuService
             normalizedGroups.Add(group with { Name = gName, Options = normalizedOptions });
         }
 
-        return Ok(200, request with
+        var normalizedDish = request with
         {
             Name = name,
-            ShortCode = shortCode,
+            ShortCode = NormalizeOptional(request.ShortCode),
             Description = NormalizeOptional(request.Description),
             ImageUrl = NormalizeOptional(request.ImageUrl),
             DietaryType = dietaryType,
             TaxCategory = taxCategory,
             Variants = normalizedVariants,
-            ModifierGroups = normalizedGroups
-        });
+            ModifierGroups = normalizedGroups,
+            HsnCode = NormalizeHsnCode(request.HsnCode)
+        };
+        var problem = NameProblem("Dish", name) ?? PriceProblem(normalizedDish) ?? AddOnProblem(normalizedDish)
+            ?? HsnCodeProblem(normalizedDish.HsnCode) ?? PackingProblem(normalizedDish.PackingCharge) ?? ComboProblem(normalizedDish);
+        return problem is null ? Ok(200, normalizedDish) : Fail<UpsertMenuItemRequest>(400, problem);
     }
 
     private static MenuItemDto ResolveEffectiveItem(MenuItemDto item, Guid? outletId)
@@ -630,9 +696,8 @@ public sealed partial class MenuService : IMenuService
 
         var ov = item.OutletOverrides.FirstOrDefault(o => o.OutletId == outletId.Value);
         var effectivePrice = ov?.PriceOverride ?? item.BasePrice;
-        var effectiveAvailable = ov is null
-            ? item.IsAvailable
-            : (ov.IsEnabled && ov.IsAvailable);
+        // Orders refuse a dish that is 86'd for all outlets, whatever the outlet's own setting says.
+        var effectiveAvailable = item.IsAvailable && (ov is null || (ov.IsEnabled && ov.IsAvailable));
 
         return item with
         {
@@ -643,6 +708,17 @@ public sealed partial class MenuService : IMenuService
 
     private static string? NormalizeOptional(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string ArchivedCategoryMessage(string name) =>
+        $"Category '{name}' is archived. Restore it in Menu Settings first.";
+
+    /// <summary>Null when neither has a Latin letter or digit, as with a name in Hindi.</summary>
+    private static string? CategorySlug(string? requested, string name) =>
+        new[] { requested ?? string.Empty, name }.Select(NormalizeSlug).FirstOrDefault(slug => slug.Length > 0);
+
+    private async Task<bool> CategoryNameExistsAsync(Guid tenantId, string name, Guid? exceptId, CancellationToken cancellationToken) =>
+        (await _repository.GetCategoriesAsync(tenantId, includeArchived: true, cancellationToken))
+            .Any(category => category.Id != exceptId && category.Name.Trim().Equals(name, StringComparison.OrdinalIgnoreCase));
 
     private static string NormalizeSlug(string raw)
     {

@@ -73,13 +73,12 @@ public sealed partial class BillingRepository : ISessionPayableRepository
         cmd.Parameters.AddWithValue("tenant", scope.TenantId);
         cmd.Parameters.AddWithValue("outlet", scope.OutletId);
         cmd.Parameters.AddWithValue("session", sessionId);
-        var policy = configuration.GetSection($"Billing:Policies:{scope.TenantId:D}:{scope.OutletId:D}");
+        var taxRules = await OutletTaxRules.LoadAsync(c, tx, configuration, scope.TenantId, scope.OutletId, ct);
         var rules = await LoadRulesAsync(c, tx, scope.TenantId, ct);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return new(BillingOutcome.NotFound);
         if (!reader.GetBoolean(1) || reader.GetBoolean(2)) return new(BillingOutcome.Conflict);
-        if (!string.Equals(policy["Approved"], "true", StringComparison.OrdinalIgnoreCase))
-            return new(BillingOutcome.Unavailable);
+        if (!taxRules.IsConfigured) return new(BillingOutcome.Unavailable);
 
         var asOf = reader.GetFieldValue<DateTimeOffset>(0);
         var expected = checked((int)reader.GetInt64(3));
@@ -98,7 +97,7 @@ public sealed partial class BillingRepository : ISessionPayableRepository
                 rounds.Add(new(sessionId, id, reader.GetInt64(6), reader.GetString(7), reader.GetString(8), lines));
             }
             if (reader.IsDBNull(9)) continue;
-            var tax = ReadTaxPolicy(policy, reader.GetString(12));
+            var tax = taxRules.Find(reader.GetString(12));
             if (tax is null) return new(BillingOutcome.Unavailable);
             lines.Add(new(reader.GetGuid(9), MinorUnits(reader.GetDecimal(10)), MinorUnits(reader.GetDecimal(13)),
                 reader.GetInt32(11), tax));

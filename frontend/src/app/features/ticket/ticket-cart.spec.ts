@@ -1,7 +1,7 @@
 import { CustomDish } from '../orders/order-customization';
 import {
   Cart, CartStorage, addLine, cartKey, cartTotal, changeQuantity, emptyCart, lineFor, loadCart, needsChoice, repeatRound, roundSent,
-  saveCart, loadCartFromJson, sendBody, setNotes, setOpenPrice, setOrderNote, parseOpenPrice, allergyOrderNote, openItemLine } from './ticket-cart';
+  saveCart, loadCartFromJson, sendBody, setNotes, setOpenPrice, setOrderNote, parseOpenPrice, repriceLines, allergyOrderNote, openItemLine } from './ticket-cart';
 import { DiningTicket, TicketRound } from './ticket.models';
 
 const dish = (over: Partial<CustomDish> = {}): CustomDish => ({
@@ -139,6 +139,16 @@ describe('Table ticket cart', () => {
     const body = sendBody(cart, 'r1', false);
     expect(body.lines[0]).toEqual(jasmine.objectContaining({ openItemName: 'Chef special', stationId: 'st1', unitPrice: 180, quantity: 2 }));
     expect(loadCartFromJson(JSON.stringify(cart)).lines[0].openItem).toBeTrue();
+  });
+  it('reprices waiting lines when the menu or the place changes, and leaves the ones it cannot check', () => {
+    const fish = dish({ id: 'f', name: 'Fish', price: 0, openPrice: true, packingCharge: 5 } as Partial<CustomDish>);
+    let cart = [lineFor(dish(), null, [], 2), lineFor(fish, null, [], 1, '', 300), lineFor(dish({ id: 'gone' }), null, [])].reduce(addLine, emptyCart());
+    cart = addLine(cart, openItemLine('Special', 50, 1, 'st'));
+    expect(cart.lines.map(l => l.unitPrice)).toEqual([200, 305, 200, 50]);
+    const packed = repriceLines(cart, [dish({ packingCharge: 10 }), { ...fish, packingCharge: 8 }]);
+    expect(packed.lines.map(l => l.unitPrice)).toEqual([210, 308, 200, 50]);
+    expect(packed.lines.map(l => l.lineId)).toEqual(cart.lines.map(l => l.lineId));
+    expect(repriceLines(packed, [dish({ packingCharge: 10 }), { ...fish, packingCharge: 8 }])).toBe(packed);
   });
   it('repeats the last round and names the dishes that are gone or sold out', () => {
     const round = { lines: [
