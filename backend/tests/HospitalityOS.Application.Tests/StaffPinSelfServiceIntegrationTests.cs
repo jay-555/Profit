@@ -76,6 +76,21 @@ public sealed class StaffPinSelfServiceIntegrationTests
         foreach(var refused in new[]{elsewhere.Member,both.Member,colleague.Member,promoted.Member,manager.Member})
             Assert.Equal(409,Assert.IsType<ObjectResult>(await Reset(refused)).StatusCode);
 
+        // Unlocking follows the same rule as resetting, and leaves the PIN alone.
+        await Sql("UPDATE hospitality_private.staff_pin SET failures=10,locked_until='infinity',approval_locked_until=now()+interval '1 hour' WHERE tenant_id=@t",("t",tenant));
+        Assert.IsType<NoContentResult>(await controller.Unlock(waiter.Member,default));
+        Assert.Equal(true,await Sql("SELECT locked_until IS NULL AND failures=0 AND approval_locked_until IS NULL FROM hospitality_private.staff_pin WHERE member_id=@m",("m",waiter.Member)));
+        foreach(var refused in new[]{elsewhere.Member,colleague.Member,promoted.Member,manager.Member})
+            Assert.Equal(409,Assert.IsType<ObjectResult>(await controller.Unlock(refused,default)).StatusCode);
+        var row=Assert.IsType<List<object>>(Assert.IsType<OkObjectResult>(await controller.Directory(default)).Value)
+            .Single(x=>(string)x.GetType().GetProperty("employeeId")!.GetValue(x)! == "C01");
+        Assert.Equal(-1,row.GetType().GetProperty("lockedMinutes")!.GetValue(row));
+        await Sql("UPDATE hospitality_private.staff_pin SET failures=0,locked_until=NULL WHERE tenant_id=@t",("t",tenant));
+        // A cashier's temporary PIN can't be short; a waiter's can.
+        async Task<IActionResult> Short(Guid member)=>await controller.Save(new StaffPinController.Provision {MemberId=member,Pin="4829"},default);
+        Assert.Equal(400,Assert.IsType<ObjectResult>(await Short(cashier.Member)).StatusCode);
+        Assert.IsType<OkObjectResult>(await Short(waiter.Member));
+
         // Change my PIN: the current PIN is required, easy PINs are refused and the session survives.
         var token="pin_"+StaffPinHandler.Secret();
         await Sql("INSERT INTO hospitality_private.staff_device(member_id,device_hash,session_hash,expires_at) VALUES(@member,@hash,@hash,now()+interval '1 hour')",
@@ -88,9 +103,17 @@ public sealed class StaffPinSelfServiceIntegrationTests
 
         Assert.Contains("current PIN",Detail(await Change("000000","582931")));
         Assert.Contains("too easy",Detail(await Change("739201","111111")));
+        Assert.Equal(4,Assert.IsType<OkObjectResult>(await self.MyPin(default)).Value!.GetType().GetProperty("digits")!
+            .GetValue(((OkObjectResult)await self.MyPin(default)).Value));
+        // Changing the PIN keeps this sign-in and ends the one on the other device.
+        var other=StaffPinHandler.Digest("pin_other"+token);
+        await Sql("INSERT INTO hospitality_private.staff_device(member_id,device_hash,session_hash,expires_at) VALUES(@member,@hash,@hash,now()+interval '1 hour')",
+            ("hash",other),("member",elsewhere.Member));
         Assert.IsType<NoContentResult>(await Change("739201","582931"));
+        Assert.Equal(1L,await Sql("SELECT count(*) FROM hospitality_private.staff_device WHERE member_id=@m AND session_hash IS NOT NULL",("m",elsewhere.Member)));
         Assert.IsType<NoContentResult>(await Change("582931","739201"));
-        for(var i=0;i<5;i++)Assert.Contains("current PIN",Detail(await Change("000000","582931")));
+        for(var i=0;i<4;i++)Assert.Contains("current PIN",Detail(await Change("000000","582931")));
+        Assert.Contains("15 minutes",Detail(await Change("000000","582931")));
         Assert.Contains("Too many",Detail(await Change("739201","582931")));
     }
 

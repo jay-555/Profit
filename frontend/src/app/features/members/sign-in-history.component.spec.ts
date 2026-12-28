@@ -24,7 +24,7 @@ describe('SignInHistoryComponent', () => {
 
     const text = fixture.nativeElement.textContent;
     expect(text).toContain('Asha · Signed in');
-    expect(text).toContain('Ravi · Locked for 15 minutes');
+    expect(text).toContain('Ravi · PIN locked after wrong tries');
     expect(text).toContain('Till · Front desk · Main hall');
     expect(fixture.nativeElement.querySelectorAll('article.warn').length).toBe(1);
 

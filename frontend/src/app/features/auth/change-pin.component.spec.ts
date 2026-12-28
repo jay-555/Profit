@@ -9,8 +9,17 @@ describe('Change my PIN', () => {
     TestBed.configureTestingModule({ imports: [ChangePinComponent], providers: [provideHttpClient(), provideHttpClientTesting()] });
     const fixture = TestBed.createComponent(ChangePinComponent);
     fixture.detectChanges();
-    return { fixture, component: fixture.componentInstance, http: TestBed.inject(HttpTestingController) };
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne({ method: 'GET', url: environment.apiBaseUrl + '/staff-pin/my-pin' }).flush({ digits: 4 });
+    return { fixture, component: fixture.componentInstance, http };
   }
+
+  it('asks for as many digits as the role needs', async () => {
+    const { fixture } = setup();
+    await new Promise(resolve => setTimeout(resolve));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('New 4-digit PIN');
+  });
 
   it('does not send two different new PINs', async () => {
     const { component, http } = setup();

@@ -11,6 +11,7 @@ import { deskLandingPath } from '../../core/auth/desk-access';
 import { lastEmployeeId } from '../../core/auth/last-sign-in';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { TillService } from '../../core/auth/till.service';
+import { newPinDigits } from '../../core/auth/new-pin';
 import { TillSignInComponent } from './till-sign-in.component';
 import { InstallCardComponent } from '../../shared/ui/install-card.component';
 
@@ -37,7 +38,7 @@ import { InstallCardComponent } from '../../shared/ui/install-card.component';
         <section class="auth-card">
           <div>
             <h1 class="auth-title">Sign in</h1>
-            <p class="auth-sub">{{staff ? 'Use your employee ID and six-digit PIN.' : 'Sign in with your work email and password.'}}</p>
+            <p class="auth-sub">{{staff ? 'Use your employee ID and PIN.' : 'Sign in with your work email and password.'}}</p>
           </div>
 
           <div class="auth-tabs" role="group" aria-label="Sign-in method">
@@ -53,18 +54,20 @@ import { InstallCardComponent } from '../../shared/ui/install-card.component';
               <label class="auth-field">Employee ID
                 <input class="auth-input" name="employee" required autocomplete="username" autocapitalize="characters" spellcheck="false" [(ngModel)]="employeeId" placeholder="Such as W04" />
               </label>
-              <label class="auth-field">{{first ? 'Temporary PIN' : 'PIN'}}
-                <input class="auth-input" name="pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required autocomplete="current-password" [(ngModel)]="pin"/>
+              <label class="auth-field">{{first ? 'Temporary or usual PIN' : 'PIN'}}
+                <input class="auth-input" name="pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{4}|[0-9]{6}" required autocomplete="current-password" [(ngModel)]="pin"/>
               </label>
               <label><input type="checkbox" name="first" [(ngModel)]="first"/> First sign-in, new device or PIN reset</label>
               @if(first){
                 <label class="auth-field">One-time setup code
                   <input class="auth-input" name="code" required autocomplete="off" [(ngModel)]="code"/>
                 </label>
-                <label class="auth-field">Choose your own six-digit PIN
-                  <input class="auth-input" name="newPin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="new-password" [(ngModel)]="newPin"/>
+                <p class="auth-sub">First time here, or was your PIN reset? Enter the temporary PIN you were given; you choose your own next. Adding a device? Enter your usual PIN. Only do this on a device you trust.</p>
+              }
+              @if(newPinDigits(); as digits){
+                <label class="auth-field">Choose your own {{digits}}-digit PIN
+                  <input class="auth-input" name="newPin" type="password" inputmode="numeric" [attr.maxlength]="digits" [pattern]="'[0-9]{'+digits+'}'" required autocomplete="new-password" [(ngModel)]="newPin"/>
                 </label>
-                <p class="auth-sub">Adding a device? Enter your usual PIN above and leave the new PIN empty. Otherwise choose a PIN that differs from the temporary one, avoiding easy ones like 111111. Only pair a trusted browser.</p>
               }
             } @else {
             <label class="auth-field">
@@ -141,9 +144,12 @@ export class LoginComponent implements OnInit {
   pin='';
   code='';
   newPin='';
+  /** Set once the server says this person has to choose a PIN, and how long it must be. */
+  readonly newPinDigits=signal<number|null>(null);
   switchMode(staff:boolean){
     this.staff=staff;
     this.errorMessage.set(null);
+    this.newPinDigits.set(null);
     this.pin=this.code=this.newPin=this.password='';
   }
   email = '';
@@ -169,7 +175,7 @@ export class LoginComponent implements OnInit {
 
     try {
       const result = this.staff ? await this.authService.loginStaff(this.employeeId.trim().toUpperCase(),this.pin,
-        this.first ? this.code.trim().toUpperCase() : '',this.first ? this.newPin : '') : await this.authService.login({
+        this.first ? this.code.trim().toUpperCase() : '',this.newPinDigits() ? this.newPin : '') : await this.authService.login({
         email: this.email.trim(),
         password: this.password
       });
@@ -180,6 +186,7 @@ export class LoginComponent implements OnInit {
       }
 
       this.pin=this.code=this.newPin='';
+      this.newPinDigits.set(null);
       this.usedPassword = !this.staff;
       // An account with an authenticator app finishes signing in with its code.
       if (!this.staff && await this.secondStep.needsCode()) {
@@ -188,7 +195,12 @@ export class LoginComponent implements OnInit {
       }
       await this.enter();
     } catch (error) {
-      this.errorMessage.set(extractApiErrorMessage(error));
+      const digits = this.staff ? newPinDigits(error) : null;
+      const asking = digits !== null && !this.newPin;
+      if (digits !== this.newPinDigits()) this.newPin = '';
+      this.newPinDigits.set(digits);
+      // Being asked to choose a PIN is the next step, not a mistake.
+      this.errorMessage.set(asking ? null : extractApiErrorMessage(error));
     } finally {
       this.submitting.set(false);
     }

@@ -86,13 +86,17 @@ public sealed class StaffTillIntegrationTests
 
         var screen=await Json(await Send(HttpMethod.Get,"/api/tills/current",tillToken:token));
         Assert.Equal(["Asha","Meera","Ravi"],screen.GetProperty("staff").EnumerateArray().Select(s=>s.GetProperty("name").GetString()));
+        var digits=screen.GetProperty("staff").EnumerateArray().ToDictionary(s=>s.GetProperty("name").GetString()!,
+            s=>(s.GetProperty("pinDigits").GetInt32(),s.GetProperty("newPinDigits").ValueKind==JsonValueKind.Null?0:s.GetProperty("newPinDigits").GetInt32()));
+        Assert.Equal((6,0),digits["Asha"]);
+        Assert.Equal((6,4),digits["Meera"]);
         Assert.Equal(HttpStatusCode.Gone,(await Send(HttpMethod.Get,"/api/tills/current",tillToken:"till_wrong")).StatusCode);
 
         Task<HttpResponseMessage> SignIn(Guid member,string pin="739201",string? setup=null,string? newPin=null)=>
             Send(HttpMethod.Post,"/api/tills/sign-in",new {memberId=member,pin,setupCode=setup,newPin},tillToken:token);
         Assert.Equal(HttpStatusCode.BadRequest,(await SignIn(elsewhere)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest,(await SignIn(newcomer,newPin:"482915")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK,(await SignIn(newcomer,setup:"SETUPW03",newPin:"482915")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,(await SignIn(newcomer,setup:"SETUPW03",newPin:"4829")).StatusCode);
 
         var first=(await Json(await SignIn(asha))).GetProperty("token").GetString()!;
         // A change of own PIN proves the session is alive without needing any other data.
