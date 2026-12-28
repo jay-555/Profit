@@ -20,7 +20,7 @@ public sealed record SendOrderRound(Guid OperationId, long? Version, decimal? Ex
 public sealed record OrderRoundReceipt(Guid OrderId, long Version, IReadOnlyList<Guid> TicketIds);
 public sealed record ActiveBillRow(Guid Id, Guid SessionId, Guid OrderId, string OrderNumber, string? InvoiceNumber,
     string? Tables, string? CustomerName, string Type, string Status, decimal? Amount, string? AmountKind, DateTimeOffset UpdatedAt,
-    bool Consolidated, int ReadyCount = 0, int SentCount = 0, string? PickupToken = null);
+    bool Consolidated, int ReadyCount = 0, int SentCount = 0, string? PickupToken = null, int ServedCount = 0, bool MissingTicket = false, bool PaymentPending = false);
 public sealed record ActiveBillPage(IReadOnlyList<ActiveBillRow> Rows, string? NextCursor);
 public sealed record OpenBillMatch(Guid SessionId, Guid OrderId, string OrderNumber, string Type, string? Tables, string? CustomerName);
 public sealed record VisitContext(Guid SessionId, string Kind, string? PickupToken, int GuestCount, IReadOnlyList<VisitTable> Tables);
@@ -39,7 +39,7 @@ public sealed record EffectiveSelectionPrice(Guid Id,decimal Price,bool IsAvaila
 public sealed record AreaDishPrice(Guid AreaId,Guid MenuItemId,Guid? VariantId,decimal Price);
 /// <summary>A dish that cannot be ordered now. ServedAt names its timed menus; null when part of a combo is sold out.</summary>
 public sealed record DishNotOnSale(Guid MenuItemId,string? ServedAt);
-public sealed record SessionOrderSummary(Guid SessionId,string Currency,long DraftCount,long ConfirmedCount,long CancelledCount,long CompletedCount,decimal DraftSubtotal,decimal ConfirmedSubtotal,long FoodReadyCount=0,bool BillIssued=false,DateTimeOffset? OpenedAt=null,bool PartiallyPaid=false);
+public sealed record SessionOrderSummary(Guid SessionId,string Currency,long DraftCount,long ConfirmedCount,long CancelledCount,long CompletedCount,decimal DraftSubtotal,decimal ConfirmedSubtotal,long FoodReadyCount=0,bool BillIssued=false,DateTimeOffset? OpenedAt=null,bool PartiallyPaid=false, long SentCount=0, long ServedCount=0, bool MissingTicket=false, decimal? BalanceDue=null, bool PaymentPending=false);
 public sealed record OrderAuditEvent(long Version,string EventType,Guid ActorId,string? Reason,DateTimeOffset OccurredAt);
 public sealed record OrderAuditPage(IReadOnlyList<OrderAuditEvent> Events,int Offset,int Limit,bool HasMore);
 public interface IOrderRepository

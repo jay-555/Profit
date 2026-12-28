@@ -42,23 +42,24 @@ public sealed partial class OrderRepository
             var finance = await CanRead(Permissions.BillingRead);
             if (paymentDue && !finance) throw new LiveDiningAccessException();
 
-            await using var command = Scoped(connection, transaction, tenant, outlet, """
+            var progress = await CheckProgressSql(connection, transaction, ct);
+            await using var command = Scoped(connection, transaction, tenant, outlet, $"""
                 WITH rounds AS MATERIALIZED (
                     SELECT o.id,o.session_id,o.status,o.updated_at,s.billing_mode='session' AS consolidated,
                            CASE WHEN s.billing_mode='session' THEN s.id ELSE o.id END AS check_id
                     FROM public.restaurant_orders o
                     JOIN public.dining_sessions s ON (s.id,s.tenant_id,s.outlet_id)=(o.session_id,o.tenant_id,o.outlet_id)
                     WHERE o.tenant_id=@tenant AND o.outlet_id=@outlet AND s.closed_at IS NULL AND o.status<>'cancelled'
-                ), checks AS (
+                ), {progress}, checks AS (
                     SELECT check_id,session_id,consolidated,max(updated_at) AS updated_at,
                            (array_agg(id ORDER BY (status='draft') DESC,updated_at DESC,id DESC))[1] AS order_id,
                            bool_or(status='draft') AS has_draft,
                            bool_or(status='confirmed') AS has_confirmed
                     FROM rounds GROUP BY check_id,session_id,consolidated
                 ), estimates AS (
-                    SELECT r.check_id,sum(i.quantity*(i.unit_price+COALESCE(x.price,0))) AS estimate
+                    SELECT r.check_id,coalesce(sum(i.quantity*(i.unit_price+COALESCE(x.price,0))),0) AS estimate
                     FROM rounds r
-                    JOIN public.restaurant_order_items i ON i.order_id=r.id AND i.tenant_id=@tenant AND i.outlet_id=@outlet
+                    LEFT JOIN public.restaurant_order_items i ON i.order_id=r.id AND i.voided_at IS NULL AND i.tenant_id=@tenant AND i.outlet_id=@outlet
                     LEFT JOIN LATERAL (
                         SELECT sum(m.unit_price) AS price FROM public.restaurant_order_item_modifiers m
                         WHERE m.order_item_id=i.id AND m.tenant_id=@tenant AND m.outlet_id=@outlet
@@ -75,21 +76,23 @@ public sealed partial class OrderRepository
                            CASE WHEN to_jsonb(s)->>'service_mode'='delivery' THEN 'delivery' WHEN to_jsonb(s)->>'service_mode'='takeaway' THEN 'takeaway' ELSE 'dine-in' END AS kind,
                            to_jsonb(s)->>'token_number' AS pickup_token,
                            COALESCE(k.ready_count,0) AS ready_count,
-                           COALESCE(k.sent_count,0) AS sent_count,
+                           COALESCE(k.sent_count,0) AS sent_count, COALESCE(k.served_count,0) AS served_count,
+                           COALESCE(k.missing_ticket,false) AS missing_ticket, COALESCE(f.payment_pending,false) AS payment_pending,
                            CASE
                                WHEN b.status='paid' THEN 'paid'
-                               WHEN b.status='partially_paid' THEN CASE WHEN @finance THEN 'partially-paid' ELSE 'billing' END
+                               WHEN b.status='partially_paid' OR f.partial THEN CASE WHEN @finance THEN 'partially-paid' ELSE 'billing' END
                                WHEN b.id IS NOT NULL THEN CASE WHEN @finance THEN 'payment-due' ELSE 'billing' END
                                WHEN c.has_draft THEN 'draft'
-                               WHEN NOT k.has_ticket THEN 'awaiting-kitchen'
-                               WHEN k.all_served THEN 'served'
-                               WHEN k.all_ready THEN 'ready'
+                               WHEN k.ready_count>0 THEN 'ready'
+                               WHEN k.missing_ticket THEN 'awaiting-kitchen'
+                               WHEN k.sent_count IS NULL THEN 'empty'
+                               WHEN k.served_count=k.sent_count THEN 'served'
                                ELSE 'in-kitchen'
                            END AS state,
                            CASE WHEN b.id IS NULL THEN e.estimate
-                                WHEN @finance THEN (b.total_minor-COALESCE(p.paid,0))/100.0 END AS amount,
+                                WHEN @finance THEN f.due END AS amount,
                            CASE WHEN b.id IS NULL THEN 'estimate' WHEN @finance THEN 'due' END AS amount_kind,
-                           GREATEST(c.updated_at,b.issued_at,p.last_payment,k.updated_at) AS activity
+                           GREATEST(c.updated_at,b.issued_at,p.last_payment,events.updated_at) AS activity
                     FROM checks c JOIN estimates e ON e.check_id=c.check_id
                     JOIN public.dining_sessions s ON s.id=c.session_id AND s.tenant_id=@tenant AND s.outlet_id=@outlet
                     LEFT JOIN public.restaurant_bills b ON b.tenant_id=@tenant AND b.outlet_id=@outlet
@@ -113,27 +116,20 @@ public sealed partial class OrderRepository
                     LEFT JOIN public.dining_session_customers link ON @guests AND link.session_id=c.session_id
                         AND link.tenant_id=@tenant AND link.outlet_id=@outlet
                     LEFT JOIN public.restaurant_customers g ON g.id=link.customer_id AND g.tenant_id=@tenant
+                    LEFT JOIN kitchen k ON k.check_id=c.check_id
+                    LEFT JOIN balances f ON f.check_id=c.check_id
                     LEFT JOIN LATERAL (
-                        SELECT count(kt.id)>0 AS has_ticket,
-                               bool_and(kt.status='served') AS all_served,
-                               bool_and(kt.status IN ('ready','served')) AS all_ready,
-                               count(kt.id) FILTER (WHERE kt.status IN ('ready','served')) AS ready_count,
-                               count(kt.id) AS sent_count,
-                               max(ke.updated_at) AS updated_at
-                        FROM rounds r JOIN public.restaurant_kot_tickets kt ON kt.order_id=r.id
-                            AND kt.tenant_id=@tenant AND kt.outlet_id=@outlet
-                        LEFT JOIN LATERAL (
-                            SELECT max(ev.occurred_at) AS updated_at FROM public.restaurant_kot_events ev
-                            WHERE ev.ticket_id=kt.id AND ev.tenant_id=@tenant AND ev.outlet_id=@outlet
-                        ) ke ON true
-                        WHERE r.check_id=c.check_id
-                    ) k ON true
+                        SELECT max(ev.occurred_at) AS updated_at
+                        FROM food kt JOIN public.restaurant_kot_events ev ON ev.ticket_id=kt.id
+                            AND ev.tenant_id=@tenant AND ev.outlet_id=@outlet
+                        WHERE kt.check_id=c.check_id
+                    ) events ON true
                     WHERE (c.has_draft OR c.has_confirmed OR b.status IN ('issued','partially_paid'))
                         AND NOT EXISTS (SELECT FROM public.session_settlements settled
                             WHERE settled.bill_id=b.id AND settled.tenant_id=@tenant AND settled.outlet_id=@outlet)
                 )
                 SELECT check_id,session_id,order_id,reference,invoice_number,labels,display_name,state,amount,amount_kind,activity,consolidated,
-                       kind,ready_count,sent_count,pickup_token
+                       kind,ready_count,sent_count,pickup_token,served_count,missing_ticket,payment_pending
                 FROM display
                 WHERE (NOT @due OR state IN ('payment-due','partially-paid'))
                   AND (@search='' OR strpos(lower(reference),lower(ltrim(@search,'#')))>0
@@ -169,7 +165,7 @@ public sealed partial class OrderRepository
                     Text(9),reader.GetFieldValue<DateTimeOffset>(10),reader.GetBoolean(11),
                     reader.IsDBNull(13)?0:Convert.ToInt32(reader.GetValue(13)),
                     reader.IsDBNull(14)?0:Convert.ToInt32(reader.GetValue(14)),
-                    Text(15)));
+                    Text(15),Convert.ToInt32(reader.GetValue(16)),reader.GetBoolean(17),reader.GetBoolean(18)));
             }
             string? next = null;
             if (rows.Count > limit)

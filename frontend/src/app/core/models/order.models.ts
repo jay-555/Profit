@@ -15,6 +15,9 @@ export interface ActiveBill {
   updatedAt: string;
   consolidated: boolean;
   readyCount?: number;
+  servedCount?: number;
+  missingTicket?: boolean;
+  paymentPending?: boolean;
   sentCount?: number;
   pickupToken?: string | null;
   channel?: 'swiggy' | 'zomato' | null;
@@ -63,7 +66,7 @@ export interface UpdateOrderItem { version: number; quantity: number; notes: str
 
 export interface CustomizeOrderItem extends UpdateOrderItem { variantId: string | null; modifierOptionIds: string[]; expectedLineTotal?:number; }
 
-export interface SessionOrderSummary { sessionId:string; currency:string; draftCount:number; confirmedCount:number; cancelledCount:number; completedCount:number; draftSubtotal:number; confirmedSubtotal:number; foodReadyCount?:number; billIssued?:boolean; openedAt?:string|null; partiallyPaid?:boolean; }
+export interface SessionOrderSummary { sessionId:string; currency:string; draftCount:number; confirmedCount:number; cancelledCount:number; completedCount:number; draftSubtotal:number; confirmedSubtotal:number; foodReadyCount?:number; sentCount?:number; servedCount?:number; missingTicket?:boolean; balanceDue?:number|null; paymentPending?:boolean; billIssued?:boolean; openedAt?:string|null; partiallyPaid?:boolean; }
 
 export interface OrderAuditEvent { version:number; eventType:string; actorId:string; reason:string|null; occurredAt:string; }
 export interface OrderAuditPage { events:OrderAuditEvent[]; offset:number; limit:number; hasMore:boolean; }

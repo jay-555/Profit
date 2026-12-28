@@ -440,6 +440,22 @@ describe('Table bill step', () => {
       fixture.componentInstance.setPrintOnSettle(false);
     }
 
+    it('reads a concurrent partial payment without clearing typed cash or posting anything', async () => {
+      await openIssued();
+      await typeIn('[data-tender]', '500');
+      fixture.componentRef.setInput('liveRevision', 1);
+      fixture.detectChanges();
+      await new Promise(resolve => setTimeout(resolve, 190));
+      http.expectOne(isGet('/bill-request')).flush({ status: 'issued', billId: 'b9' });
+      await settle();
+      http.expectOne(isGet('/bills/b9/payments')).flush(ledger({
+        status: 'partially_paid', version: 2, paidMinor: 44000, remainingMinor: 80000
+      }));
+      await settle();
+      expect(fixture.componentInstance.dueMinor()).toBe(80000);
+      expect(el<HTMLInputElement>('[data-tender]')?.value).toBe('500');
+    });
+
     it('keeps the change as a tip and sends it with the one-step settle', async () => {
       await openIssued();
       expect(el('[data-tip]')).toBeNull();

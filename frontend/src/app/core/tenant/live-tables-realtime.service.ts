@@ -111,6 +111,8 @@ export class LiveTablesRealtimeService {
    });
    const schedule=()=>{
      if(!valid()||retry!==undefined)return;
+     // An initial negotiation failure need not trigger SignalR's onclose callback.
+     disconnected();
      this.state.set('offline');
      retry=setTimeout(()=>{retry=undefined;void start();},serverOff?SERVER_OFF_RETRY_MS:retryDelay(failures++));
    };

@@ -1,9 +1,9 @@
 import { CurrencyPipe } from '@angular/common';
 import { playAlertTone } from '../../shared/alert-tone';
-import { Component, computed, effect, inject, input, NgZone, OnDestroy, signal, untracked } from '@angular/core';
+import { Component, computed, effect, inject, Injector, input, NgZone, OnDestroy, signal, untracked } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
-import { catchError, firstValueFrom, map, of, startWith, switchMap, timer } from 'rxjs';
+import { catchError, Subject, auditTime, firstValueFrom, map, of, startWith, switchMap, timer } from 'rxjs';
 import { ActiveBill, ActiveBillPage, OrderDetails, OrderHeader, OrderScope } from '../../core/models/order.models';
 import { KitchenTicket } from '../orders/kot-dispatch.component';
 import { OrdersService } from '../../core/tenant/orders.service';
@@ -11,8 +11,11 @@ import { ChannelOrder, ChannelOrdersService } from '../../core/tenant/channel-or
 import { LiveTable, LiveTablesService } from '../../core/tenant/live-tables.service';
 import { PermissionService } from '../../core/auth/permission.service';
 
+import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
+import { kitchenProgress } from '../live-tables/session-summary';
+
 const statuses: Record<string,string> = {
-  draft: 'Draft', 'awaiting-kitchen': 'Awaiting kitchen', 'in-kitchen': 'In kitchen',
+  empty: 'No active items', draft: 'Draft', 'awaiting-kitchen': 'Awaiting kitchen', 'in-kitchen': 'In kitchen',
   ready: 'Ready', served: 'Served', 'payment-due': 'To collect', 'partially-paid': 'Partially paid',
   paid: 'Paid', billing: 'Billing started', 'awaiting-accept': 'Waiting to accept',
   accepted: 'Accepted', 'ready_for_pickup': 'Ready for pickup'
@@ -21,11 +24,16 @@ const statuses: Record<string,string> = {
 @Component({
   selector: 'app-active-bills',
   standalone: true,
+  providers: [LiveTablesRealtimeService],
   imports: [CurrencyPipe, RouterLink],
   templateUrl: './active-bills.component.html',
   styleUrl: './active-bills.component.css'
 })
 export class ActiveBillsComponent implements OnDestroy {
+  readonly userId = input<string | null>(null);
+  private readonly injector = inject(Injector);
+  private readonly changes = new Subject<void>();
+  private readonly pendingChange = signal(false);
   readonly scope = input.required<OrderScope>();
   readonly canReadBilling = input(false);
   readonly canFindCustomers = input(false);
@@ -70,9 +78,29 @@ export class ActiveBillsComponent implements OnDestroy {
   readonly canHandleChannel = computed(() => this.permissions.hasPermission('orders:create'));
   private panelGeneration = 0;
   constructor(){
+    effect(cleanup => {
+      const scope = this.scope(), user = this.userId();
+      if (!user) return;
+      const invalidate = () => {
+        if (this.scope() === scope && this.userId() === user) this.pendingChange.set(true);
+      };
+      const live = this.injector.get(LiveTablesRealtimeService);
+      const stop = untracked(() => live.connect(scope.tenantId, scope.outletId, user,
+        invalidate, invalidate, invalidate, invalidate));
+      cleanup(() => { stop(); this.pendingChange.set(false); });
+    });
+    effect(() => {
+      if (!this.pendingChange() || this.panelBusy() || this.channelBusy()) return;
+      this.pendingChange.set(false);
+      this.changes.next();
+    });
+    let previous: ActiveBill | null = null;
     effect(() => {
       const row = this.selected();
-      untracked(() => { if (row) void this.loadPanel(row); else { this.panelGeneration++; this.rounds.set([]); this.customerPhone.set(''); } });
+      const same = !!row && previous?.id === row.id && previous.sessionId === row.sessionId;
+      const unchanged = same && JSON.stringify(previous) === JSON.stringify(row);
+      previous = row;
+      if (!unchanged) untracked(() => void this.loadPanel(row, same));
     });
     effect(() => {
       this.scope();
@@ -82,15 +110,21 @@ export class ActiveBillsComponent implements OnDestroy {
       this.poll = setInterval(() => this.zone.run(() => { void this.loadChannels(); }), 4000);
     });
   }
-  ngOnDestroy() { if (this.poll) clearInterval(this.poll); }
+  ngOnDestroy() { this.panelGeneration++; this.changes.complete(); if (this.poll) clearInterval(this.poll); }
   private readonly request = computed(() => ({
     scope: this.scope(), query: this.query().trim(), due: this.canReadBilling() && this.paymentDue(),
     cursor: this.cursors().at(-1) ?? null, revision: this.revision()
   }));
   private readonly response = toSignal(toObservable(this.request).pipe(switchMap(request => timer(request.query ? 200 : 0).pipe(
-    switchMap(() => this.orders.activeBills(request.scope, request.query, request.due, request.cursor)),
-    map((page: ActiveBillPage) => {
-      if (!Array.isArray(page?.rows) || (page.nextCursor !== null && typeof page.nextCursor !== 'string'))
+    switchMap(() => this.changes.pipe(
+      auditTime(100), startWith(undefined),
+      switchMap(() => this.orders.activeBills(request.scope, request.query, request.due, request.cursor).pipe(
+        catchError(() => of(null))
+      ))
+    )),
+    map((page: ActiveBillPage | null) => {
+      if (!page) return {request, page: null, failed: true};
+      if (!Array.isArray(page.rows) || (page.nextCursor !== null && typeof page.nextCursor !== 'string'))
         throw new Error('Invalid active bills response');
       return {request, page, failed: false};
     }),
@@ -230,6 +264,11 @@ export class ActiveBillsComponent implements OnDestroy {
     if (cursor) this.cursors.update(pages => [...pages, cursor]);
   }
   previous() { if (this.canGoBack()) this.cursors.update(pages => pages.slice(0, -1)); }
+  progress(row: ActiveBill) {
+    // Older APIs combined ready and served. Only an explicitly served row is unambiguous.
+    if (row.servedCount == null) return row.status === 'served' && row.sentCount ? row.sentCount + ' served' : '';
+    return kitchenProgress(row.sentCount, row.readyCount, row.servedCount, row.missingTicket);
+  }
   label(status: string) { return statuses[status] ?? 'Open'; }
   paymentAction(row: ActiveBill) {
     return this.canReadBilling() && (row.status === 'payment-due' || row.status === 'partially-paid');
@@ -259,19 +298,16 @@ export class ActiveBillsComponent implements OnDestroy {
     const kot = this.rounds().slice(0, index + 1).filter(item => item.order.status !== 'draft').length;
     return `KOT ${kot}`;
   }
-  lineStatus(round: {order: OrderHeader}) {
+  roundStatus(round: {order: OrderHeader; details: OrderDetails | null}) {
     if (round.order.status === 'draft') return 'Not sent';
+    if (round.details && !round.details.items.length) return 'No active items';
     const tickets = this.roundTickets()[round.order.id] ?? [];
     if (!tickets.length) return 'Sent';
-    if (tickets.every(ticket => ticket.status === 'served')) return 'Served';
-    if (tickets.every(ticket => ticket.status === 'ready' || ticket.status === 'served')) return 'Ready';
-    return 'Cooking';
-  }
-  lineTone(round: {order: OrderHeader}) {
-    const status = this.lineStatus(round);
-    if (status === 'Served') return 'served';
-    if (status === 'Ready') return 'ready';
-    return 'prep';
+    const ready = tickets.filter(ticket => ticket.status === 'ready').length;
+    const served = tickets.filter(ticket => ticket.status === 'served').length;
+    if (served === tickets.length) return 'Served';
+    if (ready === tickets.length) return 'Ready';
+    return kitchenProgress(tickets.length, ready, served);
   }
   canCancelLine(round: {order: OrderHeader}) {
     if (round.order.status === 'draft') return this.canCancel();
@@ -285,16 +321,22 @@ export class ActiveBillsComponent implements OnDestroy {
     this.selectedId.set(row.id);
     await this.loadPanel(row);
   }
-  async loadPanel(row = this.selected()) {
-    if (!row) { this.panelGeneration++; this.rounds.set([]); this.customerPhone.set(''); return; }
+  async loadPanel(row = this.selected(), background = false) {
+    if (!row) {
+      this.panelGeneration++; this.panelBusy.set(false); this.rounds.set([]); this.customerPhone.set('');
+      this.tickets.set([]); this.roundTickets.set({}); this.panelTool.set(null); return;
+    }
     if (row.status === 'awaiting-accept') {
       this.panelGeneration++; this.rounds.set([]); this.customerPhone.set(this.selectedChannel()?.customerPhone ?? '');
       await this.loadMenuChoices();
       return;
     }
     const generation = ++this.panelGeneration;
-    this.panelBusy.set(true); this.panelError.set(''); this.audit.set([]); this.customerPhone.set('');
-    this.panelTool.set(null); this.rounds.set([]); this.tickets.set([]); this.roundTickets.set({});
+    this.panelError.set('');
+    if (!background) {
+      this.panelBusy.set(true); this.audit.set([]); this.customerPhone.set('');
+      this.panelTool.set(null); this.rounds.set([]); this.tickets.set([]); this.roundTickets.set({});
+    }
     try {
       const page = await firstValueFrom(this.orders.list(this.scope(), row.sessionId, 0, 50));
       const rounds = [];

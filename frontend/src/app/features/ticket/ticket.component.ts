@@ -222,6 +222,7 @@ export class TicketComponent {
     return k?.customerName ?? '';
   });
   readonly billOpen = signal(false);
+  readonly billRevision = signal(0);
   /** Opened from a "Bill printed" table on the floor: go straight to the cash panel, once. */
   private readonly query = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
   private billAsked = false;
@@ -286,8 +287,12 @@ export class TicketComponent {
         this.category.set(''); this.categoryChosen = false;
         this.loadMenu(scope, session);
         void this.loadWaiters();
-        const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, () => void this.store.refresh(),
-          () => void this.store.refresh(), () => void this.store.refresh(), () => void this.store.refresh());
+        const refresh = () => {
+          if (this.scope() !== scope) return;
+          void this.store.refresh();
+          if (this.billOpen()) this.billRevision.update(n => n + 1);
+        };
+        const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, refresh, refresh, refresh, refresh);
         this.destroyRef.onDestroy(stop);
       });
     });
