@@ -62,7 +62,8 @@
   padding: 6px 0; border-bottom: 1px dashed var(--border-hairline);
 }
 .bill-line > span:first-child { min-width: 0; }
-.bill-line .bill-pill { margin-left: 8px; vertical-align: 1px; }
+.kot-round h3 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.kot-round h3 .bill-pill { white-space: normal; }
 .bill-line-side { display: inline-flex; align-items: baseline; gap: 8px; white-space: nowrap; }
 .bill-cancel, .bill-link {
   min-height: 28px; padding: 2px 0; border: 0; background: transparent;

@@ -1,5 +1,5 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnInit, computed, effect, inject, input, output, signal } from '@angular/core';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -414,7 +414,68 @@ export class TableBillComponent implements OnInit {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly base = environment.apiBaseUrl + '/tenants/current/billing/';
   private alive = true;
-  constructor() { inject(DestroyRef).onDestroy(() => { this.alive = false; this.clearLeaveTimer(); }); }
+  readonly liveRevision = input(0);
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => { this.alive = false; this.clearLeaveTimer(); });
+    let handled: number | undefined;
+    effect(cleanup => {
+      const revision = this.liveRevision();
+      if (handled === undefined) handled = revision;
+      if (handled === revision || this.busy()) return;
+      const timer = setTimeout(() => {
+        handled = revision;
+        void this.syncBill(revision);
+      }, 150);
+      cleanup(() => clearTimeout(timer));
+    });
+  }
+
+  // Notifications are outlet-wide. Re-read this session without issuing a bill,
+  // submitting a payment, or resetting a cashier's in-progress tender.
+  private async syncBill(revision: number) {
+    const stage = this.stage(), id = this.billId(), scope = this.scope(), session = this.session();
+    const current = () => this.alive && revision === this.liveRevision() && !this.busy()
+      && this.stage() === stage && this.billId() === id && this.scope() === scope && this.session() === session;
+    if (!current() || !['pay','split','blocked','review'].includes(stage)) return;
+    try {
+      const status = await this.get<Status>('bill-request');
+      if (!current()) return;
+      if (stage === 'split' && status.splitBills?.length) {
+        this.splitBills.set(status.splitBills);
+        this.canUndoSplit.set(!!status.canUndoSplit);
+        return;
+      }
+      if (stage === 'pay' && id && status.status === 'issued' && status.billId === id && !status.splitBills?.length) {
+        const before = this.ledger();
+        const next = await firstValueFrom(this.http.get<CashLedger>(this.billUrl(id, 'payments'), this.options).pipe(timeout(15000)));
+        if (!current() || before !== this.ledger() || !validCashLedger(next, id) || (before && next.version < before.version)) return;
+        if (before && next.version === before.version && next.remainingMinor === before.remainingMinor &&
+            next.reservedMinor === before.reservedMinor && next.status === before.status) return;
+        this.ledger.set(next);
+        this.digital.ledger.set(next);
+        this.message.set('Payment updated. Check the balance before collecting again.');
+        return;
+      }
+      if (stage === 'review' && !status.splitBills?.length && status.status !== 'issued' && status.status !== 'settled') {
+        const estimate = await this.get<Estimate>('estimate');
+        if (current() && estimate.revision !== this.estimate()?.revision) {
+          this.preview.set(null);
+          this.message.set(BILL_BLOCKERS['stale_revision']);
+          this.stage.set('blocked');
+        }
+        return;
+      }
+      if (stage === 'blocked' && (this.pendingItems() || status.status === 'waiting')) return;
+      if (stage === 'blocked' && status.status !== 'issued' && status.status !== 'settled' && !status.splitBills?.length) {
+        this.message.set('Table updated. Check again before billing.');
+        return;
+      }
+      await this.load();
+    } catch {
+      if (current()) this.message.set('Could not refresh the bill. Check the latest balance before collecting.');
+    }
+  }
 
   /** Resolves when the first check of the table has finished. */
   ready: Promise<void> = Promise.resolve();

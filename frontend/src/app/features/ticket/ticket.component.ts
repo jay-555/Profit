@@ -223,6 +223,7 @@ export class TicketComponent {
     return k?.customerName ?? '';
   });
   readonly billOpen = signal(false);
+  readonly billRevision = signal(0);
   /** The order whose bill is about to be printed, in the short window. Kept as it was opened. */
   readonly printOrder = signal<QuickBillOrder | null>(null);
   readonly canPrintBill = computed(() => this.permissions.hasAllPermissions(['billing:read', 'billing:checkout']));
@@ -290,8 +291,12 @@ export class TicketComponent {
         this.category.set(''); this.categoryChosen = false;
         this.loadMenu(scope, session);
         void this.loadWaiters();
-        const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, () => void this.store.refresh(),
-          () => void this.store.refresh(), () => void this.store.refresh(), () => void this.store.refresh());
+        const refresh = () => {
+          if (this.scope() !== scope) return;
+          void this.store.refresh();
+          if (this.billOpen()) this.billRevision.update(n => n + 1);
+        };
+        const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, refresh, refresh, refresh, refresh);
         this.destroyRef.onDestroy(stop);
       });
     });

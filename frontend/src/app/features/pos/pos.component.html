@@ -15,7 +15,7 @@
   </div>
   @if(diningScope();as ctx){
     @if(serviceMode()==='bills'){
-      <app-active-bills [scope]="ctx" [canReadBilling]="canReadBilling()" [canFindCustomers]="canReadCustomer()"
+      <app-active-bills [scope]="ctx" [userId]="userId()" [canReadBilling]="canReadBilling()" [canFindCustomers]="canReadCustomer()"
         [canManageTables]="canOpen()" [canCheckout]="canReadBilling()" />
     }@else if(serviceMode()==='delivery'){
       @if(userId();as uid){<app-delivery-panel [scope]="ctx" [userId]="uid" [canOpen]="canOpen()" [canCustomer]="canCustomer()" />}

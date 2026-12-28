@@ -11,7 +11,7 @@ const baseline={
  'order-customization.spec.cjs':['required selections, effective pricing and editing customization'],
  'order-items.spec.cjs':['create draft, edit items, reopen and remove'],
  'order-lifecycle.spec.cjs':['confirm draft after review and retain read-only audit','cancel requires reason and acknowledgement and preserves history'],
- 'order-realtime.spec.cjs':['two terminals synchronize orders and recover missed updates after reconnect','remote order updates preserve unsaved notes and reject stale saves','live order updates keep the workspace mounted'],
+ 'order-realtime.spec.cjs':['floor and Active bills follow mixed rounds, served, new items and payment without navigation','two terminals synchronize orders and recover missed updates after reconnect','remote order updates preserve unsaved notes and reject stale saves','live order updates keep the workspace mounted'],
  'ready-alert.spec.cjs':['floor staff get a live alert when the kitchen marks an order ready'],
  'send-to-kitchen.spec.cjs':['Send to kitchen confirms and dispatches the round in one tap'],
  'takeaway.spec.cjs':['takeaway explains when it is switched off','takeaway: token, kitchen, bill, payment and close'],

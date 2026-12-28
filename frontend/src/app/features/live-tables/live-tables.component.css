@@ -46,6 +46,10 @@
 .live-tile[data-state="cleaning"] > .live-table { background: var(--bg-muted); }
 a.live-open { display: grid; gap: .2rem; align-content: start; text-decoration: none; color: inherit; border: 1px solid; border-radius: 12px; padding: .7rem; min-height: 7rem; }
 a.live-open:focus-visible { outline: 3px solid var(--accent-primary); outline-offset: 2px; }
+.tile-state[data-state="served"], .live-tile[data-state="served"] > .live-table {
+  background: var(--accent-tint); color: var(--accent-ink); border-color: var(--accent-primary);
+}
+.floor-legend [data-key="served"] i { background: var(--accent-primary); }
 .tile-amount { font-size: 1.15rem; }
 .tile-meta { font-size: .8rem; color: var(--ink-secondary); }
 .tile-state[data-state="not_sent"] { background: var(--status-danger-bg); color: var(--status-danger-ink); }

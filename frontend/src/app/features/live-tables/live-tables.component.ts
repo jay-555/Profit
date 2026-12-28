@@ -29,7 +29,7 @@ import { SessionOrderSummary } from '../../core/models/order.models';
 import { WaiterSessionSummaryComponent } from '../waiter/waiter-session-summary.component';
 import { QuickBillComponent, QuickBillOrder } from '../ticket/quick-bill.component';
 import { BillViewTable, TableBillViewComponent } from './table-bill-view.component';
-import { uniqueSessions, aggregateSummaries, tileState, TILE_LABEL, elapsedLabel } from './session-summary';
+import { uniqueSessions, aggregateSummaries, tileState, kitchenProgress, TILE_LABEL, elapsedLabel } from './session-summary';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
  selector:'app-live-tables', standalone:true, imports:[QuickBillComponent,TableBillViewComponent,OperationsHeaderComponent,FloorFilterComponent,RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent,WaiterSessionSummaryComponent,SendQueueFloorComponent],
@@ -74,7 +74,7 @@ export class LiveTablesComponent {
  readonly elapsed=(row:SessionOrderSummary)=>elapsedLabel(row.openedAt,this.clock());
  /** Counts for the colour key above the floor, over every table in the outlet (not just the filtered view). */
  readonly legend=computed(()=>{
-  const counts={available:0,running:0,not_sent:0,food_ready:0,bill_printed:0,cleaning:0};
+  const counts={available:0,running:0,not_sent:0,food_ready:0,served:0,bill_printed:0,cleaning:0};
   for(const t of this.rows()){
    if(t.status==='available')counts.available++;
    else if(t.status==='cleaning')counts.cleaning++;
@@ -82,7 +82,15 @@ export class LiveTablesComponent {
   }
   return counts;
  });
- tileLabel=(row:SessionOrderSummary)=>row.partiallyPaid?'Partially paid':TILE_LABEL[tileState(row)];
+ readonly progress = (row:SessionOrderSummary) => {
+   const parts = [];
+   if (row.draftCount && row.confirmedCount && tileState(row)!=='not_sent') parts.push('Not sent');
+   if (!row.billIssued && (row.missingTicket || (row.sentCount ?? 0)>1 && row.servedCount!==row.sentCount))
+     parts.push(kitchenProgress(row.sentCount,row.foodReadyCount,row.servedCount,row.missingTicket));
+   return parts.join(' · ');
+ };
+ readonly showDue = (row:SessionOrderSummary) => row.balanceDue!=null && this.permissions.hasPermission('billing:read');
+ tileLabel=(row:SessionOrderSummary)=>row.paymentPending?'Payment pending':row.partiallyPaid?'Partially paid':TILE_LABEL[tileState(row)];
  readonly summaryMap=computed(()=>new Map((this.summaries()?.state==='ready'?this.summaries()?.rows??[]:[]).map(r=>[r.sessionId,r])));
  readonly orderTotals=computed(()=>this.summaries()?.state==='ready'?aggregateSummaries(this.sessionIds(),this.summaries()!.rows):null);
  readonly area=signal('');
@@ -344,7 +352,8 @@ export class LiveTablesComponent {
      const ids=uniqueSessions(floor.rows);
      if(!ids.length){this.summaryResult.set({scope,floor,rows:[],state:'ready'});return;}
      if(!this.permissions.hasPermission('orders:read')) {this.summaryResult.set(null);return;}
-     this.summaryResult.set({scope,floor,rows:[],state:'loading'});
+     if(untracked(()=>this.summaries()?.state)!=='ready')
+       this.summaryResult.set({scope,floor,rows:[],state:'loading'});
      const requests=[];
      for(let i=0;i<ids.length;i+=100)requests.push(this.ordersApi.sessionSummaries({tenantId:scope.tenant,outletId:scope.outlet},ids.slice(i,i+100)));
      const live=()=>!this.destroyed&&this.scope()===scope&&this.current()===floor&&this.summaryRevision()===revision;
@@ -360,12 +369,15 @@ export class LiveTablesComponent {
    effect(onCleanup=>{
      const s=this.scope();
      if(!s)return;
+     const updateSummary=()=>{
+       if(this.destroyed||this.scope()!==s)return;
+       if(this.waiterPresentation)this.queueWaiterRefresh();
+       else this.pendingSummary.set(true);
+     };
      const stop=this.realtime.connect(s.tenant,s.outlet,s.user,()=>{
        if(!this.destroyed&&this.scope()===s){this.queueWaiterRefresh();this.pendingRefresh.set(true);}
-     },()=>{if(!this.destroyed&&this.scope()===s){if(this.waiterPresentation)this.queueWaiterRefresh();else this.pendingSummary.set(true);}},
-     ()=>{if(!this.destroyed&&this.scope()===s)this.queueWaiterRefresh();});
-     const timer=setInterval(()=>{if(this.scope()===s&&this.realtime.state()!=='subscribed'){this.queueWaiterRefresh();this.pendingRefresh.set(true);}},30000);
-     onCleanup(()=>{stop();clearInterval(timer);this.pendingRefresh.set(false);this.pendingSummary.set(false);});
+     },updateSummary,updateSummary,updateSummary);
+     onCleanup(()=>{stop();this.pendingRefresh.set(false);this.pendingSummary.set(false);});
    });
    effect(()=>{
      if(!this.waiterPresentation)return;

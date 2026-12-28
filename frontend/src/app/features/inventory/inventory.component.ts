@@ -53,7 +53,7 @@ export class InventoryComponent implements OnInit {
   readonly drawerError = signal<string | null>(null);
 
   readonly restockTarget = signal<OutletStockItem | null>(null);
-  restockForm: RestockInventoryRequest = {
+  restockForm: Omit<RestockInventoryRequest, 'unitCost'> & { unitCost: number | null } = {
     quantity: 1,
     unitCost: 0,
     movementType: 'grn_receipt',
@@ -206,7 +206,12 @@ export class InventoryComponent implements OnInit {
       this.drawerError.set('Quantity must be greater than zero.');
       return;
     }
-    if (Number(this.restockForm.unitCost) < 0) {
+    const { unitCost } = this.restockForm;
+    if (unitCost == null || !Number.isFinite(unitCost)) {
+      this.drawerError.set('Enter a unit cost. Use 0 for free stock.');
+      return;
+    }
+    if (unitCost < 0) {
       this.drawerError.set('Unit cost must be non-negative.');
       return;
     }
@@ -215,7 +220,7 @@ export class InventoryComponent implements OnInit {
       {
         ...this.restockForm,
         quantity: Number(this.restockForm.quantity),
-        unitCost: Number(this.restockForm.unitCost)
+        unitCost
       },
       row.outletId
     );

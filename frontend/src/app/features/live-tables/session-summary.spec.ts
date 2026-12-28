@@ -18,12 +18,24 @@ describe('session summary',()=>{
  it('supports empty floors',()=>expect(aggregateSummaries([],[])).toEqual({orders:0,subtotal:0}));
 });
 
-import { tileState } from './session-summary';
+import { kitchenProgress, tileState } from './session-summary';
 describe('Floor tile state', () => {
   const row = (over: Partial<Parameters<typeof tileState>[0]> = {}) => ({ confirmedCount: 0, completedCount: 0, foodReadyCount: 0, billIssued: false, ...over });
   it('says No items yet until something is sent', () => expect(tileState(row())).toBe('empty'));
   it('says Running once something is sent', () => expect(tileState(row({ confirmedCount: 2 }))).toBe('running'));
   it('says Food ready when the kitchen has finished something', () => expect(tileState(row({ confirmedCount: 2, foodReadyCount: 1 }))).toBe('food_ready'));
+  it('requires a complete set of live served tickets and keeps a new draft visible', () => {
+    const served = row({confirmedCount: 2, sentCount: 2, servedCount: 2});
+    expect(tileState(served)).toBe('served');
+    expect(tileState({...served, missingTicket: true})).toBe('running');
+    expect(tileState({...served, servedCount: 1})).toBe('running');
+    expect(tileState({...served, servedCount: 1, foodReadyCount: 1})).toBe('food_ready');
+    expect(tileState({...served, billIssued: true})).toBe('bill_printed');
+    expect(tileState({...served, sentCount: 0, servedCount: 0})).toBe('empty');
+    expect(tileState({...served, sentCount: 0, servedCount: 0, draftSubtotal: 110})).toBe('not_sent');
+    expect(kitchenProgress(3, 1, 1)).toBe('1 preparing · 1 ready · 1 served');
+    expect(kitchenProgress(2, 0, 2)).toBe('2 served');
+  });
   it('says Bill printed over everything else', () => expect(tileState(row({ confirmedCount: 2, foodReadyCount: 1, billIssued: true }))).toBe('bill_printed'));
   it('treats completed rounds as a printed bill for older servers that send no bill flag', () => expect(tileState({ confirmedCount: 0, completedCount: 1 })).toBe('bill_printed'));
 });

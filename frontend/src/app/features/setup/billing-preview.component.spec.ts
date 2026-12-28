@@ -20,6 +20,10 @@ describe('BillingPreviewComponent', () => {
     request.flush({ amount: 1000, discount: 0, netAmount: 1000, rate: 5, cgst: 25, sgst: 25, total: 1050 });
     await pending;
     expect(component.result()?.total).toBe(1050);
+    component.amount = null;
+    await component.calculate();
+    expect(component.error()).toContain('Enter an order amount');
+    http.expectNone(r => r.url.endsWith('/billing-preview'));
     component.clear();
     expect(component.result()).toBeNull();
     http.verify();

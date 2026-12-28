@@ -52,11 +52,11 @@
                 @if(row.unmappedCount){ · Unmapped items }
               </small>
               @if(row.invoiceNumber){<small>Invoice {{row.invoiceNumber}}</small>}
-              @if(row.sentCount){<small>{{row.readyCount || 0}}/{{row.sentCount}} ready</small>}
+              @if(progress(row); as note){<small>{{note}}</small>}
             </button>
-            <span class="bill-state" [attr.data-due]="paymentAction(row)">{{label(row.status)}}</span>
+            <span class="bill-state" [attr.data-due]="paymentAction(row)">{{row.paymentPending ? 'Payment pending' : label(row.status)}}</span>
             <div>
-              @if(row.amount!==null){<strong>{{row.amount | currency:'INR'}}</strong><small>{{row.amountKind==='due'?'To collect':'Estimate before tax'}}</small>}
+              @if(row.amount!==null){<strong>{{row.amount | currency:'INR'}}</strong><small>{{row.amountKind==='due'?(row.paymentPending?'Balance due':'To collect'):'Estimate before tax'}}</small>}
             </div>
             @if(row.status==='awaiting-accept'){
               <button type="button" (click)="select(row)">Review order</button>
@@ -126,20 +126,22 @@
       <h2>#{{row.orderNumber}} · {{panelPlace(row)}}</h2>
       <p class="bill-guest">{{guestLine(row)}}</p>
       <p class="bill-meta">
-        <span class="bill-pill" [attr.data-tone]="tone(row.status)">{{label(row.status)}}</span>
-        @if(row.sentCount){<span>{{row.readyCount || 0}}/{{row.sentCount}} ready</span>}
+        <span class="bill-pill" [attr.data-tone]="tone(row.status)">{{row.paymentPending ? 'Payment pending' : label(row.status)}}</span>
+        @if(progress(row); as note){<span>{{note}}</span>}
         @if(row.invoiceNumber){<span>Invoice {{row.invoiceNumber}}</span>}
       </p>
       @if(panelBusy()){<p role="status">Loading bill details…</p>}
       @if(panelError()){<p role="alert">{{panelError()}}</p>}
       @for(round of rounds(); track round.order.id; let i = $index){
         <section class="kot-round">
-          <h3>{{roundLabel(round, i)}}</h3>
+          @let progressLabel = roundStatus(round);
+          <h3>{{roundLabel(round, i)}}
+            <span class="bill-pill" [attr.data-tone]="tone(progressLabel.toLowerCase())">{{progressLabel}}</span>
+          </h3>
           @for(line of round.details?.items ?? []; track line.id){
             <div class="bill-line">
               <span>
                 {{line.quantity}} × {{line.itemName}}@if(line.variantName){ ({{line.variantName}})}
-                <span class="bill-pill" [attr.data-tone]="lineTone(round)">{{lineStatus(round)}}</span>
               </span>
               <span class="bill-line-side">
                 <span>{{line.lineTotal | currency:'INR'}}</span>
@@ -154,7 +156,7 @@
       <div class="bill-totals">
         <div><span>Subtotal</span><span>{{panelSubtotal() | currency:'INR'}}</span></div>
         @if(row.amount!==null){
-          <div class="bill-total"><span>{{row.amountKind==='due'?'To collect':'Estimate'}}</span><span>{{row.amount | currency:'INR'}}</span></div>
+          <div class="bill-total"><span>{{row.amountKind==='due'?(row.paymentPending?'Balance due':'To collect'):'Estimate'}}</span><span>{{row.amount | currency:'INR'}}</span></div>
         }
       </div>
       <div class="bill-links">

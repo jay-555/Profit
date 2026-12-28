@@ -13,7 +13,7 @@ namespace HospitalityOS.Api.Controllers;
 [Route("api/tenants/current/billing/sessions/{sessionId:guid}")]
 [RequirePermission(Permissions.BillingRead), RequirePermission(Permissions.BillingCheckout)]
 public sealed class SessionCheckoutController(ISessionCheckout repository, ITenantContext tenant,
-    IOutletContext outlet, ICurrentUserService user, IConfiguration configuration) : ControllerBase
+    IOutletContext outlet, ICurrentUserService user, IConfiguration configuration, Realtime.LiveTableNotifier notifier) : ControllerBase
 {
     [HttpPost("preview")]
     public async Task<IActionResult> Preview(Guid sessionId, SessionPreviewRequest request, CancellationToken ct)
@@ -28,7 +28,7 @@ public sealed class SessionCheckoutController(ISessionCheckout repository, ITena
     {
         if (Scope() is not { } scope) return Forbid();
         if (!Enabled()) return StatusCode(503);
-        return Result(await repository.IssueSessionAsync(scope, sessionId, request, ct));
+        return await AfterChange(scope, await repository.IssueSessionAsync(scope, sessionId, request, ct));
     }
 
     [HttpPost("split")]
@@ -36,7 +36,7 @@ public sealed class SessionCheckoutController(ISessionCheckout repository, ITena
     {
         if (Scope() is not { } scope) return Forbid();
         if (!Enabled()) return StatusCode(503);
-        return Result(await repository.SplitSessionAsync(scope, sessionId, request, ct));
+        return await AfterChange(scope, await repository.SplitSessionAsync(scope, sessionId, request, ct));
     }
 
     [HttpPost("split/undo")]
@@ -44,7 +44,17 @@ public sealed class SessionCheckoutController(ISessionCheckout repository, ITena
     {
         if (Scope() is not { } scope) return Forbid();
         if (!Enabled()) return StatusCode(503);
-        return Result(await repository.UndoSplitAsync(scope, sessionId, request, ct));
+        return await AfterChange(scope, await repository.UndoSplitAsync(scope, sessionId, request, ct));
+    }
+
+    private async Task<IActionResult> AfterChange<T>(BillingScope scope, BillingResult<T> result) where T : class
+    {
+        if (result.Outcome is BillingOutcome.Created or BillingOutcome.Success)
+        {
+            await notifier.OrdersAfterCommitAsync(scope.TenantId, scope.OutletId);
+            await notifier.BillingAfterCommitAsync(scope.TenantId, scope.OutletId);
+        }
+        return Result(result);
     }
 
     private BillingScope? Scope() => tenant.TenantId is Guid t && outlet.OutletId is Guid o && user.UserId is Guid u

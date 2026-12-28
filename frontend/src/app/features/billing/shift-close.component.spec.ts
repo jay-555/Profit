@@ -46,13 +46,17 @@ describe('Shift close screen', () => {
   const el = <T extends HTMLElement>(sel: string) => (fixture.nativeElement as HTMLElement).querySelector(sel) as T | null;
   const settle = async () => { await new Promise(r => setTimeout(r, 0)); fixture.detectChanges(); };
 
+  const main = { id: 'o', tenantId: 't', name: 'Main', isActive: true };
+  const selected = signal(main);
+
   async function open() {
+    selected.set(main);
     TestBed.configureTestingModule({
       imports: [ShiftCloseComponent],
       providers: [
         provideHttpClient(), provideHttpClientTesting(),
         { provide: TenantService, useValue: { activeTenantId: signal('t') } },
-        { provide: OutletSelectionService, useValue: { selected: signal({ id: 'o', tenantId: 't', name: 'Main', isActive: true }) } },
+        { provide: OutletSelectionService, useValue: { selected } },
       ],
     });
     http = TestBed.inject(HttpTestingController);
@@ -62,6 +66,27 @@ describe('Shift close screen', () => {
   }
 
   afterEach(() => http.verify());
+
+  it('resets cash on outlet change and ignores the previous outlet response', async () => {
+    await open();
+    const old = http.expectOne(r => r.headers.get('X-Outlet-Id') === 'o');
+    const page = fixture.componentInstance;
+    page.counted.set('500');
+    selected.set({ ...main, id: 'roof', name: 'Rooftop' });
+    fixture.detectChanges();
+    const next = http.expectOne(r => r.headers.get('X-Outlet-Id') === 'roof');
+    expect(next.request.params.has('cashCountedMinor')).toBeFalse();
+    expect(page.counted()).toBe('');
+    const report = { tenders: [], exceptions: [], items: [], cashExpectedMinor: 99900 };
+    next.flush({ report });
+    await settle();
+    old.flush({ report: { ...report, cashExpectedMinor: 123400 } });
+    await settle();
+    expect(page.report()?.cashExpectedMinor).toBe(99900);
+    selected.set({ ...main, isActive: false });
+    fixture.detectChanges();
+    expect(page.report()).toBeNull();
+  });
 
   it('loads the outlet day and shows cash expected and variance after a count', async () => {
     await open();

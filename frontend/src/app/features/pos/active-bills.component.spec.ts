@@ -6,6 +6,7 @@ import { OrdersService } from '../../core/tenant/orders.service';
 import { LiveTablesService } from '../../core/tenant/live-tables.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { ChannelOrdersService } from '../../core/tenant/channel-orders.service';
+import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { AuthService } from '../../core/auth/auth.service';
@@ -21,6 +22,8 @@ describe('Active bills', () => {
     }],
     nextCursor: null
   };
+  let notify: () => void;
+  const stop = jasmine.createSpy('disconnect');
   let fixture: ComponentFixture<ActiveBillsComponent>;
   let api: jasmine.SpyObj<OrdersService>;
 
@@ -49,12 +52,47 @@ describe('Active bills', () => {
         { provide: PermissionService, useValue: { hasPermission: () => true, hasAllPermissions: () => true } },
         { provide: ChannelOrdersService, useValue: { list: () => of({ orders: [], simulatedFeed: true }), simulate: () => of({}), mapItem: () => of({}), accept: () => of({}), reject: () => of({}), ready: () => of({}), menuItems: () => of([]) } }
       ]
-    }).compileComponents();
+    }).overrideComponent(ActiveBillsComponent, {set: {providers: [
+      {provide: LiveTablesRealtimeService, useValue: {
+        connect: (_tenant: string, _outlet: string, _user: string, _floor: unknown, _orders: unknown,
+          kitchen: () => void, billing: () => void) => {
+          notify = () => { kitchen(); billing(); };
+          return stop;
+        }
+      }}
+    ]}}).compileComponents();
     fixture = TestBed.createComponent(ActiveBillsComponent);
     fixture.componentRef.setInput('scope', scope);
     fixture.componentRef.setInput('canReadBilling', true);
     fixture.componentRef.setInput('canFindCustomers', true);
     await render();
+  });
+
+  it('coalesces kitchen and payment changes, preserves filters and drops old outlet events', async () => {
+    fixture.componentRef.setInput('userId', 'owner');
+    const view = fixture.componentInstance;
+    view.search('T07');
+    await render();
+    api.activeBills.calls.reset();
+    api.activeBills.and.returnValue(of({ rows: [{...page.rows[0], status: 'partially-paid',
+      amountKind: 'due', amount: 80, readyCount: 0, servedCount: 2, sentCount: 2}], nextCursor: null }));
+    const old = notify;
+    notify();
+    await render();
+    await new Promise(resolve => setTimeout(resolve, 160));
+    await render();
+    expect(api.activeBills).toHaveBeenCalledOnceWith(scope, 'T07', false, null);
+    expect(view.selected()?.amount).toBe(80);
+    expect(fixture.nativeElement.textContent).toContain('2 served');
+    expect(fixture.nativeElement.textContent).not.toContain('2/2 ready');
+    fixture.componentRef.setInput('scope', {...scope, outletId:'south'});
+    await render();
+    expect(stop).toHaveBeenCalled();
+    api.activeBills.calls.reset();
+    old();
+    await render();
+    await new Promise(resolve => setTimeout(resolve, 160));
+    expect(api.activeBills).not.toHaveBeenCalled();
   });
 
   it('lists an open dine-in draft with resume cart', async () => {
@@ -226,7 +264,16 @@ describe('Active bills', () => {
     expect(panel.textContent).toContain('#A1B2C3D4E5F6 · Table T07');
     expect(panel.textContent).toContain('Kavya · 98765 11234');
     expect(panel.textContent).toContain('Served');
-    expect(panel.textContent).toContain('3/3 ready');
+    expect(panel.textContent).toContain('3 served');
+    expect(panel.textContent).not.toContain('3/3 ready');
+    const view = fixture.componentInstance;
+    const round = view.rounds()[0];
+    const ticket = view.roundTickets()[round.order.id][0];
+    view.roundTickets.set({ [round.order.id]: [ticket, {...ticket, id:'ticket-2', status:'ready'},
+      {...ticket, id:'ticket-3', status:'preparing'}] });
+    fixture.detectChanges();
+    expect(panel.querySelector('.kot-round h3')?.textContent).toContain('1 preparing · 1 ready · 1 served');
+    expect(panel.querySelector('.bill-line .bill-pill')).toBeNull();
     expect(panel.textContent).toContain('KOT 1');
     expect(panel.textContent).toContain('1 × Paneer Tikka (Full)');
     expect(panel.textContent).toContain('2 × Butter Naan');

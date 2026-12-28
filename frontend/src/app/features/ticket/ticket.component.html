@@ -274,7 +274,7 @@
 
 <app-modal [open]="billOpen()" [heading]="'Bill · ' + title() + (subtitle() ? ' · ' + subtitle() : '')" size="wide" (closed)="closeBillDialog()">
   @if (billOpen() && scope(); as sc) {
-    <app-table-bill [scope]="sc" [session]="session()" [pendingItems]="store.cart().lines.length"
+    <app-table-bill [scope]="sc" [liveRevision]="billRevision()" [session]="session()" [pendingItems]="store.cart().lines.length"
       [tableId]="table()?.tableId ?? null" [takeaway]="!table() && !!takeaway()" [delivery]="!table() && !!delivery()" [startCoupon]="pendingCoupon()"
       (settled)="onBillSettled()" (leave)="returnAfterSettle()" />
   }

@@ -37,6 +37,18 @@ describe('scoped realtime recovery',()=>{
   closed();expect(service.state()).toBe('offline');expect(kitchen).toHaveBeenCalledTimes(4);
   stop();flushMicrotasks();tick(30000);expect(hub.start).toHaveBeenCalledTimes(1);
  }));
+ it('polls after failed negotiation without an onclose and stops after teardown',fakeAsync(()=>{
+  hub.start.and.rejectWith(new Error('offline'));
+  const update=jasmine.createSpy('update');
+  const stop=service.connect('tenant','outlet','user',update,update,update,update);
+  flushMicrotasks();
+  expect(update).not.toHaveBeenCalled();
+  tick(30000);
+  expect(update).toHaveBeenCalledTimes(1);
+  stop();tick(30000);
+  expect(update).toHaveBeenCalledTimes(1);
+  discardPeriodicTasks();
+ }));
  it('does not reload pages after a failed first connect, and re-checks slowly when the server has live updates off',fakeAsync(()=>{
   hub.invoke.and.resolveTo(false);
   hub.stop.and.callFake(async()=>{closed();});

@@ -205,6 +205,12 @@ describe('InventoryComponent & InventoryStore & RBAC', () => {
     fixture.detectChanges();
 
     component.openRestockDrawer(criticalStock);
+    component.restockForm.quantity = 3;
+    component.restockForm.unitCost = null;
+    await component.submitRestock();
+    expect(component.drawerError()).toContain('Enter a unit cost');
+    expect(inventoryApi.restock).not.toHaveBeenCalled();
+
     component.restockForm.quantity = 0;
     await component.submitRestock();
     expect(component.drawerError()).toBe('Quantity must be greater than zero.');
