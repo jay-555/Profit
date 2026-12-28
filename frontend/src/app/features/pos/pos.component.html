@@ -1,9 +1,11 @@
 <section class="pos-page" [class.ordering]="ordering()">
  <header class="pos-header">
   <div class="pos-title"><h1 class="book-title">Point of Sale</h1>@if(scope()){<small>{{outlets.selected()?.name}}</small>}</div>
-  @if(scope()){
+  @if(ordering()){
+  <button type="button" class="pos-orders" (click)="show('bills')">Orders</button>
+  }@else if(scope()){
   <div class="mode" role="group" aria-label="Service mode">
-    @if(canOrder()){<button type="button" [attr.aria-pressed]="serviceMode()==='new'" (click)="show('new')">New order</button>}
+    @if(canOrder()){<button type="button" [attr.aria-pressed]="false" (click)="show('new')">New order</button>}
     <button type="button" [attr.aria-pressed]="serviceMode()==='dine-in'" (click)="openFloor()">Dine-in</button>
     <button type="button" [attr.aria-pressed]="serviceMode()==='takeaway' || (serviceMode()==='new' && !canOrder())" (click)="show('takeaway')">Takeaway</button>
     <button type="button" [attr.aria-pressed]="serviceMode()==='delivery'" (click)="show('delivery')">Delivery</button>

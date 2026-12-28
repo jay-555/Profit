@@ -385,7 +385,7 @@ test('a new order keeps the POS header above the order screen',async({context,pa
  await page.setViewportSize({width:1440,height:900});
  await page.goto('/pos');
  await expect(page.getByRole('heading',{level:1,name:'Point of Sale'})).toBeVisible();
- await expect(page.getByRole('group',{name:'Service mode'}).getByRole('button',{name:'New order'})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('group',{name:'Service mode'})).toHaveCount(0);
  await page.getByRole('button',{name:'Paneer'}).click();
  await expect(page.locator('.tk-total')).toContainText('₹125');
  await expect(page.getByRole('button',{name:'Note for Paneer'})).toBeVisible();
@@ -393,4 +393,8 @@ test('a new order keeps the POS header above the order screen',async({context,pa
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
  await page.getByRole('button',{name:'View order ›'}).click();
  await expect(page.getByRole('complementary',{name:'Table ticket'}).getByRole('button',{name:'Note for the whole order'})).toBeVisible();
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'Orders',exact:true}).click();
+ await expect(page).toHaveURL(/mode=bills/);
+ await expect(page.getByRole('group',{name:'Service mode'}).getByRole('button',{name:'Takeaway'})).toBeVisible();
 });

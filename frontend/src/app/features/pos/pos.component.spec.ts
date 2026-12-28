@@ -42,12 +42,12 @@ describe('Point of Sale', () => {
     expect((fixture.nativeElement as HTMLElement).querySelector('app-ticket')).not.toBeNull();
   });
 
-  it('keeps the page header and mode buttons on a new order', () => {
+  it('keeps the page header on a new order, with Orders in place of the mode strip', () => {
     create(undefined, true);
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('.pos-header h1')?.textContent).toContain('Point of Sale');
-    const pressed = host.querySelector('.mode button[aria-pressed="true"]');
-    expect(pressed?.textContent?.trim()).toBe('New order');
+    expect(host.querySelector('.mode')).toBeNull();
+    expect(host.querySelector('.pos-orders')?.textContent?.trim()).toBe('Orders');
     expect(host.querySelector('app-ticket')).not.toBeNull();
   });
 
