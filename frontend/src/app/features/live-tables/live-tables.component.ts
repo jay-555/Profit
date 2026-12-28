@@ -259,18 +259,22 @@ export class LiveTablesComponent {
  private readonly printOpen=signal<{key:string;order:QuickBillOrder}|null>(null);
  readonly printOrder=computed(()=>{const s=this.scope(),p=this.printOpen();return s&&p?.key===this.key(s)?p.order:null;});
  /** Print is offered once something was sent to the kitchen; an issued bill has Reprint instead. */
- canPrint(row:SessionOrderSummary|undefined){return !!row&&this.canCollect()&&['running','food_ready'].includes(tileState(row));}
- openPrint(t:LiveTable){
+ canPrint(row:SessionOrderSummary|undefined){return !!row&&this.canCollect()&&['running','food_ready','served'].includes(tileState(row));}
+ /** One-tap settle on a "Bill printed" tile, for staff who may take the payment and close the bill. */
+ readonly canSettle=computed(()=>this.permissions.hasAllPermissions(['billing:read','billing:checkout','payments:collect','billing:settle']));
+ openPrint(t:LiveTable,settle=false){
    const s=this.scope();
    if(!s||!t.sessionId)return;
    // Only one bill screen at a time, so F7 always means the one on top.
    this.billOpen.set(null);
-   this.printOpen.set({key:this.key(s),order:{sessionId:t.sessionId,label:`Table ${t.label}`,tableId:t.tableId,type:'dine-in'}});
+   this.printOpen.set({key:this.key(s),order:{sessionId:t.sessionId,label:`Table ${t.label}`,tableId:t.tableId,type:'dine-in',settle}});
  }
  closePrint(){this.printOpen.set(null);this.refreshCount.update(n=>n+1);}
- billPrinted(order:QuickBillOrder){
+ billPrinted(order:QuickBillOrder){this.billDone(`${order.label}: bill sent to the printer.`);}
+ billPaid(order:QuickBillOrder){this.billDone(`${order.label}: bill settled.`);}
+ private billDone(message:string){
    const s=this.scope();
-   if(s)this.feedback.set({key:this.key(s),message:`${order.label}: bill sent to the printer.`,error:false});
+   if(s)this.feedback.set({key:this.key(s),message,error:false});
    this.closePrint();
  }
  closeBill(){this.billOpen.set(null);this.refreshCount.update(n=>n+1);}

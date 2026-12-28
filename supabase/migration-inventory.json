@@ -37,7 +37,8 @@
     "20261231000006_notifications.sql",
     "20261231000007_menu_extras.sql",
     "20261231000008_pin_length.sql",
-    "20261231000009_staff_mobile.sql"
+    "20261231000009_staff_mobile.sql",
+    "20261231000010_manager_can_settle.sql"
   ],
   "stages": [
     {

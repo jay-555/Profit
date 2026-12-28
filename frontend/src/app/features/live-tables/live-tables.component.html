@@ -116,7 +116,7 @@
        @for (t of group.tables; track t.tableId) {
          @let quick = t.status==='occupied' && !!t.sessionId && permissions.hasAllPermissions(['orders:read','menu:read']);
          @let sum = t.sessionId ? summaryMap().get(t.sessionId) : undefined;
-         <div class="live-tile" [attr.data-state]="t.status==='occupied' ? (sum ? tileState(sum) : 'empty') : t.status">
+         <div class="live-tile" [class.has-settle]="quick && canSettle() && !!sum && tileState(sum)==='bill_printed'" [attr.data-state]="t.status==='occupied' ? (sum ? tileState(sum) : 'empty') : t.status">
          @let quickFree = t.status==='available' && !t.sessionId && permissions.hasAllPermissions(['orders:create','kot:create','menu:read','tables:read']);
          @if (quickFree) {
            <a class="live-table live-open" [attr.data-status]="t.status" [routerLink]="['/ticket/table', t.tableId]" [queryParams]="{outlet: scope()?.outlet}" [attr.aria-label]="'Start order on table ' + t.label">
@@ -140,6 +140,7 @@
            <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label" title="Manage">⋮</button>
            @if (billed) { <button type="button" class="tile-icon tile-reprint" data-action="reprint" [disabled]="!!reprinting()" (click)="reprint(t)" [attr.aria-label]="'Reprint bill for table ' + t.label" title="Reprint bill">
              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 18H4v-7h16v7h-3M7 15h10v6H7z"/></svg></button> }
+           @if (billed && canSettle()) { <button type="button" class="tile-settle" data-action="quick-settle" (click)="openPrint(t, true)" [attr.aria-label]="'Settle bill for table ' + t.label">Settle</button> }
            @if (canPrint(sum)) { <button type="button" class="tile-icon tile-reprint" data-action="print-bill" (click)="openPrint(t)" [attr.aria-label]="'Print bill for table ' + t.label" title="Print bill">
              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 18H4v-7h16v7h-3M7 15h10v6H7z"/></svg></button> }
            <button type="button" class="tile-icon tile-view" data-action="view-bill" (click)="viewBill(t)" [attr.aria-pressed]="billTable()?.sessionId===t.sessionId" [attr.aria-label]="'View bill for table ' + t.label" title="View bill">
@@ -228,6 +229,6 @@
    }
  }
  @if (printOrder(); as order) {
-   <app-quick-bill [scope]="billScope()!" [order]="order" (closed)="closePrint()" (printed)="billPrinted(order)" (settled)="floorChanged()" (left)="closePrint()" />
+   <app-quick-bill [scope]="billScope()!" [order]="order" (closed)="closePrint()" (printed)="billPrinted(order)" (settled)="floorChanged()" (left)="billPaid(order)" />
  }
 </section>

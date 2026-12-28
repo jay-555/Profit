@@ -25,6 +25,7 @@
 .active-bills button[aria-pressed=true], .active-bill a:hover { background: var(--accent-tint); border-color: var(--accent-primary); }
 
 .bill-row-actions { display: grid; gap: 6px; }
+.active-bill .bill-settle { background: var(--accent-primary); border-color: var(--accent-primary); color: var(--ink-inverse); }
 .bill-state { justify-self: start; padding: 4px 8px; border-radius: 6px; background: var(--accent-tint); color: var(--accent-ink); }
 .bill-state[data-due=true] { color: #6b4519; background: #faeedb; }
 .channel-alert { padding: 10px 12px; border-radius: 10px; background: #fff0d1; color: #8a5200; font-weight: 700; }

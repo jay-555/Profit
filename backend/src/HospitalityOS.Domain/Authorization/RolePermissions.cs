@@ -73,6 +73,9 @@ public static class RolePermissions
                 Permissions.KotCreate,
                 Permissions.KotUpdateStatus,
                 Permissions.BillingRead,
+                Permissions.BillingCheckout,
+                Permissions.PaymentsCollect,
+                Permissions.BillingSettle,
                 Permissions.InventoryRead,
                 Permissions.InventoryManage
             },

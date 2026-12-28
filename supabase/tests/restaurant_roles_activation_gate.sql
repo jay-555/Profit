@@ -13,7 +13,7 @@ BEGIN
    IF EXISTS (SELECT 1 FROM public.tenant_roles WHERE tenant_id=t AND role_key IN ('manager','cashier','waiter','kitchen_staff','accountant') AND permission_keys && ARRAY['tenant:manage','members:manage','roles:manage','payments:refund','discounts:apply']) THEN
      RAISE EXCEPTION 'Protected grant assigned to restaurant role';
    END IF;
-   IF EXISTS (SELECT 1 FROM public.tenant_roles WHERE tenant_id=t AND role_key IN ('manager','waiter','kitchen_staff','accountant') AND permission_keys && ARRAY['billing:checkout','payments:collect']) THEN
+   IF EXISTS (SELECT 1 FROM public.tenant_roles WHERE tenant_id=t AND role_key IN ('waiter','kitchen_staff','accountant') AND permission_keys && ARRAY['billing:checkout','payments:collect','billing:settle']) THEN
      RAISE EXCEPTION 'Unexpected financial grant';
    END IF;
  END LOOP;

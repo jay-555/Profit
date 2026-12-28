@@ -227,6 +227,7 @@ export class TicketComponent {
   /** The order whose bill is about to be printed, in the short window. Kept as it was opened. */
   readonly printOrder = signal<QuickBillOrder | null>(null);
   readonly canPrintBill = computed(() => this.permissions.hasAllPermissions(['billing:read', 'billing:checkout']));
+  readonly canSettleBill = computed(() => this.permissions.hasAllPermissions(['billing:read', 'billing:checkout', 'payments:collect', 'billing:settle']));
   /** Opened from a "Bill printed" table on the floor: go straight to the cash panel, once. */
   private readonly query = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
   private billAsked = false;
@@ -725,10 +726,10 @@ export class TicketComponent {
     this.reload();
   }
 
-  openPrint() {
+  openPrint(settle = false) {
     const table = this.table();
     this.printOrder.set({ sessionId: this.session(), label: table ? `Table ${table.label}` : this.title(), tableId: table?.tableId ?? null,
-      type: table ? 'dine-in' : this.delivery() ? 'delivery' : this.takeaway() ? 'takeaway' : 'dine-in' });
+      type: table ? 'dine-in' : this.delivery() ? 'delivery' : this.takeaway() ? 'takeaway' : 'dine-in', settle });
   }
   closePrint() { this.printOrder.set(null); void this.store.refresh(); }
   billPrinted() { this.closePrint(); this.toast.success('Bill sent to the printer.'); }
