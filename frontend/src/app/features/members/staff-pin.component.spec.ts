@@ -5,7 +5,7 @@ import { TenantMembersService } from '../../core/tenant/tenant-members.service';
 import { environment } from '../../../environments/environment';
 import { StaffPinComponent } from './staff-pin.component';
 
-const unlocked = { pinDigits: 4, lockedMinutes: 0, approvalsLocked: false };
+const unlocked = { pinDigits: 4, lockedMinutes: 0, approvalsLocked: false, mobile: null };
 
 describe('Staff PIN registration dialog', () => {
   let fixture: ComponentFixture<StaffPinComponent>;
@@ -54,12 +54,13 @@ describe('Staff PIN registration dialog', () => {
   it('shows the employee ID and setup code, then hides them', async () => {
     fixture.componentInstance.openRegister();
     fixture.componentInstance.name = 'Asha';
+    fixture.componentInstance.mobile = ' 98765 43210 ';
     fixture.componentInstance.role = 'waiter';
     fixture.componentInstance.outlet = 'outlet-1';
     fixture.componentInstance.pin = '123456';
     const pending = fixture.componentInstance.save();
     const request = http.expectOne(environment.apiBaseUrl + '/staff-pin');
-    expect(request.request.body).toEqual({ name: 'Asha', email: null, role: 'waiter', outletId: 'outlet-1', pin: '123456' });
+    expect(request.request.body).toEqual({ name: 'Asha', mobile: '98765 43210', email: null, role: 'waiter', outletId: 'outlet-1', pin: '123456' });
     request.flush({ employeeId: 'EMP0123456789', setupCode: 'ABCD1234ABCD1234' });
     await Promise.resolve();
     http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([]);
@@ -107,6 +108,24 @@ describe('Staff PIN registration dialog', () => {
     for (const [role, digits] of [['waiter', 4], ['kitchen_staff', 4], ['cashier', 6], ['manager', 6], ['accountant', 6]] as const) {
       expect(fixture.componentInstance.pinDigits(role)).toBe(digits);
     }
+  });
+
+  it('adds a mobile number and keeps the form open when it is taken', async () => {
+    fixture.componentInstance.editMobile({ memberId: 'm1', employeeId: 'W01', name: 'Ravi', role: 'waiter', active: true, temporary: false, email: null, ...unlocked });
+    fixture.componentInstance.newMobile = '98765 43210';
+    let pending = fixture.componentInstance.changeMobile();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin/m1/mobile')
+      .flush({ detail: 'Another person already signs in with this mobile number.' }, { status: 409, statusText: 'Conflict' });
+    await pending;
+    expect(fixture.componentInstance.mobileOf).not.toBeNull();
+    pending = fixture.componentInstance.changeMobile();
+    const request = http.expectOne(environment.apiBaseUrl + '/staff-pin/m1/mobile');
+    expect(request.request.body).toEqual({ mobile: '98765 43210' });
+    request.flush({ mobile: '+919876543210' });
+    await Promise.resolve();
+    http.expectOne(environment.apiBaseUrl + '/staff-pin').flush([]);
+    await pending;
+    expect(fixture.componentInstance.mobileOf).toBeNull();
   });
 
   it('shows who is locked and unlocks them', async () => {
@@ -187,7 +206,7 @@ describe('Staff PIN registration dialog', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     const buttons = [...fixture.nativeElement.querySelectorAll('article button')].map(button => (button as HTMLElement).textContent?.trim());
-    expect(buttons).toEqual(['Devices', 'Reset PIN']);
+    expect(buttons).toEqual(['Add mobile', 'Devices', 'Reset PIN']);
   });
 
   it('lets a manager register without showing the PIN directory on the staff list', async () => {

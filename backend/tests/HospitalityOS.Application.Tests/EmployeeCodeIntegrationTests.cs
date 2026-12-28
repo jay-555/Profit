@@ -102,6 +102,30 @@ public sealed class EmployeeCodeIntegrationTests
         var outsider=Assert.IsType<ObjectResult>(await Owner(two).ChangeCode(first.Member,new StaffPinController.CodeChange {EmployeeCode="X99"},default));
         Assert.Equal(409,outsider.StatusCode);
 
+        // A mobile number works in place of the code, however it is typed, and one number can be used in two restaurants.
+        async Task<IActionResult> Number((Guid Tenant,Guid Owner,Guid Outlet) at,Guid member,string? mobile)=>
+            await Owner(at).ChangeMobile(member,new StaffPinController.MobileChange {Mobile=mobile},default);
+        Assert.Equal("+919876543210",Read<string>(await Number(one,first.Member,"98765 43210"),"mobile"));
+        Assert.IsType<OkObjectResult>(await Number(two,second.Member,"+91 98765-43210"));
+        foreach(var typed in new[]{"9876543210","98765 43210","+919876543210"})
+        {
+            var signedIn=await SignIn(typed,deviceTwo,"482915",null,deviceOne);
+            Assert.Contains(Read<Guid>(signedIn,"userId"),new[]{first.User,second.User});
+            Assert.Equal(first.User,Read<Guid>(await SignIn(typed,deviceOne,"482915"),"userId"));
+        }
+        Assert.Equal("BOSS1",Read<string>(await SignIn("9876543210",deviceOne,"482915"),"employeeId"));
+        Assert.Equal(400,Assert.IsType<ObjectResult>(await SignIn("9876543210","someone-elses-browser","482915")).StatusCode);
+        Assert.Equal(409,Assert.IsType<ObjectResult>(await Number(one,other.Member,"9876543210")).StatusCode);
+        Assert.Equal(400,Assert.IsType<ObjectResult>(await Number(one,other.Member,"12345")).StatusCode);
+        Assert.Equal(409,Assert.IsType<ObjectResult>(await Number(two,other.Member,"9876500000")).StatusCode);
+        Assert.Equal(400,Assert.IsType<ObjectResult>(await owner.ChangeCode(other.Member,
+            new StaffPinController.CodeChange {EmployeeCode="9876500000"},default)).StatusCode);
+        Assert.Equal(first.User,await new ApprovalPinVerifier(factory).VerifyAsync(one.Tenant,"98765 43210","482915",default));
+        // The log says the number changed and never holds the number.
+        Assert.Equal(true,await Sql("SELECT count(*)=1 AND bool_and(details='{}') FROM public.tenant_role_audit WHERE tenant_id=@t AND action='member.mobile_changed'",("t",one.Tenant)));
+        Assert.IsType<OkObjectResult>(await Number(one,first.Member," "));
+        Assert.IsType<ObjectResult>(await SignIn("9876543210",deviceOne,"482915"));
+
         // Wrong approval tries lock approvals only; the manager can still sign in.
         var approvals=new ApprovalPinVerifier(factory);
         Assert.Equal(first.User,await approvals.VerifyAsync(one.Tenant,"boss1","482915",default));

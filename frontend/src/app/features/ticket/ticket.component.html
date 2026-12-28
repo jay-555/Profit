@@ -300,7 +300,7 @@
     }
     @if (needsApproval(d)) {
       <fieldset class="tk-group"><legend>Manager approval</legend>
-        <label>Employee ID <input type="text" autocomplete="off" maxlength="64" [value]="d.employeeId" (input)="patchCancel({ employeeId: $any($event.target).value })" /></label>
+        <label>Mobile number or employee ID <input type="text" autocomplete="off" maxlength="64" [value]="d.employeeId" (input)="patchCancel({ employeeId: $any($event.target).value })" /></label>
         <label>PIN <input type="password" inputmode="numeric" autocomplete="off" maxlength="6" [value]="d.pin" (input)="patchCancel({ pin: $any($event.target).value })" /></label>
       </fieldset>
     }

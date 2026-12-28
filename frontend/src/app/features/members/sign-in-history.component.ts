@@ -25,10 +25,11 @@ const WHAT: Record<string, string> = {
   pin_unlocked: 'PIN unlocked',
   device_removed: 'Device removed',
   device_code_issued: 'New device code issued',
-  code_changed: 'Employee ID changed'
+  code_changed: 'Employee ID changed',
+  mobile_changed: 'Mobile number changed'
 };
 
-const HOW = new Map([['pin', 'Employee ID and PIN'], ['till', 'Till'], ['password', 'Email and password']]);
+const HOW = new Map([['pin', 'PIN on their own device'], ['till', 'Till'], ['password', 'Email and password']]);
 
 /** Who signed in, when and where, plus wrong tries, lockouts and changes to how people sign in. */
 @Component({

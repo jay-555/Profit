@@ -71,6 +71,23 @@ describe('LoginComponent', () => {
     expect(page.querySelector<HTMLInputElement>('input[name=pin]')?.value).toBe('');
   });
 
+  it('asks for a mobile number first and offers the employee ID', async () => {
+    const page = fixture.componentInstance;
+    page.switchMode(true);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector<HTMLInputElement>('input[name=mobile]')?.type).toBe('tel');
+    expect(root.querySelector('input[name=employee]')).toBeNull();
+    page.useId(true);
+    fixture.detectChanges();
+    expect(root.querySelector('input[name=employee]')).not.toBeNull();
+    localStorage.setItem('profit.staff.last-employee', '98765 43210');
+    const returning = TestBed.createComponent(LoginComponent);
+    returning.detectChanges();
+    await returning.whenStable();
+    expect(returning.nativeElement.querySelector('input[name=mobile]').value).toBe('98765 43210');
+  });
+
   it('pairs staff with a leading zero PIN and routes using the returned membership',async()=>{
     const router=TestBed.inject(Router);
     spyOn(router,'navigateByUrl').and.resolveTo(true);

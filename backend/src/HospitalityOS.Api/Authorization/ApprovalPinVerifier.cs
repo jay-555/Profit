@@ -21,11 +21,12 @@ public sealed class ApprovalPinVerifier(IDbConnectionFactory db) : IApprovalPinV
         await using var tx=await c.BeginTransactionAsync(ct);
         await using var cmd=new NpgsqlCommand($"""
             SELECT m.user_id,p.pin_hash,p.member_id FROM hospitality_private.staff_pin p
-            {Active} AND p.tenant_id=@tenant AND p.employee_id=@id AND NOT p.temporary
+            {Active} AND p.tenant_id=@tenant AND (p.employee_id=@id OR p.mobile=@mobile) AND NOT p.temporary
             AND (p.approval_locked_until IS NULL OR p.approval_locked_until<=now()) FOR UPDATE OF p
             """,c,tx);
         cmd.Parameters.AddWithValue("tenant",tenant);
         cmd.Parameters.AddWithValue("id",employeeId.Trim().ToUpperInvariant());
+        cmd.Parameters.AddWithValue("mobile",DiningCustomerRules.NormalizePhone(employeeId)??"");
         Guid user,member;string hash;
         await using(var r=await cmd.ExecuteReaderAsync(ct)){
             if(!await r.ReadAsync(ct)) return null;

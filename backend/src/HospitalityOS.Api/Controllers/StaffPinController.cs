@@ -24,6 +24,13 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     public const string CodePattern="^[A-Za-z0-9]{2,12}$";
     /// <summary>Custom codes, plus the older generated EMP codes.</summary>
     public const string SignInCodePattern="^([A-Za-z0-9]{2,12}|[Ee][Mm][Pp][A-Fa-f0-9]{10})$";
+    /// <summary>What people type to say who they are: a mobile number as they would write it, or an employee ID.</summary>
+    public const string SignInNamePattern="^([A-Za-z0-9]{2,12}|[Ee][Mm][Pp][A-Fa-f0-9]{10}|[+0-9 ()-]{8,24})$";
+    /// <summary>A long number is somebody's mobile, so it can't also be another person's employee ID.</summary>
+    private static bool LooksLikeMobile(string code)=>code.Length>=8 && code.All(char.IsAsciiDigit);
+    private ObjectResult MobileCode()=>Problem(statusCode:400,detail:"An employee ID can't be a mobile number. Use a short one, such as W04.");
+    private ObjectResult BadMobile()=>Problem(statusCode:400,detail:"Enter a 10-digit mobile number, or one with its country code such as +971.");
+    private ObjectResult MobileTaken()=>Problem(statusCode:409,detail:"Another person in this restaurant already signs in with this mobile number.");
     public static string NormalizeCode(string code)=>code.Trim().ToUpperInvariant();
 
     /// <summary>The next free code for a role, such as W04 after W03.</summary>
@@ -80,6 +87,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     {
         if(tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
         var code=NormalizeCode(input.EmployeeCode);
+        if(LooksLikeMobile(code))return MobileCode();
         await using var c=await db.OpenConnectionAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
         var codes=await LockCodes(c,tx,tid,ct);
@@ -108,11 +116,55 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         return Ok(new {employeeId=code});
     }
 
+    public sealed class MobileChange
+    {
+        /// <summary>Empty removes the number; they sign in with their employee ID.</summary>
+        [MaxLength(40)] public string? Mobile {get;set;}
+    }
+
+    /// <summary>
+    /// Sets the number a person signs in with. Their PIN, devices and employee ID stay. Whoever may reset the PIN may do
+    /// this; it gives no way in on its own, because signing in still needs a paired device and the PIN.
+    /// </summary>
+    [RequiresSecondStep]
+    [HttpPut("{memberId:guid}/mobile"),Authorize(Policy=PolicyNames.RequireTenant)]
+    public async Task<IActionResult> ChangeMobile(Guid memberId,MobileChange input,CancellationToken ct)
+    {
+        if(tenant.TenantId is not Guid tid || actor.UserId is not Guid uid)return Forbid();
+        var mobile=DiningCustomerRules.NormalizePhone(input.Mobile);
+        if(mobile is null && !string.IsNullOrWhiteSpace(input.Mobile))return BadMobile();
+        await using var c=await db.OpenConnectionAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        await using var cmd=new NpgsqlCommand("",c,tx);
+        if(await LiveActor(cmd,tid,uid,true,ct) is null)return Forbid();
+        cmd.Parameters.AddWithValue("member",memberId);
+        cmd.Parameters.AddWithValue("mobile",NpgsqlTypes.NpgsqlDbType.Text,(object?)mobile??DBNull.Value);
+        // The activity log says that the number changed, never the number.
+        cmd.CommandText=$"""
+            WITH changed AS (
+                UPDATE hospitality_private.staff_pin p SET mobile=@mobile,changed_by=@actor,changed_at=now()
+                FROM public.tenant_members m WHERE m.id=p.member_id AND m.tenant_id=p.tenant_id AND p.tenant_id=@t
+                  AND p.member_id=@member AND m.role<>'owner' AND {Resettable} RETURNING p.member_id
+            )
+            INSERT INTO public.tenant_role_audit(tenant_id,actor_id,action,target,details)
+            SELECT @t,@actor,'member.mobile_changed',member_id::text,jsonb_build_object() FROM changed
+            """;
+        try
+        {
+            if(await cmd.ExecuteNonQueryAsync(ct)==0)return Problem(statusCode:409,detail:"Select a PIN account that you can manage.");
+        }
+        catch(PostgresException e) when(e.ConstraintName=="staff_pin_tenant_mobile_key"){return MobileTaken();}
+        await tx.CommitAsync(ct);
+        return Ok(new {mobile});
+    }
+
     public sealed class Provision
     {
         [Required,RegularExpression(PinPolicy.Format)] public string Pin {get;set;}="";
         [MaxLength(100)] public string? Name {get;set;}
         [EmailAddress,MaxLength(254)] public string? Email {get;set;}
+        /// <summary>The number they sign in with. Without one they use their employee ID. Only for a new person.</summary>
+        [MaxLength(40)] public string? Mobile {get;set;}
         public Guid? MemberId {get;set;}
         public Guid OutletId {get;set;}
         public string? Role {get;set;}
@@ -184,7 +236,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         if(await LiveActor(cmd,tid,uid,false,ct) is null)return Forbid();
         cmd.CommandText=$"""
             SELECT p.member_id,p.employee_id,pr.full_name,p.contact_email,m.role,p.temporary,m.is_active,
-                {PinPolicy.Digits},{PinPolicy.LockMinutes},p.approval_locked_until>now()
+                {PinPolicy.Digits},{PinPolicy.LockMinutes},p.approval_locked_until>now(),p.mobile
             FROM hospitality_private.staff_pin p JOIN public.tenant_members m ON m.id=p.member_id
             JOIN public.profiles pr ON pr.id=m.user_id WHERE p.tenant_id=@t AND {Resettable} ORDER BY pr.full_name
             """;
@@ -193,7 +245,8 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         while(await r.ReadAsync(ct))rows.Add(new {memberId=r.GetGuid(0),employeeId=r.GetString(1),
             name=r.IsDBNull(2)?r.GetString(1):r.GetString(2),email=r.IsDBNull(3)?null:r.GetString(3),
             role=r.GetString(4),temporary=r.GetBoolean(5),active=r.GetBoolean(6),
-            pinDigits=r.GetInt32(7),lockedMinutes=r.GetInt32(8),approvalsLocked=!r.IsDBNull(9) && r.GetBoolean(9)});
+            pinDigits=r.GetInt32(7),lockedMinutes=r.GetInt32(8),approvalsLocked=!r.IsDBNull(9) && r.GetBoolean(9),
+            mobile=r.IsDBNull(10)?null:r.GetString(10)});
         return Ok(rows);
     }
 
@@ -241,6 +294,8 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         if(input.MemberId is null && !claimed.Contains(input.Role!))
             return Problem(statusCode:403,detail:"You can't register staff with this role.");
         if(input.MemberId is null && input.Pin.Length<PinPolicy.DigitsFor(input.Role!))return PinTooShort();
+        var mobile=DiningCustomerRules.NormalizePhone(input.Mobile);
+        if(input.MemberId is null && mobile is null && !string.IsNullOrWhiteSpace(input.Mobile))return BadMobile();
         await using var c=await db.OpenConnectionAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
         await using var cmd=new NpgsqlCommand("",c,tx);
@@ -250,6 +305,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         var chosen=input.MemberId is null && !string.IsNullOrWhiteSpace(input.EmployeeCode)?NormalizeCode(input.EmployeeCode):null;
         if(chosen is not null && allowed!=StaffRoles)
             return Problem(statusCode:403,detail:"Only an owner or admin can choose an employee code.");
+        if(chosen is not null && LooksLikeMobile(chosen))return MobileCode();
         var code=Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
         cmd.Parameters.AddWithValue("pair",Digest(code));
         cmd.Parameters.AddWithValue("hash",hasher.HashPassword("",input.Pin));
@@ -289,6 +345,10 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             var codes=(await LockCodes(c,tx,tid,ct)).Select(x=>x.Code).ToList();
             var employee=chosen??NextCode(input.Role!,codes);
             if(codes.Contains(employee))return CodeTaken(employee);
+            // Asked before the account is made at the sign-in service, which this transaction can't undo.
+            cmd.Parameters.AddWithValue("mobile",mobile??"");
+            cmd.CommandText="SELECT EXISTS (SELECT FROM hospitality_private.staff_pin WHERE tenant_id=@t AND mobile=@mobile)";
+            if(await cmd.ExecuteScalarAsync(ct) is true)return MobileTaken();
             // Never bind an owner-provided email to a verified Supabase identity.
             var user=await admin.CreateConfirmedUserAsync(employee.ToLowerInvariant()+"."+Guid.NewGuid().ToString("N")+"@staff.invalid",
                 Secret()+"a#9",input.Name.Trim(),ct);
@@ -303,8 +363,8 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
                     INSERT INTO public.staff_outlet_assignments(tenant_id,member_id,outlet_id)
                     SELECT @t,id,@outlet FROM member RETURNING member_id
                 )
-                INSERT INTO hospitality_private.staff_pin(member_id,tenant_id,employee_id,contact_email,pin_hash,pin_length,pairing_hash,changed_by)
-                SELECT member_id,@t,@employee,NULLIF(@email,''),@hash,@length,@pair,@actor FROM assigned RETURNING employee_id
+                INSERT INTO hospitality_private.staff_pin(member_id,tenant_id,employee_id,contact_email,mobile,pin_hash,pin_length,pairing_hash,changed_by)
+                SELECT member_id,@t,@employee,NULLIF(@email,''),NULLIF(@mobile,''),@hash,@length,@pair,@actor FROM assigned RETURNING employee_id
                 """;
         }
         if(await cmd.ExecuteScalarAsync(ct) is not string employeeId)
@@ -410,7 +470,8 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
 
     public sealed class Login
     {
-        [Required,RegularExpression(SignInCodePattern)] public string EmployeeId {get;set;}="";
+        /// <summary>A mobile number or an employee ID. The name is from before mobile numbers.</summary>
+        [Required,RegularExpression(SignInNamePattern)] public string EmployeeId {get;set;}="";
         [Required,RegularExpression(PinPolicy.Format)] public string Pin {get;set;}="";
         [Required,MaxLength(64)] public string Device {get;set;}="";
         /// <summary>Other pairings this browser holds. Codes repeat between restaurants and can change.</summary>
@@ -436,25 +497,26 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
     [HttpPost("login"),AllowAnonymous,EnableRateLimiting("pin")]
     public async Task<IActionResult> SignIn(Login input,CancellationToken ct)
     {
-        IActionResult Denied()=>Problem(statusCode:400,detail:"Check your employee ID and setup code. If this device was removed, ask your manager or owner for a new code.");
+        IActionResult Denied()=>Problem(statusCode:400,detail:"Check your mobile number or employee ID, and your setup code. If this device was removed, ask your manager or owner for a new code.");
         await using var c=await db.OpenConnectionAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
         // The pairing picks the person, because two restaurants may use the same code. It also means only a
         // paired browser can guess a PIN, so tries from anywhere else never lock its owner out.
         var devices=new[]{input.Device}.Concat(input.OtherDevices??[]).Where(d=>d is {Length:>0 and <=64}).ToArray();
         await using var cmd=new NpgsqlCommand($"""
-            SELECT m.user_id,p.pin_hash,p.temporary,p.member_id,d.id,d.device_hash,p.pin_length,{PinPolicy.Digits},{PinPolicy.LockMinutes}
+            SELECT m.user_id,p.pin_hash,p.temporary,p.member_id,d.id,d.device_hash,p.pin_length,{PinPolicy.Digits},{PinPolicy.LockMinutes},p.employee_id
             FROM hospitality_private.staff_pin p
             LEFT JOIN hospitality_private.staff_device d ON d.member_id=p.member_id AND d.device_hash=ANY(@devices)
-            {Active} AND p.employee_id=@id
+            {Active} AND (p.employee_id=@id OR p.mobile=@mobile)
             AND ((d.id IS NOT NULL AND NOT p.temporary) OR (p.pairing_hash=ANY(@devices) AND p.pair_until>now()))
             ORDER BY d.id IS NULL LIMIT 1 FOR UPDATE OF p
             """,c,tx);
         cmd.Parameters.AddWithValue("id",NormalizeCode(input.EmployeeId));
+        cmd.Parameters.AddWithValue("mobile",DiningCustomerRules.NormalizePhone(input.EmployeeId)??"");
         cmd.Parameters.AddWithValue("devices",NpgsqlTypes.NpgsqlDbType.Array|NpgsqlTypes.NpgsqlDbType.Bytea,devices.Select(Digest).ToArray());
         Guid user,signingIn;
         Guid? paired;
-        string hash,matched="";
+        string hash,employee,matched="";
         bool temporary;
         int length,digits,locked;
         await using(var r=await cmd.ExecuteReaderAsync(ct))
@@ -468,6 +530,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
             length=r.GetInt32(6);
             digits=r.GetInt32(7);
             locked=r.GetInt32(8);
+            employee=r.GetString(9);
             if(paired is not null)
             {
                 var pairing=r.GetFieldValue<byte[]>(5);
@@ -522,7 +585,7 @@ public sealed class StaffPinController(IDbConnectionFactory db, ITenantContext t
         await cmd.ExecuteNonQueryAsync(ct);
         await SignInLog.AddAsync(c,tx,signingIn,"signed_in","pin",DeviceLabel(HttpContext?.Request.Headers.UserAgent.ToString()),null,ct);
         await tx.CommitAsync(ct);
-        return Ok(new {userId=user,token,device});
+        return Ok(new {userId=user,token,device,employeeId=employee});
     }
 
     public sealed class PinChange

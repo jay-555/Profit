@@ -165,10 +165,11 @@ export class AuthService {
   async loginStaff(employeeId:string, pin:string, setupCode:string, newPin:string):Promise<AuthActionResult> {
     const [device,...otherDevices]=setupCode ? [setupCode] : pairedDevices(employeeId);
     if (!device) return {success:false,error:'Use First sign-in on this browser. Ask your owner for a setup code.'};
-    const result=await firstValueFrom(this.http.post<{token:string; userId:string; device:string}>(
+    const result=await firstValueFrom(this.http.post<{token:string; userId:string; device:string; employeeId:string}>(
       environment.apiBaseUrl+'/staff-pin/login',{employeeId,pin,device,newPin:newPin || null,...(otherDevices.length ? {otherDevices} : {})}));
     rememberDevice(employeeId,result.device);
-    const staff={employeeId,token:result.token,userId:result.userId};
+    // What the desk shows is their employee ID, even when they typed a mobile number.
+    const staff={employeeId:result.employeeId,token:result.token,userId:result.userId};
     this.startTillClock();
     localStorage.setItem(this.staffKey,JSON.stringify(staff));
     this.applyStaff(staff);
