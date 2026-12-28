@@ -119,7 +119,7 @@ export class TenantRolesComponent {
       if (generation !== this.generation) return;
       this.roles.set(data.roles);
       this.keys.set(data.permissions);
-      this.select(data.roles.find(role => role.key === selectedKey) ?? data.roles.at(0) ?? null);
+      this.openEditor(data.roles.find(role => role.key === selectedKey) ?? data.roles.at(0) ?? null);
     } catch (error) {
       if (generation === this.generation) this.error.set(extractApiErrorMessage(error));
     } finally {
@@ -127,7 +127,20 @@ export class TenantRolesComponent {
     }
   }
 
+  private canDiscard(): boolean {
+    const form = this.editor();
+    if (!form) return true;
+    const changes = this.grantChanges();
+    const dirty = form.label !== (form.role?.label ?? '') || form.key !== (form.role?.key ?? '') ||
+      changes.added.length > 0 || changes.removed.length > 0;
+    return !dirty || window.confirm('Discard unsaved changes to this role?');
+  }
+
   select(role: TenantRole | null, template?: TenantRole): void {
+    if (this.canDiscard()) this.openEditor(role, template);
+  }
+
+  private openEditor(role: TenantRole | null, template?: TenantRole): void {
     this.permissionSearch.set('');
     this.selectedOnly.set(false);
     this.deletePending.set(false);
@@ -137,8 +150,9 @@ export class TenantRolesComponent {
   }
 
   cancelCreate(): void {
+    if (!this.canDiscard()) return;
     const firstRole = this.roles().at(0);
-    if (firstRole) this.select(firstRole);
+    if (firstRole) this.openEditor(firstRole);
     else this.editor.set(null);
   }
 

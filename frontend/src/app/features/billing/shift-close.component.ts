@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { CurrencyPipe } from '@angular/common';
 import { HttpClient, HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -62,7 +62,7 @@ export function shiftCloseFailure(error: unknown): { message: string; supportRef
   <app-operations-header heading="Shift close" [outlet]="outletName()" detail="Tenders, cash variance, open checks and reason-coded corrections for the outlet day." action="Refresh close" [disabled]="loading()" (refresh)="load()" />
   @if (!scope()) { <p role="status">Select an outlet with billing access.</p> }
   @else {
-    <label>Business date (IST)<input class="desk-input" type="date" [value]="date()" (change)="date.set($any($event.target).value); load()" /></label>
+    <label>Business date (IST)<input class="desk-input" type="date" [value]="date()" (change)="date.set($any($event.target).value)" /></label>
     <label>Cash counted (₹)<input class="desk-input" [value]="counted()" (input)="counted.set($any($event.target).value)" /></label>
     <button type="button" (click)="load()">Calculate variance</button>
     @if (loading()) { <p role="status">Loading the outlet close…</p> }
@@ -111,14 +111,34 @@ export class ShiftCloseComponent {
   });
   readonly outletName = computed(() => this.outlets.selected()?.name || 'Select an outlet');
 
-  constructor() { void this.load(); }
+  private requestId = 0;
+  private readonly reportKey = computed(() => {
+    const scope = this.scope();
+    return scope && this.date() ? [scope.tenantId, scope.outletId, this.date()].join('/') : null;
+  });
+
+  constructor() {
+    effect(() => {
+      const key = this.reportKey();
+      this.requestId++;
+      this.counted.set('');
+      this.report.set(null);
+      this.error.set('');
+      this.supportRef.set(null);
+      this.loading.set(false);
+      if (key) untracked(() => void this.load());
+    });
+  }
 
   async load() {
     const scope = this.scope();
-    if (!scope) return;
+    const key = this.reportKey();
+    if (!scope || !key) return;
     const counted = this.counted().trim();
     const cash = counted ? countedMinor(counted) : null;
     if (counted && cash === null) { this.error.set('Enter counted cash in rupees, with up to two decimal places.'); this.supportRef.set(null); return; }
+    const id = ++this.requestId;
+    const current = () => id === this.requestId && key === this.reportKey();
     this.loading.set(true);
     this.error.set('');
     this.supportRef.set(null);
@@ -129,12 +149,13 @@ export class ShiftCloseComponent {
         params, headers: { 'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId },
         context: new HttpContext().set(SKIP_UNAUTHORIZED_REDIRECT, true)
       }).pipe(timeout(15000)));
-      this.report.set(body.report);
+      if (current()) this.report.set(body.report);
     } catch (e) {
+      if (!current()) return;
       this.report.set(null);
       const failure = shiftCloseFailure(e);
       this.error.set(failure.message);
       this.supportRef.set(failure.supportRef);
-    } finally { this.loading.set(false); }
+    } finally { if (current()) this.loading.set(false); }
   }
 }

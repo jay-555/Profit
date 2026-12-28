@@ -90,6 +90,19 @@ describe('Tenant role editing', () => {
     expect(save).toHaveBeenCalledWith(admin, 'admin', 'Admin', ['tenant:read', 'members:read', 'members:manage']);
   });
 
+  it('keeps a draft until the owner confirms switching roles', async () => {
+    const { fixture } = await render();
+    const page = fixture.componentInstance;
+    const confirm = spyOn(window, 'confirm').and.returnValues(false, true);
+    page.select(null);
+    page.editor()!.label = 'New floor role';
+    page.select(admin);
+    expect(page.editor()?.label).toBe('New floor role');
+    page.select(admin);
+    expect(page.editor()?.role).toBe(admin);
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the owner role protected', async () => {
     const { fixture } = await render();
     fixture.componentInstance.select(owner);
