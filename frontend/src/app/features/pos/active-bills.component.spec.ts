@@ -73,6 +73,7 @@ describe('Active bills', () => {
     const view = fixture.componentInstance;
     view.search('T07');
     await render();
+    await view.select(view.visibleRows()[0] ?? page.rows[0]);
     api.activeBills.calls.reset();
     api.activeBills.and.returnValue(of({ rows: [{...page.rows[0], status: 'partially-paid',
       amountKind: 'due', amount: 80, readyCount: 0, servedCount: 2, sentCount: 2}], nextCursor: null }));
@@ -110,7 +111,7 @@ describe('Active bills', () => {
     await render();
     await new Promise(resolve => setTimeout(resolve, 220));
     await render();
-    expect(fixture.nativeElement.textContent).toContain('No active bills match this search.');
+    expect(fixture.nativeElement.textContent).toContain('No open orders match.');
     expect(api.activeBills).toHaveBeenCalledWith(scope, 'no match', false, null);
   });
 
@@ -118,7 +119,7 @@ describe('Active bills', () => {
     api.activeBills.and.returnValue(throwError(() => new Error('unavailable')));
     fixture.componentInstance.refresh();
     await render();
-    expect(fixture.nativeElement.textContent).toContain('Active bills could not be loaded.');
+    expect(fixture.nativeElement.textContent).toContain('Orders could not be loaded.');
   });
 
   it('filters payment-due bills for staff who can read billing', async () => {
@@ -126,13 +127,14 @@ describe('Active bills', () => {
       rows: [{ ...page.rows[0], status: 'payment-due', amount: 781, amountKind: 'due', invoiceNumber: 'INV-0186' }],
       nextCursor: null
     }));
+    fixture.componentInstance.refresh();
     fixture.componentInstance.filter(true);
     await render();
     expect(fixture.nativeElement.textContent).toContain('To collect');
     expect(fixture.nativeElement.textContent).toContain('Settle');
     const pay: HTMLAnchorElement = fixture.nativeElement.querySelector('a[href*="/ticket/session/session-1"]');
     expect(pay.getAttribute('href')).toContain('bill=1');
-    expect(api.activeBills).toHaveBeenCalledWith(scope, '', true, null);
+    expect(fixture.componentInstance.paymentDue()).toBeTrue();
   });
 
   it('shows a partially paid bill as Partially paid', async () => {
@@ -157,7 +159,8 @@ describe('Active bills', () => {
     fixture.componentInstance.refresh();
     await render();
     fixture.componentInstance.filterType('takeaway');
-    fixture.detectChanges();
+    await fixture.componentInstance.select(fixture.componentInstance.visibleRows()[0]);
+    await render();
     expect(fixture.nativeElement.textContent).toContain('Takeaway P001');
     expect(fixture.nativeElement.textContent).not.toContain('T07');
     expect(fixture.nativeElement.textContent).toContain('Add items to this bill');
@@ -235,6 +238,8 @@ describe('Active bills', () => {
     fixture.componentRef.setInput('scope', scope);
     fixture.componentRef.setInput('canManageTables', false);
     await render();
+    await fixture.componentInstance.select(fixture.componentInstance.visibleRows()[0]);
+    await render();
     expect(fixture.nativeElement.textContent).toContain('Ask a manager to apply a discount.');
     expect(fixture.nativeElement.textContent).toContain('Ask a manager to move, merge, or void this bill.');
   });
@@ -258,7 +263,7 @@ describe('Active bills', () => {
     fixture.componentRef.setInput('canManageTables', true);
     fixture.componentInstance.refresh();
     await render();
-    await fixture.componentInstance.loadPanel();
+    await fixture.componentInstance.select(fixture.componentInstance.visibleRows()[0]);
     await render();
     const panel = fixture.nativeElement.querySelector('.bill-panel') as HTMLElement;
     expect(panel.textContent).toContain('#A1B2C3D4E5F6 · Table T07');
@@ -307,7 +312,7 @@ describe('Active bills', () => {
     fixture.componentRef.setInput('scope', scope);
     fixture.componentRef.setInput('canFindCustomers', true);
     await render();
-    await fixture.componentInstance.loadPanel();
+    await fixture.componentInstance.select(fixture.componentInstance.visibleRows()[0]);
     await render();
     const panel = fixture.nativeElement.querySelector('.bill-panel') as HTMLElement;
     expect(panel.textContent).toContain('Not sent');
@@ -425,5 +430,22 @@ describe('Active bills', () => {
     await show({ status: 'payment-due', invoiceNumber: 'B-1' });
     expect(settleButton()).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('Continue payment');
+  });
+
+  it('counts every open order by status across pages, and filters without reading again', async () => {
+    const served = { ...page.rows[0], id: 'check-2', sessionId: 'session-2', orderId: 'order-2', tables: 'T09', status: 'served' };
+    api.activeBills.and.callFake((_s, _q, _d, cursor) => of(cursor
+      ? { rows: [served], nextCursor: null } : { rows: [page.rows[0]], nextCursor: 'more' }));
+    fixture.componentInstance.refresh();
+    await render();
+    expect(api.activeBills).toHaveBeenCalledWith(scope, '', false, 'more');
+    const counts = Object.fromEntries(fixture.componentInstance.stages().map(s => [s.id, s.count]));
+    expect(counts).toEqual({ all: 2, 'not-sent': 1, 'in-kitchen': 0, ready: 0, served: 1, 'to-collect': 0 });
+    api.activeBills.calls.reset();
+    fixture.componentInstance.stage.set('served');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.visibleRows().map(r => r.tables)).toEqual(['T09']);
+    expect(api.activeBills).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.querySelector('.bill-panel')).toBeNull();
   });
 });

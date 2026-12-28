@@ -115,7 +115,7 @@ test('a partially paid bill shows as partially paid on the floor and in Active b
  await expect(page.locator('.live-tile').filter({has:page.getByText('T1',{exact:true})})).toContainText('Partially paid');
  await page.screenshot({path:'/opt/cursor/artifacts/p2-03-partially-paid-floor.png',fullPage:true});
  await page.goto('/pos?mode=bills');
- await expect(page.getByRole('heading',{name:'Active bills'})).toBeVisible();
- await expect(page.getByLabel('Active bills').getByText('Partially paid')).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Open orders'})).toBeVisible();
+ await expect(page.getByLabel('Open orders').getByText('Partially paid')).toBeVisible();
  await page.screenshot({path:'/opt/cursor/artifacts/p2-03-partially-paid-active-bills.png',fullPage:true});
 });
