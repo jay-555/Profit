@@ -140,6 +140,21 @@ describe('Kitchen access and tickets', () => {
     expect(post).toHaveBeenCalledOnceWith(jasmine.stringMatching(/\/start$/), { version: 1 },
       { headers: { 'X-Tenant-Id': 'brand', 'X-Outlet-Id': 'east' } });
   });
+
+  it('shows cancelled portions apart from what is left to cook, even when a whole dish was cancelled', async () => {
+    get.and.callFake((url, options) => of(url.endsWith(ticket.id)
+      ? { ...detail, lines: [{ id: 'line', itemName: 'Paneer', quantity: 2, cancelledQuantity: 1, modifiers: [] }, { id: 'gone', itemName: 'Roti', quantity: 0, cancelledQuantity: 2, modifiers: [] }] }
+      : { tickets: options.params.status === 'queued' ? [ticket] : [], hasMore: false, offset: 0, limit: 20 }));
+    await kitchen.refresh(); await settle();
+    expect(kitchen.error()).toBe('');
+    const dishes = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.dish')).map(d => d.textContent!.replace(/\s+/g, ' ').trim());
+    expect(dishes).toEqual(['2 × PaneerCancelled: 1 × Paneer', 'Cancelled: 2 × Roti']);
+    // A dish with nothing left and nothing cancelled is still bad data.
+    get.and.callFake((url, options) => of(url.endsWith(ticket.id) ? { ...detail, lines: [{ id: 'line', itemName: 'Paneer', quantity: 0, modifiers: [] }] }
+      : { tickets: options.params.status === 'queued' ? [ticket] : [], hasMore: false, offset: 0, limit: 20 }));
+    await kitchen.refresh();
+    expect(kitchen.error()).toContain('could not be verified');
+  });
 });
 
 describe('Kitchen card headings', () => {

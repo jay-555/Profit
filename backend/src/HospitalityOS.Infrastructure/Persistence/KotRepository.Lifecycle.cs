@@ -6,6 +6,9 @@ using NpgsqlTypes;
 namespace HospitalityOS.Infrastructure.Persistence;
 public sealed partial class KotRepository
 {
+    /// <summary>How much of a kitchen line (aliased l) was cancelled after it was sent. The line itself keeps what was sent.</summary>
+    internal static readonly string CancelledSql=CancelledBefore("true");
+    internal static string CancelledBefore(string when)=>$"coalesce((SELECT sum(x.quantity) FROM public.restaurant_order_item_cancellations x WHERE x.order_item_id=l.order_item_id AND x.tenant_id=l.tenant_id AND x.outlet_id=l.outlet_id AND {when}),0)::int";
     public Task<KotResult> ListAsync(Guid tenant,Guid outlet,Guid actor,Guid? station,string? status,int offset,int limit,CancellationToken ct)
         => Execute(tenant,outlet,actor,Guid.Empty,"list",0,station,status,offset,limit,ct);
     public Task<KotResult> OrderTicketsAsync(Guid tenant,Guid outlet,Guid actor,Guid order,CancellationToken ct)
@@ -90,7 +93,8 @@ public sealed partial class KotRepository
                            SELECT string_agg(d.label, ', ' ORDER BY d.label)
                            FROM public.dining_session_table_assignments a
                            JOIN public.dining_tables d ON d.id=a.table_id AND d.outlet_id=a.outlet_id
-                           WHERE a.session_id=o.session_id AND a.tenant_id=o.tenant_id AND a.outlet_id=o.outlet_id AND a.released_at IS NULL
+                           WHERE a.session_id=o.session_id AND a.tenant_id=o.tenant_id AND a.outlet_id=o.outlet_id
+                             AND (a.released_at IS NULL OR a.released_at=s.closed_at)
                          ), 'Dine-in')
                        END,
                        (SELECT count(*) FROM public.restaurant_orders x
@@ -110,10 +114,11 @@ public sealed partial class KotRepository
                 guestQr=visit.GetBoolean(3);
             }
             var lines=new List<KotLine>();
-            await using(var cmd=Sql("SELECT id,item_name,variant_name,quantity,notes,modifiers::text FROM public.restaurant_kot_lines WHERE "+scope+" AND ticket_id=@ticket ORDER BY id"))
+            await using(var cmd=Sql("SELECT l.id,l.item_name,l.variant_name,l.quantity,l.notes,l.modifiers::text,"+CancelledSql+" FROM public.restaurant_kot_lines l WHERE l.tenant_id=@tenant AND l.outlet_id=@outlet AND l.ticket_id=@ticket ORDER BY l.id"))
             await using(var rd=await cmd.ExecuteReaderAsync(ct)) while(await rd.ReadAsync(ct)){
                 using var json=System.Text.Json.JsonDocument.Parse(rd.GetString(5));
-                lines.Add(new(rd.GetGuid(0),rd.GetString(1),rd.IsDBNull(2)?null:rd.GetString(2),rd.GetInt32(3),rd.IsDBNull(4)?null:rd.GetString(4),json.RootElement.Clone()));
+                var cancelled=Math.Min(rd.GetInt32(6),rd.GetInt32(3));
+                lines.Add(new(rd.GetGuid(0),rd.GetString(1),rd.IsDBNull(2)?null:rd.GetString(2),rd.GetInt32(3)-cancelled,rd.IsDBNull(4)?null:rd.GetString(4),json.RootElement.Clone(),cancelled));
             }
             await tx.CommitAsync(ct);return new(200,new KotDetail(current,order,session,lines,placeLabel,kotNumber,sentAt,guestQr));
         } catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Kitchen schema unavailable.");}

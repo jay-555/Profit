@@ -104,7 +104,7 @@ BEGIN
  OR (SELECT count(*) FROM public.session_bill_request_receipts WHERE session_id=visit)<>2
  OR NOT EXISTS(SELECT FROM public.dining_sessions WHERE id=visit AND billing_mode='session' AND closed_at IS NOT NULL)
  OR NOT EXISTS(SELECT FROM public.dining_session_table_assignments a JOIN public.live_dining_tables l USING(table_id)
-               WHERE a.session_id=visit AND a.released_at IS NOT NULL AND l.status='cleaning')
+               WHERE a.session_id=visit AND a.released_at IS NOT NULL AND l.status='available')
  THEN RAISE EXCEPTION 'Session checkout persistence mismatch'; END IF;
 END $$;
 SQL

@@ -178,7 +178,9 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                 LEFT JOIN public.live_dining_tables l ON l.table_id=d.id AND l.tenant_id=@tenant AND l.outlet_id=@outlet
                 LEFT JOIN public.dining_session_table_assignments x ON x.table_id=l.table_id AND x.tenant_id=@tenant AND x.outlet_id=@outlet AND x.released_at IS NULL
                 LEFT JOIN public.dining_sessions s ON s.id=x.session_id AND s.tenant_id=@tenant AND s.outlet_id=@outlet AND s.closed_at IS NULL
-                WHERE d.outlet_id=@outlet ORDER BY a.name,d.label
+                WHERE d.outlet_id=@outlet ORDER BY a.name,
+                    -- T2 comes before T10: the words first, then the number, then the label itself.
+                    lower(regexp_replace(d.label,'[0-9].*$','')),substring(d.label FROM '[0-9]+')::numeric NULLS FIRST,d.label
                 """,tenant,outlet,actor);
             var rows=new List<LiveTableDto>();
             var orderSeatingEnabled = OrderSeatingEnabled(tenant, outlet);
@@ -453,7 +455,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             }
             // Increment every group member version so stale group views cannot mutate membership.
             foreach(var id in ids){
-                var next=action=="close" || (id==source && action is "release" or "transfer")?"cleaning":"occupied";
+                var next=action=="close"?"available":id==source && action is "release" or "transfer"?"cleaning":"occupied";
                 await using var update=Sql("UPDATE public.live_dining_tables SET status=@next,version=version+1,updated_at=now() WHERE tenant_id=@tenant AND outlet_id=@outlet AND table_id=@id AND version=@expected");
                 update.Parameters.AddWithValue("next",next);update.Parameters.AddWithValue("id",id);update.Parameters.AddWithValue("expected",states[id].Version);
                 if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,"Version conflict.");

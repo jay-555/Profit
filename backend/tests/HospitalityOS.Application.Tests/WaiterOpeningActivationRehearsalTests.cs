@@ -86,8 +86,9 @@ public sealed class WaiterOpeningActivationRehearsalTests
         Assert.Equal(4,occupied.GuestCount);
         Assert.Equal(409,(await Open(lifecycle,Guid.NewGuid(),actor,version:1)).StatusCode);
         Assert.Equal(204,(await repo.ChangeAsync(tenant,outlet,manager,lifecycle,LiveTableAction.Close,1,null,ct)).StatusCode);
-        Assert.Equal("cleaning",(await LifecycleRow()).Status);
-        Assert.Equal(409,(await Open(lifecycle,Guid.NewGuid(),actor,version:2)).StatusCode);
+        Assert.Equal("available",(await LifecycleRow()).Status);
+        // A screen that has not seen the table being freed is still refused.
+        Assert.Equal(409,(await Open(lifecycle,Guid.NewGuid(),actor,version:1)).StatusCode);
         Assert.Equal(1L,await Count("dining_sessions",lifecycle));Assert.Equal(1L,await Count("waiter_opening_operations",lifecycle));
         Assert.Equal(1L,await Count("dining_session_customers",lifecycle));
         // Mobile-first: name is optional, normalized number is unique within tenant.

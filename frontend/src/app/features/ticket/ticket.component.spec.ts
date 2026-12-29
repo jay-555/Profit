@@ -16,6 +16,7 @@ import { TenantService } from '../../core/tenant/tenant.service';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { TicketComponent } from './ticket.component';
 import { CART_STORAGE } from './ticket.store';
+import { lineFor } from './ticket-cart';
 
 const category = { id: 'c1', tenantId: 't', name: 'Mains', isActive: true, archivedAt: null, sortOrder: 1 };
 const item = (id: string, name: string, extra = {}) => ({ id, tenantId: 't', categoryId: 'c1', name, description: null, dietaryType: 'veg', basePrice: 120,
@@ -97,6 +98,49 @@ describe('Table ticket screen', () => {
     expect(go).toHaveBeenCalledWith(['/pos'], { queryParams: { table: 'free' } });
     component.openTableFromPicker('busy');
     expect(go).toHaveBeenCalledWith(['/ticket/session', 's6'], { queryParams: { outlet: 'o' } });
+  });
+
+  it('offers to free a table when every dish was cancelled, in place of Settle & Save', async () => {
+    grants.update(g => [...g, 'tables:manage', 'billing:checkout', 'payments:record']);
+    await open('queued');
+    const component = fixture.componentInstance, t = component.store.ticket()!;
+    expect(component.canFreeTable()).toBeFalse();
+    component.store.ticket.set({ ...t, rounds: t.rounds.map(r => ({ ...r, status: 'cancelled', lines: [] })) });
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(component.canPrintNow()).toBeFalse();
+    expect(component.optionsReady()).toBeFalse();
+    expect(el.querySelector('[data-action="free-table"]')?.textContent).toContain('Free table');
+    expect(el.querySelector('[data-action="quick-settle"]')).toBeNull();
+    expect(text()).toContain('Every dish was cancelled. Nothing to bill.');
+    // Staff who may not free tables do not get the button.
+    grants.update(g => g.filter(x => x !== 'tables:manage')); fixture.detectChanges();
+    expect(el.querySelector('[data-action="free-table"]')).toBeNull();
+  });
+
+  it('says the table is free when its bill was paid on another device, and starts the next order there', async () => {
+    await open('served');
+    const component = fixture.componentInstance, el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[data-note="visit-closed"]')).toBeNull();
+    component.store.ticket.set({ ...component.store.ticket()!, sessionOpen: false, billIssued: true });
+    fixture.detectChanges();
+    expect(el.querySelector('[data-note="visit-closed"]')?.textContent).toContain('This order is closed and Table T4 is free');
+    component.store.add(lineFor(component.dishes()[0], null, [])); fixture.detectChanges();
+    expect(component.readyToSend()).toBeFalse();
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    el.querySelector<HTMLButtonElement>('[data-action="new-order-here"]')!.click();
+    expect(go).toHaveBeenCalledWith(['/pos'], { queryParams: { table: 'x' } });
+  });
+
+  it('marks the waiting dish that sold out', async () => {
+    await open();
+    const component = fixture.componentInstance;
+    const [fresh, gone] = ['i1', 'i2'].map(id => component.dishes().find(d => d.id === id)!);
+    component.store.add(lineFor(fresh, null, [])); fixture.detectChanges();
+    expect(text()).not.toContain('Sold out. Remove it');
+    component.store.add(lineFor(gone, null, [])); fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('.tk-gone').length).toBe(1);
+    expect((fixture.nativeElement as HTMLElement).querySelector('.tk-line .tk-gone')?.textContent).toContain('Sold out. Remove it to send the rest.');
   });
 
   it('lists the categories with dish counts and filters by the one picked', async () => {

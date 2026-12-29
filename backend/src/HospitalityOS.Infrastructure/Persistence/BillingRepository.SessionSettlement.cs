@@ -66,8 +66,41 @@ public sealed partial class BillingRepository : ISessionSettlementRepository
         }
         if (orders is not { Length: > 0 }) return new(BillingOutcome.Unavailable);
         await LoyaltyLedger.EarnAsync(tx, scope, input.BillId, ct);
+        await FreeSettledTablesAsync(tx, scope, sessionId, ct);
         return new(BillingOutcome.Success, new(sessionId, input.BillId, input.ExpectedBillVersion,
             input.OperationId, scope.ActorId, settledAt, orders));
+    }
+
+    /// <summary>
+    /// Closes a dine-in visit and frees its tables once its last bill is settled, whoever took the payment.
+    /// A table with a split bill still to pay, or with dishes never sent, stays occupied.
+    /// </summary>
+    private static async Task FreeSettledTablesAsync(Npgsql.NpgsqlTransaction tx, BillingScope scope, Guid sessionId, CancellationToken ct)
+    {
+        const string scoped = "tenant_id=@tenant AND outlet_id=@outlet";
+        await using (var close = ScopedCommand(tx, scope, $"""
+            UPDATE public.dining_sessions s SET closed_at=now(),closed_by=@actor
+            WHERE s.id=@session AND s.{scoped.Replace("AND ", "AND s.")} AND s.closed_at IS NULL
+              AND COALESCE(to_jsonb(s)->>'service_mode','dine_in') NOT IN ('takeaway','delivery')
+              AND NOT EXISTS(SELECT FROM public.restaurant_orders o WHERE o.session_id=s.id AND o.status NOT IN ('cancelled','completed'))
+              AND public.session_ready_to_close(s.id)
+            """))
+        {
+            close.Parameters.AddWithValue("session", sessionId);
+            close.Parameters.AddWithValue("actor", scope.ActorId);
+            if (await close.ExecuteNonQueryAsync(ct) != 1) return;
+        }
+        await using var free = ScopedCommand(tx, scope, $"""
+            WITH released AS (
+              UPDATE public.dining_session_table_assignments SET released_at=now(),released_by=@actor
+              WHERE session_id=@session AND {scoped} AND released_at IS NULL RETURNING table_id
+            )
+            UPDATE public.live_dining_tables SET status='available',version=version+1,updated_at=now()
+            WHERE {scoped} AND table_id IN (SELECT table_id FROM released)
+            """);
+        free.Parameters.AddWithValue("session", sessionId);
+        free.Parameters.AddWithValue("actor", scope.ActorId);
+        await free.ExecuteNonQueryAsync(ct);
     }
 
     public Task<BillingResult<SessionCashSettlement>> SettleCashAsync(BillingScope scope, Guid sessionId,

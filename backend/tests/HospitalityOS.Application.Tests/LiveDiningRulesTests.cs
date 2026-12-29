@@ -4,7 +4,7 @@ public class LiveDiningRulesTests
 {
     [Theory]
     [InlineData("available",LiveTableAction.Open,false,"occupied")]
-    [InlineData("occupied",LiveTableAction.Close,true,"cleaning")]
+    [InlineData("occupied",LiveTableAction.Close,true,"available")]
     [InlineData("cleaning",LiveTableAction.Ready,false,"available")]
     [InlineData("occupied",LiveTableAction.Open,true,null)]
     [InlineData("occupied",LiveTableAction.Close,false,null)]

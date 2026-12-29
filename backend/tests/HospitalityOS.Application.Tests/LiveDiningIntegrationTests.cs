@@ -94,7 +94,7 @@ public class LiveDiningIntegrationTests
             Assert.Equal(204,(await Change(small,LiveTableAction.Ready,(await Row(small)).Version)).StatusCode);
             Assert.Equal(204,(await repo.MergeAsync(tenant,o,actor,c,small,(await Row(c)).Version,(await Row(small)).Version,ct)).StatusCode);
             Assert.Equal(204,(await Change(c,LiveTableAction.Close,(await Row(c)).Version)).StatusCode);
-            Assert.All(new[]{await Row(c),await Row(small)},x=>{Assert.Equal("cleaning",x.Status);Assert.Null(x.SessionId);});
+            Assert.All(new[]{await Row(c),await Row(small)},x=>{Assert.Equal("available",x.Status);Assert.Null(x.SessionId);});
             await using var history=new NpgsqlCommand("SELECT count(*) FROM public.dining_session_table_assignments WHERE session_id=@s AND released_at IS NOT NULL",db);
             history.Parameters.AddWithValue("s",moved.SessionId!.Value);
             Assert.Equal(4L,(long)(await history.ExecuteScalarAsync(ct))!);

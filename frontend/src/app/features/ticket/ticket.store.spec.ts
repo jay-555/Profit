@@ -227,6 +227,20 @@ describe('Table ticket store', () => {
     await store.send(true);
     expect(api.sendRound.calls.mostRecent().args[2].roundId).not.toBe(first);
   });
+  it('drops the bill message once the visit is closed, and carries the typed dishes to the next order on that table', async () => {
+    await start();
+    api.sendRound.and.returnValue(refusal('bill_issued'));
+    await store.send(false);
+    expect(store.error()).toContain('already printed');
+    api.ticket.and.returnValue(of({ ...ticket(['r']), sessionOpen: false, billIssued: true }));
+    await store.refresh();
+    expect(store.error()).toBe('');
+    expect(store.carryTo('t1')).toBeTrue();
+    expect(store.cart().lines).toEqual([]);
+    await store.openTable(scope, 't1');
+    expect(store.cart().lines.map(l => l.name)).toEqual(['Dal']);
+  });
+
   it('keeps unsent items on the device between visits', async () => {
     await start();
     const again = TestBed.runInInjectionContext(() => new TicketStore());
@@ -350,6 +364,23 @@ describe('Table ticket store', () => {
       await TestBed.inject(SendQueue).flush();
       expect(api.sendRoundToTable).toHaveBeenCalledTimes(1);
       expect(store.queued()).toEqual([]);
+      // The screen follows the table it opened, and no longer says that nothing reached the kitchen.
+      TestBed.tick();
+      expect(store.notice()).toBe('');
+      expect(store.startedSession()).toBe('new');
+    });
+
+    it('takes dishes typed while the first KOT waited along to the table it opened', async () => {
+      await store.openTable(scope, 'tbl');
+      store.add(lineFor(dish, null, []));
+      api.sendRoundToTable.and.returnValue(lost());
+      await store.send(false);
+      store.add(lineFor({ ...dish, id: 'd2', name: 'Roti' } as CustomDish, null, []));
+      api.sendRoundToTable.and.returnValue(reply({ ...ticket(['x']), sessionId: 'new' }));
+      await TestBed.inject(SendQueue).flush();
+      TestBed.tick();
+      await store.open(scope, 'new');
+      expect(store.cart().lines.map(l => l.name)).toEqual(['Roti']);
     });
 
     it('keeps a refused saved send, shows why, and puts the items back in the cart on request', async () => {

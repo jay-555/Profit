@@ -89,7 +89,8 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             await using(var owner=Sql("SELECT 1 FROM public.restaurant_orders WHERE id=@order AND tenant_id=@tenant AND outlet_id=@outlet AND created_by=@actor AND session_id=@session")){
                 if(await owner.ExecuteScalarAsync(ct) is null) return new(409,Error:"This round id is already used.",Code:"round_conflict");
             }
-            if(existing.Status is not ("confirmed" or "completed") || await StoredFingerprint(c,tx,tenant,outlet,order,ct)!=SendRoundRules.Fingerprint(request.Lines))
+            // A round whose dishes were all cancelled since was still sent: a late retry must not send it again.
+            if(existing.Status is not ("confirmed" or "completed" or "cancelled") || await StoredFingerprint(c,tx,tenant,outlet,order,ct)!=SendRoundRules.Fingerprint(request.Lines))
                 return new(409,Error:"This round id was already sent with different items.",Code:"round_conflict");
             if(await OpenPriceDiffers(c,tx,tenant,outlet,order,request.Lines,ct))
                 return new(409,Error:"This round id was already sent with a different price.",Code:"round_conflict");
@@ -244,7 +245,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             await LiveDiningRepository.LockOutlet(c,tx,tenant,outlet,actor,ct);
             if(waiterMemberId is { } waiter && !await WaiterAssignmentSql.AllowedAsync(c,tx,tenant,outlet,waiter,ct))
                 return new(400,Error:"Choose a waiter or captain who works at this outlet.");
-            if(await BillIssued(c,tx,tenant,outlet,session,ct)) return new(409,Error:"The bill is already printed. Ask a cashier to reopen the table first.");
+            if(await BillIssued(c,tx,tenant,outlet,session,ct)) return new(409,Error:"The bill is already printed, so the waiter cannot be changed.");
             await using(var update=Scoped(c,tx,tenant,outlet,"UPDATE public.dining_sessions SET waiter_member_id=@waiter WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL")){
                 update.Parameters.AddWithValue("session",session);
                 update.Parameters.AddWithValue("waiter",NpgsqlDbType.Uuid,(object?)waiterMemberId??DBNull.Value);
@@ -413,7 +414,9 @@ public sealed partial class OrderRepository : IDiningTicketRepository
                               FROM public.tenant_members m LEFT JOIN public.profiles pr ON pr.id=m.user_id
                               WHERE m.id=NULLIF(to_jsonb(s)->>'waiter_member_id','')::uuid AND m.tenant_id=@tenant) END,
                    (SELECT seat.area_id FROM public.dining_session_table_assignments sits JOIN public.dining_tables seat ON seat.id=sits.table_id
-                    WHERE sits.session_id=s.id AND sits.released_at IS NULL ORDER BY sits.assigned_at,sits.id LIMIT 1)
+                    WHERE sits.session_id=s.id AND sits.released_at IS NULL ORDER BY sits.assigned_at,sits.id LIMIT 1),
+                   (SELECT sum(b.total_minor)::bigint FROM public.restaurant_bills b
+                    WHERE b.session_id=s.id AND b.tenant_id=@tenant AND b.outlet_id=@outlet AND b.superseded_at IS NULL)
             FROM public.dining_sessions s WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet
             """);
 
@@ -474,12 +477,13 @@ public sealed partial class OrderRepository : IDiningTicketRepository
         await rd.ReadAsync(ct);
         var billIssued=rd.GetBoolean(0);
 
-        Guid? waiterMemberId=null; string? waiterName=null; Guid? areaId=null;
+        Guid? waiterMemberId=null; string? waiterName=null; Guid? areaId=null; long? billTotal=null;
         await rd.NextResultAsync(ct);
         if(await rd.ReadAsync(ct)){
             waiterMemberId=rd.IsDBNull(0)?null:rd.GetGuid(0);
             waiterName=rd.IsDBNull(1)?null:rd.GetString(1);
             areaId=rd.IsDBNull(2)?null:rd.GetGuid(2);
+            billTotal=rd.IsDBNull(3)?null:rd.GetInt64(3);
         }
 
         var result=new List<TicketRound>();
@@ -498,6 +502,6 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             if(round.Status is "confirmed" or "completed") subtotal+=details.Subtotal;
             version+=round.Version+kitchen.Sum(k=>k.Ticket.Version+1)+(cancelled.TryGetValue(round.Id,out var cancels)?cancels.Count:0)+(prints.TryGetValue(round.Id,out var jobs)?jobs.Sum(p=>p.Jobs):0);
         }
-        return new(session,open,billIssued,version,subtotal,drafts,result,waiterMemberId,waiterName,areaId);
+        return new(session,open,billIssued,version,subtotal,drafts,result,waiterMemberId,waiterName,areaId,billTotal);
     }
 }

@@ -115,9 +115,9 @@ public sealed class ComplimentaryBillIntegrationTests
             Assert.Equal(1L, await Sql("SELECT count(*) FROM hospitality_private.audit_event WHERE outlet_id=@o AND subject_name=@n AND action='bill.complimentary' AND details @> '{\"valueMinor\":12000}'",
                 ("o", outlet), ("n", free.BillNumber!)));
             Assert.Equal(0L, await Sql("SELECT count(*) FROM hospitality_private.audit_event WHERE outlet_id=@o AND action='bill.discounted'", ("o", outlet)));
-            // The table can be freed now.
+            // The table was freed with the bill.
             var seated = (await dining.ReadAsync(tenant, outlet, owner, ct)).Single(x => x.TableId == first.Table);
-            Assert.Equal(204, (await dining.ChangeAsync(tenant, outlet, owner, first.Table, LiveTableAction.Close, seated.Version, null, ct)).StatusCode);
+            Assert.Equal(("available", (Guid?)null), (seated.Status, seated.SessionId));
 
             // A manager approves on their own, also for a bill that was already printed: the old one is set aside.
             var second = await Seat("F2");

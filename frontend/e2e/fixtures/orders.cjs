@@ -313,7 +313,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     if(action==='open'&&table.status==='available')
      Object.assign(table,{status:'occupied',sessionId:session,guestCount:body.guestCount});
     else if(action==='close'&&table.status==='occupied'&&(!order||order.status==='completed'))
-     Object.assign(table,{status:'cleaning',sessionId:null,guestCount:null});
+     Object.assign(table,{status:'available',sessionId:null,guestCount:null});
     else if(action==='ready'&&table.status==='cleaning')table.status='available';
     else return send({detail:'Resolve open orders first'},409);
     table.version++;

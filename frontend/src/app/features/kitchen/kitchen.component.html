@@ -47,7 +47,8 @@
                 <div class="ops-panel-body">
                   @for (i of d.lines; track i.id) {
                     <div class="dish">
-                      <strong><span class="portion">{{ i.quantity }} ×</span> {{ i.itemName }}</strong>
+                      @if (i.quantity) { <strong><span class="portion">{{ i.quantity }} ×</span> {{ i.itemName }}</strong> }
+                      @if (i.cancelledQuantity) { <p class="cancelled">Cancelled: <s>{{ i.cancelledQuantity }} × {{ i.itemName }}</s></p> }
                       @if (i.variantName) { <p>{{ i.variantName }}</p> }
                       @for (m of i.modifiers; track $index) { <p>{{ m.groupName }} · {{ m.optionName }}</p> }
                       @if (i.notes) { <p class="instructions">{{ i.notes }}</p> }

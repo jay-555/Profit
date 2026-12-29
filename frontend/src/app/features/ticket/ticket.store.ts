@@ -29,7 +29,7 @@ const CANCEL_REFUSALS: Record<string, string> = {
   not_cancellable: 'This item can no longer be cancelled. The ticket was refreshed.',
   operation_conflict: 'This cancel clashed with an earlier one. Close this and check the ticket.',
   session_closed: 'This table is closed.',
-  bill_issued: 'The bill is already printed. Ask a cashier to reopen the table first.',
+  bill_issued: 'The bill is already printed, so dishes cannot be cancelled. A cashier can make a bill correction or a sales return.',
   not_found: 'That item was not found. The ticket was refreshed.',
 };
 const CANCEL_CODES = Object.keys(CANCEL_REFUSALS);
@@ -65,7 +65,17 @@ export class TicketStore {
 
   constructor() {
     // When a queued send reaches the kitchen, bring this screen up to date.
-    effect(() => { this.queue.delivered(); untracked(() => { if (this.scope && this.session) void this.refresh(); }); });
+    effect(() => { if (this.queue.delivered()) untracked(() => this.onDelivered()); });
+  }
+
+  private onDelivered(): void {
+    if (!this.scope) return;
+    if (!this.queued().length) this.notice.set('');
+    const landed = this.queue.landed();
+    // The queued send opened this table: move to its running order, with anything typed since.
+    if (!this.session && this.table && landed?.table === this.table && landed.session && this.assign({ session: landed.session }))
+      this.startedSession.set(landed.session);
+    if (this.session) void this.refresh();
   }
 
   setLabel(label: string): void { this.label = label; }
@@ -125,6 +135,17 @@ export class TicketStore {
     saveCart(this.storage, from, emptyCart());
     return true;
   }
+  /** Keeps dishes typed for a visit that has since closed, for the next order on its table. */
+  carryTo(table: string): boolean {
+    if (!this.scope || this.locked() || !this.session) return false;
+    const { tenantId, outletId, userId } = this.scope;
+    const key = cartKey(tenantId, outletId, deviceOrderOwner(userId), 'table:' + table);
+    const waiting = loadCart(this.storage, key), cart = this.cart();
+    if (waiting.roundId) return false;
+    saveCart(this.storage, key, { ...cart.lines.reduce(addLine, waiting), orderNote: waiting.orderNote || cart.orderNote });
+    this.setCart(emptyCart());
+    return true;
+  }
   /** Takes the dishes off a new order, to hold them. Null when this is not a new order, or a send is under way. */
   takeNew(): Cart | null {
     if (!this.scope || this.locked() || this.session) return null;
@@ -170,6 +191,7 @@ export class TicketStore {
       if (this.session !== session) return;
       this.ticket.set(normaliseTicket(ticket));
       // The server already holds this round, so the earlier send landed even though the reply was lost.
+      if (!ticket.sessionOpen && this.refusal()) { this.error.set(''); this.refusal.set(''); }
       if (roundSent(ticket, this.cart().roundId)) { this.setCart(emptyCart()); this.sendState.set('idle'); this.error.set(''); }
     } catch (e) {
       if (this.session === session) this.error.set(this.sendState() === 'unknown' ? this.error() : describe(e));

@@ -201,7 +201,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
                     <ng-container [ngTemplateOutlet]="tagBlock" />
                     <app-bill-coupon [applied]="couponCode()" [busy]="busy()" [message]="couponNote()" (apply)="applyCoupon($event)" (remove)="removeCoupon()" />
                     @if (canDiscount()) {
-                      <app-bill-discount [current]="couponCode() ? null : discount()" [rules]="rules()" [unlimited]="unlimitedDiscount()" [busy]="busy()"
+                      <app-bill-discount [expanded]="true" [current]="couponCode() ? null : discount()" [rules]="rules()" [unlimited]="unlimitedDiscount()" [busy]="busy()"
                         [message]="discountNote()" (changed)="applyDiscount($event)" />
                     }
                   </div>
@@ -619,7 +619,10 @@ export class TableBillComponent implements OnInit {
         this.canUndoSplit.set(!!status.canUndoSplit);
         return;
       }
-      if (stage === 'pay' && id && status.status === 'issued' && status.billId === id && !status.splitBills?.length) {
+      // One of several split bills stays open while it is being paid, unless it was paid on another device.
+      const split = status.splitBills?.length ? status.splitBills : null;
+      if (stage === 'pay' && split?.some(b => b.billId === id && !b.settled)) { this.splitBills.set(split); this.canUndoSplit.set(!!status.canUndoSplit); }
+      if (stage === 'pay' && id && (split ? split.some(b => b.billId === id && !b.settled) : status.status === 'issued' && status.billId === id)) {
         const before = this.ledger();
         const next = await firstValueFrom(this.http.get<CashLedger>(this.billUrl(id, 'payments'), this.options).pipe(timeout(15000)));
         if (!current() || before !== this.ledger() || !validCashLedger(next, id) || (before && next.version < before.version)) return;
@@ -1568,15 +1571,14 @@ export class TableBillComponent implements OnInit {
         if (this.alive) this.freeNote.set('Token closed.');
         return;
       }
+      const waiting = this.splitBills().some(b => !b.settled && b.status !== 'paid');
       const tableId = this.tableId();
-      if (!tableId) { if (this.alive && this.quick()) this.freeNote.set('Bill closed. Free the table from the floor.'); return; }
-      if (!this.permissions.hasPermission('tables:manage')) { if (this.alive) this.freeNote.set('Ask someone with table access to free this table.'); return; }
+      if (!tableId) { if (this.alive && this.quick()) this.freeNote.set(waiting ? 'Bill closed. The table stays occupied until every split bill is settled.' : 'Bill closed.'); return; }
       const table = await firstValueFrom(this.tables.getOne(s.tenantId, s.outletId, tableId).pipe(timeout(15000)));
-      if (table?.status !== 'occupied' || table.sessionId !== this.session()) return;
-      if (this.splitBills().some(b => !b.settled && b.status !== 'paid')) {
-        if (this.alive) this.freeNote.set('The table stays occupied until every split bill is settled.');
-        return;
-      }
+      // Settling the last bill frees the table on the server, whoever took the payment.
+      if (table?.sessionId !== this.session()) { if (this.alive) this.freeNote.set('Table freed.'); return; }
+      if (waiting) { if (this.alive) this.freeNote.set('The table stays occupied until every split bill is settled.'); return; }
+      if (!this.permissions.hasPermission('tables:manage')) { if (this.alive) this.freeNote.set('Ask someone with table access to free this table.'); return; }
       await firstValueFrom(this.tables.change(s.tenantId, s.outletId, tableId, 'close', table.version).pipe(timeout(15000)));
       if (this.alive) this.freeNote.set('Table freed.');
     } catch {

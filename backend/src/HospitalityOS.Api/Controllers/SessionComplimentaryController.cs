@@ -41,7 +41,7 @@ public sealed class SessionComplimentaryController(IComplimentaryBills repositor
         var result = await repository.MakeComplimentaryAsync(new(t, o, u), sessionId, request, ct);
         if (result.Outcome == BillingOutcome.Success && result.Data is { } data)
         {
-            try { await notifier.OrdersAfterCommitAsync(t, o); await notifier.BillingAfterCommitAsync(t, o); }
+            try { await notifier.OrdersAfterCommitAsync(t, o); await notifier.BillingAfterCommitAsync(t, o); await notifier.AfterCommitAsync(t, o); }
             catch (Exception ex) { logger.LogWarning("Free bill notification failed ({FailureType}).", ex.GetType().Name); }
             return Ok(data);
         }

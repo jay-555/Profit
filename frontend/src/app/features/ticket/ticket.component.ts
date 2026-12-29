@@ -56,6 +56,7 @@ import { pendingOnDevice } from './pending-items';
 import { SendQueue } from './send-queue';
 import { deviceOrderOwner } from '../../core/auth/till.service';
 import { CART_STORAGE } from './ticket-cart';
+import { describe as describeError } from './ticket-errors';
 import { ConfirmService } from '../../shared/ui/confirm.service';
 import { HeaderSlot, InDeskHeaderDirective } from '../../shared/ui/header-slot';
 import { OrdersService } from '../../core/tenant/orders.service';
@@ -119,7 +120,7 @@ export class TicketComponent {
     return this.openTables().find(t => t.tableId === id)
       ?? (id === this.tableId() && !this.floorTables().length ? { tableId: id, label: '', status: 'available', sessionId: null } : null);
   });
-  readonly readyToSend = computed(() => this.store.canSend() && !this.starting() &&
+  readonly readyToSend = computed(() => this.store.canSend() && !this.starting() && !this.visitClosed() &&
     (!this.newOrder() || (this.orderType() === 'takeaway' ? this.canTakeaway()
       : this.orderType() === 'delivery' ? this.canDeliver() && this.deliveryReady()
       : !!this.targetTable())));
@@ -215,6 +216,17 @@ export class TicketComponent {
     for (const d of this.dishes()) counts.set(d.categoryId, (counts.get(d.categoryId) ?? 0) + 1);
     return counts;
   });
+  /** True when a waiting dish, or its size, has sold out or left the menu since it was added. */
+  lineGone(l: CartLine): boolean {
+    if (l.openItem || !this.dishes().length) return false;
+    const dish = this.dishes().find(d => d.id === l.menuItemId);
+    return !dish || !dish.available || (!!l.variantId && !dish.variants.some(v => v.id === l.variantId && v.isAvailable));
+  }
+  /** What the dish card shows. A dish sold in sizes has no price of its own, so its lowest size price shows. */
+  tilePrice(d: CustomDish): number {
+    const sizes = d.variants.filter(v => v.isAvailable);
+    return sizes.length ? Math.min(...sizes.map(v => v.price)) : d.price;
+  }
   readonly visible = computed(() => {
     const q = this.search().trim().toLowerCase(), c = this.category();
     // A search looks through the whole menu, so a dish is found whichever category is picked.
@@ -246,7 +258,7 @@ export class TicketComponent {
   });
   readonly subtitle = computed(() => {
     const t = this.table(), k = this.takeaway(), d = this.delivery();
-    if (t) return `${t.areaName}${t.guestCount ? ` · ${t.guestCount} guests` : ''}`;
+    if (t) return `${t.areaName}${t.guestCount ? ` · ${t.guestCount} ${t.guestCount === 1 ? 'guest' : 'guests'}` : ''}`;
     if (d) return [d.customerName, d.address].filter(Boolean).join(' · ');
     return k?.customerName ?? '';
   });
@@ -258,6 +270,8 @@ export class TicketComponent {
   readonly settling = computed(() => this.settleOpen() && !this.store.cart().lines.length);
   /** The billing section is for staff who can take payment, until the bill is made. */
   readonly showBilling = computed(() => this.canSettleBill() && !this.settling() && !this.store.ticket()?.billIssued);
+  /** The printed bill's own total for staff who take payment. Waiters keep seeing the order's total. */
+  readonly printedTotalMinor = computed(() => this.canSettleBill() && this.store.ticket()?.billIssued ? this.store.ticket()?.billTotalMinor ?? null : null);
   readonly payChoice = signal<PayChoice>({ method: 'cash', received: '' });
   private readonly payNowStore = inject(PayNowStore);
   private readonly summary = viewChild<BillSummaryComponent>('summary');
@@ -274,7 +288,7 @@ export class TicketComponent {
   /** No money is settled on a dine-in table before its food is served. */
   optionWaits(option: BillOption) { return this.serveFirst() && (option === 'part' || option === 'free'); }
   /** These change a bill, so the dishes on screen have to be with the kitchen first. */
-  readonly optionsReady = computed(() => !this.newOrder() && !this.store.cart().lines.length && !this.store.locked() && !!this.store.ticket()?.sessionOpen && !!this.store.ticket()?.rounds.length);
+  readonly optionsReady = computed(() => !this.newOrder() && !this.store.cart().lines.length && !this.store.locked() && !!this.store.ticket()?.sessionOpen && this.hasBill());
   openOption(option: BillOption) {
     if (!this.optionsReady() || this.optionWaits(option)) return;
     const next = this.settleOpen() && this.billOption() === option ? null : option;
@@ -302,12 +316,23 @@ export class TicketComponent {
   readonly canPrintBill = computed(() => this.permissions.hasAllPermissions(['billing:read', 'billing:checkout']));
   readonly canSettleBill = computed(() => this.permissions.hasAllPermissions(['billing:read', 'billing:checkout', 'payments:collect', 'billing:settle']));
   /** Print bill and Settle & Save keep their place on every order; they are grey until they can be used. */
-  readonly canPrintNow = computed(() => !this.newOrder() && !this.store.locked() && !!this.store.ticket()?.sessionOpen);
+  /** Something was sent and not cancelled. Without it there is no bill to make. */
+  readonly hasBill = computed(() => this.sentRounds().some(r => r.lines.length > 0));
+  readonly canPrintNow = computed(() => !this.newOrder() && !this.store.locked() && !!this.store.ticket()?.sessionOpen && this.hasBill());
+  /** A running table with every dish cancelled, or none sent. It owes nothing, so it can be freed from here. */
+  readonly canFreeTable = computed(() => !this.newOrder() && !!this.table() && !!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued && !this.hasBill()
+    && !this.olderRounds().length && !this.store.cart().lines.length && !this.store.locked() && this.permissions.hasPermission('tables:manage'));
+  readonly freeingTable = signal(false);
+  /** The visit was paid or closed while this screen was open. */
+  readonly visitClosed = computed(() => !this.newOrder() && !!this.store.ticket() && !this.store.ticket()!.sessionOpen && !this.settleOpen() && !this.billOpen() && !this.printOrder());
+  private lastTable: { session: string; table: LiveTable } | null = null;
+  readonly closedTableLabel = computed(() => { this.store.ticket(); this.floorTables(); return this.lastTable?.session === this.session() ? this.lastTable.table.label : ''; });
   /** One tap sends the dishes, makes the bill and takes the payment. */
   readonly paysWithDishes = computed(() => this.canPayAtOnce() && !!this.store.cart().lines.length);
   readonly canSettleNow = computed(() => this.paysWithDishes() ? this.readyToSend() : this.canPrintNow() && !this.serveFirst());
   /** Why something is grey, in one line under the buttons. */
   readonly waitingFor = computed(() => {
+    if (this.canFreeTable()) return 'Every dish was cancelled. Nothing to bill.';
     if (this.newOrder() && this.orderType() === 'delivery' && !this.deliveryReady()) return 'Add the customer and address to send this delivery.';
     const kot = !this.optionsReady() && (this.newOrder() || this.canSettleBill()), serve = this.canSettleBill() && (this.serveFirst() || (this.newOrder() && this.orderType() === 'dine-in'));
     if (kot && serve) return 'Send the KOT first. You can settle after the food is served.';
@@ -539,6 +564,9 @@ export class TicketComponent {
         const here = session ? this.table() : tableId && this.pickedTable() === tableId ? floor.find(t => t.tableId === tableId) : undefined;
         this.store.setLabel(here?.label ?? '');
         // Another device may have opened this table already, or it may be waiting to be cleaned.
+        if (session && here) this.lastTable = { session, table: here };
+        // Dishes already typed for the table go to the order that is now running on it.
+        if (!session && here?.status === 'occupied' && here.sessionId) this.store.assign({ session: here.sessionId });
         if (!session && here?.status === 'occupied' && here.sessionId) void this.router.navigate(['/ticket/session', here.sessionId], { replaceUrl: true, queryParams: { outlet: scope.outletId } });
         else if (!session && here && here.status !== 'available') this.tableNotice.set('This table is being cleaned. Mark it ready from the floor before taking an order.');
         else this.tableNotice.set('');
@@ -989,6 +1017,24 @@ export class TicketComponent {
       const scope = this.scope();
       if (scope) this.loadMenu(scope, this.session());
     }
+  }
+  /** Frees a table that owes nothing. */
+  async freeEmptyTable() {
+    const scope = this.scope(), table = this.table();
+    if (!scope || !table || !this.canFreeTable() || this.freeingTable()) return;
+    this.freeingTable.set(true);
+    try {
+      const now = await firstValueFrom(this.floor.getOne(scope.tenantId, scope.outletId, table.tableId));
+      if (now.sessionId === this.session()) await firstValueFrom(this.floor.change(scope.tenantId, scope.outletId, table.tableId, 'close', now.version));
+      this.toast.success(`Table ${table.label} is free.`);
+      void this.router.navigateByUrl('/live-tables');
+    } catch (e) { this.store.error.set(describeError(e)); }
+    finally { this.freeingTable.set(false); }
+  }
+  /** Starts the next order on a table whose visit has closed, with any dishes typed since. */
+  newOrderHere() {
+    const table = this.lastTable?.session === this.session() ? this.lastTable.table : null;
+    if (table && this.store.carryTo(table.tableId)) void this.router.navigate(['/pos'], { queryParams: { table: table.tableId } });
   }
   putBack(id: string) { if (this.store.putBack(id)) this.toast.success('Items are back in the cart.'); }
   reload() { void this.store.refresh(); const s = this.scope(); if (s) this.loadMenu(s, this.session()); }

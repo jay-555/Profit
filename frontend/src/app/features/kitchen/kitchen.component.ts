@@ -16,7 +16,7 @@ import { KitchenTicket, validTickets } from '../orders/kot-dispatch.component';
 import { elapsedLabel } from '../live-tables/session-summary';
 type Status='queued'|'preparing'|'ready'|'served';
 export const KITCHEN_LANE_LABELS:Record<Status,string>={queued:'New',preparing:'Cooking',ready:'Ready',served:'Served'};
-type Line={id:string;itemName:string;variantName:string|null;quantity:number;notes:string|null;modifiers:{groupName:string;optionName:string}[]};
+type Line={id:string;itemName:string;variantName:string|null;quantity:number;notes:string|null;modifiers:{groupName:string;optionName:string}[];cancelledQuantity?:number};
 export type KitchenDetail={ticket:KitchenTicket;orderId:string;sessionId:string;lines:Line[];placeLabel?:string|null;kotNumber:number;sentAt:string;guestQr?:boolean};
 /** Table name or takeaway token, in the words staff use on the KOT slip. */
 export function kitchenPlaceHeading(placeLabel:string|null|undefined):string{
@@ -120,7 +120,7 @@ export class KitchenComponent {
    const tickets=pages.flatMap(p=>p.tickets);
    const details=tickets.length?await firstValueFrom(forkJoin(tickets.map(t=>this.http.get<KitchenDetail>(this.base+'/'+t.id,{headers}))).pipe(timeout(15000))):[];
    if(seq!==this.generation||this.scope()!==s)return;
-   if(details.some((d,i)=>!validTickets([d.ticket])||d.ticket.id!==tickets[i].id||d.ticket.stationId!==tickets[i].stationId||d.ticket.status!==tickets[i].status||d.ticket.version!==tickets[i].version||!Array.isArray(d.lines)||!d.lines.length||d.lines.some(l=>typeof l.itemName!=='string'||!Number.isInteger(l.quantity)||l.quantity<1||!Array.isArray(l.modifiers))||!Number.isInteger(d.kotNumber)||d.kotNumber<1||typeof d.sentAt!=='string'||!Number.isFinite(Date.parse(d.sentAt))||typeof d.placeLabel!=='string'||!d.placeLabel.trim()))throw new Error('Queue changed');
+   if(details.some((d,i)=>!validTickets([d.ticket])||d.ticket.id!==tickets[i].id||d.ticket.stationId!==tickets[i].stationId||d.ticket.status!==tickets[i].status||d.ticket.version!==tickets[i].version||!Array.isArray(d.lines)||!d.lines.length||d.lines.some(l=>typeof l.itemName!=='string'||!Number.isInteger(l.quantity)||l.quantity<0||(l.quantity===0&&!l.cancelledQuantity)||!Array.isArray(l.modifiers))||!Number.isInteger(d.kotNumber)||d.kotNumber<1||typeof d.sentAt!=='string'||!Number.isFinite(Date.parse(d.sentAt))||typeof d.placeLabel!=='string'||!d.placeLabel.trim()))throw new Error('Queue changed');
    const stations = new Map(this.stations().map(station => [station.id, station]));
    for (const ticket of tickets) {
      stations.set(ticket.stationId, {id: ticket.stationId, name: ticket.stationName});

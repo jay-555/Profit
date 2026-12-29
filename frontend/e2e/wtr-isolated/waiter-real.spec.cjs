@@ -318,9 +318,9 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
    const settled=await done;
    expect(settled.status()).toBe(200);
    expect((await settled.json()).completedOrders).toHaveLength(2);
-   await expect(desk).toContainText('Ask a manager');
-   const version=Number(execFileSync('psql',['-X','-Atc',"SELECT version FROM public.live_dining_tables WHERE table_id='"+table+"'"],{encoding:'utf8'}).trim());
-   await status(await post(p,live+'/'+table+'/close',{version}),204);
+   await expect(desk).toContainText('Settled. Table');
+   // The payment closed the visit and freed the table, so there is nothing left to close.
+   expect(execFileSync('psql',['-X','-Atc',"SELECT status FROM public.live_dining_tables WHERE table_id='"+table+"'"],{encoding:'utf8'}).trim()).toBe('available');
    expect(await status(await post(p,path+'/settle',settled.request().postDataJSON()),200)).toEqual(await settled.json());
    return;
   }

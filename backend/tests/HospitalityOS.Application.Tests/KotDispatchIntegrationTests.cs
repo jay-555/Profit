@@ -1050,9 +1050,9 @@ public sealed class KotDispatchIntegrationTests
                 Assert.Equal(BillingOutcome.Success,(await billing.CompleteAsync(scope,Assert.IsType<Guid>(b.OrderId),Assert.IsType<long>(b.OrderVersion),ct)).Outcome);
             }
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Close,occupied.Version,null,ct)).StatusCode);
-            var cleaning=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table);
-            Assert.Equal("cleaning",cleaning.Status);
-            Assert.Null(cleaning.SessionId);
+            var freed=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==table);
+            Assert.Equal("available",freed.Status);
+            Assert.Null(freed.SessionId);
             var invoiceHistory=Assert.IsType<HistoricalBillPage>((await billing.HistoryAsync(scope,null,null,null,"paid",0,2,ct)).Data);
             Assert.Equal(2,invoiceHistory.Bills.Count);Assert.True(invoiceHistory.HasMore);
             Assert.All(invoiceHistory.Bills,b=>{Assert.True(b.SessionClosed);Assert.Equal("completed",b.OrderStatus);});

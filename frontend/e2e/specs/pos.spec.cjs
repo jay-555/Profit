@@ -603,7 +603,6 @@ test('discount, points, split and part payment open inside the order panel',asyn
  await context.route('**/billing/sessions/*/bill-request',r=>r.request().method()==='GET'&&!split?r.fulfill({json:{status:'none',revision:null,billId:null}}):r.fallback());
  const panel=page.locator('.tk-settle');
  await options.getByRole('button',{name:'Discount'}).click();
- await panel.getByText('Add discount').click();
  await panel.getByRole('radio',{name:'%'}).click();
  await panel.getByLabel('Discount percent').fill('10');
  await panel.locator('[data-action="apply-discount"]').click();

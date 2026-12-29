@@ -30,7 +30,7 @@ public sealed class SessionCashSettleController(ISessionSettlementRepository rep
         var result = await repository.SettleCashAsync(new(t, o, u), sessionId, input, ct);
         if (result.Outcome == BillingOutcome.Success && result.Data is { } data)
         {
-            try { await notifier.OrdersAfterCommitAsync(t, o); await notifier.BillingAfterCommitAsync(t, o); }
+            try { await notifier.OrdersAfterCommitAsync(t, o); await notifier.BillingAfterCommitAsync(t, o); await notifier.AfterCommitAsync(t, o); }
             catch (Exception ex) { logger.LogWarning("Cash settlement notification failed ({FailureType}).", ex.GetType().Name); }
             return Ok(data);
         }

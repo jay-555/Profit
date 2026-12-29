@@ -11,6 +11,14 @@
   width: min(380px, calc(100vw - 32px));
   pointer-events: none;
 }
+/* The order panel's send and pay buttons sit at the bottom right on a computer, so its messages show beside them. */
+@media (max-width: 899px) {
+  body:has(.tk-bar) .ui-toasts { bottom: 84px; }
+}
+@media (min-width: 900px) {
+  body:has(app-ticket) .ui-toasts { right: calc(min(36vw, 440px) + 48px); }
+  body:has(app-ticket) .nc-popups.nc-popups { right: calc(min(36vw, 440px) + 48px); }
+}
 
 .ui-toast {
   display: flex;

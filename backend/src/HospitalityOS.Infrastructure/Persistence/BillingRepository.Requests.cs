@@ -134,11 +134,32 @@ public sealed partial class BillingRepository : ISessionBillRequests
                 SELECT id,requested_at FROM current_request
                 """);
             save.Parameters.AddWithValue("state", state);
-            await using var saved = await save.ExecuteReaderAsync(ct);
-            await saved.ReadAsync(ct);
-            return new(BillingOutcome.Success, new(saved.GetGuid(0), sessionId, request.ExpectedRevision,
-                saved.GetFieldValue<DateTimeOffset>(1), state));
+            Guid requestId;
+            DateTimeOffset requestedAt;
+            await using (var saved = await save.ExecuteReaderAsync(ct))
+            {
+                await saved.ReadAsync(ct);
+                requestId = saved.GetGuid(0);
+                requestedAt = saved.GetFieldValue<DateTimeOffset>(1);
+            }
+            // The person at the till is already making this bill, so nobody else needs a "Bill requested" alert for it.
+            if (ReferenceEquals(permissions, CashierPermissions)) await ResolveBillAlertAsync(tx, requestId, ct);
+            return new(BillingOutcome.Success, new(requestId, sessionId, request.ExpectedRevision, requestedAt, state));
         }, ct);
+    }
+
+    private static async Task ResolveBillAlertAsync(NpgsqlTransaction tx, Guid requestId, CancellationToken ct)
+    {
+        // An alert must never stop a bill, and a restaurant without the alerts update has none to clear.
+        await tx.SaveAsync("bill_alert", ct);
+        try
+        {
+            await using var cmd = new NpgsqlCommand("SELECT hospitality_private.resolve_notifications(@request,'bill.requested')", tx.Connection, tx);
+            cmd.Parameters.AddWithValue("request", requestId);
+            await cmd.ExecuteNonQueryAsync(ct);
+            await tx.ReleaseAsync("bill_alert", ct);
+        }
+        catch (PostgresException) { await tx.RollbackAsync("bill_alert", ct); }
     }
 
     public Task<BillingResult<WaiterBillStatus>> StatusAsync(BillingScope scope, Guid sessionId, CancellationToken ct)
@@ -168,7 +189,9 @@ public sealed partial class BillingRepository : ISessionBillRequests
                     WHERE session_id=s.id ORDER BY (status='issued') DESC,(status='pending') DESC,requested_at DESC LIMIT 1
                 ) r ON true
                 WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet
-                  AND s.billing_mode='session' AND s.closed_at IS NULL
+                  AND s.billing_mode='session'
+                  -- The payment that settles a table also closes its visit. A screen still open on it is told it is paid, not that it is gone.
+                  AND (s.closed_at IS NULL OR EXISTS(SELECT FROM public.session_settlements x JOIN public.restaurant_bills b ON b.id=x.bill_id WHERE b.session_id=s.id))
                 """);
             cmd.Parameters.AddWithValue("session", sessionId);
             string status; string? revision; Guid? billId; bool serveFirst, freeBills;

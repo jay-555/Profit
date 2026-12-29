@@ -31,7 +31,7 @@
    @if(waiterSession(); as session){
      <section class="book-card desk-form" aria-label="Verified table">
        <h2>Table {{ session.table.label }} · Running table</h2>
-       <p>{{ session.table.guestCount }} guests · {{ waiterLinkedTables().length }} linked table(s)</p>
+       <p>{{ session.table.guestCount }} {{ session.table.guestCount === 1 ? 'guest' : 'guests' }} · {{ waiterLinkedTables().length }} linked table(s)</p>
        @if(waiterLinkedTables().length>1){<p>Tables: @for(t of waiterLinkedTables();track t.tableId){<span>{{ t.label }} · </span>}</p>}
        @if(session.customer!==undefined && waiterCustomerLookupReady){
          <section aria-label="Table customer"><h3>Customer</h3>
@@ -133,7 +133,7 @@
                <span class="tile-state" [attr.data-state]="tileState(sum)">{{ tileLabel(sum) }}</span>
                @if (progress(sum); as note) { <span class="tile-meta">{{ note }}</span> }
                <strong class="tile-amount">{{ (showDue(sum) ? sum.balanceDue : sum.draftSubtotal + sum.confirmedSubtotal) | currency:'INR':'symbol':'1.0-2' }}{{ showDue(sum) ? ' due' : sum.billIssued ? ' subtotal' : '' }}</strong>
-               <span class="tile-meta">{{ elapsed(sum) }}@if (t.guestCount !== null) { · {{ t.guestCount }} guests }@if (t.waiterName) { · {{ t.waiterName }} }</span>
+               <span class="tile-meta">{{ elapsed(sum) }}@if (t.guestCount !== null) { · {{ t.guestCount }} {{ t.guestCount === 1 ? 'guest' : 'guests' }} }@if (t.waiterName) { · {{ t.waiterName }} }</span>
              } @else { <span class="tile-meta">{{ summaries()?.state==='unavailable'?'Orders unavailable':'Loading orders…' }}</span> }
              @if (linkedCount(t)>1) {<span class="tile-meta">Linked · {{ linkedCount(t) }} tables</span>}
            </a>
@@ -148,7 +148,7 @@
          } @else {
          <button type="button" class="live-table" [attr.data-status]="t.status" aria-haspopup="dialog" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)">
            <strong>{{ t.label }}</strong><span>{{ t.seats }} seats</span><span class="live-status">{{ t.status }}</span>
-           @if (t.guestCount !== null) {<span>{{ t.guestCount }} guests</span>}
+           @if (t.guestCount !== null) {<span>{{ t.guestCount }} {{ t.guestCount === 1 ? 'guest' : 'guests' }}</span>}
            @if (t.waiterName) {<span>{{ t.waiterName }}</span>}
            @if(t.status==='occupied' && t.sessionId && permissions.hasPermission('orders:read')){
              @if(sum; as summary){
@@ -182,7 +182,7 @@
          <p class="desk-alert" [class.is-error]="feedback.error" [attr.role]="feedback.error ? 'alert' : 'status'">{{ feedback.message }}</p>
        }
        <p class="book-note">Status: {{ t.status }} · Capacity: {{ t.seats }} seats</p>
-       @if(t.sessionId){<p>Running table · {{ t.guestCount }} guests across {{ members().length }} table(s) · {{ capacity() }} combined seats</p>
+       @if(t.sessionId){<p>Running table · {{ t.guestCount }} {{ t.guestCount === 1 ? 'guest' : 'guests' }} across {{ members().length }} table(s) · {{ capacity() }} combined seats</p>
        <div class="live-grid">@for(m of members();track m.tableId){<button type="button" class="live-table" data-status="occupied" [disabled]="busy() || current()?.loading" [attr.aria-pressed]="m.tableId===t.tableId" (click)="select(m.tableId)"><strong>{{ m.label }}</strong><span>{{ m.areaName }} · {{ m.seats }} seats</span></button>}</div>}
        <div class="desk-form">
        @if(t.status==='available' && !t.sessionId){
@@ -215,7 +215,7 @@
            @if(a==='merge'){<p>Attach the destination to this visit.</p>}
            <div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="resetGroup()">Cancel</button><button type="button" class="book-primary" [disabled]="busy() || !groupAllowed()" (click)="submitGroup()">Confirm {{ a }}</button></div>
          } @else if(confirming()){
-           <p>Confirm closing this visit and moving all {{ members().length }} assigned table(s) to cleaning. Unresolved orders may prevent the visit from closing.</p>
+           <p>Confirm closing this visit and freeing all {{ members().length }} assigned table(s). Unresolved orders may prevent the visit from closing.</p>
            <div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="confirming.set(false)">Cancel</button><button type="button" class="book-primary" [disabled]="busy() || current()?.loading" (click)="change('close')">Confirm close</button></div>
          } @else {<div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="beginGroup('transfer')">Transfer table</button><button type="button" [disabled]="busy() || current()?.loading" (click)="beginGroup('merge')">Merge table</button><button type="button" [disabled]="busy() || !canRelease()" (click)="beginGroup('release')">Release table</button><button type="button" [disabled]="busy() || current()?.loading" (click)="confirming.set(true)">Close table</button></div>}
          }

@@ -456,6 +456,29 @@ describe('Table bill step', () => {
       expect(el<HTMLInputElement>('[data-tender]')?.value).toBe('500');
     });
 
+    it('keeps one split bill open while live updates from other tables arrive', async () => {
+      const splits = [{ billId: 'b1', billNumber: 'A-1', index: 1, totalMinor: 62000, status: 'issued', settled: false }, { billId: 'b2', billNumber: 'A-2', index: 2, totalMinor: 62000, status: 'issued', settled: false }];
+      const done = open();
+      http.expectOne(isGet('/bill-request')).flush({ status: 'issued', revision: 'R', billId: 'b1', splitBills: splits });
+      await done; await settle();
+      expect(fixture.componentInstance.stage()).toBe('split');
+      const opening = fixture.componentInstance.openSplitBill('b2'); await settle();
+      const half = ledger({ billId: 'b2', totalMinor: 62000, remainingMinor: 62000 });
+      http.expectOne(isGet('/bills/b2/payments')).flush(half);
+      await opening; await settle();
+      expect(fixture.componentInstance.stage()).toBe('pay');
+      fixture.componentRef.setInput('liveRevision', 1);
+      fixture.detectChanges();
+      await new Promise(resolve => setTimeout(resolve, 190));
+      http.expectOne(isGet('/bill-request')).flush({ status: 'issued', billId: 'b1', splitBills: splits });
+      await settle();
+      http.expectOne(isGet('/bills/b2/payments')).flush(half);
+      await settle();
+      expect(fixture.componentInstance.stage()).toBe('pay');
+      expect(fixture.componentInstance.billId()).toBe('b2');
+      http.match(() => true).forEach(r => r.flush(null, { status: 503, statusText: 'x' }));
+    });
+
     it('keeps the change as a tip and sends it with the one-step settle', async () => {
       await openIssued();
       expect(el('[data-tip]')).toBeNull();

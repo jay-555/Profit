@@ -184,6 +184,10 @@ public sealed class TableBillIntegrationTests
             Assert.True(settledCash.Outcome==BillingOutcome.Success,$"settle cash {settledCash.Outcome} {settledCash.ErrorCode}");
             Assert.Equal((total-100,5000L,0L),(settledCash.Data!.Payment.AmountMinor,settledCash.Data.Payment.ChangeMinor,settledCash.Data.Payment.RemainingMinor));
             Assert.Equal(2,settledCash.Data.Settlement.CompletedOrders.Count);
+            // The cashier's payment closes the visit and frees the table at once, with no separate step.
+            var freed=(await dining.ReadAsync(tenant,outlet,owner,ct)).Single(x=>x.TableId==table);
+            Assert.Equal(("available",(Guid?)null),(freed.Status,freed.SessionId));
+            Assert.True((bool)(await Sql("SELECT closed_at IS NOT NULL FROM public.dining_sessions WHERE id=@s",("s",session)))!);
             // Tapping again after a lost answer returns the same payment and settlement instead of collecting twice.
             var replay=await billing.SettleCashAsync(cashierScope,session,cash,ct);
             Assert.Equal(BillingOutcome.Success,replay.Outcome);
@@ -304,6 +308,28 @@ public sealed class TableBillIntegrationTests
             var secondPay=await billing.SettleCashAsync(cashierScope,splitSession,new(secondSplit.BillId,secondLedger.Version,Guid.NewGuid(),secondSplit.TotalMinor,secondSplit.TotalMinor,Guid.NewGuid()),ct);
             Assert.True(secondPay.Outcome==BillingOutcome.Success,$"second split settle {secondPay.Outcome} {secondPay.ErrorCode}");
             Assert.Equal(0L,(long)(await Sql("SELECT count(*) FROM public.restaurant_orders WHERE session_id=@s AND status<>'completed'",("s",splitSession)))!);
+            // Only the last split bill frees the table.
+            Assert.Equal("available",await Sql("SELECT status FROM public.live_dining_tables WHERE table_id=@t",("t",splitTable)));
+
+            // A visit where one KOT was cancelled in full is still billed for the rest. With two KOTs it is one open check at day close, not two.
+            var mixTable=(Guid)(await Sql("INSERT INTO public.dining_tables(outlet_id,area_id,label,seats) VALUES(@o,@a,'M1',4) RETURNING id",("o",outlet),("a",area)))!;
+            var today=DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(330));
+            async Task<int> OpenChecks()=>(await new ShiftCloseRepository(config).ReadAsync(tenant,outlet,owner,today,null,ct)).Report!.OpenChecks;
+            var openBefore=await OpenChecks();
+            var mixSession=(await orders.OpenAndSendRoundAsync(tenant,outlet,waiter,mixTable,new(Guid.NewGuid(),[Line(naan,2)],null,false),ct)).Ticket!.SessionId;
+            var second=(await tickets.SendRoundAsync(tenant,outlet,waiter,mixSession,new(Guid.NewGuid(),[Line(dal,1)],null,false),ct)).Ticket!;
+            Assert.Equal(openBefore+1,await OpenChecks());
+            var wrongDish=second.Rounds.SelectMany(r=>r.Lines).Single(l=>l.MenuItemId==dal).ItemId;
+            Assert.Equal(201,(await tickets.CancelItemAsync(tenant,outlet,owner,wrongDish,new(Guid.NewGuid(),1,"wrong_item",null,"no_charge",null),ct)).StatusCode);
+            var mixEstimate=await billing.CashierEstimateAsync(cashierScope,mixSession,ct);
+            Assert.True(mixEstimate.Outcome==BillingOutcome.Success,$"estimate after a cancelled KOT {mixEstimate.Outcome} {mixEstimate.ErrorCode}");
+            Assert.Equal(12600L,mixEstimate.Data!.ConfirmedPayableMinor);
+            // Cancelling the last dish too leaves nothing to bill, so the table can simply be freed.
+            var lastDish=second.Rounds.SelectMany(r=>r.Lines).Single(l=>l.MenuItemId==naan).ItemId;
+            Assert.Equal(201,(await tickets.CancelItemAsync(tenant,outlet,owner,lastDish,new(Guid.NewGuid(),2,"changed_mind",null,"no_charge",null),ct)).StatusCode);
+            Assert.Equal(openBefore,await OpenChecks());
+            var emptied=(await dining.ReadAsync(tenant,outlet,owner,ct)).Single(x=>x.TableId==mixTable);
+            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,owner,mixTable,LiveTableAction.Close,emptied.Version,null,ct)).StatusCode);
             Assert.Equal(BillingOutcome.Success,(await billing.ReceiptAsync(scope,firstSplit.BillId,ct)).Outcome);
             Assert.Equal(BillingOutcome.Success,(await billing.ReceiptAsync(scope,secondSplit.BillId,ct)).Outcome);
         }finally{

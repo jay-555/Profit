@@ -23,7 +23,7 @@ async function floor(context){
     const change=(r,status,sessionId=null,guestCount=null)=>Object.assign(r,{status,sessionId,guestCount,version:r.version+1});
     if(action==='open'&&row.status==='available'&&body.guestCount>=1&&body.guestCount<=row.seats)change(row,'occupied',session,body.guestCount);
     else if(action==='ready'&&row.status==='cleaning')change(row,'available');
-    else if(action==='close'&&row.status==='occupied')rows.filter(r=>r.sessionId===row.sessionId).forEach(r=>change(r,'cleaning'));
+    else if(action==='close'&&row.status==='occupied')rows.filter(r=>r.sessionId===row.sessionId).forEach(r=>change(r,'available'));
     else if(action==='merge'&&row.status==='occupied'){change(destination,'occupied',row.sessionId,row.guestCount);row.version++;}
     else if(action==='transfer'&&row.status==='occupied'){change(destination,'occupied',row.sessionId,row.guestCount);change(row,'cleaning');}
     else if(action==='release'&&row.status==='occupied'&&rows.filter(r=>r.sessionId===row.sessionId).length>1)change(row,'cleaning');
@@ -63,10 +63,8 @@ test('floor filters and dining lifecycle',async({context,page})=>{
   await expect(page.getByRole('link',{name:'Open ticket'})).toHaveAttribute('href',new RegExp('/ticket/session/'+session));
   await page.getByRole('button',{name:'Close table'}).click();
   await page.getByRole('button',{name:'Confirm close'}).click();
-  await select(page,'T1','cleaning');
-  await page.getByRole('button',{name:'Mark table ready'}).click();
   await expect(tile(page,'T1')).toHaveAttribute('data-status','available');
-  expect(f.mutations.map(m=>[m.action,m.body])).toEqual([['open',{version:0,guestCount:2}],['close',{version:1}],['ready',{version:2}]]);
+  expect(f.mutations.map(m=>[m.action,m.body])).toEqual([['open',{version:0,guestCount:2}],['close',{version:1}]]);
   expect(f.mutations.every(m=>m.outlet===f.outlets[0].id)).toBeTruthy();
 });
 test('transfer, merge and release preserve session link',async({context,page})=>{

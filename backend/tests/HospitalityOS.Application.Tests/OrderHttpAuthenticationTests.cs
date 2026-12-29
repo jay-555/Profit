@@ -1405,7 +1405,6 @@ public sealed class OrderHttpAuthenticationTests
             Assert.Equal("cancelled", events.GetProperty("events")[2].GetProperty("eventType").GetString());
             Assert.Equal(Actor, events.GetProperty("events")[2].GetProperty("actorId").GetGuid());
             await Read(await client.PostAsJsonAsync($"{LiveRoute}/{table}/close", new { version = 1 }, ct), 204);
-            await Read(await client.PostAsJsonAsync($"{LiveRoute}/{table}/ready", new { version = 2 }, ct), 204);
             Assert.Equal("cancelled", (string?)await Sql("SELECT status FROM public.restaurant_orders WHERE id=@id", ("id", order)));
             Assert.Equal(3L, (long)(await Sql("SELECT count(*) FROM public.restaurant_order_events WHERE order_id=@id", ("id", order)))!);
             Assert.Equal("available", (string?)await Sql("SELECT status FROM public.live_dining_tables WHERE table_id=@id", ("id", table)));

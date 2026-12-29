@@ -92,7 +92,8 @@ public static class LiveDiningRules
     public static string? Next(string status, LiveTableAction action, bool hasSession) => (status, action, hasSession) switch
     {
         ("available", LiveTableAction.Open, false) => "occupied",
-        ("occupied", LiveTableAction.Close, true) => "cleaning",
+        // Closing a paid visit frees the table for the next guests at once.
+        ("occupied", LiveTableAction.Close, true) => "available",
         ("cleaning", LiveTableAction.Ready, false) => "available",
         _ => null
     };

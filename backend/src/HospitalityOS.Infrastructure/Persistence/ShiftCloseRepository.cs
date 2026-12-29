@@ -101,10 +101,16 @@ public sealed class ShiftCloseRepository(IConfiguration configuration) : IShiftC
             }
             var open = 0;
             await using (var cmd = Sql(c, tx, tenant, outlet, """
-                SELECT
-                  (SELECT count(*) FROM public.restaurant_bills WHERE tenant_id=@tenant AND outlet_id=@outlet AND superseded_at IS NULL AND status IN ('issued','partially_paid'))
-                  + (SELECT count(*) FROM public.restaurant_orders o WHERE o.tenant_id=@tenant AND o.outlet_id=@outlet AND o.status='confirmed'
-                     AND NOT EXISTS (SELECT 1 FROM public.restaurant_bills b WHERE b.order_id=o.id AND b.tenant_id=o.tenant_id AND b.outlet_id=o.outlet_id))
+                -- One check per table or token: its KOTs and its split bills are one bill to collect. Orders billed one by one stay one check each.
+                SELECT count(DISTINCT check_id) FROM (
+                  SELECT COALESCE(order_id,session_id,id) AS check_id FROM public.restaurant_bills
+                  WHERE tenant_id=@tenant AND outlet_id=@outlet AND superseded_at IS NULL AND status IN ('issued','partially_paid')
+                  UNION ALL
+                  SELECT CASE WHEN to_jsonb(s)->>'billing_mode'='session' THEN o.session_id ELSE o.id END
+                  FROM public.restaurant_orders o LEFT JOIN public.dining_sessions s ON s.id=o.session_id
+                  WHERE o.tenant_id=@tenant AND o.outlet_id=@outlet AND o.status='confirmed'
+                    AND NOT EXISTS (SELECT 1 FROM public.restaurant_bills b WHERE b.order_id=o.id AND b.tenant_id=o.tenant_id AND b.outlet_id=o.outlet_id)
+                ) AS checks
                 """))
             {
                 open = Convert.ToInt32(await cmd.ExecuteScalarAsync(ct));
