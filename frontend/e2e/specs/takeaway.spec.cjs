@@ -5,7 +5,7 @@ test('takeaway: token, kitchen, bill, payment and close',async({context,page})=>
  const f=await installOrders(context,{takeaway:true});
  await page.setViewportSize({width:1440,height:900});
  await page.goto('/pos?mode=takeaway');
- await expect(page.getByRole('group',{name:'Service mode'}).getByRole('button',{name:'Takeaway'})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('button',{name:'Orders',exact:true})).toBeVisible();
  const takeaways=page.getByRole('region',{name:'Takeaway orders'});
  await expect(takeaways).toContainText('No open takeaways');
  await takeaways.getByRole('button',{name:'+ New takeaway'}).click();
@@ -43,6 +43,6 @@ test('takeaway: token, kitchen, bill, payment and close',async({context,page})=>
 test('takeaway explains when it is switched off',async({context,page})=>{
  await installOrders(context);
  await page.goto('/pos?mode=takeaway');
- await expect(page.getByRole('group',{name:'Service mode'}).getByRole('button',{name:'Takeaway'})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('button',{name:'Orders',exact:true})).toBeVisible();
  await expect(page.getByRole('region',{name:'Takeaway orders'})).toContainText('not switched on');
 });

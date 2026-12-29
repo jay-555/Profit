@@ -1,8 +1,8 @@
-<section class="pos-home">
+<section class="pos-home" [class.has-panel]="selected()">
   <section class="book-card active-bills" aria-labelledby="active-bills-heading">
     <div class="active-bills-heading">
-      <h2 id="active-bills-heading">Active bills</h2>
-      <button type="button" (click)="refresh()">Refresh bills</button>
+      <h2 id="active-bills-heading">Open orders</h2>
+      <button type="button" (click)="refresh()">Refresh</button>
     </div>
     <label>
       Find a bill
@@ -29,17 +29,17 @@
       <p class="book-note">Sample orders use the local simulated channel. This is not a live Swiggy or Zomato connection.</p>
     }
     @if(channelError()){<p role="alert">{{channelError()}}</p>}
-    @if(canReadBilling()){
-      <div class="bill-filters" role="group" aria-label="Bill status">
-        <button type="button" [attr.aria-pressed]="!paymentDue()" (click)="filter(false)">All active</button>
-        <button type="button" [attr.aria-pressed]="paymentDue()" (click)="filter(true)">To collect</button>
-      </div>
-    }
+    <div class="bill-filters" role="group" aria-label="Order status">
+      @for(item of stages(); track item.id){
+        <button type="button" [attr.aria-pressed]="stage()===item.id" (click)="stage.set(item.id)">{{item.label}} <span class="stage-count">{{item.count}}</span></button>
+      }
+    </div>
     @if(printNotice()){<p role="status">{{printNotice()}}</p>}
     @let result=current();
-    @if(result?.failed){<p role="alert">Active bills could not be loaded. Refresh bills to try again.</p>}
-    @else if(!result?.page){<p role="status">Loading active bills…</p>}
+    @if(result?.failed){<p role="alert">Orders could not be loaded. Press Refresh to try again.</p>}
+    @else if(!result?.page){<p role="status">Loading orders…</p>}
     @else {
+      @if(visibleRows().length){<div class="bill-cols" aria-hidden="true"><span>Order</span><span>Status</span><span>Amount</span><span></span></div>}
       <ul class="bill-list">
         @for(row of visibleRows();track row.id){
           <li class="active-bill" [class.selected]="selected()?.id===row.id" [attr.data-type]="row.type" [attr.data-channel]="row.channel || null">
@@ -72,19 +72,16 @@
             }
           </li>
         } @empty {
-          <li>{{query() || paymentDue() || typeFilter()!=='all' ? 'No active bills match this search.' : 'There are no active bills for this outlet.'}}</li>
+          <li>{{query() || stage()!=='all' || typeFilter()!=='all' ? 'No open orders match.' : 'There are no open orders for this outlet.'}}</li>
         }
       </ul>
-      @if(canGoBack() || result!.page!.nextCursor){
-        <div class="bill-filters" aria-label="Active bill pages">
-          <button type="button" [disabled]="!canGoBack()" (click)="previous()">Previous</button>
-          <button type="button" [disabled]="!result!.page!.nextCursor" (click)="next()">Next</button>
-        </div>
-      }
+      @if(cutShort()){<p class="book-note">Only the latest orders are shown. Search to find an older one.</p>}
     }
     <p class="book-note"><a routerLink="/reports/shift-close">Shift close and settled bills</a> · <a routerLink="/billing/history">Invoice history</a> · <a routerLink="/billing/dues">Due Amount</a></p>
   </section>
+  @if(selected()){
   <aside class="bill-panel" aria-label="Selected bill">
+    <button type="button" class="bill-link bill-close" (click)="closePanel()">Close ✕</button>
     @if(selected(); as row){
       @if(selectedChannel(); as channelOrder){
         @if(channelOrder.status==='received'){
@@ -225,10 +222,9 @@
         </section>
       }
       }
-    } @else {
-      <p class="bill-empty">Select a bill to see its items, or start a new order.</p>
     }
   </aside>
+  }
 </section>
 @if(printOrder();as order){
   @if(billScope();as sc){

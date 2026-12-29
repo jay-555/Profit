@@ -1,18 +1,18 @@
-@if(scope() && serviceMode()==='new' && canOrder()){<app-ticket />}@else{
-<section class="pos-page">
- <header class="pos-header"><div><p class="book-note">OPERATIONS · POS</p><h1 class="book-title">Point of Sale</h1></div></header>
+<section class="pos-page" [class.ordering]="ordering()">
+ <header class="pos-header">
+  <div class="pos-title"><h1 class="book-title">{{serviceMode()==='bills' ? 'Orders' : 'Point of Sale'}}</h1>@if(scope()){<small>{{outlets.selected()?.name}}</small>}</div>
+  @if(scope()){
+  <div class="pos-actions">
+    @if(serviceMode()!=='bills'){<button type="button" class="pos-orders" (click)="show('bills')">Orders</button>}
+    @if(!ordering() && canOrder()){<button type="button" class="pos-orders pos-new" (click)="show('new')">+ New order</button>}
+  </div>
+  }
+ </header>
  @if(!allowed()){<p role="alert">POS access is unavailable.</p>}
  @else if(!scope()){<section class="book-card"><h2>{{outlets.loading()?'Loading outlet…':'Select an outlet'}}</h2><p>Choose an accessible outlet using the restaurant header.</p>@if(outlets.error()){<p role="alert">{{outlets.error()}}</p>}</section>}
+ @else if(ordering()){<app-ticket />}
  @else{
- <div class="pos-context book-card">
-  <div><small>Active outlet</small><strong>{{outlets.selected()?.name}}</strong></div>
-  <div class="mode" role="group" aria-label="Service mode">
-    @if(canOrder()){<button type="button" [attr.aria-pressed]="false" (click)="show('new')">New order</button>}
-    <button type="button" [attr.aria-pressed]="serviceMode()==='dine-in'" (click)="openFloor()">Dine-in</button>
-    <button type="button" [attr.aria-pressed]="serviceMode()==='takeaway' || serviceMode()==='new'" (click)="show('takeaway')">Takeaway</button>
-    <button type="button" [attr.aria-pressed]="serviceMode()==='delivery'" (click)="show('delivery')">Delivery</button>
-    <button type="button" [attr.aria-pressed]="serviceMode()==='bills'" (click)="show('bills')">Active bills</button>
-  </div>
+ <div class="pos-context" [class.book-card]="serviceMode()!=='bills'">
   @if(diningScope();as ctx){
     @if(serviceMode()==='bills'){
       <app-active-bills [scope]="ctx" [userId]="userId()" [canReadBilling]="canReadBilling()" [canFindCustomers]="canReadCustomer()"
@@ -22,6 +22,12 @@
     }@else{@if(userId();as uid){<app-takeaway-panel [scope]="ctx" [userId]="uid" [canOpen]="canOpen()" [canCustomer]="canCustomer()" />}}
   }
  </div>
+ @if(serviceMode()==='bills'){
+ <div class="pos-views" role="group" aria-label="Other order views">
+  <button type="button" (click)="openFloor()">Dine-in floor</button>
+  <button type="button" (click)="show('takeaway')">Takeaway tokens</button>
+  <button type="button" (click)="show('delivery')">Delivery orders</button>
+ </div>
+ }
  }
 </section>
-}

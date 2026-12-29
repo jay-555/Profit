@@ -28,7 +28,7 @@ test('POS creates and reopens server-backed draft with effective prices',async({
  const f=await installOrders(context);
  await page.setViewportSize({width:1440,height:900});
  await page.goto('/pos?mode=bills');
- await expect(page.getByText('There are no active bills for this outlet.')).toBeVisible();
+ await expect(page.getByText('There are no open orders for this outlet.')).toBeVisible();
  await openPosSession(page);
  await expect(page).toHaveURL(/\/ticket\/session\//);
  await page.getByRole('button',{name:'Paneer'}).click();
@@ -39,9 +39,9 @@ test('POS creates and reopens server-backed draft with effective prices',async({
  await expect(page.getByText('KOT #1')).toBeVisible();
  await page.goto('/pos?mode=bills');
  await page.getByLabel('Find a bill').fill('no match');
- await expect(page.getByText('No active bills match this search.')).toBeVisible();
+ await expect(page.getByText('No open orders match.')).toBeVisible();
  await page.getByLabel('Find a bill').fill('T1');
- await expect(page.getByRole('region',{name:'Active bills'})).toContainText('₹250');
+ await expect(page.getByRole('region',{name:'Open orders'})).toContainText('₹250');
  await page.getByRole('link',{name:'Open bill'}).click();
  await expect(page).toHaveURL(/\/ticket\/session\//);
  await expect(page.getByRole('dialog',{name:/Bill/})).toBeVisible();
@@ -55,7 +55,8 @@ test('permitted custom role opens a running table ticket from the floor on mobil
  const f=await installDining(context,{role:'cashier_demo',permissions:['tenant:read','tables:read','orders:read','menu:read']});
  await page.setViewportSize({width:360,height:800});
  await page.goto('/pos');
- await page.getByRole('button',{name:'Dine-in',exact:true}).click();
+ await page.getByRole('button',{name:'Orders',exact:true}).click();
+ await page.getByRole('button',{name:'Dine-in floor'}).click();
  await expect(page).toHaveURL(/\/live-tables/);
  await expect(page.getByRole('link',{name:'Open table T2'})).toHaveAttribute('href',/\/ticket\/session\/50000000-0000-0000-0000-000000000002/);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
@@ -292,7 +293,7 @@ test('POS dine-in session billing requests a visit invoice after serve',async({c
 test('Active bills opens the ticket bill dialog',async({context,page})=>{
  const f=await installOrders(context,{sessionBilling:true});
  await page.goto('/pos?mode=bills');
- await expect(page.getByRole('heading',{name:'Active bills'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Open orders'})).toBeVisible();
  await page.getByRole('link',{name:'Open bill'}).click();
  await expect(page).toHaveURL(/\/ticket\/session\//);
  await expect(page.getByRole('dialog',{name:/Bill/})).toBeVisible();
@@ -379,4 +380,22 @@ test('settles from Active bills without leaving the page',async({context,page})=
  await expect(page.getByText(/T1: bill settled\./)).toBeVisible();
  await expect(page).toHaveURL(/\/pos/);
  expect(f.paymentAttempts).toHaveLength(1);
+});
+test('a new order keeps the POS header above the order screen',async({context,page})=>{
+ await installOrders(context);
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto('/pos');
+ await expect(page.getByRole('heading',{level:1,name:'Point of Sale'})).toBeVisible();
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await expect(page.locator('.tk-total')).toContainText('₹125');
+ await expect(page.getByRole('button',{name:'Note for Paneer'})).toBeVisible();
+ await page.setViewportSize({width:360,height:800});
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+ await page.getByRole('button',{name:'View order ›'}).click();
+ await expect(page.getByRole('complementary',{name:'Table ticket'}).getByRole('button',{name:'Note for the whole order'})).toBeVisible();
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'Orders',exact:true}).click();
+ await expect(page).toHaveURL(/mode=bills/);
+ await expect(page.getByRole('group',{name:'Other order views'}).getByRole('button',{name:'Takeaway tokens'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'+ New order'})).toBeVisible();
 });

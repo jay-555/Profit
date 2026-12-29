@@ -42,6 +42,15 @@ describe('Point of Sale', () => {
     expect((fixture.nativeElement as HTMLElement).querySelector('app-ticket')).not.toBeNull();
   });
 
+  it('keeps the page header on a new order, with Orders in place of the mode strip', () => {
+    create(undefined, true);
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('.pos-header h1')?.textContent).toContain('Point of Sale');
+    expect(host.querySelector('.pos-views')).toBeNull();
+    expect(host.querySelector('.pos-orders')?.textContent?.trim()).toBe('Orders');
+    expect(host.querySelector('app-ticket')).not.toBeNull();
+  });
+
   it('shows the takeaway list to someone who cannot send to the kitchen', () => {
     create();
     const host = fixture.nativeElement as HTMLElement;
@@ -62,22 +71,27 @@ describe('Point of Sale', () => {
     expect(host.textContent).not.toContain('Open table');
   });
 
-  it('opens the floor when Dine-in is tapped', () => {
+  const press = (label: string) => {
+    const button = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(b => b.textContent?.trim() === label)!;
+    button.click();
+    fixture.detectChanges();
+  };
+
+  it('opens the floor from the Orders view', () => {
     create();
+    press('Orders');
     (router.navigateByUrl as jasmine.Spy).calls.reset();
-    const dineIn = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.mode button')).find(b => b.textContent?.trim() === 'Dine-in') as HTMLButtonElement;
-    dineIn.click();
+    press('Dine-in floor');
     expect(router.navigateByUrl).toHaveBeenCalledWith('/live-tables', { replaceUrl: true });
   });
 
-  it('shows the active bills list when Active bills is tapped', () => {
+  it('shows the open orders list when Orders is tapped', () => {
     create();
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('app-active-bills')).toBeNull();
-    const bills = Array.from(host.querySelectorAll('.mode button')).find(b => b.textContent?.trim() === 'Active bills') as HTMLButtonElement;
-    bills.click();
-    fixture.detectChanges();
+    press('Orders');
     expect(host.querySelector('app-active-bills')).not.toBeNull();
     expect(host.querySelector('app-takeaway-panel')).toBeNull();
+    expect(host.querySelector('.pos-header h1')?.textContent).toContain('Orders');
   });
 });

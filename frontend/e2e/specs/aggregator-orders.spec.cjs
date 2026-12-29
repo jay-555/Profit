@@ -59,11 +59,11 @@ test('aggregator order appears in the queue with channel, alert, accept and unma
   }});
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/pos?mode=bills');
-  await expect(page.getByRole('heading',{name:'Active bills'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Open orders'})).toBeVisible();
   await page.getByRole('button',{name:'Receive sample Swiggy order'}).click();
   await expect(page.getByRole('alert').filter({hasText:'New Swiggy order SW-1001'})).toBeVisible();
-  await expect(page.getByRole('region',{name:'Active bills'})).toContainText('Swiggy');
-  await expect(page.getByRole('region',{name:'Active bills'})).toContainText('SW-1001');
+  await expect(page.getByRole('region',{name:'Open orders'})).toContainText('Swiggy');
+  await expect(page.getByRole('region',{name:'Open orders'})).toContainText('SW-1001');
   await page.screenshot({path:'/opt/cursor/artifacts/p4-01-aggregator-queue-alert.png',fullPage:true});
 
   await page.getByRole('button',{name:'Review order'}).click();
@@ -77,8 +77,8 @@ test('aggregator order appears in the queue with channel, alert, accept and unma
   await page.getByLabel('Map to a menu dish').selectOption(paneer.id);
   await expect(page.getByRole('button',{name:'Accept'})).toBeEnabled();
   await page.getByRole('button',{name:'Accept'}).click();
-  await expect(page.getByRole('region',{name:'Active bills'})).toContainText('Swiggy');
-  await expect(page.getByRole('region',{name:'Active bills'})).toContainText('SW-1001');
+  await expect(page.getByRole('region',{name:'Open orders'})).toContainText('Swiggy');
+  await expect(page.getByRole('region',{name:'Open orders'})).toContainText('SW-1001');
   await expect(page.getByRole('button',{name:'Ready for pickup'})).toBeVisible();
 });
 

@@ -6,7 +6,7 @@ test('delivery: customer, address, kitchen, bill, payment and close',async({cont
  const f=await installOrders(context,{delivery:true});
  await page.setViewportSize({width:1440,height:900});
  await page.goto('/pos?mode=delivery');
- await expect(page.getByRole('group',{name:'Service mode'}).getByRole('button',{name:'Delivery'})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('button',{name:'Orders',exact:true})).toBeVisible();
  const deliveries=page.getByRole('region',{name:'Delivery orders'});
  await expect(deliveries).toContainText('No open deliveries');
  await deliveries.getByLabel('Customer phone').fill('9876543210');
@@ -57,9 +57,9 @@ test('Active bills can filter Delivery',async({context,page})=>{
  await expect(page.getByText('KOT #1')).toBeVisible();
  await page.goto('/pos?mode=bills');
  await page.getByRole('group',{name:'Order type'}).getByRole('button',{name:'Delivery'}).click();
- await expect(page.getByRole('region',{name:'Active bills'})).toContainText('Delivery 1');
- await expect(page.getByRole('region',{name:'Active bills'})).toContainText('Asha Verma');
- await expect(page.getByRole('region',{name:'Active bills'})).not.toContainText('T1');
+ await expect(page.getByRole('region',{name:'Open orders'})).toContainText('Delivery 1');
+ await expect(page.getByRole('region',{name:'Open orders'})).toContainText('Asha Verma');
+ await expect(page.getByRole('region',{name:'Open orders'})).not.toContainText('T1');
  expect(f.deliveryOpenings).toHaveLength(1);
 });
 

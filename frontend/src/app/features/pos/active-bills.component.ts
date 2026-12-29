@@ -3,7 +3,7 @@ import { playAlertTone } from '../../shared/alert-tone';
 import { Component, computed, effect, inject, Injector, input, NgZone, OnDestroy, signal, untracked } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
-import { catchError, Subject, auditTime, firstValueFrom, map, of, startWith, switchMap, timer } from 'rxjs';
+import { catchError, Subject, auditTime, EMPTY, expand, firstValueFrom, map, of, reduce, take, startWith, switchMap, timer } from 'rxjs';
 import { ActiveBill, ActiveBillPage, OrderDetails, OrderHeader, OrderScope } from '../../core/models/order.models';
 import { KitchenTicket } from '../orders/kot-dispatch.component';
 import { OrdersService } from '../../core/tenant/orders.service';
@@ -22,6 +22,22 @@ const statuses: Record<string,string> = {
   paid: 'Paid', billing: 'Billing started', 'awaiting-accept': 'Waiting to accept',
   accepted: 'Accepted', 'ready_for_pickup': 'Ready for pickup'
 };
+
+type OrderStage = 'all' | 'not-sent' | 'in-kitchen' | 'ready' | 'served' | 'to-collect';
+const STAGES: readonly { id: OrderStage; label: string; states: readonly string[] | null }[] = [
+  { id: 'all', label: 'All active', states: null },
+  { id: 'not-sent', label: 'Not sent', states: ['draft'] },
+  { id: 'in-kitchen', label: 'In kitchen', states: ['awaiting-kitchen', 'in-kitchen'] },
+  { id: 'ready', label: 'Ready', states: ['ready'] },
+  { id: 'served', label: 'Served', states: ['served'] },
+  { id: 'to-collect', label: 'To collect', states: ['payment-due', 'partially-paid'] }
+];
+const inStage = (row: ActiveBill, stage: OrderStage) => {
+  const states = STAGES.find(item => item.id === stage)?.states;
+  return !states || states.includes(row.status);
+};
+/** 30 orders a page: far above what one outlet has open at once. */
+const MAX_PAGES = 20;
 
 @Component({
   selector: 'app-active-bills',
@@ -49,7 +65,9 @@ export class ActiveBillsComponent implements OnDestroy {
   private readonly auth = inject(AuthService);
   private readonly zone = inject(NgZone);
   readonly query = signal('');
-  readonly paymentDue = signal(false);
+  /** Where an open order has got to. Counted and filtered here, over every open order. */
+  readonly stage = signal<OrderStage>('all');
+  readonly paymentDue = computed(() => this.canReadBilling() && this.stage() === 'to-collect');
   readonly typeFilter = signal<'all' | 'dine-in' | 'takeaway' | 'delivery' | 'swiggy' | 'zomato'>('all');
   readonly channelOrders = signal<ChannelOrder[]>([]);
   readonly channelAlert = signal('');
@@ -73,7 +91,6 @@ export class ActiveBillsComponent implements OnDestroy {
   readonly customerPhone = signal('');
   readonly panelTool = signal<'move' | 'merge' | 'coupon' | null>(null);
   readonly canEditCustomer = computed(() => this.permissions.hasAllPermissions(['guests:read', 'guests:manage']));
-  private readonly cursors = signal<(string | null)[]>([null]);
   private readonly revision = signal(0);
   readonly canCancel = computed(() => this.permissions.hasPermission('orders:cancel'));
   readonly canCheckoutBill = computed(() => this.permissions.hasPermission('billing:checkout'));
@@ -115,13 +132,12 @@ export class ActiveBillsComponent implements OnDestroy {
   }
   ngOnDestroy() { this.panelGeneration++; this.changes.complete(); if (this.poll) clearInterval(this.poll); }
   private readonly request = computed(() => ({
-    scope: this.scope(), query: this.query().trim(), due: this.canReadBilling() && this.paymentDue(),
-    cursor: this.cursors().at(-1) ?? null, revision: this.revision()
+    scope: this.scope(), query: this.query().trim(), revision: this.revision()
   }));
   private readonly response = toSignal(toObservable(this.request).pipe(switchMap(request => timer(request.query ? 200 : 0).pipe(
     switchMap(() => this.changes.pipe(
       auditTime(100), startWith(undefined),
-      switchMap(() => this.orders.activeBills(request.scope, request.query, request.due, request.cursor).pipe(
+      switchMap(() => this.allOpen(request.scope, request.query).pipe(
         catchError(() => of(null))
       ))
     )),
@@ -138,7 +154,21 @@ export class ActiveBillsComponent implements OnDestroy {
     const result = this.response();
     return result?.request === this.request() ? result : null;
   });
-  readonly visibleRows = computed(() => {
+  /** The list as the server pages it, read to the end so the counts and filters miss nothing. */
+  private allOpen(scope: OrderScope, query: string) {
+    const read = (cursor: string | null) => this.orders.activeBills(scope, query, false, cursor).pipe(map(page => {
+      if (!page || !Array.isArray(page.rows) || (page.nextCursor !== null && typeof page.nextCursor !== 'string'))
+        throw new Error('Invalid active bills response');
+      return page;
+    }));
+    return read(null).pipe(
+      expand(page => page.nextCursor ? read(page.nextCursor) : EMPTY),
+      take(MAX_PAGES),
+      reduce((all, page): ActiveBillPage => ({ rows: [...all.rows, ...page.rows], nextCursor: page.nextCursor }),
+        { rows: [], nextCursor: null } as ActiveBillPage)
+    );
+  }
+  private readonly typedRows = computed(() => {
     const bills = this.current()?.page?.rows ?? [];
     const channels = this.channelOrders();
     const bySession = new Map(channels.filter(order => order.sessionId).map(order => [order.sessionId!, order]));
@@ -153,15 +183,27 @@ export class ActiveBillsComponent implements OnDestroy {
     if (type === 'swiggy' || type === 'zomato') return rows.filter(row => row.channel === type);
     return rows.filter(row => row.type === type);
   });
-  readonly selected = computed(() => this.visibleRows().find(row => row.id === this.selectedId()) ?? this.visibleRows()[0] ?? null);
-  readonly canGoBack = computed(() => this.cursors().length > 1);
+  readonly stages = computed(() => {
+    const rows = this.typedRows();
+    return STAGES.filter(stage => stage.id !== 'to-collect' || this.canReadBilling())
+      .map(stage => ({ ...stage, count: rows.filter(row => inStage(row, stage.id)).length }));
+  });
+  readonly visibleRows = computed(() => {
+    const stage = this.paymentDue() ? 'to-collect' : this.stage() === 'to-collect' ? 'all' : this.stage();
+    return this.typedRows().filter(row => inStage(row, stage));
+  });
+  /** An accepted Swiggy or Zomato order becomes a bill row with a new id, so it is found by the channel's too. */
+  readonly selected = computed(() => this.visibleRows().find(row => row.id === this.selectedId() || row.channelOrderId === this.selectedId()) ?? null);
+  /** Only true past the page limit, which no outlet should reach. */
+  readonly cutShort = computed(() => !!this.current()?.page?.nextCursor);
   readonly hasDraft = computed(() => this.rounds().some(round => round.order.status === 'draft'));
   readonly panelSubtotal = computed(() => this.rounds().reduce((sum, round) => sum + (round.details?.subtotal ?? 0), 0));
 
-  search(query: string) { this.cursors.set([null]); this.query.set(query); }
-  filter(due: boolean) { this.cursors.set([null]); this.paymentDue.set(due); }
+  search(query: string) { this.query.set(query); }
+  filter(due: boolean) { this.stage.set(due ? 'to-collect' : 'all'); }
+  closePanel() { this.selectedId.set(null); }
   filterType(type: 'all' | 'dine-in' | 'takeaway' | 'delivery' | 'swiggy' | 'zomato') { this.typeFilter.set(type); }
-  refresh() { this.cursors.set([null]); this.revision.update(value => value + 1); void this.loadChannels(); }
+  refresh() { this.revision.update(value => value + 1); void this.loadChannels(); }
   channelLabel(channel: string | null | undefined) { return channel === 'zomato' ? 'Zomato' : channel === 'swiggy' ? 'Swiggy' : ''; }
   pendingRow(order: ChannelOrder): ActiveBill {
     return {
@@ -262,11 +304,6 @@ export class ActiveBillsComponent implements OnDestroy {
       this.menuChoices.set((Array.isArray(items) ? items : []).filter(item => !item.archivedAt && item.isAvailable !== false).map(item => ({ id: item.id, name: item.name })));
     } catch { this.menuChoices.set([]); }
   }
-  next() {
-    const cursor = this.current()?.page?.nextCursor;
-    if (cursor) this.cursors.update(pages => [...pages, cursor]);
-  }
-  previous() { if (this.canGoBack()) this.cursors.update(pages => pages.slice(0, -1)); }
   progress(row: ActiveBill) {
     // Older APIs combined ready and served. Only an explicitly served row is unambiguous.
     if (row.servedCount == null) return row.status === 'served' && row.sentCount ? row.sentCount + ' served' : '';

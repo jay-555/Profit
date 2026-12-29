@@ -1,4 +1,15 @@
 :host { display: block; min-width: 0; }
+.pos-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pos-new { background: var(--accent-primary) !important; border-color: var(--accent-primary) !important; color: var(--ink-inverse, #fff) !important; }
+.pos-views { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.pos-views button { min-height: 44px; padding: 0 14px; border: 1px solid var(--border-hairline); border-radius: var(--radius-md); background: var(--bg-surface); color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer; }
+.pos-header { min-width: 0; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 10px; }
+.pos-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; min-width: 0; }
+.pos-title h1 { margin: 0; }
+.pos-title small { color: var(--ink-secondary); font-weight: 600; overflow-wrap: anywhere; }
+.pos-orders { min-height: 44px; padding: 0 20px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-surface); color: var(--ink-primary); font: inherit; font-weight: 650; cursor: pointer; }
+/* The order screen sits under the header and brings its own side padding. */
+.pos-page.ordering .pos-header { margin-bottom: 0; padding: 0 12px; }
 .pos-header .book-actions { display: flex; flex-wrap: wrap; }
 .new-order {
   width: 100%; min-height: 64px; margin: 0 0 16px; border: 0; border-radius: 14px;
@@ -29,28 +40,3 @@
 .pos-context > div:first-child small { color: var(--ink-secondary); font-size: 12px; font-weight: 600; }
 .pos-context label { display: grid; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--ink-secondary); }
 .pos-context .desk-input { max-width: none; width: min(100%, 28rem); }
-.mode {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
-  gap: 4px;
-  padding: 4px;
-  border-radius: var(--radius-md);
-  background: var(--bg-muted);
-}
-.mode button {
-  min-height: 44px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-secondary);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 650;
-  cursor: pointer;
-}
-.mode button[aria-pressed="true"] {
-  background: var(--bg-elevated);
-  color: var(--ink-primary);
-  box-shadow: 0 1px 2px rgb(25 23 20 / 8%);
-}
-.mode button:disabled { opacity: 0.55; cursor: not-allowed; }
