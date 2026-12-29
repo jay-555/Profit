@@ -123,6 +123,15 @@ public sealed class ShiftCloseRepository(IConfiguration configuration) : IShiftC
                 await tx.RollbackAsync("shift_corrections", ct);
                 correctionsReady = false;
             }
+            await using (var cmd = Sql(c, tx, tenant, outlet, $"""
+                SELECT subtotal_minor, bill_number || ' · ' || COALESCE(policy_snapshot->'SessionInvoice'->'Discount'->>'Reason', '')
+                FROM public.restaurant_bills
+                WHERE tenant_id=@tenant AND outlet_id=@outlet AND status='paid' AND superseded_at IS NULL
+                  AND {BillingRepository.ComplimentarySql} AND issued_at>=@start AND issued_at<@end
+                ORDER BY issued_at, id
+                """, ("start", start), ("end", end)))
+            await using (var reader = await cmd.ExecuteReaderAsync(ct))
+                while (await reader.ReadAsync(ct)) adjustments.Add(("complimentary", reader.GetInt64(0), reader.GetString(1)));
             await tx.CommitAsync(ct);
             return new(200, ShiftCloseCalculator.Calculate(payments, cashCountedMinor, adjustments, open, items, correctionsReady,refunds,cashRefunds,tips,chargedTips));
         }

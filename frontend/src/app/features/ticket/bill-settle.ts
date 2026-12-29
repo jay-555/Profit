@@ -13,6 +13,8 @@ export interface BillView {
   billNumber: string | null; issuedAt: string | null; couponCode: string | null;
   /** "Coupon SAVE10", "VIP discount", "Loyalty points (120 used)" or "Discount". */
   discountLabel: string;
+  /** The bill was given free. */
+  complimentary?: boolean;
 }
 
 interface SourceLine {
@@ -25,7 +27,7 @@ const TAX_CODES = ['CGST', 'SGST', 'IGST'];
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 /** Builds what the bill screen shows. Tax is split by code and rate (CGST 2.5%, SGST 2.5%) when the lines carry it. */
-export function billView(lines: SourceLine[], totals: SourceTotals, billNumber: string | null = null, issuedAt: string | null = null, couponCode: string | null = null, tagName: string | null = null, pointsUsed: number | null = null): BillView {
+export function billView(lines: SourceLine[], totals: SourceTotals, billNumber: string | null = null, issuedAt: string | null = null, couponCode: string | null = null, tagName: string | null = null, pointsUsed: number | null = null, complimentary = false): BillView {
   const taxes = new Map<string, number>();
   for (const l of lines) for (const t of l.taxComponents ?? []) {
     const code = typeof t.code === 'number' ? TAX_CODES[t.code] ?? 'GST' : t.code;
@@ -45,7 +47,8 @@ export function billView(lines: SourceLine[], totals: SourceTotals, billNumber: 
     // Only trust the split when it adds up to the bill's tax; otherwise show one GST line.
     taxes: split.length && split.reduce((s, t) => s + t.amountMinor, 0) === taxMinor ? split : [{ label: 'GST', amountMinor: taxMinor }],
     taxMinor, roundingMinor: n(totals.roundingMinor), totalMinor: n(totals.totalMinor), billNumber, issuedAt,
-    couponCode: couponCode?.trim() || null, discountLabel: discountLabel(couponCode?.trim(), tagName?.trim(), pointsUsed),
+    couponCode: couponCode?.trim() || null, discountLabel: discountLabel(couponCode?.trim(), tagName?.trim(), pointsUsed, complimentary),
+    ...(complimentary ? { complimentary } : {}),
   };
 }
 

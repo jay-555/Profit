@@ -1,4 +1,4 @@
-import { Receipt, ReceiptLayout } from './bill-receipt.component';
+import { Receipt, ReceiptLayout, validReceipt } from './bill-receipt.component';
 import { renderBill, writeReceipt } from './receipt-print';
 
 describe('Printed bill', () => {
@@ -18,6 +18,20 @@ describe('Printed bill', () => {
     ...extra,
   });
   const text = (r: Receipt) => renderBill(document, r, r.paperWidth).textContent!;
+
+  it('prints a free bill as Complimentary, with no tax and nothing to pay', () => {
+    const r = receipt({}, { paidMinor: 0, payments: [] });
+    const [line] = r.bill.lines;
+    r.bill = { ...r.bill, complimentary: 'guest_complaint', totals: { subtotalMinor: 50000, discountMinor: 50000, serviceMinor: 0, taxableMinor: 0, taxMinor: 0, roundingMinor: 0, totalMinor: 0 },
+      lines: [{ ...line, taxableMinor: 0, taxMinor: 0, totalMinor: 0, taxComponents: line.taxComponents.map(c => ({ ...c, amountMinor: 0 })) }] };
+    expect(validReceipt(r, 'b', 0)).toBeTrue();
+    expect(text(r)).toContain('Complimentary-500.00');
+    expect(text(r)).toContain('TOTAL₹0.00');
+    expect(text(r)).toContain('StatusComplimentary');
+    expect(text(r)).not.toContain('GST 2.5%');
+    // Why it was free is for the restaurant, not the guest.
+    expect(text(r)).not.toContain('complaint');
+  });
 
   it('prints the HSN code when the dish has one, and packing even when add-ons are hidden', () => {
     const r = receipt({ showModifiers: false });

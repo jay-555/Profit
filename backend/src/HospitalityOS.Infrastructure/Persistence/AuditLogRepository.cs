@@ -101,12 +101,12 @@ public sealed class AuditLogRepository(IDbConnectionFactory db) : IAuditLogRepos
                 count(*) FILTER (WHERE e.action IN ('item.cancelled', 'order.cancelled')),
                 count(*) FILTER (WHERE e.action = 'bill.discounted'),
                 COALESCE(sum((e.details->>'discountMinor')::bigint) FILTER (WHERE e.action = 'bill.discounted'), 0)::bigint,
-                count(*) FILTER (WHERE e.action IN ('refund.requested', 'void.requested', 'comp.requested')),
-                COALESCE(sum((e.details->>'amountMinor')::bigint) FILTER (WHERE e.action IN ('refund.requested', 'void.requested', 'comp.requested')), 0)::bigint,
+                count(*) FILTER (WHERE e.action IN ('refund.requested', 'void.requested', 'comp.requested', 'bill.complimentary')),
+                COALESCE(sum(COALESCE(e.details->>'amountMinor', e.details->>'valueMinor')::bigint) FILTER (WHERE e.action IN ('refund.requested', 'void.requested', 'comp.requested', 'bill.complimentary')), 0)::bigint,
                 count(*) FILTER (WHERE e.action IN ('bill.reprinted', 'kitchen_ticket.reprinted'))
             FROM hospitality_private.audit_event e
             WHERE {string.Join(" AND ", where)} AND e.actor_id IS NOT NULL
-              AND e.action IN ('item.cancelled', 'order.cancelled', 'bill.discounted', 'refund.requested', 'void.requested', 'comp.requested',
+              AND e.action IN ('item.cancelled', 'order.cancelled', 'bill.discounted', 'refund.requested', 'void.requested', 'comp.requested', 'bill.complimentary',
                   'bill.reprinted', 'kitchen_ticket.reprinted')
             GROUP BY e.actor_id ORDER BY count(*) DESC, 2, 1 LIMIT 50
             """;

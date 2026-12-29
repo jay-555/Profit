@@ -1,3 +1,4 @@
+import { freeReason } from '../ticket/free-bill.component';
 import { paymentCodeLabel } from '../orders/payment-labels';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { CurrencyPipe } from '@angular/common';
@@ -19,6 +20,7 @@ export interface PaymentMethodRow { method: string; count: number; amountMinor: 
 export interface CorrectionKindRow { kind: string; count: number; amountMinor: number; }
 export interface WaiterSalesRow { name: string; count: number; amountMinor: number; }
 export interface ChannelSalesRow { name: string; count: number; amountMinor: number; }
+export interface FreeBillRow { reason: string; count: number; worthMinor: number; }
 export interface TagDiscountRow { name: string; count: number; amountMinor: number; }
 export interface SalesReport {
   from: string; to: string; outletId: string;
@@ -34,6 +36,8 @@ export interface SalesReport {
   channels: ChannelSalesRow[];
   /** The part of the discounts that customers got from a tag. Missing on an older server. */
   tagDiscounts?: TagDiscountRow[];
+  /** Bills given free, by reason. Not part of the discounts. Missing on an older server. */
+  freeBills?: FreeBillRow[];
   pointsDiscountCount?: number;
   pointsDiscountMinor?: number;
 }
@@ -105,6 +109,7 @@ export function reportCsv(tab: ReportTab, report: SalesReport): string {
     ['Discount', report.discountedBillCount, rupees(report.discountMinor)].map(csvCell).join(','),
     ...(report.tagDiscounts ?? []).map(r => ['Of which ' + r.name + ' customers', r.count, rupees(r.amountMinor)].map(csvCell).join(',')),
     ...(report.pointsDiscountMinor ? [['Of which loyalty points', report.pointsDiscountCount ?? 0, rupees(report.pointsDiscountMinor)].map(csvCell).join(',')] : []),
+    ...(report.freeBills ?? []).map(r => ['Free bill: ' + freeReason(r.reason), r.count, rupees(r.worthMinor)].map(csvCell).join(',')),
     ...report.corrections.map(r => [r.kind, r.count, rupees(r.amountMinor)].map(csvCell).join(','))
   ];
   return ['Kind,Count,Amount', ...rows].join('\n');
@@ -264,11 +269,15 @@ export function validSalesReport(report: SalesReport | null | undefined): report
             @if (data.pointsDiscountMinor) {
               <tr><td>Of which loyalty points</td><td>{{ data.pointsDiscountCount }}</td><td>{{ data.pointsDiscountMinor / 100 | currency:'INR' }}</td></tr>
             }
+            @for (row of data.freeBills ?? []; track row.reason) {
+              <tr><td>Free bill: {{ freeReason(row.reason) }}</td><td>{{ row.count }}</td><td>{{ row.worthMinor / 100 | currency:'INR' }}</td></tr>
+            }
             @for (row of data.corrections; track row.kind) {
               <tr><td>{{ row.kind }}</td><td>{{ row.count }}</td><td>{{ row.amountMinor / 100 | currency:'INR' }}</td></tr>
             }
           </tbody>
         </table>
+        @if (data.freeBills?.length) { <p>A free bill shows what the food was worth before tax. No money or tax was taken, and it is not counted in Discount.</p> }
         @if (!data.correctionsReady) { <p role="status">Void, comp and refund totals are unavailable until the correction records are installed.</p> }
         @if (data.correctionsReady && !data.corrections.length) { <p role="status">No approved voids, comps or refunds in this date range.</p> }
       }
@@ -332,6 +341,7 @@ export class SalesReportsComponent {
   readonly currentTabLabel = computed(() => this.tabs.find(entry => entry.id === this.tab())?.label ?? 'Reports');
   readonly itemLabel = itemLabel;
   readonly methodLabel = methodLabel;
+  readonly freeReason = freeReason;
   readonly rateLabel = rateLabel;
 
   constructor() { void this.load(); }

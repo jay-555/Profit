@@ -24,7 +24,7 @@ public sealed partial class BillingRepository
             return null;
         return new(id, null, null, number, invoice.Currency, "issued", 0, invoice.CalculationVersion,
             invoice.Totals, invoice.Lines.Select(l => l.Line with { SourceOrderId = l.OrderId }).ToArray(),
-            actor, at, invoice.SessionId, invoice.Coverage, invoice.CouponCode, invoice.CustomerTagName, invoice.PointsUsed);
+            actor, at, invoice.SessionId, invoice.Coverage, invoice.CouponCode, invoice.CustomerTagName, invoice.PointsUsed, invoice.Complimentary);
     }
 
     public Task<BillingResult<HistoricalBillPage>> HistoryAsync(BillingScope scope,string? number,DateTimeOffset? from,DateTimeOffset? to,string? status,int offset,int limit,CancellationToken ct,string? customerPhone=null)
@@ -46,7 +46,8 @@ public sealed partial class BillingRepository
                         WHERE c.bill_id=b.id AND x.status<>'completed') THEN 'confirmed' ELSE 'completed' END),
                     s.closed_at IS NOT NULL,b.session_id,
                     -- Read through to_jsonb so history keeps working on a database without crm_customer_entry.sql.
-                    to_jsonb(b)->>'customer_name',right(to_jsonb(b)->>'customer_phone',4)
+                    to_jsonb(b)->>'customer_name',right(to_jsonb(b)->>'customer_phone',4),
+                    b.policy_snapshot->'SessionInvoice'->>'Complimentary' IS NOT NULL,to_jsonb(b)->>'superseded_at' IS NOT NULL
                 FROM public.restaurant_bills b
                 LEFT JOIN public.restaurant_orders o ON o.id=b.order_id AND o.tenant_id=b.tenant_id AND o.outlet_id=b.outlet_id
                 JOIN public.dining_sessions s ON s.id=COALESCE(b.session_id,o.session_id) AND s.tenant_id=b.tenant_id AND s.outlet_id=b.outlet_id
@@ -67,7 +68,7 @@ public sealed partial class BillingRepository
             var rows=new List<HistoricalBill>();
             await using var rd=await cmd.ExecuteReaderAsync(ct);
             while(await rd.ReadAsync(ct)) rows.Add(new(rd.GetGuid(0),rd.IsDBNull(1)?null:rd.GetGuid(1),rd.GetString(2),rd.GetString(3),rd.GetString(4),rd.GetInt64(5),rd.GetFieldValue<DateTimeOffset>(6),rd.GetString(7),rd.GetBoolean(8),rd.IsDBNull(9)?null:rd.GetGuid(9),
-                rd.IsDBNull(10)?null:rd.GetString(10),rd.IsDBNull(11)?null:"••••"+rd.GetString(11)));
+                rd.IsDBNull(10)?null:rd.GetString(10),rd.IsDBNull(11)?null:"••••"+rd.GetString(11),rd.GetBoolean(12),rd.GetBoolean(13)));
             return new(BillingOutcome.Success,new(rows.Take(limit).ToArray(),offset,limit,rows.Count>limit));
         },ct);
     }

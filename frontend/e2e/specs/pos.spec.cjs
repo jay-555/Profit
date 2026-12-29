@@ -644,6 +644,63 @@ test('part payment is taken inside the order panel',async({context,page})=>{
  await expect.poll(()=>f.paymentAttempts.length).toBe(1);
  expect(f.paymentAttempts[0]).toMatchObject({method:'upi',amountMinor:5000});
 });
+// Opens table T1, sends one Paneer and has the kitchen serve it.
+async function servedTable(page){
+ await page.setViewportSize({width:1366,height:800});
+ await page.goto('/pos?mode=bills');
+ await openPosSession(page);
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await page.getByRole('button',{name:'KOT',exact:true}).click();
+ await expect(page.getByText('KOT #1')).toBeVisible();
+}
+test('a cashier gives a served table a free bill with a manager approval',async({context,page})=>{
+ const f=await installOrders(context,{staff:{role:'cashier',permissions:['tenant:read','tables:read','tables:manage','orders:read','orders:create','orders:update','kot:read','kot:create','kot:update_status','menu:read','billing:read','billing:checkout','payments:collect','billing:settle']}});
+ await quoteRoute(context);
+ await servedTable(page);
+ const options=page.getByRole('group',{name:'Bill options'});
+ await expect(options.getByRole('button',{name:'Free bill'})).toBeDisabled();
+ await serveAll(page);
+ await options.getByRole('button',{name:'Free bill'}).click();
+ const panel=page.locator('.tk-settle'),make=panel.getByRole('button',{name:'Make bill free and close'});
+ await expect(panel).toContainText('Worth ₹125.00. The guest pays nothing and there is no tax.');
+ await expect(panel.locator('[data-pay]')).toHaveCount(0);
+ await expect(make).toBeDisabled();
+ await panel.getByRole('radio',{name:'Guest complaint'}).click();
+ await panel.getByLabel('Mobile number or employee ID').fill('EMP-1');
+ await panel.getByLabel('PIN').fill('111111');
+ await make.click();
+ await expect(panel.getByRole('alert')).toContainText('ID or PIN is not right');
+ await panel.getByLabel('PIN').fill('246810');
+ await make.click();
+ await expect(panel).toContainText('Free bill');
+ await expect(panel).toContainText('Nothing to collect');
+ await expect(page.locator('iframe[data-receipt-frame]').first().contentFrame().locator('.bill')).toContainText('Complimentary');
+ expect(f.freeAttempts).toHaveLength(2);
+ expect(f.freeAttempts[1]).toMatchObject({reasonCode:'guest_complaint',approverEmployeeId:'EMP-1'});
+ expect(f.freeAttempts[1].operationId).not.toBe(f.freeAttempts[0].operationId);
+ expect(f.billAttempts).toHaveLength(0);
+ expect(f.paymentAttempts).toHaveLength(0);
+});
+test('a printed bill is replaced by a free one',async({context,page})=>{
+ const f=await installOrders(context);
+ await quoteRoute(context);
+ await servedTable(page);
+ await serveAll(page);
+ await page.getByRole('button',{name:'Settle & Save'}).click();
+ const panel=page.locator('.tk-settle');
+ await panel.getByRole('button',{name:'Print the bill first'}).click();
+ await panel.locator('[data-action="print-bill"]').click();
+ await expect.poll(()=>f.billAttempts.length).toBe(1);
+ await expect(panel.locator('[data-action="reprint"]')).toBeVisible();
+ await page.getByRole('group',{name:'Bill options'}).getByRole('button',{name:'Free bill'}).click();
+ await panel.getByRole('radio',{name:'Other'}).click();
+ await panel.getByLabel('Note').fill('Chef tasting');
+ await panel.getByRole('button',{name:'Make bill free and close'}).click();
+ await expect(panel).toContainText('Nothing to collect');
+ await expect(panel).toContainText('TEST/000000002');
+ expect(f.freeAttempts).toEqual([expect.objectContaining({reasonCode:'other',note:'Chef tasting',billId:'91000000-0000-0000-0000-000000000001'})]);
+ expect(f.paymentAttempts).toHaveLength(0);
+});
 test('holds a new order on the device and resumes it',async({context,page})=>{
  const f=await installOrders(context);
  await page.setViewportSize({width:1440,height:900});

@@ -499,7 +499,7 @@
         @if (canSettleBill()) {
           <div class="tk-options" role="group" aria-label="Bill options">
             @for (o of billOptions; track o.id) {
-              <button type="button" [attr.data-option]="o.id" [disabled]="!optionsReady() || (o.id === 'part' && serveFirst())" [attr.aria-pressed]="settling() && billOption() === o.id" (click)="openOption(o.id)">{{ o.label }}</button>
+              <button type="button" [attr.data-option]="o.id" [disabled]="!optionsReady() || optionWaits(o.id)" [attr.aria-pressed]="settling() && billOption() === o.id" (click)="openOption(o.id)">{{ o.label }}</button>
             }
           </div>
           @if (!optionsReady()) { <p class="tk-muted tk-options-hint">Send the KOT to use these.</p> }

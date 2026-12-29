@@ -254,11 +254,13 @@ export class TicketComponent {
   readonly billOption = signal<BillOption | null>(null);
   private readonly settlePanel = viewChild<ElementRef<HTMLElement>>('settlePanel');
   readonly billOptions: readonly { id: BillOption; label: string }[] = [
-    { id: 'discount', label: 'Discount' }, { id: 'points', label: 'Points' }, { id: 'split', label: 'Split' }, { id: 'part', label: 'Part pay' }];
+    { id: 'discount', label: 'Discount' }, { id: 'points', label: 'Points' }, { id: 'split', label: 'Split' }, { id: 'part', label: 'Part pay' }, { id: 'free', label: 'Free bill' }];
+  /** No money is settled on a dine-in table before its food is served. */
+  optionWaits(option: BillOption) { return this.serveFirst() && (option === 'part' || option === 'free'); }
   /** These change a bill, so the dishes on screen have to be with the kitchen first. */
   readonly optionsReady = computed(() => !this.newOrder() && !this.store.cart().lines.length && !this.store.locked() && !!this.store.ticket()?.sessionOpen && !!this.store.ticket()?.rounds.length);
   openOption(option: BillOption) {
-    if (!this.optionsReady() || (option === 'part' && this.serveFirst())) return;
+    if (!this.optionsReady() || this.optionWaits(option)) return;
     const next = this.settleOpen() && this.billOption() === option ? null : option;
     if (!this.settleOpen()) this.openSettle();
     // A payment about to be taken by one tap is left to a tap once something else is opened.

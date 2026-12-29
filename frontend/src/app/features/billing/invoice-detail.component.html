@@ -9,7 +9,7 @@
  @if(current()?.loading){<p role="status">Loading invoice…</p>}
  @if(current()?.error){<p class="desk-alert is-error" role="alert">{{current()?.error}}</p>}
  @if(current()?.bill;as b){
- <h2>{{b.billNumber}}</h2><p>{{b.issuedAt|date:'dd MMM yyyy, h:mm a':'+0530'}} IST · <span class="bill-status" [attr.data-status]="b.status">{{ b.status === 'partially_paid' ? 'Partially paid' : b.status === 'paid' ? 'Paid' : 'Issued' }}</span></p>
+ <h2>{{b.billNumber}}</h2><p>{{b.issuedAt|date:'dd MMM yyyy, h:mm a':'+0530'}} IST · <span class="bill-status" [attr.data-status]="b.status">{{ b.complimentary ? 'Complimentary' : b.status === 'partially_paid' ? 'Partially paid' : b.status === 'paid' ? 'Paid' : 'Issued' }}</span></p>
  <h3>Invoice items</h3>
  @for(l of b.lines;track l.orderItemId){<article class="invoice-row"><div><strong>{{l.itemName}}</strong><small>{{l.quantity}} × {{l.unitMinor/100|currency:'INR'}}{{ l.hsnCode ? ' · HSN ' + l.hsnCode : '' }}</small></div><div>@for(t of l.taxComponents;track $index){<small>{{t.code}} {{t.rateBps/100}}% · {{t.amountMinor/100|currency:'INR'}}</small>}</div><strong>{{l.totalMinor/100|currency:'INR'}}</strong></article>}
  <app-bill-totals [totals]="b.totals" />

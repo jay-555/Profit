@@ -672,6 +672,10 @@ describe('Table ticket screen', () => {
     expect(fixture.componentInstance.billOption()).toBe('split');
     button('Split')!.click(); fixture.detectChanges();
     expect(fixture.componentInstance.billOption()).toBeNull();
+    button('Free bill')!.click(); fixture.detectChanges();
+    expect(fixture.componentInstance.billOption()).toBe('free');
+    button('Free bill')!.click(); fixture.detectChanges();
+    expect(fixture.componentInstance.billOption()).toBeNull();
     fixture.componentInstance.closeSettle(); fixture.detectChanges();
     expect(fixture.componentInstance.billOption()).toBeNull();
   });
@@ -682,6 +686,7 @@ describe('Table ticket screen', () => {
     expect(button('Print bill')).toBeTruthy();
     expect(button('Settle & Save')).toBeUndefined();
     expect((button('Part pay') as HTMLButtonElement).disabled).toBeTrue();
+    expect((button('Free bill') as HTMLButtonElement).disabled).toBeTrue();
     expect(fixture.nativeElement.querySelector('app-bill-summary').textContent).toContain('total only');
     expect(fixture.nativeElement.textContent).toContain('You can settle after the food is served.');
     button('Discount')!.click(); fixture.detectChanges();

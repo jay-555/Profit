@@ -21,7 +21,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  const posTakeawaySession='50000000-0000-0000-0000-000000000099';
  let posTakeaway=null;
  let order=null,items=[],ticket=null,dispatch=null;
- const dispatchAttempts=[],kitchenActions=[],billAttempts=[],billPreviews=[],paymentAttempts=[],settlementAttempts=[]; let bill=null,issuedRequest=null,hidePaymentOnce=false;
+ const freeAttempts=[],dispatchAttempts=[],kitchenActions=[],billAttempts=[],billPreviews=[],paymentAttempts=[],settlementAttempts=[]; let bill=null,issuedRequest=null,hidePaymentOnce=false;
  const ticketId='81000000-0000-0000-0000-000000000001',stationId='82000000-0000-0000-0000-000000000001';
  const mutations=[],events=[],createAttempts=[];
  const payments=[], requests=new Map();
@@ -130,10 +130,10 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     return send({items:row,offset:0,limit:20});
    }
    if(method==='GET'&&path===root+'/sessions/'+session+'/bill-request'){
-    if(bill&&bill.status==='paid')return send({status:'settled',revision:null,billId:bill.id});
-    if(bill)return send({status:'issued',revision:sessionRevision,billId:bill.id});
+    if(bill&&bill.status==='paid')return send({status:'settled',revision:null,billId:bill.id,freeBills:true});
+    if(bill)return send({status:'issued',revision:sessionRevision,billId:bill.id,freeBills:true});
     if(ticket&&ticket.status!=='served')return send({status:'waiting',revision:sessionRevision,billId:null});
-    return send({status:sessionRequest?'ready':'none',revision:sessionRequest?sessionRevision:null,billId:null});
+    return send({status:sessionRequest?'ready':'none',revision:sessionRequest?sessionRevision:null,billId:null,freeBills:true});
    }
    if(method==='GET'&&path===root+'/sessions/'+session+'/estimate')
     return send({sessionId:session,currency:'INR',issued:!!bill,asOf:new Date().toISOString(),revision:sessionRevision,calculationVersion:'checkout-discounts-v1',draftSubtotalMinor:0,confirmedPayableMinor:sessionTotals().totals.totalMinor});
@@ -159,6 +159,20 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
     if(order)order={...order,status:'completed',version:order.version+1};
     if(loseBill){loseBill=false;await route.abort();return true;}
     return send({requestId:sessionRequest,revision:sessionRevision,previewFingerprint:'b'.repeat(64),totals:snap.totals,lines:snap.lines.map(line=>({orderId:order.id,line})),billId:bill.id,billNumber:bill.billNumber,issuedAt:bill.issuedAt},201);
+   }
+   // A free bill: everything taken off, no tax, closed in the same call. Someone who may not cancel orders needs a manager.
+   if(method==='POST'&&path===root+'/sessions/'+session+'/complimentary'){
+    const body=route.request().postDataJSON();freeAttempts.push(body);
+    if(!permissions.includes('orders:cancel')&&body.approverPin!=='246810')return send({code:body.approverPin?'approval_invalid':'approval_required'},403);
+    if(bill?bill.id!==body.billId||payments.length:!sessionRequest||body.requestId!==sessionRequest||body.expectedRevision!==sessionRevision)return send({code:'stale_request'},409);
+    const snap=sessionTotals(),replaced=!!bill;
+    const lines=snap.lines.map(l=>({...l,billDiscountMinor:l.grossMinor,taxableMinor:0,taxMinor:0,totalMinor:0,taxComponents:l.taxComponents.map(c=>({...c,amountMinor:0}))}));
+    const totals={subtotalMinor:snap.totals.subtotalMinor,discountMinor:snap.totals.subtotalMinor,serviceMinor:0,taxableMinor:0,taxMinor:0,roundingMinor:0,totalMinor:0};
+    bill={id:billId,sessionId:session,orderId:null,billNumber:replaced?'TEST/000000002':'TEST/000000001',status:'paid',version:1,issuedAt:'2026-12-06T10:00:00Z',currency:'INR',complimentary:body.reasonCode,totals,lines};
+    if(order)order={...order,status:'completed',version:order.version+1};
+    if(takeawaySession)takeawaySession.closed=true;
+    if(deliverySession)deliverySession.closed=true;
+    return send({bill:{billId,billNumber:bill.billNumber,issuedAt:bill.issuedAt,complimentary:body.reasonCode,totals,lines:lines.map(line=>({orderId:order.id,line}))},settlement:{billId,settledAt:'2026-12-06T10:06:00Z',completedOrders:[order.id]}});
    }
    if(method==='POST'&&path===root+'/sessions/'+session+'/settle'){
     const body=route.request().postDataJSON();settlementAttempts.push(body);
@@ -388,7 +402,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  };
  const fixture=await installOwner(context,{...staff,scopedHandler});
  const attach=async(other,staff={})=>{const peer=await installOwner(other,{...staff,scopedHandler});return peer;};
- return {...fixture,attach,table,takeawayOpenings,takeawayCloses,deliveryOpenings,deliveryCloses,payments,closeSessionFixture:()=>{if(order?.status!=='completed')throw Error('Unresolved fixture order');Object.assign(table,{sessionId:null,status:'cleaning',guestCount:null});},session,dish,mutations,variant,option,alternate,createAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
+ return {...fixture,attach,table,takeawayOpenings,takeawayCloses,deliveryOpenings,deliveryCloses,payments,closeSessionFixture:()=>{if(order?.status!=='completed')throw Error('Unresolved fixture order');Object.assign(table,{sessionId:null,status:'cleaning',guestCount:null});},session,dish,mutations,variant,option,alternate,createAttempts,freeAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
 }
 async function openOrderWorkspace(page){
  const {expect}=require('@playwright/test');

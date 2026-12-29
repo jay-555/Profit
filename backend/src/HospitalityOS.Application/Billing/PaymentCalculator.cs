@@ -12,7 +12,10 @@ public static class PaymentCalculator
 {
     public static bool ValidLedger(long total, string status, long version, IReadOnlyList<RecordedPayment> payments)
     {
-        if (total < 0 || total > BillingCalculator.MaximumMinor || version != payments.Count) return false;
+        if (total < 0 || total > BillingCalculator.MaximumMinor) return false;
+        // A free bill is paid without a payment: marking it so is its only version step.
+        if (total == 0 && status == "paid" && version == 1) return payments.Count == 0;
+        if (version != payments.Count) return false;
         var balance = total;
         for (var i = 0; i < payments.Count; i++)
         {

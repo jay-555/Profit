@@ -18,7 +18,7 @@ import { BillCorrectionComponent } from '../orders/bill-correction.component';
 import { Ledger, validLedger } from '../orders/payment-recording.component';
 
 interface BillDetail {
- id:string;orderId:string|null;sessionId?:string|null;billNumber:string;currency:string;status:string;issuedAt:string;version:number;
+ id:string;orderId:string|null;sessionId?:string|null;billNumber:string;currency:string;status:string;issuedAt:string;version:number;complimentary?:string|null;
  totals:{subtotalMinor:number;discountMinor:number;serviceMinor:number;taxableMinor:number;taxMinor:number;roundingMinor:number;totalMinor:number};
  lines:{orderItemId:string;itemName:string;hsnCode?:string|null;quantity:number;unitMinor:number;totalMinor:number;taxComponents:{code:string;rateBps:number;amountMinor:number}[]}[];
 }

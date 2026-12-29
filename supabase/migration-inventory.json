@@ -224,6 +224,12 @@
       "files": ["other_payment_and_tips.sql"],
       "requires": ["bill-tips-dues", "pay-before-serving"],
       "runner": "scripts/rehearse-other-payment-ci.sh"
+    },
+    {
+      "id": "complimentary-bills",
+      "files": ["complimentary_bills.sql"],
+      "requires": ["pay-before-serving", "other-payment"],
+      "runner": "scripts/rehearse-complimentary-ci.sh"
     }
   ],
   "excluded": [

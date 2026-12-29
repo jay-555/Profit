@@ -920,7 +920,7 @@ public sealed class OrderHttpAuthenticationTests
         Assert.Equal(3, calls);
     }
 
-    private static HttpClient ScopedClient(Factory factory)
+    private static HttpClient ScopedClient(WebApplicationFactory<Program> factory)
     {
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -1915,6 +1915,47 @@ public sealed class OrderHttpAuthenticationTests
     }
     private static object CancelBody(string outcome="no_charge",object? extra=null)=>new{operationId=Guid.NewGuid(),quantity=1,reasonCode="wrong_item",note=(string?)null,outcome,
         approverEmployeeId=extra is null?null:"EMP-1",approverPin=extra is null?null:"123456"};
+
+    private static readonly string[] FreeBillSwitches=["Orders:Enabled","Kot:Enabled","Billing:Enabled","Billing:SessionEstimatesEnabled",
+        "Billing:SessionRequestsEnabled","Billing:SessionCheckoutEnabled","Billing:SettlementEnabled","Billing:SessionSettlementEnabled"];
+
+    /// <summary>The body never names the approver; only a checked PIN does, and nothing is saved before that check.</summary>
+    [Theory]
+    [InlineData("owner","none",200,null)]
+    [InlineData("cashier","good",200,null)]
+    [InlineData("cashier","wrong",403,"approval_invalid")]
+    [InlineData("cashier","needed",403,"approval_required")]
+    [InlineData("owner","bad-reason",400,"invalid_complimentary")]
+    [InlineData("waiter","none",403,null)]
+    [InlineData("owner","off",503,null)]
+    public async Task AFreeBillPassesOnlyAVerifiedApprover(string role,string scenario,int expected,string? code)
+    {
+        var approver=Guid.NewGuid();var visit=Guid.NewGuid();var bill=Guid.NewGuid();
+        var pins=new FixedApprover(scenario=="wrong"?null:approver);
+        var asked=new List<ComplimentaryRequest>();
+        var repository=Stub<IComplimentaryBills>((_,args)=>{
+            Assert.Equal((new BillingScope(Tenant,Outlet,Actor),visit),((BillingScope)args![0]!,(Guid)args[1]!));
+            asked.Add((ComplimentaryRequest)args[2]!);
+            return Task.FromResult<BillingResult<ComplimentaryBill>>(scenario=="needed"?new(BillingOutcome.Forbidden,null,"approval_required")
+                :new(BillingOutcome.Success,new(null!,null!)));
+        });
+        using var root=new Factory(role,ordersEnabled:true,kotEnabled:true,approvals:pins,assignedOutlets:()=>[Outlet]);
+        using var factory=root.WithWebHostBuilder(builder=>{
+            foreach(var key in FreeBillSwitches)builder.UseSetting(key,scenario=="off"?"false":"true");
+            builder.ConfigureAppConfiguration((_,config)=>config.AddInMemoryCollection(FreeBillSwitches.ToDictionary(k=>k,_=>(string?)(scenario=="off"?"false":"true"))));
+            builder.ConfigureTestServices(services=>{services.RemoveAll<IComplimentaryBills>();services.AddSingleton(repository);});
+        });
+        using var client=ScopedClient(factory);
+        var pin=scenario is "good" or "wrong";
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/billing/sessions/{visit}/complimentary",new{operationId=Guid.NewGuid(),
+            reasonCode=scenario=="bad-reason"?"because":"long_wait",billId=bill,approvedBy=Guid.NewGuid(),
+            approverEmployeeId=pin?"EMP-1":null,approverPin=pin?"123456":null});
+        Assert.Equal((HttpStatusCode)expected,response.StatusCode);
+        if(code is not null)Assert.Equal(code,(await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        if(scenario is "wrong" or "bad-reason" or "off"||role=="waiter")Assert.Empty(asked);
+        else Assert.Equal((bill,scenario=="good"?approver:(Guid?)null),(asked.Single().BillId!.Value,asked.Single().ApprovedBy));
+        Assert.Equal(pin?1:0,pins.Tried.Count);
+    }
 
     [Fact]
     public async Task ReprintPassesTheTicketAndOperationToTheRepository()
