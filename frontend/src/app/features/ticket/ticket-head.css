@@ -16,6 +16,7 @@
 .tk-details .tk-guests > span { flex: 1 0 100%; text-align: center; line-height: 1.1; }
 .tk-details .tk-guests button { min-width: 28px; min-height: 30px; padding: 0; }
 .tk-details .tk-order-note-btn { width: auto; height: auto; padding: 0 6px; border: 0; border-radius: 0; font-size: .8rem; font-weight: 600; }
+.tk-details > * + .tk-order-note-btn { border-left: 1px solid var(--border-hairline, #E3E5EE); }
 .tk-details .tk-order-note-btn.on { background: var(--accent-tint, #ECECFA); }
 .tk-details .tk-order-note-btn:disabled { opacity: .5; cursor: not-allowed; }
 
@@ -67,12 +68,7 @@ a.tk-held, .tk-new { display: inline-flex; align-items: center; gap: 6px; min-he
   .tk-foot { gap: 6px; padding-top: 6px; }
   .tk-options button { min-height: 32px; }
   .tk-foot .tk-actions button, .tk-foot .tk-bill { min-height: 42px; }
-  .tk-delivery { gap: 6px 8px; }
-  .tk-delivery :is(label, input, textarea) { box-sizing: border-box; min-width: 0; width: 100%; }
-  .tk-delivery input { min-height: 36px; padding-block: 4px; }
   @container (min-width: 400px) {
-    .tk-delivery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .tk-delivery label:last-child { grid-column: 1 / -1; }
     .tk-details .tk-tool { flex-grow: .8; }
     .tk-details .tk-cust { flex-grow: 1.2; }
     .tk-details .tk-guests { flex-grow: 1.6; flex-wrap: nowrap; }

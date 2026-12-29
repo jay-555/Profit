@@ -114,23 +114,21 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
         }
         @if (error()) { <p class="tc-error" role="alert">{{ error() }}</p> }
       </div>
-      <div modal-actions class="tc-actions">
+      <div modal-actions>
         @if (customer() && !changing()) {
           @if (editingBusiness()) {
             <!-- The GST form has its own Save and Cancel. -->
           } @else if (!locked() && canManage()) {
-            <button type="button" [disabled]="busy()" (click)="remove()">Remove</button>
-            <button type="button" class="tc-primary" [disabled]="busy()" (click)="startChange()">Change</button>
+            <button type="button" class="ui-button" [disabled]="busy()" (click)="remove()">Remove</button>
+            <button type="button" class="book-primary" [disabled]="busy()" (click)="startChange()">Change</button>
           } @else {
-            <button type="button" (click)="closeSheet()">Close</button>
+            <button type="button" class="ui-button" (click)="closeSheet()">Close</button>
           }
         } @else {
-          <button type="button" [disabled]="busy()" (click)="closeSheet()">Cancel</button>
-          @if (lookup().state === 'found' || lookup().state === 'new') {
-            <button type="button" class="tc-primary" [disabled]="busy() || !normalized()" (click)="save()">
+          <button type="button" class="ui-button" [disabled]="busy()" (click)="closeSheet()">Cancel</button>
+          <button type="button" class="book-primary" [disabled]="busy() || !normalized() || (lookup().state !== 'found' && lookup().state !== 'new')" (click)="save()">
               {{ busy() ? 'Saving…' : lookup().state === 'found' ? 'Link' : 'Add and link' }}
             </button>
-          }
         }
       </div>
     </app-modal>
@@ -159,9 +157,6 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
     .tc-consent input { width: 20px; height: 20px; }
     .tc-gst { align-self: flex-start; min-height: 44px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; cursor: pointer; }
     .tc-error { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--status-danger-bg); color: var(--status-danger-ink); }
-    .tc-actions { display: flex; gap: 8px; justify-content: flex-end; }
-    .tc-actions button { min-height: 44px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; cursor: pointer; }
-    .tc-actions .tc-primary { background: var(--accent-primary, #3B3FB0); border-color: var(--accent-primary, #3B3FB0); color: #fff; }
   `],
 })
 export class TicketCustomerComponent {

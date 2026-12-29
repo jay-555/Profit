@@ -103,19 +103,6 @@
           <button type="button" [attr.aria-pressed]="orderType() === 'takeaway'" [disabled]="!canTakeaway()" (click)="orderType.set('takeaway')">Takeaway</button>
           <button type="button" [attr.aria-pressed]="orderType() === 'delivery'" [disabled]="!canDeliver()" (click)="orderType.set('delivery')">Delivery</button>
         </div>
-        @if (orderType() === 'delivery') {
-          <div class="tk-delivery">
-            <label>Customer phone
-              <input type="tel" inputmode="tel" maxlength="40" placeholder="10-digit mobile" [value]="deliveryPhone()" (input)="deliveryPhone.set($any($event.target).value)" />
-            </label>
-            <label>Customer name
-              <input maxlength="120" [value]="deliveryName()" (input)="deliveryName.set($any($event.target).value)" />
-            </label>
-            <label>Delivery address
-              <textarea maxlength="300" rows="2" [value]="deliveryAddress()" (input)="deliveryAddress.set($any($event.target).value)" placeholder="House, street, area"></textarea>
-            </label>
-          </div>
-        }
       }
       <div class="tk-details">
         @if (newOrder() && canSend() && orderType() === 'dine-in') {
@@ -130,6 +117,9 @@
           </label>
         } @else if (!newOrder() && table()) {
           <a class="tk-tool on" routerLink="/live-tables" title="Open Live tables">Table {{ table()!.label }}</a>
+        }
+        @if (newOrder() && canSend() && orderType() === 'delivery') {
+          <app-delivery-customer class="tk-cust" [value]="{ phone: deliveryPhone(), name: deliveryName(), address: deliveryAddress() }" (saved)="setDelivery($event)" />
         }
         @if (canSeeCustomer() && scope(); as s) {
           @if (store.ticket()?.sessionId) {

@@ -19,6 +19,7 @@ import { BillOption, TableBillComponent } from './table-bill.component';
 import { ReturnFinderComponent } from '../billing/return-finder.component';
 import { BillSummaryComponent, PayChoice, QuoteLine } from './bill-summary.component';
 import { PayNow, PayNowStore } from './pay-now';
+import { DeliveryCustomer, DeliveryCustomerComponent } from './delivery-customer.component';
 import { TicketCustomerComponent } from './ticket-customer.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
@@ -62,7 +63,7 @@ import { OrdersService } from '../../core/tenant/orders.service';
 @Component({
   selector: 'app-ticket',
   standalone: true,
-  imports: [NgTemplateOutlet, ModalComponent, RouterLink, CurrencyPipe, DatePipe, QuickBillComponent, TableBillComponent, SendQueueListComponent, TicketCustomerComponent, InDeskHeaderDirective, BillSummaryComponent, ReturnFinderComponent],
+  imports: [NgTemplateOutlet, ModalComponent, RouterLink, CurrencyPipe, DatePipe, QuickBillComponent, TableBillComponent, SendQueueListComponent, DeliveryCustomerComponent, TicketCustomerComponent, InDeskHeaderDirective, BillSummaryComponent, ReturnFinderComponent],
   providers: [TicketStore, LiveTablesRealtimeService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './ticket.component.html',
@@ -100,6 +101,7 @@ export class TicketComponent {
     const customer = normalizeDiningCustomer(this.deliveryPhone(), this.deliveryName());
     return !!customer?.name && !!normalizeDeliveryAddress(this.deliveryAddress());
   });
+  setDelivery(to: DeliveryCustomer) { this.deliveryPhone.set(to.phone); this.deliveryName.set(to.name); this.deliveryAddress.set(to.address); }
   readonly pickedTable = signal('');
   readonly floorTables = signal<LiveTable[]>([]);
   readonly openTables = computed(() => this.floorTables().filter(t => t.status === 'available' || (t.status === 'occupied' && !!t.sessionId)));
@@ -296,6 +298,7 @@ export class TicketComponent {
   readonly canSettleNow = computed(() => this.paysWithDishes() ? this.readyToSend() : this.canPrintNow() && !this.serveFirst());
   /** Why something is grey, in one line under the buttons. */
   readonly waitingFor = computed(() => {
+    if (this.newOrder() && this.orderType() === 'delivery' && !this.deliveryReady()) return 'Add the customer and address to send this delivery.';
     const kot = !this.optionsReady() && (this.newOrder() || this.canSettleBill()), serve = this.canSettleBill() && (this.serveFirst() || (this.newOrder() && this.orderType() === 'dine-in'));
     if (kot && serve) return 'Send the KOT first. You can settle after the food is served.';
     if (serve) return 'You can settle after the food is served.';

@@ -41,9 +41,6 @@
 .tk-type button { min-height: 40px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-weight: 600; cursor: pointer; }
 .tk-type button[aria-pressed="true"] { background: var(--accent-primary, #3B3FB0); color: #fff; }
 .tk-type button:disabled { opacity: .45; cursor: not-allowed; }
-.tk-delivery { display: grid; gap: 8px; }
-.tk-delivery label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; }
-.tk-delivery input, .tk-delivery textarea { min-height: 44px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 10px; font: inherit; font-weight: 400; }
 .tk-sheet-head, .tk-bar, .tk-backdrop { display: none; }
 @media (min-width: 601px) and (max-width: 899px) { .tk-body { grid-template-columns: 124px minmax(0, 1fr); } }
 /* Phones and small tablets: the menu has the whole screen; the order is a sheet opened from the bar at the bottom. */
