@@ -645,3 +645,71 @@ describe('Table ticket screen', () => {
     expect(button('Settle & Save')).toBeUndefined();
   });
 });
+
+describe('Order details chosen before the first KOT', () => {
+  const tables = [{ tableId: 'x', areaId: 'a', areaName: 'Patio', label: 'T4', seats: 4, status: 'available', version: 1, sessionId: null, guestCount: null }];
+  let attached: unknown[] = [];
+
+  async function openNew() {
+    attached = [];
+    TestBed.configureTestingModule({
+      imports: [TicketComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+        { provide: GuestOrdersService, useValue: { enabled: () => false, canDecide: () => false, orders: () => [] } },
+        { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({}), queryParamMap: convertToParamMap({}) }, paramMap: of(convertToParamMap({})), queryParamMap: of(convertToParamMap({})) } },
+        { provide: PermissionService, useValue: { hasAllPermissions: () => true, hasPermission: () => true, permissions: () => [] } },
+        { provide: TenantService, useValue: { activeTenant: () => ({ tenantId: 't' }) } },
+        { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'o', tenantId: 't', isActive: true }) } },
+        { provide: AuthService, useValue: { user: () => ({ id: 'u' }) } },
+        { provide: LiveTablesService, useValue: { get: () => of(tables), readTakeaways: () => of([]), readDeliveries: () => of([]),
+          customerCapture: () => of({ mode: 'optional' }), attachCustomer: (...args: unknown[]) => { attached = args; return of(undefined); } } },
+        { provide: CART_STORAGE, useValue: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }],
+    });
+    TestBed.overrideProvider(LiveTablesRealtimeService, { useValue: { connect: () => () => {} } });
+    const http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(TicketComponent);
+    fixture.detectChanges(); await Promise.resolve();
+    http.expectOne(r => r.url.endsWith('/menu/categories')).flush([category]);
+    http.expectOne(r => r.url.endsWith('/menu/items')).flush([item('i1', 'Dal Tadka')]);
+    http.expectOne(r => r.url.endsWith('/orders/effective-prices')).flush({ variants: [], options: [] });
+    fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    return { http, fixture, el, component: fixture.componentInstance };
+  }
+
+  it('offers table, customer, guests and order note in one row, and counts guests up to the seats', async () => {
+    const { el, fixture, component } = await openNew();
+    const row = el.querySelector('.tk-details')!;
+    expect(row.querySelector('select[aria-label="Table"]')).not.toBeNull();
+    expect(row.querySelector('app-ticket-customer')).not.toBeNull();
+    expect(row.querySelector('.tk-guests output')?.textContent?.trim()).toBe('1');
+    expect(row.querySelector('button[aria-label="Note for the whole order"]')).not.toBeNull();
+    component.pickedTable.set('x');
+    for (let i = 0; i < 9; i++) component.changePendingGuests(1);
+    fixture.detectChanges();
+    expect(row.querySelector('.tk-guests output')?.textContent?.trim()).toBe('4');
+    expect(row.querySelector('.tk-pick span')?.textContent).toContain('Table T4');
+  });
+
+  it('saves the guests and customer on the table once the first KOT has opened it', async () => {
+    const { http, fixture, component } = await openNew();
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.tapDish(component.dishes()[0]);
+    component.pickedTable.set('x');
+    component.changePendingGuests(1);
+    component.pendingCustomer.set({ phone: '9876543210', name: 'Asha' });
+    fixture.detectChanges();
+    const sending = component.send(false);
+    await new Promise(done => setTimeout(done));
+    http.expectOne(r => r.method === 'POST' && r.url.endsWith('/dining/tables/x/rounds'))
+      .flush({ replayed: false, ticket: { sessionId: 's9', sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 120, unsentDraftCount: 0, rounds: [] } }, { status: 201, statusText: 'Created' });
+    await new Promise(done => setTimeout(done)); fixture.detectChanges();
+    expect(go).not.toHaveBeenCalled();
+    const guests = http.expectOne(r => r.url.includes('/s9/') && r.url.endsWith('/guests'));
+    expect(guests.request.body).toEqual({ guests: 2 });
+    guests.flush({ sessionId: 's9', sessionOpen: true, billIssued: false, ticketVersion: 2, subtotal: 120, unsentDraftCount: 0, rounds: [] });
+    await sending;
+    expect(attached.slice(1)).toEqual(['s9', { phone: '9876543210', name: 'Asha' }]);
+    expect(go).toHaveBeenCalledWith(['/ticket/session', 's9'], { queryParams: { outlet: 'o' } });
+  });
+});

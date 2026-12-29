@@ -1,0 +1,29 @@
+/* One row of order details: table, customer, guests and the order note, in equal cells. */
+.tk-details { display: flex; align-items: stretch; gap: 0; border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden; }
+.tk-details:empty { display: none; }
+.tk-details > * , .tk-details ::ng-deep .tc-chip { flex: 1 1 0; min-width: 0; min-height: 52px; }
+.tk-details > * + * { border-left: 1px solid var(--border-hairline, #E3E5EE); }
+.tk-details .tk-cust { display: flex; }
+/* Staff without customer access get no button, and no empty cell. */
+:host ::ng-deep .tk-details .tk-cust:not(:has(.tc-chip)) { display: none; }
+.tk-tool { position: relative; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 6px; background: #fff; color: var(--ink-primary); font-size: .8rem; font-weight: 600; text-align: center; text-decoration: none; overflow-wrap: anywhere; cursor: pointer; }
+.tk-tool.on { background: var(--accent-tint, #ECECFA); color: var(--accent-ink, #2C2E80); }
+/* The real list sits invisibly over its cell, so a tap anywhere on it opens the tables. */
+.tk-pick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font: inherit; cursor: pointer; }
+.tk-pick:focus-within { outline: 2px solid var(--accent-primary, #3B3FB0); outline-offset: -2px; }
+.tk-details ::ng-deep .tc-chip { width: 100%; max-width: none; justify-content: center; flex-wrap: wrap; gap: 2px 6px; padding: 2px 6px; border: 0; border-radius: 0; font-size: .8rem; font-weight: 600; }
+.tk-details .tk-guests { flex-grow: 1.4; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 4px; padding: 2px; font-size: .8rem; font-weight: 600; }
+.tk-details .tk-guests > span { flex: 1 0 100%; text-align: center; line-height: 1.1; }
+.tk-details .tk-guests button { min-width: 28px; min-height: 30px; padding: 0; }
+.tk-details .tk-order-note-btn { width: auto; height: auto; padding: 0 6px; border: 0; border-radius: 0; font-size: .8rem; font-weight: 600; }
+.tk-details .tk-order-note-btn.on { background: var(--accent-tint, #ECECFA); }
+.tk-details .tk-order-note-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* The same header row, whether it sits in the page or up in the desk header. */
+.tk-head.in-desk { flex-wrap: nowrap; min-width: 0; gap: 8px; }
+.tk-head.in-desk .tk-title { flex: 1 1 auto; min-width: 9rem; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+.tk-head.in-desk .tk-title span { overflow: hidden; text-overflow: ellipsis; }
+.tk-head.in-desk > * { white-space: nowrap; }
+a.tk-held, .tk-new { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; text-decoration: none; }
+.tk-new { padding: 0 14px; border: 1px solid var(--accent-primary, #3B3FB0); border-radius: 10px; background: var(--accent-primary, #3B3FB0); color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+.tk-new:disabled { opacity: .5; cursor: not-allowed; }

@@ -26,4 +26,13 @@ describe('Held orders', () => {
     expect(loadHeld(storage, 'k')).toEqual([]);
     expect(saveHeld({ ...storage, setItem: () => { throw new Error('full'); } }, 'k', [held])).toBeFalse();
   });
+
+  it('keeps the guests and customer chosen before the first KOT, and drops a damaged choice', () => {
+    const storage = memory();
+    const withPeople: HeldOrder = { ...held, guests: 3, customer: { phone: '9876543210', name: 'Asha' } };
+    saveHeld(storage, 'k', [withPeople]);
+    expect(loadHeld(storage, 'k')).toEqual([withPeople]);
+    storage.setItem('k', JSON.stringify([{ ...held, guests: -1, customer: { name: 'No number' } }]));
+    expect(loadHeld(storage, 'k')).toEqual([held]);
+  });
 });

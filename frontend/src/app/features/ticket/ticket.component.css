@@ -23,11 +23,6 @@
 /* The dish name is the way to its note. */
 .tk-note-icon.tk-name { width: auto; height: auto; min-height: 40px; display: flex; align-items: center; gap: 6px; padding: 0 4px; margin-left: -4px; color: inherit; font: inherit; font-size: inherit; text-align: left; overflow-wrap: anywhere; }
 .tk-name-mark { color: var(--accent-ink, #2C2E80); font-size: .85rem; }
-.tk-note-icon.tk-order-note-btn { width: auto; min-height: 34px; padding: 0 12px; border: 1px dashed var(--border-strong); font-size: .85rem; font-weight: 600; }
-.tk-note-icon.tk-order-note-btn.on { border-style: solid; border-color: var(--accent-primary, #3B3FB0); }
-.tk-note-icon.tk-order-note-btn:disabled { opacity: .5; cursor: not-allowed; }
-.tk-details { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.tk-details:empty { display: none; }
 .tk-note-btn { grid-column: 2 / -1; justify-self: start; min-height: 30px; padding: 0 12px; border: 1px dashed var(--border-strong); border-radius: 999px; background: #fff; font: inherit; font-size: .8rem; cursor: pointer; }
 .tk-note-btn.on { border-style: solid; background: var(--accent-tint, #ECECFA); border-color: var(--accent-primary, #3B3FB0); }
 .tk-note-text { font-size: .8rem; color: var(--accent-ink, #2C2E80); overflow-wrap: anywhere; }

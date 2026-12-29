@@ -10,6 +10,7 @@ import { TakeawayPanelComponent } from './takeaway-panel.component';
 import { DeliveryPanelComponent } from './delivery-panel.component';
 import { ActiveBillsComponent } from './active-bills.component';
 import { TicketComponent } from '../ticket/ticket.component';
+import { HeaderSlot } from '../../shared/ui/header-slot';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 /**
@@ -19,6 +20,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 @Component({ selector: 'app-pos', standalone: true, imports: [TakeawayPanelComponent, DeliveryPanelComponent, ActiveBillsComponent, TicketComponent], templateUrl: './pos.component.html', styleUrl: './pos.component.css', changeDetection: ChangeDetectionStrategy.OnPush })
 export class PosComponent {
   readonly outlets = inject(OutletSelectionService);
+  /** A new order puts its own header in the desk header, so this page's header would only repeat it. */
+  readonly headerSlot = inject(HeaderSlot);
   private readonly tenant = inject(TenantService);
   private readonly auth = inject(AuthService);
   private readonly permissions = inject(PermissionService);

@@ -2,16 +2,17 @@
   <section class="tk-page"><p class="tk-notice" role="alert">You do not have access to orders for this outlet.</p></section>
 } @else {
 <section class="tk-page">
-  <header class="tk-head">
+  <header class="tk-head" appInDeskHeader [class.in-desk]="headerSlot.active()">
     @if (delivery()) {
       <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'delivery' }" aria-label="Back to delivery orders">‹ Delivery</a>
     } @else if (takeaway()) {
       <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'takeaway' }" aria-label="Back to takeaway orders">‹ Takeaway</a>
-    } @else {
+    } @else if (!headerSlot.active() || !newOrder()) {
       <a class="tk-back" routerLink="/live-tables" aria-label="Back to tables">‹ Tables</a>
     }
     <div class="tk-title">
-      @if (newOrder()) { <h2>{{ title() }}</h2> } @else { <h1>{{ title() }}</h1> }
+      @if (newOrder() && headerSlot.active()) { <h1>Point of Sale</h1> }
+      @else if (newOrder()) { <h2>{{ title() }}</h2> } @else { <h1>{{ title() }}</h1> }
       @if (subtitle()) { <span>{{ subtitle() }}</span> }
     </div>
     @if (canAssignWaiter()) {
@@ -26,8 +27,15 @@
     } @else if (waiterName()) {
       <span class="tk-waiter-name">Waiter {{ waiterName() }}</span>
     }
-    @if (newOrder() && held().length) {
-      <button type="button" class="tk-held" (click)="heldListOpen.set(true)">Held {{ held().length }}</button>
+    @if (headerSlot.active()) {
+      <a class="tk-held" routerLink="/pos" [queryParams]="{ mode: 'bills' }">Orders@if (openOrders() !== null) { <b>{{ openOrders() }}</b> }</a>
+    }
+    @if (held().length && (newOrder() || headerSlot.active())) {
+      <button type="button" class="tk-held" (click)="showHeld()">Held {{ held().length }}</button>
+    }
+    @if (headerSlot.active() && canSend()) {
+      <button type="button" class="tk-new" (click)="startNewOrder()" [disabled]="newOrder() && (!store.cart().lines.length || store.locked() || starting())"
+        [title]="newOrder() && store.cart().lines.length ? 'Holds this order and starts a blank one' : ''">+ New order</button>
     }
     <button type="button" class="tk-quiet" (click)="reload()" [disabled]="store.loading() || menuLoading()">Refresh</button>
   </header>
@@ -92,14 +100,6 @@
           <button type="button" [attr.aria-pressed]="orderType() === 'takeaway'" [disabled]="!canTakeaway()" (click)="orderType.set('takeaway')">Takeaway</button>
           <button type="button" [attr.aria-pressed]="orderType() === 'delivery'" [disabled]="!canDeliver()" (click)="orderType.set('delivery')">Delivery</button>
         </div>
-        @if (orderType() === 'dine-in') {
-          <select class="tk-table" aria-label="Table" (change)="pickedTable.set($any($event.target).value)">
-            <option value="" [selected]="!pickedTable()">Choose a table…</option>
-            @for (t of openTables(); track t.tableId) {
-              <option [value]="t.tableId" [selected]="pickedTable() === t.tableId">{{ t.label }} · {{ t.areaName }}{{ t.status === 'occupied' ? ' (running)' : '' }}</option>
-            }
-          </select>
-        }
         @if (orderType() === 'delivery') {
           <div class="tk-delivery">
             <label>Customer phone
@@ -115,18 +115,43 @@
         }
       }
       <div class="tk-details">
-    @if (canSeeCustomer() && store.ticket()?.sessionId && scope(); as s) {
-      <app-ticket-customer [scope]="s" [sessionId]="store.ticket()!.sessionId" [locked]="!store.ticket()!.sessionOpen || store.ticket()!.billIssued"
-        [canManage]="canManageCustomer()" (changed)="customerChanged($event)" (allergy)="customerAllergy.set($event)" />
-    }
-  @if (canEditGuests() && guestCount() !== null) {
-      <div class="tk-guests" role="group" aria-label="Guests">
-        <span>Guests</span>
-        <button type="button" class="tk-quiet" (click)="changeGuests(-1)" [disabled]="guestCount()! <= 1" aria-label="One fewer guest">−</button>
-        <output>{{ guestCount() }}</output>
-        <button type="button" class="tk-quiet" (click)="changeGuests(1)" [disabled]="guestCount()! >= (table()?.seats ?? 99)" aria-label="One more guest">+</button>
-      </div>
-    }
+        @if (newOrder() && canSend() && orderType() === 'dine-in') {
+          <label class="tk-tool tk-pick" [class.on]="!!pickedTableRow()">
+            <span>{{ pickedTableRow() ? 'Table ' + pickedTableRow()!.label : 'Table' }}</span><small aria-hidden="true">▾</small>
+            <select class="tk-table" aria-label="Table" (change)="pickedTable.set($any($event.target).value)">
+              <option value="" [selected]="!pickedTable()">Choose a table…</option>
+              @for (t of openTables(); track t.tableId) {
+                <option [value]="t.tableId" [selected]="pickedTable() === t.tableId">{{ t.label }} · {{ t.areaName }}{{ t.status === 'occupied' ? ' (running)' : '' }}</option>
+              }
+            </select>
+          </label>
+        } @else if (!newOrder() && table()) {
+          <a class="tk-tool on" routerLink="/live-tables" title="Open Live tables">Table {{ table()!.label }}</a>
+        }
+        @if (canSeeCustomer() && scope(); as s) {
+          @if (store.ticket()?.sessionId) {
+            <app-ticket-customer class="tk-cust" [scope]="s" [sessionId]="store.ticket()!.sessionId" [locked]="!store.ticket()!.sessionOpen || store.ticket()!.billIssued"
+              [canManage]="canManageCustomer()" (changed)="customerChanged($event)" (allergy)="customerAllergy.set($event)" />
+          } @else if (newOrder() && canSend() && canManageCustomer() && orderType() !== 'delivery') {
+            <app-ticket-customer class="tk-cust" [scope]="s" sessionId="" [draft]="pendingCustomer()" [canManage]="true"
+              (changed)="pendingCustomer.set($event)" (allergy)="customerAllergy.set($event)" />
+          }
+        }
+        @if (canEditGuests() && guestCount() !== null) {
+          <div class="tk-guests" role="group" aria-label="Guests">
+            <span>Guests</span>
+            <button type="button" class="tk-quiet" (click)="changeGuests(-1)" [disabled]="guestCount()! <= 1" aria-label="One fewer guest">−</button>
+            <output>{{ guestCount() }}</output>
+            <button type="button" class="tk-quiet" (click)="changeGuests(1)" [disabled]="guestCount()! >= (table()?.seats ?? 99)" aria-label="One more guest">+</button>
+          </div>
+        } @else if (newOrder() && canSend() && orderType() === 'dine-in') {
+          <div class="tk-guests" role="group" aria-label="Guests">
+            <span>Guests</span>
+            <button type="button" class="tk-quiet" (click)="changePendingGuests(-1)" [disabled]="pickedTableRow()?.status === 'occupied' || newGuests() <= 1" aria-label="One fewer guest">−</button>
+            <output>{{ newGuests() }}</output>
+            <button type="button" class="tk-quiet" (click)="changePendingGuests(1)" [disabled]="pickedTableRow()?.status === 'occupied' || newGuests() >= (pickedTableRow()?.seats ?? 99)" aria-label="One more guest">+</button>
+          </div>
+        }
         @if (canSend()) {
           <button type="button" class="tk-quiet tk-note-icon tk-order-note-btn" [class.on]="hasNote(store.cart().orderNote)" [disabled]="store.locked() || !store.cart().lines.length"
             (click)="openNote(null)" aria-label="Note for the whole order" [title]="store.cart().lines.length ? 'Note for the whole order' : 'Add a dish first'">Order note</button>

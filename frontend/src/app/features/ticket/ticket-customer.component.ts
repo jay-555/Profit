@@ -167,7 +167,9 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
 export class TicketCustomerComponent {
   private readonly api = inject(LiveTablesService);
   readonly scope = input.required<DiningCustomerScope>();
+  /** Empty on a new order: the customer is then only chosen here, and the order screen saves it after the first KOT. */
   readonly sessionId = input.required<string>();
+  readonly draft = input<DiningCustomer | null>(null);
   /** True once the bill is issued or the session is closed. */
   readonly locked = input(false);
   readonly canManage = input(false);
@@ -212,6 +214,11 @@ export class TicketCustomerComponent {
       const scope = this.scope(), session = this.sessionId();
       untracked(() => void this.load(scope, session));
     });
+    // A held order that is resumed, or cleared, changes who is on the new order.
+    effect(() => {
+      const draft = this.draft();
+      untracked(() => { if (!this.sessionId() && this.customer()?.phone !== draft?.phone) { this.customer.set(draft); this.flags.set(customerFlags(null)); } });
+    });
     inject(DestroyRef).onDestroy(() => { this.alive = false; this.cancelLookup(); });
   }
 
@@ -220,10 +227,11 @@ export class TicketCustomerComponent {
     try {
       const [capture, current] = await Promise.all([
         firstValueFrom(this.api.customerCapture(scope).pipe(timeout(15000))),
-        firstValueFrom(this.api.readSessionCustomer(scope, session).pipe(timeout(15000))),
+        session ? firstValueFrom(this.api.readSessionCustomer(scope, session).pipe(timeout(15000))) : Promise.resolve(null),
       ]);
       if (!this.alive || scope !== this.scope() || session !== this.sessionId()) return;
       this.mode.set(capture?.mode ?? 'optional');
+      if (!session) { this.customer.set(this.draft()); return; }
       this.customer.set(current?.customer ?? null);
       this.setFlags(current?.customer ? customerFlags(current) : customerFlags(null));
     } catch (e) {
@@ -276,6 +284,14 @@ export class TicketCustomerComponent {
   async save() {
     const customer = this.normalized();
     if (!customer || this.busy()) return;
+    if (!this.sessionId()) {
+      const chosen = { phone: customer.phone, name: customer.name ?? this.foundMatch()?.name ?? null };
+      this.setFlags({ ...this.foundFlags(), consent: null, business: null });
+      this.customer.set(chosen);
+      this.changed.emit(chosen);
+      this.closeSheet();
+      return;
+    }
     this.busy.set(true); this.error.set('');
     try {
       await firstValueFrom(this.api.attachCustomer(this.scope(), this.sessionId(), customer).pipe(timeout(15000)));
@@ -296,6 +312,13 @@ export class TicketCustomerComponent {
 
   async remove() {
     if (this.busy()) return;
+    if (!this.sessionId()) {
+      this.customer.set(null);
+      this.setFlags(customerFlags(null));
+      this.changed.emit(null);
+      this.closeSheet();
+      return;
+    }
     this.busy.set(true); this.error.set('');
     try {
       await firstValueFrom(this.api.detachCustomer(this.scope(), this.sessionId()).pipe(timeout(15000)));

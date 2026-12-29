@@ -1,3 +1,4 @@
+import { DiningCustomer } from '../../core/tenant/live-tables.service';
 import { Cart, CartStorage, cartCount, cartTotal, loadCartFromJson } from './ticket-cart';
 
 /** A new order set aside before it went to the kitchen. It stays on this device only. */
@@ -9,6 +10,8 @@ export interface HeldOrder {
   tableLabel: string;
   delivery: { phone: string; name: string; address: string };
   cart: Cart;
+  guests?: number | null;
+  customer?: DiningCustomer | null;
 }
 export const MAX_HELD = 20;
 
@@ -27,7 +30,9 @@ export function loadHeld(storage: CartStorage, key: string): HeldOrder[] {
         !['dine-in', 'takeaway', 'delivery'].includes(h.orderType ?? '')) return [];
       return [{ id: h.id, at: h.at, orderType: h.orderType!, tableId: text(h.tableId), tableLabel: text(h.tableLabel),
         delivery: { phone: text(h.delivery?.phone), name: text(h.delivery?.name), address: text(h.delivery?.address) },
-        cart: { ...cart, roundId: null } }];
+        cart: { ...cart, roundId: null },
+        ...(typeof h.guests === 'number' && Number.isInteger(h.guests) && h.guests >= 1 && h.guests <= 99 ? { guests: h.guests } : {}),
+        ...(typeof h.customer?.phone === 'string' && h.customer.phone ? { customer: { phone: h.customer.phone, name: typeof h.customer.name === 'string' ? h.customer.name : null } } : {}) }];
     });
   } catch { return []; }
 }

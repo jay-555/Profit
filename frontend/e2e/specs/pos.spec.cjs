@@ -399,6 +399,35 @@ test('a new order keeps the POS header above the order screen',async({context,pa
  await expect(page.getByRole('group',{name:'Other order views'}).getByRole('button',{name:'Takeaway tokens'})).toBeVisible();
  await expect(page.getByRole('button',{name:'+ New order'})).toBeVisible();
 });
+test('one header carries the order buttons and the details row works before the first KOT',async({context,page})=>{
+ await installOrders(context);
+ await context.route('**/api/tenants/current/live-tables/customer-capture',r=>r.fulfill({json:{mode:'optional'}}));
+ await page.setViewportSize({width:1366,height:800});
+ await page.goto('/pos');
+ const header=page.locator('.desk-header');
+ await expect(header.getByRole('heading',{level:1,name:'Point of Sale'})).toBeVisible();
+ await expect(header.getByRole('link',{name:/^Orders/})).toBeVisible();
+ await expect(header.getByRole('button',{name:'+ New order'})).toBeDisabled();
+ await expect(page.locator('.pos-header')).toHaveCount(0);
+ const row=page.locator('.tk-details');
+ await expect(row.getByRole('combobox',{name:'Table'})).toBeAttached();
+ await expect(row.getByRole('group',{name:'Guests'})).toBeVisible();
+ await expect(row.getByRole('button',{name:'Add customer'})).toBeVisible();
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await expect(header.getByRole('button',{name:'+ New order'})).toBeEnabled();
+ await page.screenshot({path:test.info().outputPath('stage1.png')});
+ await page.setViewportSize({width:1100,height:800});
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+ await page.screenshot({path:test.info().outputPath('stage1-narrow.png')});
+ await page.setViewportSize({width:360,height:800});
+ await expect(header.getByRole('heading',{level:1})).toHaveCount(0);
+ await expect(page.locator('.pos-header')).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+ await header.page().setViewportSize({width:1366,height:800});
+ await header.getByRole('link',{name:/^Orders/}).click();
+ await expect(page).toHaveURL(/mode=bills/);
+ await expect(page.locator('.desk-header .tk-head')).toHaveCount(0);
+});
 test('holds a new order on the device and resumes it',async({context,page})=>{
  const f=await installOrders(context);
  await page.setViewportSize({width:1440,height:900});

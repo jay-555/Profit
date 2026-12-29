@@ -53,15 +53,17 @@ import { SendQueue } from './send-queue';
 import { deviceOrderOwner } from '../../core/auth/till.service';
 import { CART_STORAGE } from './ticket-cart';
 import { ConfirmService } from '../../shared/ui/confirm.service';
+import { HeaderSlot, InDeskHeaderDirective } from '../../shared/ui/header-slot';
+import { OrdersService } from '../../core/tenant/orders.service';
 
 @Component({
   selector: 'app-ticket',
   standalone: true,
-  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, QuickBillComponent, TableBillComponent, SendQueueListComponent, TicketCustomerComponent],
+  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, QuickBillComponent, TableBillComponent, SendQueueListComponent, TicketCustomerComponent, InDeskHeaderDirective],
   providers: [TicketStore, LiveTablesRealtimeService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './ticket.component.html',
-  styleUrls: ['./ticket.component.css', './ticket-menu.css'],
+  styleUrls: ['./ticket.component.css', './ticket-menu.css', './ticket-head.css'],
 })
 export class TicketComponent {
   readonly store = inject(TicketStore);
@@ -77,6 +79,8 @@ export class TicketComponent {
   private readonly outlets = inject(OutletSelectionService);
   private readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly orders = inject(OrdersService);
+  readonly headerSlot = inject(HeaderSlot);
 
   private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
   readonly session = computed(() => this.params().get('sessionId') ?? '');
@@ -257,6 +261,46 @@ export class TicketComponent {
   readonly canAssignWaiter = computed(() => this.permissions.hasPermission('orders:create') && !this.takeaway() && !this.delivery()
     && (!this.newOrder() || this.orderType() === 'dine-in')
     && (!this.store.ticket() || (!!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued)));
+  /** Guests and customer picked before the first KOT. They are saved as soon as the order has its table or token. */
+  readonly pendingGuests = signal<number | null>(null);
+  readonly pendingCustomer = signal<DiningCustomer | null>(null);
+  readonly pickedTableRow = computed(() => this.floorTables().find(t => t.tableId === this.pickedTable()) ?? null);
+  /** A running table already has its guests, so a new round cannot change them from here. */
+  readonly newGuests = computed(() => {
+    const table = this.pickedTableRow();
+    return table?.status === 'occupied' ? table.guestCount ?? 1 : this.pendingGuests() ?? 1;
+  });
+  changePendingGuests(delta: number) {
+    const next = this.newGuests() + delta;
+    if (next >= 1 && next <= (this.pickedTableRow()?.seats ?? 99)) this.pendingGuests.set(next);
+  }
+  /** What the first KOT could not carry. Anything that does not save is said, so staff can add it on the running order. */
+  private async saveDetails(scope: { tenantId: string; outletId: string }, session: string, guests: number | null, customer: DiningCustomer | null) {
+    const failed: string[] = [];
+    if (guests !== null && !(await this.store.setGuests(guests))) failed.push('guests');
+    if (customer) {
+      try { await firstValueFrom(this.floor.attachCustomer(scope, session, customer)); }
+      catch { failed.push('customer'); }
+    }
+    if (failed.length) this.toast.error(`Sent, but the ${failed.join(' and ')} could not be saved. Add ${failed.length > 1 ? 'them' : 'it'} on the order.`);
+  }
+  /** Open orders, shown on the header's Orders button. Only read when that header is in use. */
+  readonly openOrders = signal<string | null>(null);
+  private async loadOpenOrders(scope: { tenantId: string; outletId: string }) {
+    try {
+      const page = await firstValueFrom(this.orders.activeBills(scope, '', false, null));
+      if (this.scope()?.outletId === scope.outletId && Array.isArray(page?.rows)) this.openOrders.set(page.rows.length + (page.nextCursor ? '+' : ''));
+    } catch { this.openOrders.set(null); }
+  }
+  /** "+ New order" while one is being typed keeps it: it is held, and a blank one takes its place. */
+  startNewOrder() {
+    if (!this.newOrder()) { void this.router.navigate(['/pos']); return; }
+    this.hold();
+  }
+  showHeld() {
+    if (this.newOrder()) this.heldListOpen.set(true);
+    else void this.router.navigate(['/pos'], { queryParams: { held: 1 } });
+  }
   async changeGuests(delta: number) {
     const next = (this.guestCount() ?? 1) + delta;
     const seats = this.table()?.seats ?? 99;
@@ -316,17 +360,27 @@ export class TicketComponent {
         this.favouritesAvailable.set(false); this.favouriteIds.set(new Set()); this.editingFavourites.set(false);
         this.category.set(''); this.categoryChosen = false;
         this.settleOpen.set(false); this.heldListOpen.set(false);
+        this.pendingGuests.set(null); this.pendingCustomer.set(null); this.openOrders.set(null);
         this.held.set(loadHeld(this.storage, this.heldStoreKey(scope)));
         this.loadMenu(scope, session);
         void this.loadWaiters();
         const refresh = () => {
           if (this.scope() !== scope) return;
           void this.store.refresh();
+          if (this.headerSlot.active()) void this.loadOpenOrders(scope);
           if (this.billOpen() || this.settleOpen()) this.billRevision.update(n => n + 1);
         };
         const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, refresh, refresh, refresh, refresh);
         this.destroyRef.onDestroy(stop);
       });
+    });
+    effect(() => {
+      const scope = this.scope();
+      if (scope && this.canSee() && this.headerSlot.active()) untracked(() => void this.loadOpenOrders(scope));
+    });
+    // "Held" pressed on a running order opens the list on the new order.
+    effect(() => {
+      if (this.query().get('held') === '1' && this.newOrder() && this.held().length) untracked(() => this.heldListOpen.set(true));
     });
     effect(() => {
       const wanted = this.query().get('bill') === '1', ticket = this.store.ticket();
@@ -354,6 +408,8 @@ export class TicketComponent {
     effect(() => {
       const started = this.store.startedSession(), outlet = this.scope()?.outletId;
       if (started) untracked(() => {
+        // A new order saves its guests and customer first, then moves itself.
+        if (this.newOrder() && this.starting()) return;
         const pending = this.pendingWaiter();
         if (pending) void this.store.setWaiter(pending).then(() => this.pendingWaiter.set(null));
         void this.router.navigate(['/ticket/session', started], { replaceUrl: true, queryParams: { outlet } });
@@ -691,7 +747,8 @@ export class TicketComponent {
   private snapshot(): HeldOrder {
     const table = this.orderType() === 'dine-in' ? this.floorTables().find(t => t.tableId === this.pickedTable()) : undefined;
     return { id: newId(), at: new Date().toISOString(), orderType: this.orderType(), tableId: table?.tableId ?? '', tableLabel: table?.label ?? '',
-      delivery: { phone: this.deliveryPhone(), name: this.deliveryName(), address: this.deliveryAddress() }, cart: this.store.cart() };
+      delivery: { phone: this.deliveryPhone(), name: this.deliveryName(), address: this.deliveryAddress() }, cart: this.store.cart(),
+      guests: this.pendingGuests(), customer: this.pendingCustomer() };
   }
   hold() {
     if (!this.newOrder() || this.store.locked() || !this.store.cart().lines.length) return;
@@ -700,6 +757,7 @@ export class TicketComponent {
     this.store.takeNew();
     this.pickedTable.set(''); this.deliveryPhone.set(''); this.deliveryName.set(''); this.deliveryAddress.set('');
     this.orderType.set('dine-in'); this.sheetOpen.set(false);
+    this.pendingGuests.set(null); this.pendingCustomer.set(null); this.customerAllergy.set(null);
     this.toast.success('Order held on this device.');
   }
   /** Brings a held order back. Whatever is on screen is held in its place, so nothing typed is lost. */
@@ -709,6 +767,7 @@ export class TicketComponent {
     const next = this.store.cart().lines.length ? [...rest, this.snapshot()] : rest;
     if (!this.keepHeld(next)) { this.toast.error('This device could not swap the orders. Nothing changed.'); return; }
     this.orderType.set(entry.orderType);
+    this.pendingGuests.set(entry.guests ?? null); this.pendingCustomer.set(entry.customer ?? null); this.customerAllergy.set(null);
     this.deliveryPhone.set(entry.delivery.phone); this.deliveryName.set(entry.delivery.name); this.deliveryAddress.set(entry.delivery.address);
     this.pickedTable.set(this.openTables().some(t => t.tableId === entry.tableId) ? entry.tableId : '');
     this.store.putNew(entry.cart);
@@ -735,6 +794,8 @@ export class TicketComponent {
     try {
       let session = '';
       const table = this.orderType() === 'dine-in' ? this.openTables().find(t => t.tableId === this.pickedTable()) : undefined;
+      const guests = table && table.status !== 'occupied' ? this.pendingGuests() : null;
+      const customer = this.orderType() === 'delivery' ? null : this.pendingCustomer();
       let label = table?.label ?? '';
       if (this.orderType() === 'takeaway') {
         const token = await this.startTakeaway(scope);
@@ -754,6 +815,8 @@ export class TicketComponent {
       this.afterSend(outcome, print);
       if (outcome === 'refused') this.toast.error(this.store.error());
       session ||= this.store.startedSession();
+      if (outcome === 'sent' && session) await this.saveDetails(scope, session, guests, customer);
+      else if (outcome === 'queued' && (guests !== null || customer)) this.toast.error('Guests and customer are not saved yet. Add them on the order once it has gone.');
       await this.router.navigate(session ? ['/ticket/session', session] : ['/ticket/table', table!.tableId], { queryParams: { outlet: scope.outletId } });
     } finally { this.starting.set(false); }
   }
