@@ -559,7 +559,7 @@ test('a table whose food is not served can print its bill but not take payment',
  await expect(page.locator('.tk-total')).toContainText('₹131.26');
  await expect(page.getByText('You can settle after the food is served.')).toBeVisible();
  await expect(page.getByRole('button',{name:'Print bill'})).toBeEnabled();
- await expect(page.getByRole('button',{name:'Settle & Save'})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Settle & Save'})).toBeDisabled();
  await expect(page.getByRole('radio',{name:'Cash'})).toHaveCount(0);
  const options=page.getByRole('group',{name:'Bill options'});
  await expect(options.getByRole('button',{name:'Part pay'})).toBeDisabled();
@@ -796,6 +796,11 @@ test('the whole order panel fits a short laptop screen and only the dishes scrol
  expect(details.hidden).toBeLessThanOrEqual(0);
  expect((await box(panel)).bottom).toBeLessThanOrEqual(633);
  expect((await box(panel)).hidden).toBeLessThanOrEqual(0);
+ // All five buttons are there from the start; the two for the bill wait, and the line below says why.
+ const last=page.locator('.tk-foot .tk-actions button');
+ await expect(last).toHaveText(['Hold','KOT','KOT & Print','Print bill','Settle & Save']);
+ for(const name of ['Print bill','Settle & Save'])await expect(page.getByRole('button',{name})).toBeDisabled();
+ await expect(page.getByText('Send the KOT first. You can settle after the food is served.')).toBeInViewport({ratio:1});
  // A long order: the dishes scroll inside the panel, and the row above and the buttons below stay in place.
  await page.locator('.tk-lines').evaluate(list=>{for(let i=0;i<9;i++)list.append(list.firstElementChild.cloneNode(true));});
  expect((await box(page.locator('.tk-scroll'))).hidden).toBeGreaterThan(0);

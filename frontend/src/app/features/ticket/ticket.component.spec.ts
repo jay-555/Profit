@@ -684,7 +684,7 @@ describe('Table ticket screen', () => {
     grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
     await open('queued');
     expect(button('Print bill')).toBeTruthy();
-    expect(button('Settle & Save')).toBeUndefined();
+    expect((button('Settle & Save') as HTMLButtonElement).disabled).toBeTrue();
     expect((button('Part pay') as HTMLButtonElement).disabled).toBeTrue();
     expect((button('Free bill') as HTMLButtonElement).disabled).toBeTrue();
     expect(fixture.nativeElement.querySelector('app-bill-summary').textContent).toContain('total only');
@@ -698,7 +698,7 @@ describe('Table ticket screen', () => {
     grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
     await open();
     expect((button('Discount') as HTMLButtonElement).disabled).toBeTrue();
-    expect(fixture.nativeElement.textContent).toContain('Send the KOT to use these.');
+    expect(fixture.nativeElement.textContent).toContain('Send the KOT to use the bill options.');
   });
 
   it('keeps the plain total for staff who do not take payment', async () => {
@@ -790,6 +790,9 @@ describe('Order details chosen before the first KOT', () => {
     const { el, fixture, component } = await openNew();
     component.tapDish(component.dishes()[0]);
     component.pickedTable.set('x'); fixture.detectChanges();
+    const five = () => [...el.querySelectorAll<HTMLButtonElement>('.tk-foot .tk-actions button')].map(b => `${b.textContent!.trim()}${b.disabled ? ' (grey)' : ''}`);
+    expect(five()).toEqual(['Hold', 'KOT', 'KOT & Print', 'Print bill (grey)', 'Settle & Save (grey)']);
+    expect(el.querySelector('[data-note="waiting-for"]')?.textContent).toBe('Send the KOT first. You can settle after the food is served.');
     expect(el.querySelector('[data-action="pay-now"]')).toBeNull();
     component.orderType.set('takeaway'); fixture.detectChanges();
     expect(el.querySelector('[data-action="pay-now"]')?.textContent).toContain('Settle & Save');

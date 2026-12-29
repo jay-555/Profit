@@ -289,6 +289,18 @@ export class TicketComponent {
   readonly printOrder = signal<QuickBillOrder | null>(null);
   readonly canPrintBill = computed(() => this.permissions.hasAllPermissions(['billing:read', 'billing:checkout']));
   readonly canSettleBill = computed(() => this.permissions.hasAllPermissions(['billing:read', 'billing:checkout', 'payments:collect', 'billing:settle']));
+  /** Print bill and Settle & Save keep their place on every order; they are grey until they can be used. */
+  readonly canPrintNow = computed(() => !this.newOrder() && !this.store.locked() && !!this.store.ticket()?.sessionOpen);
+  /** One tap sends the dishes, makes the bill and takes the payment. */
+  readonly paysWithDishes = computed(() => this.canPayAtOnce() && !!this.store.cart().lines.length);
+  readonly canSettleNow = computed(() => this.paysWithDishes() ? this.readyToSend() : this.canPrintNow() && !this.serveFirst());
+  /** Why something is grey, in one line under the buttons. */
+  readonly waitingFor = computed(() => {
+    const kot = !this.optionsReady() && (this.newOrder() || this.canSettleBill()), serve = this.canSettleBill() && (this.serveFirst() || (this.newOrder() && this.orderType() === 'dine-in'));
+    if (kot && serve) return 'Send the KOT first. You can settle after the food is served.';
+    if (serve) return 'You can settle after the food is served.';
+    return !kot ? '' : this.newOrder() ? 'Print bill and the bill options open after the KOT.' : 'Send the KOT to use the bill options.';
+  });
   /** Opened from a "Bill printed" table on the floor: go straight to the cash panel, once. */
   private readonly query = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
   private billAsked = false;
