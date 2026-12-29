@@ -807,6 +807,34 @@ test('a table on the floor opens the same Point of Sale screen with that table a
  await expect(page.locator('.tk-pick')).toContainText('Table T1');
  await expect(page.getByText('KOT #1')).toBeVisible();
 });
+test('an item with a note stays plain with its cross, pen and one joined quantity control',async({context,page})=>{
+ await installOrders(context);
+ await page.setViewportSize({width:1366,height:633});
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'Paneer'}).click();
+ const line=page.locator('.tk-line').filter({hasText:'Paneer'}),name=line.getByRole('button',{name:'Note for Paneer'});
+ await name.click();
+ await page.getByLabel('Note for the kitchen').fill('No garlic');
+ await page.getByRole('dialog').getByRole('button',{name:'Done'}).click();
+ await expect(line).toContainText('No garlic');
+ await expect(name).toContainText('✎');
+ await expect(name).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+ await expect(name).toHaveCSS('border-top-color','rgba(0, 0, 0, 0)');
+ const less=await line.getByRole('button',{name:'One less Paneer'}).boundingBox(),qty=await line.getByRole('textbox',{name:'Quantity of Paneer'}).boundingBox(),more=await line.getByRole('button',{name:'One more Paneer'}).boundingBox();
+ expect(Math.abs(less.x+less.width-qty.x)).toBeLessThanOrEqual(1);
+ expect(Math.abs(qty.x+qty.width-more.x)).toBeLessThanOrEqual(1);
+ await line.getByRole('button',{name:'One more Paneer'}).click();
+ await expect(line).toContainText('₹250');
+ // On a phone a long order scrolls, and the row with the table and guests keeps its height.
+ await page.setViewportSize({width:390,height:844});
+ await page.getByRole('button',{name:'View order ›'}).click();
+ await page.locator('.tk-lines').evaluate(list=>{for(let i=0;i<6;i++){const copy=list.firstElementChild.cloneNode(true);copy.className+=' copy';list.append(copy);}});
+ expect(await page.locator('.tk-details').evaluate(e=>e.offsetHeight)).toBeGreaterThanOrEqual(52);
+ await expect(page.getByRole('button',{name:'KOT & Print'})).toBeInViewport({ratio:1});
+ await page.locator('.tk-lines').evaluate(list=>list.querySelectorAll('.copy').forEach(c=>c.remove()));
+ await line.getByRole('button',{name:'Remove Paneer'}).click();
+ await expect(line).toHaveCount(0);
+});
 test('the customer dialog takes an optional name and the row shows only that name beside the order note pen',async({context,page})=>{
  await installOrders(context);
  await context.route('**/api/tenants/current/live-tables/customer-capture',r=>r.fulfill({json:{mode:'optional'}}));
