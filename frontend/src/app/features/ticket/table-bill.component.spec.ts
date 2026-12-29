@@ -1261,4 +1261,51 @@ describe('Table bill step', () => {
       expect(left).toBe(1);
     }));
   });
+
+  describe('one tap from the order screen', () => {
+    const isPost = (tail: string) => (r: { method: string; url: string }) => r.method === 'POST' && r.url.endsWith(tail);
+    const totals = { totalMinor: 12600, taxableMinor: 12000, taxMinor: 600, roundingMinor: 0 };
+    const el = (sel: string) => (fixture.nativeElement as HTMLElement).querySelector(sel);
+
+    async function review(shownMinor: number | null, status: object = {}) {
+      const done = open(0, { takeaway: true });
+      fixture.componentRef.setInput('quick', true);
+      fixture.componentInstance.settling.set(true);
+      fixture.componentRef.setInput('payStart', { method: 'upi', received: '' });
+      if (shownMinor !== null) fixture.componentRef.setInput('autoPay', { choice: { method: 'upi', received: '' }, shownMinor });
+      http.expectOne(url('/bill-request')).flush({ status: 'none', revision: null, billId: null, ...status });
+      await settle();
+      http.expectOne(url('/estimate')).flush({ revision: 'REV', confirmedPayableMinor: 12600, draftSubtotalMinor: 0 });
+      await settle();
+      http.expectOne(isPost('/bill-request')).flush({ requestId: 'rq1', status: 'ready' });
+      await settle();
+      http.expectOne(url('/payment-preferences/collection')).flush({ cash: true, upi: true, debitCard: true, creditCard: true });
+      http.expectOne(url('/preview')).flush({ requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp', totals, lines: [] });
+      await done; await settle();
+    }
+
+    it('makes the bill at once when the total is the one staff saw', async () => {
+      await review(12600);
+      const issue = http.expectOne(url('/issue'));
+      expect(printer.open).toHaveBeenCalled();
+      issue.flush(null, { status: 500, statusText: 'x' });
+      await settle();
+      http.expectNone(url('/payments'));
+    });
+
+    it('takes no money when the total is not the one staff saw', async () => {
+      await review(12000);
+      http.expectNone(url('/issue'));
+      expect(text()).toContain('Check the total');
+      expect(el('[data-pay="upi"]')).not.toBeNull();
+    });
+
+    it('offers only printing for a table whose food is not served yet', async () => {
+      await review(null, { serveFirst: true });
+      expect(text()).toContain('take the payment after serving');
+      expect(el('[data-pay="upi"]')).toBeNull();
+      expect(action('print-bill')).not.toBeNull();
+      expect(action('settle-now')).toBeNull();
+    });
+  });
 });

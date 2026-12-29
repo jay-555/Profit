@@ -23,6 +23,13 @@ public sealed partial class BillingRepository : ISessionSettlementRepository
         }, ct);
     }
 
+    /// <summary>True for a table (not a takeaway or delivery) with food not yet served. Its bill waits to be settled.</summary>
+    private const string DineInUnservedSql = """
+        (COALESCE(to_jsonb(s)->>'service_mode','dine_in') NOT IN ('takeaway','delivery') AND EXISTS(
+          SELECT FROM public.restaurant_kot_tickets k JOIN public.restaurant_orders o ON o.id=k.order_id
+          WHERE o.session_id=s.id AND o.status='confirmed' AND k.status<>'served'))
+        """;
+
     private static async Task<BillingResult<SessionSettlement>> SettleInAsync(Npgsql.NpgsqlTransaction tx, BillingScope scope,
         Guid sessionId, SessionSettlementRequest input, CancellationToken ct)
     {
@@ -38,12 +45,24 @@ public sealed partial class BillingRepository : ISessionSettlementRepository
         cmd.Parameters.AddWithValue("operation", input.OperationId);
         DateTimeOffset settledAt;
         CoveredOrder[]? orders;
+        var refused = false;
         await using (var reader = await cmd.ExecuteReaderAsync(ct))
         {
-            if (!await reader.ReadAsync(ct))
-                return new(BillingOutcome.Conflict, ErrorCode: "settlement_not_verified");
-            settledAt = reader.GetFieldValue<DateTimeOffset>(0);
-            orders = JsonSerializer.Deserialize<CoveredOrder[]>(reader.GetString(1));
+            if (!await reader.ReadAsync(ct)) { refused = true; settledAt = default; orders = null; }
+            else
+            {
+                settledAt = reader.GetFieldValue<DateTimeOffset>(0);
+                orders = JsonSerializer.Deserialize<CoveredOrder[]>(reader.GetString(1));
+            }
+        }
+        if (refused)
+        {
+            await using var why = ScopedCommand(tx, scope, $"""
+                SELECT {DineInUnservedSql} FROM public.dining_sessions s
+                WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet
+                """);
+            why.Parameters.AddWithValue("session", sessionId);
+            return new(BillingOutcome.Conflict, ErrorCode: await why.ExecuteScalarAsync(ct) is true ? "unserved" : "settlement_not_verified");
         }
         if (orders is not { Length: > 0 }) return new(BillingOutcome.Unavailable);
         await LoyaltyLedger.EarnAsync(tx, scope, input.BillId, ct);

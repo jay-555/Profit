@@ -95,15 +95,10 @@ public sealed class TableBillIntegrationTests
             Assert.Equal(BillingOutcome.Forbidden,(await billing.QuoteAsync(scope with {ActorId=waiter},new(session,[]),ct)).Outcome);
             Assert.Equal(BillingOutcome.Invalid,(await billing.QuoteAsync(scope,new(null,[new(Guid.NewGuid(),100,1)]),ct)).Outcome);
             Assert.Equal(requestsBefore,await Sql("SELECT count(*) FROM public.session_bill_requests WHERE session_id=@s",("s",session)));
-            // While the kitchen has not served everything the bill is not ready; the request is kept and shows as waiting.
+            // A dine-in bill can be asked for and printed before the food is served. Only settling waits.
             var kot=new KotRepository(config);
-            var waitingEstimate=Assert.IsType<SessionEstimate>((await billing.CashierEstimateAsync(scope,session,ct)).Data);
-            Assert.Equal("waiting",(await billing.CashierRequestAsync(scope,session,new(Guid.NewGuid(),waitingEstimate.Revision),ct)).Data!.Status);
-            foreach(var kitchenTicket in (await tickets.TicketAsync(tenant,outlet,owner,session,ct)).Ticket!.Rounds.SelectMany(r=>r.KitchenTickets)){
-                var version=kitchenTicket.Version;
-                foreach(var step in new[]{"start","ready","serve"})
-                    Assert.Equal(200,(await kot.TransitionAsync(tenant,outlet,owner,kitchenTicket.Id,version++,step,ct)).StatusCode);
-            }
+            var early=Assert.IsType<SessionEstimate>((await billing.CashierEstimateAsync(scope,session,ct)).Data);
+            Assert.Equal("ready",(await billing.CashierRequestAsync(scope,session,new(Guid.NewGuid(),early.Revision),ct)).Data!.Status);
             estimate=Assert.IsType<SessionEstimate>((await billing.CashierEstimateAsync(scope with {ActorId=cashier},session,ct)).Data);
             var asked=await billing.CashierRequestAsync(scope with {ActorId=cashier},session,new(Guid.NewGuid(),estimate.Revision),ct);
             Assert.Equal(BillingOutcome.Success,asked.Outcome);
@@ -162,6 +157,17 @@ public sealed class TableBillIntegrationTests
             Assert.Equal(("partially_paid",100L,total-100),(ledger.Status,ledger.PaidMinor,ledger.RemainingMinor));
             Assert.True((await Floor()).PartiallyPaid);
             var cash=new SessionCashSettleRequest(billId,ledger.Version,Guid.NewGuid(),ledger.RemainingMinor,ledger.RemainingMinor+5000,Guid.NewGuid());
+            // The food is not served yet, so settling is refused and no cash is kept.
+            var tooSoon=await billing.SettleCashAsync(cashierScope,session,cash,ct);
+            Assert.Equal(("unserved",BillingOutcome.Conflict),(tooSoon.ErrorCode,tooSoon.Outcome));
+            Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=@b",("b",billId)))!);
+            Assert.True(Assert.IsType<WaiterBillStatus>((await billing.CashierStatusAsync(cashierScope,session,ct)).Data).ServeFirst);
+            foreach(var kitchenTicket in (await tickets.TicketAsync(tenant,outlet,owner,session,ct)).Ticket!.Rounds.SelectMany(r=>r.KitchenTickets)){
+                var version=kitchenTicket.Version;
+                foreach(var step in new[]{"start","ready","serve"})
+                    Assert.Equal(200,(await kot.TransitionAsync(tenant,outlet,owner,kitchenTicket.Id,version++,step,ct)).StatusCode);
+            }
+            Assert.False(Assert.IsType<WaiterBillStatus>((await billing.CashierStatusAsync(cashierScope,session,ct)).Data).ServeFirst);
             var settledCash=await billing.SettleCashAsync(cashierScope,session,cash,ct);
             Assert.True(settledCash.Outcome==BillingOutcome.Success,$"settle cash {settledCash.Outcome} {settledCash.ErrorCode}");
             Assert.Equal((total-100,5000L,0L),(settledCash.Data!.Payment.AmountMinor,settledCash.Data.Payment.ChangeMinor,settledCash.Data.Payment.RemainingMinor));

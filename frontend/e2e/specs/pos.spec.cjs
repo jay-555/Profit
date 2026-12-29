@@ -451,6 +451,57 @@ test('the billing section shows the total with tax and the change as dishes are 
  await page.setViewportSize({width:360,height:800});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
 });
+const quoteRoute=context=>context.route('**/api/tenants/current/billing/quote',r=>{
+ const subtotal=r.request().postDataJSON().lines.reduce((n,l)=>n+l.unitMinor*l.quantity,0)||12500,tax=2*Math.round(subtotal*0.025);
+ return r.fulfill({json:{subtotalMinor:subtotal,taxMinor:tax,roundingMinor:0,totalMinor:subtotal+tax}});
+});
+test('a takeaway is sent, billed and paid with one tap before it is served',async({context,page})=>{
+ const f=await installOrders(context,{takeaway:true});
+ await quoteRoute(context);
+ // The server lets a takeaway be billed while its food is still in the kitchen.
+ await context.route('**/billing/sessions/*/bill-request',r=>r.request().method()==='GET'?r.fulfill({json:{status:'none',revision:null,billId:null}}):r.fallback());
+ let release;const held=new Promise(done=>release=done);
+ await context.route('**/billing/bills/*/payments',async r=>{if(r.request().method()==='POST')await held;return r.fallback();});
+ // The token cannot close until the food is served, as on the server.
+ await context.route('**/live-tables/takeaways/*/close',r=>r.fulfill({status:409,json:{detail:'Settle the bill and mark the food served before closing this takeaway.'}}));
+ await page.setViewportSize({width:1366,height:800});
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'Takeaway',exact:true}).click();
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await page.getByRole('radio',{name:'UPI'}).check();
+ await expect(page.locator('.tk-total')).toContainText('₹131.26');
+ await page.screenshot({path:test.info().outputPath('stage3-1-before.png')});
+ await page.getByRole('button',{name:'Settle & Save'}).click();
+ await expect(page.getByText('Making the bill and taking the payment…').or(page.getByText('Taking the payment…'))).toBeVisible();
+ await page.screenshot({path:test.info().outputPath('stage3-2-paying.png')});
+ await expect(page.getByText('may not have reached the server')).toHaveCount(0);
+ release();
+ await expect(page.locator('.tk-settle')).toContainText('Paid ₹131.26');
+ await expect(page.locator('.tk-settle')).toContainText('once the food is served');
+ await page.screenshot({path:test.info().outputPath('stage3-3-paid.png')});
+ expect(f.dispatchAttempts).toHaveLength(1);
+ expect(f.billAttempts).toHaveLength(1);
+ expect(f.paymentAttempts).toEqual([expect.objectContaining({method:'upi',amountMinor:13126})]);
+ expect(f.settlementAttempts).toHaveLength(1);
+});
+test('a table whose food is not served can print its bill but not take payment',async({context,page})=>{
+ const f=await installOrders(context);
+ await quoteRoute(context);
+ await context.route('**/billing/sessions/*/bill-request',r=>r.request().method()==='GET'?r.fulfill({json:{status:'none',revision:null,billId:null,serveFirst:true}}):r.fallback());
+ await page.setViewportSize({width:1366,height:800});
+ await page.goto('/pos?mode=bills');
+ await openPosSession(page);
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await page.getByRole('button',{name:'KOT',exact:true}).click();
+ await expect(page.getByText('KOT #1')).toBeVisible();
+ await page.getByRole('button',{name:'Settle & Save'}).click();
+ const panel=page.locator('.tk-settle');
+ await expect(panel).toContainText('take the payment after serving');
+ await expect(panel.locator('[data-pay]')).toHaveCount(0);
+ await expect(panel.getByRole('button',{name:/^Print/})).toBeVisible();
+ await page.screenshot({path:test.info().outputPath('stage3-4-dine-in.png')});
+ expect(f.paymentAttempts).toHaveLength(0);
+});
 test('holds a new order on the device and resumes it',async({context,page})=>{
  const f=await installOrders(context);
  await page.setViewportSize({width:1440,height:900});

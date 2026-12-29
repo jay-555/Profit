@@ -164,7 +164,7 @@ public sealed partial class LiveDiningRepository
             return new(204);
         }
         catch (PostgresException e) when (TakeawaySchemaMissing(e)) { throw new LiveDiningUnavailableException(); }
-        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.CheckViolation) { return new(409, "Settle the bill before closing this delivery."); }
+        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.CheckViolation) { return new(409, "Settle the bill and mark the food served before closing this delivery."); }
         catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure) { return new(409, "Concurrent delivery conflict."); }
     }
 

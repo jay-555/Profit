@@ -83,6 +83,8 @@ jobs:
         run: bash scripts/rehearse-customer-tag-discounts-ci.sh
       - name: Rehearse customer loyalty
         run: bash scripts/rehearse-customer-loyalty-ci.sh
+      - name: Rehearse pay before serving
+        run: bash scripts/rehearse-pay-before-serving-ci.sh
       - name: Verify reconciled POS schema contract
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/pos_schema_reconciliation_gate.sql
       - name: Rehearse POS security hardening

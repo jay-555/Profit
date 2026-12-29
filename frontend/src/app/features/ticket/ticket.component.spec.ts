@@ -3,6 +3,7 @@ import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, input, model, signal } from '@angular/core';
 import { BillSummaryComponent, PayChoice } from './bill-summary.component';
+import { PayNowStore } from './pay-now';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
@@ -25,6 +26,7 @@ const item = (id: string, name: string, extra = {}) => ({ id, tenantId: 't', cat
 class SummaryStub {
   readonly tenantId = input(''); readonly outletId = input(''); readonly sessionId = input(''); readonly lines = input<readonly unknown[]>([]);
   readonly beforeTaxMinor = input(0); readonly revision = input(''); readonly choice = model<PayChoice>({ method: 'cash', received: '' });
+  quote() { return { totalMinor: 12000 }; }
 }
 const stubSummary = () => TestBed.overrideComponent(TicketComponent, { remove: { imports: [BillSummaryComponent] }, add: { imports: [SummaryStub] } });
 
@@ -676,6 +678,8 @@ describe('Table ticket screen', () => {
 describe('Order details chosen before the first KOT', () => {
   const tables = [{ tableId: 'x', areaId: 'a', areaName: 'Patio', label: 'T4', seats: 4, status: 'available', version: 1, sessionId: null, guestCount: null }];
   let attached: unknown[] = [];
+  const token = '00000000-0000-0000-0000-000000000009';
+  const wait = () => new Promise(done => setTimeout(done));
 
   async function openNew() {
     attached = [];
@@ -689,6 +693,7 @@ describe('Order details chosen before the first KOT', () => {
         { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'o', tenantId: 't', isActive: true }) } },
         { provide: AuthService, useValue: { user: () => ({ id: 'u' }) } },
         { provide: LiveTablesService, useValue: { get: () => of(tables), readTakeaways: () => of([]), readDeliveries: () => of([]),
+          openTakeaway: () => of({ sessionId: '00000000-0000-0000-0000-000000000009', tokenNumber: 3, serviceDate: '2026-12-29', openedAt: '2026-12-29T10:00:00Z', customerName: null }),
           customerCapture: () => of({ mode: 'optional' }), attachCustomer: (...args: unknown[]) => { attached = args; return of(undefined); } } },
         { provide: CART_STORAGE, useValue: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }],
     });
@@ -739,5 +744,51 @@ describe('Order details chosen before the first KOT', () => {
     await sending;
     expect(attached.slice(1)).toEqual(['s9', { phone: '9876543210', name: 'Asha' }]);
     expect(go).toHaveBeenCalledWith(['/ticket/session', 's9'], { queryParams: { outlet: 'o' } });
+  });
+
+  it('offers one-tap Settle & Save on a takeaway, not on a dine-in order', async () => {
+    const { el, fixture, component } = await openNew();
+    component.tapDish(component.dishes()[0]);
+    component.pickedTable.set('x'); fixture.detectChanges();
+    expect(el.querySelector('[data-action="pay-now"]')).toBeNull();
+    component.orderType.set('takeaway'); fixture.detectChanges();
+    expect(el.querySelector('[data-action="pay-now"]')?.textContent).toContain('Settle & Save');
+  });
+
+  it('sends the KOT of a one-tap takeaway and carries the payment to its order screen, once', async () => {
+    const { http, fixture, component } = await openNew();
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.orderType.set('takeaway');
+    component.tapDish(component.dishes()[0]);
+    component.payChoice.set({ method: 'upi', received: '' });
+    fixture.detectChanges();
+    const paying = component.payNow();
+    await wait();
+    http.expectOne(r => r.method === 'POST' && r.url.endsWith(`/dining/sessions/${token}/rounds`))
+      .flush({ replayed: false, ticket: { sessionId: token, sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 120, unsentDraftCount: 0, rounds: [] } }, { status: 201, statusText: 'Created' });
+    await paying;
+    expect(go).toHaveBeenCalledWith(['/ticket/session', token], { queryParams: { outlet: 'o' } });
+    const store = TestBed.inject(PayNowStore);
+    expect(store.take(token)).toEqual({ choice: { method: 'upi', received: '' }, shownMinor: 12000 });
+    expect(store.take(token)).toBeNull();
+  });
+
+  it('carries no payment when the KOT is refused', async () => {
+    const { http, fixture, component } = await openNew();
+    spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.orderType.set('takeaway');
+    component.tapDish(component.dishes()[0]);
+    fixture.detectChanges();
+    const paying = component.payNow();
+    await wait();
+    http.expectOne(r => r.method === 'POST' && r.url.endsWith(`/dining/sessions/${token}/rounds`)).flush({ code: 'item_unavailable' }, { status: 409, statusText: 'Conflict' });
+    // Whatever the refusal asks to be read again is answered with nothing.
+    for (let i = 0; i < 3; i++) {
+      await wait();
+      // Answering one read can cancel another, so each is checked just before it is answered.
+      for (const request of http.match(() => true)) if (!request.cancelled) request.flush(null, { status: 500, statusText: 'x' });
+    }
+    await paying;
+    expect(TestBed.inject(PayNowStore).take(token)).toBeNull();
   });
 });

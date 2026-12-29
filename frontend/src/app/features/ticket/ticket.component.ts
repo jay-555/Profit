@@ -17,6 +17,7 @@ import { SendQueueListComponent } from './send-queue-banner.component';
 import { QuickBillComponent, QuickBillOrder } from './quick-bill.component';
 import { TableBillComponent } from './table-bill.component';
 import { BillSummaryComponent, PayChoice, QuoteLine } from './bill-summary.component';
+import { PayNow, PayNowStore } from './pay-now';
 import { TicketCustomerComponent } from './ticket-customer.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
@@ -242,6 +243,13 @@ export class TicketComponent {
   /** The billing section is for staff who can take payment, until the bill is made. */
   readonly showBilling = computed(() => this.canSettleBill() && !this.settling() && !this.store.ticket()?.billIssued);
   readonly payChoice = signal<PayChoice>({ method: 'cash', received: '' });
+  private readonly payNowStore = inject(PayNowStore);
+  private readonly summary = viewChild<BillSummaryComponent>('summary');
+  /** Set while the settle panel was opened by one tap, so it takes the chosen payment as soon as the bill is ready. */
+  readonly autoPay = signal<PayNow | null>(null);
+  /** Takeaway and delivery can be paid before the food is served, so one tap sends, bills and takes the payment. */
+  readonly canPayAtOnce = computed(() => this.showBilling() && !!this.scope()
+    && (this.newOrder() ? this.canSend() && this.orderType() !== 'dine-in' : !this.table() && (!!this.takeaway() || !!this.delivery())));
   readonly quoteLines = computed<QuoteLine[]>(() => this.store.cart().lines.map(l =>
     ({ menuItemId: l.openItem ? null : l.menuItemId, unitMinor: Math.round(l.unitPrice * 100), quantity: l.quantity })));
   readonly beforeTaxMinor = computed(() => Math.round(this.grandTotal() * 100));
@@ -391,6 +399,18 @@ export class TicketComponent {
     effect(() => {
       if (this.query().get('held') === '1' && this.newOrder() && this.held().length) untracked(() => this.heldListOpen.set(true));
     });
+    // Carry on a one-tap Settle & Save begun on the new order screen, once this order's ticket is here.
+    effect(() => {
+      const session = this.session(), ticket = this.store.ticket();
+      if (!session || !ticket?.sessionOpen || ticket.sessionId !== session || !this.scope()) return;
+      untracked(() => {
+        const pay = this.payNowStore.take(session);
+        if (!pay) return;
+        this.payChoice.set(pay.choice);
+        this.sheetOpen.set(true);
+        this.openSettle(pay);
+      });
+    });
     effect(() => {
       const wanted = this.query().get('bill') === '1', ticket = this.store.ticket();
       if (!wanted || this.billAsked || !this.session() || !ticket?.sessionOpen || !this.canBill() || !this.scope()) return;
@@ -459,9 +479,9 @@ export class TicketComponent {
         else this.tableNotice.set('');
         // A session that is not on a table may be a takeaway. Only then ask for takeaways, so outlets without takeaway never see a 404.
         const keepTakeaway = this.billOpen() || this.settleOpen() || this.printOrder() ? this.takeaway() : null;
-        this.takeaway.set(null);
+        this.takeaway.set(keepTakeaway);
         const keepDelivery = this.billOpen() || this.settleOpen() || this.printOrder() ? this.delivery() : null;
-        this.delivery.set(null);
+        this.delivery.set(keepDelivery);
         if (session && !this.table()) {
           this.floor.readTakeaways(scope).pipe(catchError(() => of([] as TakeawaySession[]))).subscribe(list => {
             if (this.session() !== session) return;
@@ -726,9 +746,10 @@ export class TicketComponent {
   }
 
   // ---- settle on the order screen ----
-  openSettle() {
+  openSettle(pay: PayNow | null = null) {
     const scope = this.scope();
     if (!scope) return;
+    this.autoPay.set(pay);
     this.settlePending.set(pendingOnDevice(this.storage, this.queue, scope, this.session()));
     this.settleOpen.set(true);
   }
@@ -741,6 +762,24 @@ export class TicketComponent {
     void this.store.refresh();
   }
   moreFromSettle() { this.settleOpen.set(false); this.billOpen.set(true); }
+
+  /** One tap: the KOT for anything not sent yet, then the bill, the payment and the receipt. */
+  async payNow() {
+    if (!this.canPayAtOnce() || this.starting() || this.store.sendState() === 'sending') return;
+    const pay: PayNow = { choice: this.payChoice(), shownMinor: this.summary()?.quote()?.totalMinor ?? null };
+    if (this.store.cart().lines.length) {
+      if (!this.readyToSend()) return;
+      if (this.newOrder()) { await this.sendNew(true, pay); return; }
+      const outcome = await this.store.send(true);
+      this.afterSend(outcome, true);
+      if (outcome !== 'sent') { this.notPaid(outcome); return; }
+    }
+    this.openSettle(pay);
+  }
+  private notPaid(outcome: string) {
+    this.toast.error(outcome === 'queued' ? 'Not paid yet. Take the payment once the order has reached the kitchen.'
+      : 'The KOT was not sent, so nothing was billed or charged. Tap Settle & Save to try again.');
+  }
 
   // ---- hold ----
   private heldStoreKey(scope: { tenantId: string; outletId: string; userId: string }) {
@@ -797,7 +836,7 @@ export class TicketComponent {
     this.afterSend(outcome, print);
   }
   /** First KOT of a new order: start the token or take the table, send, then carry on from that order's own ticket. */
-  private async sendNew(print: boolean) {
+  private async sendNew(print: boolean, pay: PayNow | null = null) {
     const scope = this.scope();
     if (!scope) return;
     this.starting.set(true); this.store.error.set('');
@@ -827,6 +866,10 @@ export class TicketComponent {
       session ||= this.store.startedSession();
       if (outcome === 'sent' && session) await this.saveDetails(scope, session, guests, customer);
       else if (outcome === 'queued' && (guests !== null || customer)) this.toast.error('Guests and customer are not saved yet. Add them on the order once it has gone.');
+      if (pay) {
+        if (outcome === 'sent' && session) this.payNowStore.keep(session, pay);
+        else this.notPaid(outcome);
+      }
       await this.router.navigate(session ? ['/ticket/session', session] : ['/ticket/table', table!.tableId], { queryParams: { outlet: scope.outletId } });
     } finally { this.starting.set(false); }
   }

@@ -148,7 +148,7 @@ public sealed partial class BillingRepository : ISessionBillRequests
         => WithRequestScope<WaiterBillStatus>(scope, permissions,
             IsolationLevel.RepeatableRead, async tx =>
         {
-            await using var cmd = ScopedCommand(tx, scope, """
+            await using var cmd = ScopedCommand(tx, scope, $"""
                 SELECT CASE WHEN EXISTS(SELECT FROM public.restaurant_bills b WHERE b.session_id=s.id AND b.superseded_at IS NULL)
                           AND NOT EXISTS(SELECT FROM public.restaurant_bills b WHERE b.session_id=s.id AND b.superseded_at IS NULL
                             AND NOT EXISTS(SELECT FROM public.session_settlements x WHERE x.bill_id=b.id)) THEN 'settled'
@@ -160,7 +160,8 @@ public sealed partial class BillingRepository : ISessionBillRequests
                     (SELECT b.id FROM public.restaurant_bills b WHERE b.session_id=s.id AND b.tenant_id=s.tenant_id AND b.outlet_id=s.outlet_id
                        AND b.superseded_at IS NULL
                        AND NOT EXISTS(SELECT FROM public.session_settlements x WHERE x.bill_id=b.id)
-                     ORDER BY b.split_index NULLS FIRST, b.issued_at LIMIT 1)
+                     ORDER BY b.split_index NULLS FIRST, b.issued_at LIMIT 1),
+                    {DineInUnservedSql}
                 FROM public.dining_sessions s LEFT JOIN LATERAL (
                     SELECT status,revision FROM public.session_bill_requests
                     WHERE session_id=s.id ORDER BY (status='issued') DESC,(status='pending') DESC,requested_at DESC LIMIT 1
@@ -169,13 +170,14 @@ public sealed partial class BillingRepository : ISessionBillRequests
                   AND s.billing_mode='session' AND s.closed_at IS NULL
                 """);
             cmd.Parameters.AddWithValue("session", sessionId);
-            string status; string? revision; Guid? billId;
+            string status; string? revision; Guid? billId; bool serveFirst;
             await using (var reader = await cmd.ExecuteReaderAsync(ct))
             {
                 if (!await reader.ReadAsync(ct)) return new(BillingOutcome.NotFound);
                 status = reader.GetString(0);
                 revision = reader.IsDBNull(1) ? null : reader.GetString(1);
                 billId = reader.IsDBNull(2) ? null : reader.GetGuid(2);
+                serveFirst = reader.GetBoolean(3);
             }
             var splitBills = new List<SplitBillStatus>();
             string? splitKind = null;
@@ -202,7 +204,7 @@ public sealed partial class BillingRepository : ISessionBillRequests
                 }
             }
             return new(BillingOutcome.Success, new(sessionId, status, revision, billId,
-                splitBills.Count > 0 ? splitBills : null, canUndo && splitBills.Count > 0, splitKind));
+                splitBills.Count > 0 ? splitBills : null, canUndo && splitBills.Count > 0, splitKind, serveFirst));
         }, ct);
 
     public Task<BillingResult<BillQueuePage>> QueueAsync(BillingScope scope, int offset, int limit, CancellationToken ct)

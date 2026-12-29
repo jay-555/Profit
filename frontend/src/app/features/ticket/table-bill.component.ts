@@ -1,5 +1,5 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnInit, computed, effect, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnInit, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { CurrencyPipe, DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -9,7 +9,7 @@ import { LiveTablesService } from '../../core/tenant/live-tables.service';
 import { Receipt, validReceipt } from '../orders/bill-receipt.component';
 import { recordReprint } from '../orders/record-reprint';
 import { Ledger, PaymentRecordingComponent, equalShares } from '../orders/payment-recording.component';
-import { BillView, CashAttempt, CashDesk, CashLedger, PrintTarget, ReceiptPrinter, billView, cashAttemptKey, paymentMethodLabel, validCashLedger } from './bill-settle';
+import { BillView, CashAttempt, CashDesk, CashLedger, PrintTarget, ReceiptPrinter, billView, cashAttemptKey, paymentMethodLabel, rupeesToMinor, validCashLedger } from './bill-settle';
 import { CashPanelComponent } from './cash-panel.component';
 import { BillSheetComponent } from './bill-sheet.component';
 import { BillRules, BillRulesService } from '../../core/tenant/bill-rules.service';
@@ -21,6 +21,7 @@ import { OrdersService } from '../../core/tenant/orders.service';
 import { PaymentPreferences } from '../../core/tenant/payment-preferences.service';
 import { DigitalDesk, DigitalMethod, PayMethod, cardMethods, enabledPayMethods } from './digital-pay';
 import { PayChoice } from './bill-summary.component';
+import { PayNow } from './pay-now';
 import { QuickPayment, QuickSettleComponent } from './quick-settle.component';
 import { DigitalPayPanelComponent } from './digital-pay-panel.component';
 import { BillCorrectionComponent } from '../orders/bill-correction.component';
@@ -30,7 +31,7 @@ import { BillSplitComponent, SplitAssignment, SplitChoiceLine } from './bill-spl
 export interface TableBillScope { tenantId: string; outletId: string; userId: string; }
 interface Estimate { revision: string; confirmedPayableMinor: number | null; draftSubtotalMinor: number; }
 interface SplitBillRow { billId: string; billNumber: string; index: number; totalMinor: number; status: string; settled: boolean; }
-interface Status { status: 'none' | 'ready' | 'waiting' | 'issued' | 'stale' | 'settled'; revision: string | null; billId: string | null; splitBills?: SplitBillRow[] | null; canUndoSplit?: boolean; splitKind?: string | null; }
+interface Status { status: 'none' | 'ready' | 'waiting' | 'issued' | 'stale' | 'settled'; revision: string | null; billId: string | null; splitBills?: SplitBillRow[] | null; canUndoSplit?: boolean; splitKind?: string | null; serveFirst?: boolean; }
 interface Receipt0 { requestId: string; status: string; }
 interface PreviewLine {
   orderItemId: string; itemName: string; variantName?: string | null; quantity: number; unitMinor?: number; totalMinor: number;
@@ -56,6 +57,7 @@ export const SETTLE_REFUSALS: Record<string, string> = {
   dues_disabled: 'Due Amount is switched off for this restaurant. Take the full amount in cash, or ask the owner to allow Due Amount.',
   tips_dues_unavailable: 'Tips and Due Amount need a database update first. Remove the tip or choose Cash, then settle.',
   not_fully_paid: 'This does not cover the bill. Check the cash and the Due Amount.',
+  unserved: 'The food on this table is not served yet, so it cannot be settled. Serve it, then settle.',
 };
 
 export const BILL_BLOCKERS: Record<string, string> = {
@@ -126,7 +128,8 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 <p class="tb-note" role="alert" data-note="guest-orders">{{ waiting === 1 ? '1 guest order' : waiting + ' guest orders' }} from this table will not be on this bill. Accept or decline {{ waiting === 1 ? 'it' : 'them' }} before you {{ settling() ? 'settle' : 'print' }}.
                   @if (guestOrders.canDecide()) { <a routerLink="/guest-orders">Review guest orders</a> }</p>
               }
-              @if (settling()) {
+              @if (serveFirst()) { <p class="tb-note" data-note="serve-first">The food is not served yet. You can print the bill now and take the payment after serving.</p> }
+              @if (settling() && !serveFirst()) {
                 @if (payPrefs()) {
                   @if (payMethods().length) {
                     <app-quick-settle [amountMinor]="p.totals.totalMinor" [methods]="payMethods()" [debit]="debitEnabled()" [credit]="creditEnabled()" [busy]="busy() || paying()"
@@ -142,7 +145,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 {{ busy() ? 'Printing…' : 'Print' }} {{ p.totals.totalMinor / 100 | currency:'INR' }} <kbd>F7</kbd>
               </button>
               <p class="tb-muted">Items can't be added or cancelled after the bill is printed.</p>
-              @if (canSettle()) { <button type="button" class="tb-btn" data-action="settle-now" [disabled]="busy()" (click)="settling.set(true)">Settle now</button> }
+              @if (canSettle() && !serveFirst()) { <button type="button" class="tb-btn" data-action="settle-now" [disabled]="busy()" (click)="settling.set(true)">Settle now</button> }
               }
               <button type="button" class="tb-link" data-action="more" [disabled]="busy() || paying()" (click)="more.emit()">More options: discount, coupon, split</button>
             } @else if (busy() || !message()) {
@@ -158,11 +161,15 @@ export const BILL_BLOCKERS: Record<string, string> = {
               <div class="tb-due"><span>{{ dueMinor() ? 'To collect' : 'Paid in full' }}</span><strong>{{ (dueMinor() || l.totalMinor) / 100 | currency:'INR' }}</strong></div>
               @if (view()?.billNumber; as no) { <p class="tb-muted">Bill {{ no }}@if (partiallyPaid()) { · {{ l.paidMinor / 100 | currency:'INR' }} already paid }</p> }
               @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
-              @if (cash.recovery() || digital.recovery()) {
+              @if (paying()) {
+                <!-- The line below says the payment is being taken; the recovery offer is only for one that got no answer. -->
+              } @else if (cash.recovery() || digital.recovery()) {
                 @if (!message()) { <p class="tb-note" role="alert">A payment was started and may not have reached the server. Finish it here; it will not be recorded twice. Do not collect again.</p> }
                 <button type="button" class="tb-btn tb-primary" data-action="finish-payment" [disabled]="busy() || paying()" (click)="finishPayment()">{{ digital.recovery() ? 'Record payment again' : 'Settle again' }}</button>
               } @else if (!dueMinor()) {
                 <button type="button" class="tb-btn tb-primary" data-action="finish-payment" [disabled]="busy() || paying()" (click)="finishPayment()">Close bill</button>
+              } @else if (serveFirst()) {
+                <p class="tb-note" data-note="serve-first">The food is not served yet. Take the payment after serving.</p>
               } @else if (showVerified()) {
                 <button type="button" class="tb-btn tb-primary" data-action="other-pay" [disabled]="busy() || paying()" (click)="more.emit()">{{ l.reservedMinor ? 'Check the pending payment' : 'Choose payment method' }}</button>
               } @else if (!payPrefs()) {
@@ -454,6 +461,9 @@ export class TableBillComponent implements OnInit {
   readonly settle = input(false);
   /** The payment type and cash already chosen on the order screen. */
   readonly payStart = input<PayChoice | null>(null);
+  /** One tap on the order screen: take that payment as soon as the bill is ready, if nothing needs a second look. */
+  readonly autoPay = input<PayNow | null>(null);
+  private autoPaid = false;
   /** Quick view: staff asked for the full screen. */
   readonly more = output<void>();
   /** Quick view: the bill went to the printer. */
@@ -476,6 +486,13 @@ export class TableBillComponent implements OnInit {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => { this.alive = false; this.clearLeaveTimer(); });
+    effect(() => {
+      const auto = this.autoPay(), preview = this.preview(), prefs = this.payPrefs(), start = this.payStart();
+      if (!auto || this.autoPaid || !preview || !prefs || !start || this.stage() !== 'review' || this.busy() || !this.settling()) return;
+      // Due Amount is only offered once the outlet's rules are in.
+      if (start.method === 'due' && !this.rules()) return;
+      untracked(() => { this.autoPaid = true; void this.payAtOnce(auto.shownMinor, preview.totals.totalMinor, start); });
+    });
     let handled: number | undefined;
     effect(cleanup => {
       const revision = this.liveRevision();
@@ -499,6 +516,7 @@ export class TableBillComponent implements OnInit {
     try {
       const status = await this.get<Status>('bill-request');
       if (!current()) return;
+      this.serveFirst.set(!!status.serveFirst);
       if (stage === 'split' && status.splitBills?.length) {
         this.splitBills.set(status.splitBills);
         this.canUndoSplit.set(!!status.canUndoSplit);
@@ -605,6 +623,8 @@ export class TableBillComponent implements OnInit {
   private balanceRead: Promise<void> = Promise.resolve();
   /** The correction panel loads its own data, so it is only built once opened. */
   readonly splitting = signal(false);
+  /** A dine-in table with food still in the kitchen: print the bill now, take payment after serving. */
+  readonly serveFirst = signal(false);
   readonly splitBills = signal<SplitBillRow[]>([]);
   readonly canUndoSplit = signal(false);
   readonly splitOp = signal(crypto.randomUUID());
@@ -804,6 +824,7 @@ export class TableBillComponent implements OnInit {
       const status = await this.get<Status>('bill-request');
       if (!this.alive) return;
       this.splitBills.set(status.splitBills ?? []);
+      this.serveFirst.set(!!status.serveFirst);
       this.canUndoSplit.set(!!status.canUndoSplit);
       if (status.splitBills?.length) {
         this.stage.set('split');
@@ -1128,6 +1149,20 @@ export class TableBillComponent implements OnInit {
     }
   }
 
+  /** Takes the payment chosen on the order screen. Anything unclear is left to a tap on the payment buttons. */
+  private async payAtOnce(shownMinor: number | null, totalMinor: number, start: PayChoice) {
+    if (!this.quick() || !this.canSettle() || this.message() || this.waitingGuestOrders()) return;
+    if (shownMinor !== totalMinor) { this.message.set('Check the total, then tap how the guest paid.'); return; }
+    if (start.method === 'cash') {
+      const received = start.received.trim() ? rupeesToMinor(start.received) : null;
+      if (start.received.trim() && (received === null || received < totalMinor)) return;
+      await this.quickPay({ method: 'cash', receivedMinor: received });
+    } else if (start.method === 'card') {
+      if (this.debitEnabled() === this.creditEnabled()) return;
+      await this.quickPay({ method: 'card', card: this.debitEnabled() ? 'debit_card' : 'credit_card' });
+    } else await this.quickPay({ method: start.method });
+  }
+
   /** Quick view: finishes a payment that got no answer, or closes a bill that is already paid. */
   async finishPayment() {
     if (this.paying() || this.busy()) return;
@@ -1385,7 +1420,7 @@ export class TableBillComponent implements OnInit {
       await firstValueFrom(this.tables.change(s.tenantId, s.outletId, tableId, 'close', table.version).pipe(timeout(15000)));
       if (this.alive) this.freeNote.set('Table freed.');
     } catch {
-      if (this.alive) this.freeNote.set(this.delivery() ? 'Bill closed. Close the delivery from the delivery list.' : this.takeaway() ? 'Bill closed. Close the token from the takeaway list.' : 'Bill closed. Free the table from the floor.');
+      if (this.alive) this.freeNote.set(this.delivery() ? 'Bill closed. Close the delivery from the delivery list once the food is served.' : this.takeaway() ? 'Bill closed. Close the token from the takeaway list once the food is served.' : 'Bill closed. Free the table from the floor.');
     }
   }
 }
