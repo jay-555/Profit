@@ -783,3 +783,36 @@ test('holds a new order on the device and resumes it',async({context,page})=>{
  await expect(page.getByRole('button',{name:'Held 1'})).toHaveCount(0);
  expect(f.dispatchAttempts).toHaveLength(0);
 });
+test('the whole order panel fits a short laptop screen and only the dishes scroll',async({context,page})=>{
+ await installOrders(context);
+ await page.setViewportSize({width:1366,height:633});
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'Paneer'}).click();
+ const box=l=>l.evaluate(e=>{const r=e.getBoundingClientRect();return {top:r.top,bottom:r.bottom,hidden:e.scrollHeight-e.clientHeight};});
+ const panel=page.locator('.tk-ticket');
+ await expect(page.getByRole('button',{name:'KOT & Print'})).toBeInViewport({ratio:1});
+ const details=await box(page.locator('.tk-details'));
+ expect(details.bottom-details.top).toBeGreaterThanOrEqual(38);
+ expect(details.hidden).toBeLessThanOrEqual(0);
+ expect((await box(panel)).bottom).toBeLessThanOrEqual(633);
+ expect((await box(panel)).hidden).toBeLessThanOrEqual(0);
+ // A long order: the dishes scroll inside the panel, and the row above and the buttons below stay in place.
+ await page.locator('.tk-lines').evaluate(list=>{for(let i=0;i<9;i++)list.append(list.firstElementChild.cloneNode(true));});
+ expect((await box(page.locator('.tk-scroll'))).hidden).toBeGreaterThan(0);
+ expect((await box(panel)).hidden).toBeLessThanOrEqual(0);
+ expect((await box(page.locator('.tk-details'))).hidden).toBeLessThanOrEqual(0);
+ await expect(page.getByRole('button',{name:'KOT & Print'})).toBeInViewport({ratio:1});
+});
+test('dialogs on the order screen end with two matching buttons',async({context,page})=>{
+ await installOrders(context);
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'Paneer'}).click();
+ for(const [open,cancel,main] of [['Note for Paneer','Cancel','Done'],['Open item','Cancel','Add to order']]){
+  await page.getByRole('button',{name:open,exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  const [a,b]=await Promise.all([cancel,main].map(name=>dialog.getByRole('button',{name,exact:true}).evaluate(e=>{const s=getComputedStyle(e);return {height:e.offsetHeight,radius:s.borderRadius,font:s.fontSize};})));
+  expect(a).toEqual(b);
+  expect(a.height).toBeGreaterThanOrEqual(44);
+  await dialog.getByRole('button',{name:cancel,exact:true}).click();
+ }
+});

@@ -83,6 +83,14 @@ interface Quote { subtotalMinor: number; taxMinor: number; roundingMinor: number
     .bs-cash .bs-tip { width: 64px; }
     .bs-note { flex: 1 1 100%; } .bs-note input { flex: 1; min-width: 0; text-align: left; }
     .bs-print { display: flex; align-items: center; gap: 6px; min-height: 36px; margin-left: auto; }
+    /* Beside the dishes on a computer: a little shorter, with cash, tip and print on one line. */
+    @media (min-width: 900px) {
+      :host { gap: 4px; padding: 6px 10px; }
+      .bs-methods label { min-height: 36px; }
+      .bs-row { gap: 4px 8px; }
+      .bs-cash input { width: 76px; min-height: 32px; } .bs-cash .bs-tip { width: 54px; }
+      .bs-print { min-height: 32px; }
+    }
   `],
 })
 export class BillSummaryComponent implements OnInit {

@@ -65,12 +65,12 @@ export function shiftCloseFailure(error: unknown): { message: string; supportRef
   @else {
     <label>Business date (IST)<input class="desk-input" type="date" [value]="date()" (change)="date.set($any($event.target).value)" /></label>
     <label>Cash counted (₹)<input class="desk-input" [value]="counted()" (input)="counted.set($any($event.target).value)" /></label>
-    <button type="button" (click)="load()">Calculate variance</button>
+    <div class="book-actions"><button type="button" class="book-primary" (click)="load()">Calculate variance</button></div>
     @if (loading()) { <p role="status">Loading the outlet close…</p> }
     @if (error()) {
       <div role="alert" class="desk-alert is-error">
         <p>{{ error() }}</p>
-        <button type="button" (click)="load()" [disabled]="loading()">Retry</button>
+        <button type="button" class="ui-button" (click)="load()" [disabled]="loading()">Retry</button>
         @if (supportRef()) { <p class="book-note">Support reference {{ supportRef() }}</p> }
       </div>
     }

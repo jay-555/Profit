@@ -38,9 +38,6 @@ a.tk-held, .tk-new { display: inline-flex; align-items: center; gap: 6px; min-he
 .tk-new { padding: 0 14px; border: 1px solid var(--accent-primary, #3B3FB0); border-radius: 10px; background: var(--accent-primary, #3B3FB0); color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
 .tk-new:disabled { opacity: .5; cursor: not-allowed; }
 
-/* A long order with the billing section must stay reachable: the panel scrolls by itself beside the dishes. */
-@media (min-width: 900px) { .tk-ticket { max-height: calc(100dvh - 84px); overflow-y: auto; } }
-
 /* Discount, points, split and part payment, under the total. */
 .tk-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
 .tk-options button { padding: 0 2px; min-height: 40px; border: 1px solid var(--border-strong); border-radius: 8px; background: #fff; font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; }
@@ -51,3 +48,35 @@ a.tk-held, .tk-new { display: inline-flex; align-items: center; gap: 6px; min-he
 /* While paying, the panel scrolls as one with the items above it, so nothing covers anything. */
 .tk-foot.tk-paying { position: static; }
 .tk-foot.tk-paying .tk-settle { max-height: none; overflow: visible; }
+
+/* Beside the dishes, the whole panel fits the screen: only the dishes scroll, and nothing else may be squeezed. */
+.tk-scroll { display: flex; flex-direction: column; gap: 10px; }
+@media (min-width: 900px) {
+  .tk-ticket { max-height: calc(100dvh - 104px); overflow-y: auto; gap: 6px; padding: 8px 10px; }
+  .tk-ticket > * { flex: none; }
+  .tk-ticket > app-send-queue-list:empty { display: none; }
+  .tk-ticket:not(:has(.tk-paying)) > .tk-scroll { flex: 0 1 auto; min-height: 110px; overflow-y: auto; }
+  .tk-type { padding: 2px; }
+  .tk-type button { min-height: 32px; font-size: .9rem; }
+  .tk-details > *, .tk-details ::ng-deep .tc-chip { min-height: 38px; }
+  .tk-section-head .tk-quiet { min-height: 28px; }
+  .tk-lines { gap: 4px; }
+  .tk-lines .tk-line { padding-bottom: 4px; }
+  .tk-lines .tk-note-icon.tk-name { min-height: 32px; }
+  .tk-lines .tk-stepper button, .tk-lines .tk-qty { height: 32px; }
+  .tk-foot { gap: 6px; padding-top: 6px; }
+  .tk-options button { min-height: 32px; }
+  .tk-foot .tk-actions button, .tk-foot .tk-bill { min-height: 42px; }
+  .tk-delivery { gap: 6px 8px; }
+  .tk-delivery :is(label, input, textarea) { box-sizing: border-box; min-width: 0; width: 100%; }
+  .tk-delivery input { min-height: 36px; padding-block: 4px; }
+  @container (min-width: 400px) {
+    .tk-delivery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tk-delivery label:last-child { grid-column: 1 / -1; }
+    .tk-details .tk-tool { flex-grow: .8; }
+    .tk-details .tk-cust { flex-grow: 1.2; }
+    .tk-details .tk-guests { flex-grow: 1.6; flex-wrap: nowrap; }
+    .tk-details .tk-guests > span { flex: none; margin-right: 2px; }
+    .tk-details .tk-guests button { min-width: 26px; min-height: 28px; }
+  }
+}

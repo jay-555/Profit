@@ -76,6 +76,12 @@
 .ui-dialog-body { overflow: auto; min-height: 0; }
 .ui-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .ui-dialog-actions:empty { display: none; }
+/* Every dialog ends the same way: buttons on the right, one size, the main one last. */
+.ui-dialog-actions > [modal-actions]:not(button) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+:is(.ui-dialog, .desk-dialog, dialog, .drawer-panel) :is(.ui-button, .book-primary) { border-radius: 10px; font-weight: 600; }
+:is(.ui-dialog-actions, dialog .book-actions, .desk-dialog .book-row-actions, .drawer-panel .book-actions.form-row) > button { min-height: 44px; padding: 0 16px; font-size: 14px; }
+:is(dialog .book-actions, .desk-dialog .book-row-actions, .drawer-panel .book-actions.form-row) { justify-content: flex-end; }
+.ui-button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .ui-drawer {
   margin: 0 0 0 auto;
@@ -129,12 +135,12 @@
     margin: auto 0 0;
     width: 100vw;
     max-width: 100vw;
-    height: auto;
+    height: fit-content;
     max-height: 90dvh;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     border-width: 1px 0 0;
   }
-  .ui-dialog-actions > * { flex: 1; }
+  .ui-dialog-actions > *, .ui-dialog-actions > [modal-actions] > * { flex: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -690,12 +690,12 @@
             <small class="field-hint">Lower numbers come first.</small>
           </label>
           <div class="book-actions form-row">
-            <button type="submit" class="book-primary" [disabled]="store.saving()">
-              {{ editingCategoryId() ? 'Update' : 'Create' }}
-            </button>
             @if (editingCategoryId()) {
               <button type="button" (click)="resetCategoryForm()">Cancel</button>
             }
+            <button type="submit" class="book-primary" [disabled]="store.saving()">
+              {{ editingCategoryId() ? 'Update' : 'Create' }}
+            </button>
           </div>
         </div>
       </form>
