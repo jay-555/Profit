@@ -1,4 +1,4 @@
-import { CurrencyPipe, DatePipe } from '@angular/common';
+import { CurrencyPipe, DatePipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -15,7 +15,7 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { TenantService } from '../../core/tenant/tenant.service';
 import { SendQueueListComponent } from './send-queue-banner.component';
 import { QuickBillComponent, QuickBillOrder } from './quick-bill.component';
-import { TableBillComponent } from './table-bill.component';
+import { BillOption, TableBillComponent } from './table-bill.component';
 import { BillSummaryComponent, PayChoice, QuoteLine } from './bill-summary.component';
 import { PayNow, PayNowStore } from './pay-now';
 import { TicketCustomerComponent } from './ticket-customer.component';
@@ -61,7 +61,7 @@ import { OrdersService } from '../../core/tenant/orders.service';
 @Component({
   selector: 'app-ticket',
   standalone: true,
-  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, QuickBillComponent, TableBillComponent, SendQueueListComponent, TicketCustomerComponent, InDeskHeaderDirective, BillSummaryComponent],
+  imports: [NgTemplateOutlet, ModalComponent, RouterLink, CurrencyPipe, DatePipe, QuickBillComponent, TableBillComponent, SendQueueListComponent, TicketCustomerComponent, InDeskHeaderDirective, BillSummaryComponent],
   providers: [TicketStore, LiveTablesRealtimeService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './ticket.component.html',
@@ -247,6 +247,24 @@ export class TicketComponent {
   private readonly summary = viewChild<BillSummaryComponent>('summary');
   /** Set while the settle panel was opened by one tap, so it takes the chosen payment as soon as the bill is ready. */
   readonly autoPay = signal<PayNow | null>(null);
+  /** Discount, points, split or part payment open in the settle panel. */
+  /** A dine-in table with food still to be served: the bill can be printed, but no money is taken yet. */
+  readonly serveFirst = computed(() => !this.newOrder() && !this.counterOrder()
+    && !!this.store.ticket()?.rounds.some(r => r.status === 'confirmed' && r.lines.some(l => l.kitchenStatus !== 'served')));
+  readonly billOption = signal<BillOption | null>(null);
+  private readonly settlePanel = viewChild<ElementRef<HTMLElement>>('settlePanel');
+  readonly billOptions: readonly { id: BillOption; label: string }[] = [
+    { id: 'discount', label: 'Discount' }, { id: 'points', label: 'Points' }, { id: 'split', label: 'Split' }, { id: 'part', label: 'Part pay' }];
+  /** These change a bill, so the dishes on screen have to be with the kitchen first. */
+  readonly optionsReady = computed(() => !this.newOrder() && !this.store.cart().lines.length && !this.store.locked() && !!this.store.ticket()?.sessionOpen && !!this.store.ticket()?.rounds.length);
+  openOption(option: BillOption) {
+    if (!this.optionsReady() || (option === 'part' && this.serveFirst())) return;
+    const next = this.settleOpen() && this.billOption() === option ? null : option;
+    if (!this.settleOpen()) this.openSettle();
+    // A payment about to be taken by one tap is left to a tap once something else is opened.
+    this.autoPay.set(null);
+    this.billOption.set(next);
+  }
   /** Takeaway and delivery can be paid before the food is served, so one tap sends, bills and takes the payment. */
   readonly canPayAtOnce = computed(() => this.showBilling() && !!this.scope()
     && (this.newOrder() ? this.canSend() && this.orderType() !== 'dine-in' : !this.table() && (!!this.takeaway() || !!this.delivery())));
@@ -363,10 +381,15 @@ export class TicketComponent {
   constructor() {
     // Staff can type the price as soon as its dialog opens; a suggested price is selected so typing replaces it.
     afterRenderEffect(() => this.priceInput()?.nativeElement.select());
-    // A split or an old-style bill needs the room of the full bill window.
+    // Each payment step starts at the same place: the top of the panel, with the items just above it.
+    afterRenderEffect(() => {
+      this.billOption();
+      this.settlePanel()?.nativeElement.scrollIntoView?.({ block: 'start' });
+    });
+    // An old-style bill needs the room of the full bill window.
     effect(() => {
       const stage = this.settleBill()?.stage();
-      if (stage === 'split' || stage === 'old') untracked(() => { if (this.settleOpen()) this.moreFromSettle(); });
+      if (stage === 'old') untracked(() => { if (this.settleOpen()) this.moreFromSettle(); });
     });
     effect(() => {
       const scope = this.scope(), session = this.session(), tableId = this.tableId();
@@ -375,7 +398,7 @@ export class TicketComponent {
         if (session) void this.store.open(scope, session); else if (tableId) void this.store.openTable(scope, tableId); else void this.store.openNew(scope);
         this.favouritesAvailable.set(false); this.favouriteIds.set(new Set()); this.editingFavourites.set(false);
         this.category.set(''); this.categoryChosen = false;
-        this.settleOpen.set(false); this.heldListOpen.set(false);
+        this.settleOpen.set(false); this.heldListOpen.set(false); this.billOption.set(null);
         this.pendingGuests.set(null); this.pendingCustomer.set(null); this.openOrders.set(null);
         this.payChoice.set({ method: 'cash', received: '' });
         this.held.set(loadHeld(this.storage, this.heldStoreKey(scope)));
@@ -750,6 +773,7 @@ export class TicketComponent {
     const scope = this.scope();
     if (!scope) return;
     this.autoPay.set(pay);
+    this.billOption.set(null);
     this.settlePending.set(pendingOnDevice(this.storage, this.queue, scope, this.session()));
     this.settleOpen.set(true);
   }

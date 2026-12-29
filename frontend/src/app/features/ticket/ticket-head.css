@@ -30,3 +30,14 @@ a.tk-held, .tk-new { display: inline-flex; align-items: center; gap: 6px; min-he
 
 /* A long order with the billing section must stay reachable: the panel scrolls by itself beside the dishes. */
 @media (min-width: 900px) { .tk-ticket { max-height: calc(100dvh - 84px); overflow-y: auto; } }
+
+/* Discount, points, split and part payment, under the total. */
+.tk-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.tk-options button { min-height: 40px; border: 1px solid var(--border-strong); border-radius: 8px; background: #fff; font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; }
+.tk-options button[aria-pressed='true'] { background: var(--ink-primary, #171933); color: #fff; border-color: transparent; }
+.tk-options button:disabled { opacity: .5; cursor: not-allowed; }
+.tk-options-hint { margin: -4px 0 0; font-size: .8rem; }
+
+/* While paying, the panel scrolls as one with the items above it, so nothing covers anything. */
+.tk-foot.tk-paying { position: static; }
+.tk-foot.tk-paying .tk-settle { max-height: none; overflow: visible; }

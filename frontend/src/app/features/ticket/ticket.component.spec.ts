@@ -22,10 +22,10 @@ const item = (id: string, name: string, extra = {}) => ({ id, tenantId: 't', cat
   isAvailable: true, archivedAt: null, variants: [], modifierGroups: [], outletOverrides: [], ...extra });
 
 /** The billing section asks the server by itself and has its own tests, so it stands still here. */
-@Component({ selector: 'app-bill-summary', standalone: true, template: '{{ lines().length }} to quote' })
+@Component({ selector: 'app-bill-summary', standalone: true, template: '{{ lines().length }} to quote@if (totalOnly()) { , total only }' })
 class SummaryStub {
   readonly tenantId = input(''); readonly outletId = input(''); readonly sessionId = input(''); readonly lines = input<readonly unknown[]>([]);
-  readonly beforeTaxMinor = input(0); readonly revision = input(''); readonly choice = model<PayChoice>({ method: 'cash', received: '' });
+  readonly totalOnly = input(false); readonly beforeTaxMinor = input(0); readonly revision = input(''); readonly choice = model<PayChoice>({ method: 'cash', received: '' });
   quote() { return { totalMinor: 12000 }; }
 }
 const stubSummary = () => TestBed.overrideComponent(TicketComponent, { remove: { imports: [BillSummaryComponent] }, add: { imports: [SummaryStub] } });
@@ -659,6 +659,41 @@ describe('Table ticket screen', () => {
     expect(fixture.nativeElement.querySelector('app-bill-summary')).toBeNull();
     fixture.componentInstance.closeSettle(); fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-bill-summary')).not.toBeNull();
+  });
+
+  it('opens a bill option inside the order panel and closes it on a second tap', async () => {
+    grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
+    await open('served');
+    button('Discount')!.click(); fixture.detectChanges();
+    http.expectOne(r => r.url.endsWith('/billing/sessions/s1/bill-request'));
+    expect(fixture.componentInstance.billOption()).toBe('discount');
+    expect(fixture.nativeElement.querySelector('.tk-settle app-table-bill')).not.toBeNull();
+    button('Split')!.click(); fixture.detectChanges();
+    expect(fixture.componentInstance.billOption()).toBe('split');
+    button('Split')!.click(); fixture.detectChanges();
+    expect(fixture.componentInstance.billOption()).toBeNull();
+    fixture.componentInstance.closeSettle(); fixture.detectChanges();
+    expect(fixture.componentInstance.billOption()).toBeNull();
+  });
+
+  it('offers printing but no way to settle until a dine-in table has been served', async () => {
+    grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
+    await open('queued');
+    expect(button('Print bill')).toBeTruthy();
+    expect(button('Settle & Save')).toBeUndefined();
+    expect((button('Part pay') as HTMLButtonElement).disabled).toBeTrue();
+    expect(fixture.nativeElement.querySelector('app-bill-summary').textContent).toContain('total only');
+    expect(fixture.nativeElement.textContent).toContain('You can settle after the food is served.');
+    button('Discount')!.click(); fixture.detectChanges();
+    http.expectOne(r => r.url.endsWith('/billing/sessions/s1/bill-request'));
+    expect(fixture.nativeElement.querySelector('.tk-settle-head strong').textContent).toBe('Print bill');
+  });
+
+  it('keeps bill options off until the KOT is sent', async () => {
+    grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
+    await open();
+    expect((button('Discount') as HTMLButtonElement).disabled).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('Send the KOT to use these.');
   });
 
   it('keeps the plain total for staff who do not take payment', async () => {

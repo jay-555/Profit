@@ -32,6 +32,7 @@ interface Quote { subtotalMinor: number; taxMinor: number; roundingMinor: number
       </small>
       <div class="bs-total tk-total"><span>Total</span><strong>{{ totalMinor() / 100 | currency:'INR' }}</strong></div>
     </div>
+    @if (!totalOnly()) {
     <div class="bs-methods" role="radiogroup" aria-label="Payment type">
       @for (m of methods(); track m) {
         <label [class.on]="choice().method === m">
@@ -50,6 +51,7 @@ interface Quote { subtotalMinor: number; taxMinor: number; roundingMinor: number
       }
       <label class="bs-print"><input type="checkbox" [checked]="print()" (change)="setPrint($any($event.target).checked)" />Print receipt</label>
     </div>
+    }
   `,
   styles: [`
     :host { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--ink-primary, #171933); color: #fff; }
@@ -80,6 +82,8 @@ export class BillSummaryComponent implements OnInit {
   readonly beforeTaxMinor = input(0);
   /** Changes whenever the running order does, so the total is asked for again. */
   readonly revision = input('');
+  /** Nothing can be paid yet, so only the total is shown. */
+  readonly totalOnly = input(false);
   readonly choice = model<PayChoice>({ method: 'cash', received: '' });
 
   private readonly answer = signal<{ key: string; quote: Quote | null } | null>(null);

@@ -270,12 +270,13 @@ test('real waiter onboarding, occupied review, paging and POS authorization',asy
    const body={operationId:randomUUID(),expectedRevision:combined.revision};
    const requests=await Promise.all([post(w,requestPath,body),post(w2,requestPath,{...body,operationId:randomUUID()})]);
    const requested=await status(requests[0],200);
-   expect(requested.status).toBe('waiting');
+   // A bill can be reviewed and printed before the food is served; settling it still waits.
+   expect(requested.status).toBe('ready');
    expect((await status(requests[1],200)).requestId).toBe(requested.requestId);
    expect(await status(await post(w,requestPath,body),200)).toEqual(requested);
    expect((await w.context.request.get(billing+'/bill-requests',{headers:w.headers})).status()).toBe(403);
    const reviewBody={requestId:requested.requestId,expectedRevision:combined.revision};
-   expect((await post(p,path+'/preview',reviewBody)).status()).toBe(409);
+   expect((await status(await post(p,path+'/preview',reviewBody),200)).totals.totalMinor).toBe(62000);
    expect((await post(p,billing+'/preview',{orderId:confirmedId,expectedOrderVersion:waiterOrder.order.version,itemDiscounts:[],billDiscount:null})).status()).toBe(409);
    for(const [version,action] of ['start','ready','serve'].entries())
     await status(await post(p,kot+'/tickets/'+ticket+'/'+action,{version}),200);

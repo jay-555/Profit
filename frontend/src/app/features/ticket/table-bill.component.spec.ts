@@ -1307,5 +1307,30 @@ describe('Table bill step', () => {
       expect(action('print-bill')).not.toBeNull();
       expect(action('settle-now')).toBeNull();
     });
+
+    it('opens the discount inside the panel, keeping the total in view', async () => {
+      await review(null);
+      expect(el('.tb-option[aria-label="Discount"]')).toBeNull();
+      fixture.componentRef.setInput('option', 'discount'); fixture.detectChanges();
+      expect(el('.tb-option[aria-label="Discount"]')).not.toBeNull();
+      expect(el('.tb-quick .tb-due')).not.toBeNull();
+    });
+
+    it('offers split in the panel in place of the payment buttons', async () => {
+      await review(null);
+      fixture.componentRef.setInput('option', 'split'); fixture.detectChanges();
+      expect(el('app-bill-split')).not.toBeNull();
+      expect(action('settle-now')).toBeNull();
+    });
+
+    it('makes the bill first when part of it is to be taken', async () => {
+      await review(null);
+      fixture.componentRef.setInput('option', 'part'); fixture.detectChanges();
+      expect(action('take-part')).not.toBeNull();
+      expect(action('settle-now')).toBeNull();
+      expect(fixture.componentInstance.compact()).toBeTrue();
+      fixture.componentInstance.stage.set('pay');
+      expect(fixture.componentInstance.compact()).toBeFalse();
+    });
   });
 });

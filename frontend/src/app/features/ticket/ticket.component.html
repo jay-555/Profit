@@ -270,13 +270,14 @@
         </section>
       }
 
-      <footer class="tk-foot">
+      <footer class="tk-foot" [class.tk-paying]="settling()">
         @if (showBilling() && scope(); as sc) {
           <app-bill-summary #summary [tenantId]="sc.tenantId" [outletId]="sc.outletId" [sessionId]="store.ticket()?.sessionId ?? ''" [lines]="quoteLines()"
-            [beforeTaxMinor]="beforeTaxMinor()" [revision]="quoteRevision()" [(choice)]="payChoice" />
-        } @else {
-          <div class="tk-total"><span>{{ settling() ? 'Items, before tax' : 'Total' }}</span><strong>{{ grandTotal() | currency:'INR':'symbol':'1.2-2' }}</strong></div>
+            [totalOnly]="serveFirst()" [beforeTaxMinor]="beforeTaxMinor()" [revision]="quoteRevision()" [(choice)]="payChoice" />
+        } @else if (!settling()) {
+          <div class="tk-total"><span>Total</span><strong>{{ grandTotal() | currency:'INR':'symbol':'1.2-2' }}</strong></div>
         }
+        @if (!settling()) { <ng-container [ngTemplateOutlet]="billOptionsRow" /> }
         <div class="tk-actions">
           @if (canSend() && !settling()) {
             @if (newOrder() && store.cart().lines.length) { <button type="button" class="tk-hold" data-action="hold" [disabled]="store.locked() || starting()" (click)="hold()">Hold</button> }
@@ -292,10 +293,11 @@
           </div>
         }
         @if (settling() && scope(); as sc) {
-          <section class="tk-settle" aria-label="Settle and save">
-            <div class="tk-settle-head"><strong>Settle &amp; Save</strong><button type="button" class="tk-quiet" (click)="closeSettle()">Close ✕</button></div>
+          <section #settlePanel class="tk-settle" [attr.aria-label]="serveFirst() ? 'Print bill' : 'Settle and save'">
+            <div class="tk-settle-head"><strong>{{ serveFirst() ? 'Print bill' : 'Settle &amp; Save' }}</strong><button type="button" class="tk-quiet" (click)="closeSettle()">Close ✕</button></div>
+            @if (settleBill.stage() !== 'paid' && !settleBill.paying() && !(autoPay() && settleBill.busy())) { <ng-container [ngTemplateOutlet]="billOptionsRow" /> }
             @if (autoPay() && settleBill.stage() !== 'paid') { <p class="tk-muted" role="status">The KOT is with the kitchen.</p> }
-            <app-table-bill #settleBill [autoPay]="autoPay()"  [quick]="true" [settle]="true" [scope]="sc" [session]="session()" [liveRevision]="billRevision()" [pendingItems]="settlePending()" [payStart]="payChoice()"
+            <app-table-bill #settleBill [autoPay]="autoPay()"  [quick]="true" [settle]="true" [scope]="sc" [session]="session()" [liveRevision]="billRevision()" [pendingItems]="settlePending()" [payStart]="payChoice()" [option]="billOption()" (optionDone)="billOption.set(null)"
               [tableId]="table()?.tableId ?? null" [takeaway]="!table() && !!takeaway()" [delivery]="!table() && !!delivery()"
               (more)="moreFromSettle()" (settled)="onBillSettled()" (leave)="returnAfterSettle()" />
           </section>
@@ -303,9 +305,10 @@
         @if (canBill() && !newOrder() && !settling()) {
           <div class="tk-actions">
             @if (canPrintBill()) { <button type="button" class="tk-bill" data-action="print-bill" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="openPrint()">Print bill</button> }
-            @if (canSettleBill() && !(canPayAtOnce() && store.cart().lines.length)) { <button type="button" class="tk-bill" data-action="quick-settle" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="canPayAtOnce() ? payNow() : openSettle()" [attr.aria-expanded]="settleOpen()">Settle &amp; Save</button> }
+            @if (canSettleBill() && !serveFirst() && !(canPayAtOnce() && store.cart().lines.length)) { <button type="button" class="tk-bill" data-action="quick-settle" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="canPayAtOnce() ? payNow() : openSettle()" [attr.aria-expanded]="settleOpen()">Settle &amp; Save</button> }
             <button type="button" class="tk-bill" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="billOpen.set(true)">Bill</button>
           </div>
+          @if (canSettleBill() && serveFirst()) { <p class="tk-muted tk-options-hint" data-note="settle-after-serving">You can settle after the food is served.</p> }
         }
       </footer>
     </aside>
@@ -491,3 +494,14 @@
   </div>
 </app-modal>
 }
+
+<ng-template #billOptionsRow>
+        @if (canSettleBill()) {
+          <div class="tk-options" role="group" aria-label="Bill options">
+            @for (o of billOptions; track o.id) {
+              <button type="button" [attr.data-option]="o.id" [disabled]="!optionsReady() || (o.id === 'part' && serveFirst())" [attr.aria-pressed]="settling() && billOption() === o.id" (click)="openOption(o.id)">{{ o.label }}</button>
+            }
+          </div>
+          @if (!optionsReady()) { <p class="tk-muted tk-options-hint">Send the KOT to use these.</p> }
+        }
+</ng-template>

@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnInit, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
-import { CurrencyPipe, DatePipe } from '@angular/common';
+import { CurrencyPipe, DatePipe, NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
@@ -46,6 +46,8 @@ export interface BillPreview {
   billNumber?: string | null; issuedAt?: string | null; couponCode?: string | null; customerTagId?: string | null; customerTagName?: string | null;
   pointsUsed?: number | null; pointsOffer?: PointsOffer | null;
 }
+/** What staff opened from the order screen, shown inside its Settle & Save panel. */
+export type BillOption = 'discount' | 'points' | 'split' | 'part';
 export type BillStage = 'loading' | 'blocked' | 'review' | 'pay' | 'paid' | 'split' | 'old' | 'error';
 /** How long the paid confirmation stays on screen before returning to the floor or takeaway list. */
 export const RETURN_AFTER_SETTLE_MS = 4000;
@@ -83,10 +85,40 @@ export const BILL_BLOCKERS: Record<string, string> = {
 @Component({
   selector: 'app-table-bill',
   standalone: true,
-  imports: [PaymentRecordingComponent, CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, BillCouponComponent, DigitalPayPanelComponent, QuickSettleComponent, BillCorrectionComponent, BillSplitComponent, OlderTableBillComponent],
+  imports: [NgTemplateOutlet, PaymentRecordingComponent, CurrencyPipe, DatePipe, RouterLink, CashPanelComponent, BillSheetComponent, BillDiscountComponent, BillCouponComponent, DigitalPayPanelComponent, QuickSettleComponent, BillCorrectionComponent, BillSplitComponent, OlderTableBillComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'onKey($event)' },
   template: `
+    <ng-template #tagBlock>
+                  @if (tagOffer(); as tagName) {
+                    <div class="tb-tag" role="group" aria-label="Customer discount">
+                      @if (tag()) {
+                        <span role="status">{{ tagName }} discount applied</span>
+                        <button type="button" class="tb-btn" data-action="remove-tag" [disabled]="busy()" (click)="removeTagDiscount()">Remove</button>
+                      } @else {
+                        <span>This customer gets the {{ tagName }} discount{{ couponCode() || discount() || points() ? ' instead of the one applied' : '' }}</span>
+                        <button type="button" class="tb-btn" data-action="apply-tag" [disabled]="busy()" (click)="applyTagDiscount()">Use {{ tagName }} discount</button>
+                      }
+                      @if (tagNote()) { <p class="tb-note" role="alert">{{ tagNote() }}</p> }
+                    </div>
+                  }
+    </ng-template>
+    <ng-template #pointsBlock>
+                  @if (pointsOffer(); as offer) {
+                    <div class="tb-tag" role="group" aria-label="Loyalty points">
+                      @if (points(); as used) {
+                        <span role="status">{{ used }} loyalty points used</span>
+                        <button type="button" class="tb-btn" data-action="remove-points" [disabled]="busy()" (click)="removePoints()">Remove</button>
+                      } @else if (offer.usable) {
+                        <span>This customer has {{ offer.balance }} points{{ couponCode() || discount() || tag() ? '. They replace the discount applied' : '' }}</span>
+                        <button type="button" class="tb-btn" data-action="use-points" [disabled]="busy()" (click)="usePoints(offer.usable)">Use {{ offer.usable }} points for {{ offer.discountMinor / 100 | currency:'INR' }} off</button>
+                      } @else {
+                        <span class="tb-muted">This customer has {{ offer.balance }} points. {{ offer.balance < offer.minRedeemPoints ? 'They can be used from ' + offer.minRedeemPoints + ' points.' : 'This bill is too small to use them.' }}</span>
+                      }
+                      @if (pointsNote()) { <p class="tb-note" role="alert">{{ pointsNote() }}</p> }
+                    </div>
+                  }
+    </ng-template>
     @switch (stage()) {
       @case ('loading') { <p class="tb-muted" role="status">Checking the table…</p> }
       @case ('old') {
@@ -101,7 +133,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
         <button type="button" class="tb-btn" [disabled]="busy()" (click)="load()">Try again</button>
       }
       @default {
-        @if (quick() && !splitBills().length && (stage() === 'review' || stage() === 'pay' || stage() === 'paid')) {
+        @if (compact() && !splitBills().length && (stage() === 'review' || stage() === 'pay' || stage() === 'paid')) {
         <section class="tb-quick" [attr.aria-label]="settling() ? 'Settle bill' : 'Print bill'" [attr.aria-busy]="busy() || printing() || paying()">
           @if (stage() === 'paid') {
             <div class="tb-paid" role="status">
@@ -116,7 +148,10 @@ export const BILL_BLOCKERS: Record<string, string> = {
             @if (justSettled()) { <button type="button" class="tb-btn tb-primary" data-action="leave" (click)="leaveNow()">Done <kbd>Enter</kbd></button> }
           } @else if (stage() === 'review') {
             @if (preview(); as p) {
-              <div class="tb-due"><span>{{ settling() ? 'To collect, with tax' : 'Bill total with tax' }}</span><strong>{{ p.totals.totalMinor / 100 | currency:'INR' }}</strong></div>
+              <div class="tb-due">
+                @if (p.totals.subtotalMinor !== undefined) { <small>Items {{ p.totals.subtotalMinor / 100 | currency:'INR' }} · Tax {{ p.totals.taxMinor / 100 | currency:'INR' }}</small> }
+                <span>{{ settling() ? 'To collect' : 'Bill total' }}</span><strong>{{ p.totals.totalMinor / 100 | currency:'INR' }}</strong>
+              </div>
               @if (view(); as v) {
                 @if (v.discountMinor) { <p class="tb-muted">{{ v.discountLabel }} of {{ v.discountMinor / 100 | currency:'INR' }} applied</p> }
               }
@@ -128,8 +163,38 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 <p class="tb-note" role="alert" data-note="guest-orders">{{ waiting === 1 ? '1 guest order' : waiting + ' guest orders' }} from this table will not be on this bill. Accept or decline {{ waiting === 1 ? 'it' : 'them' }} before you {{ settling() ? 'settle' : 'print' }}.
                   @if (guestOrders.canDecide()) { <a routerLink="/guest-orders">Review guest orders</a> }</p>
               }
+              @switch (option()) {
+                @case ('discount') {
+                  <div class="tb-option" role="group" aria-label="Discount">
+                    <ng-container [ngTemplateOutlet]="tagBlock" />
+                    <app-bill-coupon [applied]="couponCode()" [busy]="busy()" [message]="couponNote()" (apply)="applyCoupon($event)" (remove)="removeCoupon()" />
+                    @if (canDiscount()) {
+                      <app-bill-discount [current]="couponCode() ? null : discount()" [rules]="rules()" [unlimited]="unlimitedDiscount()" [busy]="busy()"
+                        [message]="discountNote()" (changed)="applyDiscount($event)" />
+                    }
+                  </div>
+                }
+                @case ('points') {
+                  <div class="tb-option">
+                    <ng-container [ngTemplateOutlet]="pointsBlock" />
+                    @if (!pointsOffer()) { <p class="tb-muted">No points to use. Points need a customer on this order and loyalty switched on.</p> }
+                  </div>
+                }
+                @case ('split') {
+                  <app-bill-split [lines]="splitLines()" [totalMinor]="p.totals.totalMinor" [busy]="busy()"
+                    (cancel)="optionDone.emit()" (confirmEqual)="splitEqual($event)" (confirmItem)="splitItems($event)" />
+                }
+                @case ('part') {
+                  @if (canSettle() && !serveFirst()) {
+                    <button type="button" class="tb-btn tb-primary" data-action="take-part" [disabled]="busy()" (click)="printBill(false)">Make the bill and take part of it</button>
+                    <p class="tb-muted">Items can't be added or cancelled after the bill is made.</p>
+                  }
+                }
+              }
               @if (serveFirst()) { <p class="tb-note" data-note="serve-first">The food is not served yet. You can print the bill now and take the payment after serving.</p> }
-              @if (settling() && !serveFirst()) {
+              @if (option() === 'split' || option() === 'part') {
+                <!-- These take the place of the one-tap payment buttons. -->
+              } @else if (settling() && !serveFirst()) {
                 @if (payPrefs()) {
                   @if (payMethods().length) {
                     <app-quick-settle [amountMinor]="p.totals.totalMinor" [methods]="payMethods()" [debit]="debitEnabled()" [credit]="creditEnabled()" [busy]="busy() || paying()"
@@ -161,6 +226,10 @@ export const BILL_BLOCKERS: Record<string, string> = {
               <div class="tb-due"><span>{{ dueMinor() ? 'To collect' : 'Paid in full' }}</span><strong>{{ (dueMinor() || l.totalMinor) / 100 | currency:'INR' }}</strong></div>
               @if (view()?.billNumber; as no) { <p class="tb-muted">Bill {{ no }}@if (partiallyPaid()) { · {{ l.paidMinor / 100 | currency:'INR' }} already paid }</p> }
               @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
+              @if (option() === 'split' && view(); as v) {
+                <app-bill-split [lines]="splitLines()" [totalMinor]="v.totalMinor" [busy]="busy()"
+                  (cancel)="optionDone.emit()" (confirmEqual)="splitEqual($event)" (confirmItem)="splitItems($event)" />
+              }
               @if (paying()) {
                 <!-- The line below says the payment is being taken; the recovery offer is only for one that got no answer. -->
               } @else if (cash.recovery() || digital.recovery()) {
@@ -233,32 +302,8 @@ export const BILL_BLOCKERS: Record<string, string> = {
                   <div class="tb-due"><span>Bill total</span><strong>{{ p.totals.totalMinor / 100 | currency:'INR' }}</strong></div>
                   @if (p.totals.roundingMinor) { <span class="tb-muted">Includes round-off of {{ p.totals.roundingMinor / 100 | currency:'INR' }}</span> }
                   @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
-                  @if (tagOffer(); as tagName) {
-                    <div class="tb-tag" role="group" aria-label="Customer discount">
-                      @if (tag()) {
-                        <span role="status">{{ tagName }} discount applied</span>
-                        <button type="button" class="tb-btn" data-action="remove-tag" [disabled]="busy()" (click)="removeTagDiscount()">Remove</button>
-                      } @else {
-                        <span>This customer gets the {{ tagName }} discount{{ couponCode() || discount() || points() ? ' instead of the one applied' : '' }}</span>
-                        <button type="button" class="tb-btn" data-action="apply-tag" [disabled]="busy()" (click)="applyTagDiscount()">Use {{ tagName }} discount</button>
-                      }
-                      @if (tagNote()) { <p class="tb-note" role="alert">{{ tagNote() }}</p> }
-                    </div>
-                  }
-                  @if (pointsOffer(); as offer) {
-                    <div class="tb-tag" role="group" aria-label="Loyalty points">
-                      @if (points(); as used) {
-                        <span role="status">{{ used }} loyalty points used</span>
-                        <button type="button" class="tb-btn" data-action="remove-points" [disabled]="busy()" (click)="removePoints()">Remove</button>
-                      } @else if (offer.usable) {
-                        <span>This customer has {{ offer.balance }} points{{ couponCode() || discount() || tag() ? '. They replace the discount applied' : '' }}</span>
-                        <button type="button" class="tb-btn" data-action="use-points" [disabled]="busy()" (click)="usePoints(offer.usable)">Use {{ offer.usable }} points for {{ offer.discountMinor / 100 | currency:'INR' }} off</button>
-                      } @else {
-                        <span class="tb-muted">This customer has {{ offer.balance }} points. {{ offer.balance < offer.minRedeemPoints ? 'They can be used from ' + offer.minRedeemPoints + ' points.' : 'This bill is too small to use them.' }}</span>
-                      }
-                      @if (pointsNote()) { <p class="tb-note" role="alert">{{ pointsNote() }}</p> }
-                    </div>
-                  }
+                  <ng-container [ngTemplateOutlet]="tagBlock" />
+                  <ng-container [ngTemplateOutlet]="pointsBlock" />
                   <app-bill-coupon [applied]="couponCode()" [busy]="busy()" [message]="couponNote()"
                     (apply)="applyCoupon($event)" (remove)="removeCoupon()" />
                   @if (canDiscount()) {
@@ -404,6 +449,13 @@ export const BILL_BLOCKERS: Record<string, string> = {
     @media (max-width: 720px) { .tb-layout { grid-template-columns: minmax(0, 1fr); } }
     @container (max-width: 520px) { .tb-layout { grid-template-columns: minmax(0, 1fr); } .tb-cash { position: static; } }
     .tb-quick { display: grid; gap: 12px; }
+    .tb-quick .tb-due { grid-template-columns: 1fr auto; align-items: baseline; background: var(--ink-primary, #171933); color: #fff; border-radius: 10px; padding: 8px 10px; }
+    .tb-quick .tb-due small { grid-column: 1 / -1; opacity: .8; }
+    .tb-quick .tb-due span { color: inherit; }
+    .tb-quick .tb-due strong { font-size: 1.5rem; justify-self: end; }
+    .tb-option { display: grid; gap: 8px; }
+    /* Inside the order panel there is one column: what to do comes before the list of items. */
+    :host-context(.tk-settle) .tb-cash { order: -1; position: static; }
     .tb-bill, .tb-cash { display: grid; gap: 12px; min-width: 0; }
     .tb-cash { background: var(--surface-muted, #F5F6FB); border-radius: 14px; padding: 16px; position: sticky; top: 0; }
     .tb-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -453,6 +505,12 @@ export class TableBillComponent implements OnInit {
   readonly takeaway = input(false);
   /** A delivery order is closed instead of a table once settled. */
   readonly delivery = input(false);
+  /** Discount, points, split or part payment, opened from the order screen. */
+  readonly option = input<BillOption | null>(null);
+  /** Staff backed out of the opened option. */
+  readonly optionDone = output<void>();
+  /** The short panel. Taking part of a bill needs the amount boxes of the full one. */
+  readonly compact = computed(() => this.quick() && !(this.option() === 'part' && this.stage() === 'pay'));
   /** Coupon chosen on Active bills, applied once the itemised bill is ready. */
   readonly startCoupon = input<string | null>(null);
   /** Shows only the total and Print. Same bill, same calls: turning it off carries on in the full screen. */
