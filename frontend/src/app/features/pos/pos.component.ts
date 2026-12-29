@@ -56,7 +56,7 @@ export class PosComponent {
 
   show(mode: Mode): void {
     this.serviceMode.set(mode);
-    void this.router.navigate([], { relativeTo: this.route, queryParams: { mode: mode === 'new' ? null : mode }, queryParamsHandling: 'merge' });
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { mode: mode === 'new' ? null : mode, table: null }, queryParamsHandling: 'merge' });
   }
 
   /** Dine-in is the Live tables floor: tap a table to land on its ticket. */

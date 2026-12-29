@@ -3,7 +3,7 @@ const {installOrders,openOrderWorkspace}=require('../fixtures/orders.cjs');
 test('create draft, edit items, reopen and remove',async({context,page})=>{
  const f=await installOrders(context);
  await openOrderWorkspace(page);
- await expect(page.getByRole('heading',{name:'T1'})).toBeVisible();
+ await expect(page.locator('.tk-pick')).toContainText('Table T1');
  await page.getByRole('button',{name:/Mains/}).click();
  await page.getByLabel('Search dishes by name or short code').fill('not found');
  await expect(page.getByText('No dishes match.')).toBeVisible();

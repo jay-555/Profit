@@ -45,10 +45,10 @@ describe('Floor tiles open the ticket', () => {
   }
   const all = ['tables:read', 'menu:read', 'orders:read', 'orders:create', 'kot:create', 'kot:read', 'tables:manage'];
 
-  it('sends a free table straight to the ticket', fakeAsync(() => {
+  it('opens the Point of Sale with a free table already chosen', fakeAsync(() => {
     const root = mount([row({})], all);
     const link = root.querySelector('a.live-open') as HTMLAnchorElement;
-    expect(link?.getAttribute('href')).toContain('/ticket/table/t-free');
+    expect(link?.getAttribute('href')).toBe('/pos?table=t-free');
     expect(root.textContent).toContain('Available');
     discardPeriodicTasks();
   }));

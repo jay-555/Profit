@@ -70,7 +70,7 @@ test('two terminals synchronize orders and recover missed updates after reconnec
  await installHub(context,peers,subscriptions,()=>holdSubscriptions,held);
  const notify=()=>{for(const p of peers.values())if(p.subscribed)p.ws.send(JSON.stringify({type:1,target:'OrdersChanged',arguments:[]})+sep);};
  await openOrderWorkspace(page);
- await expect(page.getByRole('heading',{name:'T1'})).toBeVisible();
+ await expect(page.locator('.tk-pick')).toContainText('Table T1');
  await page.getByRole('button',{name:'Paneer'}).click();
  await page.getByRole('button',{name:'KOT',exact:true}).click();
  await expect(page.getByText('KOT #1')).toBeVisible();

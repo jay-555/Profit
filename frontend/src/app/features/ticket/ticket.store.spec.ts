@@ -68,6 +68,17 @@ describe('Table ticket store', () => {
     expect(store.startedSession()).toBe('s');
   });
 
+  it('keeps an order started from a table in place, and moves it when another table is picked', async () => {
+    await store.openTable(scope, 't1');
+    store.add(lineFor(dish, null, []));
+    expect(store.assign({ table: 't1' })).toBeTrue();
+    expect(store.cart().lines.map(l => l.quantity)).toEqual([1]);
+    expect(store.assign({ table: 't2' })).toBeTrue();
+    expect(store.cart().lines.map(l => l.quantity)).toEqual([1]);
+    expect([...data.keys()].some(k => k.includes('table:t2'))).toBeTrue();
+    expect([...data.keys()].some(k => k.includes('table:t1'))).toBeFalse();
+  });
+
   it('sends the items once, clears the cart and shows the new round', async () => {
     await start();
     api.sendRound.and.returnValue(reply(ticket(['r'])));

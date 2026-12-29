@@ -4,7 +4,7 @@ import { platformAdminGuard } from './core/admin/platform-admin.guard';
 import { authGuard } from './core/auth/auth.guard';
 import { guestGuard } from './core/auth/guest.guard';
 import { permissionGuard, tenantPermissionGuard } from './core/auth/permission.guard';
-import { ticketFirstGuard } from './features/ticket/ticket-redirect.guard';
+import { tableFirstGuard, ticketFirstGuard } from './features/ticket/ticket-redirect.guard';
 import { waiterWorkspaceGuard } from './core/auth/waiter-workspace.guard';
 import { openAppGuard } from './core/pwa/open-app.guard';
 import { setupRequiredGuard } from './core/tenant/setup.guard';
@@ -219,8 +219,8 @@ export const routes: Routes = [
       },
       {
         path: 'ticket/table/:tableId',
-        canActivate: [permissionGuard(DESK_ACCESS.orders, 'menu:read', DESK_ACCESS.liveTables), setupRequiredGuard],
-        loadComponent: () => import('./features/ticket/ticket.component').then(m => m.TicketComponent)
+        canActivate: [tableFirstGuard],
+        children: []
       },
       {
         path: 'ticket/session/:sessionId',

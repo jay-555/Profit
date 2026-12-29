@@ -83,6 +83,22 @@ describe('Table ticket screen', () => {
 
   afterEach(() => { floorFails = false; takeawayReads = 0; query = {}; grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']); });
 
+  it('keeps the new order layout on a running table, and picking another table goes to that one', async () => {
+    await open('queued');
+    const el = fixture.nativeElement as HTMLElement, component = fixture.componentInstance;
+    expect([...el.querySelectorAll<HTMLButtonElement>('.tk-type button')].map(b => b.textContent + (b.disabled ? ' (grey)' : ''))).toEqual(['Dine-in', 'Takeaway (grey)', 'Delivery (grey)']);
+    expect(el.querySelector('.tk-pick span')?.textContent).toBe('Table T4');
+    expect(el.querySelector<HTMLButtonElement>('[data-action="hold"]')?.disabled).toBeTrue();
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.openTableFromPicker('x');
+    expect(go).not.toHaveBeenCalled();
+    component.floorTables.update(all => [...all, { ...all[0], tableId: 'free', label: 'T5', status: 'available', sessionId: null }, { ...all[0], tableId: 'busy', label: 'T6', sessionId: 's6' }]);
+    component.openTableFromPicker('free');
+    expect(go).toHaveBeenCalledWith(['/pos'], { queryParams: { table: 'free' } });
+    component.openTableFromPicker('busy');
+    expect(go).toHaveBeenCalledWith(['/ticket/session', 's6'], { queryParams: { outlet: 'o' } });
+  });
+
   it('lists the categories with dish counts and filters by the one picked', async () => {
     await open();
     const cats = () => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.tk-cats button'));
@@ -721,13 +737,13 @@ describe('Order details chosen before the first KOT', () => {
   const token = '00000000-0000-0000-0000-000000000009';
   const wait = () => new Promise(done => setTimeout(done));
 
-  async function openNew() {
+  async function openNew(query: Record<string, string> = {}) {
     attached = [];
     TestBed.configureTestingModule({
       imports: [TicketComponent],
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: GuestOrdersService, useValue: { enabled: () => false, canDecide: () => false, orders: () => [] } },
-        { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({}), queryParamMap: convertToParamMap({}) }, paramMap: of(convertToParamMap({})), queryParamMap: of(convertToParamMap({})) } },
+        { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({}), queryParamMap: convertToParamMap(query) }, paramMap: of(convertToParamMap({})), queryParamMap: of(convertToParamMap(query)) } },
         { provide: PermissionService, useValue: { hasAllPermissions: () => true, hasPermission: () => true, permissions: () => [] } },
         { provide: TenantService, useValue: { activeTenant: () => ({ tenantId: 't' }) } },
         { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'o', tenantId: 't', isActive: true }) } },
@@ -762,6 +778,44 @@ describe('Order details chosen before the first KOT', () => {
     fixture.detectChanges();
     expect(row.querySelector('.tk-guests output')?.textContent?.trim()).toBe('4');
     expect(row.querySelector('.tk-pick span')?.textContent).toContain('Table T4');
+  });
+
+  it('looks the same when opened from a table, with only that table chosen', async () => {
+    const plain = await openNew();
+    plain.component.pickedTable.set('x'); plain.fixture.detectChanges();
+    const expected = plain.el.textContent;
+    TestBed.resetTestingModule();
+    const { el, component } = await openNew({ table: 'x' });
+    expect(component.pickedTable()).toBe('x');
+    expect(el.querySelector('.tk-pick span')?.textContent).toBe('Table T4');
+    expect(el.querySelectorAll('.tk-type button').length).toBe(3);
+    expect(el.textContent).toBe(expected);
+  });
+
+  it('sends an order opened from a table to that table, and saves the waiter picked for it', async () => {
+    const { http, fixture, component } = await openNew({ table: 'x' });
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.tapDish(component.dishes()[0]);
+    await component.changeWaiter('w1');
+    fixture.detectChanges();
+    const sending = component.send(false);
+    await wait();
+    const ticket = { sessionId: 's9', sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 120, unsentDraftCount: 0, rounds: [] };
+    http.expectOne(r => r.method === 'POST' && r.url.endsWith('/dining/tables/x/rounds')).flush({ replayed: false, ticket }, { status: 201, statusText: 'Created' });
+    await wait();
+    const waiter = http.expectOne(r => r.url.includes('/s9/') && r.url.endsWith('/waiter'));
+    expect(JSON.stringify(waiter.request.body)).toContain('w1');
+    waiter.flush(ticket);
+    await sending;
+    expect(go).toHaveBeenCalledWith(['/ticket/session', 's9'], { queryParams: { outlet: 'o' } });
+  });
+
+  it('can still be changed to takeaway after opening from a table', async () => {
+    const { el, fixture, component } = await openNew({ table: 'x' });
+    component.tapDish(component.dishes()[0]);
+    [...el.querySelectorAll<HTMLButtonElement>('.tk-type button')].find(b => b.textContent === 'Takeaway')!.click(); fixture.detectChanges();
+    expect(component.orderType()).toBe('takeaway');
+    expect(component.readyToSend()).toBeTrue();
   });
 
   it('saves the guests and customer on the table once the first KOT has opened it', async () => {

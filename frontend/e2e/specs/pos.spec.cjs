@@ -783,6 +783,30 @@ test('holds a new order on the device and resumes it',async({context,page})=>{
  await expect(page.getByRole('button',{name:'Held 1'})).toHaveCount(0);
  expect(f.dispatchAttempts).toHaveLength(0);
 });
+test('a table on the floor opens the same Point of Sale screen with that table already chosen',async({context,page})=>{
+ await installOrders(context,{available:true});
+ await page.setViewportSize({width:1366,height:633});
+ const screen=()=>page.locator('body').evaluate(b=>b.innerText.replace(/\s+/g,' ').trim());
+ await page.goto('/pos');
+ await page.getByRole('combobox',{name:'Table'}).selectOption({index:1});
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await expect(page.locator('.tk-pick')).toContainText('Table T1');
+ await expect(page.getByRole('group',{name:'Guests'})).toBeVisible();
+ const fromMenu=await screen();
+ await page.goto('/live-tables');
+ await page.getByRole('link',{name:'Start order on table T1'}).click();
+ await expect(page).toHaveURL(/\/pos\?table=/);
+ await expect(page.getByRole('heading',{level:1,name:'Point of Sale'})).toBeVisible();
+ await expect(page.locator('.tk-pick')).toContainText('Table T1');
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await expect.poll(screen).toBe(fromMenu);
+ await page.getByRole('button',{name:'KOT',exact:true}).click();
+ await expect(page).toHaveURL(/\/ticket\/session\//);
+ await expect(page.getByRole('heading',{level:1,name:'Point of Sale'})).toBeVisible();
+ await expect(page.getByRole('group',{name:'Order type'}).getByRole('button',{name:'Dine-in'})).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('.tk-pick')).toContainText('Table T1');
+ await expect(page.getByText('KOT #1')).toBeVisible();
+});
 test('the customer dialog takes an optional name and the row shows only that name beside the order note pen',async({context,page})=>{
  await installOrders(context);
  await context.route('**/api/tenants/current/live-tables/customer-capture',r=>r.fulfill({json:{mode:'optional'}}));

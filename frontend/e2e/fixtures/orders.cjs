@@ -352,7 +352,9 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
    if(order&&path===base+'/orders/'+order.id)return send(details());
    if(order&&path===base+'/orders/'+order.id+'/events')return send({events,offset:0,limit:50,hasMore:false});
   }
-  if(method==='POST'&&path===base+'/dining/sessions/'+session+'/rounds'){
+  const opensTable=path===base+'/dining/tables/'+table.tableId+'/rounds';
+  if(method==='POST'&&(opensTable||path===base+'/dining/sessions/'+session+'/rounds')){
+   if(opensTable)Object.assign(table,{status:'occupied',sessionId:session,guestCount:1});
    const body=route.request().postDataJSON();
    dispatchAttempts.push(body);
    if(loseDispatch){loseDispatch=false;await route.abort();return true;}

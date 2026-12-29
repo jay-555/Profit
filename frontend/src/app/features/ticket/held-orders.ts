@@ -12,6 +12,7 @@ export interface HeldOrder {
   cart: Cart;
   guests?: number | null;
   customer?: DiningCustomer | null;
+  waiter?: string | null;
 }
 export const MAX_HELD = 20;
 
@@ -32,7 +33,8 @@ export function loadHeld(storage: CartStorage, key: string): HeldOrder[] {
         delivery: { phone: text(h.delivery?.phone), name: text(h.delivery?.name), address: text(h.delivery?.address) },
         cart: { ...cart, roundId: null },
         ...(typeof h.guests === 'number' && Number.isInteger(h.guests) && h.guests >= 1 && h.guests <= 99 ? { guests: h.guests } : {}),
-        ...(typeof h.customer?.phone === 'string' && h.customer.phone ? { customer: { phone: h.customer.phone, name: typeof h.customer.name === 'string' ? h.customer.name : null } } : {}) }];
+        ...(typeof h.customer?.phone === 'string' && h.customer.phone ? { customer: { phone: h.customer.phone, name: typeof h.customer.name === 'string' ? h.customer.name : null } } : {}),
+        ...(typeof h.waiter === 'string' && h.waiter ? { waiter: h.waiter } : {}) }];
     });
   } catch { return []; }
 }

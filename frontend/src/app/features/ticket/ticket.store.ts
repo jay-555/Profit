@@ -108,15 +108,17 @@ export class TicketStore {
 
   /**
    * Moves the new order's items to a running session or a free table, joining anything already waiting there.
+   * An order that was started from that same table is already in its place.
    * False when that place has a send nobody has confirmed yet, so the two are not mixed.
    */
   assign(target: { session: string } | { table: string }): boolean {
-    if (!this.scope || this.locked() || this.session || this.table) return false;
-    const moving = this.cart(), from = this.key();
+    if (!this.scope || this.locked() || this.session) return false;
+    if ('table' in target && this.table && target.table === this.table) return true;
+    const moving = this.cart(), from = this.key(), was = this.table;
     this.session = 'session' in target ? target.session : '';
     this.table = 'table' in target ? target.table : '';
     const saved = loadCart(this.storage, this.key());
-    if (saved.roundId) { this.session = ''; this.table = ''; return false; }
+    if (saved.roundId) { this.session = ''; this.table = was; return false; }
     this.here.set({ session: this.session, table: this.table });
     const merged = moving.lines.reduce(addLine, saved);
     this.setCart({ ...merged, orderNote: merged.orderNote || moving.orderNote });
@@ -125,14 +127,14 @@ export class TicketStore {
   }
   /** Takes the dishes off a new order, to hold them. Null when this is not a new order, or a send is under way. */
   takeNew(): Cart | null {
-    if (!this.scope || this.locked() || this.session || this.table) return null;
+    if (!this.scope || this.locked() || this.session) return null;
     const cart = this.cart();
     this.setCart(emptyCart());
     return cart;
   }
   /** Puts a held order's dishes back on the new order. */
   putNew(cart: Cart): boolean {
-    if (!this.scope || this.locked() || this.session || this.table) return false;
+    if (!this.scope || this.locked() || this.session) return false;
     this.setCart({ ...cart, roundId: null });
     return true;
   }

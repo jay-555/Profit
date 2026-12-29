@@ -72,8 +72,7 @@ a.tk-held, .tk-new { display: inline-flex; align-items: center; gap: 6px; min-he
   .tk-options button { min-height: 32px; }
   .tk-foot .tk-actions button, .tk-foot .tk-bill { min-height: 42px; }
   @container (min-width: 400px) {
-    .tk-details .tk-tool { flex-grow: .8; }
-    .tk-details .tk-cust { flex-grow: 1.8; }
+    .tk-details .tk-cust { flex-grow: 2.2; }
     .tk-details .tk-guests { flex: none; flex-wrap: nowrap; padding: 2px 8px; }
     .tk-details .tk-guests > span { flex: none; margin-right: 2px; }
     .tk-details .tk-guests button { min-width: 26px; min-height: 28px; }

@@ -7,13 +7,13 @@
       <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'delivery' }" aria-label="Back to delivery orders">‹ Delivery</a>
     } @else if (takeaway()) {
       <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'takeaway' }" aria-label="Back to takeaway orders">‹ Takeaway</a>
-    } @else if (!headerSlot.active() || !newOrder()) {
+    } @else if (!headerSlot.active() || !posLayout()) {
       <a class="tk-back" routerLink="/live-tables" aria-label="Back to tables">‹ Tables</a>
     }
     <div class="tk-title">
-      @if (newOrder() && headerSlot.active()) { <h1>Point of Sale</h1> }
+      @if (posLayout() && headerSlot.active()) { <h1>Point of Sale</h1> }
       @else if (newOrder()) { <h2>{{ title() }}</h2> } @else { <h1>{{ title() }}</h1> }
-      @if (subtitle()) { <span>{{ subtitle() }}</span> }
+      @if (subtitle() && !(posLayout() && headerSlot.active())) { <span>{{ subtitle() }}</span> }
     </div>
     @if (canAssignWaiter()) {
       <label class="tk-waiter"><span class="tk-waiter-word">Waiter</span>
@@ -43,7 +43,7 @@
     <button type="button" class="tk-quiet tk-refresh" aria-label="Refresh" title="Refresh" (click)="reload()" [disabled]="store.loading() || menuLoading()">{{ headerSlot.active() ? '↻' : 'Refresh' }}</button>
   </header>
 
-  @if (tableNotice()) { <p class="tk-notice" role="alert">{{ tableNotice() }}</p> }
+  @if (tableNotice() && orderType() === 'dine-in' && pickedTable() === tableId()) { <p class="tk-notice" role="alert">{{ tableNotice() }}</p> }
 
   <div class="tk-body">
     <nav class="tk-cats" aria-label="Categories">
@@ -103,6 +103,12 @@
           <button type="button" [attr.aria-pressed]="orderType() === 'takeaway'" [disabled]="!canTakeaway()" (click)="orderType.set('takeaway')">Takeaway</button>
           <button type="button" [attr.aria-pressed]="orderType() === 'delivery'" [disabled]="!canDeliver()" (click)="orderType.set('delivery')">Delivery</button>
         </div>
+      } @else if (table() && canSend()) {
+        <div class="tk-type" role="group" aria-label="Order type" title="This table's order is running, so its type cannot change">
+          <button type="button" aria-pressed="true">Dine-in</button>
+          <button type="button" aria-pressed="false" disabled>Takeaway</button>
+          <button type="button" aria-pressed="false" disabled>Delivery</button>
+        </div>
       }
       <div class="tk-details">
         @if (newOrder() && canSend() && orderType() === 'dine-in') {
@@ -115,7 +121,16 @@
               }
             </select>
           </label>
-        } @else if (!newOrder() && table()) {
+        } @else if (table() && canSend()) {
+          <label class="tk-tool tk-pick on">
+            <span>Table {{ table()!.label }}</span><small aria-hidden="true">▾</small>
+            <select class="tk-table" aria-label="Table" [disabled]="store.locked()" (change)="openTableFromPicker($any($event.target).value)">
+              @for (t of openTables(); track t.tableId) {
+                <option [value]="t.tableId" [selected]="table()!.tableId === t.tableId">{{ t.label }} · {{ t.areaName }}{{ t.status === 'occupied' ? ' (running)' : '' }}</option>
+              }
+            </select>
+          </label>
+        } @else if (table()) {
           <a class="tk-tool on" routerLink="/live-tables" title="Open Live tables">Table {{ table()!.label }}</a>
         }
         @if (newOrder() && canSend() && orderType() === 'delivery') {
@@ -276,7 +291,7 @@
         @if (!settling()) { <ng-container [ngTemplateOutlet]="billOptionsRow" /> }
         <div class="tk-actions">
           @if (canSend() && !settling()) {
-            @if (newOrder()) { <button type="button" class="tk-hold" data-action="hold" [disabled]="!store.cart().lines.length || store.locked() || starting()" (click)="hold()">Hold</button> }
+            @if (posLayout()) { <button type="button" class="tk-hold" data-action="hold" [title]="newOrder() ? '' : 'Dishes not sent yet stay saved on this table'" [disabled]="!newOrder() || !store.cart().lines.length || store.locked() || starting()" (click)="hold()">Hold</button> }
             <button type="button" [disabled]="!readyToSend()" (click)="send(false)">KOT</button>
             <button type="button" class="tk-primary" [disabled]="!readyToSend()" (click)="send(true)">
               {{ starting() || store.sendState() === 'sending' ? 'Sending…' : 'KOT & Print' }}

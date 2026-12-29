@@ -119,7 +119,7 @@
          <div class="live-tile" [class.has-settle]="quick && canSettle() && !!sum && tileState(sum)==='bill_printed'" [attr.data-state]="t.status==='occupied' ? (sum ? tileState(sum) : 'empty') : t.status">
          @let quickFree = t.status==='available' && !t.sessionId && permissions.hasAllPermissions(['orders:create','kot:create','menu:read','tables:read']);
          @if (quickFree) {
-           <a class="live-table live-open" [attr.data-status]="t.status" [routerLink]="['/ticket/table', t.tableId]" [queryParams]="{outlet: scope()?.outlet}" [attr.aria-label]="'Start order on table ' + t.label">
+           <a class="live-table live-open" [attr.data-status]="t.status" routerLink="/pos" [queryParams]="{table: t.tableId}" [attr.aria-label]="'Start order on table ' + t.label">
              <strong>{{ t.label }}</strong>
              <span class="tile-state" data-state="available">Available</span>
              <span class="tile-meta">{{ t.seats }} seats</span>
