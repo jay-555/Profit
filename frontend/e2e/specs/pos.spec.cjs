@@ -783,6 +783,32 @@ test('holds a new order on the device and resumes it',async({context,page})=>{
  await expect(page.getByRole('button',{name:'Held 1'})).toHaveCount(0);
  expect(f.dispatchAttempts).toHaveLength(0);
 });
+test('the customer dialog takes an optional name and the row shows only that name beside the order note pen',async({context,page})=>{
+ await installOrders(context);
+ await context.route('**/api/tenants/current/live-tables/customer-capture',r=>r.fulfill({json:{mode:'optional'}}));
+ await context.route(u=>u.pathname.endsWith('/customers/lookup'),r=>r.fulfill({json:{customer:null}}));
+ await page.setViewportSize({width:1366,height:633});
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'Paneer'}).click();
+ const row=page.locator('.tk-details');
+ await row.getByRole('button',{name:'Add customer'}).click();
+ const dialog=page.getByRole('dialog',{name:'Customer'});
+ await expect(dialog.getByRole('button',{name:'Save'})).toBeDisabled();
+ await dialog.getByLabel('Name (optional)').fill('Asha Verma');
+ await dialog.getByLabel('Mobile number').fill('9876543210');
+ await expect(dialog.getByText('New customer.')).toBeVisible();
+ await dialog.getByRole('button',{name:'Save'}).click();
+ await expect(dialog).toBeHidden();
+ await expect(row.locator('.tc-chip')).toHaveText('Asha Verma');
+ const pen=row.getByRole('button',{name:'Note for the whole order'});
+ await expect(pen).toHaveText('✎');
+ const [name,note,guests]=[await row.locator('.tc-chip').boundingBox(),await pen.boundingBox(),await row.getByRole('group',{name:'Guests'}).boundingBox()];
+ expect(Math.abs(name.y-note.y)).toBeLessThanOrEqual(1);
+ const plus=await row.locator('.tk-guests button').last().boundingBox();
+ expect(plus.x+plus.width).toBeLessThan(guests.x+guests.width);
+ await pen.click();
+ await expect(page.getByRole('dialog')).toBeVisible();
+});
 test('the whole order panel fits a short laptop screen and only the dishes scroll',async({context,page})=>{
  await installOrders(context);
  await page.setViewportSize({width:1366,height:633});

@@ -3,7 +3,7 @@
 .tk-details:empty { display: none; }
 .tk-details > * , .tk-details ::ng-deep .tc-chip { flex: 1 1 0; min-width: 0; min-height: 52px; }
 .tk-details > * + * { border-left: 1px solid var(--border-hairline, #E3E5EE); }
-.tk-details .tk-cust { display: flex; }
+.tk-details .tk-cust { flex-grow: 1.6; display: flex; }
 /* Staff without customer access get no button, and no empty cell. */
 :host ::ng-deep .tk-details .tk-cust:not(:has(.tc-chip)) { display: none; }
 .tk-tool { position: relative; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 6px; background: #fff; color: var(--ink-primary); font-size: .8rem; font-weight: 600; text-align: center; text-decoration: none; overflow-wrap: anywhere; cursor: pointer; }
@@ -15,7 +15,10 @@
 .tk-details .tk-guests { flex-grow: 1.4; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 4px; padding: 2px; font-size: .8rem; font-weight: 600; }
 .tk-details .tk-guests > span { flex: 1 0 100%; text-align: center; line-height: 1.1; }
 .tk-details .tk-guests button { min-width: 28px; min-height: 30px; padding: 0; }
-.tk-details .tk-order-note-btn { width: auto; height: auto; padding: 0 6px; border: 0; border-radius: 0; font-size: .8rem; font-weight: 600; }
+.tk-details ::ng-deep .tc-chip.on { flex-wrap: nowrap; white-space: nowrap; }
+.tk-details ::ng-deep .tc-chip.on > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The note for the whole order is the same pen the dishes have, so the customer's name fits beside it. */
+.tk-details .tk-order-note-btn { flex: 0 0 44px; width: 44px; height: auto; padding: 0; border: 0; border-radius: 0; font-size: 1rem; }
 .tk-details > * + .tk-order-note-btn { border-left: 1px solid var(--border-hairline, #E3E5EE); }
 .tk-details .tk-order-note-btn.on { background: var(--accent-tint, #ECECFA); }
 .tk-details .tk-order-note-btn:disabled { opacity: .5; cursor: not-allowed; }
@@ -70,8 +73,8 @@ a.tk-held, .tk-new { display: inline-flex; align-items: center; gap: 6px; min-he
   .tk-foot .tk-actions button, .tk-foot .tk-bill { min-height: 42px; }
   @container (min-width: 400px) {
     .tk-details .tk-tool { flex-grow: .8; }
-    .tk-details .tk-cust { flex-grow: 1.2; }
-    .tk-details .tk-guests { flex-grow: 1.6; flex-wrap: nowrap; }
+    .tk-details .tk-cust { flex-grow: 1.8; }
+    .tk-details .tk-guests { flex: none; flex-wrap: nowrap; padding: 2px 8px; }
     .tk-details .tk-guests > span { flex: none; margin-right: 2px; }
     .tk-details .tk-guests button { min-width: 26px; min-height: 28px; }
   }

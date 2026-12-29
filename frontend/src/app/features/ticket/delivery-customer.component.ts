@@ -14,7 +14,7 @@ export interface DeliveryCustomer { phone: string; name: string; address: string
   template: `
     <button type="button" class="tc-chip" [class.on]="filled()" (click)="edit()"
       [title]="filled() ? value().address : ''" [attr.aria-label]="filled() ? 'Change customer and address: ' + value().name + ', ' + value().address : 'Add customer and address'">
-      @if (filled()) { <strong>{{ value().name }}</strong><span class="dc-address">{{ value().address }}</span> } @else { + Customer & address }
+      @if (filled()) { <span>{{ value().name }}</span> } @else { + Customer & address }
     </button>
     <app-modal [open]="!!draft()" heading="Delivery customer" (closed)="draft.set(null)">
       @if (draft(); as d) {
@@ -36,8 +36,7 @@ export interface DeliveryCustomer { phone: string; name: string; address: string
     :host { display: contents; }
     .tc-chip { display: inline-flex; align-items: center; background: #fff; color: var(--accent-ink, #2C2E80); font: inherit; cursor: pointer; }
     .tc-chip.on { color: var(--ink-primary, #171933); }
-    .dc-address { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--ink-tertiary, #5E6480); }
-    .dc-form { display: grid; gap: 10px; padding: 6px; margin: -6px; }
+    .dc-form { display: grid; gap: 10px; }
     .dc-form label { display: grid; gap: 4px; font-size: .85rem; font-weight: 600; }
     .dc-form :is(input, textarea) { box-sizing: border-box; width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border-strong, #8A90A6); border-radius: 10px; font: inherit; font-size: 1rem; font-weight: 400; }
     .dc-hint { margin: 0; font-size: .85rem; color: var(--ink-tertiary, #5E6480); }

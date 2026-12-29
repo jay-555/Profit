@@ -73,7 +73,8 @@
 .ui-dialog h2 { margin: 0; font-size: 1.15rem; }
 .ui-dialog p { margin: 0; color: var(--ink-secondary); line-height: 1.5; }
 .ui-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.ui-dialog-body { overflow: auto; min-height: 0; }
+/* The 6px inset keeps the focus ring of a full-width field inside the scrolling body; the margin cancels it. */
+.ui-dialog-body { overflow: auto; min-height: 0; padding: 6px; margin: -6px; }
 .ui-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .ui-dialog-actions:empty { display: none; }
 /* Every dialog ends the same way: buttons on the right, one size, the main one last. */

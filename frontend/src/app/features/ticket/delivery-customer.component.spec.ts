@@ -31,7 +31,7 @@ describe('DeliveryCustomerComponent', () => {
     const { fixture, c, el, saved, button } = render({ phone: '9876543210', name: 'Asha', address: '12 MG Road' });
     expect(el.querySelector('dialog')?.open).toBeFalse();
     const chip = el.querySelector<HTMLButtonElement>('.tc-chip')!;
-    expect(chip.textContent).toContain('Asha');
+    expect(chip.textContent?.trim()).toBe('Asha');
     chip.click(); fixture.detectChanges();
     c.patch({ name: 'Ravi' }); fixture.detectChanges();
     button('Cancel').click(); fixture.detectChanges();

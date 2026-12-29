@@ -147,7 +147,7 @@
         }
         @if (canSend()) {
           <button type="button" class="tk-quiet tk-note-icon tk-order-note-btn" [class.on]="hasNote(store.cart().orderNote)" [disabled]="store.locked() || !store.cart().lines.length"
-            (click)="openNote(null)" aria-label="Note for the whole order" [title]="store.cart().lines.length ? 'Note for the whole order' : 'Add a dish first'">Order note</button>
+            (click)="openNote(null)" aria-label="Note for the whole order" [title]="store.cart().lines.length ? 'Note for the whole order' : 'Add a dish first, then a note for the whole order'"><span aria-hidden="true">✎</span></button>
         }
       </div>
       @if (store.error()) { <p class="tk-notice" role="alert">{{ store.error() }}</p> }

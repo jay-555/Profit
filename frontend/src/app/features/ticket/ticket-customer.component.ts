@@ -48,7 +48,7 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
       <button type="button" class="tc-chip" [class.on]="!!customer()" [class.needed]="needed()" [disabled]="locked() && !customer()"
         (click)="openSheet()" [attr.aria-label]="chipLabel()">
         @if (customer(); as c) {
-          <span class="tc-name">{{ c.name || 'Customer' }}</span><span class="tc-phone">{{ masked(c.phone) }}</span>
+          <span class="tc-name">{{ c.name || masked(c.phone) }}</span>
           @if (flags().allergyNote || hasAllergyTag()) { <span class="tc-tag" data-kind="allergy">Allergy</span> }
           @for (t of chipTags(); track t.name) { <span class="tc-tag" [attr.data-kind]="t.kind">{{ t.name }}</span> }
         } @else {
@@ -104,12 +104,12 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
               </div>
               @if (foundFlags().allergyNote) { <p class="tc-allergy" role="note">Allergy: {{ foundFlags().allergyNote }}</p> }
             }
-            @case ('new') {
-              <p class="tc-muted">New customer.</p>
-              <label class="tc-field">Name (optional)
-                <input autocomplete="off" maxlength="120" [value]="name()" [disabled]="busy()" (input)="name.set($any($event.target).value)" />
-              </label>
-            }
+            @case ('new') { <p class="tc-muted">New customer. Save adds them to your customer list.</p> }
+          }
+          @if (!foundMatch()?.name) {
+            <label class="tc-field">Name (optional)
+              <input name="customerName" autocomplete="off" maxlength="120" [value]="name()" [disabled]="busy()" (input)="name.set($any($event.target).value)" />
+            </label>
           }
         }
         @if (error()) { <p class="tc-error" role="alert">{{ error() }}</p> }
@@ -126,9 +126,7 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
           }
         } @else {
           <button type="button" class="ui-button" [disabled]="busy()" (click)="closeSheet()">Cancel</button>
-          <button type="button" class="book-primary" [disabled]="busy() || !normalized() || (lookup().state !== 'found' && lookup().state !== 'new')" (click)="save()">
-              {{ busy() ? 'Saving…' : lookup().state === 'found' ? 'Link' : 'Add and link' }}
-            </button>
+          <button type="button" class="book-primary" [disabled]="busy() || !normalized() || (lookup().state !== 'found' && lookup().state !== 'new')" (click)="save()">{{ busy() ? 'Saving…' : 'Save' }}</button>
         }
       </div>
     </app-modal>
@@ -187,7 +185,7 @@ export class TicketCustomerComponent {
   readonly businessError = signal('');
 
   readonly validPhone = computed(() => normalizeDiningCustomer(this.phone(), '')?.phone ?? null);
-  readonly normalized = computed(() => normalizeDiningCustomer(this.phone(), this.lookup().state === 'new' ? this.name() : ''));
+  readonly normalized = computed(() => normalizeDiningCustomer(this.phone(), this.foundMatch()?.name ? '' : this.name()));
   readonly foundMatch = computed(() => { const l = this.lookup(); return l.state === 'found' ? l.match : null; });
   readonly foundFlags = computed(() => customerFlags(this.foundMatch()));
   readonly hasAllergyTag = computed(() => this.flags().tags.some(t => t.kind === 'allergy'));
@@ -253,7 +251,6 @@ export class TicketCustomerComponent {
   changePhone(value: string) {
     this.cancelLookup();
     this.phone.set(value);
-    this.name.set('');
     this.error.set('');
     this.lookup.set({ state: 'idle' });
     const phone = this.validPhone();
