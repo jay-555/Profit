@@ -67,7 +67,7 @@ public sealed class AuditCoverageTests
     /// <summary>Everyday steps that would only bury the entries that matter.</summary>
     private static readonly string[] Routine =
     [
-        "BillingPreview.Preview", "CheckoutBilling.Preview", "SessionCheckout.Preview", "CashfreeOAuth.Connect",
+        "BillingPreview.Preview", "BillQuote.Quote", "CheckoutBilling.Preview", "SessionCheckout.Preview", "CashfreeOAuth.Connect",
         "CashfreeOnboarding.CreateLink", "ChannelOrders.Accept", "ChannelOrders.Map", "ChannelOrders.Ready",
         "ChannelOrders.Simulate", "DiningTicket.OpenAndSend", "DiningTicket.SendDraft", "DiningTicket.SendRound",
         "DiningTicket.SetGuests", "DiningTicket.SetWaiter", "GuestOrders.Accept", "Kot.Dispatch", "Kot.Start", "Kot.Ready",

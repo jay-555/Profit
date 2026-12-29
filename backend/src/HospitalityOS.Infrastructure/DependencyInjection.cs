@@ -64,6 +64,7 @@ public static class DependencyInjection
         services.AddScoped<IDuesRepository>(sp => sp.GetRequiredService<BillingRepository>());
         services.AddScoped<ISessionCheckout>(sp => sp.GetRequiredService<BillingRepository>());
         services.AddScoped<ISessionBillRequests>(sp => sp.GetRequiredService<BillingRepository>());
+        services.AddScoped<ISessionBillQuotes>(sp => sp.GetRequiredService<BillingRepository>());
         services.AddScoped<ISessionPayableRepository>(sp => sp.GetRequiredService<BillingRepository>());
         services.AddScoped<IBillingRepository>(sp => sp.GetRequiredService<BillingRepository>());
         services.AddScoped<IBillPaymentRepository>(sp => sp.GetRequiredService<BillingRepository>());

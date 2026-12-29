@@ -428,6 +428,29 @@ test('one header carries the order buttons and the details row works before the 
  await expect(page).toHaveURL(/mode=bills/);
  await expect(page.locator('.desk-header .tk-head')).toHaveCount(0);
 });
+test('the billing section shows the total with tax and the change as dishes are added',async({context,page})=>{
+ await installOrders(context);
+ const asked=[];
+ await context.route('**/api/tenants/current/billing/quote',r=>{
+  const lines=r.request().postDataJSON().lines,subtotal=lines.reduce((n,l)=>n+l.unitMinor*l.quantity,0);
+  asked.push(lines);
+  return r.fulfill({json:{subtotalMinor:subtotal,taxMinor:subtotal/20,roundingMinor:0,totalMinor:subtotal*1.05}});
+ });
+ await page.setViewportSize({width:1366,height:800});
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'Paneer'}).click();
+ const total=page.locator('.tk-total');
+ await expect(total).toContainText('₹131.25');
+ await page.getByRole('textbox',{name:'Cash received'}).fill('200');
+ await expect(page.getByRole('status').filter({hasText:'Return'})).toContainText('₹68.75');
+ await page.getByRole('radio',{name:'UPI'}).check();
+ await expect(page.getByRole('textbox',{name:'Cash received'})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'KOT & Print'})).toBeVisible();
+ await page.screenshot({path:test.info().outputPath('stage2.png')});
+ expect(asked.at(-1)).toEqual([expect.objectContaining({unitMinor:12500,quantity:1})]);
+ await page.setViewportSize({width:360,height:800});
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+});
 test('holds a new order on the device and resumes it',async({context,page})=>{
  const f=await installOrders(context);
  await page.setViewportSize({width:1440,height:900});

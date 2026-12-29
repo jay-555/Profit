@@ -1,7 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { signal } from '@angular/core';
+import { Component, input, model, signal } from '@angular/core';
+import { BillSummaryComponent, PayChoice } from './bill-summary.component';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
@@ -18,6 +19,14 @@ import { CART_STORAGE } from './ticket.store';
 const category = { id: 'c1', tenantId: 't', name: 'Mains', isActive: true, archivedAt: null, sortOrder: 1 };
 const item = (id: string, name: string, extra = {}) => ({ id, tenantId: 't', categoryId: 'c1', name, description: null, dietaryType: 'veg', basePrice: 120,
   isAvailable: true, archivedAt: null, variants: [], modifierGroups: [], outletOverrides: [], ...extra });
+
+/** The billing section asks the server by itself and has its own tests, so it stands still here. */
+@Component({ selector: 'app-bill-summary', standalone: true, template: '{{ lines().length }} to quote' })
+class SummaryStub {
+  readonly tenantId = input(''); readonly outletId = input(''); readonly sessionId = input(''); readonly lines = input<readonly unknown[]>([]);
+  readonly beforeTaxMinor = input(0); readonly revision = input(''); readonly choice = model<PayChoice>({ method: 'cash', received: '' });
+}
+const stubSummary = () => TestBed.overrideComponent(TicketComponent, { remove: { imports: [BillSummaryComponent] }, add: { imports: [SummaryStub] } });
 
 describe('Table ticket screen', () => {
   let fixture: ComponentFixture<TicketComponent>;
@@ -46,6 +55,7 @@ describe('Table ticket screen', () => {
         { provide: CART_STORAGE, useValue: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }],
     });
     TestBed.overrideProvider(LiveTablesRealtimeService, { useValue: { connect: () => () => {} } });
+    stubSummary();
     http = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(TicketComponent);
     fixture.detectChanges();
@@ -638,6 +648,23 @@ describe('Table ticket screen', () => {
     expect(fixture.nativeElement.querySelector('.tk-settle')).toBeNull();
   });
 
+  it('shows the billing section to staff who may take payment, and takes it away while settling', async () => {
+    grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
+    await open('served');
+    expect(fixture.nativeElement.querySelector('app-bill-summary')).not.toBeNull();
+    button('Settle & Save')!.click(); fixture.detectChanges();
+    http.expectOne(r => r.url.endsWith('/billing/sessions/s1/bill-request'));
+    expect(fixture.nativeElement.querySelector('app-bill-summary')).toBeNull();
+    fixture.componentInstance.closeSettle(); fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-bill-summary')).not.toBeNull();
+  });
+
+  it('keeps the plain total for staff who do not take payment', async () => {
+    await open('served');
+    expect(fixture.nativeElement.querySelector('app-bill-summary')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.tk-total')).not.toBeNull();
+  });
+
   it('hides Settle from staff who can print but not close bills', async () => {
     grants.set([...grants(), 'billing:checkout', 'payments:collect']);
     await open('served');
@@ -666,6 +693,7 @@ describe('Order details chosen before the first KOT', () => {
         { provide: CART_STORAGE, useValue: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }],
     });
     TestBed.overrideProvider(LiveTablesRealtimeService, { useValue: { connect: () => () => {} } });
+    stubSummary();
     const http = TestBed.inject(HttpTestingController);
     const fixture = TestBed.createComponent(TicketComponent);
     fixture.detectChanges(); await Promise.resolve();

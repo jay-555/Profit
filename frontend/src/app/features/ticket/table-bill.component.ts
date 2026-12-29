@@ -20,6 +20,7 @@ import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { PaymentPreferences } from '../../core/tenant/payment-preferences.service';
 import { DigitalDesk, DigitalMethod, PayMethod, cardMethods, enabledPayMethods } from './digital-pay';
+import { PayChoice } from './bill-summary.component';
 import { QuickPayment, QuickSettleComponent } from './quick-settle.component';
 import { DigitalPayPanelComponent } from './digital-pay-panel.component';
 import { BillCorrectionComponent } from '../orders/bill-correction.component';
@@ -129,6 +130,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 @if (payPrefs()) {
                   @if (payMethods().length) {
                     <app-quick-settle [amountMinor]="p.totals.totalMinor" [methods]="payMethods()" [debit]="debitEnabled()" [credit]="creditEnabled()" [busy]="busy() || paying()"
+                      [startMethod]="payStart()?.method ?? null" [startReceived]="payStart()?.received ?? ''"
                       [printReceipt]="cash.printOnSettle()" (printReceiptChange)="cash.setPrintOnSettle($event)" (pay)="quickPay($event)" />
                   }
                 } @else { <p class="tb-muted" role="status">Loading payment types…</p> }
@@ -167,6 +169,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 <p class="tb-muted" role="status">Loading payment types…</p>
               } @else {
                 <app-quick-settle [amountMinor]="dueMinor()" [methods]="payMethods()" [debit]="debitEnabled()" [credit]="creditEnabled()" [busy]="busy() || paying()"
+                  [startMethod]="payStart()?.method ?? null" [startReceived]="payStart()?.received ?? ''"
                   [printReceipt]="cash.printOnSettle()" (printReceiptChange)="cash.setPrintOnSettle($event)" (pay)="quickPay($event)" />
                 @if (payPrefs()?.available && hasVerifiedMethods()) { <button type="button" class="tb-btn" data-action="other-pay" [disabled]="busy() || paying()" (click)="otherPay.set(true); more.emit()">Other payment methods</button> }
               }
@@ -449,6 +452,8 @@ export class TableBillComponent implements OnInit {
   readonly quick = input(false);
   /** Quick view: opens on the payment buttons instead of Print. */
   readonly settle = input(false);
+  /** The payment type and cash already chosen on the order screen. */
+  readonly payStart = input<PayChoice | null>(null);
   /** Quick view: staff asked for the full screen. */
   readonly more = output<void>();
   /** Quick view: the bill went to the printer. */

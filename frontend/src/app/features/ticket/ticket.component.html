@@ -271,7 +271,12 @@
       }
 
       <footer class="tk-foot">
-        <div class="tk-total"><span>Total</span><strong>{{ grandTotal() | currency:'INR':'symbol':'1.2-2' }}</strong></div>
+        @if (showBilling() && scope(); as sc) {
+          <app-bill-summary [tenantId]="sc.tenantId" [outletId]="sc.outletId" [sessionId]="store.ticket()?.sessionId ?? ''" [lines]="quoteLines()"
+            [beforeTaxMinor]="beforeTaxMinor()" [revision]="quoteRevision()" [(choice)]="payChoice" />
+        } @else {
+          <div class="tk-total"><span>Total</span><strong>{{ grandTotal() | currency:'INR':'symbol':'1.2-2' }}</strong></div>
+        }
         <div class="tk-actions">
           @if (canSend() && !settling()) {
             @if (newOrder() && store.cart().lines.length) { <button type="button" class="tk-hold" data-action="hold" [disabled]="store.locked() || starting()" (click)="hold()">Hold</button> }
@@ -284,7 +289,7 @@
         @if (settling() && scope(); as sc) {
           <section class="tk-settle" aria-label="Settle and save">
             <div class="tk-settle-head"><strong>Settle &amp; Save</strong><button type="button" class="tk-quiet" (click)="closeSettle()">Close ✕</button></div>
-            <app-table-bill #settleBill [quick]="true" [settle]="true" [scope]="sc" [session]="session()" [liveRevision]="billRevision()" [pendingItems]="settlePending()"
+            <app-table-bill #settleBill [quick]="true" [settle]="true" [scope]="sc" [session]="session()" [liveRevision]="billRevision()" [pendingItems]="settlePending()" [payStart]="payChoice()"
               [tableId]="table()?.tableId ?? null" [takeaway]="!table() && !!takeaway()" [delivery]="!table() && !!delivery()"
               (more)="moreFromSettle()" (settled)="onBillSettled()" (leave)="returnAfterSettle()" />
           </section>

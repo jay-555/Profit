@@ -1,5 +1,5 @@
 import { CurrencyPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, computed, input, output, signal } from '@angular/core';
 import { quickNotes, rupeesToMinor } from './bill-settle';
 import { PayMethod } from './digital-pay';
 
@@ -38,7 +38,7 @@ export type QuickPayment =
       }
       <div class="qs-methods" role="group" aria-label="Take the full amount by">
         @for (m of methods(); track m) {
-          <button type="button" [attr.data-pay]="m" [disabled]="busy() || (m === 'cash' && !!cashProblem())" (click)="choose(m)">{{ label(m) }}</button>
+          <button type="button" [attr.data-pay]="m" [class.qs-chosen]="startMethod() === m" [disabled]="busy() || (m === 'cash' && !!cashProblem())" (click)="choose(m)">{{ label(m) }}</button>
         }
       </div>
     }
@@ -50,6 +50,7 @@ export type QuickPayment =
     .qs-methods { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
     .qs-methods button { min-height: 64px; border: 1px solid var(--accent-primary, #3B3FB0); border-radius: 12px; background: var(--accent-primary, #3B3FB0); color: #fff; font-size: 1.1rem; font-weight: 700; }
     .qs-methods [data-pay="due"] { background: #fff; color: var(--accent-ink, #2C2E80); }
+    .qs-methods .qs-chosen { outline: 3px solid var(--ink-primary, #171933); outline-offset: 2px; }
     .qs-cash { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
     .qs-cash label { display: grid; gap: 4px; flex: 1 1 140px; font-size: .9rem; }
     .qs-cash input { box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--border-strong, #8A90A6); border-radius: 10px; font: inherit; }
@@ -60,7 +61,7 @@ export type QuickPayment =
     .qs-back { justify-self: start; min-height: 44px; padding: 0; border: 0; background: none; color: var(--accent-ink, #2C2E80); text-decoration: underline; }
   `],
 })
-export class QuickSettleComponent {
+export class QuickSettleComponent implements OnInit {
   readonly amountMinor = input.required<number>();
   readonly methods = input.required<PayMethod[]>();
   readonly debit = input(false);
@@ -70,6 +71,9 @@ export class QuickSettleComponent {
   readonly printReceiptChange = output<boolean>();
   readonly pay = output<QuickPayment>();
 
+  /** What staff already chose on the order screen: shown as chosen, and never paid without a tap. */
+  readonly startMethod = input<PayMethod | null>(null);
+  readonly startReceived = input('');
   readonly received = signal('');
   readonly pickingCard = signal(false);
   readonly notes = computed(() => quickNotes(this.amountMinor()));
@@ -84,6 +88,8 @@ export class QuickSettleComponent {
     const cash = this.receivedMinor();
     return cash === null ? 0 : Math.max(0, cash - this.amountMinor());
   });
+
+  ngOnInit() { if (this.startMethod() === 'cash') this.received.set(this.startReceived()); }
 
   label(m: PayMethod) { return m === 'cash' ? 'Cash' : m === 'upi' ? 'UPI' : m === 'card' ? 'Card' : 'Due Amount'; }
 

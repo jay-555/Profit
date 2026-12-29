@@ -16,6 +16,7 @@ import { TenantService } from '../../core/tenant/tenant.service';
 import { SendQueueListComponent } from './send-queue-banner.component';
 import { QuickBillComponent, QuickBillOrder } from './quick-bill.component';
 import { TableBillComponent } from './table-bill.component';
+import { BillSummaryComponent, PayChoice, QuoteLine } from './bill-summary.component';
 import { TicketCustomerComponent } from './ticket-customer.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
@@ -59,7 +60,7 @@ import { OrdersService } from '../../core/tenant/orders.service';
 @Component({
   selector: 'app-ticket',
   standalone: true,
-  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, QuickBillComponent, TableBillComponent, SendQueueListComponent, TicketCustomerComponent, InDeskHeaderDirective],
+  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, QuickBillComponent, TableBillComponent, SendQueueListComponent, TicketCustomerComponent, InDeskHeaderDirective, BillSummaryComponent],
   providers: [TicketStore, LiveTablesRealtimeService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './ticket.component.html',
@@ -238,6 +239,13 @@ export class TicketComponent {
   readonly settlePending = signal(0);
   /** The panel shows the payment in place of the send and bill buttons. Dishes added since take it away again. */
   readonly settling = computed(() => this.settleOpen() && !this.store.cart().lines.length);
+  /** The billing section is for staff who can take payment, until the bill is made. */
+  readonly showBilling = computed(() => this.canSettleBill() && !this.settling() && !this.store.ticket()?.billIssued);
+  readonly payChoice = signal<PayChoice>({ method: 'cash', received: '' });
+  readonly quoteLines = computed<QuoteLine[]>(() => this.store.cart().lines.map(l =>
+    ({ menuItemId: l.openItem ? null : l.menuItemId, unitMinor: Math.round(l.unitPrice * 100), quantity: l.quantity })));
+  readonly beforeTaxMinor = computed(() => Math.round(this.grandTotal() * 100));
+  readonly quoteRevision = computed(() => { const t = this.store.ticket(); return `${t?.ticketVersion ?? 0}:${t?.subtotal ?? 0}:${this.billRevision()}`; });
   /** New orders set aside on this device. */
   readonly held = signal<readonly HeldOrder[]>([]);
   readonly heldListOpen = signal(false);
@@ -361,6 +369,7 @@ export class TicketComponent {
         this.category.set(''); this.categoryChosen = false;
         this.settleOpen.set(false); this.heldListOpen.set(false);
         this.pendingGuests.set(null); this.pendingCustomer.set(null); this.openOrders.set(null);
+        this.payChoice.set({ method: 'cash', received: '' });
         this.held.set(loadHeld(this.storage, this.heldStoreKey(scope)));
         this.loadMenu(scope, session);
         void this.loadWaiters();
@@ -758,6 +767,7 @@ export class TicketComponent {
     this.pickedTable.set(''); this.deliveryPhone.set(''); this.deliveryName.set(''); this.deliveryAddress.set('');
     this.orderType.set('dine-in'); this.sheetOpen.set(false);
     this.pendingGuests.set(null); this.pendingCustomer.set(null); this.customerAllergy.set(null);
+    this.payChoice.set({ method: 'cash', received: '' });
     this.toast.success('Order held on this device.');
   }
   /** Brings a held order back. Whatever is on screen is held in its place, so nothing typed is lost. */

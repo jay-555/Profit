@@ -85,6 +85,16 @@ public sealed class TableBillIntegrationTests
             // The cashier reads what the table owes and asks for the bill with the amount they saw.
             var estimate=Assert.IsType<SessionEstimate>((await billing.CashierEstimateAsync(scope with {ActorId=cashier},session,ct)).Data);
             Assert.NotNull(estimate.ConfirmedPayableMinor);
+            // The order screen's price check gives the same total the table owes, adds the dishes not sent yet, and saves nothing.
+            var requestsBefore=await Sql("SELECT count(*) FROM public.session_bill_requests WHERE session_id=@s",("s",session));
+            var running=Assert.IsType<BillQuote>((await billing.QuoteAsync(scope with {ActorId=cashier},new(session,[]),ct)).Data);
+            Assert.Equal(estimate.ConfirmedPayableMinor,running.TotalMinor);
+            var withMore=Assert.IsType<BillQuote>((await billing.QuoteAsync(scope with {ActorId=cashier},new(session,[new(naan,6000,1),new(null,1000,2)]),ct)).Data);
+            Assert.Equal(running.SubtotalMinor+8000,withMore.SubtotalMinor);
+            Assert.True(withMore.TaxMinor>running.TaxMinor);
+            Assert.Equal(BillingOutcome.Forbidden,(await billing.QuoteAsync(scope with {ActorId=waiter},new(session,[]),ct)).Outcome);
+            Assert.Equal(BillingOutcome.Invalid,(await billing.QuoteAsync(scope,new(null,[new(Guid.NewGuid(),100,1)]),ct)).Outcome);
+            Assert.Equal(requestsBefore,await Sql("SELECT count(*) FROM public.session_bill_requests WHERE session_id=@s",("s",session)));
             // While the kitchen has not served everything the bill is not ready; the request is kept and shows as waiting.
             var kot=new KotRepository(config);
             var waitingEstimate=Assert.IsType<SessionEstimate>((await billing.CashierEstimateAsync(scope,session,ct)).Data);
