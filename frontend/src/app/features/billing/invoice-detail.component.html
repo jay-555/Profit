@@ -34,6 +34,7 @@
    <button type="button" class="book-primary" data-action="reprint" [disabled]="!current()?.ledger" (click)="reprint()">Reprint</button>
   </div>
   <app-bill-receipt [scope]="ctx" [billId]="b.id" [totalMinor]="b.totals.totalMinor" [billStatus]="b.status" [paidMinor]="current()?.ledger?.paidMinor ?? null" [disabled]="!current()?.ledger" />
+  @if(b.status==='paid' && !b.complimentary){<app-sales-return [heading]="true" [scope]="ctx" [billId]="b.id" (finished)="load()" />}
   <app-bill-correction [scope]="ctx" [billId]="b.id" [lines]="b.lines" />
  }
  <p class="book-note">Reprinting keeps the same bill number. It does not reopen a visit, create a bill or record a payment. A settled bill cannot be cancelled; use void, comp or refund with a reason and a different manager's approval.</p>

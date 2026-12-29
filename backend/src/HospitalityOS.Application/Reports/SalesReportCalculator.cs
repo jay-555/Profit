@@ -45,7 +45,8 @@ public static class SalesReportCalculator
         IReadOnlyList<ChannelSalesRow>? channels = null,
         IReadOnlyList<TagDiscountRow>? tagDiscounts = null,
         int pointsDiscountCount = 0, long pointsDiscountMinor = 0,
-        IReadOnlyList<FreeBillRow>? freeBills = null)
+        IReadOnlyList<FreeBillRow>? freeBills = null,
+        SalesReturnSummary? returns = null)
     {
         waiters ??= [];
         channels ??= [];
@@ -131,6 +132,10 @@ public static class SalesReportCalculator
         if (freeRows.Any(f => f.Count < 1 || f.WorthMinor < 0)) throw new ArgumentOutOfRangeException(nameof(freeBills));
         if (freeRows.Sum(f => f.Count) > settledBillCount) throw new InvalidOperationException("Free bills cannot be more than all settled bills.");
 
+        if (returns is not null && (returns.TaxableMinor + returns.TaxMinor + returns.RoundingMinor != returns.TotalMinor
+            || returns.Gst.Sum(g => g.TaxableMinor) != returns.TaxableMinor || returns.Gst.Sum(g => g.TaxMinor) != returns.TaxMinor))
+            throw new InvalidOperationException("Sales returns must match their credit notes.");
+
         return new(
             from, to, outletId,
             settledBillCount, settledBillTotalMinor, settledLineTotal, settledRoundingMinor,
@@ -139,6 +144,6 @@ public static class SalesReportCalculator
             itemRows, categoryRows, gstRows,
             gstRows.Sum(g => g.CgstMinor), gstRows.Sum(g => g.SgstMinor), gstRows.Sum(g => g.IgstMinor),
             paymentRows, paymentTotal, dueCollectedMinor, dueCollectedCount,
-            correctionRows, correctionsReady, duesReady, waiterRows, channelRows, tagRows, pointsDiscountCount, pointsDiscountMinor, freeRows);
+            correctionRows, correctionsReady, duesReady, waiterRows, channelRows, tagRows, pointsDiscountCount, pointsDiscountMinor, freeRows, returns);
     }
 }

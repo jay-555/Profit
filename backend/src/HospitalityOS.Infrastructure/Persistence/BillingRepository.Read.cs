@@ -52,7 +52,9 @@ public sealed partial class BillingRepository
                 LEFT JOIN public.restaurant_orders o ON o.id=b.order_id AND o.tenant_id=b.tenant_id AND o.outlet_id=b.outlet_id
                 JOIN public.dining_sessions s ON s.id=COALESCE(b.session_id,o.session_id) AND s.tenant_id=b.tenant_id AND s.outlet_id=b.outlet_id
                 WHERE b.tenant_id=@tenant AND b.outlet_id=@outlet
-                  AND (@number IS NULL OR b.bill_number=@number)
+                  AND (@number IS NULL OR b.bill_number=@number
+                    -- Staff may type only the last digits: 121 finds INV/000000121.
+                    OR (@number ~ '^[0-9]{1,9}$' AND split_part(b.bill_number,'/',2)=lpad(@number,9,'0')))
                   AND (@from IS NULL OR b.issued_at>=@from)
                   AND (@to IS NULL OR b.issued_at<@to)
                   AND (@status IS NULL OR b.status=@status)

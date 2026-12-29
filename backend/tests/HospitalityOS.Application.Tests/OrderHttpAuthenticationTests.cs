@@ -1957,6 +1957,37 @@ public sealed class OrderHttpAuthenticationTests
         Assert.Equal(pin?1:0,pins.Tried.Count);
     }
 
+    [Theory]
+    [InlineData("cashier","good",200,null)]
+    [InlineData("cashier","needed",403,"approval_required")]
+    [InlineData("cashier","wrong",403,"approval_invalid")]
+    [InlineData("cashier","bad-reason",400,"invalid_return")]
+    [InlineData("waiter","none",403,null)]
+    public async Task ASalesReturnPassesOnlyAVerifiedApprover(string role,string scenario,int expected,string? code)
+    {
+        var approver=Guid.NewGuid();var bill=Guid.NewGuid();var line=Guid.NewGuid();
+        var pins=new FixedApprover(scenario=="wrong"?null:approver);
+        var asked=new List<SalesReturnRequest>();
+        var repository=Stub<ISalesReturns>((_,args)=>{
+            Assert.Equal((new BillingScope(Tenant,Outlet,Actor),bill),((BillingScope)args![0]!,(Guid)args[1]!));
+            asked.Add((SalesReturnRequest)args[2]!);
+            return Task.FromResult<BillingResult<SalesReturn>>(scenario=="needed"?new(BillingOutcome.Forbidden,null,"approval_required")
+                :new(BillingOutcome.Success,new(Guid.NewGuid(),"CN/INV/000001",DateTimeOffset.UtcNow,"quality",null,"cash",6000,300,0,6300,[])));
+        });
+        using var root=new Factory(role,ordersEnabled:true,kotEnabled:true,approvals:pins,assignedOutlets:()=>[Outlet]);
+        using var factory=root.WithWebHostBuilder(builder=>builder.ConfigureTestServices(services=>{services.RemoveAll<ISalesReturns>();services.AddSingleton(repository);}));
+        using var client=ScopedClient(factory);
+        var pin=scenario is "good" or "wrong";
+        using var response=await client.PostAsJsonAsync($"/api/tenants/current/billing/bills/{bill}/returns",new{operationId=Guid.NewGuid(),
+            lines=new[]{new{billLineId=line,quantity=1}},reasonCode=scenario=="bad-reason"?"because":"quality",refundMethod="cash",expectedTotalMinor=6300,
+            approvedBy=Guid.NewGuid(),approverEmployeeId=pin?"EMP-1":null,approverPin=pin?"123456":null});
+        Assert.Equal((HttpStatusCode)expected,response.StatusCode);
+        if(code is not null)Assert.Equal(code,(await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        if(scenario is "wrong" or "bad-reason"||role=="waiter")Assert.Empty(asked);
+        else Assert.Equal((new SalesReturnPick(line,1),scenario=="good"?approver:(Guid?)null),(asked.Single().Lines.Single(),asked.Single().ApprovedBy));
+        Assert.Equal(pin?1:0,pins.Tried.Count);
+    }
+
     [Fact]
     public async Task ReprintPassesTheTicketAndOperationToTheRepository()
     {

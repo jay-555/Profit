@@ -76,6 +76,14 @@ public sealed class PaymentActivityController(ITenantContext tenant,IOutletConte
         await using var c=gateway.Database();
         await c.OpenAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
+        // Staff already gave this money back when they made the credit note, so it must not be paid out again.
+        await using(var ready=new NpgsqlCommand("SELECT to_regclass('public.restaurant_sales_return_refunds') IS NOT NULL",c,tx))
+            if(await ready.ExecuteScalarAsync(ct) is true)
+            {
+                await using var returned=new NpgsqlCommand("SELECT EXISTS(SELECT FROM public.restaurant_sales_return_refunds WHERE correction_id=@id)",c,tx);
+                returned.Parameters.AddWithValue("id",id);
+                if(await returned.ExecuteScalarAsync(ct) is true) return Problem(statusCode:409,detail:"This refund was already given back with a sales return.");
+            }
         await using var cmd=new NpgsqlCommand("""
             SELECT p.id,x.amount_minor,a.connection_id,a.provider_payment,r.state,r.reference,a.provider_order,m.mode
             FROM public.restaurant_financial_corrections x

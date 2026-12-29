@@ -16,6 +16,7 @@ import { TenantService } from '../../core/tenant/tenant.service';
 import { SendQueueListComponent } from './send-queue-banner.component';
 import { QuickBillComponent, QuickBillOrder } from './quick-bill.component';
 import { BillOption, TableBillComponent } from './table-bill.component';
+import { ReturnFinderComponent } from '../billing/return-finder.component';
 import { BillSummaryComponent, PayChoice, QuoteLine } from './bill-summary.component';
 import { PayNow, PayNowStore } from './pay-now';
 import { TicketCustomerComponent } from './ticket-customer.component';
@@ -61,7 +62,7 @@ import { OrdersService } from '../../core/tenant/orders.service';
 @Component({
   selector: 'app-ticket',
   standalone: true,
-  imports: [NgTemplateOutlet, ModalComponent, RouterLink, CurrencyPipe, DatePipe, QuickBillComponent, TableBillComponent, SendQueueListComponent, TicketCustomerComponent, InDeskHeaderDirective, BillSummaryComponent],
+  imports: [NgTemplateOutlet, ModalComponent, RouterLink, CurrencyPipe, DatePipe, QuickBillComponent, TableBillComponent, SendQueueListComponent, TicketCustomerComponent, InDeskHeaderDirective, BillSummaryComponent, ReturnFinderComponent],
   providers: [TicketStore, LiveTablesRealtimeService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './ticket.component.html',
@@ -135,6 +136,9 @@ export class TicketComponent {
   readonly canCancelAlone = computed(() => this.permissions.hasPermission('orders:cancel'));
   readonly canBill = computed(() => this.permissions.hasPermission('billing:read'));
   readonly canSeeCustomer = computed(() => this.permissions.hasAllPermissions(['guests:read', 'tables:read']));
+  /** Dishes given back on a paid bill, in a window over the order. */
+  readonly canReturn = computed(() => this.canBill() && this.permissions.hasPermission('billing:checkout') && this.permissions.hasPermission('payments:collect'));
+  readonly returning = signal(false);
   readonly canManageCustomer = computed(() => this.permissions.hasPermission('guests:manage'));
   /** The linked customer's allergy note, from the Customer button. */
   readonly customerAllergy = signal<string | null>(null);

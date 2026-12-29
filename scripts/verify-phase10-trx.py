@@ -31,6 +31,7 @@ required = {
     "OneBillCoversEveryKotOnTheTableThenIsPaidAndSettled",
     "TableBillUsesTheTaxRulesSavedForTheOutlet",
     "AnApprovedFreeBillHasNoTaxClosesTheVisitAndIsReportedOnItsOwn",
+    "AReturnedDishIsRefundedOnceWithItsOwnCreditNote",
     "AWholeMenuIsSavedTogetherAndOnlyOnce",
     "ManyDishesChangeTogetherAndAPriceRiseAppliesOnlyOnce",
     "ASharedAddOnGroupIsEditedOnceForEveryDish",

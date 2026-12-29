@@ -63,8 +63,6 @@ public sealed partial class BillingRepository : ISessionCheckout
             foreach (var a in args) cmd.Parameters.AddWithValue(a.Name, a.Value);
             return cmd;
         }
-        static string Digest(object value) =>
-            Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value))).ToLowerInvariant();
         // The approver is left out, so a retry approved by someone else is still the same free bill.
         var hash = free is null ? Digest(new { scope, session, issue }) : Digest(new { scope, session, free = free with { ApprovedBy = null } });
         if (operation is { } op)
@@ -212,6 +210,9 @@ public sealed partial class BillingRepository : ISessionCheckout
         await WriteInvoiceLinesAsync(tx, scope, id, operationId, lines, ct);
         return new(BillingOutcome.Created, issued);
     }
+
+    private static string Digest(object value) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value))).ToLowerInvariant();
 
     private static async Task<SessionBillLine[]> SessionLinesAsync(NpgsqlTransaction tx, BillingScope scope,
         Guid session, IReadOnlyList<DiningRound> rounds, CheckoutCalculation checkout, bool discounted, CancellationToken ct)

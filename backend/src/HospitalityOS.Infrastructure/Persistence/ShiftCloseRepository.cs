@@ -43,13 +43,14 @@ public sealed class ShiftCloseRepository(IConfiguration configuration) : IShiftC
                 }
             }
             long tips=0, refunds=0, cashRefunds=0;
-            await using var support=Sql(c,tx,tenant,outlet,"SELECT to_regclass('public.restaurant_due_collections') IS NOT NULL, to_regclass('public.restaurant_payment_refunds') IS NOT NULL");
-            bool hasDues,hasRefunds;
+            await using var support=Sql(c,tx,tenant,outlet,"SELECT to_regclass('public.restaurant_due_collections') IS NOT NULL, to_regclass('public.restaurant_payment_refunds') IS NOT NULL, to_regclass('public.restaurant_sales_return_refunds') IS NOT NULL");
+            bool hasDues,hasRefunds,hasReturns;
             await using(var flags=await support.ExecuteReaderAsync(ct))
             {
                 await flags.ReadAsync(ct);
                 hasDues=flags.GetBoolean(0);
                 hasRefunds=flags.GetBoolean(1);
+                hasReturns=flags.GetBoolean(2);
             }
             if(hasDues)
             {
@@ -80,6 +81,24 @@ public sealed class ShiftCloseRepository(IConfiguration configuration) : IShiftC
                     if(r.GetString(1)=="cash") cashRefunds=checked(cashRefunds+r.GetInt64(0));
                 }
             }
+            var adjustments = new List<(string Kind, long AmountMinor, string Reason)>();
+            if (hasReturns)
+            {
+                await using var returned = Sql(c, tx, tenant, outlet, """
+                    SELECT r.total_minor, r.refund_method, r.reason_code, r.note, r.credit_note_number || ' · Bill ' || b.bill_number || ' · '
+                    FROM public.restaurant_sales_returns r JOIN public.restaurant_bills b ON b.id=r.bill_id
+                    WHERE r.tenant_id=@tenant AND r.outlet_id=@outlet AND r.created_at>=@start AND r.created_at<@end ORDER BY r.created_at, r.id
+                    """, ("start", start), ("end", end));
+                await using var reader = await returned.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct))
+                {
+                    var amount = reader.GetInt64(0);
+                    refunds = checked(refunds + amount);
+                    if (reader.GetString(1) == "cash") cashRefunds = checked(cashRefunds + amount);
+                    adjustments.Add(("sales_return", amount, reader.GetString(4) + SalesReturnRules.Words(reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3))
+                        + " · Given back by " + (reader.GetString(1) == "upi" ? "UPI" : reader.GetString(1))));
+                }
+            }
             var open = 0;
             await using (var cmd = Sql(c, tx, tenant, outlet, """
                 SELECT
@@ -102,14 +121,14 @@ public sealed class ShiftCloseRepository(IConfiguration configuration) : IShiftC
             {
                 while (await reader.ReadAsync(ct)) items.Add((reader.GetString(0), reader.GetInt32(1), reader.GetInt64(2)));
             }
-            var adjustments = new List<(string Kind, long AmountMinor, string Reason)>();
             var correctionsReady = true;
             await tx.SaveAsync("shift_corrections", ct);
             try
             {
-                await using (var cmd = Sql(c, tx, tenant, outlet, """
+                await using (var cmd = Sql(c, tx, tenant, outlet, $"""
                     SELECT kind, amount_minor, reason FROM public.restaurant_financial_corrections
                     WHERE tenant_id=@tenant AND outlet_id=@outlet AND status='approved' AND approved_at>=@start AND approved_at<@end
+                    {(hasReturns ? BillingRepository.NotASalesReturnSql : "")}
                     ORDER BY approved_at, id
                     """, ("start", start), ("end", end)))
                 await using (var reader = await cmd.ExecuteReaderAsync(ct))

@@ -16,7 +16,7 @@
       @if (subtitle()) { <span>{{ subtitle() }}</span> }
     </div>
     @if (canAssignWaiter()) {
-      <label class="tk-waiter">Waiter
+      <label class="tk-waiter"><span class="tk-waiter-word">Waiter</span>
         <select class="tk-waiter-select" [value]="waiterMemberId() ?? ''" (change)="changeWaiter($any($event.target).value)" aria-label="Waiter or captain">
           <option value="">No waiter</option>
           @for (w of waiters(); track w.memberId) {
@@ -33,11 +33,14 @@
     @if (held().length && (newOrder() || headerSlot.active())) {
       <button type="button" class="tk-held" (click)="showHeld()">Held {{ held().length }}</button>
     }
+    @if (headerSlot.active() && canReturn()) {
+      <button type="button" class="tk-held" data-action="sales-return" (click)="returning.set(true)">Sales return</button>
+    }
     @if (headerSlot.active() && canSend()) {
       <button type="button" class="tk-new" (click)="startNewOrder()" [disabled]="newOrder() && (!store.cart().lines.length || store.locked() || starting())"
         [title]="newOrder() && store.cart().lines.length ? 'Holds this order and starts a blank one' : ''">+ New order</button>
     }
-    <button type="button" class="tk-quiet" (click)="reload()" [disabled]="store.loading() || menuLoading()">Refresh</button>
+    <button type="button" class="tk-quiet tk-refresh" aria-label="Refresh" title="Refresh" (click)="reload()" [disabled]="store.loading() || menuLoading()">{{ headerSlot.active() ? '↻' : 'Refresh' }}</button>
   </header>
 
   @if (tableNotice()) { <p class="tk-notice" role="alert">{{ tableNotice() }}</p> }
@@ -493,6 +496,10 @@
     <button type="button" class="tk-primary" [disabled]="!choiceValid()" (click)="confirmChoice()">Add · {{ choiceTotal() | currency:'INR':'symbol':'1.0-2' }}</button>
   </div>
 </app-modal>
+}
+
+@if (returning() && scope(); as ctx) {
+  @defer { <app-return-finder [scope]="ctx" (closed)="returning.set(false)" /> }
 }
 
 <ng-template #billOptionsRow>

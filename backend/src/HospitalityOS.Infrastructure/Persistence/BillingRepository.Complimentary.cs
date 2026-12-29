@@ -35,9 +35,9 @@ public sealed partial class BillingRepository : IComplimentaryBills
 
             // Someone who may cancel orders may approve a free bill, their own included. Anyone else needs one of them.
             Guid approvedBy;
-            if (await HoldsAsync(scope.ActorId)) approvedBy = scope.ActorId;
+            if (await HoldsAsync(tx, scope, scope.ActorId, Permissions.OrdersCancel, ct)) approvedBy = scope.ActorId;
             else if (request.ApprovedBy is not { } approver) return new(BillingOutcome.Forbidden, ErrorCode: "approval_required");
-            else if (!await HoldsAsync(approver)) return new(BillingOutcome.Forbidden, ErrorCode: "approval_invalid");
+            else if (!await HoldsAsync(tx, scope, approver, Permissions.OrdersCancel, ct)) return new(BillingOutcome.Forbidden, ErrorCode: "approval_invalid");
             else approvedBy = approver;
 
             bool repeated;
@@ -82,22 +82,6 @@ public sealed partial class BillingRepository : IComplimentaryBills
             return settled.Data is { } settlement
                 ? new(BillingOutcome.Success, new(bill, settlement))
                 : new(settled.Outcome, ErrorCode: settled.ErrorCode);
-
-            async Task<bool> HoldsAsync(Guid person)
-            {
-                await tx.SaveAsync("free_bill_permission", ct);
-                try
-                {
-                    await LiveDiningRepository.Authorize(c, tx, scope.TenantId, scope.OutletId, person, Permissions.OrdersCancel, ct);
-                    await tx.ReleaseAsync("free_bill_permission", ct);
-                    return true;
-                }
-                catch (HospitalityOS.Application.Abstractions.Tenancy.LiveDiningAccessException)
-                {
-                    await tx.RollbackAsync("free_bill_permission", ct);
-                    return false;
-                }
-            }
 
             // Sets an unpaid bill aside and opens its request again, so the free bill covers the same orders. Null when done, else why not.
             async Task<string?> ReplacePrintedBillAsync(Guid bill)

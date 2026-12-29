@@ -151,21 +151,22 @@ public sealed partial class BillingRepository
         },ct);
 
     // Must be invoked inside the issuance transaction after authorization and outlet locking.
-    private static async Task<string> AllocateNumberAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,string series,CancellationToken ct)
+    private static async Task<string> AllocateNumberAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid tenant,Guid outlet,string series,CancellationToken ct,int digits=9)
     {
         await using var cmd=new NpgsqlCommand("""
             INSERT INTO public.restaurant_bill_sequences(tenant_id,outlet_id,series,next_number)
             VALUES(@tenant,@outlet,@series,2)
             ON CONFLICT(tenant_id,outlet_id,series) DO UPDATE
             SET next_number=restaurant_bill_sequences.next_number+1
-            WHERE restaurant_bill_sequences.next_number<=999999999
+            WHERE restaurant_bill_sequences.next_number<=@last
             RETURNING next_number-1
             """,c,tx);
         cmd.Parameters.AddWithValue("tenant",tenant);
         cmd.Parameters.AddWithValue("outlet",outlet);
         cmd.Parameters.AddWithValue("series",series);
+        cmd.Parameters.AddWithValue("last",(long)Math.Pow(10,digits)-1);
         if(await cmd.ExecuteScalarAsync(ct) is not long number)
             throw new InvalidOperationException("Invoice series exhausted.");
-        return series+"/"+number.ToString("D9",CultureInfo.InvariantCulture);
+        return series+"/"+number.ToString("D"+digits,CultureInfo.InvariantCulture);
     }
 }

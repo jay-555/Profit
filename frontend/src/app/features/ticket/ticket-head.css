@@ -21,9 +21,19 @@
 
 /* The same header row, whether it sits in the page or up in the desk header. */
 .tk-head.in-desk { flex-wrap: nowrap; min-width: 0; gap: 8px; }
-.tk-head.in-desk .tk-title { flex: 1 1 auto; min-width: 9rem; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+.tk-head.in-desk .tk-title { flex: 1 1 auto; min-width: 7.5rem; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
 .tk-head.in-desk .tk-title span { overflow: hidden; text-overflow: ellipsis; }
 .tk-head.in-desk > * { white-space: nowrap; }
+/* Room for every button beside the outlet and the bell: "No waiter" says enough on its own, and Refresh is an icon. */
+.tk-head.in-desk .tk-waiter-word { display: none; }
+.tk-head.in-desk .tk-waiter-select { max-width: 7.5rem; }
+.tk-head.in-desk .tk-held, .tk-head.in-desk .tk-new { padding-inline: 10px; }
+.tk-head.in-desk .tk-refresh { min-width: 40px; padding: 0 8px; font-size: 1.2rem; }
+@media (max-width: 1200px) {
+  .tk-head.in-desk { gap: 4px; }
+  .tk-head.in-desk .tk-held, .tk-head.in-desk .tk-new { padding-inline: 7px; }
+  .tk-head.in-desk .tk-waiter-select { max-width: 6.5rem; }
+}
 a.tk-held, .tk-new { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; text-decoration: none; }
 .tk-new { padding: 0 14px; border: 1px solid var(--accent-primary, #3B3FB0); border-radius: 10px; background: var(--accent-primary, #3B3FB0); color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
 .tk-new:disabled { opacity: .5; cursor: not-allowed; }

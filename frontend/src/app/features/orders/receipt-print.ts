@@ -1,5 +1,7 @@
 import { paymentName } from './payment-labels';
 import type { Receipt, ReceiptLayout } from './bill-receipt.component';
+import type { CreditNote } from '../billing/credit-note';
+import { refundWay, returnReason } from '../billing/credit-note';
 
 /** What a thermal printer can really print on: the roll is wider than its print head. */
 const PRINTABLE_MM: Record<number, number> = { 58: 48, 80: 72 };
@@ -47,12 +49,9 @@ export function billCss(): string {
 .bill .foot{margin-top:.5em}`;
 }
 
-/**
- * Draws a bill from its receipt and the restaurant's receipt settings, as plain text nodes (no interpolated HTML, scripts or
- * external resources). The setup preview, the receipt preview and the printer all use this, so they always match.
- */
-export function renderBill(doc: Document, r: Receipt, width: number, statusLabel = receiptStatus(r.bill.status), sample = false): HTMLElement {
-  const layout = receiptLayout(r), t = r.bill.totals;
+/** A blank receipt with the restaurant's details on top, and the pieces to fill it in. Bills and credit notes both start here. */
+function startPaper(doc: Document, r: Receipt, width: number, banner = '') {
+  const layout = receiptLayout(r);
   const el = (tag: string, cls = '', text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
   const amount = (n: number) => (n / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const root = el('div', 'bill');
@@ -64,7 +63,7 @@ export function renderBill(doc: Document, r: Receipt, width: number, statusLabel
     const e = el('div', cls ? 'row ' + cls : 'row'); e.append(el('span', '', label), el('span', '', value)); root.appendChild(e);
   };
 
-  if (sample) add('p', 'banner', 'SAMPLE - NOT AN INVOICE');
+  if (banner) add('p', 'banner', banner);
   const side = layout.headerAlign === 'left' ? '' : 'center';
   const name = layout.tradingName || r.sellerLegalName;
   add('p', ('name ' + side).trim(), name);
@@ -76,19 +75,34 @@ export function renderBill(doc: Document, r: Receipt, width: number, statusLabel
   if (layout.showGstin && r.gstin !== 'UNREGISTERED') add('p', side, 'GSTIN: ' + r.gstin);
   if (layout.showFssai && layout.fssai) add('p', side, 'FSSAI: ' + layout.fssai);
   rule();
-  row('Invoice', r.bill.billNumber, 'wrap');
-  row('Date', new Date(r.bill.issuedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }), 'wrap');
+  return { layout, el, amount, root, add, rule, row };
+}
+
+const paperDate = (at: string) => new Date(at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
+
+/** Who the bill was for. A GST document must name the business, so that prints even when the customer's own name and phone are hidden. */
+function customerRows(r: Receipt, layout: ReceiptLayout, row: (label: string, value: string, cls?: string) => void) {
   if (layout.showCustomer !== false && (r.customerName || r.customerPhone)) {
     if (r.customerName) row('Customer', r.customerName, 'wrap');
     if (r.customerPhone) row('Phone', r.customerPhone, 'wrap');
   }
-  // A GST bill must name the business it is for, so this prints even when the customer's own name and phone are hidden.
   const buyer = r.customerBusiness;
   if (buyer?.gstin) {
     row('Billed to', buyer.name ?? '', 'wrap');
     row('Business address', buyer.address ?? '', 'wrap');
     row('Customer GSTIN', buyer.gstin, 'wrap');
   }
+}
+
+/**
+ * Draws a bill from its receipt and the restaurant's receipt settings, as plain text nodes (no interpolated HTML, scripts or
+ * external resources). The setup preview, the receipt preview and the printer all use this, so they always match.
+ */
+export function renderBill(doc: Document, r: Receipt, width: number, statusLabel = receiptStatus(r.bill.status), sample = false): HTMLElement {
+  const { layout, el, amount, root, add, rule, row } = startPaper(doc, r, width, sample ? 'SAMPLE - NOT AN INVOICE' : ''), t = r.bill.totals;
+  row('Invoice', r.bill.billNumber, 'wrap');
+  row('Date', paperDate(r.bill.issuedAt), 'wrap');
+  customerRows(r, layout, row);
   if (layout.showDeliveryAddress !== false && r.deliveryAddress) row('Address', r.deliveryAddress, 'wrap');
   if (layout.showWaiter !== false && r.waiterName) row('Waiter', r.waiterName, 'wrap');
   rule();
@@ -147,19 +161,65 @@ export function renderBill(doc: Document, r: Receipt, width: number, statusLabel
   return root;
 }
 
+/** Draws the credit note for dishes given back on a bill, with what GST asks for: its own number, the bill it is for, and the tax. */
+export function renderCreditNote(doc: Document, r: Receipt, note: CreditNote, width: number): HTMLElement {
+  const { layout, el, amount, root, add, rule, row } = startPaper(doc, r, width, 'CREDIT NOTE');
+  row('Credit note', note.creditNoteNumber, 'wrap');
+  row('Date', paperDate(note.createdAt), 'wrap');
+  row('For invoice', r.bill.billNumber, 'wrap');
+  row('Invoice date', paperDate(r.bill.issuedAt).split(',')[0], 'wrap');
+  customerRows(r, layout, row);
+  rule();
+  const table = el('table'), head = el('tr'), thead = el('thead'), body = el('tbody');
+  head.append(el('th', '', 'Returned'), el('th', 'num', 'Qty'), el('th', 'num', 'Amount'));
+  thead.append(head); table.append(thead, body);
+  for (const l of note.lines) {
+    const tr = el('tr');
+    tr.append(el('td', 'item', l.name), el('td', 'num', String(l.quantity)), el('td', 'num', amount(l.taxableMinor)));
+    body.append(tr);
+    const hsn = r.bill.lines.find(b => b.orderItemId === l.orderItemId)?.hsnCode;
+    if (hsn) { const under = el('tr'), td = el('td', 'sub', 'HSN ' + hsn); td.setAttribute('colspan', '3'); under.append(td); body.append(under); }
+  }
+  root.append(table);
+  rule();
+  row('Taxable value', amount(note.taxableMinor));
+  const taxes = new Map<string, number>();
+  for (const l of note.lines) for (const c of l.taxComponents) if (c.amountMinor) {
+    const key = c.code + ' ' + c.rateBps / 100 + '%'; taxes.set(key, (taxes.get(key) ?? 0) + c.amountMinor);
+  }
+  for (const [label, value] of taxes) row(label, amount(value));
+  if (note.roundingMinor) row('Round-off', (note.roundingMinor < 0 ? '-' : '+') + amount(Math.abs(note.roundingMinor)));
+  rule();
+  row('REFUND', '₹' + amount(note.totalMinor), 'total');
+  rule();
+  row('Given back by', refundWay(note.refundMethod));
+  row('Reason', returnReason(note.reasonCode) + (note.note ? ': ' + note.note : ''), 'wrap');
+  add('p', 'foot', 'Signature: _____________');
+  return root;
+}
+
+/** Writes the credit note into a print frame, sized like a bill. */
+export function writeCreditNote(target: Window, r: Receipt, note: CreditNote, width: number): void {
+  writePaper(target, 'Credit note ' + note.creditNoteNumber, width, (doc, paper) => renderCreditNote(doc, r, note, paper));
+}
+
 /**
  * Writes the bill into a print window or frame. The page is set to the paper roll's width and the bill's own height, so the
  * printer does not lay it out on A4 or feed a long blank tail.
  */
 export function writeReceipt(target: Window, r: Receipt, width: number, statusLabel = receiptStatus(r.bill.status), sample = false): void {
+  writePaper(target, 'Receipt ' + r.bill.billNumber, width, (doc, paper) => renderBill(doc, r, paper, statusLabel, sample));
+}
+
+function writePaper(target: Window, title: string, width: number, draw: (doc: Document, paper: number) => HTMLElement): void {
   target.opener = null;
   const doc = target.document, paper = width === 58 ? 58 : 80;
-  doc.title = 'Receipt ' + r.bill.billNumber;
+  doc.title = title;
   doc.head.querySelectorAll('style').forEach(s => s.remove());
   const style = doc.createElement('style');
   style.textContent = 'html,body{margin:0;padding:0;background:#fff}body>.bill{margin:0 auto}body{width:' + paper + 'mm}' + billCss();
   doc.head.appendChild(style);
-  const bill = renderBill(doc, r, paper, statusLabel, sample);
+  const bill = draw(doc, paper);
   doc.body.replaceChildren(bill);
   const height = Math.ceil(bill.getBoundingClientRect().height * 25.4 / 96) + 2;
   // A page wider than it is tall would be printed sideways.

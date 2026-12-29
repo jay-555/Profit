@@ -1,5 +1,5 @@
 import { Receipt, ReceiptLayout, validReceipt } from './bill-receipt.component';
-import { renderBill, writeReceipt } from './receipt-print';
+import { renderBill, renderCreditNote, writeCreditNote, writeReceipt } from './receipt-print';
 
 describe('Printed bill', () => {
   const layout: ReceiptLayout = {
@@ -31,6 +31,22 @@ describe('Printed bill', () => {
     expect(text(r)).not.toContain('GST 2.5%');
     // Why it was free is for the restaurant, not the guest.
     expect(text(r)).not.toContain('complaint');
+  });
+
+  it('prints a credit note with its own number, the bill it is for and the tax given back', () => {
+    const note = { id: 'n', creditNoteNumber: 'CN/POS/000001', createdAt: '2026-12-22T10:00:00Z', reasonCode: 'quality', note: 'Cold', refundMethod: 'upi',
+      taxableMinor: 25000, taxMinor: 1250, roundingMinor: 0, totalMinor: 26250, lines: [{ billLineId: 'l', orderItemId: 'i', name: 'Dal Tadka (Full)', quantity: 1, taxableMinor: 25000, totalMinor: 26250,
+        taxComponents: [{ code: 'CGST', rateBps: 250, amountMinor: 625 }, { code: 'SGST', rateBps: 250, amountMinor: 625 }] }] };
+    const r = receipt({}, { customerBusiness: { gstin: '27ABCDE1234F1Z5', name: 'Acme', address: 'Pune' } as never });
+    r.bill.lines = [{ ...r.bill.lines[0], hsnCode: '996331' }];
+    const printed = renderCreditNote(document, r, note, 80).textContent!;
+    for (const part of ['CREDIT NOTE', 'Spice Route Pvt Ltd', '08ABCDE1234F1Z5', 'Credit noteCN/POS/000001', 'For invoicePOS/7', '27ABCDE1234F1Z5', 'Dal Tadka (Full)1250.00', 'HSN 996331',
+      'Taxable value250.00', 'CGST 2.5%6.25', 'SGST 2.5%6.25', 'REFUND₹262.50', 'Given back byUPI', 'ReasonFood quality: Cold', 'Signature']) expect(printed).withContext(part).toContain(part);
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    writeCreditNote(frame.contentWindow!, r, note, 58);
+    expect(frame.contentDocument!.title).toBe('Credit note CN/POS/000001');
+    expect(frame.contentDocument!.head.textContent).toContain('58mm');
+    frame.remove();
   });
 
   it('prints the HSN code when the dish has one, and packing even when add-ons are hidden', () => {

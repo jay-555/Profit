@@ -85,7 +85,7 @@ export function shiftCloseFailure(error: unknown): { message: string; supportRef
         @if (close.cashVarianceMinor !== null) { <p role="status">Cash variance {{ close.cashVarianceMinor / 100 | currency:'INR' }}</p> }
         <p>Open checks <strong>{{ close.openChecks }}</strong></p>
         @if (!close.correctionsReady) { <p role="status">Correction totals are unavailable until the correction records are installed.</p> }
-        @for (row of close.exceptions; track $index) { <p>{{ row.kind === 'complimentary' ? 'Free bill, worth' : row.kind }} · {{ row.amountMinor / 100 | currency:'INR' }} · {{ row.reason }}</p> }
+        @for (row of close.exceptions; track $index) { <p>{{ row.kind === 'complimentary' ? 'Free bill, worth' : row.kind === 'sales_return' ? 'Sales return' : row.kind }} · {{ row.amountMinor / 100 | currency:'INR' }} · {{ row.reason }}</p> }
         <h2>Settled items</h2>
         @for (item of close.items; track item.name) { <p>{{ item.quantity }} × {{ item.name }} · {{ item.totalMinor / 100 | currency:'INR' }}</p> }
         @if (!close.items.length) { <p role="status">No settled items for this date.</p> }

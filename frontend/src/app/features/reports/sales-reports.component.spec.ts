@@ -49,6 +49,10 @@ describe('Sales report helpers', () => {
     expect(reportCsv('adjustments', report)).toContain('Of which VIP customers');
     expect(reportCsv('adjustments', { ...report, tagDiscounts: undefined })).not.toContain('Of which');
     expect(reportCsv('adjustments', { ...report, pointsDiscountCount: 2, pointsDiscountMinor: 18000 })).toContain('Of which loyalty points');
+    const returned = { ...report, returns: { count: 2, taxableMinor: 12000, taxMinor: 600, roundingMinor: 0, totalMinor: 12600, gst: [{ rateBps: 500, taxableMinor: 12000, cgstMinor: 300, sgstMinor: 300, igstMinor: 0, taxMinor: 600 }] } };
+    expect(reportCsv('adjustments', returned)).toContain('"Sales return","2","126.00"');
+    expect(reportCsv('gst', returned)).toContain('"Credit notes 5%","-120.00","-3.00","-3.00","0.00","-6.00"');
+    expect(reportCsv('gst', report)).not.toContain('Credit notes');
     expect(reportCsv('adjustments', { ...report, freeBills: [{ reason: 'owner_guest', count: 2, worthMinor: 24000 }] })).toContain('"Free bill: Owner\'s guest","2","240.00"');
     expect(reportCsv('adjustments', report)).not.toContain('Free bill');
     expect(reportCsv('waiters', report)).toContain('Unassigned');

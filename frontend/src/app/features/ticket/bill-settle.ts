@@ -1,7 +1,8 @@
 import { paymentCodeLabel, paymentName } from '../orders/payment-labels';
 import { Injectable, computed, signal } from '@angular/core';
 import type { Receipt } from '../orders/bill-receipt.component';
-import { discountLabel, writeReceipt } from '../orders/receipt-print';
+import { discountLabel, writeCreditNote, writeReceipt } from '../orders/receipt-print';
+import type { CreditNote } from '../billing/credit-note';
 
 /** One line of the bill as the Bill & Settle screen shows it, from either the preview or the issued receipt. */
 export interface BillViewLine { id: string; name: string; quantity: number; unitMinor: number; totalMinor: number; extras: string[]; }
@@ -95,6 +96,14 @@ export class ReceiptPrinter {
   }
   print(target: PrintTarget, receipt: Receipt, sample = false): void {
     writeReceipt(target.window, receipt, receipt.paperWidth, undefined, sample);
+    this.send(target);
+  }
+  /** The slip for dishes given back, with the seller's details from the bill's receipt. */
+  printCreditNote(target: PrintTarget, receipt: Receipt, note: CreditNote): void {
+    writeCreditNote(target.window, receipt, note, receipt.paperWidth);
+    this.send(target);
+  }
+  private send(target: PrintTarget): void {
     const frame = target.frame;
     if (frame) {
       // Chrome blocks on print(); the frame goes once printing is done (or after a minute if the event never comes).

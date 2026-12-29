@@ -21,6 +21,8 @@ export interface CorrectionKindRow { kind: string; count: number; amountMinor: n
 export interface WaiterSalesRow { name: string; count: number; amountMinor: number; }
 export interface ChannelSalesRow { name: string; count: number; amountMinor: number; }
 export interface FreeBillRow { reason: string; count: number; worthMinor: number; }
+/** Credit notes made in the period. The sales figures stay as billed. */
+export interface SalesReturnSummary { count: number; taxableMinor: number; taxMinor: number; roundingMinor: number; totalMinor: number; gst: GstRateRow[]; }
 export interface TagDiscountRow { name: string; count: number; amountMinor: number; }
 export interface SalesReport {
   from: string; to: string; outletId: string;
@@ -38,6 +40,8 @@ export interface SalesReport {
   tagDiscounts?: TagDiscountRow[];
   /** Bills given free, by reason. Not part of the discounts. Missing on an older server. */
   freeBills?: FreeBillRow[];
+  /** Missing on an older server, null until the database update is in. */
+  returns?: SalesReturnSummary | null;
   pointsDiscountCount?: number;
   pointsDiscountMinor?: number;
 }
@@ -89,8 +93,10 @@ export function reportCsv(tab: ReportTab, report: SalesReport): string {
       [r.name, r.quantity, rupees(r.amountMinor)].map(csvCell).join(','))].join('\n');
   }
   if (tab === 'gst') {
-    return ['Rate,Taxable,CGST,SGST,IGST,Tax', ...report.gst.map(r =>
-      [rateLabel(r.rateBps), rupees(r.taxableMinor), rupees(r.cgstMinor), rupees(r.sgstMinor), rupees(r.igstMinor), rupees(r.taxMinor)].map(csvCell).join(','))].join('\n');
+    // Credit notes lower the tax to pay, so they are listed as minus amounts under the bills.
+    const line = (label: string, r: GstRateRow, sign: 1 | -1) => [label, ...[r.taxableMinor, r.cgstMinor, r.sgstMinor, r.igstMinor, r.taxMinor].map(v => rupees(v ? sign * v : 0))].map(csvCell).join(',');
+    return ['Rate,Taxable,CGST,SGST,IGST,Tax', ...report.gst.map(r => line(rateLabel(r.rateBps), r, 1)),
+      ...(report.returns?.gst ?? []).map(r => line('Credit notes ' + rateLabel(r.rateBps), r, -1))].join('\n');
   }
   if (tab === 'payments') {
     const rows = report.payments.map(r => [methodLabel(r.method), r.count, rupees(r.amountMinor)].map(csvCell).join(','));
@@ -110,6 +116,7 @@ export function reportCsv(tab: ReportTab, report: SalesReport): string {
     ...(report.tagDiscounts ?? []).map(r => ['Of which ' + r.name + ' customers', r.count, rupees(r.amountMinor)].map(csvCell).join(',')),
     ...(report.pointsDiscountMinor ? [['Of which loyalty points', report.pointsDiscountCount ?? 0, rupees(report.pointsDiscountMinor)].map(csvCell).join(',')] : []),
     ...(report.freeBills ?? []).map(r => ['Free bill: ' + freeReason(r.reason), r.count, rupees(r.worthMinor)].map(csvCell).join(',')),
+    ...(report.returns?.count ? [['Sales return', report.returns.count, rupees(report.returns.totalMinor)].map(csvCell).join(',')] : []),
     ...report.corrections.map(r => [r.kind, r.count, rupees(r.amountMinor)].map(csvCell).join(','))
   ];
   return ['Kind,Count,Amount', ...rows].join('\n');
@@ -236,11 +243,15 @@ export function validSalesReport(report: SalesReport | null | undefined): report
             @for (row of data.gst; track row.rateBps) {
               <tr><td>{{ rateLabel(row.rateBps) }}</td><td>{{ row.taxableMinor / 100 | currency:'INR' }}</td><td>{{ row.cgstMinor / 100 | currency:'INR' }}</td><td>{{ row.sgstMinor / 100 | currency:'INR' }}</td><td>{{ row.igstMinor / 100 | currency:'INR' }}</td><td>{{ row.taxMinor / 100 | currency:'INR' }}</td></tr>
             }
+            @for (row of data.returns?.gst ?? []; track row.rateBps) {
+              <tr data-credit-gst><td>Credit notes {{ rateLabel(row.rateBps) }}</td><td>{{ -row.taxableMinor / 100 | currency:'INR' }}</td><td>{{ -row.cgstMinor / 100 | currency:'INR' }}</td><td>{{ -row.sgstMinor / 100 | currency:'INR' }}</td><td>{{ -row.igstMinor / 100 | currency:'INR' }}</td><td>{{ -row.taxMinor / 100 | currency:'INR' }}</td></tr>
+            }
           </tbody>
         </table>
         @if (!data.gst.length) { <p role="status">No issued bills in this date range.</p> }
         <p>CGST {{ data.gstCgstMinor / 100 | currency:'INR' }} · SGST {{ data.gstSgstMinor / 100 | currency:'INR' }} · IGST {{ data.gstIgstMinor / 100 | currency:'INR' }} · Tax {{ data.issuedTaxMinor / 100 | currency:'INR' }}</p>
         <p>Issued taxable {{ data.issuedTaxableMinor / 100 | currency:'INR' }} · Round-off {{ data.issuedRoundingMinor / 100 | currency:'INR' }} · Issued total {{ data.issuedTotalMinor / 100 | currency:'INR' }}</p>
+        @if (data.returns?.count) { <p>Tax after {{ data.returns!.count }} credit note{{ data.returns!.count === 1 ? '' : 's' }} {{ (data.issuedTaxMinor - data.returns!.taxMinor) / 100 | currency:'INR' }}</p> }
       }
       @if (tab() === 'payments') {
         <table>
@@ -272,12 +283,16 @@ export function validSalesReport(report: SalesReport | null | undefined): report
             @for (row of data.freeBills ?? []; track row.reason) {
               <tr><td>Free bill: {{ freeReason(row.reason) }}</td><td>{{ row.count }}</td><td>{{ row.worthMinor / 100 | currency:'INR' }}</td></tr>
             }
+            @if (data.returns?.count) {
+              <tr><td>Sales return</td><td>{{ data.returns!.count }}</td><td>{{ data.returns!.totalMinor / 100 | currency:'INR' }}</td></tr>
+            }
             @for (row of data.corrections; track row.kind) {
               <tr><td>{{ row.kind }}</td><td>{{ row.count }}</td><td>{{ row.amountMinor / 100 | currency:'INR' }}</td></tr>
             }
           </tbody>
         </table>
         @if (data.freeBills?.length) { <p>A free bill shows what the food was worth before tax. No money or tax was taken, and it is not counted in Discount.</p> }
+        @if (data.returns?.count) { <p>Sales returns are credit notes made on these dates. They are not taken off the sales figures, which stay as billed.</p> }
         @if (!data.correctionsReady) { <p role="status">Void, comp and refund totals are unavailable until the correction records are installed.</p> }
         @if (data.correctionsReady && !data.corrections.length) { <p role="status">No approved voids, comps or refunds in this date range.</p> }
       }

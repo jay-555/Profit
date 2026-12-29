@@ -47,7 +47,7 @@ public sealed class AuditCoverageTests
         "DiningSetup.DeleteTable", "DiningSetup.AddTables", "TableQr.SetEnabled", "TableQr.ReplaceCode",
         // Money: a discount, a due or a correction, not an ordinary bill or payment
         "CheckoutBilling.Issue", "SessionCheckout.Issue", "SessionCheckout.Split", "SessionCheckout.UndoSplit", "BillPayments.Record",
-        "SessionCashSettle.Settle", "SessionComplimentary.Make", "Dues.Collect", "FinancialCorrection.Submit", "FinancialCorrection.Approve", "PaymentActivity.Execute", "PaymentAttempts.Reject",
+        "SessionCashSettle.Settle", "SessionComplimentary.Make", "SalesReturn.Make", "Dues.Collect", "FinancialCorrection.Submit", "FinancialCorrection.Approve", "PaymentActivity.Execute", "PaymentAttempts.Reject",
         "BillReceipt.Reprinted",
         // Orders
         "Orders.Cancel", "DiningTicket.CancelItem", "DiningTicket.Reprint", "KotPrint.Print", "LiveTables.Merge", "LiveTables.Transfer",
