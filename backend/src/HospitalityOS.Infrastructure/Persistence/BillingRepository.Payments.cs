@@ -12,30 +12,37 @@ namespace HospitalityOS.Infrastructure.Persistence;
 
 public sealed partial class BillingRepository
 {
-    private const string PaymentColumns="id,bill_id,operation_id,method,amount_minor,cash_tendered_minor,cash_change_minor,remaining_minor,resulting_bill_version,recorded_by,recorded_at";
+    private const string PaymentColumns="id,bill_id,operation_id,method,amount_minor,cash_tendered_minor,cash_change_minor,remaining_minor,resulting_bill_version,recorded_by,recorded_at,"+
+        // Read by name, so bills open before the updates that add these columns.
+        "(to_jsonb(restaurant_bill_payments)->>'tip_minor')::bigint,to_jsonb(restaurant_bill_payments)->>'payment_note'";
+    private const int PaymentColumnCount=13;
     private static string? PaymentCode(PaymentMethod method)=>method switch {
         PaymentMethod.Cash=>"cash",PaymentMethod.Upi=>"upi",PaymentMethod.DebitCard=>"debit_card",PaymentMethod.CreditCard=>"credit_card",PaymentMethod.Due=>"due",
         PaymentMethod.BankTransfer=>"bank_transfer", PaymentMethod.Card=>"card",
-        PaymentMethod.NetBanking=>"netbanking", PaymentMethod.Wallet=>"wallet", PaymentMethod.OtherGateway=>"other_gateway",_=>null
+        PaymentMethod.NetBanking=>"netbanking", PaymentMethod.Wallet=>"wallet", PaymentMethod.OtherGateway=>"other_gateway",PaymentMethod.Other=>"other",_=>null
     };
     private static RecordedPayment ReadPayment(NpgsqlDataReader rd)=>new(rd.GetGuid(0),rd.GetGuid(1),rd.GetGuid(2),
         rd.GetString(3) switch {"cash"=>PaymentMethod.Cash,"upi"=>PaymentMethod.Upi,"debit_card"=>PaymentMethod.DebitCard,"credit_card"=>PaymentMethod.CreditCard,"due"=>PaymentMethod.Due,
             "bank_transfer"=>PaymentMethod.BankTransfer,"card"=>PaymentMethod.Card,"netbanking"=>PaymentMethod.NetBanking,
-            "wallet"=>PaymentMethod.Wallet,"other_gateway"=>PaymentMethod.OtherGateway,_=>throw new InvalidOperationException("Unknown payment method")},
-        rd.GetInt64(4),rd.IsDBNull(5)?null:rd.GetInt64(5),rd.GetInt64(6),rd.GetInt64(7),rd.GetInt64(8),rd.GetGuid(9),rd.GetFieldValue<DateTimeOffset>(10));
+            "wallet"=>PaymentMethod.Wallet,"other_gateway"=>PaymentMethod.OtherGateway,"other"=>PaymentMethod.Other,_=>throw new InvalidOperationException("Unknown payment method")},
+        rd.GetInt64(4),rd.IsDBNull(5)?null:rd.GetInt64(5),rd.GetInt64(6),rd.GetInt64(7),rd.GetInt64(8),rd.GetGuid(9),rd.GetFieldValue<DateTimeOffset>(10))
+        { TipMinor=rd.IsDBNull(11)?0:rd.GetInt64(11), Note=rd.IsDBNull(12)?null:rd.GetString(12) };
 
     /// <summary>The replay fingerprint of a payment. Shared by the payment call and the one-step cash settle, so either can finish the other's attempt.</summary>
-    private static string PaymentHash(BillingScope scope,RecordPaymentRequest request)=>
-        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {scope,request}))).ToLowerInvariant();
-    /// <summary>A tip is part of what was asked, so a replay with a different tip is a different request. No tip hashes as before.</summary>
-    private static string PaymentHash(BillingScope scope,RecordPaymentRequest request,long tipMinor)=>tipMinor==0?PaymentHash(scope,request):
-        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {scope,request,tipMinor}))).ToLowerInvariant();
+    /// <remarks>The tip and note are added only when used, so a payment started before an update still matches after it.</remarks>
+    public static string PaymentHash(BillingScope scope,RecordPaymentRequest r)
+    {
+        var request=new {r.BillId,r.OperationId,r.ExpectedVersion,r.Method,r.AmountMinor,r.CashTenderedMinor};
+        var tipMinor=r.TipMinor;
+        object asked=r.Note is {} note?new {scope,request,tipMinor,note}:tipMinor==0?new {scope,request}:new {scope,request,tipMinor};
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(asked))).ToLowerInvariant();
+    }
 
     public async Task<BillingResult<RecordedPayment>> RecordAsync(BillingScope scope,RecordPaymentRequest request,CancellationToken ct)
     {
         BillingResult<RecordedPayment> Fail(BillingOutcome outcome,string code)=>new(outcome,ErrorCode:code);
         var method=PaymentCode(request.Method);
-        if(request.BillId==Guid.Empty||request.OperationId==Guid.Empty||request.ExpectedVersion<0||method is null||request.Method==PaymentMethod.Due||request.AmountMinor<=0||request.AmountMinor>BillingCalculator.MaximumMinor)
+        if(request.BillId==Guid.Empty||request.OperationId==Guid.Empty||request.ExpectedVersion<0||method is null||request.Method==PaymentMethod.Due||request.AmountMinor<=0||request.AmountMinor>BillingCalculator.MaximumMinor||!request.ValidNote)
             return Fail(BillingOutcome.Invalid,"invalid_payment_request");
         var hash=PaymentHash(scope,request);
         try {
@@ -59,12 +66,13 @@ public sealed partial class BillingRepository
     /// <summary>
     /// Records one payment inside the caller's transaction, after the caller has authorized the actor and locked the outlet.
     /// Returns Success for a replay of the same operation and Created for a new payment; the caller commits.
-    /// A cash payment may keep <paramref name="tipMinor"/> of the change; a due payment needs <paramref name="dueCustomer"/>.
+    /// A due payment needs <paramref name="dueCustomer"/>.
     /// </summary>
-    private static async Task<BillingResult<RecordedPayment>> RecordInAsync(NpgsqlConnection c,NpgsqlTransaction tx,BillingScope scope,RecordPaymentRequest request,string hash,CancellationToken ct,long tipMinor=0,Guid? dueCustomer=null, Guid? confirmedAttempt=null)
+    private static async Task<BillingResult<RecordedPayment>> RecordInAsync(NpgsqlConnection c,NpgsqlTransaction tx,BillingScope scope,RecordPaymentRequest request,string hash,CancellationToken ct,Guid? dueCustomer=null, Guid? confirmedAttempt=null)
     {
         BillingResult<RecordedPayment> Fail(BillingOutcome outcome,string code)=>new(outcome,ErrorCode:code);
         var method=PaymentCode(request.Method)!;
+        var tipMinor=request.TipMinor;
         NpgsqlCommand Sql(string sql,params (string,object)[] args){
             var cmd=new NpgsqlCommand(sql,c,tx);
             cmd.Parameters.AddWithValue("tenant",scope.TenantId);cmd.Parameters.AddWithValue("outlet",scope.OutletId);
@@ -78,7 +86,7 @@ public sealed partial class BillingRepository
         await using(var rd=await cmd.ExecuteReaderAsync(ct)){
             if(await rd.ReadAsync(ct)){
                 var prior=ReadPayment(rd);
-                if(prior.BillId!=request.BillId||prior.RecordedBy!=scope.ActorId||rd.GetString(11)!=hash)return Fail(BillingOutcome.Conflict,"operation_conflict");
+                if(prior.BillId!=request.BillId||prior.RecordedBy!=scope.ActorId||rd.GetString(PaymentColumnCount)!=hash)return Fail(BillingOutcome.Conflict,"operation_conflict");
                 return new(BillingOutcome.Success,prior);
             }
         }
@@ -125,17 +133,20 @@ public sealed partial class BillingRepository
             return Fail(BillingOutcome.Conflict,"invalid_ledger");
         var paid = priorPayments.Sum(p => p.AmountMinor);
         HospitalityOS.Application.Billing.PaymentPreferences preferences;
-        bool? duesEnabled;
+        bool? duesEnabled,otherEnabled;
         bool verifiedFlow;
-        // to_jsonb reads bill_dues_enabled by name: null means the tips and dues update is not applied yet.
-        await using(var cmd=Sql("SELECT payment_cash,payment_upi,payment_debit_card,payment_credit_card,(to_jsonb(t)->'bill_dues_enabled')::text,to_regclass('public.restaurant_payment_attempts') IS NOT NULL FROM public.tenants t WHERE id=@tenant AND is_active"))
+        // to_jsonb reads bill_dues_enabled and payment_other by name: null means the update that adds it is not applied yet.
+        await using(var cmd=Sql("SELECT payment_cash,payment_upi,payment_debit_card,payment_credit_card,(to_jsonb(t)->'bill_dues_enabled')::text,to_regclass('public.restaurant_payment_attempts') IS NOT NULL,(to_jsonb(t)->>'payment_other')::boolean FROM public.tenants t WHERE id=@tenant AND is_active"))
         await using(var rd=await cmd.ExecuteReaderAsync(ct)){
             if(!await rd.ReadAsync(ct))return Fail(BillingOutcome.Forbidden,"access_denied");
             verifiedFlow=rd.GetBoolean(5);
             duesEnabled=rd.IsDBNull(4)?null:rd.GetString(4)=="true";
-            preferences=new(rd.GetBoolean(0),rd.GetBoolean(1),rd.GetBoolean(2),rd.GetBoolean(3),duesEnabled==true&&dueCustomer is not null);
+            otherEnabled=rd.IsDBNull(6)?null:rd.GetBoolean(6);
+            preferences=new(rd.GetBoolean(0),rd.GetBoolean(1),rd.GetBoolean(2),rd.GetBoolean(3),duesEnabled==true&&dueCustomer is not null,Other:otherEnabled==true);
         }
         if((tipMinor!=0||request.Method==PaymentMethod.Due)&&duesEnabled is null)return Fail(BillingOutcome.Conflict,"tips_dues_unavailable");
+        if((request.Method==PaymentMethod.Other||(tipMinor!=0&&request.Method!=PaymentMethod.Cash))&&otherEnabled is null)return Fail(BillingOutcome.Conflict,"other_payment_unavailable");
+        if(request.Method==PaymentMethod.Other&&otherEnabled!=true)return Fail(BillingOutcome.Conflict,"other_payment_disabled");
         if(request.Method==PaymentMethod.Due&&duesEnabled!=true)return Fail(BillingOutcome.Conflict,"dues_disabled");
         if (verifiedFlow)
         {
@@ -164,12 +175,13 @@ public sealed partial class BillingRepository
         await using(var cmd=Sql("INSERT INTO public.restaurant_bill_events(bill_id,tenant_id,outlet_id,version,event_type,actor_id,operation_id) VALUES(@bill,@tenant,@outlet,@next,'payment_recorded',@actor,@op)",("next",next)))
             await cmd.ExecuteNonQueryAsync(ct);
         RecordedPayment result;
-        // Tip and customer columns are named only when used, so plain payments work before the tips and dues update.
+        // Tip, customer and note columns are named only when used, so plain payments work before the updates that add them.
         var extra=tipMinor!=0||dueCustomer is not null;
         var insert="INSERT INTO public.restaurant_bill_payments(id,bill_id,tenant_id,outlet_id,operation_id,request_hash,method,amount_minor,recorded_by,cash_tendered_minor,cash_change_minor,resulting_bill_version,remaining_minor"+
-            (extra?",tip_minor,due_customer_id":"")+") VALUES(@id,@bill,@tenant,@outlet,@op,@hash,@method,@amount,@actor,@tender,@change,@next,@remaining"+(extra?",@tip,@customer":"")+") RETURNING "+PaymentColumns;
+            (extra?",tip_minor,due_customer_id":"")+(request.Note is null?"":",payment_note")+") VALUES(@id,@bill,@tenant,@outlet,@op,@hash,@method,@amount,@actor,@tender,@change,@next,@remaining"+(extra?",@tip,@customer":"")+(request.Note is null?"":",@note")+") RETURNING "+PaymentColumns;
         await using(var cmd=Sql(insert,("id",paymentId),("hash",hash),("method",method),("amount",amounts.AmountMinor),("change",amounts.ChangeMinor),("next",next),("remaining",amounts.RemainingMinor))){
             cmd.Parameters.AddWithValue("tender",NpgsqlDbType.Bigint,(object?)amounts.CashTenderedMinor??DBNull.Value);
+            if(request.Note is not null)cmd.Parameters.AddWithValue("note",request.Note);
             if(extra){
                 cmd.Parameters.AddWithValue("tip",tipMinor);
                 cmd.Parameters.AddWithValue("customer",NpgsqlDbType.Uuid,(object?)(request.Method==PaymentMethod.Due?dueCustomer:null)??DBNull.Value);

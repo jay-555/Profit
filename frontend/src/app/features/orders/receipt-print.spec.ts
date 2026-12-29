@@ -29,6 +29,13 @@ describe('Printed bill', () => {
     expect(text(r)).not.toContain('Ghee');
   });
 
+  it('prints what an Other payment was and the tip charged with it', () => {
+    const printed = text(receipt({}, { payments: [{ id: 'p', method: 10, amountMinor: 52500, cashTenderedMinor: null, changeMinor: 0, tipMinor: 2000, note: 'Paytm wallet' }] }));
+    expect(printed).toContain('Other: Paytm wallet525.00');
+    expect(printed).toContain('Tip20.00');
+    expect(printed).toContain('TOTAL₹525.00');
+  });
+
   it('prints each detail only while its setting is on', () => {
     const cases: [keyof ReceiptLayout, string][] = [['showGstin', '08ABCDE1234F1Z5'], ['showFssai', 'F123'], ['showAddress', '12 MG Road, Jaipur'],
       ['showPhone', '0141 555'], ['showLegalName', 'Spice Route Pvt Ltd'], ['showItemRate', '240.00'], ['showModifiers', 'Ghee']];

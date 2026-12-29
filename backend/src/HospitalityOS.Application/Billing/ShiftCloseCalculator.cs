@@ -1,6 +1,7 @@
 namespace HospitalityOS.Application.Billing;
 
-public sealed record ShiftTender(string Method, long AmountMinor, int Count);
+/// <summary>TipMinor is what was charged on top by UPI, card or other payments, so amount plus tip is what the machine shows.</summary>
+public sealed record ShiftTender(string Method, long AmountMinor, int Count, long TipMinor = 0);
 public sealed record ShiftException(string Kind, long AmountMinor, string Reason);
 public sealed record ShiftItem(string Name, int Quantity, long TotalMinor);
 public sealed record ShiftCloseReport(
@@ -22,12 +23,13 @@ public static class ShiftCloseCalculator
         IReadOnlyList<(string Kind, long AmountMinor, string Reason)> adjustments,
         int openChecks,
         IReadOnlyList<(string Name, int Quantity, long TotalMinor)> items,
-        bool correctionsReady, long refunds = 0, long cashRefunds = 0, long tips = 0)
+        bool correctionsReady, long refunds = 0, long cashRefunds = 0, long tips = 0,
+        IReadOnlyDictionary<string, long>? chargedTips = null)
     {
         if (openChecks < 0) throw new ArgumentOutOfRangeException(nameof(openChecks));
         var grouped = payments
             .GroupBy(p => p.Method)
-            .Select(g => new ShiftTender(g.Key, g.Sum(x => x.AmountMinor), g.Count()))
+            .Select(g => new ShiftTender(g.Key, g.Sum(x => x.AmountMinor), g.Count(), chargedTips?.GetValueOrDefault(g.Key) ?? 0))
             .OrderBy(t => t.Method, StringComparer.Ordinal)
             .ToArray();
         foreach (var tender in grouped)

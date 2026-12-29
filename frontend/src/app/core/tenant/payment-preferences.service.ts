@@ -11,6 +11,8 @@ export interface PaymentPreferences {
   upi: boolean;
   debitCard: boolean;
   creditCard: boolean;
+  /** Wallets, vouchers and the like. Missing or null until the other payment and tips update is applied; tips on card and UPI come with it. */
+  other?: boolean | null;
 }
 
 @Injectable({ providedIn: 'root' })

@@ -1,4 +1,4 @@
-import { paymentLabels } from '../orders/payment-labels';
+import { paymentCodeLabel, paymentName } from '../orders/payment-labels';
 import { Injectable, computed, signal } from '@angular/core';
 import type { Receipt } from '../orders/bill-receipt.component';
 import { discountLabel, writeReceipt } from '../orders/receipt-print';
@@ -128,20 +128,18 @@ export interface CashPaymentLine {
   remainingMinor?: number;
   cashTenderedMinor?: number | null;
   changeMinor?: number;
+  tipMinor?: number;
+  note?: string | null;
   recordedAt?: string;
 }
 /** What the cash desk needs from a bill's payment ledger. */
 export interface CashLedger { reservedMinor?: number; cashEnabled?: boolean; billId: string; status: string; version: number; totalMinor: number; paidMinor: number; remainingMinor: number; payments: CashPaymentLine[]; }
 
 /** Staff-facing name for a ledger payment method. */
-export function paymentMethodLabel(method: number | string | undefined): string {
-  if (typeof method === 'number' && paymentLabels[method]) return paymentLabels[method];
-  if (method === 0 || method === 'cash') return 'Cash';
-  if (method === 1 || method === 'upi') return 'UPI';
-  if (method === 2 || method === 'debit_card') return 'Debit card';
-  if (method === 3 || method === 'credit_card') return 'Credit card';
-  if (method === 4 || method === 'due') return 'Due Amount';
-  return 'Payment';
+export function paymentMethodLabel(method: number | string | undefined, note?: string | null): string {
+  if (typeof method === 'number') return paymentName(method, note);
+  const label = method ? paymentCodeLabel(method) : 'Payment';
+  return label === method ? 'Payment' : note?.trim() ? `${label}: ${note.trim()}` : label;
 }
 export type CashOutcome =
   | { kind: 'recorded'; ledger: CashLedger; changeMinor: number | null; tipMinor?: number; dueMinor?: number }

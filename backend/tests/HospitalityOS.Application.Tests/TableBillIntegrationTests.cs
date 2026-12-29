@@ -150,9 +150,21 @@ public sealed class TableBillIntegrationTests
             ledger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,billId,ct)).Data);
             Assert.Equal((0L,0),(ledger.PaidMinor,ledger.Payments.Count));
             // A part payment leaves the bill open and marks the floor tile as partially paid.
-            var partPay=await billing.RecordAsync(cashierScope,new(billId,Guid.NewGuid(),ledger.Version,PaymentMethod.Upi,100,null),ct);
-            Assert.Equal(BillingOutcome.Created,partPay.Outcome);
-            Assert.Equal(total-100,partPay.Data!.RemainingMinor);
+            var partPay=await billing.RecordAsync(cashierScope,new(billId,Guid.NewGuid(),ledger.Version,PaymentMethod.Upi,60,null,TipMinor:500),ct);
+            Assert.True(partPay.Outcome==BillingOutcome.Created,$"part payment {partPay.Outcome} {partPay.ErrorCode}");
+            // The tip is charged on top and never pays the bill.
+            Assert.Equal((total-60,500L),(partPay.Data!.RemainingMinor,partPay.Data.TipMinor));
+            // An Other payment says what it was, can be switched off, and is replayed by the same operation only.
+            var other=new RecordPaymentRequest(billId,Guid.NewGuid(),partPay.Data.ResultingBillVersion,PaymentMethod.Other,40,null,Note:"Paytm wallet");
+            Assert.Equal(BillingOutcome.Invalid,(await billing.RecordAsync(cashierScope,other with {Note=null},ct)).Outcome);
+            await Sql("UPDATE public.tenants SET payment_other=false WHERE id=@t",("t",tenant));
+            Assert.Equal("other_payment_disabled",(await billing.RecordAsync(cashierScope,other,ct)).ErrorCode);
+            await Sql("UPDATE public.tenants SET payment_other=true WHERE id=@t",("t",tenant));
+            var wallet=await billing.RecordAsync(cashierScope,other,ct);
+            Assert.True(wallet.Outcome==BillingOutcome.Created,$"other payment {wallet.Outcome} {wallet.ErrorCode}");
+            Assert.Equal((PaymentMethod.Other,"Paytm wallet",total-100),(wallet.Data!.Method,wallet.Data.Note,wallet.Data.RemainingMinor));
+            Assert.Equal((BillingOutcome.Success,wallet.Data.Id),((await billing.RecordAsync(cashierScope,other,ct)) is var sameTap?(sameTap.Outcome,sameTap.Data!.Id):default));
+            Assert.Equal("operation_conflict",(await billing.RecordAsync(cashierScope,other with {Note="Voucher"},ct)).ErrorCode);
             ledger=Assert.IsType<BillPaymentLedger>((await billing.LedgerAsync(scope,billId,ct)).Data);
             Assert.Equal(("partially_paid",100L,total-100),(ledger.Status,ledger.PaidMinor,ledger.RemainingMinor));
             Assert.True((await Floor()).PartiallyPaid);
@@ -160,7 +172,7 @@ public sealed class TableBillIntegrationTests
             // The food is not served yet, so settling is refused and no cash is kept.
             var tooSoon=await billing.SettleCashAsync(cashierScope,session,cash,ct);
             Assert.Equal(("unserved",BillingOutcome.Conflict),(tooSoon.ErrorCode,tooSoon.Outcome));
-            Assert.Equal(1L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=@b",("b",billId)))!);
+            Assert.Equal(2L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=@b",("b",billId)))!);
             Assert.True(Assert.IsType<WaiterBillStatus>((await billing.CashierStatusAsync(cashierScope,session,ct)).Data).ServeFirst);
             foreach(var kitchenTicket in (await tickets.TicketAsync(tenant,outlet,owner,session,ct)).Ticket!.Rounds.SelectMany(r=>r.KitchenTickets)){
                 var version=kitchenTicket.Version;
@@ -176,7 +188,7 @@ public sealed class TableBillIntegrationTests
             var replay=await billing.SettleCashAsync(cashierScope,session,cash,ct);
             Assert.Equal(BillingOutcome.Success,replay.Outcome);
             Assert.Equal(settledCash.Data.Payment.Id,replay.Data!.Payment.Id);
-            Assert.Equal(2L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=@b",("b",billId)))!);
+            Assert.Equal(3L,(long)(await Sql("SELECT count(*) FROM public.restaurant_bill_payments WHERE bill_id=@b",("b",billId)))!);
             Assert.Equal(0L,(long)(await Sql("SELECT count(*) FROM public.restaurant_orders WHERE session_id=@s AND status<>'completed'",("s",session)))!);
 
             // Tips and dues: the quick table pays part in cash (leaving a tip) and leaves the rest due against its customer.

@@ -1,7 +1,6 @@
-import { paymentLabels } from './payment-labels';
+import { paymentName } from './payment-labels';
 import type { Receipt, ReceiptLayout } from './bill-receipt.component';
 
-const METHODS = paymentLabels;
 /** What a thermal printer can really print on: the roll is wider than its print head. */
 const PRINTABLE_MM: Record<number, number> = { 58: 48, 80: 72 };
 const TEXT_PX: Record<ReceiptLayout['textSize'], number> = { small: 11, normal: 12, large: 14 };
@@ -133,12 +132,12 @@ export function renderBill(doc: Document, r: Receipt, width: number, statusLabel
   row('TOTAL', '₹' + amount(t.totalMinor), 'total');
   rule();
   if (r.showPayment) for (const p of r.payments) {
-    row(METHODS[p.method], amount(p.amountMinor));
+    row(paymentName(p.method, p.note), amount(p.amountMinor));
     if (p.cashTenderedMinor !== null && (p.changeMinor || p.tipMinor)) {
       row('Cash received', amount(p.cashTenderedMinor));
       if (p.tipMinor) row('Tip', amount(p.tipMinor));
       if (p.changeMinor) row('Change', amount(p.changeMinor));
-    }
+    } else if (p.tipMinor) row('Tip', amount(p.tipMinor));
   }
   if (r.dueMinor) row('Due Amount', amount(r.dueMinor));
   if (r.remainingMinor && r.paidMinor) { row('Paid', amount(r.paidMinor)); row('Balance', amount(r.remainingMinor)); }

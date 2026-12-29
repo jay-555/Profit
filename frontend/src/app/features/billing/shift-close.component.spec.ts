@@ -123,6 +123,18 @@ describe('Shift close screen', () => {
     expect(text()).toContain('Cash variance');
   });
 
+  it('names each payment type and shows the tips charged with it', async () => {
+    await open();
+    http.expectOne(r => r.url.endsWith('/reports/shift-close')).flush({ report: {
+      tenderTotalMinor: 60000, cashExpectedMinor: 20000, cashCountedMinor: null, cashVarianceMinor: null, openChecks: 0, exceptions: [], items: [], correctionsReady: true,
+      tenders: [{ method: 'cash', amountMinor: 20000, count: 1, tipMinor: 0 }, { method: 'credit_card', amountMinor: 30000, count: 1, tipMinor: 1500 }, { method: 'other: Paytm wallet', amountMinor: 10000, count: 2 }],
+    } });
+    await settle();
+    expect(text()).toContain('Cash · 1 · ₹200.00');
+    expect(text()).toContain('Credit card · 1 · ₹300.00 · Tips ₹15.00 · Charged in all ₹315.00');
+    expect(text()).toContain('Other: Paytm wallet · 2 · ₹100.00');
+  });
+
   it('shows a plain error, a Retry button, and the support reference as secondary text', async () => {
     await open();
     http.expectOne(r => r.method === 'GET' && r.url.endsWith('/tenants/current/reports/shift-close'))

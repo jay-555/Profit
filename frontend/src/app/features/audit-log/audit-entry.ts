@@ -123,7 +123,7 @@ const METHODS = new Map([
 const CODES: Record<string, Record<string, string>> = {
   kitchen: { queued: 'Not started', preparing: 'Being cooked', ready: 'Ready to serve', served: 'Served' },
   splitBy: { equal: 'Into equal parts', item: 'By item' },
-  paymentMethod: { cash: 'Cash', upi: 'UPI', debit_card: 'Debit card', credit_card: 'Credit card', bank_transfer: 'Bank transfer', gateway: 'Online payment' }
+  paymentMethod: { cash: 'Cash', upi: 'UPI', debit_card: 'Debit card', credit_card: 'Credit card', other: 'Other', bank_transfer: 'Bank transfer', gateway: 'Online payment' }
 };
 
 const NAMES: Record<string, string> = {

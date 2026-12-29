@@ -370,6 +370,30 @@ public sealed class OrderHttpAuthenticationTests
     }
 
     [Fact]
+    public async Task OtherPaymentsPassTheTipAndNoteAndRejectBadOnes()
+    {
+        var seen=new List<RecordPaymentRequest>();
+        var repo=Stub<IBillPaymentRepository>((m,a)=>{
+            seen.Add(Assert.IsType<RecordPaymentRequest>(a![1]));
+            return Task.FromResult(new BillingResult<RecordedPayment>(BillingOutcome.Created,
+                new(Guid.NewGuid(),Table,Destination,PaymentMethod.Other,100,null,0,0,1,Actor,DateTimeOffset.UtcNow){TipMinor=20,Note="Paytm wallet"}));
+        });
+        using var factory=new Factory(ordersEnabled:true,kotEnabled:true,billingEnabled:true,issuanceEnabled:false,payments:repo,paymentsEnabled:true);
+        using var client=ScopedClient(factory);
+        var path=$"/api/tenants/current/billing/bills/{Table}/payments";
+        object Pay(string method,long tip,string? note)=>new {operationId=Destination,expectedVersion=0L,method,amountMinor=100L,cashTenderedMinor=(long?)null,tipMinor=tip,note};
+        using var ok=await client.PostAsJsonAsync(path,Pay("other",20," Paytm wallet "));
+        Assert.Equal(HttpStatusCode.Created,ok.StatusCode);
+        Assert.Contains("\"note\":\"Paytm wallet\"",await ok.Content.ReadAsStringAsync());
+        Assert.Equal(new RecordPaymentRequest(Table,Destination,0,PaymentMethod.Other,100,null,20,"Paytm wallet"),Assert.Single(seen));
+        foreach(var bad in new[]{Pay("other",0,null),Pay("other",0,"  "),Pay("other",-1,"Wallet"),Pay("upi",0,"Wallet")}){
+            using var refused=await client.PostAsJsonAsync(path,bad);
+            Assert.Equal(HttpStatusCode.BadRequest,refused.StatusCode);
+        }
+        Assert.Single(seen);
+    }
+
+    [Fact]
     public async Task PaymentsPassScopedRequestAndRejectInvalidTender()
     {
         var calls=0;

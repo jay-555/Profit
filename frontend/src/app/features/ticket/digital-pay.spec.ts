@@ -1,4 +1,4 @@
-import { DigitalDesk, cardMethods, enabledPayMethods, validDigitalAttempt } from './digital-pay';
+import { DigitalAttempt, DigitalDesk, cardMethods, enabledPayMethods, tipsOffered, validDigitalAttempt } from './digital-pay';
 
 describe('UPI and card payment helpers', () => {
   const id = () => crypto.randomUUID();
@@ -16,6 +16,42 @@ describe('UPI and card payment helpers', () => {
     expect(cardMethods({ cash: true, upi: true, debitCard: true, creditCard: false })).toEqual(['debit_card']);
     expect(enabledPayMethods({ cash: true, upi: false, debitCard: false, creditCard: true }, true)).toEqual(['cash', 'card', 'due']);
     expect(enabledPayMethods({ cash: false, upi: true, debitCard: true, creditCard: true }, false)).toEqual(['card', 'upi']);
+  });
+
+  it('offers Other and tips only once the server can keep them', () => {
+    const types = { cash: true, upi: true, debitCard: false, creditCard: false };
+    for (const [other, offered, tips] of [[true, true, true], [false, false, true], [null, false, false], [undefined, false, false]] as const) {
+      expect(enabledPayMethods({ ...types, other }, true)).toEqual(offered ? ['cash', 'upi', 'other', 'due'] : ['cash', 'upi', 'due']);
+      expect(tipsOffered({ ...types, other })).toBe(tips);
+    }
+  });
+
+  it('needs a short name on an Other payment and on nothing else', () => {
+    const base = { operationId: id(), expectedVersion: 1, method: 'other' as const, amountMinor: 5000, cashTenderedMinor: null };
+    expect(validDigitalAttempt({ ...base, note: 'Paytm wallet', tipMinor: 500 })).toBeTrue();
+    for (const note of [undefined, '', ' Wallet', 'x'.repeat(41)]) expect(validDigitalAttempt({ ...base, note })).toBeFalse();
+    expect(validDigitalAttempt({ ...base, method: 'upi', note: 'Wallet' })).toBeFalse();
+    expect(validDigitalAttempt({ ...base, note: 'Wallet', tipMinor: -1 })).toBeFalse();
+  });
+
+  it('sends the tip on top of the amount, and the same tip and name again after a lost answer', async () => {
+    const desk = new DigitalDesk(), start = ledger(), key = 'hos_payment_v1:u:t:o:b9';
+    desk.ledger.set(start); desk.prefill(124000);
+    desk.tip.set('abc');
+    expect(desk.ready()).toBeFalse();
+    desk.tip.set('60'); desk.note.set(' Paytm wallet ');
+    expect(desk.chargeMinor()).toBe(130000);
+    const sent: DigitalAttempt[] = [];
+    await desk.record(key, 'other', async a => { sent.push(a); throw { status: 0 }; }, async () => start);
+    const again = new DigitalDesk();
+    again.restore(key, start);
+    expect([again.tipText(), again.noteText(), again.chargeMinor()]).toEqual(['60.00', 'Paytm wallet', 130000]);
+    const paid = ledger({ status: 'paid', version: 2, paidMinor: 124000, remainingMinor: 0, payments: [{ operationId: sent[0].operationId }] });
+    const done = await again.record(key, 'other', async a => { sent.push(a); }, async () => paid);
+    expect(done).toEqual(jasmine.objectContaining({ kind: 'recorded', tipMinor: 6000 }));
+    expect(sent[0]).toEqual(jasmine.objectContaining({ amountMinor: 124000, tipMinor: 6000, note: 'Paytm wallet' }));
+    expect(sent[1]).toEqual(sent[0]);
+    localStorage.clear();
   });
 
   it('prefills the remaining balance and keeps a part amount within it', () => {

@@ -218,6 +218,12 @@
       "files": ["pay_before_serving.sql"],
       "requires": ["split-bills", "customer-loyalty"],
       "runner": "scripts/rehearse-pay-before-serving-ci.sh"
+    },
+    {
+      "id": "other-payment",
+      "files": ["other_payment_and_tips.sql"],
+      "requires": ["bill-tips-dues", "pay-before-serving"],
+      "runner": "scripts/rehearse-other-payment-ci.sh"
     }
   ],
   "excluded": [

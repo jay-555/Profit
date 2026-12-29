@@ -62,7 +62,7 @@ const TENDER_LABELS: Record<string, string> = {
   upi: 'UPI',
   debit_card: 'Debit card',
   credit_card: 'Credit card', bank_transfer: 'Bank transfer', card: 'Card', netbanking: 'Net banking', wallet: 'Wallet', other_gateway: 'Online payment',
-  due: 'Due Amount'
+  due: 'Due Amount', other: 'Other'
 };
 
 @Component({

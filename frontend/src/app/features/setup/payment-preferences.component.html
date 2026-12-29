@@ -6,14 +6,14 @@
   @if (loading()) { <p role="status">Loading payment methods…</p> }
   @else {
     @if (draft(); as value) {
-      @for (method of methods; track method.key) {
+      @for (method of shown(); track method.key) {
         <label class="desk-checkbox">
-          <input type="checkbox" [checked]="value[method.key]" [disabled]="saving()" (change)="toggle(method.key, $any($event.target).checked)" />
+          <input type="checkbox" [checked]="!!value[method.key]" [disabled]="saving()" (change)="toggle(method.key, $any($event.target).checked)" />
           <strong>{{ method.label }}</strong>
           <span class="book-note">{{ method.note }}</span>
         </label>
       }
-      @if (!valid()) { <p role="alert">At least one payment method must be enabled.</p> }
+      @if (!valid()) { <p role="alert">At least one of Cash, UPI, Debit card and Credit card must be enabled.</p> }
       <div class="book-actions">
         <button type="button" (click)="cancel()" [disabled]="saving() || !dirty()">Cancel</button>
         <button type="button" class="book-primary" (click)="save()" [disabled]="saving() || !dirty() || !valid()">{{ saving() ? 'Saving…' : 'Save changes' }}</button>

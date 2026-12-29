@@ -63,7 +63,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  const scopedHandler=async({route,url,headers,respond,actorId,permissions})=>{
   const path=url.pathname,method=route.request().method();
   const send=async(data,status=200)=>{await respond(data,status);return true;};
-  if(method==='GET'&&path===base+'/payment-preferences/collection')return send({cash:true,upi:true,debitCard:false,creditCard:true});
+  if(method==='GET'&&path===base+'/payment-preferences/collection')return send({cash:true,upi:true,debitCard:false,creditCard:true,other:true});
   if(path.startsWith(base+'/billing/')){
    if(headers['x-outlet-id']!=='30000000-0000-0000-0000-000000000001'||headers['x-tenant-id']!==tenantId)return send({detail:'Wrong scope'},403);
    const root=base+'/billing',fingerprint='a'.repeat(64),billId='91000000-0000-0000-0000-000000000001';
@@ -110,9 +110,9 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
      const b=route.request().postDataJSON();paymentAttempts.push(b);
      const prior=requests.get(b.operationId);
      if(prior)return JSON.stringify(b)===JSON.stringify(prior.body)?send(prior.payment):send({detail:'Payment conflict'},409);
-     const methods=['cash','upi','debit_card','credit_card'];
-     if(!b.operationId||b.expectedVersion!==bill.version||!Number.isSafeInteger(b.amountMinor)||b.amountMinor<=0||b.amountMinor>bill.totals.totalMinor-paid()||!methods.includes(b.method)||b.method==='debit_card'||(b.method==='cash'?b.cashTenderedMinor<b.amountMinor:b.cashTenderedMinor!==null))return send({detail:'Invalid payment'},400);
-     const payment={id:require('node:crypto').randomUUID(),billId,operationId:b.operationId,method:methods.indexOf(b.method),amountMinor:b.amountMinor,cashTenderedMinor:b.cashTenderedMinor,changeMinor:b.method==='cash'?b.cashTenderedMinor-b.amountMinor:0,remainingMinor:bill.totals.totalMinor-paid()-b.amountMinor,resultingBillVersion:bill.version+1,recordedBy:actorId,recordedAt:'2026-12-06T10:00:00Z'};
+     const methods=['cash','upi','debit_card','credit_card'],tip=b.tipMinor??0;
+     if(!b.operationId||b.expectedVersion!==bill.version||!Number.isSafeInteger(b.amountMinor)||b.amountMinor<=0||b.amountMinor>bill.totals.totalMinor-paid()||!(methods.includes(b.method)||b.method==='other'&&b.note)||!Number.isSafeInteger(tip)||tip<0||b.method==='debit_card'||(b.method==='cash'?b.cashTenderedMinor<b.amountMinor:b.cashTenderedMinor!==null))return send({detail:'Invalid payment'},400);
+     const payment={id:require('node:crypto').randomUUID(),billId,operationId:b.operationId,method:b.method==='other'?10:methods.indexOf(b.method),tipMinor:tip,note:b.note??null,amountMinor:b.amountMinor,cashTenderedMinor:b.cashTenderedMinor,changeMinor:b.method==='cash'?b.cashTenderedMinor-b.amountMinor:0,remainingMinor:bill.totals.totalMinor-paid()-b.amountMinor,resultingBillVersion:bill.version+1,recordedBy:actorId,recordedAt:'2026-12-06T10:00:00Z'};
      requests.set(b.operationId,{body:b,payment});
      payments.push(payment);
      bill={...bill,status:payment.remainingMinor?'partially_paid':'paid',version:payment.resultingBillVersion};

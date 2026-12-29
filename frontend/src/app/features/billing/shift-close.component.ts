@@ -6,9 +6,10 @@ import { environment } from '../../../environments/environment';
 import { extractApiErrorInfo, SKIP_UNAUTHORIZED_REDIRECT } from '../../core/http/error.interceptor';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
+import { paymentCodeLabel } from '../orders/payment-labels';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
 
-interface Tender { method: string; amountMinor: number; count: number; }
+interface Tender { method: string; amountMinor: number; count: number; tipMinor?: number; }
 interface ExceptionRow { kind: string; amountMinor: number; reason: string; }
 interface ItemRow { name: string; quantity: number; totalMinor: number; }
 interface Report {
@@ -79,7 +80,7 @@ export function shiftCloseFailure(error: unknown): { message: string; supportRef
         @if (close.tipMinor) { <p>Cash tips <strong>{{ close.tipMinor / 100 | currency:'INR' }}</strong></p> }
         @if (close.refundMinor) { <p>Refunds paid <strong>{{ close.refundMinor / 100 | currency:'INR' }}</strong></p> }
         <p>Net received before tips <strong>{{ close.tenderTotalMinor / 100 | currency:'INR' }}</strong></p>
-        @for (t of close.tenders; track t.method) { <p>{{ t.method }} · {{ t.count }} · {{ t.amountMinor / 100 | currency:'INR' }}</p> }
+        @for (t of close.tenders; track t.method) { <p>{{ methodLabel(t.method) }} · {{ t.count }} · {{ t.amountMinor / 100 | currency:'INR' }}@if (t.tipMinor) { · Tips {{ t.tipMinor / 100 | currency:'INR' }} · Charged in all {{ (t.amountMinor + t.tipMinor) / 100 | currency:'INR' }} }</p> }
         <p>Cash expected <strong>{{ close.cashExpectedMinor / 100 | currency:'INR' }}</strong></p>
         @if (close.cashVarianceMinor !== null) { <p role="status">Cash variance {{ close.cashVarianceMinor / 100 | currency:'INR' }}</p> }
         <p>Open checks <strong>{{ close.openChecks }}</strong></p>
@@ -95,6 +96,7 @@ export function shiftCloseFailure(error: unknown): { message: string; supportRef
 </section>`
 })
 export class ShiftCloseComponent {
+  readonly methodLabel = paymentCodeLabel;
   private readonly http = inject(HttpClient);
   private readonly tenants = inject(TenantService);
   private readonly outlets = inject(OutletSelectionService);

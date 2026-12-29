@@ -485,6 +485,55 @@ test('a takeaway is sent, billed and paid with one tap before it is served',asyn
  expect(f.paymentAttempts).toEqual([expect.objectContaining({method:'upi',amountMinor:13126})]);
  expect(f.settlementAttempts).toHaveLength(1);
 });
+test('an Other payment with a tip is named, then taken in one tap',async({context,page})=>{
+ const f=await installOrders(context,{takeaway:true});
+ await quoteRoute(context);
+ await context.route('**/billing/sessions/*/bill-request',r=>r.request().method()==='GET'?r.fulfill({json:{status:'none',revision:null,billId:null}}):r.fallback());
+ await context.route('**/live-tables/takeaways/*/close',r=>r.fulfill({status:409,json:{detail:'Settle the bill and mark the food served before closing this takeaway.'}}));
+ await page.setViewportSize({width:1366,height:800});
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'Takeaway',exact:true}).click();
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await expect(page.locator('.tk-total')).toContainText('₹131.26');
+ await page.getByRole('radio',{name:'Other'}).check();
+ await page.getByRole('textbox',{name:'Tip'}).fill('20');
+ await expect(page.getByRole('status').filter({hasText:'Charge'})).toContainText('₹151.26');
+ await page.screenshot({path:test.info().outputPath('stage5-1-other.png'),animations:'disabled'});
+ await page.getByRole('button',{name:'Settle & Save'}).click();
+ // Nothing says what the payment is yet, so nothing is billed or charged.
+ const panel=page.locator('.tk-settle');
+ await expect(panel).toContainText('Say what this payment is');
+ expect(f.billAttempts).toHaveLength(0);
+ await expect(panel.locator('[data-pay="other-confirm"]')).toContainText('Take ₹151.26');
+ await expect(panel.locator('[data-pay="other-confirm"]')).toBeDisabled();
+ await panel.locator('[data-other-note]').fill('Paytm wallet');
+ await page.screenshot({path:test.info().outputPath('stage5-2-name.png'),animations:'disabled'});
+ await panel.locator('[data-pay="other-confirm"]').click();
+ await expect(panel).toContainText('Paid ₹131.26');
+ await expect(panel).toContainText('Tip ₹20.00');
+ await page.screenshot({path:test.info().outputPath('stage5-3-paid.png'),animations:'disabled'});
+ expect(f.paymentAttempts).toEqual([expect.objectContaining({method:'other',note:'Paytm wallet',amountMinor:13126,tipMinor:2000})]);
+ expect(f.billAttempts).toHaveLength(1);
+ await page.setViewportSize({width:360,height:800});
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+});
+test('a named Other payment and its tip are taken straight from the billing section',async({context,page})=>{
+ const f=await installOrders(context,{takeaway:true});
+ await quoteRoute(context);
+ await context.route('**/billing/sessions/*/bill-request',r=>r.request().method()==='GET'?r.fulfill({json:{status:'none',revision:null,billId:null}}):r.fallback());
+ await context.route('**/live-tables/takeaways/*/close',r=>r.fulfill({status:409,json:{detail:'Settle the bill and mark the food served before closing this takeaway.'}}));
+ await page.setViewportSize({width:1366,height:800});
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'Takeaway',exact:true}).click();
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await expect(page.locator('.tk-total')).toContainText('₹131.26');
+ await page.getByRole('radio',{name:'Other'}).check();
+ await page.getByRole('textbox',{name:'What is it?'}).fill('Paytm wallet');
+ await page.getByRole('textbox',{name:'Tip'}).fill('20');
+ await page.getByRole('button',{name:'Settle & Save'}).click();
+ await expect(page.locator('.tk-settle')).toContainText('Paid ₹131.26');
+ expect(f.paymentAttempts).toEqual([expect.objectContaining({method:'other',note:'Paytm wallet',amountMinor:13126,tipMinor:2000})]);
+});
 // Takes the only KOT through the kitchen screen and comes back to the order.
 async function serveAll(page){
  const url=page.url();

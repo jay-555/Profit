@@ -241,6 +241,51 @@ describe('Quick bill window', () => {
       expect(post('/sessions/s1/settle').request.body.expectedBillVersion).toBe(1);
     });
 
+    it('takes an Other payment with its name and a tip on top', async () => {
+      await openPrinted({ ...allTypes, other: true });
+      const type = async (sel: string, v: string) => { const i = el().querySelector(sel) as HTMLInputElement; i.value = v; i.dispatchEvent(new Event('input')); await settle(); };
+      await type('[data-tip]', 'x');
+      expect(pay('upi')!.disabled).toBeTrue();
+      await type('[data-tip]', '50');
+      expect(text()).toContain('To take with the tip ₹869.00');
+      pay('other')!.click(); await settle();
+      http.expectNone(r => r.method === 'POST');
+      expect(pay('other-confirm')!.disabled).toBeTrue();
+      await type('[data-other-note]', ' Paytm wallet ');
+      pay('other-confirm')!.click(); await settle();
+      const sent = post('/bills/b1/payments');
+      expect(sent.request.body).toEqual(jasmine.objectContaining({ method: 'other', amountMinor: 81900, tipMinor: 5000, note: 'Paytm wallet', cashTenderedMinor: null }));
+      sent.flush({}); await settle();
+      get('/bills/b1/payments').flush(paid(sent.request.body.operationId)); await settle();
+      post('/sessions/s1/settle').flush({}); await settle();
+      expect(text()).toContain('Paid');
+      expect(text()).toContain('Tip ₹50.00');
+    });
+
+    it('keeps a tip out of the cash change', async () => {
+      await openPrinted({ ...allTypes, other: true });
+      const type = async (sel: string, v: string) => { const i = el().querySelector(sel) as HTMLInputElement; i.value = v; i.dispatchEvent(new Event('input')); await settle(); };
+      await type('[data-tip]', '50');
+      await type('[data-received]', '850');
+      expect(text()).toContain('does not cover the bill and the tip');
+      expect(pay('cash')!.disabled).toBeTrue();
+      await type('[data-received]', '900');
+      expect(text()).toContain('Change to return ₹31.00');
+      pay('cash')!.click(); await settle();
+      expect(post('/settle-cash').request.body).toEqual(jasmine.objectContaining({ amountMinor: 81900, cashTenderedMinor: 90000, tipMinor: 5000 }));
+    });
+
+    it('says why the server refused an Other payment', async () => {
+      await openPrinted({ ...allTypes, other: true });
+      pay('other')!.click(); await settle();
+      const note = el().querySelector('[data-other-note]') as HTMLInputElement;
+      note.value = 'Voucher'; note.dispatchEvent(new Event('input')); await settle();
+      pay('other-confirm')!.click(); await settle();
+      post('/bills/b1/payments').flush({ code: 'other_payment_disabled' }, { status: 409, statusText: 'x' }); await settle();
+      get('/bills/b1/payments').flush(ledger); await settle();
+      expect(text()).toContain('switched off for this restaurant');
+    });
+
     it('asks debit or credit only when both are switched on', async () => {
       await openPrinted();
       pay('card')!.click(); await settle();

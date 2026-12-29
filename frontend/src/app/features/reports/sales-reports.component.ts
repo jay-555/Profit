@@ -1,3 +1,4 @@
+import { paymentCodeLabel } from '../orders/payment-labels';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { CurrencyPipe } from '@angular/common';
 import { HttpClient, HttpContext, HttpErrorResponse } from '@angular/common/http';
@@ -53,12 +54,7 @@ export function validRange(from: string, to: string): string | null {
 }
 
 export function methodLabel(method: string): string {
-  if (method === 'cash') return 'Cash';
-  if (method === 'upi') return 'UPI';
-  if (method === 'debit_card') return 'Debit card';
-  if (method === 'credit_card') return 'Credit card';
-  if (method === 'due') return 'Due Amount';
-  return method;
+  return paymentCodeLabel(method);
 }
 
 export function itemLabel(row: SalesItemRow): string {

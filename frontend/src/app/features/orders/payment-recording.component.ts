@@ -22,6 +22,7 @@ interface Attempt {
   cashTenderedMinor: number | null;
 }
 export interface Payment {
+  note?: string | null;
   tipMinor?: number;
   id: string;
   billId: string;

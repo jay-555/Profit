@@ -6,10 +6,10 @@ import { environment } from '../../../environments/environment';
 import { PaymentPreferences } from '../../core/tenant/payment-preferences.service';
 import { BillRulesService } from '../../core/tenant/bill-rules.service';
 import { CashDesk, rupeesToMinor } from './bill-settle';
-import { PayMethod, enabledPayMethods } from './digital-pay';
+import { NOTE_MAX, PayMethod, enabledPayMethods, tipMinorOf, tipsOffered } from './digital-pay';
 
 /** How staff expect to be paid, chosen on the order screen and carried into Settle & Save. It takes no money by itself. */
-export interface PayChoice { method: PayMethod; received: string; }
+export interface PayChoice { method: PayMethod; received: string; /** Rupees on top of the bill. */ tip?: string; /** What an Other payment is. */ note?: string; }
 
 export interface QuoteLine { menuItemId: string | null; unitMinor: number; quantity: number; }
 interface Quote { subtotalMinor: number; taxMinor: number; roundingMinor: number; totalMinor: number; }
@@ -45,9 +45,24 @@ interface Quote { subtotalMinor: number; taxMinor: number; roundingMinor: number
         <label class="bs-cash">Cash received
           <input inputmode="decimal" autocomplete="off" maxlength="10" placeholder="Exact" [value]="choice().received" (input)="receive($any($event.target).value)" />
         </label>
+      }
+      @if (choice().method === 'other') {
+        <label class="bs-cash bs-note">What is it?
+          <input autocomplete="off" [attr.maxlength]="noteMax" placeholder="Paytm wallet, voucher" [value]="choice().note ?? ''" (input)="describe($any($event.target).value)" />
+        </label>
+      }
+      @if (tips() && choice().method !== 'due') {
+        <label class="bs-cash">Tip
+          <input class="bs-tip" inputmode="decimal" autocomplete="off" maxlength="9" placeholder="None" [value]="choice().tip ?? ''" (input)="tipTyped($any($event.target).value)" />
+        </label>
+      }
+      @if (choice().method === 'cash') {
         @if (change() !== null) {
           <span class="bs-change" role="status">{{ change()! < 0 ? 'Short by' : 'Return' }} <strong>{{ (change()! < 0 ? -change()! : change()!) / 100 | currency:'INR' }}</strong></span>
         }
+      }
+      @if (choice().method !== 'cash' && tipMinor()) {
+        <span class="bs-change" role="status">Charge <strong>{{ (totalMinor() + tipMinor()!) / 100 | currency:'INR' }}</strong></span>
       }
       <label class="bs-print"><input type="checkbox" [checked]="print()" (change)="setPrint($any($event.target).checked)" />Print receipt</label>
     </div>
@@ -60,11 +75,13 @@ interface Quote { subtotalMinor: number; taxMinor: number; roundingMinor: number
     .bs-total { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
     .bs-total strong { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
     .bs-methods { display: flex; flex-wrap: wrap; gap: 4px; }
-    .bs-methods label { flex: 1 1 0; min-width: 72px; min-height: 40px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid rgb(255 255 255 / 30%); border-radius: 8px; font-weight: 600; cursor: pointer; }
+    .bs-methods label { flex: 1 1 0; min-width: 64px; min-height: 40px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid rgb(255 255 255 / 30%); border-radius: 8px; font-weight: 600; cursor: pointer; }
     .bs-methods label.on { background: #fff; color: var(--ink-primary, #171933); }
     .bs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: .85rem; }
     .bs-cash { display: flex; align-items: center; gap: 6px; }
     .bs-cash input { width: 90px; min-height: 36px; padding: 0 8px; border: 0; border-radius: 8px; font: inherit; text-align: right; }
+    .bs-cash .bs-tip { width: 64px; }
+    .bs-note { flex: 1 1 100%; } .bs-note input { flex: 1; min-width: 0; text-align: left; }
     .bs-print { display: flex; align-items: center; gap: 6px; min-height: 36px; margin-left: auto; }
   `],
 })
@@ -98,9 +115,13 @@ export class BillSummaryComponent implements OnInit {
   private readonly prefs = signal<PaymentPreferences | null>(null);
   private readonly dues = signal(false);
   readonly methods = computed(() => enabledPayMethods(this.prefs(), this.dues()));
+  readonly noteMax = NOTE_MAX;
+  readonly tips = computed(() => tipsOffered(this.prefs()));
+  /** The tip in paise, or null when what was typed is not an amount. */
+  readonly tipMinor = computed(() => this.choice().method === 'due' ? 0 : tipMinorOf(this.choice().tip));
   readonly change = computed(() => {
     const cash = this.choice().received.trim() ? rupeesToMinor(this.choice().received) : null;
-    return cash === null || !this.quote() || !this.totalMinor() ? null : cash - this.totalMinor();
+    return cash === null || !this.quote() || !this.totalMinor() ? null : cash - this.totalMinor() - (this.tipMinor() ?? 0);
   });
   private readonly desk = new CashDesk();
   readonly print = this.desk.printOnSettle;
@@ -137,8 +158,10 @@ export class BillSummaryComponent implements OnInit {
     try { this.dues.set((await this.rules.get())?.duesEnabled === true); } catch { /* no Due button */ }
   }
 
-  label(m: PayMethod) { return m === 'cash' ? 'Cash' : m === 'upi' ? 'UPI' : m === 'card' ? 'Card' : 'Due'; }
+  label(m: PayMethod) { return m === 'cash' ? 'Cash' : m === 'upi' ? 'UPI' : m === 'card' ? 'Card' : m === 'other' ? 'Other' : 'Due'; }
   pick(method: PayMethod) { this.choice.update(c => ({ ...c, method })); }
   receive(received: string) { this.choice.update(c => ({ ...c, received })); }
+  tipTyped(tip: string) { this.choice.update(c => ({ ...c, tip })); }
+  describe(note: string) { this.choice.update(c => ({ ...c, note })); }
   setPrint(on: boolean) { this.desk.setPrintOnSettle(on); }
 }

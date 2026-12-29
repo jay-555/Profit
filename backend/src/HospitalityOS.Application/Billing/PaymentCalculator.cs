@@ -1,8 +1,11 @@
 namespace HospitalityOS.Application.Billing;
 
-/// <summary>Due (appended last, so stored numbers keep their meaning) is the part of a bill left owing by the table's customer.</summary>
-public enum PaymentMethod { Cash, Upi, DebitCard, CreditCard, Due, BankTransfer, Card, NetBanking, Wallet, OtherGateway }
-public sealed record PaymentPreferences(bool Cash, bool Upi, bool DebitCard, bool CreditCard, bool Due = false, bool Verified = false);
+/// <summary>
+/// Due is the part of a bill left owing by the table's customer. Other is anything else staff name in a note, such as a voucher.
+/// New methods go last, so the numbers the screens read keep their meaning.
+/// </summary>
+public enum PaymentMethod { Cash, Upi, DebitCard, CreditCard, Due, BankTransfer, Card, NetBanking, Wallet, OtherGateway, Other }
+public sealed record PaymentPreferences(bool Cash, bool Upi, bool DebitCard, bool CreditCard, bool Due = false, bool Verified = false, bool Other = false);
 public sealed record PaymentAmounts(long AmountMinor, long? CashTenderedMinor, long ChangeMinor, long RemainingMinor);
 
 public static class PaymentCalculator
@@ -37,9 +40,13 @@ public static class PaymentCalculator
         return tender with { RemainingMinor = totalMinor - paidMinor - amountMinor };
     }
 
+    private static bool TakesTip(PaymentMethod method) => method is PaymentMethod.Cash or PaymentMethod.Upi
+        or PaymentMethod.DebitCard or PaymentMethod.CreditCard or PaymentMethod.Other;
+
     /// <summary>
     /// A cash payment may keep part of the change as a tip: the cash received must cover amount + tip, and the change
-    /// returned is what is left. The tip is never part of the amount, so the bill's ledger is unchanged by it.
+    /// returned is what is left. UPI, card and other payments can carry a tip on top of the amount.
+    /// The tip is never part of the amount, so the bill's ledger is unchanged by it.
     /// </summary>
     public static PaymentAmounts Calculate(long totalMinor, long paidMinor, PaymentMethod method,
         long amountMinor, long? cashTenderedMinor, PaymentPreferences preferences, long tipMinor = 0)
@@ -60,6 +67,7 @@ public static class PaymentCalculator
             PaymentMethod.DebitCard => preferences.DebitCard,
             PaymentMethod.CreditCard => preferences.CreditCard,
             PaymentMethod.Due => preferences.Due,
+            PaymentMethod.Other => preferences.Other,
             PaymentMethod.BankTransfer or PaymentMethod.Card or PaymentMethod.NetBanking or
                 PaymentMethod.Wallet or PaymentMethod.OtherGateway => preferences.Verified,
             _ => false
@@ -67,8 +75,8 @@ public static class PaymentCalculator
         if (!enabled) throw new ArgumentException("Payment method is invalid or disabled.");
 
         var remaining = checked(outstanding - amountMinor);
-        if (tipMinor < 0 || tipMinor > max || (tipMinor > 0 && method != PaymentMethod.Cash))
-            throw new ArgumentException("Only a cash payment can keep a tip, and the tip cannot be negative.");
+        if (tipMinor < 0 || tipMinor > max || (tipMinor > 0 && !TakesTip(method)))
+            throw new ArgumentException("This payment method cannot carry a tip, or the tip is out of range.");
         if (method == PaymentMethod.Cash)
         {
             if (cashTenderedMinor is not long tender || tender > max || tender < checked(amountMinor + tipMinor))

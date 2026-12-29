@@ -87,8 +87,8 @@ public sealed partial class BillingRepository : ISessionSettlementRepository
             if (input.AmountMinor > 0)
             {
                 var request = new RecordPaymentRequest(input.BillId, input.PaymentOperationId, version,
-                    PaymentMethod.Cash, input.AmountMinor, input.CashTenderedMinor);
-                var payment = await RecordInAsync(c, tx, scope, request, PaymentHash(scope, request, input.TipMinor), ct, input.TipMinor);
+                    PaymentMethod.Cash, input.AmountMinor, input.CashTenderedMinor, input.TipMinor);
+                var payment = await RecordInAsync(c, tx, scope, request, PaymentHash(scope, request), ct);
                 if (payment.Data is not { } recorded)
                     return new(payment.Outcome, ErrorCode: payment.ErrorCode);
                 cash = recorded; version = recorded.ResultingBillVersion;
@@ -105,7 +105,7 @@ public sealed partial class BillingRepository : ISessionSettlementRepository
                     return new(BillingOutcome.Conflict, ErrorCode: "customer_required_for_due");
                 var request = new RecordPaymentRequest(input.BillId, cash is null ? input.PaymentOperationId : input.DueOperationId!.Value,
                     version, PaymentMethod.Due, input.DueMinor, null);
-                var payment = await RecordInAsync(c, tx, scope, request, PaymentHash(scope, request), ct, 0, customer);
+                var payment = await RecordInAsync(c, tx, scope, request, PaymentHash(scope, request), ct, customer);
                 if (payment.Data is not { } recorded)
                     return new(payment.Outcome, ErrorCode: payment.ErrorCode);
                 due = recorded;

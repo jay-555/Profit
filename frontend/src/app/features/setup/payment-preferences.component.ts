@@ -16,6 +16,9 @@ export class PaymentPreferencesComponent implements OnInit {
     { key: 'debitCard', label: 'Debit card', note: 'Debit card payments.' },
     { key: 'creditCard', label: 'Credit card', note: 'Credit card payments.' }
   ] as const;
+  /** Shown once the server can keep Other payments. It cannot be the only one left on. */
+  readonly other = { key: 'other', label: 'Other', note: 'Wallets, meal cards and vouchers. Staff type what it was.' } as const;
+  readonly shown = computed(() => typeof this.draft()?.other === 'boolean' ? [...this.methods, this.other] : this.methods);
   readonly saved = signal<PaymentPreferences | null>(null);
   readonly draft = signal<PaymentPreferences | null>(null);
   readonly loading = signal(false);
@@ -23,7 +26,7 @@ export class PaymentPreferencesComponent implements OnInit {
   readonly error = signal<string | null>(null);
   readonly success = signal(false);
   readonly valid = computed(() => this.methods.some(method => this.draft()?.[method.key]));
-  readonly dirty = computed(() => this.methods.some(method => this.saved()?.[method.key] !== this.draft()?.[method.key]));
+  readonly dirty = computed(() => this.shown().some(method => this.saved()?.[method.key] !== this.draft()?.[method.key]));
 
   ngOnInit(): void { void this.load(); }
   async load(): Promise<void> {

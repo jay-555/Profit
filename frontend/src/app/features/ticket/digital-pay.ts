@@ -2,10 +2,10 @@ import { computed, signal } from '@angular/core';
 import { PaymentPreferences } from '../../core/tenant/payment-preferences.service';
 import { CashLedger, rupeesToMinor, validCashLedger } from './bill-settle';
 
-/** Card and UPI methods recorded on the bill. Debit and credit stay distinct on the ledger. */
-export const DIGITAL_METHODS = ['upi', 'debit_card', 'credit_card'] as const;
+/** Methods confirmed outside this app and recorded on the bill. Debit and credit stay distinct on the ledger. */
+export const DIGITAL_METHODS = ['upi', 'debit_card', 'credit_card', 'other'] as const;
 export type DigitalMethod = typeof DIGITAL_METHODS[number];
-export type PayMethod = 'cash' | 'card' | 'upi' | 'due';
+export type PayMethod = 'cash' | 'card' | 'upi' | 'other' | 'due';
 
 export interface DigitalAttempt {
   operationId: string;
@@ -13,18 +13,38 @@ export interface DigitalAttempt {
   method: DigitalMethod;
   amountMinor: number;
   cashTenderedMinor: null;
+  /** Charged on top of the amount; it never pays the bill. */
+  tipMinor?: number;
+  /** What an Other payment was, such as "Paytm wallet". */
+  note?: string;
 }
 
 export type DigitalOutcome =
-  | { kind: 'recorded'; ledger: CashLedger }
+  | { kind: 'recorded'; ledger: CashLedger; tipMinor: number }
   | { kind: 'refused' } | { kind: 'unknown' } | { kind: 'storage' } | { kind: 'invalid' };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const minorAmount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 100000000000;
 
+/** The longest note the server keeps for an Other payment. */
+export const NOTE_MAX = 40;
+/** What an Other payment was, trimmed, or null when it is missing or too long. */
+export function payNote(text: string | null | undefined): string | null {
+  const note = (text ?? '').trim();
+  return note && note.length <= NOTE_MAX ? note : null;
+}
+/** The tip typed in rupees as paise: 0 when empty, null when it is not an amount. */
+export function tipMinorOf(text: string | null | undefined): number | null {
+  return (text ?? '').trim() ? rupeesToMinor(text!) : 0;
+}
+/** Tips on card, UPI and Other need the same server update as Other itself. */
+export function tipsOffered(prefs: PaymentPreferences | null): boolean { return typeof prefs?.other === 'boolean'; }
+
 export function validDigitalAttempt(a: DigitalAttempt | null): a is DigitalAttempt {
   return !!a && UUID.test(a.operationId) && Number.isSafeInteger(a.expectedVersion) && a.expectedVersion >= 0
-    && DIGITAL_METHODS.includes(a.method) && minorAmount(a.amountMinor) && a.amountMinor > 0 && a.cashTenderedMinor === null;
+    && DIGITAL_METHODS.includes(a.method) && minorAmount(a.amountMinor) && a.amountMinor > 0 && a.cashTenderedMinor === null
+    && (a.tipMinor === undefined || minorAmount(a.tipMinor))
+    && (a.method === 'other' ? !!a.note && payNote(a.note) === a.note : a.note === undefined);
 }
 
 export function cardMethods(prefs: PaymentPreferences | null): Array<'debit_card' | 'credit_card'> {
@@ -37,6 +57,7 @@ export function enabledPayMethods(prefs: PaymentPreferences | null, dues: boolea
   if (!prefs || prefs.cash) methods.push('cash');
   if (cardMethods(prefs).length) methods.push('card');
   if (prefs?.upi) methods.push('upi');
+  if (prefs?.other === true) methods.push('other');
   if (dues) methods.push('due');
   return methods;
 }
@@ -47,12 +68,16 @@ function refusedStatus(e: unknown): boolean {
 }
 
 /**
- * Amount, optional reference and retry id for a UPI or card payment. The attempt is saved under the same key as cash
+ * Amount, optional tip and reference, and retry id for a UPI, card or Other payment. The attempt is saved under the same key as cash
  * and the payment panel, so a lost response is finished with the same operation id and is never recorded twice.
  */
 export class DigitalDesk {
   readonly amount = signal('');
   readonly reference = signal('');
+  /** Rupees charged on top as a tip. */
+  readonly tip = signal('');
+  /** What an Other payment was. */
+  readonly note = signal('');
   readonly recovery = signal<DigitalAttempt | null>(null);
   readonly ledger = signal<CashLedger | null>(null);
 
@@ -72,7 +97,15 @@ export class DigitalDesk {
     const amount = this.amountMinor();
     return amount === null ? null : this.remainingMinor() - amount;
   });
-  readonly ready = computed(() => !!this.recovery() || this.amountMinor() !== null);
+  readonly tipText = computed(() => { const a = this.recovery(); return a ? (a.tipMinor ? (a.tipMinor / 100).toFixed(2) : '') : this.tip(); });
+  readonly tipMinor = computed(() => this.recovery() ? this.recovery()!.tipMinor ?? 0 : tipMinorOf(this.tip()));
+  readonly noteText = computed(() => this.recovery()?.note ?? this.note());
+  /** What the guest is charged: the amount and the tip. */
+  readonly chargeMinor = computed(() => {
+    const amount = this.amountMinor(), tip = this.tipMinor();
+    return amount === null || tip === null ? null : amount + tip;
+  });
+  readonly ready = computed(() => !!this.recovery() || this.chargeMinor() !== null);
 
   prefill(remainingMinor: number) {
     if (this.recovery()) return;
@@ -114,14 +147,16 @@ export class DigitalDesk {
     if (!validCashLedger(ledger, current.billId)) throw new Error('ledger');
     this.ledger.set(ledger);
     if (!ledger.payments.some(p => p.operationId === attempt.operationId)) return { kind: 'unknown' };
-    this.forget(key); this.amount.set(''); this.reference.set('');
-    return { kind: 'recorded', ledger };
+    this.forget(key); this.amount.set(''); this.reference.set(''); this.tip.set(''); this.note.set('');
+    return { kind: 'recorded', ledger, tipMinor: attempt.tipMinor ?? 0 };
   }
 
   private newAttempt(current: CashLedger, method: DigitalMethod): DigitalAttempt {
+    const tip = this.tipMinor() ?? -1;
     return {
       operationId: crypto.randomUUID(), expectedVersion: current.version, method,
       amountMinor: this.amountMinor() ?? -1, cashTenderedMinor: null,
+      ...(tip ? { tipMinor: tip } : {}), ...(method === 'other' ? { note: payNote(this.note()) ?? '' } : {}),
     };
   }
 }
