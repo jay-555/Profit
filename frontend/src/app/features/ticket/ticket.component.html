@@ -26,6 +26,9 @@
     } @else if (waiterName()) {
       <span class="tk-waiter-name">Waiter {{ waiterName() }}</span>
     }
+    @if (newOrder() && held().length) {
+      <button type="button" class="tk-held" (click)="heldListOpen.set(true)">Held {{ held().length }}</button>
+    }
     <button type="button" class="tk-quiet" (click)="reload()" [disabled]="store.loading() || menuLoading()">Refresh</button>
   </header>
 
@@ -245,17 +248,26 @@
       <footer class="tk-foot">
         <div class="tk-total"><span>Total</span><strong>{{ grandTotal() | currency:'INR':'symbol':'1.2-2' }}</strong></div>
         <div class="tk-actions">
-          @if (canSend()) {
+          @if (canSend() && !settling()) {
+            @if (newOrder() && store.cart().lines.length) { <button type="button" class="tk-hold" data-action="hold" [disabled]="store.locked() || starting()" (click)="hold()">Hold</button> }
             <button type="button" [disabled]="!readyToSend()" (click)="send(false)">KOT</button>
             <button type="button" class="tk-primary" [disabled]="!readyToSend()" (click)="send(true)">
               {{ starting() || store.sendState() === 'sending' ? 'Sending…' : 'KOT & Print' }}
             </button>
           }
         </div>
-        @if (canBill() && !newOrder()) {
+        @if (settling() && scope(); as sc) {
+          <section class="tk-settle" aria-label="Settle and save">
+            <div class="tk-settle-head"><strong>Settle &amp; Save</strong><button type="button" class="tk-quiet" (click)="closeSettle()">Close ✕</button></div>
+            <app-table-bill #settleBill [quick]="true" [settle]="true" [scope]="sc" [session]="session()" [liveRevision]="billRevision()" [pendingItems]="settlePending()"
+              [tableId]="table()?.tableId ?? null" [takeaway]="!table() && !!takeaway()" [delivery]="!table() && !!delivery()"
+              (more)="moreFromSettle()" (settled)="onBillSettled()" (leave)="returnAfterSettle()" />
+          </section>
+        }
+        @if (canBill() && !newOrder() && !settling()) {
           <div class="tk-actions">
             @if (canPrintBill()) { <button type="button" class="tk-bill" data-action="print-bill" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="openPrint()">Print bill</button> }
-            @if (canSettleBill()) { <button type="button" class="tk-bill" data-action="quick-settle" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="openPrint(true)">Settle</button> }
+            @if (canSettleBill()) { <button type="button" class="tk-bill" data-action="quick-settle" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="openSettle()" [attr.aria-expanded]="settleOpen()">Settle &amp; Save</button> }
             <button type="button" class="tk-bill" [disabled]="store.locked() || !store.ticket()?.sessionOpen" (click)="billOpen.set(true)">Bill</button>
           </div>
         }
@@ -270,9 +282,22 @@
   }
 </section>
 
+<app-modal [open]="heldListOpen()" heading="Held orders" (closed)="heldListOpen.set(false)">
+  <ul class="tk-held-list">
+    @for (h of held(); track h.id) {
+      <li>
+        <div><strong>{{ heldPlace(h) }}</strong><small>{{ h.at | date:'shortTime' }} · {{ heldCount(h) }} {{ heldCount(h) === 1 ? 'item' : 'items' }} · {{ heldTotal(h) | currency:'INR':'symbol':'1.0-2' }}</small></div>
+        <button type="button" class="tk-bill" (click)="resume(h)">Resume</button>
+        <button type="button" class="tk-quiet" (click)="discardHeld(h)">Discard</button>
+      </li>
+    }
+  </ul>
+  <p class="tk-muted">Held orders stay on this device. Nothing reaches the kitchen until you resume one and send it.</p>
+</app-modal>
+
 <app-modal [open]="billOpen()" [heading]="'Bill · ' + title() + (subtitle() ? ' · ' + subtitle() : '')" size="wide" (closed)="closeBillDialog()">
   @if (billOpen() && scope(); as sc) {
-    <app-table-bill [scope]="sc" [liveRevision]="billRevision()" [session]="session()" [pendingItems]="store.cart().lines.length"
+    <app-table-bill #dialogBill [scope]="sc" [liveRevision]="billRevision()" [session]="session()" [pendingItems]="store.cart().lines.length"
       [tableId]="table()?.tableId ?? null" [takeaway]="!table() && !!takeaway()" [delivery]="!table() && !!delivery()" [startCoupon]="pendingCoupon()"
       (settled)="onBillSettled()" (leave)="returnAfterSettle()" />
   }

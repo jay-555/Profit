@@ -123,6 +123,19 @@ export class TicketStore {
     saveCart(this.storage, from, emptyCart());
     return true;
   }
+  /** Takes the dishes off a new order, to hold them. Null when this is not a new order, or a send is under way. */
+  takeNew(): Cart | null {
+    if (!this.scope || this.locked() || this.session || this.table) return null;
+    const cart = this.cart();
+    this.setCart(emptyCart());
+    return cart;
+  }
+  /** Puts a held order's dishes back on the new order. */
+  putNew(cart: Cart): boolean {
+    if (!this.scope || this.locked() || this.session || this.table) return false;
+    this.setCart({ ...cart, roundId: null });
+    return true;
+  }
   private setCart(next: Cart): void {
     // A refusal message belongs to the items that were refused; once staff change them it is out of date.
     if (this.sendState() === 'idle' && this.cart() !== next && this.refusal()) { this.error.set(''); this.refusal.set(''); }

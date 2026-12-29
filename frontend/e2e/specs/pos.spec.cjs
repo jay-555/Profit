@@ -351,8 +351,8 @@ test('settles an unprinted order in cash and shows the change',async({context,pa
  await page.setViewportSize({width:360,height:800});
  await page.goto('/ticket/session/'+f.session+'?outlet='+f.outlets[0].id);
  await page.getByRole('button',{name:/View order/}).click();
- await page.getByRole('button',{name:'Settle',exact:true}).click();
- const bill=page.getByRole('dialog',{name:/Bill/});
+ await page.getByRole('button',{name:'Settle & Save'}).click();
+ const bill=page.getByRole('region',{name:'Settle and save'});
  await bill.getByLabel('Cash received (₹)').fill('200');
  await expect(bill).toContainText('Change to return ₹68.74');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
@@ -398,4 +398,20 @@ test('a new order keeps the POS header above the order screen',async({context,pa
  await expect(page).toHaveURL(/mode=bills/);
  await expect(page.getByRole('group',{name:'Other order views'}).getByRole('button',{name:'Takeaway tokens'})).toBeVisible();
  await expect(page.getByRole('button',{name:'+ New order'})).toBeVisible();
+});
+test('holds a new order on the device and resumes it',async({context,page})=>{
+ const f=await installOrders(context);
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await page.getByRole('button',{name:'Hold'}).click();
+ await expect(page.locator('.tk-line').filter({hasText:'Paneer'})).toHaveCount(0);
+ await page.reload();
+ await page.getByRole('button',{name:'Held 1'}).click();
+ const held=page.getByRole('dialog',{name:'Held orders'});
+ await expect(held).toContainText('₹125');
+ await held.getByRole('button',{name:'Resume'}).click();
+ await expect(page.locator('.tk-total')).toContainText('₹125');
+ await expect(page.getByRole('button',{name:'Held 1'})).toHaveCount(0);
+ expect(f.dispatchAttempts).toHaveLength(0);
 });
