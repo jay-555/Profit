@@ -166,6 +166,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
     <ng-template #payBlock let-amount>
       @if (askingCustomer()) {
         <div class="tb-option" role="group" aria-label="Customer who will pay later">
+          <button type="button" class="tb-link tb-back" [disabled]="busy() || paying()" (click)="askingCustomer.set(false); message.set('')">‹ Other payments</button>
           <p class="tb-muted">Due Amount is kept against a customer. Add who will pay.</p>
           <label class="tb-field">Mobile number
             <input data-due-phone type="tel" inputmode="tel" autocomplete="off" maxlength="40" placeholder="10-digit mobile" [value]="duePhone()" [disabled]="busy() || paying()"
@@ -176,11 +177,10 @@ export const BILL_BLOCKERS: Record<string, string> = {
               (input)="dueName.set($any($event.target).value)" (keydown.enter)="$event.preventDefault(); payLater()" />
           </label>
           <button type="button" class="tb-btn tb-primary" data-action="pay-later" [disabled]="busy() || paying() || !dueCustomer()" (click)="payLater()">Settle {{ amount / 100 | currency:'INR' }} as due</button>
-          <button type="button" class="tb-link" [disabled]="busy() || paying()" (click)="askingCustomer.set(false); message.set('')">Back to payment types</button>
         </div>
       } @else {
         @if (quickMethods().length) {
-          <app-quick-settle [amountMinor]="amount" [methods]="quickMethods()" [debit]="debitEnabled()" [credit]="creditEnabled()" [checks]="!!payPrefs()?.available" [busy]="busy() || paying()"
+          <app-quick-settle [amountMinor]="amount" [methods]="quickMethods()" [debit]="debitEnabled()" [credit]="creditEnabled()" [busy]="busy() || paying()"
             [tips]="tipsOnTop()" [printReceipt]="cash.printOnSettle()" (printReceiptChange)="cash.setPrintOnSettle($event)" (pay)="quickPay($event)" />
         }
         @if (otherWays()) { <button type="button" class="tb-link" data-action="other-pay" [disabled]="busy() || paying()" (click)="otherPay.set(true); more.emit()">Bank transfer or online payment</button> }
@@ -207,6 +207,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
               @if (view()?.complimentary) { <strong>Free bill</strong><span>Nothing to collect</span> }
               @else { <strong>Paid @if (paidTotal() !== null) { {{ paidTotal()! / 100 | currency:'INR' }} }</strong> }
               @if (lastTip()) { <span>Tip {{ lastTip() / 100 | currency:'INR' }}</span> }
+              @if (lastReceived()) { <span>Cash received {{ lastReceived() / 100 | currency:'INR' }}</span> }
               @if (lastChange()) { <span>Change to return {{ lastChange()! / 100 | currency:'INR' }}</span> }
               @if (lastDue()) { <span class="tb-owed">Due Amount {{ lastDue() / 100 | currency:'INR' }} from the customer</span> }
               @if (view()?.billNumber; as no) { <span>Bill {{ no }}</span> }
@@ -547,6 +548,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
     .tb-primary { background: var(--accent-primary, #3B3FB0); color: #fff; border-color: transparent; min-height: 56px; font-size: 1.1rem; }
     .tb-btn:disabled { opacity: .55; cursor: not-allowed; }
     .tb-link { background: none; border: 0; padding: 4px 0; font: inherit; color: var(--accent-primary, #3B3FB0); text-decoration: underline; cursor: pointer; justify-self: start; }
+    .tb-back { min-height: 44px; text-decoration: none; font-weight: 600; }
     .tb-tag { display: grid; gap: 8px; border: 1px solid var(--border-subtle, #E3E5EF); border-radius: 12px; background: #fff; padding: 8px 12px; font-weight: 600; }
     .tb-more summary { cursor: pointer; color: var(--ink-secondary, #5E6480); }
     .tb-more app-bill-correction { display: block; margin-top: 8px; }
@@ -708,7 +710,7 @@ export class TableBillComponent implements OnInit {
     const methods = enabledPayMethods(prefs, this.duesAllowed());
     return prefs?.available ? methods.filter(m => m !== 'upi' && m !== 'card' && m !== 'other') : methods;
   });
-  /** One tap each in the payment dialog. Where UPI and cards are checked with the merchant they ask for its reference first, and Other is not taken. */
+  /** One tap each in the payment dialog. Where UPI and cards are held and checked, Other is not taken. */
   readonly quickMethods = computed(() => enabledPayMethods(this.payPrefs(), this.duesAllowed()).filter(m => m !== 'other' || !this.payPrefs()?.available));
   readonly otherWays = computed(() => { const p = this.payPrefs(); return !!p?.available && !!(p.policy?.bankTransfer || p.policy?.online); });
   /** Due Amount was chosen and nobody is on the order yet. */
@@ -741,6 +743,8 @@ export class TableBillComponent implements OnInit {
   readonly receiptNote = signal('');
   readonly freeNote = signal('');
   readonly lastChange = signal<number | null>(null);
+  /** Cash handed over, when it was more than the bill. */
+  readonly lastReceived = signal(0);
   readonly lastTip = signal(0);
   readonly lastDue = signal(0);
   readonly paidTotal = signal<number | null>(null);
@@ -1284,10 +1288,11 @@ export class TableBillComponent implements OnInit {
       if (!this.alive || this.stage() !== 'pay' || !this.ledger()) return;
       if (this.dueMinor() !== due) { this.message.set('The amount to collect changed. Check it, then choose again.'); return; }
       this.splitCount.set(1);
+      this.lastReceived.set(payment.method === 'cash' ? payment.receivedMinor ?? 0 : 0);
       const receipt = target;
       if ((payment.method === 'upi' || payment.method === 'card') && this.payPrefs()?.available) {
         target = null;
-        await this.recordChecked(payment.method === 'card' ? payment.card : 'upi', payment.reference ?? '', part ?? due, receipt);
+        await this.recordChecked(payment.method === 'card' ? payment.card : 'upi', part ?? due, receipt);
         return;
       }
       this.choosePay(payment.method);
@@ -1321,12 +1326,13 @@ export class TableBillComponent implements OnInit {
   /** The hold for a checked payment, kept until the server answers so tapping again never holds the money twice. */
   private checkedOp: { id: string; key: string } | null = null;
   /**
-   * UPI or card at an outlet that checks payments: holds the amount, then confirms it with the reference staff copied from the
-   * merchant. If only the first step lands, the amount stays on hold and the dialog says to check it instead of collecting again.
+   * UPI or card at an outlet with payment checks: holds the amount, then records it on the word of the person who took it. No
+   * reference is asked for, so none is sent and no merchant check is claimed. If only the first step lands, the amount stays on
+   * hold and the dialog says to check it instead of collecting again.
    */
-  private async recordChecked(method: 'upi' | 'debit_card' | 'credit_card', reference: string, amountMinor: number, target: PrintTarget | null) {
+  private async recordChecked(method: 'upi' | 'debit_card' | 'credit_card', amountMinor: number, target: PrintTarget | null) {
     const billId = this.billId(), start = this.ledger();
-    if (!billId || !start || !reference || this.busy()) { this.printer.close(target); return; }
+    if (!billId || !start || this.busy()) { this.printer.close(target); return; }
     this.busy.set(true); this.receiptNote.set('');
     let step: 'hold' | 'confirm' | 'close' = 'hold';
     try {
@@ -1335,7 +1341,7 @@ export class TableBillComponent implements OnInit {
       const url = this.billUrl(billId, 'payment-attempts');
       const held = await firstValueFrom(this.http.post<{ id: string }>(url, { operationId: this.checkedOp.id, expectedVersion: start.version, amountMinor, method }, this.options).pipe(timeout(20000)));
       step = 'confirm';
-      await firstValueFrom(this.http.post(url + '/' + encodeURIComponent(held.id) + '/confirm', { reference, merchantConfirmed: true }, this.options).pipe(timeout(20000)));
+      await firstValueFrom(this.http.post(url + '/' + encodeURIComponent(held.id) + '/confirm', { reference: null, merchantConfirmed: false }, this.options).pipe(timeout(20000)));
       this.checkedOp = null;
       const ledger = await firstValueFrom(this.http.get<CashLedger>(this.billUrl(billId, 'payments'), this.options).pipe(timeout(15000)));
       if (!this.alive) { this.printer.close(target); return; }
@@ -1353,7 +1359,7 @@ export class TableBillComponent implements OnInit {
       await this.reloadLedger(billId);
       if (!this.alive) return;
       this.message.set(step === 'close' ? 'The payment is recorded, but the bill could not be closed. Tap Close bill to try again. Do not collect again.'
-        : step === 'confirm' && refused ? 'This reference was not accepted. It may already be used on another bill. The amount is on hold until it is checked.'
+        : step === 'confirm' && refused ? 'The server did not finish recording this payment. The amount is on hold until it is checked. Do not collect it again.'
         : refused ? 'The server did not record this payment. Check the amount and try again.'
         : 'No answer from the server. Check the balance below before collecting anything again.');
     } finally { if (this.alive) this.busy.set(false); }

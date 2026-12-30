@@ -26,7 +26,24 @@ public sealed record StartPayment(Guid OperationId, long ExpectedVersion, long A
         && CustomerPhone[0] is >= '6' and <= '9' && CustomerPhone.All(char.IsAsciiDigit);
 }
 public sealed record CashfreeBinding(string Merchant, string Auth);
-public sealed record VerifyPayment(string Reference, bool MerchantConfirmed);
+/// <summary>
+/// How a held payment is closed. With a reference, staff say they found it with the merchant. A UPI or card payment may also be
+/// recorded without one, on the word of the person who took it; it then has no reference and never claims a merchant check.
+/// </summary>
+public sealed record VerifyPayment(string? Reference, bool MerchantConfirmed)
+{
+    public string? CleanReference => Reference?.Trim().ToUpperInvariant();
+
+    public bool Valid(bool reject)
+    {
+        if (CleanReference is not { } reference) return !reject && !MerchantConfirmed;
+        return reference.Length is >= 5 and <= 64 &&
+            (reject || (MerchantConfirmed && reference.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '/')));
+    }
+
+    /// <summary>A bank transfer is only known from its reference, so it always needs one.</summary>
+    public static bool MayOmitReference(string method) => method is "upi" or "debit_card" or "credit_card";
+}
 
 public static class PaymentReservation
 {

@@ -211,12 +211,9 @@ public sealed partial class BillingRepository
     public Task<BillingResult<object>> VerifyManualAsync(BillingScope s,Guid bill,Guid id,VerifyPayment input,bool reject,CancellationToken ct)
         => WithRequestScope<object>(s,[..CollectAccess,Permissions.BillingSettle],IsolationLevel.ReadCommitted,async tx =>
         {
-            var reference=input.Reference?.Trim().ToUpperInvariant();
-            if(reference is null || reference.Length is < 5 or > 64 ||
-                (!reject && (!input.MerchantConfirmed || !reference.All(ch=>char.IsAsciiLetterOrDigit(ch) || ch is '-' or '/'))))
-                return new(BillingOutcome.Invalid);
+            if(!input.Valid(reject)) return new(BillingOutcome.Invalid);
             await LiveDiningRepository.LockOutlet(tx.Connection!,tx,s.TenantId,s.OutletId,s.ActorId,ct);
-            return await ResolveAsync(tx,s,bill,id,reference,reject,null,ct);
+            return await ResolveAsync(tx,s,bill,id,input.CleanReference,reject,null,ct);
         },ct);
 
     // Internal worker only. Scope, method and reference come from a verified merchant capture.
@@ -231,7 +228,7 @@ public sealed partial class BillingRepository
     }
 
     private static async Task<BillingResult<object>> ResolveAsync(NpgsqlTransaction tx,BillingScope s,Guid bill,Guid id,
-        string reference,bool reject,PaymentMethod? captured,CancellationToken ct)
+        string? reference,bool reject,PaymentMethod? captured,CancellationToken ct)
     {
         await using var find=ScopedCommand(tx,s,"SELECT "+AttemptColumns+",reference FROM public.restaurant_payment_attempts "+
             "WHERE id=@id AND tenant_id=@tenant AND outlet_id=@outlet AND bill_id=@bill FOR UPDATE");
@@ -244,7 +241,8 @@ public sealed partial class BillingRepository
             if(!await reader.ReadAsync(ct)) return new(BillingOutcome.NotFound);
             item=Attempt(reader);
             if((item.Method=="gateway")!=captured.HasValue) return new(BillingOutcome.Forbidden);
-            if(item.Status==state && reader.GetString(12)==reference) return new(BillingOutcome.Success,new {state});
+            if(reference is null && !VerifyPayment.MayOmitReference(item.Method)) return new(BillingOutcome.Invalid);
+            if(item.Status==state && (reader.IsDBNull(12)?null:reader.GetString(12))==reference) return new(BillingOutcome.Success,new {state});
             if(item.Status!="pending") return new(BillingOutcome.Conflict);
         }
         if(!reject)
@@ -270,9 +268,9 @@ public sealed partial class BillingRepository
         finish.Parameters.AddWithValue("id",id);
         finish.Parameters.AddWithValue("status",state);
         finish.Parameters.AddWithValue("actor",s.ActorId);
-        finish.Parameters.AddWithValue("ref",reference);
+        finish.Parameters.AddWithValue("ref",NpgsqlTypes.NpgsqlDbType.Text,(object?)reference??DBNull.Value);
         if(await finish.ExecuteNonQueryAsync(ct)!=1) return new(BillingOutcome.Conflict);
-        await AuditPaymentAsync(tx,s,captured.HasValue?"gateway_captured":state,id,ct);
+        await AuditPaymentAsync(tx,s,captured.HasValue?"gateway_captured":reference is null?"confirmed_without_reference":state,id,ct);
         return new(BillingOutcome.Created,new {state});
     }
 }

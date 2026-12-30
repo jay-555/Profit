@@ -353,13 +353,14 @@ test('settles an unprinted order in cash and shows the change',async({context,pa
  await page.getByRole('button',{name:/View order/}).click();
  await page.getByRole('button',{name:/^Settle/}).click();
  const bill=page.getByRole('dialog',{name:/Bill/});
- await bill.getByLabel('Amount received (₹)').fill('200');
- await expect(bill).toContainText('Change to return ₹68.74');
+ await bill.getByLabel('Received (₹)').fill('200');
+ await expect(bill.locator('[data-return]')).toHaveText('₹68.74');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
  expect(f.billAttempts).toHaveLength(0);
  await bill.getByRole('button',{name:'Cash',exact:true}).click();
  await expect(bill).toContainText('Paid ₹131.26');
- await expect(bill).toContainText('₹68.74');
+ await expect(bill).toContainText('Cash received ₹200.00');
+ await expect(bill).toContainText('Change to return ₹68.74');
  await bill.getByRole('button',{name:/^Done/}).click();
  await expect(page).toHaveURL(/\/live-tables/);
  expect(f.billAttempts).toHaveLength(1);
@@ -501,6 +502,7 @@ test('an Other payment with a tip is named, then taken in one tap',async({contex
  await page.screenshot({path:test.info().outputPath('stage5-1-other.png'),animations:'disabled'});
  // Nothing says what the payment is yet, so nothing is billed or charged.
  await panel.locator('[data-pay="other"]').click();
+ await expect(panel.getByRole('button',{name:'Other payments'})).toBeVisible();
  expect(f.billAttempts).toHaveLength(0);
  await expect(panel.locator('[data-pay="other-confirm"]')).toContainText('Take ₹151.26');
  await expect(panel.locator('[data-pay="other-confirm"]')).toBeDisabled();
@@ -515,7 +517,7 @@ test('an Other payment with a tip is named, then taken in one tap',async({contex
  await page.setViewportSize({width:360,height:800});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
 });
-test('a UPI payment checked with the merchant asks for its reference and closes the bill',async({context,page})=>{
+test('UPI closes the bill in one tap at an outlet with payment checks',async({context,page})=>{
  const f=await installOrders(context,{sessionBilling:true,freesTable:true});
  await quoteRoute(context);
  const steps=[];let recorded=false;
@@ -530,14 +532,8 @@ test('a UPI payment checked with the merchant asks for its reference and closes 
  const panel=page.locator('.tb-quick');
  await expect(panel.locator('[data-pay="other"]')).toHaveCount(0);
  await panel.locator('[data-pay="upi"]').click();
- await expect(panel).toContainText("A guest's screenshot is not enough.");
- await expect(panel.locator('[data-pay="checked"]')).toBeDisabled();
- expect(f.billAttempts).toHaveLength(0);
- await panel.locator('[data-reference]').fill('436788901234');
- await page.screenshot({path:test.info().outputPath('checked-upi.png'),animations:'disabled'});
- await panel.locator('[data-pay="checked"]').click();
  await expect(panel).toContainText('Paid ₹131.26');
- expect(steps).toEqual([['hold',expect.objectContaining({method:'upi',amountMinor:13126})],['confirm',{reference:'436788901234',merchantConfirmed:true}],['settle']]);
+ expect(steps).toEqual([['hold',expect.objectContaining({method:'upi',amountMinor:13126})],['confirm',{reference:null,merchantConfirmed:false}],['settle']]);
  expect(f.paymentAttempts).toHaveLength(0);
 });
 // Takes the only KOT through the kitchen screen and comes back to the order.
@@ -639,7 +635,7 @@ test('part is taken in cash and the rest by UPI in the payment dialog',async({co
  await serveAll(page);
  await page.getByRole('button',{name:/^Settle/}).click();
  const panel=page.locator('.tb-quick');
- await panel.getByLabel('Amount received (₹)').fill('50');
+ await panel.getByLabel('Received (₹)').fill('50');
  await expect(panel).toContainText('₹81.26 stays to collect');
  await page.screenshot({path:test.info().outputPath('stage4-5-part.png'),animations:'disabled'});
  await panel.locator('[data-pay="cash"]').click();
@@ -700,7 +696,7 @@ test('a dish is returned from the order screen with a second person and a printe
  await serveAll(page);
  await page.getByRole('button',{name:/^Settle/}).click();
  const settle=page.locator('.tb-quick');
- await settle.getByLabel('Amount received (₹)').fill('300');
+ await settle.getByLabel('Received (₹)').fill('300');
  await settle.getByRole('button',{name:'Cash',exact:true}).click();
  await expect.poll(()=>f.payments.length).toBe(1);
  await page.goto('/pos?mode=new');
