@@ -23,7 +23,7 @@ export interface QuickBillOrder { sessionId: string; label: string; tableId: str
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-modal [open]="true" [heading]="'Bill · ' + order().label" [size]="wide() ? 'wide' : 'normal'" (closed)="dismiss()">
-      <app-table-bill [quick]="!full()" [settle]="!!order().settle" [scope]="scope()" [session]="order().sessionId" [tableId]="order().tableId" [pendingItems]="pending()"
+      <app-table-bill [quick]="!full()" [settle]="!!order().settle" [printFirst]="orderLink()" [liveRevision]="liveRevision()" [scope]="scope()" [session]="order().sessionId" [tableId]="order().tableId" [pendingItems]="pending()"
         [takeaway]="order().type === 'takeaway'" [delivery]="order().type === 'delivery'"
         (more)="full.set(true)" (printed)="printed.emit()" (settled)="settled.emit()" (leave)="left.emit()" />
       @if (bill()?.stage() === 'blocked') {
@@ -41,6 +41,8 @@ export class QuickBillComponent implements OnInit {
   readonly order = input.required<QuickBillOrder>();
   /** Offers a way to the order when it cannot be billed yet. Off on the order screen itself. */
   readonly orderLink = input(true);
+  /** Changes when the order or its payments change elsewhere, so the balance is read again. */
+  readonly liveRevision = input(0);
   readonly closed = output<void>();
   readonly printed = output<void>();
   readonly settled = output<void>();

@@ -23,7 +23,7 @@ async function installDining(context,options={}){
  }});
  return {...fixture,mutations};
 }
-const {installOrders,openPosSession}=require('../fixtures/orders.cjs');
+const {installOrders,openPosSession,openFullBill}=require('../fixtures/orders.cjs');
 test('POS creates and reopens server-backed draft with effective prices',async({context,page})=>{
  const f=await installOrders(context);
  await page.setViewportSize({width:1440,height:900});
@@ -124,7 +124,7 @@ test('POS dispatches once and displays current kitchen progress across terminals
   await expect(page.locator('.tk-status').filter({hasText:'Ready'})).toBeVisible();
   await kitchen.getByRole('region',{name:'Ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
   await kitchen.goto(url);
-  await kitchen.getByRole('button',{name:'Bill',exact:true}).click();
+  await openFullBill(kitchen);
   await expect(kitchen.getByRole('dialog',{name:/Bill/})).toContainText('Running');
   expect(f.dispatchAttempts).toHaveLength(1);
  }finally{await second.close();}
@@ -138,7 +138,7 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  await page.getByRole('button',{name:'Paneer'}).click();
  await page.getByRole('button',{name:'KOT',exact:true}).click();
  await expect(page.getByText('KOT #1')).toBeVisible();
- await page.getByRole('button',{name:'Bill',exact:true}).click();
+ await openFullBill(page);
  const checkout=page.getByRole('dialog',{name:/Bill/});
  await expect(checkout).toContainText('every KOT as served');
  expect(f.billAttempts).toHaveLength(0);
@@ -148,7 +148,7 @@ test('POS gates checkout until served and retrieves issued bill on another termi
  await page.getByRole('region',{name:'Cooking',exact:true}).getByRole('button',{name:'Mark ready'}).click();
  await page.getByRole('region',{name:'Ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
  await page.goto(url);
- await page.getByRole('button',{name:'Bill',exact:true}).click();
+ await openFullBill(page);
  await expect(checkout).toContainText('Running');
  await expect(checkout).toContainText('CGST');
  await expect(checkout).toContainText('SGST');
@@ -351,9 +351,9 @@ test('settles an unprinted order in cash and shows the change',async({context,pa
  await page.setViewportSize({width:360,height:800});
  await page.goto('/ticket/session/'+f.session+'?outlet='+f.outlets[0].id);
  await page.getByRole('button',{name:/View order/}).click();
- await page.getByRole('button',{name:'Settle & Save'}).click();
- const bill=page.getByRole('region',{name:'Settle and save'});
- await bill.getByLabel('Cash received (₹)').fill('200');
+ await page.getByRole('button',{name:/^Settle/}).click();
+ const bill=page.getByRole('dialog',{name:/Bill/});
+ await bill.getByLabel('Amount received (₹)').fill('200');
  await expect(bill).toContainText('Change to return ₹68.74');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
  expect(f.billAttempts).toHaveLength(0);
@@ -428,7 +428,7 @@ test('one header carries the order buttons and the details row works before the 
  await expect(page).toHaveURL(/mode=bills/);
  await expect(page.locator('.desk-header .tk-head')).toHaveCount(0);
 });
-test('the billing section shows the total with tax and the change as dishes are added',async({context,page})=>{
+test('the order panel shows the total with tax as dishes are added',async({context,page})=>{
  await installOrders(context);
  const asked=[];
  await context.route('**/api/tenants/current/billing/quote',r=>{
@@ -441,10 +441,7 @@ test('the billing section shows the total with tax and the change as dishes are 
  await page.getByRole('button',{name:'Paneer'}).click();
  const total=page.locator('.tk-total');
  await expect(total).toContainText('₹131.25');
- await page.getByRole('textbox',{name:'Cash received'}).fill('200');
- await expect(page.getByRole('status').filter({hasText:'Return'})).toContainText('₹68.75');
- await page.getByRole('radio',{name:'UPI'}).check();
- await expect(page.getByRole('textbox',{name:'Cash received'})).toHaveCount(0);
+ await expect(page.locator('.tk-foot').getByRole('radio')).toHaveCount(0);
  await expect(page.getByRole('button',{name:'KOT & Print'})).toBeVisible();
  await page.screenshot({path:test.info().outputPath('stage2.png')});
  expect(asked.at(-1)).toEqual([expect.objectContaining({unitMinor:12500,quantity:1})]);
@@ -455,7 +452,7 @@ const quoteRoute=context=>context.route('**/api/tenants/current/billing/quote',r
  const subtotal=r.request().postDataJSON().lines.reduce((n,l)=>n+l.unitMinor*l.quantity,0)||12500,tax=2*Math.round(subtotal*0.025);
  return r.fulfill({json:{subtotalMinor:subtotal,taxMinor:tax,roundingMinor:0,totalMinor:subtotal+tax}});
 });
-test('a takeaway is sent, billed and paid with one tap before it is served',async({context,page})=>{
+test('a takeaway is sent and paid before it is served',async({context,page})=>{
  const f=await installOrders(context,{takeaway:true});
  await quoteRoute(context);
  // The server lets a takeaway be billed while its food is still in the kitchen.
@@ -468,16 +465,18 @@ test('a takeaway is sent, billed and paid with one tap before it is served',asyn
  await page.goto('/pos');
  await page.getByRole('button',{name:'Takeaway',exact:true}).click();
  await page.getByRole('button',{name:'Paneer'}).click();
- await page.getByRole('radio',{name:'UPI'}).check();
  await expect(page.locator('.tk-total')).toContainText('₹131.26');
  await page.screenshot({path:test.info().outputPath('stage3-1-before.png'),animations:'disabled'});
- await page.getByRole('button',{name:'Settle & Save'}).click();
+ await page.getByRole('button',{name:'Send KOT and settle'}).click();
+ await expect(page.locator('.tb-quick')).toContainText('₹131.26');
+ expect(f.billAttempts).toHaveLength(0);
+ await page.locator('[data-pay="upi"]').click();
  await expect(page.getByText('Making the bill and taking the payment…').or(page.getByText('Taking the payment…'))).toBeVisible();
  await page.screenshot({path:test.info().outputPath('stage3-2-paying.png'),animations:'disabled'});
  await expect(page.getByText('may not have reached the server')).toHaveCount(0);
  release();
- await expect(page.locator('.tk-settle')).toContainText('Paid ₹131.26');
- await expect(page.locator('.tk-settle')).toContainText('once the food is served');
+ await expect(page.locator('.tb-quick')).toContainText('Paid ₹131.26');
+ await expect(page.locator('.tb-quick')).toContainText('once the food is served');
  await expect(page.getByRole('group',{name:'Bill options'})).toHaveCount(0);
  await page.screenshot({path:test.info().outputPath('stage3-3-paid.png'),animations:'disabled'});
  expect(f.dispatchAttempts).toHaveLength(1);
@@ -495,14 +494,13 @@ test('an Other payment with a tip is named, then taken in one tap',async({contex
  await page.getByRole('button',{name:'Takeaway',exact:true}).click();
  await page.getByRole('button',{name:'Paneer'}).click();
  await expect(page.locator('.tk-total')).toContainText('₹131.26');
- await page.getByRole('radio',{name:'Other'}).check();
- await page.getByRole('textbox',{name:'Tip'}).fill('20');
- await expect(page.getByRole('status').filter({hasText:'Charge'})).toContainText('₹151.26');
+ await page.getByRole('button',{name:'Send KOT and settle'}).click();
+ const panel=page.locator('.tb-quick');
+ await panel.getByLabel('Tip (₹)').fill('20');
+ await expect(panel).toContainText('To take with the tip ₹151.26');
  await page.screenshot({path:test.info().outputPath('stage5-1-other.png'),animations:'disabled'});
- await page.getByRole('button',{name:'Settle & Save'}).click();
  // Nothing says what the payment is yet, so nothing is billed or charged.
- const panel=page.locator('.tk-settle');
- await expect(panel).toContainText('Say what this payment is');
+ await panel.locator('[data-pay="other"]').click();
  expect(f.billAttempts).toHaveLength(0);
  await expect(panel.locator('[data-pay="other-confirm"]')).toContainText('Take ₹151.26');
  await expect(panel.locator('[data-pay="other-confirm"]')).toBeDisabled();
@@ -517,22 +515,30 @@ test('an Other payment with a tip is named, then taken in one tap',async({contex
  await page.setViewportSize({width:360,height:800});
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
 });
-test('a named Other payment and its tip are taken straight from the billing section',async({context,page})=>{
- const f=await installOrders(context,{takeaway:true});
+test('a UPI payment checked with the merchant asks for its reference and closes the bill',async({context,page})=>{
+ const f=await installOrders(context,{sessionBilling:true,freesTable:true});
  await quoteRoute(context);
- await context.route('**/billing/sessions/*/bill-request',r=>r.request().method()==='GET'?r.fulfill({json:{status:'none',revision:null,billId:null}}):r.fallback());
- await context.route('**/live-tables/takeaways/*/close',r=>r.fulfill({status:409,json:{detail:'Settle the bill and mark the food served before closing this takeaway.'}}));
+ const steps=[];let recorded=false;
+ await context.route('**/payment-preferences/collection',r=>r.fulfill({json:{cash:true,upi:true,debitCard:true,creditCard:true,other:true,available:true,policy:{bankTransfer:false,online:false,payee:'',terminal:''}}}));
+ await context.route('**/billing/bills/*/payment-attempts',r=>{steps.push(['hold',r.request().postDataJSON()]);return r.fulfill({json:{id:'a1'}});});
+ await context.route('**/payment-attempts/a1/confirm',r=>{steps.push(['confirm',r.request().postDataJSON()]);recorded=true;return r.fulfill({json:{state:'confirmed'}});});
+ await context.route('**/billing/bills/*/payments',r=>recorded?r.fulfill({json:{billId:'91000000-0000-0000-0000-000000000001',currency:'INR',status:'paid',version:1,totalMinor:13126,paidMinor:13126,remainingMinor:0,payments:[{operationId:'x',method:1,amountMinor:13126}]}}):r.fallback());
+ await context.route('**/billing/sessions/*/settle',r=>{steps.push(['settle']);return r.fulfill({json:{}});});
  await page.setViewportSize({width:1366,height:800});
- await page.goto('/pos');
- await page.getByRole('button',{name:'Takeaway',exact:true}).click();
- await page.getByRole('button',{name:'Paneer'}).click();
- await expect(page.locator('.tk-total')).toContainText('₹131.26');
- await page.getByRole('radio',{name:'Other'}).check();
- await page.getByRole('textbox',{name:'What is it?'}).fill('Paytm wallet');
- await page.getByRole('textbox',{name:'Tip'}).fill('20');
- await page.getByRole('button',{name:'Settle & Save'}).click();
- await expect(page.locator('.tk-settle')).toContainText('Paid ₹131.26');
- expect(f.paymentAttempts).toEqual([expect.objectContaining({method:'other',note:'Paytm wallet',amountMinor:13126,tipMinor:2000})]);
+ await page.goto('/ticket/session/'+f.session+'?outlet='+f.outlets[0].id);
+ await page.getByRole('button',{name:/^Settle/}).click();
+ const panel=page.locator('.tb-quick');
+ await expect(panel.locator('[data-pay="other"]')).toHaveCount(0);
+ await panel.locator('[data-pay="upi"]').click();
+ await expect(panel).toContainText("A guest's screenshot is not enough.");
+ await expect(panel.locator('[data-pay="checked"]')).toBeDisabled();
+ expect(f.billAttempts).toHaveLength(0);
+ await panel.locator('[data-reference]').fill('436788901234');
+ await page.screenshot({path:test.info().outputPath('checked-upi.png'),animations:'disabled'});
+ await panel.locator('[data-pay="checked"]').click();
+ await expect(panel).toContainText('Paid ₹131.26');
+ expect(steps).toEqual([['hold',expect.objectContaining({method:'upi',amountMinor:13126})],['confirm',{reference:'436788901234',merchantConfirmed:true}],['settle']]);
+ expect(f.paymentAttempts).toHaveLength(0);
 });
 // Takes the only KOT through the kitchen screen and comes back to the order.
 async function serveAll(page){
@@ -559,23 +565,21 @@ test('a table whose food is not served can print its bill but not take payment',
  await expect(page.locator('.tk-total')).toContainText('₹131.26');
  await expect(page.getByText('You can settle after the food is served.')).toBeVisible();
  await expect(page.getByRole('button',{name:'Print bill'})).toBeEnabled();
- await expect(page.getByRole('button',{name:'Settle & Save'})).toBeDisabled();
- await expect(page.getByRole('radio',{name:'Cash'})).toHaveCount(0);
- const options=page.getByRole('group',{name:'Bill options'});
- await expect(options.getByRole('button',{name:'Part pay'})).toBeDisabled();
+ await expect(page.getByRole('button',{name:/^Settle/})).toBeDisabled();
  await page.screenshot({path:test.info().outputPath('stage3-4-dine-in.png'),animations:'disabled'});
+ await page.getByRole('button',{name:'Print bill'}).click();
+ const panel=page.getByRole('dialog',{name:/Bill/});
+ const options=panel.getByRole('group',{name:'Bill options'});
  await options.getByRole('button',{name:'Discount'}).click();
- const panel=page.getByRole('region',{name:'Print bill'});
  await expect(panel).toContainText('take the payment after serving');
  await expect(panel.locator('[data-pay]')).toHaveCount(0);
  await expect(panel.getByRole('button',{name:/^Print/})).toBeVisible();
  await panel.getByRole('button',{name:/^Close/}).click();
  await serveAll(page);
- await expect(page.getByRole('button',{name:'Settle & Save'})).toBeEnabled();
- await expect(page.getByRole('radio',{name:'Cash'})).toBeVisible();
+ await expect(page.getByRole('button',{name:/^Settle/})).toBeEnabled();
  expect(f.paymentAttempts).toHaveLength(0);
 });
-test('discount, points, split and part payment open inside the order panel',async({context,page})=>{
+test('discount, points and split open inside the payment dialog',async({context,page})=>{
  const f=await installOrders(context);
  await quoteRoute(context);
  let split=false;
@@ -594,20 +598,22 @@ test('discount, points, split and part payment open inside the order panel',asyn
  await openPosSession(page);
  await page.getByRole('button',{name:'Paneer'}).click();
  const options=page.getByRole('group',{name:'Bill options'});
- await expect(options.getByRole('button',{name:'Discount'})).toBeDisabled();
+ await expect(options).toHaveCount(0);
  await page.getByRole('button',{name:'KOT',exact:true}).click();
  await expect(page.getByText('KOT #1')).toBeVisible();
  await serveAll(page);
  await expect(page.locator('.tk-total')).toContainText('₹131.26');
  await page.screenshot({path:test.info().outputPath('stage4-1-options.png'),animations:'disabled'});
  await context.route('**/billing/sessions/*/bill-request',r=>r.request().method()==='GET'&&!split?r.fulfill({json:{status:'none',revision:null,billId:null}}):r.fallback());
- const panel=page.locator('.tk-settle');
+ const panel=page.getByRole('dialog',{name:/Bill/});
+ await page.getByRole('button',{name:/^Settle/}).click();
  await options.getByRole('button',{name:'Discount'}).click();
  await panel.getByRole('radio',{name:'%'}).click();
  await panel.getByLabel('Discount percent').fill('10');
  await panel.locator('[data-action="apply-discount"]').click();
  await expect(panel.locator('.tb-due')).toContainText('₹118.12');
  await page.screenshot({path:test.info().outputPath('stage4-2-discount.png'),animations:'disabled'});
+ await options.getByRole('button',{name:'More'}).click();
  await options.getByRole('button',{name:'Points'}).click();
  await expect(panel).toContainText('Points need a customer');
  await options.getByRole('button',{name:'Split'}).click();
@@ -617,11 +623,10 @@ test('discount, points, split and part payment open inside the order panel',asyn
  await panel.getByRole('button',{name:'Equal portions'}).click();
  await panel.locator('[data-action="confirm-equal"]').click();
  await expect(panel.getByLabel('Split bills')).toContainText('TEST/000000002');
- await expect(page.getByRole('dialog',{name:/Bill/})).toHaveCount(0);
  await page.screenshot({path:test.info().outputPath('stage4-4-split-bills.png'),animations:'disabled'});
  expect(f.paymentAttempts).toHaveLength(0);
 });
-test('part payment is taken inside the order panel',async({context,page})=>{
+test('part is taken in cash and the rest by UPI in the payment dialog',async({context,page})=>{
  const f=await installOrders(context);
  await quoteRoute(context);
  await context.route('**/billing/sessions/*/bill-request',r=>r.request().method()==='GET'&&!f.billAttempts.length?r.fulfill({json:{status:'none',revision:null,billId:null}}):r.fallback());
@@ -632,16 +637,17 @@ test('part payment is taken inside the order panel',async({context,page})=>{
  await page.getByRole('button',{name:'KOT',exact:true}).click();
  await expect(page.getByText('KOT #1')).toBeVisible();
  await serveAll(page);
- await page.getByRole('group',{name:'Bill options'}).getByRole('button',{name:'Part pay'}).click();
- const panel=page.locator('.tk-settle');
- await panel.getByRole('button',{name:'Make the bill and take part of it'}).click();
- await expect(panel.locator('[data-method="upi"]')).toBeVisible();
- await panel.locator('[data-method="upi"]').click();
- await panel.locator('[data-amount]').fill('50');
+ await page.getByRole('button',{name:/^Settle/}).click();
+ const panel=page.locator('.tb-quick');
+ await panel.getByLabel('Amount received (₹)').fill('50');
+ await expect(panel).toContainText('₹81.26 stays to collect');
  await page.screenshot({path:test.info().outputPath('stage4-5-part.png'),animations:'disabled'});
- await panel.locator('[data-action="record-payment"]').click();
- await expect.poll(()=>f.paymentAttempts.length).toBe(1);
- expect(f.paymentAttempts[0]).toMatchObject({method:'upi',amountMinor:5000});
+ await panel.locator('[data-pay="cash"]').click();
+ await expect(panel.locator('.tb-due')).toContainText('₹81.26');
+ await expect(panel.getByLabel('Payments taken')).toContainText('₹50.00');
+ await panel.locator('[data-pay="upi"]').click();
+ await expect.poll(()=>f.paymentAttempts.length).toBe(2);
+ expect(f.paymentAttempts).toEqual([expect.objectContaining({method:'cash',amountMinor:5000}),expect.objectContaining({method:'upi',amountMinor:8126})]);
 });
 // Opens table T1, sends one Paneer and has the kitchen serve it.
 async function servedTable(page){
@@ -657,10 +663,11 @@ test('a cashier gives a served table a free bill with a manager approval',async(
  await quoteRoute(context);
  await servedTable(page);
  const options=page.getByRole('group',{name:'Bill options'});
- await expect(options.getByRole('button',{name:'Free bill'})).toBeDisabled();
  await serveAll(page);
+ await page.getByRole('button',{name:/^Settle/}).click();
+ await options.getByRole('button',{name:'More'}).click();
  await options.getByRole('button',{name:'Free bill'}).click();
- const panel=page.locator('.tk-settle'),make=panel.getByRole('button',{name:'Make bill free and close'});
+ const panel=page.locator('.tb-quick'),make=panel.getByRole('button',{name:'Make bill free and close'});
  await expect(panel).toContainText('Worth ₹125.00. The guest pays nothing and there is no tax.');
  await expect(panel.locator('[data-pay]')).toHaveCount(0);
  await expect(make).toBeDisabled();
@@ -691,9 +698,9 @@ test('a dish is returned from the order screen with a second person and a printe
  await page.getByRole('button',{name:'KOT',exact:true}).click();
  await expect(page.getByText('KOT #1')).toBeVisible();
  await serveAll(page);
- await page.getByRole('button',{name:'Settle & Save'}).click();
- const settle=page.locator('.tk-settle');
- await settle.getByLabel('Cash received (₹)').fill('300');
+ await page.getByRole('button',{name:/^Settle/}).click();
+ const settle=page.locator('.tb-quick');
+ await settle.getByLabel('Amount received (₹)').fill('300');
  await settle.getByRole('button',{name:'Cash',exact:true}).click();
  await expect.poll(()=>f.payments.length).toBe(1);
  await page.goto('/pos?mode=new');
@@ -751,12 +758,13 @@ test('a printed bill is replaced by a free one',async({context,page})=>{
  await quoteRoute(context);
  await servedTable(page);
  await serveAll(page);
- await page.getByRole('button',{name:'Settle & Save'}).click();
- const panel=page.locator('.tk-settle');
- await panel.getByRole('button',{name:'Print the bill first'}).click();
+ await page.getByRole('button',{name:'Print bill'}).click();
+ const panel=page.locator('.tb-quick');
  await panel.locator('[data-action="print-bill"]').click();
  await expect.poll(()=>f.billAttempts.length).toBe(1);
- await expect(panel.locator('[data-action="reprint"]')).toBeVisible();
+ await expect(panel).toHaveCount(0);
+ await page.getByRole('button',{name:/^Settle/}).click();
+ await page.getByRole('group',{name:'Bill options'}).getByRole('button',{name:'More'}).click();
  await page.getByRole('group',{name:'Bill options'}).getByRole('button',{name:'Free bill'}).click();
  await panel.getByRole('radio',{name:'Other'}).click();
  await panel.getByLabel('Note').fill('Chef tasting');
@@ -873,11 +881,8 @@ test('the whole order panel fits a short laptop screen and only the dishes scrol
  expect(details.hidden).toBeLessThanOrEqual(0);
  expect((await box(panel)).bottom).toBeLessThanOrEqual(633);
  expect((await box(panel)).hidden).toBeLessThanOrEqual(0);
- // All five buttons are there from the start; the two for the bill wait, and the line below says why.
- const last=page.locator('.tk-foot .tk-actions button');
- await expect(last).toHaveText(['Hold','KOT','KOT & Print','Print bill','Settle & Save']);
- for(const name of ['Print bill','Settle & Save'])await expect(page.getByRole('button',{name})).toBeDisabled();
- await expect(page.getByText('Send the KOT first. You can settle after the food is served.')).toBeInViewport({ratio:1});
+ // Only the next step is offered: the bill buttons come once the KOT is sent.
+ await expect(page.locator('.tk-foot .tk-actions button')).toHaveText(['Hold','KOT','KOT & Print']);
  // A long order: the dishes scroll inside the panel, and the row above and the buttons below stay in place.
  await page.locator('.tk-lines').evaluate(list=>{for(let i=0;i<9;i++)list.append(list.firstElementChild.cloneNode(true));});
  expect((await box(page.locator('.tk-scroll'))).hidden).toBeGreaterThan(0);

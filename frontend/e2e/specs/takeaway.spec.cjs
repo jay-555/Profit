@@ -1,5 +1,5 @@
 const {test,expect}=require('@playwright/test');
-const {installOrders}=require('../fixtures/orders.cjs');
+const {installOrders,openFullBill}=require('../fixtures/orders.cjs');
 test('takeaway: token, kitchen, bill, payment and close',async({context,page})=>{
  test.setTimeout(90000);
  const f=await installOrders(context,{takeaway:true});
@@ -28,7 +28,7 @@ test('takeaway: token, kitchen, bill, payment and close',async({context,page})=>
  await page.getByRole('region',{name:'Cooking',exact:true}).getByRole('button',{name:'Mark ready'}).click();
  await page.getByRole('region',{name:'Ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
  await page.goto(url);
- await page.getByRole('button',{name:'Bill',exact:true}).click();
+ await openFullBill(page);
  const bill=page.getByRole('dialog',{name:/Bill/});
  await expect(bill).toContainText('₹131.26');
  await bill.getByRole('button',{name:'Issue without printing'}).click();

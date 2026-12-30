@@ -42,16 +42,8 @@ a.tk-held, .tk-new { display: inline-flex; align-items: center; gap: 6px; min-he
 .tk-new { padding: 0 14px; border: 1px solid var(--accent-primary, #3B3FB0); border-radius: 10px; background: var(--accent-primary, #3B3FB0); color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
 .tk-new:disabled { opacity: .5; cursor: not-allowed; }
 
-/* Discount, points, split and part payment, under the total. */
-.tk-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
-.tk-options button { padding: 0 2px; min-height: 40px; border: 1px solid var(--border-strong); border-radius: 8px; background: #fff; font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; }
-.tk-options button[aria-pressed='true'] { background: var(--ink-primary, #171933); color: #fff; border-color: transparent; }
-.tk-options button:disabled { opacity: .5; cursor: not-allowed; }
-.tk-options-hint { margin: -4px 0 0; font-size: .8rem; }
-
-/* While paying, the panel scrolls as one with the items above it, so nothing covers anything. */
-.tk-foot.tk-paying { position: static; }
-.tk-foot.tk-paying .tk-settle { max-height: none; overflow: visible; }
+.tk-waiting { margin: -2px 0 0; font-size: .85rem; }
+.tk-actions .tk-settle-main { flex: 2; min-height: 52px; font-size: 1.05rem; }
 
 /* Beside the dishes, the whole panel fits the screen: only the dishes scroll, and nothing else may be squeezed. */
 .tk-scroll { display: flex; flex-direction: column; gap: 10px; }
@@ -59,7 +51,7 @@ a.tk-held, .tk-new { display: inline-flex; align-items: center; gap: 6px; min-he
 @media (min-width: 900px) {
   .tk-ticket { max-height: calc(100dvh - 104px); overflow-y: auto; gap: 6px; padding: 8px 10px; }
   .tk-ticket > app-send-queue-list:empty { display: none; }
-  .tk-ticket:not(:has(.tk-paying)) > .tk-scroll { flex: 0 1 auto; min-height: 110px; overflow-y: auto; }
+  .tk-ticket > .tk-scroll { flex: 0 1 auto; min-height: 110px; overflow-y: auto; }
   .tk-type { padding: 2px; }
   .tk-type button { min-height: 32px; font-size: .9rem; }
   .tk-details > *, .tk-details ::ng-deep .tc-chip { min-height: 38px; }
@@ -69,7 +61,6 @@ a.tk-held, .tk-new { display: inline-flex; align-items: center; gap: 6px; min-he
   .tk-lines .tk-note-icon.tk-name { min-height: 32px; }
   .tk-lines .tk-stepper button, .tk-lines .tk-qty { height: 32px; }
   .tk-foot { gap: 6px; padding-top: 6px; }
-  .tk-options button { min-height: 32px; }
   .tk-foot .tk-actions button, .tk-foot .tk-bill { min-height: 42px; }
   @container (min-width: 400px) {
     .tk-details .tk-cust { flex-grow: 2.2; }

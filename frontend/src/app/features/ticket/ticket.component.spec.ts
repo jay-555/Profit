@@ -1,9 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Component, input, model, signal } from '@angular/core';
-import { BillSummaryComponent, PayChoice } from './bill-summary.component';
-import { PayNowStore } from './pay-now';
+import { Component, input, signal } from '@angular/core';
+import { BillSummaryComponent } from './bill-summary.component';
+import { SettleNextStore } from './settle-next';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
@@ -23,10 +23,10 @@ const item = (id: string, name: string, extra = {}) => ({ id, tenantId: 't', cat
   isAvailable: true, archivedAt: null, variants: [], modifierGroups: [], outletOverrides: [], ...extra });
 
 /** The billing section asks the server by itself and has its own tests, so it stands still here. */
-@Component({ selector: 'app-bill-summary', standalone: true, template: '{{ lines().length }} to quote@if (totalOnly()) { , total only }' })
+@Component({ selector: 'app-bill-summary', standalone: true, template: '{{ lines().length }} to quote' })
 class SummaryStub {
   readonly tenantId = input(''); readonly outletId = input(''); readonly sessionId = input(''); readonly lines = input<readonly unknown[]>([]);
-  readonly totalOnly = input(false); readonly beforeTaxMinor = input(0); readonly revision = input(''); readonly choice = model<PayChoice>({ method: 'cash', received: '' });
+  readonly beforeTaxMinor = input(0); readonly revision = input('');
   quote() { return { totalMinor: 12000 }; }
 }
 const stubSummary = () => TestBed.overrideComponent(TicketComponent, { remove: { imports: [BillSummaryComponent] }, add: { imports: [SummaryStub] } });
@@ -89,7 +89,6 @@ describe('Table ticket screen', () => {
     const el = fixture.nativeElement as HTMLElement, component = fixture.componentInstance;
     expect([...el.querySelectorAll<HTMLButtonElement>('.tk-type button')].map(b => b.textContent + (b.disabled ? ' (grey)' : ''))).toEqual(['Dine-in', 'Takeaway (grey)', 'Delivery (grey)']);
     expect(el.querySelector('.tk-pick span')?.textContent).toBe('Table T4');
-    expect(el.querySelector<HTMLButtonElement>('[data-action="hold"]')?.disabled).toBeTrue();
     const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
     component.openTableFromPicker('x');
     expect(go).not.toHaveBeenCalled();
@@ -100,7 +99,7 @@ describe('Table ticket screen', () => {
     expect(go).toHaveBeenCalledWith(['/ticket/session', 's6'], { queryParams: { outlet: 'o' } });
   });
 
-  it('offers to free a table when every dish was cancelled, in place of Settle & Save', async () => {
+  it('offers to free a table when every dish was cancelled, in place of Settle', async () => {
     grants.update(g => [...g, 'tables:manage', 'billing:checkout', 'payments:record']);
     await open('queued');
     const component = fixture.componentInstance, t = component.store.ticket()!;
@@ -109,7 +108,6 @@ describe('Table ticket screen', () => {
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
     expect(component.canPrintNow()).toBeFalse();
-    expect(component.optionsReady()).toBeFalse();
     expect(el.querySelector('[data-action="free-table"]')?.textContent).toContain('Free table');
     expect(el.querySelector('[data-action="quick-settle"]')).toBeNull();
     expect(text()).toContain('Every dish was cancelled. Nothing to bill.');
@@ -513,7 +511,7 @@ describe('Table ticket screen', () => {
   it('lets a waiter cancel before cooking with just a reason and no manager approval', async () => {
     grants.set([...grants(), 'orders:update']);
     await open('queued');
-    button('Cancel')!.click();
+    ((fixture.nativeElement as HTMLElement).querySelector('.tk-cancel') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(text()).toContain('Why?');
     expect(text()).not.toContain('Manager approval');
@@ -522,7 +520,7 @@ describe('Table ticket screen', () => {
   it('asks for a manager approval and the charge choice once cooking has started', async () => {
     grants.set([...grants(), 'orders:update']);
     await open('preparing');
-    button('Cancel')!.click();
+    ((fixture.nativeElement as HTMLElement).querySelector('.tk-cancel') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(text()).toContain('Manager approval');
     expect(text()).toContain('Charge the guest');
@@ -530,14 +528,14 @@ describe('Table ticket screen', () => {
   it('does not ask a manager who holds the cancel right to approve their own cancel', async () => {
     grants.set([...grants(), 'orders:update', 'orders:cancel']);
     await open('preparing');
-    button('Cancel')!.click();
+    ((fixture.nativeElement as HTMLElement).querySelector('.tk-cancel') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(text()).not.toContain('Manager approval');
   });
   it('sends the cancel with the reason and the approver, then closes', async () => {
     grants.set([...grants(), 'orders:update']);
     await open('preparing');
-    button('Cancel')!.click();
+    ((fixture.nativeElement as HTMLElement).querySelector('.tk-cancel') as HTMLButtonElement).click();
     fixture.detectChanges();
     const root = fixture.nativeElement as HTMLElement;
     (root.querySelector('input[name="cancel-reason"]') as HTMLInputElement).dispatchEvent(new Event('change'));
@@ -699,66 +697,43 @@ describe('Table ticket screen', () => {
     expect(button('Print bill')).toBeUndefined();
   });
 
-  it('offers Settle & Save in the order panel to staff who may take payment and close the bill', async () => {
+  it('opens the payment dialog in one tap for staff who may take payment and close the bill', async () => {
     grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
     await open('served');
-    expect(fixture.nativeElement.querySelector('.tk-settle')).toBeNull();
-    button('Settle & Save')!.click(); fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(Array.from(el.querySelectorAll('.tk-foot button')).map(b => b.textContent!.trim().split(' ')[0])).toEqual(['Print', 'Settle']);
+    el.querySelector<HTMLButtonElement>('[data-action="quick-settle"]')!.click(); fixture.detectChanges();
     http.expectOne(r => r.url.endsWith('/billing/sessions/s1/bill-request'));
-    expect(fixture.nativeElement.querySelector('.tk-settle app-table-bill')).not.toBeNull();
-    fixture.componentInstance.closeSettle(); fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.tk-settle')).toBeNull();
+    expect(el.querySelector('app-quick-bill app-table-bill')).not.toBeNull();
+    expect(fixture.componentInstance.printOrder()?.settle).toBeTrue();
+    fixture.componentInstance.closePrint(); fixture.detectChanges();
+    expect(el.querySelector('app-quick-bill')).toBeNull();
   });
 
-  it('shows the billing section to staff who may take payment, and takes it away while settling', async () => {
+  it('shows the KOT buttons while there is something to send, and the bill buttons after it', async () => {
     grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
     await open('served');
-    expect(fixture.nativeElement.querySelector('app-bill-summary')).not.toBeNull();
-    button('Settle & Save')!.click(); fixture.detectChanges();
-    http.expectOne(r => r.url.endsWith('/billing/sessions/s1/bill-request'));
-    expect(fixture.nativeElement.querySelector('app-bill-summary')).toBeNull();
-    fixture.componentInstance.closeSettle(); fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('app-bill-summary')).not.toBeNull();
+    expect(button('KOT')).toBeUndefined();
+    fixture.componentInstance.tapDish(fixture.componentInstance.dishes()[0]); fixture.detectChanges();
+    expect(button('KOT')).toBeTruthy(); expect(button('KOT & Print')).toBeTruthy();
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-action="quick-settle"]')).toBeNull();
+    expect(button('Print bill')).toBeUndefined();
   });
 
-  it('opens a bill option inside the order panel and closes it on a second tap', async () => {
-    grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
+  it('says once when every dish of a KOT has the same status', async () => {
     await open('served');
-    button('Discount')!.click(); fixture.detectChanges();
-    http.expectOne(r => r.url.endsWith('/billing/sessions/s1/bill-request'));
-    expect(fixture.componentInstance.billOption()).toBe('discount');
-    expect(fixture.nativeElement.querySelector('.tk-settle app-table-bill')).not.toBeNull();
-    button('Split')!.click(); fixture.detectChanges();
-    expect(fixture.componentInstance.billOption()).toBe('split');
-    button('Split')!.click(); fixture.detectChanges();
-    expect(fixture.componentInstance.billOption()).toBeNull();
-    button('Free bill')!.click(); fixture.detectChanges();
-    expect(fixture.componentInstance.billOption()).toBe('free');
-    button('Free bill')!.click(); fixture.detectChanges();
-    expect(fixture.componentInstance.billOption()).toBeNull();
-    fixture.componentInstance.closeSettle(); fixture.detectChanges();
-    expect(fixture.componentInstance.billOption()).toBeNull();
+    expect((fixture.nativeElement as HTMLElement).querySelectorAll('.tk-status').length).toBe(1);
+    const c = fixture.componentInstance, t = c.store.ticket()!, r = t.rounds[0];
+    c.store.ticket.set({ ...t, rounds: [{ ...r, lines: [r.lines[0], { ...r.lines[0], itemId: 'it2', kitchenStatus: 'ready' }] }] }); fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelectorAll('.tk-sent-lines .tk-status').length).toBe(2);
   });
 
   it('offers printing but no way to settle until a dine-in table has been served', async () => {
     grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
     await open('queued');
     expect(button('Print bill')).toBeTruthy();
-    expect((button('Settle & Save') as HTMLButtonElement).disabled).toBeTrue();
-    expect((button('Part pay') as HTMLButtonElement).disabled).toBeTrue();
-    expect((button('Free bill') as HTMLButtonElement).disabled).toBeTrue();
-    expect(fixture.nativeElement.querySelector('app-bill-summary').textContent).toContain('total only');
+    expect((fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-action="quick-settle"]')!.disabled).toBeTrue();
     expect(fixture.nativeElement.textContent).toContain('You can settle after the food is served.');
-    button('Discount')!.click(); fixture.detectChanges();
-    http.expectOne(r => r.url.endsWith('/billing/sessions/s1/bill-request'));
-    expect(fixture.nativeElement.querySelector('.tk-settle-head strong').textContent).toBe('Print bill');
-  });
-
-  it('keeps bill options off until the KOT is sent', async () => {
-    grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
-    await open();
-    expect((button('Discount') as HTMLButtonElement).disabled).toBeTrue();
-    expect(fixture.nativeElement.textContent).toContain('Send the KOT to use the bill options.');
   });
 
   it('keeps the plain total for staff who do not take payment', async () => {
@@ -771,7 +746,7 @@ describe('Table ticket screen', () => {
     grants.set([...grants(), 'billing:checkout', 'payments:collect']);
     await open('served');
     expect(button('Print bill')).toBeTruthy();
-    expect(button('Settle & Save')).toBeUndefined();
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-action="quick-settle"]')).toBeNull();
   });
 });
 
@@ -884,24 +859,21 @@ describe('Order details chosen before the first KOT', () => {
     expect(go).toHaveBeenCalledWith(['/ticket/session', 's9'], { queryParams: { outlet: 'o' } });
   });
 
-  it('offers one-tap Settle & Save on a takeaway, not on a dine-in order', async () => {
+  it('offers to send and settle in one tap on a takeaway, not on a dine-in order', async () => {
     const { el, fixture, component } = await openNew();
     component.tapDish(component.dishes()[0]);
     component.pickedTable.set('x'); fixture.detectChanges();
-    const five = () => [...el.querySelectorAll<HTMLButtonElement>('.tk-foot .tk-actions button')].map(b => `${b.textContent!.trim()}${b.disabled ? ' (grey)' : ''}`);
-    expect(five()).toEqual(['Hold', 'KOT', 'KOT & Print', 'Print bill (grey)', 'Settle & Save (grey)']);
-    expect(el.querySelector('[data-note="waiting-for"]')?.textContent).toBe('Send the KOT first. You can settle after the food is served.');
-    expect(el.querySelector('[data-action="pay-now"]')).toBeNull();
+    const shown = () => [...el.querySelectorAll<HTMLButtonElement>('.tk-foot button')].map(b => b.textContent!.trim());
+    expect(shown()).toEqual(['Hold', 'KOT', 'KOT & Print']);
     component.orderType.set('takeaway'); fixture.detectChanges();
-    expect(el.querySelector('[data-action="pay-now"]')?.textContent).toContain('Settle & Save');
+    expect(shown()).toEqual(['Hold', 'KOT', 'KOT & Print', 'Send KOT and settle']);
   });
 
-  it('sends the KOT of a one-tap takeaway and carries the payment to its order screen, once', async () => {
+  it('sends the KOT of a takeaway and opens the payment on its order screen, once', async () => {
     const { http, fixture, component } = await openNew();
     const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
     component.orderType.set('takeaway');
     component.tapDish(component.dishes()[0]);
-    component.payChoice.set({ method: 'upi', received: '' });
     fixture.detectChanges();
     const paying = component.payNow();
     await wait();
@@ -909,12 +881,13 @@ describe('Order details chosen before the first KOT', () => {
       .flush({ replayed: false, ticket: { sessionId: token, sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 120, unsentDraftCount: 0, rounds: [] } }, { status: 201, statusText: 'Created' });
     await paying;
     expect(go).toHaveBeenCalledWith(['/ticket/session', token], { queryParams: { outlet: 'o' } });
-    const store = TestBed.inject(PayNowStore);
-    expect(store.take(token)).toEqual({ choice: { method: 'upi', received: '' }, shownMinor: 12000 });
-    expect(store.take(token)).toBeNull();
+    const store = TestBed.inject(SettleNextStore);
+    expect(store.take('another')).toBeFalse();
+    expect(store.take(token)).toBeTrue();
+    expect(store.take(token)).toBeFalse();
   });
 
-  it('carries no payment when the KOT is refused', async () => {
+  it('opens no payment when the KOT is refused', async () => {
     const { http, fixture, component } = await openNew();
     spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
     component.orderType.set('takeaway');
@@ -930,6 +903,6 @@ describe('Order details chosen before the first KOT', () => {
       for (const request of http.match(() => true)) if (!request.cancelled) request.flush(null, { status: 500, statusText: 'x' });
     }
     await paying;
-    expect(TestBed.inject(PayNowStore).take(token)).toBeNull();
+    expect(TestBed.inject(SettleNextStore).take(token)).toBeFalse();
   });
 });

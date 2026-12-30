@@ -1285,17 +1285,15 @@ describe('Table bill step', () => {
     }));
   });
 
-  describe('one tap from the order screen', () => {
+  describe('the payment dialog', () => {
     const isPost = (tail: string) => (r: { method: string; url: string }) => r.method === 'POST' && r.url.endsWith(tail);
     const totals = { totalMinor: 12600, taxableMinor: 12000, taxMinor: 600, roundingMinor: 0 };
     const el = (sel: string) => (fixture.nativeElement as HTMLElement).querySelector(sel);
 
-    async function review(shownMinor: number | null, status: object = {}) {
+    async function review(status: object = {}) {
       const done = open(0, { takeaway: true });
       fixture.componentRef.setInput('quick', true);
       fixture.componentInstance.settling.set(true);
-      fixture.componentRef.setInput('payStart', { method: 'upi', received: '' });
-      if (shownMinor !== null) fixture.componentRef.setInput('autoPay', { choice: { method: 'upi', received: '' }, shownMinor });
       http.expectOne(url('/bill-request')).flush({ status: 'none', revision: null, billId: null, ...status });
       await settle();
       http.expectOne(url('/estimate')).flush({ revision: 'REV', confirmedPayableMinor: 12600, draftSubtotalMinor: 0 });
@@ -1307,24 +1305,8 @@ describe('Table bill step', () => {
       await done; await settle();
     }
 
-    it('makes the bill at once when the total is the one staff saw', async () => {
-      await review(12600);
-      const issue = http.expectOne(url('/issue'));
-      expect(printer.open).toHaveBeenCalled();
-      issue.flush(null, { status: 500, statusText: 'x' });
-      await settle();
-      http.expectNone(url('/payments'));
-    });
-
-    it('takes no money when the total is not the one staff saw', async () => {
-      await review(12000);
-      http.expectNone(url('/issue'));
-      expect(text()).toContain('Check the total');
-      expect(el('[data-pay="upi"]')).not.toBeNull();
-    });
-
     it('offers only printing for a table whose food is not served yet', async () => {
-      await review(null, { serveFirst: true });
+      await review({ serveFirst: true });
       expect(text()).toContain('take the payment after serving');
       expect(el('[data-pay="upi"]')).toBeNull();
       expect(action('print-bill')).not.toBeNull();
@@ -1332,35 +1314,37 @@ describe('Table bill step', () => {
     });
 
     it('opens the discount inside the panel, keeping the total in view', async () => {
-      await review(null);
+      await review();
       expect(el('.tb-option[aria-label="Discount"]')).toBeNull();
-      fixture.componentRef.setInput('option', 'discount'); fixture.detectChanges();
+      fixture.componentInstance.option.set('discount'); fixture.detectChanges();
       expect(el('.tb-option[aria-label="Discount"]')).not.toBeNull();
       expect(el('.tb-quick .tb-due')).not.toBeNull();
     });
 
-    it('offers split in the panel in place of the payment buttons', async () => {
-      await review(null);
-      fixture.componentRef.setInput('option', 'split'); fixture.detectChanges();
+    it('keeps the rarer options behind More', async () => {
+      await review();
+      const names = () => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.tb-options button')).map(b => b.textContent!.trim());
+      expect(names()).toEqual(['Discount', 'Split', 'More']);
+      (el('[data-option="more"]') as HTMLButtonElement).click(); fixture.detectChanges();
+      expect(names()).toEqual(['Discount', 'Split', 'More', 'Points', 'Free bill', 'Full bill']);
+      (el('[data-option="split"]') as HTMLButtonElement).click(); fixture.detectChanges();
       expect(el('app-bill-split')).not.toBeNull();
-      expect(action('settle-now')).toBeNull();
+      (el('[data-option="split"]') as HTMLButtonElement).click(); fixture.detectChanges();
+      expect(el('[data-pay="upi"]')).not.toBeNull();
     });
 
-    it('makes the bill first when part of it is to be taken', async () => {
-      await review(null);
-      fixture.componentRef.setInput('option', 'part'); fixture.detectChanges();
-      expect(action('take-part')).not.toBeNull();
+    it('offers split in the panel in place of the payment buttons', async () => {
+      await review();
+      fixture.componentInstance.option.set('split'); fixture.detectChanges();
+      expect(el('app-bill-split')).not.toBeNull();
       expect(action('settle-now')).toBeNull();
-      expect(fixture.componentInstance.compact()).toBeTrue();
-      fixture.componentInstance.stage.set('pay');
-      expect(fixture.componentInstance.compact()).toBeFalse();
     });
 
     const freeTotals = { subtotalMinor: 12000, discountMinor: 12000, serviceMinor: 0, taxableMinor: 0, taxMinor: 0, roundingMinor: 0, totalMinor: 0 };
     const freeAnswer = { bill: { billId: 'f1', billNumber: 'FREE/1', totals: freeTotals, lines: [], complimentary: 'long_wait' }, settlement: {} };
     const openFree = async (status: object = {}) => {
-      await review(null, { freeBills: true, ...status });
-      fixture.componentRef.setInput('option', 'free'); fixture.detectChanges();
+      await review({ freeBills: true, ...status });
+      fixture.componentInstance.option.set('free'); fixture.detectChanges();
     };
     const sendFree = () => {
       (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-reason="long_wait"]')!.click(); fixture.detectChanges();

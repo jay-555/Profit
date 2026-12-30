@@ -211,16 +211,17 @@ describe('Quick bill window', () => {
       expect(events).toEqual([]);
     });
 
-    it('shows the change to return, and will not take less than the bill', async () => {
+    it('shows the change to return, and says what stays when less is typed', async () => {
       await openPrinted();
       const input = el().querySelector('[data-received]') as HTMLInputElement;
       const type = async (v: string) => { input.value = v; input.dispatchEvent(new Event('input')); await settle(); };
       await type('500');
-      expect(text()).toContain('less than the bill');
-      expect(pay('cash')!.disabled).toBeTrue();
-      expect(pay('upi')!.disabled).toBeFalse();
+      expect(text()).toContain('Takes ₹500.00 now');
+      expect(text()).toContain('₹319.00');
+      expect(pay('cash')!.disabled).toBeFalse();
       await type('abc');
-      expect(text()).toContain('Enter the cash as an amount');
+      expect(text()).toContain('Enter the amount in rupees');
+      expect(pay('upi')!.disabled).toBeTrue();
       (el().querySelector('[data-note="100000"]') as HTMLButtonElement).click(); await settle();
       expect(text()).toContain('Change to return ₹181.00');
       pay('cash')!.click(); await settle();
@@ -338,7 +339,6 @@ describe('Quick bill window', () => {
     it('settles an order that was not printed yet: one bill, then the payment', async () => {
       await toReview({ settle: true });
       get('/payment-preferences/collection').flush(allTypes); await settle();
-      expect(text()).toContain('makes the bill and takes the payment');
       expect(action('print-bill')).toBeNull();
       pay('cash')!.click();
       expect(printer.open).toHaveBeenCalledTimes(1);
@@ -380,7 +380,33 @@ describe('Quick bill window', () => {
       get('/payment-preferences/collection').flush(allTypes); await settle();
       pay('due')!.click(); await settle();
       get('/live-tables/sessions/s1/customer').flush({ customer: null }); await settle();
-      expect(text()).toContain('needs a customer');
+      http.expectNone(r => r.url.endsWith('/issue'));
+      // The customer is asked for right here, and then the bill is left as due.
+      const type = async (sel: string, v: string) => { const i = el().querySelector(sel) as HTMLInputElement; i.value = v; i.dispatchEvent(new Event('input')); await settle(); };
+      await type('[data-due-phone]', '98765');
+      expect(action('pay-later')!.disabled).toBeTrue();
+      await type('[data-due-phone]', '9876543210');
+      action('pay-later')!.click(); await settle();
+      const saved = http.expectOne(r => r.method === 'PUT' && r.url.endsWith('/live-tables/sessions/s1/customer'));
+      expect(saved.request.body).toEqual({ phone: '+919876543210', name: null });
+      saved.flush(null); await settle();
+      get('/live-tables/sessions/s1/customer').flush({ customer: { phone: '+919876543210', name: null } }); await settle();
+      post('/issue').flush({ billId: 'b1', totals, lines: [], requestId: 'rq1', revision: 'REV', previewFingerprint: 'fp' }); await settle();
+      get('/bills/b1/payments').flush(ledger); await settle();
+      expect(post('/settle-cash').request.body).toEqual(jasmine.objectContaining({ amountMinor: 0, dueMinor: 81900 }));
+    });
+
+    it('bills nothing when the customer who pays later cannot be saved', async () => {
+      dues = true;
+      await toReview({ settle: true });
+      get('/payment-preferences/collection').flush(allTypes); await settle();
+      pay('due')!.click(); await settle();
+      get('/live-tables/sessions/s1/customer').flush({ customer: null }); await settle();
+      const input = el().querySelector('[data-due-phone]') as HTMLInputElement;
+      input.value = '9876543210'; input.dispatchEvent(new Event('input')); await settle();
+      action('pay-later')!.click(); await settle();
+      http.expectOne(r => r.method === 'PUT').flush(null, { status: 403, statusText: 'x' }); await settle();
+      expect(text()).toContain('do not have permission to add customers');
       http.expectNone(r => r.url.endsWith('/issue'));
     });
 
@@ -391,11 +417,99 @@ describe('Quick bill window', () => {
       expect(post('/settle-cash').request.body).toEqual(jasmine.objectContaining({ amountMinor: 0, cashTenderedMinor: 0, dueMinor: 81900 }));
     });
 
-    it('sends UPI and card to the full screen when the outlet checks those payments', async () => {
-      await openPrinted({ ...allTypes, available: true });
-      expect(pay('cash')).toBeTruthy(); expect(pay('upi')).toBeNull();
-      action('other-pay')!.click(); await settle();
-      expect(el().querySelector('app-payment-recording')).toBeTruthy();
+    const typeIn = async (sel: string, v: string) => { const i = el().querySelector(sel) as HTMLInputElement; i.value = v; i.dispatchEvent(new Event('input')); await settle(); };
+    const part = (id: string, amountMinor: number, version = 1) => ({ ...ledger, status: 'partially_paid', version, paidMinor: amountMinor, remainingMinor: 81900 - amountMinor, payments: [{ operationId: id, method: 0, amountMinor }] });
+
+    it('takes part in cash and the rest by UPI', async () => {
+      await openPrinted();
+      await typeIn('[data-received]', '200');
+      pay('cash')!.click(); await settle();
+      expect(printer.open).not.toHaveBeenCalled(); // nothing to print until it is all paid
+      const cash = post('/bills/b1/payments');
+      expect(cash.request.body).toEqual(jasmine.objectContaining({ method: 'cash', amountMinor: 20000, cashTenderedMinor: 20000 }));
+      cash.flush({}); await settle();
+      get('/bills/b1/payments').flush(part(cash.request.body.operationId, 20000)); await settle();
+      expect(el().querySelector('.tb-due')!.textContent).toContain('₹619.00');
+      expect(el().querySelector('.tb-taken')!.textContent).toContain('₹200.00');
+      expect((el().querySelector('[data-received]') as HTMLInputElement).value).toBe('');
+      pay('upi')!.click(); await settle();
+      expect(post('/bills/b1/payments').request.body).toEqual(jasmine.objectContaining({ method: 'upi', amountMinor: 61900, expectedVersion: 1 }));
+    });
+
+    it('keeps the tip for the last payment', async () => {
+      await openPrinted({ ...allTypes, other: true });
+      await typeIn('[data-received]', '200'); await typeIn('[data-tip]', '20');
+      expect(text()).toContain('Add the tip with the last payment');
+      expect(pay('cash')!.disabled).toBeTrue();
+    });
+
+    describe('where UPI and cards are checked with the merchant', () => {
+      const checked = { ...allTypes, available: true, policy: { bankTransfer: false, online: false, payee: '', terminal: '' } };
+
+      it('asks for the reference, then holds and confirms the payment in one tap', async () => {
+        await openPrinted(checked);
+        pay('upi')!.click(); await settle();
+        http.expectNone(r => r.method === 'POST');
+        await typeIn('[data-reference]', 'ab 1');
+        expect(pay('checked')!.disabled).toBeTrue();
+        await typeIn('[data-reference]', ' 4367-8890 ');
+        pay('checked')!.click(); await settle();
+        const held = post('/bills/b1/payment-attempts');
+        expect(held.request.body).toEqual({ operationId: jasmine.any(String), expectedVersion: 0, amountMinor: 81900, method: 'upi' });
+        held.flush({ id: 'a1' }); await settle();
+        const confirm = post('/payment-attempts/a1/confirm');
+        expect(confirm.request.body).toEqual({ reference: '4367-8890', merchantConfirmed: true });
+        confirm.flush({}); await settle();
+        get('/bills/b1/payments').flush(paid('x')); await settle();
+        post('/sessions/s1/settle').flush({}); await settle();
+        expect(text()).toContain('Paid');
+      });
+
+      it('takes part of a card payment', async () => {
+        await openPrinted({ ...checked, creditCard: false });
+        await typeIn('[data-received]', '300');
+        pay('card')!.click(); await settle();
+        await typeIn('[data-reference]', 'TXN12345');
+        pay('checked')!.click(); await settle();
+        const held = post('/bills/b1/payment-attempts');
+        expect(held.request.body).toEqual(jasmine.objectContaining({ amountMinor: 30000, method: 'debit_card' }));
+        held.flush({ id: 'a1' }); await settle();
+        post('/payment-attempts/a1/confirm').flush({}); await settle();
+        get('/bills/b1/payments').flush(part('x', 30000)); await settle();
+        expect(el().querySelector('.tb-due')!.textContent).toContain('₹519.00');
+        http.expectNone(r => r.url.endsWith('/settle'));
+      });
+
+      it('keeps the money on hold when the reference is refused, and does not offer to collect it again', async () => {
+        await openPrinted(checked);
+        pay('upi')!.click(); await settle();
+        await typeIn('[data-reference]', 'USED-1');
+        pay('checked')!.click(); await settle();
+        post('/bills/b1/payment-attempts').flush({ id: 'a1' }); await settle();
+        post('/payment-attempts/a1/confirm').flush(null, { status: 409, statusText: 'x' }); await settle();
+        get('/bills/b1/payments').flush({ ...ledger, reservedMinor: 81900 }); await settle();
+        expect(text()).toContain('may already be used on another bill');
+        expect(text()).toContain('waiting to be checked');
+        expect(pay('cash')).toBeNull();
+        expect(action('other-pay')).toBeTruthy();
+      });
+
+      it('holds the money only once when the answer is lost', async () => {
+        await openPrinted(checked);
+        const send = async () => { pay('upi')!.click(); await settle(); await typeIn('[data-reference]', 'TXN12345'); pay('checked')!.click(); await settle(); return post('/bills/b1/payment-attempts'); };
+        const first = await send();
+        first.error(new ProgressEvent('lost')); await settle();
+        get('/bills/b1/payments').flush(ledger); await settle();
+        expect(text()).toContain('No answer from the server');
+        expect((await send()).request.body.operationId).toBe(first.request.body.operationId);
+      });
+
+      it('leaves Other out and offers a bank transfer only where it is switched on', async () => {
+        await openPrinted({ ...checked, other: true, policy: { ...checked.policy, bankTransfer: true } });
+        expect(pay('other')).toBeNull();
+        action('other-pay')!.click(); await settle();
+        expect(el().querySelector('app-payment-recording')).toBeTruthy();
+      });
     });
 
     it('closes a takeaway token instead of a table', async () => {

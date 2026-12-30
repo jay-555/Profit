@@ -6,6 +6,8 @@ import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { PermissionService } from '../../core/auth/permission.service';
 import { LiveTablesService } from '../../core/tenant/live-tables.service';
+import { normalizeDiningCustomer } from '../../core/tenant/dining-customer-rules';
+import { customerError } from './ticket-customer.component';
 import { Receipt, validReceipt } from '../orders/bill-receipt.component';
 import { recordReprint } from '../orders/record-reprint';
 import { Ledger, PaymentRecordingComponent, equalShares } from '../orders/payment-recording.component';
@@ -19,9 +21,7 @@ import { couponDiscount, couponLookupMessage, couponPreviewMessage, couponCodeOk
 import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { PaymentPreferences } from '../../core/tenant/payment-preferences.service';
-import { DigitalAttempt, DigitalDesk, DigitalMethod, PayMethod, cardMethods, enabledPayMethods, payNote, tipMinorOf, tipsOffered } from './digital-pay';
-import { PayChoice } from './bill-summary.component';
-import { PayNow } from './pay-now';
+import { DigitalAttempt, DigitalDesk, DigitalMethod, PayMethod, cardMethods, enabledPayMethods, payNote, tipsOffered } from './digital-pay';
 import { QuickPayment, QuickSettleComponent } from './quick-settle.component';
 import { DigitalPayPanelComponent } from './digital-pay-panel.component';
 import { BillCorrectionComponent } from '../orders/bill-correction.component';
@@ -47,8 +47,8 @@ export interface BillPreview {
   billNumber?: string | null; issuedAt?: string | null; couponCode?: string | null; customerTagId?: string | null; customerTagName?: string | null;
   pointsUsed?: number | null; pointsOffer?: PointsOffer | null; complimentary?: string | null;
 }
-/** What staff opened from the order screen, shown inside its Settle & Save panel. */
-export type BillOption = 'discount' | 'points' | 'split' | 'part' | 'free';
+/** What staff opened in the payment dialog, in place of the payment buttons or above them. */
+export type BillOption = 'discount' | 'points' | 'split' | 'free';
 export type BillStage = 'loading' | 'blocked' | 'review' | 'pay' | 'paid' | 'split' | 'old' | 'error';
 /** How long the paid confirmation stays on screen before returning to the floor or takeaway list. */
 export const RETURN_AFTER_SETTLE_MS = 4000;
@@ -140,13 +140,50 @@ export const BILL_BLOCKERS: Record<string, string> = {
         <!-- The note about serving first is already on screen. -->
       } @else if (!freeBills()) {
         <p class="tb-note" data-note="free-unavailable">{{ freeRefusals['complimentary_unavailable'] }}</p>
-        <button type="button" class="tb-link" (click)="optionDone.emit()">Back to payment</button>
+        <button type="button" class="tb-link" (click)="closeOption()">Back to payment</button>
       } @else if (partiallyPaid()) {
         <p class="tb-note">{{ freeRefusals['free_after_payment'] }}</p>
-        <button type="button" class="tb-link" (click)="optionDone.emit()">Back to payment</button>
+        <button type="button" class="tb-link" (click)="closeOption()">Back to payment</button>
       } @else {
         <app-free-bill [worthMinor]="view()?.subtotalMinor ?? 0" [needsApproval]="!canApproveFree()" [busy]="busy() || freeing()"
-          [printReceipt]="cash.printOnSettle()" (printReceiptChange)="cash.setPrintOnSettle($event)" (confirm)="makeFree($event)" (cancel)="optionDone.emit()" />
+          [printReceipt]="cash.printOnSettle()" (printReceiptChange)="cash.setPrintOnSettle($event)" (confirm)="makeFree($event)" (cancel)="closeOption()" />
+      }
+    </ng-template>
+    <ng-template #optionRow>
+      @if (canSettle() && (settling() || serveFirst())) {
+        <div class="tb-options" role="group" aria-label="Bill options">
+          @if (stage() === 'review') { <button type="button" data-option="discount" [disabled]="busy() || paying()" [attr.aria-pressed]="option() === 'discount'" (click)="toggleOption('discount')">Discount</button> }
+          @if (!partiallyPaid()) { <button type="button" data-option="split" [disabled]="busy() || paying()" [attr.aria-pressed]="option() === 'split'" (click)="toggleOption('split')">Split</button> }
+          <button type="button" data-option="more" [disabled]="busy() || paying()" [attr.aria-expanded]="moreOptions()" (click)="moreOptions.set(!moreOptions())">More</button>
+          @if (moreOptions()) {
+            @if (stage() === 'review') { <button type="button" data-option="points" [disabled]="busy() || paying()" [attr.aria-pressed]="option() === 'points'" (click)="toggleOption('points')">Points</button> }
+            <button type="button" data-option="free" [disabled]="busy() || paying() || serveFirst()" [attr.aria-pressed]="option() === 'free'" (click)="toggleOption('free')">Free bill</button>
+            <button type="button" data-action="more" [disabled]="busy() || paying()" (click)="more.emit()">Full bill</button>
+          }
+        </div>
+      }
+    </ng-template>
+    <ng-template #payBlock let-amount>
+      @if (askingCustomer()) {
+        <div class="tb-option" role="group" aria-label="Customer who will pay later">
+          <p class="tb-muted">Due Amount is kept against a customer. Add who will pay.</p>
+          <label class="tb-field">Mobile number
+            <input data-due-phone type="tel" inputmode="tel" autocomplete="off" maxlength="40" placeholder="10-digit mobile" [value]="duePhone()" [disabled]="busy() || paying()"
+              (input)="duePhone.set($any($event.target).value)" (keydown.enter)="$event.preventDefault(); payLater()" />
+          </label>
+          <label class="tb-field">Name (optional)
+            <input data-due-name autocomplete="off" maxlength="120" [value]="dueName()" [disabled]="busy() || paying()"
+              (input)="dueName.set($any($event.target).value)" (keydown.enter)="$event.preventDefault(); payLater()" />
+          </label>
+          <button type="button" class="tb-btn tb-primary" data-action="pay-later" [disabled]="busy() || paying() || !dueCustomer()" (click)="payLater()">Settle {{ amount / 100 | currency:'INR' }} as due</button>
+          <button type="button" class="tb-link" [disabled]="busy() || paying()" (click)="askingCustomer.set(false); message.set('')">Back to payment types</button>
+        </div>
+      } @else {
+        @if (quickMethods().length) {
+          <app-quick-settle [amountMinor]="amount" [methods]="quickMethods()" [debit]="debitEnabled()" [credit]="creditEnabled()" [checks]="!!payPrefs()?.available" [busy]="busy() || paying()"
+            [tips]="tipsOnTop()" [printReceipt]="cash.printOnSettle()" (printReceiptChange)="cash.setPrintOnSettle($event)" (pay)="quickPay($event)" />
+        }
+        @if (otherWays()) { <button type="button" class="tb-link" data-action="other-pay" [disabled]="busy() || paying()" (click)="otherPay.set(true); more.emit()">Bank transfer or online payment</button> }
       }
     </ng-template>
     @switch (stage()) {
@@ -188,8 +225,9 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 @if (v.discountMinor) { <p class="tb-muted">{{ v.discountLabel }} of {{ v.discountMinor / 100 | currency:'INR' }} applied</p> }
               }
               @if (pointsOffer(); as offer) {
-                @if (offer.usable && !points()) { <p class="tb-muted">This customer can use {{ offer.usable }} loyalty points. Open More options to use them.</p> }
+                @if (offer.usable && !points() && option() !== 'points') { <button type="button" class="tb-link" (click)="option.set('points')">This customer can use {{ offer.usable }} loyalty points</button> }
               }
+              <ng-container [ngTemplateOutlet]="optionRow" />
               @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
               @if (waitingGuestOrders(); as waiting) {
                 <p class="tb-note" role="alert" data-note="guest-orders">{{ waiting === 1 ? '1 guest order' : waiting + ' guest orders' }} from this table will not be on this bill. Accept or decline {{ waiting === 1 ? 'it' : 'them' }} before you {{ settling() ? 'settle' : 'print' }}.
@@ -214,31 +252,18 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 }
                 @case ('split') {
                   <app-bill-split [lines]="splitLines()" [totalMinor]="p.totals.totalMinor" [busy]="busy()"
-                    (cancel)="optionDone.emit()" (confirmEqual)="splitEqual($event)" (confirmItem)="splitItems($event)" />
-                }
-                @case ('part') {
-                  @if (canSettle() && !serveFirst()) {
-                    <button type="button" class="tb-btn tb-primary" data-action="take-part" [disabled]="busy()" (click)="printBill(false)">Make the bill and take part of it</button>
-                    <p class="tb-muted">Items can't be added or cancelled after the bill is made.</p>
-                  }
+                    (cancel)="closeOption()" (confirmEqual)="splitEqual($event)" (confirmItem)="splitItems($event)" />
                 }
                 @case ('free') { <ng-container [ngTemplateOutlet]="freeBlock" /> }
               }
               @if (serveFirst()) { <p class="tb-note" data-note="serve-first">The food is not served yet. You can print the bill now and take the payment after serving.</p> }
-              @if (option() === 'split' || option() === 'part' || option() === 'free') {
+              @if (option() === 'split' || option() === 'free') {
                 <!-- These take the place of the one-tap payment buttons. -->
               } @else if (settling() && !serveFirst()) {
-                @if (payPrefs()) {
-                  @if (payMethods().length) {
-                    <app-quick-settle [amountMinor]="p.totals.totalMinor" [methods]="payMethods()" [debit]="debitEnabled()" [credit]="creditEnabled()" [busy]="busy() || paying()"
-                      [startMethod]="payStart()?.method ?? null" [startReceived]="payStart()?.received ?? ''"
-                      [tips]="tipsOnTop()" [startTip]="payStart()?.tip ?? ''" [startNote]="payStart()?.note ?? ''"
-                      [printReceipt]="cash.printOnSettle()" (printReceiptChange)="cash.setPrintOnSettle($event)" (pay)="quickPay($event)" />
-                  }
-                } @else { <p class="tb-muted" role="status">Loading payment types…</p> }
-                @if (payPrefs()?.available && hasVerifiedMethods()) { <button type="button" class="tb-btn" data-action="other-pay" [disabled]="busy() || paying()" (click)="more.emit()">Other payment methods</button> }
-                <p class="tb-muted">{{ paying() ? 'Making the bill and taking the payment…' : 'This makes the bill and takes the payment in one go.' }}</p>
-                <button type="button" class="tb-link" data-action="print-first" [disabled]="busy() || paying()" (click)="settling.set(false)">Print the bill first</button>
+                @if (payPrefs()) { <ng-container [ngTemplateOutlet]="payBlock" [ngTemplateOutletContext]="{ $implicit: p.totals.totalMinor }" /> }
+                @else { <p class="tb-muted" role="status">Loading payment types…</p> }
+                @if (paying()) { <p class="tb-muted" role="status">Making the bill and taking the payment…</p> }
+                @if (printFirst()) { <button type="button" class="tb-link" data-action="print-first" [disabled]="busy() || paying()" (click)="settling.set(false)">Print the bill first</button> }
               } @else {
               <button type="button" class="tb-btn tb-primary" data-action="print-bill" [disabled]="busy()" (click)="printBill(true)">
                 {{ busy() ? 'Printing…' : 'Print' }} {{ p.totals.totalMinor / 100 | currency:'INR' }} <kbd>F7</kbd>
@@ -246,7 +271,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
               <p class="tb-muted">Items can't be added or cancelled after the bill is printed.</p>
               @if (canSettle() && !serveFirst()) { <button type="button" class="tb-btn" data-action="settle-now" [disabled]="busy()" (click)="settling.set(true)">Settle now</button> }
               }
-              <button type="button" class="tb-link" data-action="more" [disabled]="busy() || paying()" (click)="more.emit()">More options: discount, coupon, split</button>
+              @if (!settling() && !serveFirst()) { <button type="button" class="tb-link" data-action="more" [disabled]="busy() || paying()" (click)="more.emit()">Full bill: discount, coupon, split</button> }
             } @else if (busy() || !message()) {
               <p class="tb-muted" role="status">Preparing the bill…</p>
             } @else {
@@ -258,11 +283,17 @@ export const BILL_BLOCKERS: Record<string, string> = {
           } @else if (settling() || option() === 'free') {
             @if (ledger(); as l) {
               <div class="tb-due"><span>{{ dueMinor() ? 'To collect' : 'Paid in full' }}</span><strong>{{ (dueMinor() || l.totalMinor) / 100 | currency:'INR' }}</strong></div>
-              @if (view()?.billNumber; as no) { <p class="tb-muted">Bill {{ no }}@if (partiallyPaid()) { · {{ l.paidMinor / 100 | currency:'INR' }} already paid }</p> }
+              @if (view()?.billNumber; as no) { <p class="tb-muted">Bill {{ no }}</p> }
+              @if (partiallyPaid()) {
+                <ul class="tb-taken" aria-label="Payments taken">
+                  @for (p of l.payments; track p.operationId) { <li><span>{{ paymentLabel(p.method, p.note) }}</span><span>{{ (p.amountMinor ?? 0) / 100 | currency:'INR' }}</span></li> }
+                </ul>
+              }
+              @if (dueMinor() && !l.reservedMinor && !cash.recovery() && !digital.recovery()) { <ng-container [ngTemplateOutlet]="optionRow" /> }
               @if (message()) { <p class="tb-note" role="alert">{{ message() }}</p> }
               @if (option() === 'split' && view(); as v) {
                 <app-bill-split [lines]="splitLines()" [totalMinor]="v.totalMinor" [busy]="busy()"
-                  (cancel)="optionDone.emit()" (confirmEqual)="splitEqual($event)" (confirmItem)="splitItems($event)" />
+                  (cancel)="closeOption()" (confirmEqual)="splitEqual($event)" (confirmItem)="splitItems($event)" />
               }
               @if (paying() && !freeing()) {
                 <!-- The line below says the payment is being taken; the recovery offer is only for one that got no answer. -->
@@ -275,20 +306,18 @@ export const BILL_BLOCKERS: Record<string, string> = {
                 <p class="tb-note" data-note="serve-first">The food is not served yet. Take the payment after serving.</p>
               } @else if (option() === 'free') {
                 <ng-container [ngTemplateOutlet]="freeBlock" />
-              } @else if (showVerified()) {
-                <button type="button" class="tb-btn tb-primary" data-action="other-pay" [disabled]="busy() || paying()" (click)="more.emit()">{{ l.reservedMinor ? 'Check the pending payment' : 'Choose payment method' }}</button>
+              } @else if (l.reservedMinor) {
+                <p class="tb-note" role="alert">{{ l.reservedMinor / 100 | currency:'INR' }} is waiting to be checked. Do not collect it again.</p>
+                <button type="button" class="tb-btn tb-primary" data-action="other-pay" [disabled]="busy() || paying()" (click)="more.emit()">Check the pending payment</button>
+              } @else if (option() === 'split') {
+                <!-- The split above takes the place of the payment buttons. -->
               } @else if (!payPrefs()) {
                 <p class="tb-muted" role="status">Loading payment types…</p>
               } @else {
-                <app-quick-settle [amountMinor]="dueMinor()" [methods]="payMethods()" [debit]="debitEnabled()" [credit]="creditEnabled()" [busy]="busy() || paying()"
-                  [startMethod]="payStart()?.method ?? null" [startReceived]="payStart()?.received ?? ''"
-                      [tips]="tipsOnTop()" [startTip]="payStart()?.tip ?? ''" [startNote]="payStart()?.note ?? ''"
-                  [printReceipt]="cash.printOnSettle()" (printReceiptChange)="cash.setPrintOnSettle($event)" (pay)="quickPay($event)" />
-                @if (payPrefs()?.available && hasVerifiedMethods()) { <button type="button" class="tb-btn" data-action="other-pay" [disabled]="busy() || paying()" (click)="otherPay.set(true); more.emit()">Other payment methods</button> }
+                <ng-container [ngTemplateOutlet]="payBlock" [ngTemplateOutletContext]="{ $implicit: dueMinor() }" />
               }
               @if (paying() && !freeing()) { <p class="tb-muted" role="status">Taking the payment…</p> }
               @if (receiptNote()) { <p class="tb-note" role="alert">{{ receiptNote() }}</p> }
-              <button type="button" class="tb-link" data-action="more" [disabled]="busy() || paying()" (click)="more.emit()">More options: part payment, tip, split</button>
             } @else if (message()) {
               <p class="tb-note" role="alert">{{ message() }}</p>
               <button type="button" class="tb-btn" [disabled]="busy() || paying()" (click)="load()">Try again</button>
@@ -493,8 +522,13 @@ export const BILL_BLOCKERS: Record<string, string> = {
     .tb-quick .tb-due span { color: inherit; }
     .tb-quick .tb-due strong { font-size: 1.5rem; justify-self: end; }
     .tb-option { display: grid; gap: 8px; }
-    /* Inside the order panel there is one column: what to do comes before the list of items. */
-    :host-context(.tk-settle) .tb-cash { order: -1; position: static; }
+    .tb-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .tb-options button { min-height: 44px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    .tb-options button[aria-pressed='true'], .tb-options button[aria-expanded='true'] { border-color: var(--accent-primary, #3B3FB0); background: var(--accent-tint, #ECEBFA); color: var(--accent-ink, #2C2E80); }
+    .tb-options button:disabled { opacity: .5; cursor: not-allowed; }
+    .tb-field { display: grid; gap: 4px; font-size: .9rem; }
+    .tb-field input { box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 10px; font: inherit; }
+    .tb-taken { list-style: none; margin: 0; padding: 0; } .tb-taken li { display: flex; justify-content: space-between; gap: 12px; }
     .tb-bill, .tb-cash { display: grid; gap: 12px; min-width: 0; }
     .tb-cash { background: var(--surface-muted, #F5F6FB); border-radius: 14px; padding: 16px; position: sticky; top: 0; }
     .tb-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -544,23 +578,20 @@ export class TableBillComponent implements OnInit {
   readonly takeaway = input(false);
   /** A delivery order is closed instead of a table once settled. */
   readonly delivery = input(false);
-  /** Discount, points, split or part payment, opened from the order screen. */
-  readonly option = input<BillOption | null>(null);
-  /** Staff backed out of the opened option. */
-  readonly optionDone = output<void>();
-  /** The short panel. Taking part of a bill needs the amount boxes of the full one. */
-  readonly compact = computed(() => this.quick() && !(this.option() === 'part' && this.stage() === 'pay'));
+  /** Discount, points, split or free bill, open in the short view. */
+  readonly option = signal<BillOption | null>(null);
+  readonly moreOptions = signal(false);
+  toggleOption(option: BillOption) { this.askingCustomer.set(false); this.option.update(open => open === option ? null : option); }
+  closeOption() { this.option.set(null); }
+  readonly compact = computed(() => this.quick());
   /** Coupon chosen on Active bills, applied once the itemised bill is ready. */
   readonly startCoupon = input<string | null>(null);
   /** Shows only the total and Print. Same bill, same calls: turning it off carries on in the full screen. */
   readonly quick = input(false);
   /** Quick view: opens on the payment buttons instead of Print. */
   readonly settle = input(false);
-  /** The payment type and cash already chosen on the order screen. */
-  readonly payStart = input<PayChoice | null>(null);
-  /** One tap on the order screen: take that payment as soon as the bill is ready, if nothing needs a second look. */
-  readonly autoPay = input<PayNow | null>(null);
-  private autoPaid = false;
+  /** Quick view: offers a way back to printing before the payment. */
+  readonly printFirst = input(true);
   /** Quick view: staff asked for the full screen. */
   readonly more = output<void>();
   /** Quick view: the bill went to the printer. */
@@ -583,13 +614,6 @@ export class TableBillComponent implements OnInit {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => { this.alive = false; this.clearLeaveTimer(); });
-    effect(() => {
-      const auto = this.autoPay(), preview = this.preview(), prefs = this.payPrefs(), start = this.payStart();
-      if (!auto || this.autoPaid || !preview || !prefs || !start || this.stage() !== 'review' || this.busy() || !this.settling()) return;
-      // Due Amount is only offered once the outlet's rules are in.
-      if (start.method === 'due' && !this.rules()) return;
-      untracked(() => { this.autoPaid = true; void this.payAtOnce(auto.shownMinor, preview.totals.totalMinor, start); });
-    });
     let handled: number | undefined;
     effect(cleanup => {
       const revision = this.liveRevision();
@@ -684,6 +708,14 @@ export class TableBillComponent implements OnInit {
     const methods = enabledPayMethods(prefs, this.duesAllowed());
     return prefs?.available ? methods.filter(m => m !== 'upi' && m !== 'card' && m !== 'other') : methods;
   });
+  /** One tap each in the payment dialog. Where UPI and cards are checked with the merchant they ask for its reference first, and Other is not taken. */
+  readonly quickMethods = computed(() => enabledPayMethods(this.payPrefs(), this.duesAllowed()).filter(m => m !== 'other' || !this.payPrefs()?.available));
+  readonly otherWays = computed(() => { const p = this.payPrefs(); return !!p?.available && !!(p.policy?.bankTransfer || p.policy?.online); });
+  /** Due Amount was chosen and nobody is on the order yet. */
+  readonly askingCustomer = signal(false);
+  readonly duePhone = signal('');
+  readonly dueName = signal('');
+  readonly dueCustomer = computed(() => normalizeDiningCustomer(this.duePhone(), this.dueName()));
   /** Offer a tip on any payment type. Cash tips also need the one-step settle, which the same update brings. */
   readonly tipsOnTop = computed(() => tipsOffered(this.payPrefs()) && !this.payPrefs()?.available);
   readonly showVerified = computed(() => this.canCollect() && !!this.dueMinor() &&
@@ -1235,27 +1267,35 @@ export class TableBillComponent implements OnInit {
    */
   async quickPay(payment: QuickPayment) {
     const due = this.stage() === 'review' ? this.preview()?.totals.totalMinor ?? 0 : this.dueMinor();
-    if (this.paying() || this.busy() || !this.canSettle() || !due || !this.payMethods().includes(payment.method)
+    if (this.paying() || this.busy() || !this.canSettle() || !due || !this.quickMethods().includes(payment.method)
       || this.recovery() || this.digital.recovery()) return;
-    // Opened in the tap itself, before any server call, or the browser blocks it.
-    let target = this.cash.printOnSettle() ? this.printer.open() : null;
+    const part = payment.partMinor;
+    if (part !== undefined && (part <= 0 || part >= due)) return;
+    // Opened in the tap itself, before any server call, or the browser blocks it. A part payment prints nothing yet.
+    let target = this.cash.printOnSettle() && !part ? this.printer.open() : null;
     this.paying.set(true); this.message.set('');
     try {
       if (this.stage() === 'review') {
         // A printed bill locks the order, so find out about a missing customer before making one.
-        if (payment.method === 'due' && await this.customerMissing()) { this.message.set(SETTLE_REFUSALS['customer_required_for_due']); return; }
+        if (payment.method === 'due' && await this.customerMissing()) { this.askingCustomer.set(true); this.focus('[data-due-phone]'); return; }
         await this.printBill(false);
         await this.balanceRead;
       }
       if (!this.alive || this.stage() !== 'pay' || !this.ledger()) return;
       if (this.dueMinor() !== due) { this.message.set('The amount to collect changed. Check it, then choose again.'); return; }
       this.splitCount.set(1);
+      const receipt = target;
+      if ((payment.method === 'upi' || payment.method === 'card') && this.payPrefs()?.available) {
+        target = null;
+        await this.recordChecked(payment.method === 'card' ? payment.card : 'upi', payment.reference ?? '', part ?? due, receipt);
+        return;
+      }
       this.choosePay(payment.method);
+      if (part) { this.cash.setAmount(part); this.digital.setAmount(part); }
       const tip = payment.tipMinor ?? 0, tipText = tip ? (tip / 100).toFixed(2) : '';
-      if (payment.method === 'cash') { this.cash.tip.set(tipText); this.cash.setTender(payment.receivedMinor ?? due + tip); }
+      if (payment.method === 'cash') { this.cash.tip.set(tipText); this.cash.setTender(payment.receivedMinor ?? (part ?? due) + tip); }
       else { this.digital.tip.set(tipText); this.digital.note.set(payment.method === 'other' ? payment.note : ''); }
       if (payment.method === 'card') this.cardKind.set(payment.card);
-      const receipt = target;
       target = null;
       if (payment.method === 'cash' || payment.method === 'due') await this.settleCash(receipt);
       else await this.recordDigital(receipt);
@@ -1265,24 +1305,58 @@ export class TableBillComponent implements OnInit {
     }
   }
 
-  /** Takes the payment chosen on the order screen. Anything unclear is left to a tap on the payment buttons. */
-  private async payAtOnce(shownMinor: number | null, totalMinor: number, start: PayChoice) {
-    if (!this.quick() || !this.canSettle() || this.message() || this.waitingGuestOrders()) return;
-    if (shownMinor !== totalMinor) { this.message.set('Check the total, then tap how the guest paid.'); return; }
-    const tip = start.method === 'due' || !this.tipsOnTop() ? 0 : tipMinorOf(start.tip), withTip = tip ? { tipMinor: tip } : {};
-    if (tip === null) return;
-    if (start.method === 'cash') {
-      const received = start.received.trim() ? rupeesToMinor(start.received) : null;
-      if (start.received.trim() && (received === null || received < totalMinor + tip)) return;
-      await this.quickPay({ method: 'cash', receivedMinor: received, ...withTip });
-    } else if (start.method === 'card') {
-      if (this.debitEnabled() === this.creditEnabled()) return;
-      await this.quickPay({ method: 'card', card: this.debitEnabled() ? 'debit_card' : 'credit_card', ...withTip });
-    } else if (start.method === 'other') {
-      const note = payNote(start.note);
-      if (!note) { this.message.set('Say what this payment is, then tap Take. Nothing is billed or charged yet.'); return; }
-      await this.quickPay({ method: 'other', note, ...withTip });
-    } else await this.quickPay({ method: start.method, ...withTip });
+  /** Adds the customer who will pay later, then leaves the bill as their Due Amount. */
+  async payLater() {
+    const customer = this.dueCustomer();
+    if (!customer || this.busy() || this.paying()) return;
+    this.busy.set(true); this.message.set('');
+    try { await firstValueFrom(this.tables.attachCustomer(this.scope(), this.session(), customer).pipe(timeout(15000))); }
+    catch (e) { if (this.alive) this.message.set(customerError(e, 'The customer could not be saved, so nothing was billed. Try again.')); return; }
+    finally { if (this.alive) this.busy.set(false); }
+    if (!this.alive) return;
+    this.askingCustomer.set(false);
+    await this.quickPay({ method: 'due' });
+  }
+
+  /** The hold for a checked payment, kept until the server answers so tapping again never holds the money twice. */
+  private checkedOp: { id: string; key: string } | null = null;
+  /**
+   * UPI or card at an outlet that checks payments: holds the amount, then confirms it with the reference staff copied from the
+   * merchant. If only the first step lands, the amount stays on hold and the dialog says to check it instead of collecting again.
+   */
+  private async recordChecked(method: 'upi' | 'debit_card' | 'credit_card', reference: string, amountMinor: number, target: PrintTarget | null) {
+    const billId = this.billId(), start = this.ledger();
+    if (!billId || !start || !reference || this.busy()) { this.printer.close(target); return; }
+    this.busy.set(true); this.receiptNote.set('');
+    let step: 'hold' | 'confirm' | 'close' = 'hold';
+    try {
+      const key = [billId, start.version, method, amountMinor].join(':');
+      if (this.checkedOp?.key !== key) this.checkedOp = { id: crypto.randomUUID(), key };
+      const url = this.billUrl(billId, 'payment-attempts');
+      const held = await firstValueFrom(this.http.post<{ id: string }>(url, { operationId: this.checkedOp.id, expectedVersion: start.version, amountMinor, method }, this.options).pipe(timeout(20000)));
+      step = 'confirm';
+      await firstValueFrom(this.http.post(url + '/' + encodeURIComponent(held.id) + '/confirm', { reference, merchantConfirmed: true }, this.options).pipe(timeout(20000)));
+      this.checkedOp = null;
+      const ledger = await firstValueFrom(this.http.get<CashLedger>(this.billUrl(billId, 'payments'), this.options).pipe(timeout(15000)));
+      if (!this.alive) { this.printer.close(target); return; }
+      if (!validCashLedger(ledger, billId) || ledger.version === start.version) throw new Error('ledger');
+      this.applyLedger(ledger); this.lastTip.set(0); this.lastDue.set(0);
+      if (ledger.remainingMinor > 0) { this.printer.close(target); return; }
+      step = 'close';
+      await this.closePaidBill(billId, ledger, null, target, false, 'Payment recorded. Someone with settle rights needs to close this bill.');
+    } catch (e) {
+      this.printer.close(target);
+      if (!this.alive) return;
+      const refused = e instanceof HttpErrorResponse && e.status >= 400 && e.status < 500;
+      if (step === 'hold' && refused) this.checkedOp = null;
+      if (step === 'close' && refused && e.status === 409) this.settleOp = crypto.randomUUID();
+      await this.reloadLedger(billId);
+      if (!this.alive) return;
+      this.message.set(step === 'close' ? 'The payment is recorded, but the bill could not be closed. Tap Close bill to try again. Do not collect again.'
+        : step === 'confirm' && refused ? 'This reference was not accepted. It may already be used on another bill. The amount is on hold until it is checked.'
+        : refused ? 'The server did not record this payment. Check the amount and try again.'
+        : 'No answer from the server. Check the balance below before collecting anything again.');
+    } finally { if (this.alive) this.busy.set(false); }
   }
 
   /** Quick view: finishes a payment that got no answer, or closes a bill that is already paid. */

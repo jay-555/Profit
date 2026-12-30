@@ -445,5 +445,7 @@ async function openPosSession(page){
 async function openTicketBill(page){
  await page.goto('/ticket/session/'+session+'?outlet=30000000-0000-0000-0000-000000000001&bill=1');
 }
-module.exports={installOrders,openOrderWorkspace,openPosSession,openTicketBill};
+// The full bill window, from the address the floor uses for a printed table.
+async function openFullBill(page){const u=new URL(page.url());u.searchParams.set('bill','1');await page.goto(u.href);}
+module.exports={openFullBill,installOrders,openOrderWorkspace,openPosSession,openTicketBill};
 

@@ -15,10 +15,10 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { TenantService } from '../../core/tenant/tenant.service';
 import { SendQueueListComponent } from './send-queue-banner.component';
 import { QuickBillComponent, QuickBillOrder } from './quick-bill.component';
-import { BillOption, TableBillComponent } from './table-bill.component';
+import { TableBillComponent } from './table-bill.component';
 import { ReturnFinderComponent } from '../billing/return-finder.component';
-import { BillSummaryComponent, PayChoice, QuoteLine } from './bill-summary.component';
-import { PayNow, PayNowStore } from './pay-now';
+import { BillSummaryComponent, QuoteLine } from './bill-summary.component';
+import { SettleNextStore } from './settle-next';
 import { DeliveryCustomer, DeliveryCustomerComponent } from './delivery-customer.component';
 import { TicketCustomerComponent } from './ticket-customer.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
@@ -52,7 +52,6 @@ interface Choice { dish: CustomDish; variantId: string | null; optionIds: string
 
 /** One screen for a table: pick dishes, see what was already sent, send, then go to the bill. */
 import { HeldOrder, MAX_HELD, heldCount, heldKey, heldPlace, heldTotal, loadHeld, saveHeld } from './held-orders';
-import { pendingOnDevice } from './pending-items';
 import { SendQueue } from './send-queue';
 import { deviceOrderOwner } from '../../core/auth/till.service';
 import { CART_STORAGE } from './ticket-cart';
@@ -263,41 +262,18 @@ export class TicketComponent {
     return k?.customerName ?? '';
   });
   readonly billOpen = signal(false);
-  /** Settle & Save, inside the order panel. It is only made when staff ask, because reading a bill records that it was asked for. */
-  readonly settleOpen = signal(false);
-  readonly settlePending = signal(0);
-  /** The panel shows the payment in place of the send and bill buttons. Dishes added since take it away again. */
-  readonly settling = computed(() => this.settleOpen() && !this.store.cart().lines.length);
-  /** The billing section is for staff who can take payment, until the bill is made. */
-  readonly showBilling = computed(() => this.canSettleBill() && !this.settling() && !this.store.ticket()?.billIssued);
+  /** The total with tax is for staff who can take payment, until the bill is made. */
+  readonly showBilling = computed(() => this.canSettleBill() && !this.store.ticket()?.billIssued);
   /** The printed bill's own total for staff who take payment. Waiters keep seeing the order's total. */
   readonly printedTotalMinor = computed(() => this.canSettleBill() && this.store.ticket()?.billIssued ? this.store.ticket()?.billTotalMinor ?? null : null);
-  readonly payChoice = signal<PayChoice>({ method: 'cash', received: '' });
-  private readonly payNowStore = inject(PayNowStore);
-  private readonly summary = viewChild<BillSummaryComponent>('summary');
-  /** Set while the settle panel was opened by one tap, so it takes the chosen payment as soon as the bill is ready. */
-  readonly autoPay = signal<PayNow | null>(null);
-  /** Discount, points, split or part payment open in the settle panel. */
+  private readonly settleNext = inject(SettleNextStore);
+  private readonly summary = viewChild(BillSummaryComponent);
+  /** What the payment button will collect, once it is known. */
+  readonly settleMinor = computed(() => this.printedTotalMinor() ?? this.summary()?.quote()?.totalMinor ?? null);
   /** A dine-in table with food still to be served: the bill can be printed, but no money is taken yet. */
   readonly serveFirst = computed(() => !this.newOrder() && !this.counterOrder()
     && !!this.store.ticket()?.rounds.some(r => r.status === 'confirmed' && r.lines.some(l => l.kitchenStatus !== 'served')));
-  readonly billOption = signal<BillOption | null>(null);
-  private readonly settlePanel = viewChild<ElementRef<HTMLElement>>('settlePanel');
-  readonly billOptions: readonly { id: BillOption; label: string }[] = [
-    { id: 'discount', label: 'Discount' }, { id: 'points', label: 'Points' }, { id: 'split', label: 'Split' }, { id: 'part', label: 'Part pay' }, { id: 'free', label: 'Free bill' }];
-  /** No money is settled on a dine-in table before its food is served. */
-  optionWaits(option: BillOption) { return this.serveFirst() && (option === 'part' || option === 'free'); }
-  /** These change a bill, so the dishes on screen have to be with the kitchen first. */
-  readonly optionsReady = computed(() => !this.newOrder() && !this.store.cart().lines.length && !this.store.locked() && !!this.store.ticket()?.sessionOpen && this.hasBill());
-  openOption(option: BillOption) {
-    if (!this.optionsReady() || this.optionWaits(option)) return;
-    const next = this.settleOpen() && this.billOption() === option ? null : option;
-    if (!this.settleOpen()) this.openSettle();
-    // A payment about to be taken by one tap is left to a tap once something else is opened.
-    this.autoPay.set(null);
-    this.billOption.set(next);
-  }
-  /** Takeaway and delivery can be paid before the food is served, so one tap sends, bills and takes the payment. */
+  /** Takeaway and delivery can be paid before the food is served, so one tap sends the KOT and opens the payment. */
   readonly canPayAtOnce = computed(() => this.showBilling() && !!this.scope()
     && (this.newOrder() ? this.canSend() && this.orderType() !== 'dine-in' : !this.table() && (!!this.takeaway() || !!this.delivery())));
   readonly quoteLines = computed<QuoteLine[]>(() => this.store.cart().lines.map(l =>
@@ -315,7 +291,6 @@ export class TicketComponent {
   readonly printOrder = signal<QuickBillOrder | null>(null);
   readonly canPrintBill = computed(() => this.permissions.hasAllPermissions(['billing:read', 'billing:checkout']));
   readonly canSettleBill = computed(() => this.permissions.hasAllPermissions(['billing:read', 'billing:checkout', 'payments:collect', 'billing:settle']));
-  /** Print bill and Settle & Save keep their place on every order; they are grey until they can be used. */
   /** Something was sent and not cancelled. Without it there is no bill to make. */
   readonly hasBill = computed(() => this.sentRounds().some(r => r.lines.length > 0));
   readonly canPrintNow = computed(() => !this.newOrder() && !this.store.locked() && !!this.store.ticket()?.sessionOpen && this.hasBill());
@@ -324,20 +299,19 @@ export class TicketComponent {
     && !this.olderRounds().length && !this.store.cart().lines.length && !this.store.locked() && this.permissions.hasPermission('tables:manage'));
   readonly freeingTable = signal(false);
   /** The visit was paid or closed while this screen was open. */
-  readonly visitClosed = computed(() => !this.newOrder() && !!this.store.ticket() && !this.store.ticket()!.sessionOpen && !this.settleOpen() && !this.billOpen() && !this.printOrder());
+  readonly visitClosed = computed(() => !this.newOrder() && !!this.store.ticket() && !this.store.ticket()!.sessionOpen && !this.billOpen() && !this.printOrder());
   private lastTable: { session: string; table: LiveTable } | null = null;
   readonly closedTableLabel = computed(() => { this.store.ticket(); this.floorTables(); return this.lastTable?.session === this.session() ? this.lastTable.table.label : ''; });
-  /** One tap sends the dishes, makes the bill and takes the payment. */
+  /** One tap sends the dishes and opens the payment. */
   readonly paysWithDishes = computed(() => this.canPayAtOnce() && !!this.store.cart().lines.length);
   readonly canSettleNow = computed(() => this.paysWithDishes() ? this.readyToSend() : this.canPrintNow() && !this.serveFirst());
-  /** Why something is grey, in one line under the buttons. */
+  /** New dishes, or an order with nothing in the kitchen yet: the next step is the KOT. After that it is the bill. */
+  readonly sending = computed(() => !!this.store.cart().lines.length || !this.hasBill());
+  /** Why the next step cannot be taken yet, in one line under the buttons. */
   readonly waitingFor = computed(() => {
     if (this.canFreeTable()) return 'Every dish was cancelled. Nothing to bill.';
     if (this.newOrder() && this.orderType() === 'delivery' && !this.deliveryReady()) return 'Add the customer and address to send this delivery.';
-    const kot = !this.optionsReady() && (this.newOrder() || this.canSettleBill()), serve = this.canSettleBill() && (this.serveFirst() || (this.newOrder() && this.orderType() === 'dine-in'));
-    if (kot && serve) return 'Send the KOT first. You can settle after the food is served.';
-    if (serve) return 'You can settle after the food is served.';
-    return !kot ? '' : this.newOrder() ? 'Print bill and the bill options open after the KOT.' : 'Send the KOT to use the bill options.';
+    return !this.sending() && this.canSettleBill() && this.serveFirst() ? 'You can settle after the food is served.' : '';
   });
   /** Opened from a "Bill printed" table on the floor: go straight to the cash panel, once. */
   private billAsked = false;
@@ -430,6 +404,11 @@ export class TicketComponent {
 
   readonly lineTotal = lineTotal;
   reasonLabel = (code: string) => CANCEL_REASONS.find(r => r.code === code)?.label ?? code;
+  /** One status for a whole KOT. Dishes that differ each show their own. */
+  sharedStatus(round: TicketRound): TicketLine['kitchenStatus'] | null {
+    const first = round.lines[0]?.kitchenStatus;
+    return first && round.lines.every(l => l.kitchenStatus === first) ? first : null;
+  }
   kitchenLabel = (status: string) => KITCHEN_LABEL[status] ?? status;
 
   private readonly priceInput = viewChild<ElementRef<HTMLInputElement>>('priceInput');
@@ -437,7 +416,6 @@ export class TicketComponent {
   private readonly storage = inject(CART_STORAGE);
   private readonly confirm = inject(ConfirmService);
   private readonly billDialog = viewChild<TableBillComponent>('dialogBill');
-  private readonly settleBill = viewChild<TableBillComponent>('settleBill');
   private returningAfterSettle = false;
   /** Captured at settle time so a later floor refresh cannot send takeaway back to Live tables. */
   private settleReturn: 'dine-in' | 'takeaway' | 'delivery' | null = null;
@@ -445,16 +423,6 @@ export class TicketComponent {
   constructor() {
     // Staff can type the price as soon as its dialog opens; a suggested price is selected so typing replaces it.
     afterRenderEffect(() => this.priceInput()?.nativeElement.select());
-    // Each payment step starts at the same place: the top of the panel, with the items just above it.
-    afterRenderEffect(() => {
-      this.billOption();
-      this.settlePanel()?.nativeElement.scrollIntoView?.({ block: 'start' });
-    });
-    // An old-style bill needs the room of the full bill window.
-    effect(() => {
-      const stage = this.settleBill()?.stage();
-      if (stage === 'old') untracked(() => { if (this.settleOpen()) this.moreFromSettle(); });
-    });
     effect(() => {
       const scope = this.scope(), session = this.session(), tableId = this.tableId();
       if (!scope || !this.canSee()) return;
@@ -464,9 +432,8 @@ export class TicketComponent {
         if (session) void this.store.open(scope, session); else if (tableId) void this.store.openTable(scope, tableId); else void this.store.openNew(scope);
         this.favouritesAvailable.set(false); this.favouriteIds.set(new Set()); this.editingFavourites.set(false);
         this.category.set(''); this.categoryChosen = false;
-        this.settleOpen.set(false); this.heldListOpen.set(false); this.billOption.set(null);
+        this.heldListOpen.set(false);
         this.pendingGuests.set(null); this.pendingCustomer.set(null); this.openOrders.set(null);
-        this.payChoice.set({ method: 'cash', received: '' });
         this.held.set(loadHeld(this.storage, this.heldStoreKey(scope)));
         this.loadMenu(scope, session);
         void this.loadWaiters();
@@ -474,7 +441,7 @@ export class TicketComponent {
           if (this.scope() !== scope) return;
           void this.store.refresh();
           if (this.headerSlot.active()) void this.loadOpenOrders(scope);
-          if (this.billOpen() || this.settleOpen()) this.billRevision.update(n => n + 1);
+          if (this.billOpen() || this.printOrder()) this.billRevision.update(n => n + 1);
         };
         const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, refresh, refresh, refresh, refresh);
         this.destroyRef.onDestroy(stop);
@@ -488,17 +455,13 @@ export class TicketComponent {
     effect(() => {
       if (this.query().get('held') === '1' && this.newOrder() && this.held().length) untracked(() => this.heldListOpen.set(true));
     });
-    // Carry on a one-tap Settle & Save begun on the new order screen, once this order's ticket is here.
+    // Open the payment asked for on the new order screen, once this order's ticket is here.
     effect(() => {
       const session = this.session(), ticket = this.store.ticket();
       if (!session || !ticket?.sessionOpen || ticket.sessionId !== session || !this.scope()) return;
-      untracked(() => {
-        const pay = this.payNowStore.take(session);
-        if (!pay) return;
-        this.payChoice.set(pay.choice);
-        this.sheetOpen.set(true);
-        this.openSettle(pay);
-      });
+      // The place decides how the order is closed after payment, so wait for it.
+      if (!this.table() && !this.takeaway() && !this.delivery()) return;
+      untracked(() => { if (this.settleNext.take(session)) this.openPrint(true); });
     });
     effect(() => {
       const wanted = this.query().get('bill') === '1', ticket = this.store.ticket();
@@ -559,7 +522,7 @@ export class TicketComponent {
           this.floor.readTakeaways(scope).pipe(catchError(() => of(null))).subscribe(list => this.openTakeaways.set(Array.isArray(list) ? list.length : null));
         }
         // Until its first KOT an order only has a table picked, so nothing about the screen changes with it.
-        this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? (this.billOpen() || this.settleOpen() || this.printOrder() ? this.table() : null)
+        this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? (this.billOpen() || this.printOrder() ? this.table() : null)
           : null);
         const here = session ? this.table() : tableId && this.pickedTable() === tableId ? floor.find(t => t.tableId === tableId) : undefined;
         this.store.setLabel(here?.label ?? '');
@@ -571,9 +534,9 @@ export class TicketComponent {
         else if (!session && here && here.status !== 'available') this.tableNotice.set('This table is being cleaned. Mark it ready from the floor before taking an order.');
         else this.tableNotice.set('');
         // A session that is not on a table may be a takeaway. Only then ask for takeaways, so outlets without takeaway never see a 404.
-        const keepTakeaway = this.billOpen() || this.settleOpen() || this.printOrder() ? this.takeaway() : null;
+        const keepTakeaway = this.billOpen() || this.printOrder() ? this.takeaway() : null;
         this.takeaway.set(keepTakeaway);
-        const keepDelivery = this.billOpen() || this.settleOpen() || this.printOrder() ? this.delivery() : null;
+        const keepDelivery = this.billOpen() || this.printOrder() ? this.delivery() : null;
         this.delivery.set(keepDelivery);
         if (session && !this.table()) {
           this.floor.readTakeaways(scope).pipe(catchError(() => of([] as TakeawaySession[]))).subscribe(list => {
@@ -838,41 +801,22 @@ export class TicketComponent {
     if (await this.store.sendOlder(round.orderId, print)) this.toast.success(print ? 'Sent to kitchen. Print queued.' : 'Sent to kitchen.');
   }
 
-  // ---- settle on the order screen ----
-  openSettle(pay: PayNow | null = null) {
-    const scope = this.scope();
-    if (!scope) return;
-    this.autoPay.set(pay);
-    this.billOption.set(null);
-    this.settlePending.set(pendingOnDevice(this.storage, this.queue, scope, this.session()));
-    this.settleOpen.set(true);
-  }
-  /** Stays while the bill is being made or paid, and finishes the way Done does once it is paid. */
-  closeSettle() {
-    const bill = this.settleBill();
-    if (bill?.printing() || bill?.paying()) return;
-    if (bill?.justSettled()) { bill.leaveNow(); return; }
-    this.settleOpen.set(false);
-    void this.store.refresh();
-  }
-  moreFromSettle() { this.settleOpen.set(false); this.billOpen.set(true); }
-
-  /** One tap: the KOT for anything not sent yet, then the bill, the payment and the receipt. */
+  // ---- settle ----
+  /** Sends the KOT for anything not sent yet, then opens the payment dialog. */
   async payNow() {
     if (!this.canPayAtOnce() || this.starting() || this.store.sendState() === 'sending') return;
-    const pay: PayNow = { choice: this.payChoice(), shownMinor: this.summary()?.quote()?.totalMinor ?? null };
     if (this.store.cart().lines.length) {
       if (!this.readyToSend()) return;
-      if (this.newOrder()) { await this.sendNew(true, pay); return; }
+      if (this.newOrder()) { await this.sendNew(true, true); return; }
       const outcome = await this.store.send(true);
       this.afterSend(outcome, true);
       if (outcome !== 'sent') { this.notPaid(outcome); return; }
     }
-    this.openSettle(pay);
+    this.openPrint(true);
   }
   private notPaid(outcome: string) {
     this.toast.error(outcome === 'queued' ? 'Not paid yet. Take the payment once the order has reached the kitchen.'
-      : 'The KOT was not sent, so nothing was billed or charged. Tap Settle & Save to try again.');
+      : 'The KOT was not sent, so nothing was billed or charged. Tap Settle to try again.');
   }
 
   // ---- hold ----
@@ -900,7 +844,6 @@ export class TicketComponent {
     this.pickedTable.set(''); this.deliveryPhone.set(''); this.deliveryName.set(''); this.deliveryAddress.set('');
     this.orderType.set('dine-in'); this.sheetOpen.set(false);
     this.pendingGuests.set(null); this.pendingCustomer.set(null); this.pendingWaiter.set(null); this.customerAllergy.set(null);
-    this.payChoice.set({ method: 'cash', received: '' });
     this.toast.success('Order held on this device.');
   }
   /** Brings a held order back. Whatever is on screen is held in its place, so nothing typed is lost. */
@@ -930,7 +873,7 @@ export class TicketComponent {
     this.afterSend(outcome, print);
   }
   /** First KOT of a new order: start the token or take the table, send, then carry on from that order's own ticket. */
-  private async sendNew(print: boolean, pay: PayNow | null = null) {
+  private async sendNew(print: boolean, pay = false) {
     const scope = this.scope();
     if (!scope) return;
     this.starting.set(true); this.store.error.set('');
@@ -962,7 +905,7 @@ export class TicketComponent {
       if (outcome === 'sent' && session) await this.saveDetails(scope, session, guests, customer, waiter);
       else if (outcome === 'queued' && (guests !== null || customer || waiter)) this.toast.error('Guests, customer and waiter are not saved yet. Add them on the order once it has gone.');
       if (pay) {
-        if (outcome === 'sent' && session) this.payNowStore.keep(session, pay);
+        if (outcome === 'sent' && session) this.settleNext.keep(session);
         else this.notPaid(outcome);
       }
       if (session) await this.router.navigate(['/ticket/session', session], { queryParams: { outlet: scope.outletId } });
