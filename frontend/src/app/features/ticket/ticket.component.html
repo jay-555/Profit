@@ -115,7 +115,7 @@
         @if (newOrder() && canSend() && orderType() === 'dine-in') {
           <label class="tk-tool tk-pick" [class.on]="!!pickedTableRow()">
             <span>{{ pickedTableRow() ? 'Table ' + pickedTableRow()!.label : 'Table' }}</span><small aria-hidden="true">▾</small>
-            <select class="tk-table" aria-label="Table" (change)="pickedTable.set($any($event.target).value)">
+            <select class="tk-table" aria-label="Table" (change)="pickTable($any($event.target).value)">
               <option value="" [selected]="!pickedTable()">Choose a table…</option>
               @for (t of openTables(); track t.tableId) {
                 <option [value]="t.tableId" [selected]="pickedTable() === t.tableId">{{ t.label }} · {{ t.areaName }}{{ t.status === 'occupied' ? ' (running)' : '' }}</option>

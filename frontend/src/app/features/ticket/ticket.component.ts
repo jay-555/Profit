@@ -361,6 +361,31 @@ export class TicketComponent {
     if (!this.newOrder()) { void this.router.navigate(['/pos']); return; }
     this.hold();
   }
+  /**
+   * Picking a table on a new order. A running table opens its own order, so staff see what was sent and what is owed.
+   * The floor is read again for a free one, because a waiter may have opened it since this screen loaded.
+   */
+  pickTable(tableId: string) {
+    this.pickedTable.set(tableId);
+    const scope = this.scope();
+    if (!tableId || !scope || this.openRunningTable()) return;
+    this.floor.get(scope.tenantId, scope.outletId).pipe(catchError(() => of(null))).subscribe(floor => {
+      if (!floor || this.scope() !== scope || !this.newOrder()) return;
+      this.floorTables.set(floor);
+      if (this.pickedTable() === tableId) this.openRunningTable();
+    });
+  }
+  /** Moves a new order, with any dishes typed, to the running order of its chosen table. */
+  private openRunningTable(): boolean {
+    const table = this.pickedTableRow(), outlet = this.scope()?.outletId;
+    if (!this.newOrder() || this.orderType() !== 'dine-in' || table?.status !== 'occupied' || !table.sessionId || this.store.locked() || this.starting()) return false;
+    const dishes = this.store.cart().lines.length, left = [...(this.pendingCustomer() ? ['customer'] : []), ...(this.pendingWaiter() ? ['waiter'] : [])];
+    if (!this.store.assign({ session: table.sessionId }) && dishes) this.toast.info(`Table ${table.label} has a KOT to check first. Your new dishes are kept under New order.`);
+    // The table already has its own customer and waiter, so opening it never replaces them.
+    if (left.length) this.toast.info(`Table ${table.label} is already running. The ${left.join(' and ')} you chose ${left.length > 1 ? 'were' : 'was'} not added to it.`);
+    void this.router.navigate(['/ticket/session', table.sessionId], { queryParams: { outlet } });
+    return true;
+  }
   /** Picking another table on a running order goes to that table. Dishes not sent yet stay with the table they were added on. */
   openTableFromPicker(tableId: string) {
     const next = this.openTables().find(t => t.tableId === tableId), here = this.table(), outlet = this.scope()?.outletId;
@@ -858,6 +883,7 @@ export class TicketComponent {
     this.pickedTable.set(this.openTables().some(t => t.tableId === entry.tableId) ? entry.tableId : '');
     this.store.putNew(entry.cart);
     this.heldListOpen.set(false); this.sheetOpen.set(true);
+    this.openRunningTable();
   }
   async discardHeld(entry: HeldOrder) {
     const ok = await this.confirm.ask({ title: 'Discard this held order?', message: `${heldPlace(entry)}, ${heldCount(entry)} ${heldCount(entry) === 1 ? 'item' : 'items'}. This cannot be undone.`, confirmLabel: 'Discard', cancelLabel: 'Keep it' });

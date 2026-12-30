@@ -786,6 +786,19 @@ test('holds a new order on the device and resumes it',async({context,page})=>{
  await expect(page.getByRole('button',{name:'Held 1'})).toHaveCount(0);
  expect(f.dispatchAttempts).toHaveLength(0);
 });
+test('choosing a running table on a new order opens its order with the dishes typed',async({context,page})=>{
+ const f=await installOrders(context,{sessionBilling:true,freesTable:true});
+ await page.setViewportSize({width:1366,height:800});
+ await page.goto('/pos');
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await page.getByRole('combobox',{name:'Table'}).selectOption({label:'T1 · Main (running)'});
+ await expect(page).toHaveURL(new RegExp('/ticket/session/'+f.session));
+ await expect(page.getByText('KOT #1')).toBeVisible();
+ await expect(page.locator('.tk-pick')).toContainText('Table T1');
+ await expect(page.locator('app-bill-summary')).toContainText('₹250.00');
+ await page.screenshot({path:test.info().outputPath('running.png')});
+ expect(f.dispatchAttempts).toHaveLength(0);
+});
 test('a table on the floor opens the same Point of Sale screen with that table already chosen',async({context,page})=>{
  await installOrders(context,{available:true});
  await page.setViewportSize({width:1366,height:633});

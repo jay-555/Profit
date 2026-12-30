@@ -10,7 +10,8 @@ import { of, throwError } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
-import { LiveTablesService } from '../../core/tenant/live-tables.service';
+import { LiveTable, LiveTablesService } from '../../core/tenant/live-tables.service';
+import { ToastService } from '../../shared/ui/toast.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
@@ -756,6 +757,8 @@ describe('Order details chosen before the first KOT', () => {
   const token = '00000000-0000-0000-0000-000000000009';
   const wait = () => new Promise(done => setTimeout(done));
 
+  let floor = tables as unknown as LiveTable[];
+  afterEach(() => { floor = tables as unknown as LiveTable[]; });
   async function openNew(query: Record<string, string> = {}) {
     attached = [];
     TestBed.configureTestingModule({
@@ -767,7 +770,7 @@ describe('Order details chosen before the first KOT', () => {
         { provide: TenantService, useValue: { activeTenant: () => ({ tenantId: 't' }) } },
         { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'o', tenantId: 't', isActive: true }) } },
         { provide: AuthService, useValue: { user: () => ({ id: 'u' }) } },
-        { provide: LiveTablesService, useValue: { get: () => of(tables), readTakeaways: () => of([]), readDeliveries: () => of([]),
+        { provide: LiveTablesService, useValue: { get: () => of(floor), readTakeaways: () => of([]), readDeliveries: () => of([]),
           openTakeaway: () => of({ sessionId: '00000000-0000-0000-0000-000000000009', tokenNumber: 3, serviceDate: '2026-12-29', openedAt: '2026-12-29T10:00:00Z', customerName: null }),
           customerCapture: () => of({ mode: 'optional' }), attachCustomer: (...args: unknown[]) => { attached = args; return of(undefined); } } },
         { provide: CART_STORAGE, useValue: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }],
@@ -797,6 +800,45 @@ describe('Order details chosen before the first KOT', () => {
     fixture.detectChanges();
     expect(row.querySelector('.tk-guests output')?.textContent?.trim()).toBe('4');
     expect(row.querySelector('.tk-pick span')?.textContent).toContain('Table T4');
+  });
+
+  const running = () => tables.map(t => ({ ...t, status: 'occupied', sessionId: 's6', guestCount: 2 })) as unknown as LiveTable[];
+  const choose = (el: HTMLElement, id: string) => {
+    const box = el.querySelector<HTMLSelectElement>('select[aria-label="Table"]')!;
+    box.value = id; box.dispatchEvent(new Event('change'));
+  };
+
+  it('opens the running order when its table is chosen, and takes the dishes typed along', async () => {
+    floor = running();
+    const { el, component } = await openNew();
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    const moved = spyOn(component.store, 'assign').and.callThrough();
+    component.tapDish(component.dishes()[0]);
+    choose(el, 'x');
+    expect(moved).toHaveBeenCalledOnceWith({ session: 's6' });
+    expect(component.store.cart().lines.length).toBe(1);
+    expect(go).toHaveBeenCalledOnceWith(['/ticket/session', 's6'], { queryParams: { outlet: 'o' } });
+  });
+
+  it('opens the running order of a table a waiter opened after this screen loaded', async () => {
+    const { el } = await openNew();
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    choose(el, 'x');
+    expect(go).not.toHaveBeenCalled();
+    floor = running();
+    choose(el, 'x');
+    expect(go).toHaveBeenCalledOnceWith(['/ticket/session', 's6'], { queryParams: { outlet: 'o' } });
+  });
+
+  it('says when a customer chosen on the new order is not added to a running table', async () => {
+    floor = running();
+    const { el, component } = await openNew();
+    spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    const said = spyOn(TestBed.inject(ToastService), 'info');
+    component.pendingCustomer.set({ phone: '9876543210', name: 'Asha' });
+    choose(el, 'x');
+    expect(said).toHaveBeenCalledOnceWith('Table T4 is already running. The customer you chose was not added to it.');
+    expect(attached).toEqual([]);
   });
 
   it('looks the same when opened from a table, with only that table chosen', async () => {
