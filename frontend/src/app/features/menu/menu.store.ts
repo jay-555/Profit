@@ -12,6 +12,8 @@ import {
   MenuTaxCategory,
   Outlet,
   SharedAddonGroup,
+  SoldOutUntil,
+  TimedMenu,
   UpsertKitchenStationRequest,
   UpsertMenuCategoryRequest,
   UpsertMenuItemRequest,
@@ -39,17 +41,19 @@ export class MenuStore {
   readonly taxCategories = signal<MenuTaxCategory[] | null>(null);
   /** Empty when they could not be loaded, such as before the database update that adds them. */
   readonly sharedAddonGroups = signal<SharedAddonGroup[]>([]);
+  /** Empty when they could not be loaded, like the shared add-ons. */
+  readonly timedMenus = signal<TimedMenu[]>([]);
   readonly availabilityLogs = signal<MenuAvailabilityLog[]>([]);
 
   readonly selectedOutletId = signal<string | null>(null);
   readonly selectedCategoryId = signal<string | null>(null);
   readonly dietaryFilter = signal<'all' | DietaryType>('all');
-  readonly only86 = signal(false);
+  readonly onlySoldOut = signal(false);
   readonly searchQuery = signal('');
   readonly includeArchived = signal(false);
 
   readonly canManageMenu = computed(() => this.permissionService.hasPermission('menu:manage'));
-  readonly canToggle86 = computed(() =>
+  readonly canChangeStock = computed(() =>
     this.permissionService.hasPermission('menu:toggle_availability')
   );
 
@@ -80,7 +84,7 @@ export class MenuStore {
     const query = this.searchQuery().trim().toLowerCase();
     const diet = this.dietaryFilter();
     const catId = this.selectedCategoryId();
-    const filterOnly86 = this.only86();
+    const onlySoldOut = this.onlySoldOut();
 
     return this.outletScopedItems().filter((item) => {
       if (catId && item.categoryId !== catId) {
@@ -89,7 +93,7 @@ export class MenuStore {
       if (diet !== 'all' && item.dietaryType !== diet) {
         return false;
       }
-      if (filterOnly86 && this.effectiveAvailability(item)) {
+      if (onlySoldOut && this.effectiveAvailability(item)) {
         return false;
       }
       if (query) {
@@ -148,7 +152,7 @@ export class MenuStore {
     return part?.itemName ?? null;
   }
 
-  /** True when this outlet cannot restore the dish because it is 86'd for all outlets. */
+  /** True when this outlet cannot restore the dish because it is sold out at every outlet. */
   isSoldOutEverywhere(item: MenuItem): boolean {
     return this.selectedOutletId() !== null && !item.isAvailable;
   }
@@ -165,12 +169,88 @@ export class MenuStore {
   }
 
   lacksTaxRule(item: MenuItem): boolean {
+    return this.outletsWithoutTaxRule(item.taxCategory, this.sellingOutletIds(item)).length > 0;
+  }
+
+  /** Active outlets on screen that sell the dish. */
+  private sellingOutletIds(item: MenuItem): string[] {
     const selected = this.selectedOutletId();
-    const sellingOutlets = this.outlets()
+    return this.outlets()
       .filter((o) => o.isActive && (!selected || o.id === selected))
       .filter((o) => item.outletOverrides.find((ov) => ov.outletId === o.id)?.isEnabled !== false)
       .map((o) => o.id);
-    return this.outletsWithoutTaxRule(item.taxCategory, sellingOutlets).length > 0;
+  }
+
+  /** Who cooks a dish at an outlet: its own station when that is there, otherwise its category's kitchen. */
+  kitchenAt(stationId: string | null | undefined, categoryId: string, outletId: string): KitchenStation | null {
+    const working = (id: string | null | undefined) =>
+      this.stations().find((s) => s.id === id && s.isActive && (s.outletId === null || s.outletId === outletId));
+    const category = this.categories().find((c) => c.id === categoryId);
+    return working(stationId) ?? working(category?.kitchens?.find((k) => k.outletId === outletId)?.stationId) ?? null;
+  }
+
+  /** The names of outlets on screen that sell the dish but have nobody to cook it, so its orders are refused there. */
+  outletsWithoutKitchen(item: MenuItem): string[] {
+    return this.sellingOutletIds(item)
+      .filter((outletId) => !this.kitchenAt(item.stationId, item.categoryId, outletId))
+      .map((outletId) => this.outlets().find((o) => o.id === outletId)?.name ?? 'an outlet');
+  }
+
+  /** What still stops an outlet from selling: dishes with no kitchen there, and tax categories with no rule there. */
+  readonly setupLeft = computed(() => {
+    if (!this.canManageMenu()) return [];
+    const items = this.items().filter((item) => !item.archivedAt);
+    const selected = this.selectedOutletId();
+    return this.outlets().filter((o) => o.isActive).map((outlet) => {
+      const sold = items.filter((item) => item.outletOverrides.find((ov) => ov.outletId === outlet.id)?.isEnabled !== false);
+      const taxes = [...new Set(sold.map((item) => item.taxCategory))];
+      let withoutKitchen = sold.filter((item) => !this.kitchenAt(item.stationId, item.categoryId, outlet.id)).length;
+      let withoutTax = taxes.filter((tax) => this.outletsWithoutTaxRule(tax, [outlet.id]).length > 0);
+      // Only the chosen outlet's own dish settings are loaded, so another one is named only when nothing at all can be sold there.
+      if (selected && selected !== outlet.id) {
+        if (withoutKitchen < sold.length) withoutKitchen = 0;
+        if (withoutTax.length < taxes.length) withoutTax = [];
+      }
+      return { outletId: outlet.id, name: outlet.name, withoutKitchen, withoutTax };
+    }).filter((outlet) => outlet.withoutKitchen > 0 || outlet.withoutTax.length > 0);
+  });
+
+  /** Gives every category that has no kitchen at an outlet this one, adding the station first when only its name is given. */
+  async setKitchenForOutlet(outletId: string, station: { id: string } | { name: string }): Promise<boolean> {
+    const result = await this.runMutation(async () => {
+      const stationId = 'id' in station
+        ? station.id
+        : (await this.menuApi.createKitchenStation({ name: station.name, outletId, sortOrder: this.stations().length, isActive: true })).id;
+      for (const category of this.categories().filter((c) => !c.archivedAt && !c.kitchens?.some((k) => k.outletId === outletId && this.kitchenAt(k.stationId, c.id, outletId)))) {
+        await this.menuApi.updateCategory(category.id, {
+          name: category.name, slug: category.slug, description: category.description, sortOrder: category.sortOrder, isActive: category.isActive,
+          defaults: {
+            taxCategory: category.defaultTaxCategory ?? null, prepMinutes: category.defaultPrepMinutes ?? null,
+            kitchens: [...(category.kitchens ?? []).filter((k) => k.outletId !== outletId), { outletId, stationId }]
+          }
+        });
+      }
+      await this.loadAll();
+      this.successMessage.set(`${this.outlets().find((o) => o.id === outletId)?.name ?? 'The outlet'} has a kitchen for every category.`);
+      return true;
+    });
+    return result === true;
+  }
+
+  /** Moves the dishes of a category to another one, then deletes it. */
+  async moveDishesAndDeleteCategory(categoryId: string, toCategoryId: string): Promise<boolean> {
+    const result = await this.runMutation(async () => {
+      const dishes = this.items().filter((item) => item.categoryId === categoryId && !item.archivedAt);
+      if (dishes.length > 0) {
+        const moved = await this.menuApi.bulkEditDishes({ dishes: dishes.map((item) => ({ id: item.id, expectedUpdatedAt: item.updatedAt })), categoryId: toCategoryId });
+        if (moved.problems.length > 0) throw new Error(moved.problems[0].message);
+      }
+      await this.menuApi.deleteCategory(categoryId);
+      await this.loadAll();
+      this.successMessage.set('Dishes moved and category deleted.');
+      return true;
+    });
+    return result === true;
   }
 
   async loadAll(): Promise<void> {
@@ -179,7 +259,7 @@ export class MenuStore {
     this.loadError.set(null);
     this.errorMessage.set(null);
     try {
-      const [outlets, stations, categories, items, taxCategories, sharedAddonGroups] = await Promise.all([
+      const [outlets, stations, categories, items, taxCategories, sharedAddonGroups, timedMenus] = await Promise.all([
         this.menuApi.getOutlets(),
         this.menuApi.getKitchenStations(),
         this.menuApi.getCategories(this.includeArchived()),
@@ -189,7 +269,8 @@ export class MenuStore {
         }),
         // The menu stays usable without them; only the missing tax rule warnings are lost.
         this.menuApi.getTaxCategories().catch(() => null),
-        this.canManageMenu() ? this.menuApi.getSharedAddonGroups().catch(() => []) : []
+        this.canManageMenu() ? this.menuApi.getSharedAddonGroups().catch(() => []) : [],
+        this.canManageMenu() ? this.menuApi.getTimedMenus().catch(() => []) : []
       ]);
       if (generation !== this.loadGeneration) return;
       this.outlets.set(outlets);
@@ -198,6 +279,7 @@ export class MenuStore {
       this.items.set(items);
       this.taxCategories.set(taxCategories);
       this.sharedAddonGroups.set(sharedAddonGroups);
+      this.timedMenus.set(timedMenus);
     } catch (error) {
       if (generation === this.loadGeneration) this.loadError.set(extractApiErrorMessage(error));
     } finally {
@@ -257,24 +339,26 @@ export class MenuStore {
     return result === true;
   }
 
-  async toggleItem86(item: MenuItem, reason?: string | null): Promise<boolean> {
+  async toggleStock(item: MenuItem, reason?: string | null, until: SoldOutUntil = null): Promise<boolean> {
     const nextAvailable = !this.effectiveAvailability(item);
     const selectedOutlet = this.selectedOutletId();
     const result = await this.runMutation(async () => {
       if (selectedOutlet) {
         await this.menuApi.toggleOutletAvailability(item.id, selectedOutlet, {
           isAvailable: nextAvailable,
-          reason: reason ?? null
+          reason: reason ?? null,
+          ...(until && !nextAvailable ? { until } : {})
         });
       } else {
         await this.menuApi.toggleAvailability(item.id, {
           isAvailable: nextAvailable,
           outletId: null,
-          reason: reason ?? null
+          reason: reason ?? null,
+          ...(until && !nextAvailable ? { until } : {})
         });
       }
       this.successMessage.set(
-        nextAvailable ? `${item.name} restored to stock.` : `${item.name} marked 86'd.`
+        nextAvailable ? `${item.name} is back in stock.` : `${item.name} is marked sold out.`
       );
       await this.reloadItems();
       return true;

@@ -107,10 +107,15 @@ describe('MenuComponent & MenuStore & RBAC', () => {
       'createMenuItem',
       'updateMenuItem',
       'upsertOutletOverride',
-      'deleteKitchenStation'
+      'deleteKitchenStation',
+      'getTimedMenus',
+      'uploadPhoto',
+      'createCategory',
+      'updateCategory'
     ]);
     api.getTaxCategories.and.resolveTo([{ name: 'food', outletsWithoutRule: [] }]);
     api.getSharedAddonGroups.and.resolveTo([]);
+    api.getTimedMenus.and.resolveTo([]);
     api.getOutlets.and.resolveTo([outletA]);
     api.getKitchenStations.and.resolveTo([]);
     api.getCategories.and.resolveTo([
@@ -186,7 +191,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     expect(ROLE_PERMISSIONS.viewer).not.toContain('menu:toggle_availability');
   });
 
-  it('shows read-only UI and hides edit/category/86 controls for staff', async () => {
+  it('shows read-only UI and hides edit, category and stock controls for staff', async () => {
     const { fixture } = setup('staff');
     fixture.detectChanges();
     await fixture.whenStable();
@@ -194,12 +199,12 @@ describe('MenuComponent & MenuStore & RBAC', () => {
 
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
     expect(text).toContain('Read-Only View');
-    expect(text).not.toContain('+ New Dish');
-    expect(text).not.toContain('Manage Categories');
-    expect(text).not.toContain('Mark 86');
+    expect(text).not.toContain('Add dish');
+    expect(text).not.toContain('Open categories');
+    expect((fixture.nativeElement as HTMLElement).querySelector('.status-toggle')).toBeNull();
   });
 
-  it('filters by dietary type, 86 List, category, search, and outlet override price/86', async () => {
+  it('filters by dietary type, sold out, category, search, and outlet price and stock', async () => {
     const { fixture, component } = setup('admin');
     fixture.detectChanges();
     await fixture.whenStable();
@@ -212,10 +217,10 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     expect(component.store.filteredItems().map((x) => x.id)).toEqual(['item-1']);
 
     component.store.dietaryFilter.set('all');
-    component.store.only86.set(true);
+    component.store.onlySoldOut.set(true);
     expect(component.store.filteredItems().map((x) => x.id)).toEqual(['item-2']);
 
-    component.store.only86.set(false);
+    component.store.onlySoldOut.set(false);
     component.store.searchQuery.set('bch');
     expect(component.store.filteredItems().map((x) => x.id)).toEqual(['item-2']);
 
@@ -240,7 +245,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     return { ...context, ask, text };
   }
 
-  it('shows a dish 86d for all outlets as sold out at an outlet and does not offer to restore it there', async () => {
+  it('shows a dish sold out for all outlets as sold out at an outlet and does not offer to restore it there', async () => {
     const soldOut: MenuItem = {
       ...vegDish,
       isAvailable: false,
@@ -251,7 +256,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     expect(component.store.effectiveAvailability(soldOut)).toBeFalse();
 
     component.askStockChange(soldOut);
-    expect(component.store.errorMessage()).toContain("86'd for all outlets");
+    expect(component.store.errorMessage()).toContain('sold out at every outlet');
     expect(component.stockChange()).toBeNull();
     expect(api.toggleOutletAvailability).not.toHaveBeenCalled();
   });
@@ -306,7 +311,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     expect(form.stationId).toBeNull();
     form.name = 'Masala Dosa';
     await component.saveItem();
-    expect(component.formErrorMessage()).toContain('Choose a kitchen station');
+    expect(component.problemsIn('kitchen')[0]).toContain('Choose a kitchen station');
     expect(api.createMenuItem).not.toHaveBeenCalled();
 
     component.closeItemDrawer();
@@ -317,10 +322,10 @@ describe('MenuComponent & MenuStore & RBAC', () => {
 
   it('warns about a missing station or one at another outlet', async () => {
     const { component, text } = await open({ outlets: [outletA, outletB] });
-    expect(text()).toContain('No station');
+    expect(text()).toContain('No kitchen at Indiranagar, Airport');
     component.openNewItemDrawer();
     const form = component.editingItemForm()!;
-    expect(component.validateItemForm({ ...form, name: 'Tea' })).toBeNull();
+    expect(component.validateItemForm({ ...form, name: 'Tea', categoryId: 'cat-1', dietaryType: 'veg', basePrice: 20 })).toBeNull();
     expect(component.stationWarning(form)).toContain('No kitchen station exists yet');
 
     component.store.stations.set([{ ...tandoor, outletId: 'outlet-1' }]);
@@ -421,9 +426,9 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     const option = { name: 'Butter', price: 10, dietaryType: 'veg' as const, isAvailable: true, sortOrder: 0 };
     const group = { name: 'Extras', minSelections: 0, maxSelections: 1, sortOrder: 0, options: [option] };
     expect(component.validateItemForm(form)).toBeNull();
-    expect(component.validateItemForm({ ...form, basePrice: cleared })).toBe('Enter a base price, such as 320.');
-    expect(component.validateItemForm({ ...form, variants: [{ ...variant, name: ' ' }] })).toContain('variant needs a name');
-    expect(component.validateItemForm({ ...form, variants: [{ ...variant, price: cleared }] })).toContain("price for the variant 'Half'");
+    expect(component.validateItemForm({ ...form, basePrice: cleared })).toBe('Enter a price above 0, or add sizes.');
+    expect(component.validateItemForm({ ...form, variants: [{ ...variant, name: ' ' }] })).toContain('size needs a name');
+    expect(component.validateItemForm({ ...form, variants: [{ ...variant, price: cleared }] })).toContain("price for the size 'Half'");
     expect(component.validateItemForm({ ...form, modifierGroups: [{ ...group, name: '' }] })).toContain('add-on group needs a name');
     expect(component.validateItemForm({ ...form, modifierGroups: [{ ...group, maxSelections: cleared }] })).toContain("choose in 'Extras'");
     expect(component.validateItemForm({ ...form, modifierGroups: [{ ...group, options: [{ ...option, name: '' }] }] })).toContain("option in 'Extras'");
@@ -442,19 +447,19 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     // The dish itself is not offered as one of its own parts.
     expect(component.comboChoices().map((dish) => dish.name)).toEqual(['Butter Chicken', 'Curry']);
     component.chooseComboDish(form.comboItems![0], 'curry');
-    expect(component.validateItemForm(form)).toBe('Choose a variant of Curry for the combo.');
+    expect(component.validateItemForm(form)).toBe('Choose a size of Curry for the combo.');
     form.comboItems![0].variantId = 'half';
     component.addComboItem();
     component.chooseComboDish(form.comboItems![1], 'item-2');
     expect(component.comboSaving(form)).toBe('Bought one by one these cost ₹570. Guests save ₹70.');
-    expect(component.validateItemForm({ ...form, isOpenPrice: true })).toContain('cannot be an open price dish');
+    expect(component.validateItemForm({ ...form, isOpenPrice: true })).toContain('Set its price.');
     expect(component.validateItemForm({ ...form, comboItems: [form.comboItems![1], form.comboItems![1]] })).toContain('twice');
     await component.saveItem();
     expect(api.updateMenuItem.calls.mostRecent().args[1].comboItems).toEqual([
       { menuItemId: 'curry', variantId: 'half', quantity: 1 }, { menuItemId: 'item-2', variantId: null, quantity: 1 }
     ]);
 
-    // Butter Chicken is 86'd, so a combo with it says so in the list.
+    // Butter Chicken is sold out, so a combo with it says so in the list.
     component.store.items.set([nonVegDish, { ...vegDish, comboItems: [{ menuItemId: 'item-2', itemName: 'Butter Chicken', variantId: null, variantName: null, quantity: 1 }] }]);
     fixture.detectChanges();
     expect(text()).toContain('Butter Chicken sold out');
@@ -502,7 +507,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     expect(api.updateMenuItem.calls.mostRecent().args[1]).toEqual(jasmine.objectContaining({ hsnCode: '996331', packingCharge: 0, comboItems: [] }));
   });
 
-  it('asks for a reason in the app before marking a dish 86', async () => {
+  it('asks for a reason in the app before marking a dish sold out', async () => {
     const { component, api, fixture, text } = await open({ items: [vegDish] });
     api.toggleAvailability.and.resolveTo(vegDish);
     component.askStockChange(vegDish);
@@ -525,7 +530,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
 
   it('shows the lowest variant price and hides the outlet price that would be ignored', async () => {
     const sized: MenuItem = { ...vegDish, variants: halfAndFull };
-    const { component, fixture, text } = await open({ items: [sized] });
+    const { component, fixture, text } = await open({ items: [sized], outlets: [outletA, outletB] });
     expect(text()).toContain('from 150.00');
     await component.store.setOutlet('outlet-1');
     expect(component.store.effectivePrice(sized)).toBe(150);
@@ -534,8 +539,8 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     component.openEditItemDrawer(sized);
     fixture.detectChanges();
     const root = fixture.nativeElement as HTMLElement;
-    expect(root.querySelector('[name="ovPr_outlet-1"]')).toBeNull();
-    expect(text()).toContain('under Outlet pricing');
+    expect(root.querySelector('[aria-label="Dine-in price at Indiranagar"]')).toBeNull();
+    expect(text()).toContain('Menu Settings, under Prices');
   });
 
   it('refuses an add-on group that asks for more choices than it has, and prices that are too large', async () => {
@@ -556,6 +561,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     const { component } = await open({ items: [vegDish] });
     component.openNewItemDrawer();
     const form = component.editingItemForm()!;
+    form.categoryId = 'cat-1';
     expect(component.sameNameWarning({ ...form, name: ' paneer tikka ' })).toContain('already in Starters');
     expect(component.sameNameWarning({ ...form, name: 'Paneer Tikka', categoryId: 'cat-2' })).toBeNull();
     component.openEditItemDrawer(vegDish);
@@ -619,18 +625,18 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     fixture.detectChanges();
 
     component.openEditItemDrawer(vegDish);
-    expect(component.foodCostPercent()).toBeCloseTo(25, 1);
-    expect(component.grossMarginAmount()).toBe(240);
+    expect(component.foodCost(component.editingItemForm()!)!.percent).toBeCloseTo(25, 1);
+    expect(component.foodCost(component.editingItemForm()!)!.margin).toBe(240);
 
     const form = component.editingItemForm()!;
     form.name = ' ';
     await component.saveItem();
-    expect(component.formErrorMessage()).toContain('Dish name is required');
+    expect(component.problemsIn('name')).toEqual(['Enter the dish name.']);
 
     form.name = 'Paneer Tikka';
     form.prepTimeMinutes = 0;
     await component.saveItem();
-    expect(component.formErrorMessage()).toContain('Prep time');
+    expect(component.problemsIn('kitchen')[0]).toContain('Prep time');
 
     form.prepTimeMinutes = vegDish.prepTimeMinutes;
     component.onEscapeKey();
@@ -642,7 +648,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Menu Settings');
-    expect(fixture.nativeElement.textContent).toContain('Manage Categories');
+    expect(fixture.nativeElement.textContent).toContain('Open categories');
     expect(fixture.nativeElement.textContent).not.toContain('Paneer Tikka');
     component.openCategoryDrawer();
     expect(component.categoryDrawerOpen()).toBeTrue();
@@ -653,7 +659,7 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).not.toContain('Manage Categories');
+    expect(fixture.nativeElement.textContent).not.toContain('Open categories');
     component.openCategoryDrawer();
     component.openOutletsDrawer();
     expect(component.categoryDrawerOpen()).toBeFalse();
@@ -669,7 +675,113 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     expect(fixture.nativeElement.textContent).toContain('Paneer Tikka');
   });
 
-  it('starts a new dish with a fixed price, reads the open price setting on edit and refuses it with variants', async () => {
+  it('shows every problem beside its field at once and saves nothing', async () => {
+    const { component, api, fixture, text } = await open({ stations: [tandoor] });
+    component.openNewItemDrawer();
+    component.addSizes(['Half', 'Full']);
+    await component.saveItem();
+    fixture.detectChanges();
+    // Neither a category nor a diet is chosen for the person.
+    expect(component.formProblems().map((problem) => problem.part)).toEqual(['name', 'category', 'diet', 'sizes', 'sizes']);
+    expect(text()).toContain('5 things to fix');
+    expect(text()).toContain('Choose Veg, Non-veg, Egg or Vegan.');
+    expect((fixture.nativeElement as HTMLElement).querySelector<HTMLDetailsElement>('[data-part="sizes"]')!.open).toBeTrue();
+    expect(api.createMenuItem).not.toHaveBeenCalled();
+
+    // A message goes as soon as its field is right; the others stay.
+    component.editingItemForm()!.name = 'Biryani';
+    component.recheck();
+    expect(component.formProblems().map((problem) => problem.part)).toEqual(['category', 'diet', 'sizes', 'sizes']);
+  });
+
+  it('adds a category from the dish form and saves several dishes in a row', async () => {
+    const { component, api } = await open({ stations: [tandoor] });
+    const soups = { ...component.store.categories()[0], id: 'cat-9', name: 'Soups', slug: 'soups' };
+    api.createCategory.and.callFake(async () => {
+      api.getCategories.and.resolveTo([...component.store.categories(), soups]);
+      return soups;
+    });
+    api.createMenuItem.and.resolveTo(vegDish);
+    component.openNewItemDrawer();
+    component.chooseCategory('new');
+    component.newCategoryName.set(' Soups ');
+    await component.addCategoryHere();
+    const form = component.editingItemForm()!;
+    expect(form.categoryId).toBe('cat-9');
+    Object.assign(form, { name: 'Tomato Soup', dietaryType: 'veg', basePrice: 120 });
+    await component.saveItem(true);
+    expect(api.createMenuItem.calls.mostRecent().args[0]).toEqual(jasmine.objectContaining({ name: 'Tomato Soup', categoryId: 'cat-9', basePrice: 120 }));
+    expect(component.editingItemForm()).toEqual(jasmine.objectContaining({ name: '', categoryId: 'cat-9', dietaryType: '' }));
+  });
+
+  it('starts a new dish with what its category sets, and needs no station when the category has a kitchen', async () => {
+    const bar: KitchenStation = { ...tandoor, id: 'station-2', name: 'Bar' };
+    const { component } = await open({ stations: [tandoor, bar] });
+    component.store.categories.update((all) => all.map((category) => category.id === 'cat-1'
+      ? { ...category, defaultTaxCategory: 'alcohol', defaultPrepMinutes: 3, kitchens: [{ outletId: 'outlet-1', stationId: 'station-2' }] } : category));
+    component.openNewItemDrawer();
+    component.chooseCategory('cat-1');
+    const form = component.editingItemForm()!;
+    expect([form.taxCategory, form.prepTimeMinutes, form.stationId]).toEqual(['alcohol', 3, null]);
+    Object.assign(form, { name: 'Beer', dietaryType: 'veg', basePrice: 300 });
+    expect(component.validateItemForm(form)).toBeNull();
+  });
+
+  it('saves takeaway and delivery prices for the dish and for one outlet', async () => {
+    const { component, api, fixture } = await open({ stations: [tandoor], outlets: [outletA, outletB] });
+    api.updateMenuItem.and.resolveTo(vegDish);
+    component.openEditItemDrawer({ ...vegDish, stationId: 'station-1' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const root = fixture.nativeElement as HTMLElement;
+    const type = (name: string, value: string) => {
+      const input = root.querySelector<HTMLInputElement>(`[aria-label="${name}"]`)!;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+    };
+    type('takeaway price', '330');
+    type('delivery price at Airport', '360');
+    await component.saveItem();
+    expect(api.updateMenuItem.calls.mostRecent().args[1].orderPrices).toEqual([
+      { orderType: 'takeaway', outletId: null, price: 330 }, { orderType: 'delivery', outletId: 'outlet-2', price: 360 }
+    ]);
+  });
+
+  it('sends when a sold out dish comes back', async () => {
+    const { component, api } = await open({ items: [vegDish] });
+    api.toggleAvailability.and.resolveTo(vegDish);
+    component.askStockChange(vegDish);
+    component.stockUntil = 'hour';
+    await component.saveStockChange();
+    expect(api.toggleAvailability).toHaveBeenCalledOnceWith('item-1', { isAvailable: false, outletId: null, reason: null, until: 'hour' });
+  });
+
+  it('warns when a veg combo holds a non-veg dish', async () => {
+    const { component } = await open({ items: [vegDish, nonVegDish] });
+    component.openEditItemDrawer(vegDish);
+    component.addComboItem();
+    const form = component.editingItemForm()!;
+    component.chooseComboDish(form.comboItems![0], 'item-2');
+    expect(component.comboDietWarning(form)).toContain('Butter Chicken');
+    form.dietaryType = 'non_veg';
+    expect(component.comboDietWarning(form)).toBeNull();
+  });
+
+  it('says what is left before an outlet can sell, and settles the kitchen for every category at once', async () => {
+    const { component, api, fixture, text } = await open({ stations: [tandoor], tax: [{ name: 'food', outletsWithoutRule: ['outlet-1'] }] });
+    expect(text()).toContain('2 things left before Indiranagar can sell');
+    expect(text()).toContain('No GST rate for food');
+    component.startKitchenFix(component.store.setupLeft()[0]);
+    fixture.detectChanges();
+    expect(text()).toContain('Kitchen at Indiranagar');
+    api.updateCategory.and.callFake(async (id: string) => component.store.categories().find((category) => category.id === id)!);
+    await component.saveKitchenFix();
+    expect(api.updateCategory.calls.allArgs().map(([id, request]) => [id, request.defaults!.kitchens])).toEqual([
+      ['cat-1', [{ outletId: 'outlet-1', stationId: 'station-1' }]], ['cat-2', [{ outletId: 'outlet-1', stationId: 'station-1' }]]
+    ]);
+  });
+
+  it('starts a new dish with a fixed price, reads the open price setting on edit and refuses it with sizes', async () => {
     const { component, fixture } = setup('owner');
     fixture.detectChanges();
     await fixture.whenStable();
@@ -681,6 +793,6 @@ describe('MenuComponent & MenuStore & RBAC', () => {
     expect(form.isOpenPrice).toBeTrue();
     expect(component.validateItemForm(form)).toBeNull();
     form.variants.push({ name: 'Half', price: 10, costPrice: 0, sortOrder: 0, isAvailable: true });
-    expect(component.validateItemForm(form)).toContain('cannot have variants');
+    expect(component.validateItemForm(form)).toContain('cannot have sizes');
   });
 });

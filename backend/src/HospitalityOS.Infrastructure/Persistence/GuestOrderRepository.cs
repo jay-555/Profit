@@ -181,7 +181,7 @@ public sealed class GuestOrderRepository(IConfiguration configuration) : IGuestO
         var categories = new List<GuestMenuCategory>();
         await using (var command = Scoped(connection, transaction, OutletPricingSql.Apply(configuration, $"""
             SELECT k.id, k.name, m.id, m.name, m.description, m.dietary_type, m.is_bestseller,
-                   coalesce({extras.AreaPrice(area, "NULL::uuid")}, o.price_override, m.base_price)
+                   coalesce({extras.AreaPrice(area, "NULL::uuid")}, o.price_override, m.base_price), m.image_url
               FROM public.menu_items m
               JOIN public.menu_categories k ON k.id = m.category_id AND k.tenant_id = m.tenant_id
               LEFT JOIN public.outlet_menu_items o ON o.menu_item_id = m.id AND o.tenant_id = @tenant AND o.outlet_id = @outlet
@@ -208,7 +208,8 @@ public sealed class GuestOrderRepository(IConfiguration configuration) : IGuestO
                     categories.Add(new(reader.GetGuid(0), reader.GetString(1), items));
                 }
                 items.Add(new(id, reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.GetString(5), reader.GetBoolean(6),
-                    reader.GetDecimal(7), itemVariants, itemGroups.Where(group => group.Options.Count > 0).ToArray()));
+                    reader.GetDecimal(7), itemVariants, itemGroups.Where(group => group.Options.Count > 0).ToArray(),
+                    reader.IsDBNull(8) ? null : reader.GetString(8)));
             }
         }
         return new(table.RestaurantName, table.OutletName, table.Label, table.Currency, note, categories);

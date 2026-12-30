@@ -189,10 +189,11 @@ public sealed partial class OrderRepository
             return cmd;
         }
         // Variant price is absolute; base-item outlet overrides do not override variant prices. A price for the table's area comes before both.
+        // Takeaway and delivery have no area; their own prices come before the usual one.
         // An open price dish is saved only with the price staff typed; any other dish only ever gets its menu price.
         var insert=Sql($"""
             INSERT INTO public.restaurant_order_items(id,order_id,tenant_id,outlet_id,menu_item_id,variant_id,item_name,variant_name,tax_category,unit_price,quantity,notes)
-            SELECT @item,@order,@tenant,@outlet,m.id,v.id,m.name,v.name,m.tax_category,CASE WHEN {IsOpenPriceSql} THEN @open_price ELSE coalesce({extras.AreaPrice(MenuExtrasSql.AreaOfOrder,"v.id")},v.price,o.price_override,m.base_price) END,@quantity,@notes
+            SELECT @item,@order,@tenant,@outlet,m.id,v.id,m.name,v.name,m.tax_category,CASE WHEN {IsOpenPriceSql} THEN @open_price ELSE coalesce({extras.AreaPrice(MenuExtrasSql.AreaOfOrder,"v.id")},{extras.OrderPrice(MenuExtrasSql.OrderTypeOfOrder,"v.id","coalesce(v.price,o.price_override,m.base_price)",$"coalesce({MenuExtrasSql.ListedSizePrice("v.id")},m.base_price)")}) END,@quantity,@notes
             FROM public.menu_items m JOIN public.menu_categories k ON k.id=m.category_id AND k.tenant_id=m.tenant_id
             LEFT JOIN public.outlet_menu_items o ON o.menu_item_id=m.id AND o.tenant_id=@tenant AND o.outlet_id=@outlet
             LEFT JOIN public.menu_item_variants v ON v.id=@variant AND v.menu_item_id=m.id AND v.tenant_id=m.tenant_id

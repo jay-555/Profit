@@ -24,6 +24,7 @@ import {
   TimedMenu,
   ToggleMenuAvailabilityRequest,
   ToggleOutletAvailabilityRequest,
+  UndoBulkRequest,
   UpsertKitchenStationRequest,
   UpsertMenuCategoryRequest,
   UpsertMenuItemRequest,
@@ -87,6 +88,18 @@ export class MenuApiService {
     return firstValueFrom(
       this.http.post<BulkAddDishesResult>(`${this.tenantBaseUrl}/menu/items/bulk`, { dishes, checkOnly })
     );
+  }
+
+  undoBulk(request: UndoBulkRequest): Promise<boolean> {
+    return firstValueFrom(this.http.post<boolean>(`${this.menuBaseUrl}/items/bulk/undo`, request));
+  }
+
+  /** Stores a photo and returns the address to save on the dish. */
+  async uploadPhoto(photo: Blob): Promise<string> {
+    const saved = await firstValueFrom(
+      this.http.post<{ url: string }>(`${this.menuBaseUrl}/photos`, photo, { headers: { 'Content-Type': photo.type } })
+    );
+    return saved.url;
   }
 
   /** Changes every dish or none. With checkOnly nothing is saved. */

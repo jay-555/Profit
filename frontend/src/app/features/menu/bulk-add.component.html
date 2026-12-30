@@ -1,123 +1,152 @@
 <div class="book-page">
   <header class="book-bar">
     <div>
-      <p class="book-kicker">Menu</p>
-      <h1 class="book-title">Bulk add dishes</h1>
+      <p class="book-kicker"><a routerLink="/menu">Menu</a></p>
+      <h1 class="book-title">Upload dishes</h1>
     </div>
-    <div class="book-actions">
-      <button type="button" (click)="downloadTemplate()">Download template</button>
-      <a routerLink="/menu">Back to Menu</a>
-    </div>
+    <div class="book-actions"><a routerLink="/menu">Back to Menu</a></div>
   </header>
 
-  @if (store.loading()) {
+  @let loadError = store.loadError() ?? menuError();
+  @if (loadError) {
+    <app-page-state kind="error" heading="Unable to load menu" [detail]="loadError" actionLabel="Try again" (action)="store.loadAll(); loadMenu()" />
+  } @else if ((store.loading() || !menuReady()) && !busy() && !checked()) {
     <app-page-state kind="loading" heading="Loading your menu…" />
-  } @else if (store.loadError()) {
-    <app-page-state kind="error" heading="Unable to load menu" [detail]="store.loadError()!" actionLabel="Try again" (action)="store.loadAll()" />
   } @else {
     @if (error()) { <div class="desk-alert is-error" role="alert">{{ error() }}</div> }
     @if (savedMessage()) {
-      <div class="desk-alert is-info" role="status">{{ savedMessage() }} <a routerLink="/menu">See the menu</a></div>
+      <div class="desk-alert is-info bulk-saved" role="status">
+        <span>{{ savedMessage() }} <a routerLink="/menu">See the menu</a></span>
+        @if (lastImport()) { <button type="button" class="pill-btn" [disabled]="busy()" (click)="undo()">Undo</button> }
+      </div>
     }
 
-    <section class="book-card desk-form">
-      <p class="book-note">
-        Upload a CSV file, or copy rows from Excel or Google Sheets with their column names and paste them. Petpooja's menu file works too.
-        For a dish with variants or add-ons, repeat its row once for each. To use shared add-ons, write the group's name and leave Add-on blank.
-      </p>
+    <section class="book-card desk-form" aria-labelledby="bulk-step-1">
+      <h2 id="bulk-step-1">1. Choose your file</h2>
       <div class="bulk-inputs">
         <label>
-          CSV file
-          <input #file class="desk-input" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls" [disabled]="busy()" (change)="chooseFile(file)" />
-          <small class="field-hint">Pick the file and it is checked straight away. Nothing is saved yet.</small>
+          Excel or CSV file
+          <input #file class="desk-input" type="file" accept=".xlsx,.csv,.tsv,.txt" [disabled]="busy()" (change)="chooseFile(file)" />
+          <small class="field-hint">It is checked straight away. Nothing is saved yet. Petpooja's menu file works too.</small>
         </label>
-        @if (stations().length > 0) {
-          <label>
-            Kitchen station for rows without one
-            <select class="desk-input" [ngModel]="defaultStationId()" (ngModelChange)="chooseStation($event)" [disabled]="busy()">
-              <option [ngValue]="null">None chosen</option>
-              @for (station of stations(); track station.id) {
-                <option [ngValue]="station.id">{{ stationLabel(station) }}</option>
-              }
-            </select>
-            <small class="field-hint">Where order slips go for dishes with an empty Station column.</small>
-          </label>
-        }
+        <div class="bulk-downloads">
+          <strong>Need a file to start from?</strong>
+          <div class="book-actions">
+            <button type="button" (click)="downloadTemplate('xlsx')">Excel template</button>
+            <button type="button" (click)="downloadTemplate('csv')">CSV template</button>
+            <button type="button" (click)="downloadMenu()">Your menu, to edit</button>
+          </div>
+        </div>
       </div>
-      <label>
-        Rows, starting with the column names
-        <textarea class="desk-input bulk-text" rows="8" spellcheck="false" [disabled]="busy()" [ngModel]="text()" (ngModelChange)="editText($event)"
-          [placeholder]="example"></textarea>
-        <small class="field-hint">Needed columns: Category, Name, Type (veg, non-veg, egg or vegan) and Price.</small>
-      </label>
-      <div class="desk-form-actions">
-        <button type="button" [class]="checked() ? 'pill-btn' : 'book-primary'" [disabled]="busy() || !text().trim()" (click)="check()">
-          {{ busy() && !checked() ? 'Checking…' : 'Check rows' }}
-        </button>
-      </div>
+      <details [open]="!!text() && !checked()">
+        <summary>Or paste rows</summary>
+        <label>
+          Rows, starting with the column names
+          <textarea class="desk-input bulk-text" rows="8" spellcheck="false" [disabled]="busy()" [ngModel]="text()" (ngModelChange)="editText($event)"
+            [placeholder]="example"></textarea>
+          <small class="field-hint">Needed columns: Category, Name, Type (veg, non-veg, egg or vegan) and Price. Repeat a dish's row for each size or add-on.</small>
+        </label>
+        <div class="desk-form-actions">
+          <button type="button" [class]="checked() ? 'pill-btn' : 'book-primary'" [disabled]="busy() || !text().trim()" (click)="check()">
+            {{ busy() && !checked() ? 'Checking…' : 'Check rows' }}
+          </button>
+        </div>
+      </details>
     </section>
 
     @if (checked(); as list) {
       <section class="bulk-result" aria-labelledby="bulk-result-title">
-        <div class="book-bar">
-          <div>
-            <h2 id="bulk-result-title">
-              @if (problemCount() > 0) { {{ problemCount() }} of {{ list.dishes.length }} dishes need fixing } @else { {{ list.dishes.length }} dishes ready to add }
-            </h2>
-            @if (problemCount() > 0) { <p class="book-note">Nothing is saved until every row is right. Fix the rows above, then check again.</p> }
-            @if (list.newCategories.length > 0) { <p class="book-note">New categories: {{ list.newCategories.join(', ') }}</p> }
-            @if (list.ignoredColumns.length > 0) {
-              <p class="book-note">Not added from your file: {{ list.ignoredColumns.join(', ') }}. Dishes without a tax category use "food".</p>
-            }
-            @if (list.unknownGroups.length > 0) {
-              <p class="book-note">
-                No shared add-ons are named {{ list.unknownGroups.join(', ') }}, so these groups are not added.
-                <a routerLink="/menu/shared-addons">Make them in Shared add-ons</a> first, then check again.
-              </p>
-            }
-          </div>
-          <div class="book-actions">
-            <label class="inline-check">
-              <input type="checkbox" [ngModel]="onlyProblems()" (ngModelChange)="onlyProblems.set($event)" /> Only problems and warnings
+        <h2 id="bulk-result-title">2. Check your dishes</h2>
+
+        @if (withoutStation() > 0 || (defaultStationId() && stations().length > 0)) {
+          <div class="book-card desk-form bulk-question">
+            <label>
+              {{ withoutStation() > 0 ? withoutStation() + (withoutStation() === 1 ? ' dish has' : ' dishes have') + ' no kitchen. Which one cooks them?' : 'Kitchen for dishes without one' }}
+              <select class="desk-input" name="bulkStation" [ngModel]="defaultStationId()" (ngModelChange)="chooseStation($event)" [disabled]="busy()">
+                <option [ngValue]="null">Choose a kitchen</option>
+                @for (station of stations(); track station.id) { <option [ngValue]="station.id">{{ stationLabel(station) }}</option> }
+              </select>
+              <small class="field-hint">One answer for the whole list. Use the Station column to send some dishes elsewhere.</small>
             </label>
-            <button type="button" class="book-primary" [disabled]="busy() || problemCount() > 0" (click)="save()">
-              {{ busy() ? 'Adding…' : 'Add ' + list.dishes.length + (list.dishes.length === 1 ? ' dish' : ' dishes') }}
-            </button>
           </div>
+        }
+        @if (existingCount() > 0) {
+          <fieldset class="book-card bulk-question">
+            <legend>{{ existingCount() }} {{ existingCount() === 1 ? 'dish is' : 'dishes are' }} on the menu already, with other details. What should happen?</legend>
+            <label class="inline-check"><input type="radio" name="bulkExisting" [checked]="existingAction() === 'skip'" (change)="chooseExisting('skip')" /> Leave them as they are</label>
+            <label class="inline-check"><input type="radio" name="bulkExisting" [checked]="existingAction() === 'update'" (change)="chooseExisting('update')" /> Update them from this file</label>
+          </fieldset>
+        }
+        @for (warning of list.taxWarnings; track warning) { <p class="bulk-warning">{{ warning }}</p> }
+        @if (list.newCategories.length > 0) { <p class="book-note">New categories: {{ list.newCategories.join(', ') }}</p> }
+        @if (list.ignoredColumns.length > 0) { <p class="book-note">Not read from your file: {{ list.ignoredColumns.join(', ') }}.</p> }
+        @if (list.unknownGroups.length > 0) {
+          <p class="book-note">
+            No shared add-ons are named {{ list.unknownGroups.join(', ') }}, so these groups are not added.
+            <a routerLink="/menu/shared-addons">Make them in Shared add-ons</a> first, then check again.
+          </p>
+        }
+
+        <div class="bulk-groups" role="group" aria-label="Show dishes">
+          <button type="button" class="pill-btn" [class.is-active]="group() === 'fix'" [attr.aria-pressed]="group() === 'fix'" (click)="group.set('fix')">To fix ({{ groups().fix.length }})</button>
+          <button type="button" class="pill-btn" [class.is-active]="group() === 'ready'" [attr.aria-pressed]="group() === 'ready'" (click)="group.set('ready')">Ready ({{ groups().ready.length }})</button>
+          @if (groups().existing.length > 0) {
+            <button type="button" class="pill-btn" [class.is-active]="group() === 'existing'" [attr.aria-pressed]="group() === 'existing'" (click)="group.set('existing')">Left as they are ({{ groups().existing.length }})</button>
+          }
+          @if (groups().same.length > 0) {
+            <button type="button" class="pill-btn" [class.is-active]="group() === 'same'" [attr.aria-pressed]="group() === 'same'" (click)="group.set('same')">No changes ({{ groups().same.length }})</button>
+          }
         </div>
-        <div class="book-table-wrap">
-          <table class="book-table">
-            <thead>
-              <tr><th>Row</th><th>Dish</th><th>Category</th><th>Price</th><th>Variants</th><th>Add-ons</th><th>Station</th><th>Tax</th><th>HSN</th><th>Packing</th></tr>
-            </thead>
-            <tbody>
-              @for (entry of visibleDishes(); track entry.row) {
-                <tr>
-                  <td>{{ entry.row }}</td>
-                  <td class="bulk-dish">
-                    <strong>{{ entry.dish.name || 'No name' }}</strong>
-                    @if (entry.problems.length === 0) { <small class="book-muted bulk-type">{{ entry.dish.dietaryType.replace('_', '-') }}</small> }
-                    @for (problem of entry.problems; track $index) { <p class="bulk-problem">{{ problem }}</p> }
-                    @if (entry.warning) { <p class="bulk-warning">{{ entry.warning }}</p> }
-                  </td>
-                  <td>{{ entry.categoryName }}</td>
-                  <td>{{ entry.dish.basePrice | number: '1.2-2' }}</td>
-                  <td>@for (variant of entry.dish.variants; track $index) { <div>{{ variant.name }} {{ variant.price | number: '1.2-2' }}</div> }</td>
-                  <td>
-                    @for (group of entry.dish.modifierGroups; track $index) {
-                      <div>{{ group.name }}: @for (option of group.options; track $index; let last = $last) { {{ option.name }} {{ option.price | number: '1.2-2' }}{{ last ? '' : ', ' }} }</div>
-                    }
-                  </td>
-                  <td>{{ stationNameById(entry.dish.stationId) }}</td>
-                  <td>{{ entry.dish.taxCategory }}</td>
-                  <td>{{ entry.dish.hsnCode || '—' }}</td>
-                  <td>{{ entry.dish.packingCharge ? (entry.dish.packingCharge | number: '1.2-2') : '—' }}</td>
-                </tr>
-              } @empty {
-                <tr><td colspan="10" class="book-muted">No problems or warnings.</td></tr>
+
+        <ul class="bulk-list">
+          @for (entry of visibleDishes(); track entry.id) {
+            <li class="bulk-item">
+              <div class="bulk-head">
+                <span><strong>{{ entry.dish.name || 'No name' }}</strong> <small class="book-muted">Row {{ entry.row }} · {{ entry.categoryName || 'No category' }}</small></span>
+                @if (group() !== 'fix') { <span class="bulk-price">{{ entry.dish.variants.length > 0 ? 'from ' : '' }}₹{{ entry.dish.basePrice | number: '1.0-2' }}</span> }
+              </div>
+              @for (problem of entry.problems; track $index) { <p class="bulk-problem">{{ problem }}</p> }
+              @if (entry.needsStation && group() === 'fix') { <p class="bulk-problem">No kitchen yet. Choose one above.</p> }
+              @for (warning of entry.warnings; track $index) { <p class="bulk-warning">{{ warning }}</p> }
+              @if (categorySuggestion(entry); as near) {
+                <button type="button" class="pill-btn" [disabled]="busy()" (click)="useCategory(entry.categoryName, near)">Use {{ near }} for all of these</button>
               }
-            </tbody>
-          </table>
+              @if (group() === 'fix') {
+                <div class="bulk-cells desk-form">
+                  @for (cell of cellsToFix(entry); track cell.column) {
+                    <label>
+                      {{ cell.title }}
+                      @if (cell.column === 'type') {
+                        <select #choice class="desk-input" [disabled]="busy()" (change)="fixCell(entry, cell.column, cell.title, choice.value)">
+                          <option value="" selected>Choose</option>
+                          <option value="veg">Veg</option><option value="non-veg">Non-veg</option><option value="egg">Egg</option><option value="vegan">Vegan</option>
+                        </select>
+                      } @else {
+                        <input #box class="desk-input" [value]="cell.value" [attr.inputmode]="cell.column === 'price' ? 'decimal' : null" [disabled]="busy()"
+                          (change)="fixCell(entry, cell.column, cell.title, box.value)" />
+                      }
+                    </label>
+                  }
+                </div>
+              } @else if (entry.changes.length > 0) {
+                <ul class="bulk-changes">@for (change of entry.changes; track $index) { <li>{{ change }}</li> }</ul>
+              } @else if (group() === 'ready') {
+                <p class="bulk-details">
+                  {{ entry.dish.dietaryType.replace('_', '-') }} · {{ stationNameOf(entry) }} · {{ entry.dish.taxCategory }}
+                  @if (entry.dish.variants.length > 0) { · @for (variant of entry.dish.variants; track $index; let last = $last) { {{ variant.name }} ₹{{ variant.price | number: '1.0-2' }}{{ last ? '' : ', ' }} } }
+                  @for (group of entry.dish.modifierGroups; track $index) { · {{ group.name }}: @for (option of group.options; track $index; let last = $last) { {{ option.name }}{{ last ? '' : ', ' }} } }
+                  @if (entry.dish.comboItems?.length) { · Combo of {{ entry.dish.comboItems!.length }} }
+                </p>
+              }
+            </li>
+          } @empty { <li class="book-muted bulk-item">{{ group() === 'fix' ? 'Nothing to fix.' : 'No dishes here.' }}</li> }
+        </ul>
+
+        <div class="bulk-save">
+          @if (groups().fix.length > 0) { <button type="button" class="pill-btn" (click)="downloadToFix()">Download the {{ groups().fix.length }} to fix</button> }
+          <button type="button" class="book-primary" [disabled]="busy() || groups().ready.length === 0" (click)="save()">
+            {{ busy() ? 'Please wait…' : 'Save ' + groups().ready.length + ' ready ' + (groups().ready.length === 1 ? 'dish' : 'dishes') }}
+          </button>
         </div>
       </section>
     }

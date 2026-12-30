@@ -35,6 +35,13 @@ public sealed partial class MenuRepository
             if (!(await MenuExtrasSql.ForAsync(connection, tx, cancellationToken)).Applied) throw new MenuExtrasUnavailableException();
         }
 
+        var orderType = request.PriceChange?.OrderType;
+        if (orderType is not null && !(await MenuExtrasSql.ForAsync(connection, tx, cancellationToken)).OrderPricesApplied)
+        {
+            throw new MenuOrderPricesUnavailableException();
+        }
+
+        var keepsReturnTimes = (await MenuExtrasSql.ForAsync(connection, tx, cancellationToken)).OrderPricesApplied;
         await using var batch = new NpgsqlBatch(connection, tx);
         void Add(string sql, params (string Name, object? Value)[] values)
         {
@@ -56,6 +63,27 @@ public sealed partial class MenuRepository
                     packing_charge = coalesce(@packingCharge::numeric, packing_charge), updated_at = clock_timestamp()
                 WHERE tenant_id = @tenantId AND id = ANY(@ids)
                 """, ("ids", dishIds), ("hsnCode", request.HsnCode), ("packingCharge", request.PackingCharge));
+        }
+        if (request.TaxCategory is not null || request.DietaryType is not null)
+        {
+            Add("""
+                UPDATE public.menu_items SET tax_category = coalesce(@taxCategory::text, tax_category),
+                    dietary_type = coalesce(@dietaryType::text, dietary_type), updated_at = clock_timestamp()
+                WHERE tenant_id = @tenantId AND id = ANY(@ids)
+                """, ("ids", dishIds), ("taxCategory", request.TaxCategory), ("dietaryType", request.DietaryType));
+        }
+        if (orderType is not null && prices.Count > 0)
+        {
+            Add("""
+                INSERT INTO public.order_menu_prices (tenant_id, order_type, menu_item_id, variant_id, price)
+                SELECT @tenantId, @orderType, priced.dish_id, nullif(priced.variant_id, '00000000-0000-0000-0000-000000000000'), priced.price
+                FROM unnest(@pricedIds, @variantIds, @prices) AS priced(dish_id, variant_id, price)
+                ON CONFLICT (menu_item_id, order_type, (COALESCE(variant_id, '00000000-0000-0000-0000-000000000000'::uuid)),
+                    (COALESCE(outlet_id, '00000000-0000-0000-0000-000000000000'::uuid))) DO UPDATE SET price = excluded.price
+                """, ("orderType", orderType), ("pricedIds", prices.Select(price => price.DishId).ToArray()),
+                ("variantIds", prices.Select(price => price.VariantId ?? Guid.Empty).ToArray()), ("prices", prices.Select(price => price.NewPrice).ToArray()));
+            Add("UPDATE public.menu_items SET updated_at = clock_timestamp() WHERE tenant_id = @tenantId AND id = ANY(@ids)", ("ids", dishIds));
+            prices = [];
         }
         if (request.CategoryId is not null || request.StationId is not null || prices.Count > 0)
         {
@@ -106,6 +134,12 @@ public sealed partial class MenuRepository
                 """,
                 ("ids", dishIds), ("outletId", request.OutletId), ("available", available), ("reason", request.Reason), ("actor", actorUserId));
 
+            if (keepsReturnTimes)
+            {
+                // Chosen here with no return time, so an earlier one no longer counts.
+                Add("DELETE FROM public.menu_stock_returns WHERE tenant_id = @tenantId AND menu_item_id = ANY(@ids) AND outlet_id IS NOT DISTINCT FROM @outletId::uuid",
+                    ("ids", dishIds), ("outletId", request.OutletId));
+            }
             if (request.OutletId is null)
             {
                 Add("""

@@ -190,12 +190,22 @@ public sealed partial class MenuService : IMenuService
             return Fail<MenuCategoryDto>(409, $"A category with slug '{slug}' already exists.");
         }
 
-        var created = await _repository.CreateCategoryAsync(
-            tenantId,
-            request with { Name = name, Description = NormalizeOptional(request.Description) },
-            slug,
-            cancellationToken);
-        return Ok(201, created);
+        var (defaultsProblem, defaults) = await CategoryDefaultsAsync(tenantId, request.Defaults, cancellationToken);
+        if (defaultsProblem is not null) return Fail<MenuCategoryDto>(400, defaultsProblem);
+
+        try
+        {
+            var created = await _repository.CreateCategoryAsync(
+                tenantId,
+                request with { Name = name, Description = NormalizeOptional(request.Description), Defaults = defaults },
+                slug,
+                cancellationToken);
+            return Ok(201, created);
+        }
+        catch (MenuOrderPricesUnavailableException)
+        {
+            return Fail<MenuCategoryDto>(503, OrderPricesUpdateNeeded);
+        }
     }
 
     public async Task<MenuResult<MenuCategoryDto>> UpdateCategoryAsync(
@@ -228,13 +238,23 @@ public sealed partial class MenuService : IMenuService
             return Fail<MenuCategoryDto>(409, $"A category with slug '{slug}' already exists.");
         }
 
-        var updated = await _repository.UpdateCategoryAsync(
-            tenantId,
-            categoryId,
-            request with { Name = name, Description = NormalizeOptional(request.Description) },
-            slug,
-            cancellationToken);
-        return updated is null ? Fail<MenuCategoryDto>(404, "Category not found.") : Ok(200, updated);
+        var (defaultsProblem, defaults) = await CategoryDefaultsAsync(tenantId, request.Defaults, cancellationToken);
+        if (defaultsProblem is not null) return Fail<MenuCategoryDto>(400, defaultsProblem);
+
+        try
+        {
+            var updated = await _repository.UpdateCategoryAsync(
+                tenantId,
+                categoryId,
+                request with { Name = name, Description = NormalizeOptional(request.Description), Defaults = defaults },
+                slug,
+                cancellationToken);
+            return updated is null ? Fail<MenuCategoryDto>(404, "Category not found.") : Ok(200, updated);
+        }
+        catch (MenuOrderPricesUnavailableException)
+        {
+            return Fail<MenuCategoryDto>(503, OrderPricesUpdateNeeded);
+        }
     }
 
     public async Task<MenuResult<IReadOnlyList<MenuCategoryDto>>> ReorderCategoriesAsync(
@@ -415,9 +435,10 @@ public sealed partial class MenuService : IMenuService
     {
         CatalogIdentityException => Fail<MenuItemDto>(409, "Invalid or stale catalog identity; reload menu."),
         SharedAddonGroupMissingException => Fail<MenuItemDto>(409, "A shared add-on group on this dish was deleted. Reload the menu and try again."),
-        UsedInComboException => Fail<MenuItemDto>(409, "A combo uses a variant you removed. Take it out of the combo first."),
+        UsedInComboException => Fail<MenuItemDto>(409, "A combo uses a size you removed. Take it out of the combo first."),
         OpenPriceUnavailableException => Fail<MenuItemDto>(503, "Open price needs a database update. Apply the open price script, then save again."),
         MenuExtrasUnavailableException => Fail<MenuItemDto>(503, MenuExtrasService.UpdateNeeded),
+        MenuOrderPricesUnavailableException => Fail<MenuItemDto>(503, OrderPricesUpdateNeeded),
         _ => null
     };
 
@@ -511,12 +532,28 @@ public sealed partial class MenuService : IMenuService
             return Fail<MenuItemDto>(404, "Outlet not found.");
         }
 
-        return await _repository.ToggleAvailabilityAsync(
-            tenantId,
-            menuItemId,
-            request with { Reason = NormalizeOptional(request.Reason) },
-            actorUserId,
-            cancellationToken);
+        if (request.Until is not (null or "hour" or "tomorrow"))
+        {
+            return Fail<MenuItemDto>(400, "Choose when the dish comes back: in an hour, tomorrow, or when you restore it.");
+        }
+        if (request.Until is not null && (request.IsAvailable || request.VariantId is not null))
+        {
+            return Fail<MenuItemDto>(400, "Only a whole dish that is sold out can come back by itself.");
+        }
+
+        try
+        {
+            return await _repository.ToggleAvailabilityAsync(
+                tenantId,
+                menuItemId,
+                request with { Reason = NormalizeOptional(request.Reason) },
+                actorUserId,
+                cancellationToken);
+        }
+        catch (MenuOrderPricesUnavailableException)
+        {
+            return Fail<MenuItemDto>(503, OrderPricesUpdateNeeded);
+        }
     }
 
     public async Task<MenuResult<IReadOnlyList<MenuAvailabilityLogDto>>> GetAvailabilityLogsAsync(
@@ -560,6 +597,12 @@ public sealed partial class MenuService : IMenuService
             await _repository.GetKitchenStationByIdAsync(tenantId, stationId, cancellationToken) is null)
         {
             return Fail<UpsertMenuItemRequest>(404, "Kitchen station not found.");
+        }
+
+        if ((normalized.Data!.OrderPrices ?? []).Concat(normalized.Data.Variants!.SelectMany(variant => variant.OrderPrices ?? [])).Any(price => price.OutletId is not null) &&
+            !NamesOnlyOutlets(normalized.Data, (await _repository.GetOutletsAsync(tenantId, cancellationToken)).Select(outlet => outlet.Id).ToHashSet()))
+        {
+            return Fail<UpsertMenuItemRequest>(404, "Outlet not found.");
         }
 
         if (normalized.Data!.ShortCode is { } shortCode &&
@@ -614,14 +657,14 @@ public sealed partial class MenuService : IMenuService
             }
             if (!variantNames.Add(vName))
             {
-                return Fail<UpsertMenuItemRequest>(400, $"Duplicate variant name '{vName}'.");
+                return Fail<UpsertMenuItemRequest>(400, $"Duplicate size name '{vName}'.");
             }
             normalizedVariants.Add(variant with { Name = vName, Sku = NormalizeOptional(variant.Sku) });
         }
 
         if (request.IsOpenPrice == true && normalizedVariants.Count > 0)
         {
-            return Fail<UpsertMenuItemRequest>(400, "An open price dish cannot have variants. Remove the variants or turn off Open price.");
+            return Fail<UpsertMenuItemRequest>(400, "An open price dish cannot have sizes. Remove the sizes or turn off Open price.");
         }
 
         var normalizedGroups = new List<UpsertModifierGroupRequest>();
@@ -679,7 +722,8 @@ public sealed partial class MenuService : IMenuService
             HsnCode = NormalizeHsnCode(request.HsnCode)
         };
         var problem = NameProblem("Dish", name) ?? PriceProblem(normalizedDish) ?? AddOnProblem(normalizedDish)
-            ?? HsnCodeProblem(normalizedDish.HsnCode) ?? PackingProblem(normalizedDish.PackingCharge) ?? ComboProblem(normalizedDish);
+            ?? HsnCodeProblem(normalizedDish.HsnCode) ?? PackingProblem(normalizedDish.PackingCharge) ?? ComboProblem(normalizedDish)
+            ?? OrderPriceProblem(normalizedDish);
         return problem is null ? Ok(200, normalizedDish) : Fail<UpsertMenuItemRequest>(400, problem);
     }
 

@@ -7,7 +7,7 @@ public sealed record GuestMenuOption(Guid Id, string Name, decimal Price, string
 public sealed record GuestMenuGroup(Guid Id, string Name, int MinSelections, int MaxSelections, IReadOnlyList<GuestMenuOption> Options);
 public sealed record GuestMenuVariant(Guid Id, string Name, decimal Price);
 public sealed record GuestMenuItem(Guid Id, string Name, string? Description, string DietaryType, bool IsBestseller, decimal Price,
-    IReadOnlyList<GuestMenuVariant> Variants, IReadOnlyList<GuestMenuGroup> Groups);
+    IReadOnlyList<GuestMenuVariant> Variants, IReadOnlyList<GuestMenuGroup> Groups, string? ImageUrl = null);
 public sealed record GuestMenuCategory(Guid Id, string Name, IReadOnlyList<GuestMenuItem> Items);
 
 /// <summary>What a guest sees after scanning a table code. It holds only what is safe to show anyone: no costs, stations or stock.</summary>

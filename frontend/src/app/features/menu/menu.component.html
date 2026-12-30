@@ -6,12 +6,10 @@
         @if (!store.canManageMenu()) { · Read-Only View }
       </p>
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-        <h1 class="book-title">{{ settingsView ? "Menu Settings" : "Menu Management" }}</h1>
+        <h1 class="book-title">{{ settingsView ? "Menu Settings" : "Menu" }}</h1>
         @if (!settingsView) {
-        <span class="sa-pill">{{ store.totalItemCount() }} items</span>
-        <span class="sa-pill" [class.is-suspended]="store.soldOutCount() > 0">
-          {{ store.soldOutCount() }} 86'd
-        </span>
+        <span class="sa-pill">{{ store.totalItemCount() }} {{ store.totalItemCount() === 1 ? 'dish' : 'dishes' }}</span>
+        @if (store.soldOutCount() > 0) { <span class="sa-pill is-suspended">{{ store.soldOutCount() }} sold out</span> }
         }
       </div>
     </div>
@@ -19,24 +17,21 @@
     <div class="book-actions">
       @if (settingsView) {
         <a routerLink="/menu">Back to Menu</a>
-        @if (tenantService.activeTenant()?.role === "owner") { <a routerLink="/menu/outlet-pricing">Outlet pricing</a> }
       } @else {
-      <select
-        class="desk-input menu-outlet"
-        aria-label="Outlet switcher"
-        [ngModel]="store.selectedOutletId()"
-        [disabled]="outletContext.blocked() || outletContext.loading()" (ngModelChange)="switchMenu($event)">
-        @if (permissionService.isTenantOwner()) { <option [ngValue]="null">All Outlets (Master Menu)</option> }
-        @for (outlet of outletContext.choices(); track outlet.id) {
-          <option [ngValue]="outlet.id">{{ outlet.name }}</option>
-        }
-      </select>
+      @if (permissionService.isTenantOwner() && outletContext.selected(); as outlet) {
+        <div class="scope-switch" role="group" aria-label="Outlets shown">
+          <button type="button" class="pill-btn" [class.is-active]="store.selectedOutletId() !== null" [attr.aria-pressed]="store.selectedOutletId() !== null"
+            [disabled]="store.loading() || outletContext.blocked()" (click)="store.setOutlet(outlet.id)">{{ outlet.name }}</button>
+          <button type="button" class="pill-btn" [class.is-active]="store.selectedOutletId() === null" [attr.aria-pressed]="store.selectedOutletId() === null"
+            [disabled]="store.loading() || outletContext.blocked()" (click)="store.setOutlet(null)">All outlets</button>
+        </div>
+      }
 
       @if (store.canManageMenu()) {
         <a routerLink="/menu/settings">Menu Settings</a>
-        <a routerLink="/menu/bulk-add">Bulk add</a>
+        <a routerLink="/menu/bulk-add">Upload file</a>
         <button type="button" class="book-primary" (click)="openNewItemDrawer()" [disabled]="store.loading() || !!store.loadError() || store.saving()">
-          + New Dish
+          Add dish
         </button>
       }
       }
@@ -57,37 +52,53 @@
     <app-page-state kind="error" heading="Unable to load menu" [detail]="loadError" actionLabel="Try again" (action)="store.loadAll()" />
   } @else if (settingsView) {
     @if (store.canManageMenu()) {
-      <p class="book-note">Configure the catalog structure and kitchen routing. Dish prices, variants, add-ons and outlet prices stay in the dish editor.</p>
+      <p class="book-note">Set these up once. Everything about a single dish is on the dish itself.</p>
       <section class="book-card">
         <h2>Categories</h2>
-        <p class="book-note">Create, rename, reorder and archive menu categories.</p>
-        <div class="book-actions"><button type="button" (click)="openCategoryDrawer()" [disabled]="store.loading()">Manage Categories</button></div>
+        <p class="book-note">The sections of your menu, and the kitchen, tax and prep time that new dishes in each start with.</p>
+        <div class="book-actions"><button type="button" (click)="openCategoryDrawer()" [disabled]="store.loading()">Open categories</button></div>
       </section>
       <section class="book-card">
-        <h2>Outlets &amp; Kitchen Stations</h2>
-        <p class="book-note">Manage outlet names and codes and assign kitchen stations to an outlet or share them across outlets.</p>
-        <div class="book-actions"><button type="button" (click)="openOutletsDrawer()" [disabled]="store.loading()">Outlets &amp; Stations</button></div>
+        <h2>Outlets and kitchens</h2>
+        <p class="book-note">Your branches, and the kitchen stations that get order slips at each.</p>
+        <div class="book-actions"><button type="button" (click)="openOutletsDrawer()" [disabled]="store.loading()">Open outlets and kitchens</button></div>
       </section>
       <section class="book-card">
-        <h2>Shared add-ons</h2>
-        <p class="book-note">Make a group such as Extra toppings once and offer it on many dishes. A change updates all of them.</p>
-        <div class="book-actions"><a routerLink="/menu/shared-addons">Open Shared Add-ons</a></div>
+        <h2>Prices</h2>
+        <p class="book-note">Charge more in one dining area, such as an AC hall, or set a size or add-on price for one outlet. Takeaway and delivery prices are on each dish.</p>
+        <div class="book-actions">
+          <a routerLink="/menu/area-prices">Prices by dining area</a>
+          @if (tenantService.activeTenant()?.role === "owner") { <a routerLink="/menu/outlet-pricing">Sizes and add-ons at one outlet</a> }
+        </div>
       </section>
       <section class="book-card">
         <h2>Timed menus</h2>
         <p class="book-note">Sell some dishes only at set times, such as Breakfast from 7 to 11.</p>
-        <div class="book-actions"><a routerLink="/menu/timed-menus">Open Timed Menus</a></div>
+        <div class="book-actions"><a routerLink="/menu/timed-menus">Open timed menus</a></div>
       </section>
       <section class="book-card">
-        <h2>Prices by dining area</h2>
-        <p class="book-note">Charge a different price in one area, such as an AC hall.</p>
-        <div class="book-actions"><a routerLink="/menu/area-prices">Open Area Prices</a></div>
+        <h2>Shared add-ons</h2>
+        <p class="book-note">Make a group such as Extra toppings once and offer it on many dishes. A change updates all of them.</p>
+        <div class="book-actions"><a routerLink="/menu/shared-addons">Open shared add-ons</a></div>
       </section>
       @if (store.errorMessage()) {
         <div class="book-actions"><button type="button" (click)="store.loadAll()" [disabled]="store.loading()">Retry loading menu</button></div>
       }
     }
   } @else {
+  @for (outlet of store.setupLeft(); track outlet.outletId) {
+    <section class="setup-left" [attr.aria-label]="'Left to set up at ' + outlet.name">
+      <strong>{{ (outlet.withoutKitchen > 0 ? 1 : 0) + (outlet.withoutTax.length > 0 ? 1 : 0) === 2 ? '2 things' : '1 thing' }} left before {{ outlet.name }} can sell {{ outlet.withoutKitchen === store.items().length ? 'its menu' : 'every dish' }}</strong>
+      <ul>
+        @if (outlet.withoutKitchen > 0) {
+          <li>{{ outlet.withoutKitchen }} {{ outlet.withoutKitchen === 1 ? 'dish has' : 'dishes have' }} no kitchen there. <button type="button" class="link-button" (click)="startKitchenFix(outlet)">Choose a kitchen</button></li>
+        }
+        @if (outlet.withoutTax.length > 0) {
+          <li>No GST rate for {{ outlet.withoutTax.join(', ') }}. <a routerLink="/setup/billing">Add it in Setup</a></li>
+        }
+      </ul>
+    </section>
+  }
   <section class="desk-panel" style="padding: 12px 14px;">
     <div class="book-filters" style="align-items: center;">
       <button
@@ -95,7 +106,7 @@
         class="pill-btn"
         [class.is-active]="store.selectedCategoryId() === null"
         (click)="store.selectedCategoryId.set(null)">
-        All Categories
+        All
       </button>
       @for (cat of store.activeCategories(); track cat.id) {
         <button
@@ -110,9 +121,10 @@
       <button
         type="button"
         class="pill-btn"
-        [class.is-danger-active]="store.only86()"
-        (click)="store.only86.set(!store.only86())">
-        86 List ({{ store.soldOutCount() }})
+        [class.is-danger-active]="store.onlySoldOut()"
+        [attr.aria-pressed]="store.onlySoldOut()"
+        (click)="store.onlySoldOut.set(!store.onlySoldOut())">
+        Sold out ({{ store.soldOutCount() }})
       </button>
 
       <input
@@ -129,9 +141,9 @@
         aria-label="Filter by dietary type"
         [ngModel]="store.dietaryFilter()"
         (ngModelChange)="store.dietaryFilter.set($event)">
-        <option value="all">All Diets</option>
+        <option value="all">All diets</option>
         <option value="veg">Veg</option>
-        <option value="non_veg">Non-Veg</option>
+        <option value="non_veg">Non-veg</option>
         <option value="egg">Egg</option>
         <option value="vegan">Vegan</option>
       </select>
@@ -141,16 +153,25 @@
           type="checkbox"
           [ngModel]="store.includeArchived()"
           (ngModelChange)="store.setIncludeArchived($event)" />
-        Show Archived
+        Show archived
       </label>
     </div>
   </section>
 
   @if (store.filteredItems().length === 0) {
-    @if (store.items().length === 0 && !store.selectedOutletId() && !store.includeArchived()) {
-      <app-page-state kind="empty" heading="No active dishes yet" detail="Add a dish or include archived dishes to review your catalog." [actionLabel]="store.canManageMenu() ? 'Add dish' : ''" (action)="openNewItemDrawer()" />
+    @if (store.items().length === 0) {
+      <section class="book-card">
+        <h2>No dishes here yet</h2>
+        @if (store.canManageMenu()) {
+          <p class="book-note">Upload your whole menu from Excel or CSV, a Petpooja file included, or add dishes one at a time.</p>
+          <div class="book-actions">
+            <a class="book-primary" routerLink="/menu/bulk-add">Upload file</a>
+            <button type="button" (click)="openNewItemDrawer()">Add dish</button>
+          </div>
+        }
+      </section>
     } @else {
-      <app-page-state kind="empty" heading="No matching dishes" detail="Try another outlet or clear the current filters." actionLabel="Clear filters" (action)="store.searchQuery.set(''); store.selectedCategoryId.set(null); store.dietaryFilter.set('all'); store.only86.set(false)" />
+      <app-page-state kind="empty" heading="No matching dishes" detail="Clear the search and filters to see every dish." actionLabel="Clear filters" (action)="store.searchQuery.set(''); store.selectedCategoryId.set(null); store.dietaryFilter.set('all'); store.onlySoldOut.set(false)" />
     }
   } @else {
     @if (store.canManageMenu() && selectableCount() > 0) {
@@ -177,12 +198,10 @@
             @if (store.canManageMenu()) { <th class="select-cell" aria-label="Select"></th> }
             <th>Dish</th>
             <th>Category</th>
-            <th>Station</th>
-            <th>Prep</th>
-            <th>Variants</th>
+            <th>Kitchen</th>
             <th>Price</th>
-            <th>Status</th>
-            <th>Actions</th>
+            <th>Stock</th>
+            <th>More</th>
           </tr>
         </thead>
         <tbody>
@@ -200,7 +219,7 @@
                   <span class="diet-badge" [class]="'diet-badge diet-' + item.dietaryType">
                     {{ item.dietaryType.replace('_', ' ') }}
                   </span>
-                  <strong>{{ item.name }}</strong>
+                  @if (store.canManageMenu()) { <button type="button" class="dish-name" (click)="openEditItemDrawer(item)">{{ item.name }}</button> } @else { <strong>{{ item.name }}</strong> }
                   @if (item.shortCode) {
                     <span class="sa-pill">{{ item.shortCode }}</span>
                   }
@@ -215,18 +234,17 @@
                     <span class="sa-pill is-suspended" title="Bills with this dish fail until its tax category has a rule.">No tax rule</span>
                   }
                 </div>
-                @if (item.modifierGroups.length > 0) {
-                  <small class="book-muted">{{ item.modifierGroups.length }} add-on group(s)</small>
+                @if (item.variants.length > 0 || item.modifierGroups.length > 0) {
+                  <small class="book-muted">{{ partsOf(item) }}</small>
                 }
               </td>
               <td>{{ item.categoryName }}</td>
               <td>
-                @if (item.stationName) { {{ item.stationName }} } @else {
-                  <span class="sa-pill is-suspended" title="Orders with this dish are refused until it has a station.">No station</span>
+                @if (store.outletsWithoutKitchen(item); as missing) {
+                  @if (missing.length > 0 && !item.archivedAt) { <span class="sa-pill is-suspended" title="Orders with this dish are refused there.">No kitchen at {{ missing.join(', ') }}</span> }
+                  @else { {{ item.stationName ?? "Category's kitchen" }} }
                 }
               </td>
-              <td>{{ item.prepTimeMinutes }} min</td>
-              <td>{{ item.variants.length > 0 ? item.variants.length + ' variant(s)' : 'Single' }}</td>
               <td class="price-cell">
                 @if (item.isOpenPrice) { <strong>Open price</strong> } @else { <strong>{{ item.variants.length > 1 ? 'from ' : '' }}{{ store.effectivePrice(item) | number: '1.2-2' }}</strong> }
                 @if (!item.isOpenPrice && store.hasPriceOverride(item)) {
@@ -238,41 +256,10 @@
                 }
               </td>
               <td>
-                @if (store.canToggle86()) {
-                  <button
-                    type="button"
-                    class="sa-pill status-toggle"
-                    [class.is-active]="store.effectiveAvailability(item)"
-                    [class.is-suspended]="!store.effectiveAvailability(item)"
-                    (click)="askStockChange(item)">
-                    {{ store.effectiveAvailability(item) ? 'In Stock' : "86'd" }}
-                  </button>
-                } @else {
-                  <span
-                    class="sa-pill"
-                    [class.is-active]="store.effectiveAvailability(item)"
-                    [class.is-suspended]="!store.effectiveAvailability(item)">
-                    {{ store.effectiveAvailability(item) ? 'In Stock' : "86'd" }}
-                  </span>
-                }
+                <ng-container [ngTemplateOutlet]="stock" [ngTemplateOutletContext]="{ $implicit: item }" />
               </td>
               <td>
-                <div class="book-row-actions">
-                  <button type="button" (click)="openAvailabilityLogs(item)">86 Logs</button>
-                  @if (store.canToggle86()) {
-                    <button type="button" (click)="askStockChange(item)">
-                      {{ store.effectiveAvailability(item) ? 'Mark 86' : 'Restore Stock' }}
-                    </button>
-                  }
-                  @if (store.canManageMenu()) {
-                    <button type="button" (click)="openEditItemDrawer(item)">Edit</button>
-                    <button type="button" (click)="openDuplicateDrawer(item)">Duplicate</button>
-                    <button type="button" (click)="toggleItemArchive(item)">
-                      {{ item.archivedAt ? 'Unarchive' : 'Archive' }}
-                    </button>
-                    <button type="button" class="btn-danger-outline" (click)="deleteItem(item)">Delete</button>
-                  }
-                </div>
+                <ng-container [ngTemplateOutlet]="more" [ngTemplateOutletContext]="{ $implicit: item }" />
               </td>
             </tr>
           }
@@ -294,44 +281,29 @@
                 @if (item.isBestseller) { <span class="sa-pill">Bestseller</span> }
                 @if (item.comboItems?.length) { <span class="sa-pill">Combo</span> }
                 @if (!item.archivedAt && store.soldOutPart(item); as part) { <span class="sa-pill is-suspended">{{ part }} sold out</span> }
-                @if (!item.stationName) { <span class="sa-pill is-suspended">No station</span> }
+                @if (!item.archivedAt && store.outletsWithoutKitchen(item).length > 0) { <span class="sa-pill is-suspended">No kitchen at {{ store.outletsWithoutKitchen(item).join(', ') }}</span> }
                 @if (!item.archivedAt && store.lacksTaxRule(item)) { <span class="sa-pill is-suspended">No tax rule</span> }
               </div>
-              <span
-                class="sa-pill"
-                [class.is-active]="store.effectiveAvailability(item)"
-                [class.is-suspended]="!store.effectiveAvailability(item)">
-                {{ store.effectiveAvailability(item) ? 'In Stock' : "86'd" }}
-              </span>
+              <ng-container [ngTemplateOutlet]="stock" [ngTemplateOutletContext]="{ $implicit: item }" />
             </div>
             <h3 style="margin: 8px 0 4px; font-size: 1rem;">
               @if (store.canManageMenu() && !item.archivedAt) {
-                <label class="select-dish"><input type="checkbox" [checked]="isSelected(item)" (change)="toggleSelected(item)" [attr.aria-label]="'Select ' + item.name" /> {{ item.name }}</label>
+                <span class="card-name">
+                  <label class="select-dish"><input type="checkbox" [checked]="isSelected(item)" (change)="toggleSelected(item)" [attr.aria-label]="'Select ' + item.name" /></label>
+                  <button type="button" class="dish-name" (click)="openEditItemDrawer(item)">{{ item.name }}</button>
+                </span>
               } @else { {{ item.name }} @if (item.archivedAt) { <small class="book-muted">(Archived)</small> } }
             </h3>
             <p class="book-muted" style="margin: 0;">
-              {{ item.categoryName }} @if (item.stationName) { · {{ item.stationName }} } · {{ item.prepTimeMinutes }} min
+              {{ item.categoryName }} · {{ item.stationName ?? "Category's kitchen" }}
             </p>
           </div>
           <div>
             <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
               @if (item.isOpenPrice) { <strong>Open price</strong> } @else { <strong>{{ item.variants.length > 1 ? 'from ' : '' }}{{ store.effectivePrice(item) | number: '1.2-2' }}</strong> }
-              <small class="book-muted">{{ item.variants.length }} variants · {{ item.modifierGroups.length }} add-on groups</small>
+              <small class="book-muted">{{ partsOf(item) }}</small>
             </div>
-            <div class="book-row-actions">
-              <button type="button" (click)="openAvailabilityLogs(item)">86 Logs</button>
-              @if (store.canToggle86()) {
-                <button type="button" (click)="askStockChange(item)">
-                  {{ store.effectiveAvailability(item) ? 'Mark 86' : 'Restore Stock' }}
-                </button>
-              }
-              @if (store.canManageMenu()) {
-                <button type="button" (click)="openEditItemDrawer(item)">Edit</button>
-                <button type="button" (click)="openDuplicateDrawer(item)">Duplicate</button>
-                <button type="button" (click)="toggleItemArchive(item)">{{ item.archivedAt ? 'Unarchive' : 'Archive' }}</button>
-                <button type="button" class="btn-danger-outline" (click)="deleteItem(item)">Delete</button>
-              }
-            </div>
+            <ng-container [ngTemplateOutlet]="more" [ngTemplateOutletContext]="{ $implicit: item }" />
           </div>
         </article>
       }
@@ -340,18 +312,95 @@
   }
 </div>
 
+<!-- Tapping the stock label changes it. -->
+<ng-template #stock let-item>
+  @let inStock = store.effectiveAvailability(item);
+  <span class="stock-cell">
+    @if (store.canChangeStock() && !item.archivedAt) {
+      <button type="button" class="sa-pill status-toggle" [class.is-active]="inStock" [class.is-suspended]="!inStock"
+        [attr.aria-label]="(inStock ? 'In stock: ' : 'Sold out: ') + item.name + '. Change'" (click)="askStockChange(item)">{{ inStock ? 'In stock' : 'Sold out' }}</button>
+    } @else {
+      <span class="sa-pill" [class.is-active]="inStock" [class.is-suspended]="!inStock">{{ inStock ? 'In stock' : 'Sold out' }}</span>
+    }
+    @if (!inStock && item.backInStockAt) { <small class="book-muted">Back {{ item.backInStockAt | date: 'EEE h:mm a' }}</small> }
+  </span>
+</ng-template>
+
+<ng-template #more let-item>
+  <details class="more-menu">
+    <summary [attr.aria-label]="'More for ' + item.name">More</summary>
+    <div class="book-row-actions" (click)="closeMore($event)">
+      @if (store.canManageMenu()) { <button type="button" (click)="openDuplicateDrawer(item)">Duplicate</button> }
+      <button type="button" (click)="openAvailabilityLogs(item)">Stock history</button>
+      @if (store.canManageMenu()) {
+        <button type="button" (click)="toggleItemArchive(item)">{{ item.archivedAt ? 'Restore' : 'Archive' }}</button>
+        <button type="button" class="btn-danger-outline" (click)="deleteItem(item)">Delete</button>
+      }
+    </div>
+  </details>
+</ng-template>
+
 @if (stockChange(); as change) {
-  <app-modal [open]="true" [heading]="change.restore ? 'Restore ' + change.item.name + '?' : 'Mark ' + change.item.name + ' as sold out?'" (closed)="stockChange.set(null)">
+  <app-modal [open]="true" [heading]="change.restore ? 'Put ' + change.item.name + ' back in stock?' : 'Mark ' + change.item.name + ' as sold out?'" (closed)="stockChange.set(null)">
     <form id="stock-form" class="desk-form" (ngSubmit)="saveStockChange()">
-      <p>{{ change.restore ? 'Staff can order it again' : 'Staff cannot order it' }} at {{ store.selectedOutletId() ? outletNameById(store.selectedOutletId()) : 'every outlet' }}.</p>
+      <p>{{ change.restore ? 'It goes back on sale' : 'It goes off sale' }} at {{ store.selectedOutletId() ? outletNameById(store.selectedOutletId()) : 'every outlet' }}.</p>
+      @if (!change.restore) {
+        <fieldset class="until">
+          <legend>Until when?</legend>
+          <label class="inline-check"><input type="radio" name="stockUntil" [value]="'hour'" [(ngModel)]="stockUntil" /> For 1 hour</label>
+          <label class="inline-check"><input type="radio" name="stockUntil" [value]="'tomorrow'" [(ngModel)]="stockUntil" /> Until tomorrow, 6 AM</label>
+          <label class="inline-check"><input type="radio" name="stockUntil" [value]="null" [(ngModel)]="stockUntil" /> Until someone puts it back</label>
+        </fieldset>
+      }
       <label>
         Reason
         <input class="desk-input" name="stockReason" maxlength="200" [(ngModel)]="stockReason" [placeholder]="change.restore ? 'e.g. Restocked' : 'e.g. Paneer finished'" />
-        <small class="field-hint">Optional. Shown in the 86 log for this dish.</small>
+        <small class="field-hint">Optional. Shown in the stock history of this dish.</small>
       </label>
     </form>
     <button modal-actions type="button" class="ui-button" (click)="stockChange.set(null)">Cancel</button>
-    <button modal-actions type="submit" form="stock-form" class="book-primary">{{ change.restore ? 'Restore' : 'Mark 86' }}</button>
+    <button modal-actions type="submit" form="stock-form" class="book-primary">{{ change.restore ? 'Back in stock' : 'Sold out' }}</button>
+  </app-modal>
+}
+
+@if (kitchenFix(); as fix) {
+  <app-modal [open]="true" [heading]="'Kitchen at ' + fix.name" (closed)="kitchenFix.set(null)">
+    <form id="kitchen-form" class="desk-form" (ngSubmit)="saveKitchenFix()">
+      <p>It gets the order slips at {{ fix.name }} for every category that has no kitchen there yet. You can change single categories later.</p>
+      @if (stationsAt(fix.outletId).length > 0) {
+        <label>
+          Kitchen
+          <select class="desk-input" name="fixStation" [(ngModel)]="kitchenFixStation">
+            @for (station of stationsAt(fix.outletId); track station.id) { <option [value]="station.id">{{ station.name }}</option> }
+            <option value="">Add a new kitchen</option>
+          </select>
+        </label>
+      }
+      @if (!kitchenFixStation) {
+        <label>
+          Name of the new kitchen
+          <input class="desk-input" name="fixName" maxlength="100" [(ngModel)]="kitchenFixName" placeholder="e.g. Main kitchen" />
+        </label>
+      }
+    </form>
+    <button modal-actions type="button" class="ui-button" (click)="kitchenFix.set(null)">Cancel</button>
+    <button modal-actions type="submit" form="kitchen-form" class="book-primary" [disabled]="!kitchenFixStation && !kitchenFixName.trim()">Use this kitchen</button>
+  </app-modal>
+}
+
+@if (categoryMove(); as move) {
+  <app-modal [open]="true" [heading]="'Delete ' + move.category.name + '?'" (closed)="categoryMove.set(null)">
+    <form id="move-form" class="desk-form" (ngSubmit)="finishCategoryMove()">
+      <label>
+        Where should its {{ move.dishes }} {{ move.dishes === 1 ? 'dish' : 'dishes' }} go?
+        <select class="desk-input" name="moveTo" [(ngModel)]="categoryMoveTo">
+          <option value="">Choose a category</option>
+          @for (cat of store.activeCategories(); track cat.id) { @if (cat.id !== move.category.id) { <option [value]="cat.id">{{ cat.name }}</option> } }
+        </select>
+      </label>
+    </form>
+    <button modal-actions type="button" class="ui-button" (click)="categoryMove.set(null)">Cancel</button>
+    <button modal-actions type="submit" form="move-form" class="book-primary" [disabled]="!categoryMoveTo">Move and delete</button>
   </app-modal>
 }
 
@@ -359,193 +408,127 @@
   <app-bulk-edit [dishes]="bulkEditing()" (closed)="bulkEditing.set([])" (saved)="finishBulkEdit($event)" />
 }
 
-<!-- Item Editor Drawer -->
+<!-- Dish Form Drawer -->
 @if (editingItemForm(); as form) {
   <div class="drawer-backdrop" (click)="onBackdropClick($event, 'item')" role="dialog" aria-modal="true" aria-labelledby="item-drawer-title">
-    <section class="drawer-panel">
+    <section class="drawer-panel dish-panel">
       <div class="ops-panel-head" style="padding: 0 0 10px;">
-        <h2 id="item-drawer-title" class="ops-panel-title">
-          {{ editingItemId() ? 'Edit Dish' : 'Add Dish' }}
-        </h2>
-        <div class="book-actions">
-          <button type="button" (click)="requestCloseItemDrawer()">Close (Esc)</button>
-        </div>
+        <h2 id="item-drawer-title" class="ops-panel-title">{{ editingItemId() ? 'Edit dish' : 'Add dish' }}</h2>
+        <div class="book-actions"><button type="button" (click)="requestCloseItemDrawer()">Close (Esc)</button></div>
       </div>
 
-      <form (ngSubmit)="saveItem()" class="desk-form">
+      <form (ngSubmit)="saveItem()" (input)="recheck()" (change)="recheck()" (click)="recheck()" class="desk-form dish-form" novalidate>
+        <div data-part="name">
+          <label>
+            Dish name
+            <input #dishNameInput class="desk-input" [class.has-problem]="problemsIn('name').length" [(ngModel)]="form.name" name="itemName" maxlength="200" placeholder="e.g. Paneer Butter Masala" />
+          </label>
+          @for (problem of problemsIn('name'); track problem) { <p class="field-problem" role="alert">{{ problem }}</p> }
+          @if (sameNameWarning(form); as warning) { <small class="field-warning" role="status">{{ warning }}</small> }
+        </div>
+
         <div class="editor-grid">
-          <label>
-            Dish Name *
-            <input #dishNameInput class="desk-input" required [(ngModel)]="form.name" name="itemName" placeholder="e.g. Paneer Butter Masala" />
-            @if (sameNameWarning(form); as warning) { <small class="field-warning" role="status">{{ warning }}</small> }
-            @else { <small class="field-hint">The name on orders, kitchen slips and bills.</small> }
-          </label>
-          <label>
-            Category *
-            <select class="desk-input" required [(ngModel)]="form.categoryId" name="itemCategory">
-              @if (!form.categoryId) { <option value="">Choose a category</option> }
-              @for (cat of store.activeCategories(); track cat.id) {
-                <option [value]="cat.id">{{ cat.name }}</option>
-              }
-            </select>
-            <small class="field-hint">The menu section this dish is listed under.</small>
-          </label>
-          <label>
-            Kitchen Station *
-            <select class="desk-input" [(ngModel)]="form.stationId" name="itemStation">
-              <option [ngValue]="null">Choose a station</option>
-              @for (st of stationChoices(form.stationId); track st.id) {
-                <option [ngValue]="st.id">{{ st.name }}{{ st.outletId ? ' (' + outletNameById(st.outletId) + ')' : '' }}</option>
-              }
-            </select>
-            @if (stationWarning(form); as warning) { <small class="field-warning" role="status">{{ warning }}</small> }
-            @else { <small class="field-hint">Where the order slip for this dish goes.</small> }
-          </label>
-          <label>
-            Short Code
-            <input class="desk-input" [(ngModel)]="form.shortCode" name="itemShortCode" placeholder="e.g. PBM" />
-            <small class="field-hint">Optional. A quick code staff can type to find the dish. Each dish needs its own.</small>
-          </label>
-          <label>
-            Dietary Type *
-            <select class="desk-input" [(ngModel)]="form.dietaryType" name="itemDiet">
-              <option value="veg">Veg</option>
-              <option value="non_veg">Non-Veg</option>
-              <option value="egg">Egg</option>
-              <option value="vegan">Vegan</option>
-            </select>
-            <small class="field-hint">Guests and staff see this mark next to the dish.</small>
-          </label>
-          <label>
-            {{ form.isOpenPrice ? 'Suggested Price (₹)' : 'Base Price (₹) *' }}
-            <input class="desk-input" type="number" min="0" step="0.01" required [(ngModel)]="form.basePrice" name="itemBasePrice" placeholder="e.g. 320" />
-            <small class="field-hint">{{ form.isOpenPrice ? 'Shown to staff as a starting point. Enter 0 for none.' : 'What guests pay for one. Variants below use their own prices.' }}</small>
-          </label>
-          <label>
-            Cost Price (₹)
-            <input class="desk-input" type="number" min="0" step="0.01" [(ngModel)]="form.costPrice" name="itemCostPrice" placeholder="e.g. 110" />
-            <small class="field-hint">Optional. What one portion costs you to make. Used only for food cost and margin.</small>
-          </label>
-          <label>
-            Prep Time (minutes) *
-            <input class="desk-input" type="number" min="1" required [(ngModel)]="form.prepTimeMinutes" name="itemPrep" placeholder="e.g. 15" />
-            <small class="field-hint">How long the kitchen usually needs.</small>
-          </label>
-          <label>
-            Tax Category
-            <select class="desk-input" [(ngModel)]="form.taxCategory" name="itemTax">
-              @for (name of taxCategoryChoices(form.taxCategory); track name) {
-                <option [ngValue]="name">{{ name }}</option>
-              }
-            </select>
-            @if (taxCategoryWarning(form); as warning) { <small class="field-warning" role="status">{{ warning }}</small> }
-            @else { <small class="field-hint">Decides the GST rate on the bill. Rates are set in Setup, under Billing &amp; Payments.</small> }
-          </label>
-          <label>
-            HSN / SAC Code
-            <input class="desk-input" inputmode="numeric" maxlength="10" [(ngModel)]="form.hsnCode" name="itemHsn" placeholder="e.g. 996331" />
-            <small class="field-hint">Optional. The 4, 6 or 8 digit GST code printed on the bill. Restaurant food is usually 996331.</small>
-          </label>
-          <label>
-            Packing Charge (₹)
-            <input class="desk-input" type="number" min="0" step="0.01" [(ngModel)]="form.packingCharge" name="itemPacking" placeholder="0 for none" />
-            <small class="field-hint">Added for each one on takeaway and delivery orders, and taxed like the dish. Not added to Swiggy or Zomato orders.</small>
-          </label>
-        </div>
-
-        <div class="cost-preview">
-          <span><strong>Food Cost %:</strong> {{ foodCostPercent() | number: '1.1-1' }}%</span>
-          <span><strong>Gross Margin:</strong> {{ grossMarginAmount() | number: '1.2-2' }} ({{ grossMarginPercent() | number: '1.1-1' }}%)</span>
-        </div>
-
-        <label>
-          Description
-          <input class="desk-input" [(ngModel)]="form.description" name="itemDesc" placeholder="e.g. Cottage cheese in a rich tomato and butter gravy" />
-          <small class="field-hint">Optional. Ingredients or taste, in a line or two.</small>
-        </label>
-
-        <label>
-          Image Link
-          <input class="desk-input" [(ngModel)]="form.imageUrl" name="itemImg" type="url" placeholder="https://example.com/paneer.jpg" />
-          <small class="field-hint">Optional. The web address of a photo of the dish.</small>
-        </label>
-
-        <div style="display: flex; gap: 16px; flex-wrap: wrap;">
-          <label class="inline-check">
-            <input type="checkbox" [(ngModel)]="form.isBestseller" name="itemBestseller" /> Bestseller (highlight this dish)
-          </label>
-          <label class="inline-check">
-            <input type="checkbox" [(ngModel)]="form.isAvailable" name="itemAvailable" /> Available (untick when sold out at every outlet)
-          </label>
-          <label class="inline-check">
-            <input type="checkbox" [(ngModel)]="form.isOpenPrice" name="itemOpenPrice" /> Open price (ask for the price when ordering)
-          </label>
-        </div>
-
-        <div class="nested-box">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
-            <strong>Variants ({{ form.variants.length }})</strong>
-            <div class="book-actions">
-              <button type="button" (click)="addVariantRow()">+ Add Variant</button>
-            </div>
-          </div>
-          <small class="field-hint">Optional. Sizes or portions with their own price, such as Half and Full.</small>
-          @for (v of form.variants; track $index; let vi = $index) {
-            <div class="editor-grid" style="align-items: end;">
-              <label>Variant Name *<input class="desk-input" placeholder="e.g. Half" [(ngModel)]="v.name" [name]="'vName' + vi" required /></label>
-              <label>Price (₹) *<input class="desk-input" type="number" min="0" step="0.01" placeholder="e.g. 180" [(ngModel)]="v.price" [name]="'vPrice' + vi" /></label>
-              <label>Cost (₹)<input class="desk-input" type="number" min="0" step="0.01" placeholder="e.g. 60" [(ngModel)]="v.costPrice" [name]="'vCost' + vi" /></label>
-              <label>Stock Code (SKU)<input class="desk-input" placeholder="Optional, e.g. PBM-H" [(ngModel)]="v.sku" [name]="'vSku' + vi" /></label>
+          <div data-part="category">
+            @if (newCategoryName() !== null) {
+              <label>
+                New category
+                <input class="desk-input" [ngModel]="newCategoryName()" (ngModelChange)="newCategoryName.set($event)" (keydown.enter)="$event.preventDefault(); addCategoryHere()"
+                  name="itemNewCategory" maxlength="200" placeholder="e.g. Starters" />
+              </label>
               <div class="book-actions">
-                <button type="button" class="btn-danger-outline" (click)="removeVariantRow(vi)">Remove</button>
+                <button type="button" class="pill-btn" [disabled]="!newCategoryName()!.trim() || store.saving()" (click)="addCategoryHere()">Add category</button>
+                @if (store.activeCategories().length > 0) { <button type="button" class="pill-btn" (click)="newCategoryName.set(null)">Cancel</button> }
               </div>
-            </div>
-          }
-        </div>
-
-        <div class="nested-box">
-          <div class="box-heading">
-            <strong>Combo ({{ form.comboItems?.length ?? 0 }})</strong>
-            <div class="book-actions">
-              <button type="button" (click)="addComboItem()">+ Add Dish to Combo</button>
-            </div>
-          </div>
-          <small class="field-hint">Optional. The dishes sold together at the base price above, such as a thali. The kitchen slip lists them, and the combo is sold out when one of them is.</small>
-          @for (part of form.comboItems ?? []; track $index; let ci = $index) {
-            <div class="editor-grid" style="align-items: end;">
-              <label>Dish *
-                <select class="desk-input" [ngModel]="part.menuItemId" (ngModelChange)="chooseComboDish(part, $event)" [name]="'cDish' + ci">
-                  <option value="">Choose a dish</option>
-                  @for (dish of comboChoices(); track dish.id) { <option [value]="dish.id">{{ dish.name }}</option> }
+            } @else {
+              <label>
+                Category
+                <select class="desk-input" [class.has-problem]="problemsIn('category').length" [ngModel]="form.categoryId" (ngModelChange)="chooseCategory($event)" name="itemCategory">
+                  <option value="">Choose a category</option>
+                  @for (cat of store.activeCategories(); track cat.id) { <option [value]="cat.id">{{ cat.name }}</option> }
+                  <option value="new">+ New category</option>
                 </select>
               </label>
-              @if (variantsOf(part.menuItemId); as sizes) {
-                @if (sizes.length > 0) {
-                  <label>Variant *
-                    <select class="desk-input" [(ngModel)]="part.variantId" [name]="'cSize' + ci">
-                      <option [ngValue]="null">Choose a variant</option>
-                      @for (size of sizes; track size.id) { <option [ngValue]="size.id">{{ size.name }}</option> }
-                    </select>
-                  </label>
-                }
-              }
-              <label>Quantity *<input class="desk-input" type="number" min="1" max="20" placeholder="e.g. 2" [(ngModel)]="part.quantity" [name]="'cQty' + ci" /></label>
-              <div class="book-actions">
-                <button type="button" class="btn-danger-outline" (click)="removeComboItem(ci)">Remove</button>
-              </div>
+            }
+            @for (problem of problemsIn('category'); track problem) { <p class="field-problem" role="alert">{{ problem }}</p> }
+          </div>
+          @if (form.variants.length === 0) {
+            <div data-part="price">
+              <label>
+                {{ form.isOpenPrice ? 'Suggested price (₹)' : 'Price (₹)' }}
+                <input class="desk-input" [class.has-problem]="problemsIn('price').length" type="number" inputmode="decimal" min="0" step="0.01" [(ngModel)]="form.basePrice" name="itemBasePrice" placeholder="e.g. 320" />
+              </label>
+              @for (problem of problemsIn('price'); track problem) { <p class="field-problem" role="alert">{{ problem }}</p> }
+              @if (!form.isOpenPrice) { <button type="button" class="link-button" (click)="addSizes(['Half', 'Full'])">Sold in sizes? Add Half and Full</button> }
             </div>
           }
-          @if (comboSaving(form); as saving) { <small class="field-hint" role="status">{{ saving }}</small> }
         </div>
 
-        <div class="nested-box">
-          <div class="box-heading">
-            <strong>Add-on Groups ({{ form.modifierGroups.length }})</strong>
-            <div class="book-actions">
-              <button type="button" (click)="addModifierGroup()">+ Add Group</button>
-            </div>
+        <fieldset class="diet-choice" data-part="diet">
+          <legend>Diet</legend>
+          @for (diet of diets; track diet.value) {
+            <label [class]="'diet-option diet-' + diet.value" [class.is-chosen]="form.dietaryType === diet.value">
+              <input type="radio" name="itemDiet" [value]="diet.value" [(ngModel)]="form.dietaryType" /> {{ diet.label }}
+            </label>
+          }
+        </fieldset>
+        @for (problem of problemsIn('diet'); track problem) { <p class="field-problem" role="alert">{{ problem }}</p> }
+
+        <details class="form-part" data-part="kitchen" [open]="isOpen('kitchen')" (toggle)="setOpen('kitchen', $event)">
+          <summary><span>Kitchen and tax</span> <small>{{ automaticSummary(form) }}</small></summary>
+          @for (problem of problemsIn('kitchen'); track problem) { <p class="field-problem" role="alert">{{ problem }}</p> }
+          <div class="editor-grid">
+            <label>
+              Kitchen station
+              <select class="desk-input" [(ngModel)]="form.stationId" name="itemStation">
+                <option [ngValue]="null">{{ categoryCooks(form.categoryId) ? "The category's kitchen" : 'Choose a station' }}</option>
+                @for (st of stationChoices(form.stationId); track st.id) {
+                  <option [ngValue]="st.id">{{ st.name }}{{ st.outletId ? ' (' + outletNameById(st.outletId) + ')' : '' }}</option>
+                }
+              </select>
+              @if (stationWarning(form); as warning) { <small class="field-warning" role="status">{{ warning }}</small> }
+              @else { <small class="field-hint">Where the order slip for this dish goes.</small> }
+            </label>
+            <label>
+              Tax category
+              <select class="desk-input" [(ngModel)]="form.taxCategory" name="itemTax">
+                @for (name of taxCategoryChoices(form.taxCategory); track name) { <option [ngValue]="name">{{ name }}</option> }
+              </select>
+              @if (taxCategoryWarning(form); as warning) { <small class="field-warning" role="status">{{ warning }}</small> }
+              @else { <small class="field-hint">Decides the GST rate on the bill. Rates are set in Setup, under Billing &amp; Payments.</small> }
+            </label>
+            <label>
+              Prep time (minutes)
+              <input class="desk-input" type="number" min="1" [(ngModel)]="form.prepTimeMinutes" name="itemPrep" placeholder="15" />
+              <small class="field-hint">How long the kitchen usually needs.</small>
+            </label>
           </div>
-          <small class="field-hint">Optional. Extras or choices for this dish, such as Extra cheese or Spice level.</small>
+        </details>
+
+        <details class="form-part" data-part="sizes" [open]="isOpen('sizes') || form.variants.length > 0" (toggle)="setOpen('sizes', $event)">
+          <summary><span>Sizes</span> <small>{{ form.variants.length > 0 ? form.variants.length + ' sizes' : 'One size' }}</small></summary>
+          @for (problem of problemsIn('sizes'); track problem) { <p class="field-problem" role="alert">{{ problem }}</p> }
+          @for (v of form.variants; track $index; let vi = $index) {
+            <div class="editor-grid part-row">
+              <label>Size name<input class="desk-input" placeholder="e.g. Half" [(ngModel)]="v.name" [name]="'vName' + vi" /></label>
+              <label>Price (₹)<input class="desk-input" type="number" inputmode="decimal" min="0" step="0.01" placeholder="e.g. 180" [(ngModel)]="v.price" [name]="'vPrice' + vi" /></label>
+              <label>Cost (₹)<input class="desk-input" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Optional" [(ngModel)]="v.costPrice" [name]="'vCost' + vi" /></label>
+              <label>Stock code<input class="desk-input" placeholder="Optional, e.g. PBM-H" [(ngModel)]="v.sku" [name]="'vSku' + vi" /></label>
+              <label class="inline-check"><input type="checkbox" [(ngModel)]="v.isAvailable" [name]="'vStock' + vi" /> In stock</label>
+              <button type="button" class="pill-btn btn-danger-outline" (click)="removeVariantRow(vi)">Remove</button>
+            </div>
+          }
+          <div class="book-actions">
+            @if (form.variants.length === 0) {
+              <button type="button" (click)="addSizes(['Half', 'Full'])">Half and Full</button>
+              <button type="button" (click)="addSizes(['Small', 'Medium', 'Large'])">Small, Medium, Large</button>
+            }
+            <button type="button" (click)="addVariantRow()">{{ form.variants.length === 0 ? 'Other sizes' : 'Add a size' }}</button>
+          </div>
+        </details>
+
+        <details class="form-part" data-part="addons" [open]="isOpen('addons')" (toggle)="setOpen('addons', $event)">
+          <summary><span>Add-ons</span> <small>{{ addonSummary(form) }}</small></summary>
+          @for (problem of problemsIn('addons'); track problem) { <p class="field-problem" role="alert">{{ problem }}</p> }
           @if (sharedGroupChoices(form); as shared) {
             @if (shared.length > 0) {
               <label>
@@ -560,108 +543,209 @@
           }
           @for (g of form.modifierGroups; track $index; let gi = $index) {
             @if (g.sharedGroupId) {
-              <div class="nested-box" style="background: var(--bg-surface);">
+              <div class="nested-box">
                 <div class="box-heading">
                   <strong>{{ g.name }} <span class="sa-pill">Shared</span></strong>
                   <div class="book-actions">
                     <button type="button" (click)="makeOwnCopy(g)">Change for this dish only</button>
-                    <button type="button" class="btn-danger-outline" (click)="removeModifierGroup(gi)">Remove Group</button>
+                    <button type="button" class="btn-danger-outline" (click)="removeModifierGroup(gi)">Remove group</button>
                   </div>
                 </div>
                 <small>{{ optionSummary(g) }}</small>
                 <small class="field-hint">Edit it in Menu Settings, under Shared add-ons, to change it on every dish that uses it.</small>
               </div>
             } @else {
-            <div class="nested-box" style="background: var(--bg-surface);">
-              <div class="editor-grid" style="align-items: end;">
-                <label>Group Name *<input class="desk-input" placeholder="e.g. Extras" [(ngModel)]="g.name" [name]="'gName' + gi" required /></label>
-                <label>Must Choose at Least<input class="desk-input" type="number" min="0" placeholder="0 if optional" [(ngModel)]="g.minSelections" [name]="'gMin' + gi" /></label>
-                <label>Can Choose up to<input class="desk-input" type="number" min="1" placeholder="e.g. 2" [(ngModel)]="g.maxSelections" [name]="'gMax' + gi" /></label>
+              <div class="nested-box">
+                <div class="editor-grid" style="align-items: end;">
+                  <label>Group name<input class="desk-input" placeholder="e.g. Extras" [(ngModel)]="g.name" [name]="'gName' + gi" /></label>
+                  <label>Must choose at least<input class="desk-input" type="number" min="0" placeholder="0 if optional" [(ngModel)]="g.minSelections" [name]="'gMin' + gi" /></label>
+                  <label>Can choose up to<input class="desk-input" type="number" min="1" placeholder="e.g. 2" [(ngModel)]="g.maxSelections" [name]="'gMax' + gi" /></label>
+                </div>
+                @for (o of g.options; track $index; let oi = $index) {
+                  <div class="editor-grid part-row">
+                    <label>Option name<input class="desk-input" placeholder="e.g. Extra cheese" [(ngModel)]="o.name" [name]="'oName' + gi + '_' + oi" /></label>
+                    <label>Extra price (₹)<input class="desk-input" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0 if free" [(ngModel)]="o.price" [name]="'oPrice' + gi + '_' + oi" /></label>
+                    <label>Diet
+                      <select class="desk-input" [(ngModel)]="o.dietaryType" [name]="'oDiet' + gi + '_' + oi">
+                        @for (diet of diets; track diet.value) { <option [value]="diet.value">{{ diet.label }}</option> }
+                      </select>
+                    </label>
+                    <button type="button" class="pill-btn btn-danger-outline" (click)="removeModifierOption(gi, oi)">Remove</button>
+                  </div>
+                }
                 <div class="book-actions">
-                  <button type="button" (click)="addModifierOption(gi)">+ Option</button>
-                  <button type="button" class="btn-danger-outline" (click)="removeModifierGroup(gi)">Remove Group</button>
+                  <button type="button" (click)="addModifierOption(gi)">Add an option</button>
+                  <button type="button" class="btn-danger-outline" (click)="removeModifierGroup(gi)">Remove group</button>
                 </div>
               </div>
-              <small class="field-hint">Enter 0 in the first box if guests may skip this group.</small>
-              @for (o of g.options; track $index; let oi = $index) {
-                <div class="editor-grid" style="align-items: end;">
-                  <label>Option Name *<input class="desk-input" placeholder="e.g. Extra cheese" [(ngModel)]="o.name" [name]="'oName' + gi + '_' + oi" required /></label>
-                  <label>Extra Price (₹)<input class="desk-input" type="number" min="0" step="0.01" placeholder="0 if free" [(ngModel)]="o.price" [name]="'oPrice' + gi + '_' + oi" /></label>
-                  <label>Dietary Type
-                    <select class="desk-input" [(ngModel)]="o.dietaryType" [name]="'oDiet' + gi + '_' + oi">
-                      <option value="veg">Veg</option>
-                      <option value="non_veg">Non-Veg</option>
-                      <option value="egg">Egg</option>
-                      <option value="vegan">Vegan</option>
+            }
+          }
+          <div class="book-actions"><button type="button" (click)="addModifierGroup()">Add a group</button></div>
+          <small class="field-hint">Extras or choices for this dish, such as Extra cheese or Spice level.</small>
+        </details>
+
+        <details class="form-part" data-part="combo" [open]="isOpen('combo')" (toggle)="setOpen('combo', $event)">
+          <summary><span>Combo</span> <small>{{ form.comboItems?.length ? form.comboItems!.length + ' dishes inside' : 'Not a combo' }}</small></summary>
+          @for (problem of problemsIn('combo'); track problem) { <p class="field-problem" role="alert">{{ problem }}</p> }
+          <small class="field-hint">Dishes sold together at this dish's price, such as a thali. The kitchen slip lists them, and the combo is sold out when one of them is.</small>
+          @for (part of form.comboItems ?? []; track $index; let ci = $index) {
+            <div class="editor-grid part-row">
+              <label>Dish
+                <select class="desk-input" [ngModel]="part.menuItemId" (ngModelChange)="chooseComboDish(part, $event)" [name]="'cDish' + ci">
+                  <option value="">Choose a dish</option>
+                  @for (dish of comboChoices(); track dish.id) { <option [value]="dish.id">{{ dish.name }}</option> }
+                </select>
+              </label>
+              @if (variantsOf(part.menuItemId); as sizes) {
+                @if (sizes.length > 0) {
+                  <label>Size
+                    <select class="desk-input" [(ngModel)]="part.variantId" [name]="'cSize' + ci">
+                      <option [ngValue]="null">Choose a size</option>
+                      @for (size of sizes; track size.id) { <option [ngValue]="size.id">{{ size.name }}</option> }
                     </select>
                   </label>
-                  <div class="book-actions">
-                    <button type="button" class="btn-danger-outline" (click)="removeModifierOption(gi, oi)">Remove</button>
-                  </div>
-                </div>
+                }
               }
+              <label>Quantity<input class="desk-input" type="number" min="1" max="20" placeholder="e.g. 2" [(ngModel)]="part.quantity" [name]="'cQty' + ci" /></label>
+              <button type="button" class="pill-btn btn-danger-outline" (click)="removeComboItem(ci)">Remove</button>
             </div>
-            }
           }
-        </div>
+          @if (comboSaving(form); as saving) { <small class="field-hint" role="status">{{ saving }}</small> }
+          @if (comboDietWarning(form); as warning) { <small class="field-warning" role="status">{{ warning }}</small> }
+          <div class="book-actions"><button type="button" (click)="addComboItem()">Add a dish to the combo</button></div>
+        </details>
 
-        <div class="nested-box">
-          <strong>Price and Availability by Outlet</strong>
-          <small class="field-hint">Change these only where an outlet differs from the details above.{{ form.variants.length > 0 ? ' Set each variant\'s price at an outlet in Menu Settings, under Outlet pricing.' : '' }}</small>
-          @if (editingItemId() && store.selectedOutletId()) {
-            <p class="book-muted">Only the outlet you selected is shown. Other outlets keep their settings.</p>
-          }
-          @if (store.outlets().length === 0) {
-            <p class="book-muted">No outlets configured yet.</p>
+        <details class="form-part" data-part="prices" [open]="isOpen('prices')" (toggle)="setOpen('prices', $event)">
+          <summary><span>Takeaway, delivery and outlets</span> <small>{{ pricesSummary(form) }}</small></summary>
+          @for (problem of problemsIn('prices'); track problem) { <p class="field-problem" role="alert">{{ problem }}</p> }
+          @if (form.isOpenPrice) {
+            <p class="book-muted">Staff type the price of this dish on each order.</p>
           } @else {
-            @for (outlet of store.outlets(); track outlet.id) {
-              @if (outletDrafts()[outlet.id]; as draft) {
-                <div class="editor-grid" style="align-items: center;">
-                  <strong>{{ outlet.name }}</strong>
-                  <label class="inline-check">
-                    <input type="checkbox" [(ngModel)]="draft.isEnabled" [name]="'ovEn_' + outlet.id" /> Sold at this outlet
-                  </label>
-                  <label class="inline-check">
-                    <input type="checkbox" [(ngModel)]="draft.isAvailable" [name]="'ovAv_' + outlet.id" /> In stock now
-                  </label>
-                  @if (form.variants.length === 0) {
-                  <label>Price Here (₹)
-                    <input
-                      class="desk-input"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      placeholder="Blank uses the base price"
-                      [(ngModel)]="draft.priceOverride"
-                      [name]="'ovPr_' + outlet.id" />
-                  </label>
+            <small class="field-hint">Fill in only what differs. A blank box shows in grey what it will charge.</small>
+            @for (part of pricedParts(form); track $index; let pi = $index) {
+              <div class="price-grid" role="group" [attr.aria-label]="'Prices' + (part.name ? ' of ' + part.name : '')">
+                @if (part.name) { <strong class="price-size">{{ part.name }}</strong> }
+                <span class="price-head"></span><span class="price-head">Dine-in</span><span class="price-head">Takeaway</span><span class="price-head">Delivery</span>
+                <span class="price-place">{{ store.outlets().length > 1 ? 'All outlets' : 'Price' }}</span>
+                <span class="price-fixed">{{ part.usual === null ? '—' : '₹' + part.usual }}</span>
+                @for (type of orderTypes; track type) {
+                  <input class="desk-input" type="number" inputmode="decimal" min="0" step="0.01" [name]="'op_' + pi + '_' + type" [attr.aria-label]="(part.name ? part.name + ' ' : '') + type + ' price'"
+                    [placeholder]="blankPrice(part, type, null)" [ngModel]="orderPrice(part.target, type, null)" (ngModelChange)="setOrderPrice(part.target, type, null, $event)" />
+                }
+                @if (store.outlets().length > 1) {
+                  @for (outlet of store.outlets(); track outlet.id) {
+                    @if (outletDrafts()[outlet.id]; as draft) {
+                      @if (draft.isEnabled) {
+                        <span class="price-place">{{ outlet.name }}</span>
+                        @if (part.isSize) { <span class="price-fixed">Usual</span> } @else {
+                          <input class="desk-input" type="number" inputmode="decimal" min="0" step="0.01" [name]="'ovPr_' + outlet.id" [attr.aria-label]="'Dine-in price at ' + outlet.name"
+                            [placeholder]="blankPrice(part, null, outlet.id)" [(ngModel)]="draft.priceOverride" />
+                        }
+                        @for (type of orderTypes; track type) {
+                          <input class="desk-input" type="number" inputmode="decimal" min="0" step="0.01" [name]="'op_' + pi + '_' + type + '_' + outlet.id"
+                            [attr.aria-label]="(part.name ? part.name + ' ' : '') + type + ' price at ' + outlet.name"
+                            [placeholder]="blankPrice(part, type, outlet.id)" [ngModel]="orderPrice(part.target, type, outlet.id)" (ngModelChange)="setOrderPrice(part.target, type, outlet.id, $event)" />
+                        }
+                      }
+                    }
                   }
-                </div>
-              }
+                }
+              </div>
+            }
+            @if (form.variants.length > 0 && store.outlets().length > 1) { <small class="field-hint">A size's dine-in price at one outlet is set in Menu Settings, under Prices.</small> }
+          }
+          <label>
+            Packing charge (₹)
+            <input class="desk-input" type="number" inputmode="decimal" min="0" step="0.01" [(ngModel)]="form.packingCharge" name="itemPacking" placeholder="0 for none" />
+            <small class="field-hint">Added for each one on takeaway and delivery orders, and taxed like the dish. Swiggy and Zomato orders keep the usual price, with no packing charge.</small>
+          </label>
+          @if (editingItemId() && store.selectedOutletId()) { <p class="book-muted">Only the outlet you selected is shown. Other outlets keep their settings.</p> }
+          @for (outlet of store.outlets(); track outlet.id) {
+            @if (outletDrafts()[outlet.id]; as draft) {
+              <div class="outlet-row">
+                <strong>{{ outlet.name }}</strong>
+                <label class="inline-check"><input type="checkbox" [(ngModel)]="draft.isEnabled" [name]="'ovEn_' + outlet.id" /> Sold here</label>
+                <label class="inline-check"><input type="checkbox" [(ngModel)]="draft.isAvailable" [name]="'ovAv_' + outlet.id" /> In stock now</label>
+              </div>
             }
           }
-        </div>
+        </details>
 
-        @if (formErrorMessage()) {
-          <div class="desk-alert is-error" role="alert">{{ formErrorMessage() }}</div>
+        @if (store.timedMenus().length > 0) {
+          <details class="form-part" data-part="times">
+            <summary><span>When it is sold</span> <small>{{ timedMenuSummary(form) }}</small></summary>
+            <small class="field-hint">Tick the menus this dish is on. With none ticked it is sold all day.</small>
+            @for (menu of store.timedMenus(); track menu.id) {
+              <label class="inline-check">
+                <input type="checkbox" [checked]="form.timedMenuIds?.includes(menu.id)" (change)="toggleTimedMenu(form, menu.id)" /> {{ menu.name }}, {{ menu.startsAt.slice(0, 5) }} to {{ menu.endsAt.slice(0, 5) }}
+              </label>
+            }
+          </details>
         }
-        <div class="desk-form-actions">
+
+        <details class="form-part" data-part="photo" [open]="isOpen('photo')" (toggle)="setOpen('photo', $event)">
+          <summary><span>Photo and description</span> <small>{{ form.imageUrl ? 'Has a photo' : form.description ? 'Described' : 'Not set' }}</small></summary>
+          @for (problem of problemsIn('photo'); track problem) { <p class="field-problem" role="alert">{{ problem }}</p> }
+          <div class="photo-row">
+            @if (form.imageUrl) { <img class="photo-preview" [src]="form.imageUrl" alt="The dish's photo" /> }
+            <label>
+              {{ form.imageUrl ? 'Change the photo' : 'Photo' }}
+              <input #photo class="desk-input" type="file" accept="image/*" name="itemPhoto" [disabled]="photoBusy()" (change)="choosePhoto(photo)" />
+              <small class="field-hint">{{ photoBusy() ? 'Uploading…' : 'Guests see it on the QR menu. On a phone you can take one now.' }}</small>
+            </label>
+            @if (form.imageUrl) { <button type="button" class="pill-btn" (click)="form.imageUrl = null">Remove photo</button> }
+          </div>
+          <label>
+            Description
+            <input class="desk-input" [(ngModel)]="form.description" name="itemDesc" placeholder="e.g. Cottage cheese in a rich tomato and butter gravy" />
+          </label>
+          <label class="inline-check"><input type="checkbox" [(ngModel)]="form.isBestseller" name="itemBestseller" /> Bestseller (highlight this dish)</label>
+        </details>
+
+        <details class="form-part" data-part="more" [open]="isOpen('more')" (toggle)="setOpen('more', $event)">
+          <summary><span>Codes, cost and stock</span> <small>{{ form.shortCode ? 'Code ' + form.shortCode : 'Advanced' }}</small></summary>
+          @for (problem of problemsIn('more'); track problem) { <p class="field-problem" role="alert">{{ problem }}</p> }
+          <div class="editor-grid">
+            <label>
+              Short code
+              <input class="desk-input" [(ngModel)]="form.shortCode" name="itemShortCode" placeholder="e.g. PBM" />
+              <small class="field-hint">A quick code staff can type to find the dish. Each dish needs its own.</small>
+              @if (suggestedCode(form); as code) { <button type="button" class="link-button" (click)="form.shortCode = code">Use {{ code }}</button> }
+            </label>
+            <label>
+              HSN / SAC code
+              <input class="desk-input" inputmode="numeric" maxlength="10" [(ngModel)]="form.hsnCode" name="itemHsn" placeholder="e.g. 996331" />
+              <small class="field-hint">The 4, 6 or 8 digit GST code printed on the bill. Restaurant food is usually 996331.</small>
+            </label>
+            <label>
+              Cost price (₹)
+              <input class="desk-input" type="number" inputmode="decimal" min="0" step="0.01" [(ngModel)]="form.costPrice" name="itemCostPrice" placeholder="e.g. 110" />
+              @if (foodCost(form); as cost) { <small class="field-hint" role="status">Food cost {{ cost.percent | number: '1.0-1' }}%. You keep ₹{{ cost.margin | number: '1.0-2' }} on each.</small> }
+              @else { <small class="field-hint">What one portion costs you to make. Shows your food cost.</small> }
+            </label>
+          </div>
+          <label class="inline-check"><input type="checkbox" [(ngModel)]="form.isAvailable" name="itemAvailable" /> In stock (untick when sold out at every outlet)</label>
+          <label class="inline-check"><input type="checkbox" [(ngModel)]="form.isOpenPrice" name="itemOpenPrice" /> Ask for the price when ordering, as for fish by weight</label>
+        </details>
+
+        <div class="save-bar">
+          @if (formErrorMessage()) { <div class="desk-alert is-error" role="alert">{{ formErrorMessage() }}</div> }
+          @if (formProblems().length > 0) { <span class="field-problem" role="status">{{ formProblems().length === 1 ? '1 thing' : formProblems().length + ' things' }} to fix</span> }
           <button type="button" class="pill-btn" (click)="requestCloseItemDrawer()">Cancel</button>
-          <button type="submit" class="book-primary" [disabled]="store.saving()">
-            {{ store.saving() ? 'Saving...' : 'Save Dish' }}
-          </button>
+          @if (!editingItemId()) { <button type="button" class="pill-btn" [disabled]="store.saving() || photoBusy()" (click)="saveItem(true)">Save and add another</button> }
+          <button type="submit" class="book-primary" [disabled]="store.saving() || photoBusy()">{{ store.saving() ? 'Saving…' : 'Save dish' }}</button>
         </div>
       </form>
     </section>
   </div>
 }
 
-<!-- Custom Category Manager Drawer -->
+<!-- Categories Drawer -->
 @if (categoryDrawerOpen()) {
   <div class="drawer-backdrop" (click)="onBackdropClick($event, 'category')" role="dialog" aria-modal="true" aria-labelledby="cat-drawer-title">
     <section class="drawer-panel">
       <div class="ops-panel-head" style="padding: 0 0 10px;">
-        <h2 id="cat-drawer-title" class="ops-panel-title">Custom Category Manager</h2>
+        <h2 id="cat-drawer-title" class="ops-panel-title">Categories</h2>
         <div class="book-actions">
           <button type="button" (click)="closeCategoryDrawer()">Close (Esc)</button>
         </div>
@@ -672,7 +756,7 @@
       }
 
       <form (ngSubmit)="saveCategory()" class="nested-box desk-form">
-        <strong>{{ editingCategoryId() ? 'Rename / Edit Category' : 'New Custom Category' }}</strong>
+        <strong>{{ editingCategoryId() ? 'Edit category' : 'New category' }}</strong>
         <div class="editor-grid">
           <label>
             Name *
@@ -680,15 +764,28 @@
             <small class="field-hint">The menu section staff and guests see.</small>
           </label>
           <label>
-            Web Name (slug)
-            <input class="desk-input" [(ngModel)]="categoryForm.slug" name="catSlug" placeholder="e.g. signature-curries" />
-            <small class="field-hint">Optional, in English letters or numbers. Made from the name if blank.</small>
+            Usual tax category
+            <select class="desk-input" [(ngModel)]="categoryTax" name="catTax">
+              <option value="">food</option>
+              @for (name of taxCategoryChoices(categoryTax); track name) { @if (name !== 'food') { <option [value]="name">{{ name }}</option> } }
+            </select>
+            <small class="field-hint">New dishes here start with it. Saved dishes keep theirs.</small>
           </label>
           <label>
-            Position in Menu
-            <input class="desk-input" type="number" [(ngModel)]="categoryForm.sortOrder" name="catSort" placeholder="e.g. 1" />
-            <small class="field-hint">Lower numbers come first.</small>
+            Usual prep time (minutes)
+            <input class="desk-input" type="number" min="1" [(ngModel)]="categoryPrep" name="catPrep" placeholder="15" />
+            <small class="field-hint">New dishes here start with it.</small>
           </label>
+          @for (outlet of store.outlets(); track outlet.id) {
+            <label>
+              Kitchen at {{ outlet.name }}
+              <select class="desk-input" [ngModel]="categoryKitchens[outlet.id] ?? ''" (ngModelChange)="categoryKitchens[outlet.id] = $event" [name]="'catKitchen_' + outlet.id">
+                <option value="">Not chosen</option>
+                @for (station of stationsAt(outlet.id); track station.id) { <option [value]="station.id">{{ station.name }}</option> }
+              </select>
+              <small class="field-hint">Cooks these dishes there, unless a dish names its own station at that outlet.</small>
+            </label>
+          }
           <div class="book-actions form-row">
             @if (editingCategoryId()) {
               <button type="button" (click)="resetCategoryForm()">Cancel</button>
@@ -705,7 +802,7 @@
           <thead>
             <tr>
               <th>Category</th>
-              <th>Order</th>
+              <th>Kitchen</th>
               <th>Status</th>
               <th>Actions</th>
             </tr>
@@ -715,9 +812,8 @@
               <tr>
                 <td>
                   <strong>{{ cat.name }}</strong>
-                  <div class="book-muted" style="font-family: var(--font-mono);">{{ cat.slug }}</div>
                 </td>
-                <td>{{ cat.sortOrder }}</td>
+                <td>{{ kitchenNames(cat) || "On each dish" }}</td>
                 <td>
                   <span class="sa-pill" [class.is-active]="!cat.archivedAt && cat.isActive">
                     {{ cat.archivedAt ? 'Archived' : (cat.isActive ? 'Active' : 'Inactive') }}
@@ -727,7 +823,7 @@
                   <div class="book-row-actions">
                     <button type="button" [disabled]="ci === 0 || store.saving()" (click)="moveCategory(ci, -1)">Up</button>
                     <button type="button" [disabled]="ci === store.categories().length - 1 || store.saving()" (click)="moveCategory(ci, 1)">Down</button>
-                    <button type="button" (click)="editCategory(cat)">Rename</button>
+                    <button type="button" (click)="editCategory(cat)">Edit</button>
                     <button type="button" (click)="toggleCategoryArchive(cat)">
                       {{ cat.archivedAt ? 'Restore' : 'Archive' }}
                     </button>
@@ -748,7 +844,7 @@
   <div class="drawer-backdrop" (click)="onBackdropClick($event, 'outlets')" role="dialog" aria-modal="true" aria-labelledby="outlets-drawer-title">
     <section class="drawer-panel">
       <div class="ops-panel-head" style="padding: 0 0 10px;">
-        <h2 id="outlets-drawer-title" class="ops-panel-title">Outlets &amp; Kitchen Stations</h2>
+        <h2 id="outlets-drawer-title" class="ops-panel-title">Outlets and kitchens</h2>
         <div class="book-actions">
           <button type="button" (click)="outletsDrawerOpen.set(false)">Close (Esc)</button>
         </div>
@@ -757,7 +853,7 @@
       <app-outlet-editor (outletsChanged)="store.loadAll()" />
 
       <div class="nested-box">
-        <strong>Kitchen Stations</strong>
+        <strong>Kitchen stations</strong>
         <form (ngSubmit)="saveStation()" class="editor-grid desk-form">
           <label>Station Name *<input class="desk-input" required placeholder="e.g. Tandoor" [(ngModel)]="stationForm.name" name="stationName" />
             <small class="field-hint">The kitchen section that receives order slips.</small></label>
@@ -792,26 +888,26 @@
   </div>
 }
 
-<!-- 86 Availability Audit Logs Drawer -->
+<!-- Stock History Drawer -->
 @if (logsPanelItem(); as logItem) {
   <div class="drawer-backdrop" (click)="onBackdropClick($event, 'logs')" role="dialog" aria-modal="true" aria-labelledby="logs-drawer-title">
     <section class="drawer-panel">
       <div class="ops-panel-head" style="padding: 0 0 10px;">
-        <h2 id="logs-drawer-title" class="ops-panel-title">86 Availability Audit Logs · {{ logItem.name }}</h2>
+        <h2 id="logs-drawer-title" class="ops-panel-title">Stock history · {{ logItem.name }}</h2>
         <div class="book-actions">
           <button type="button" (click)="logsPanelItem.set(null)">Close (Esc)</button>
         </div>
       </div>
 
       @if (store.availabilityLogs().length === 0) {
-        <p class="book-empty">No availability toggles logged for this dish yet.</p>
+        <p class="book-empty">The stock of this dish has not been changed yet.</p>
       } @else {
         <div class="book-table-wrap">
           <table class="book-table">
             <thead>
               <tr>
                 <th>When</th>
-                <th>Transition</th>
+                <th>Change</th>
                 <th>Outlet</th>
                 <th>Reason</th>
               </tr>
@@ -820,7 +916,7 @@
               @for (log of store.availabilityLogs(); track log.id) {
                 <tr>
                   <td>{{ log.changedAt | date: 'short' }}</td>
-                  <td>{{ log.previousAvailable ? 'In Stock' : "86'd" }} → {{ log.newAvailable ? 'In Stock' : "86'd" }}</td>
+                  <td>{{ log.newAvailable ? 'Back in stock' : 'Sold out' }}</td>
                   <td>{{ outletNameById(log.outletId) }}</td>
                   <td>{{ log.reason || '—' }}</td>
                 </tr>

@@ -339,7 +339,8 @@ public sealed partial class MenuRepository : IMenuRepository
         {
             list.Add(ReadCategory(reader));
         }
-        return list;
+        await reader.DisposeAsync();
+        return await WithDefaultsAsync(connection, null, tenantId, list, cancellationToken);
     }
 
     public async Task<MenuCategoryDto?> GetCategoryByIdAsync(
@@ -360,7 +361,10 @@ public sealed partial class MenuRepository : IMenuRepository
         cmd.Parameters.AddWithValue("categoryId", categoryId);
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadCategory(reader) : null;
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+        var category = ReadCategory(reader);
+        await reader.DisposeAsync();
+        return (await WithDefaultsAsync(connection, null, tenantId, [category], cancellationToken))[0];
     }
 
     public async Task<bool> CategorySlugExistsAsync(
@@ -414,6 +418,8 @@ public sealed partial class MenuRepository : IMenuRepository
         await reader.ReadAsync(cancellationToken);
         var result = ReadCategory(reader);
         await reader.DisposeAsync();
+        await SaveCategoryDefaultsAsync(connection, tx, tenantId, result.Id, request.Defaults, cancellationToken);
+        result = (await WithDefaultsAsync(connection, tx, tenantId, [result], cancellationToken))[0];
         await tx.CommitAsync(cancellationToken);
         return result;
     }
@@ -452,6 +458,11 @@ public sealed partial class MenuRepository : IMenuRepository
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         var result = await reader.ReadAsync(cancellationToken) ? ReadCategory(reader) : null;
         await reader.DisposeAsync();
+        if (result is not null)
+        {
+            await SaveCategoryDefaultsAsync(connection, tx, tenantId, result.Id, request.Defaults, cancellationToken);
+            result = (await WithDefaultsAsync(connection, tx, tenantId, [result], cancellationToken))[0];
+        }
         await tx.CommitAsync(cancellationToken);
         return result;
     }
@@ -510,6 +521,7 @@ public sealed partial class MenuRepository : IMenuRepository
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         var result = await reader.ReadAsync(cancellationToken) ? ReadCategory(reader) : null;
         await reader.DisposeAsync();
+        if (result is not null) result = (await WithDefaultsAsync(connection, tx, tenantId, [result], cancellationToken))[0];
         await tx.CommitAsync(cancellationToken);
         return result;
     }
@@ -699,6 +711,8 @@ public sealed partial class MenuRepository : IMenuRepository
         await SaveOpenPriceAsync(connection, tx, tenantId, itemId, request.IsOpenPrice, cancellationToken);
         await SaveExtrasAsync(connection, tx, tenantId, itemId, request, cancellationToken);
         await ReplaceVariantsAndModifiersAsync(connection, tx, tenantId, itemId, request, cancellationToken);
+        await SaveOrderPricesAsync(connection, tx, tenantId, itemId, request, cancellationToken);
+        await SaveTimedMenusAsync(connection, tx, tenantId, itemId, request.TimedMenuIds, cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
         return (await LoadSingleMenuItemAsync(connection, null, tenantId, itemId, cancellationToken))!;
@@ -714,6 +728,16 @@ public sealed partial class MenuRepository : IMenuRepository
         await using var tx = await connection.BeginNamedTransactionAsync(cancellationToken);
         await CatalogTransactionLock.Acquire(connection, tx, tenantId, cancellationToken);
 
+        await UpdateDishAsync(connection, tx, tenantId, itemId, request, cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+
+        return await LoadSingleMenuItemAsync(connection, null, tenantId, itemId, cancellationToken);
+    }
+
+    /// <summary>Saves one dish inside the caller's transaction and catalog lock. Throws CatalogIdentityException when it changed since it was read.</summary>
+    private static async Task UpdateDishAsync(
+        NpgsqlConnection connection, NpgsqlTransaction tx, Guid tenantId, Guid itemId, UpsertMenuItemRequest request, CancellationToken cancellationToken)
+    {
         if(request.ExpectedUpdatedAt is null)throw new CatalogIdentityException();
         const string updateSql = """
             UPDATE public.menu_items
@@ -752,9 +776,8 @@ public sealed partial class MenuRepository : IMenuRepository
         await SaveOpenPriceAsync(connection, tx, tenantId, itemId, request.IsOpenPrice, cancellationToken);
         await SaveExtrasAsync(connection, tx, tenantId, itemId, request, cancellationToken);
         await ReplaceVariantsAndModifiersAsync(connection, tx, tenantId, itemId, request, cancellationToken);
-        await tx.CommitAsync(cancellationToken);
-
-        return await LoadSingleMenuItemAsync(connection, null, tenantId, itemId, cancellationToken);
+        await SaveOrderPricesAsync(connection, tx, tenantId, itemId, request, cancellationToken);
+        await SaveTimedMenusAsync(connection, tx, tenantId, itemId, request.TimedMenuIds, cancellationToken);
     }
 
     public async Task<MenuItemDto?> SetMenuItemArchivedAsync(
@@ -1006,6 +1029,11 @@ public sealed partial class MenuRepository : IMenuRepository
             uCmd.Parameters.AddWithValue("itemId", menuItemId);
             uCmd.Parameters.AddWithValue("tenantId", tenantId);
             await uCmd.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (request.VariantId is null)
+        {
+            await SaveStockReturnAsync(connection, tx, tenantId, menuItemId, request.OutletId, request.Until, cancellationToken);
         }
 
         await InsertAvailabilityLogAsync(
@@ -1414,6 +1442,7 @@ public sealed partial class MenuRepository : IMenuRepository
         }
 
         var combos = await LoadComboItemsAsync(connection, tx, tenantId, itemIds, cancellationToken);
+        var links = await LoadLinksAsync(connection, tx, tenantId, itemIds, cancellationToken);
 
         return rows.Select(r =>
         {
@@ -1427,7 +1456,7 @@ public sealed partial class MenuRepository : IMenuRepository
                 r.Name, r.ShortCode, r.Description, r.ImageUrl, r.DietaryType,
                 r.IsBestseller, r.IsAvailable, r.BasePrice, r.CostPrice, r.PrepTimeMinutes,
                 r.TaxCategory, r.ArchivedAt, r.CreatedAt, r.UpdatedAt,
-                variantsByItem.GetValueOrDefault(r.Id, []),
+                variantsByItem.GetValueOrDefault(r.Id, []).Select(v => v with { OrderPrices = links.Prices[(r.Id, v.Id)].ToArray() }).ToArray(),
                 groupsByItem.GetValueOrDefault(r.Id, []),
                 overrides,
                 effectivePrice,
@@ -1435,7 +1464,12 @@ public sealed partial class MenuRepository : IMenuRepository
                 r.IsOpenPrice,
                 r.HsnCode,
                 r.PackingCharge,
-                combos.GetValueOrDefault(r.Id, []));
+                combos.GetValueOrDefault(r.Id, []),
+                links.Prices[(r.Id, null)].ToArray(),
+                links.TimedMenus[r.Id].ToArray(),
+                // Sold out everywhere comes first: an outlet cannot sell the dish before that ends.
+                links.Returns[r.Id].Where(back => back.Outlet is null || back.Outlet == outletIdFilter)
+                    .OrderBy(back => back.Outlet is not null).Select(back => (DateTimeOffset?)back.At).FirstOrDefault());
         }).ToList();
     }
 

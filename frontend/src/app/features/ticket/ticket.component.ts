@@ -24,7 +24,7 @@ import { TicketCustomerComponent } from './ticket-customer.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
 import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
-import { AreaDishPrice, EffectivePrices, OrderPlace, browseWaiterMenu, menuAt } from '../orders/order-menu';
+import { AreaDishPrice, EffectivePrices, OrderPlace, OrderTypeDishPrice, browseWaiterMenu, menuAt } from '../orders/order-menu';
 import { CartLine, MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, allergyOrderNote, lineFor, lineTotal, needsChoice, newId, openItemLine, parseOpenPrice } from './ticket-cart';
 import { dishForEnter, rankSearchMatches } from './ticket-search';
 import { CANCEL_REASONS, CancelReason, TicketLine, TicketRound } from './ticket.models';
@@ -170,7 +170,7 @@ export class TicketComponent {
     this.delivery.update(d => d && { ...d, customerName: customer?.name ?? null, customerPhone: customer?.phone ?? null });
   }
 
-  private readonly menu = signal<{ items: CustomDish[]; areaPrices: AreaDishPrice[] }>({ items: [], areaPrices: [] });
+  private readonly menu = signal<{ items: CustomDish[]; areaPrices: AreaDishPrice[]; orderPrices: OrderTypeDishPrice[] }>({ items: [], areaPrices: [], orderPrices: [] });
   readonly categories = signal<{ id: string; name: string }[]>([]);
   readonly table = signal<LiveTable | null>(null);
   readonly takeaway = signal<TakeawaySession | null>(null);
@@ -180,15 +180,16 @@ export class TicketComponent {
   /** Where this order is served, which decides its prices. Null until the floor and takeaway lists have loaded. */
   private readonly place = computed<OrderPlace | null>(() => {
     if (this.newOrder()) {
-      if (this.orderType() !== 'dine-in') return { areaId: null, packed: true };
+      const orderType = this.orderType();
+      if (orderType !== 'dine-in') return { areaId: null, packed: true, orderType };
       return { areaId: this.floorTables().find(t => t.tableId === this.pickedTable())?.areaId ?? null, packed: false };
     }
-    if (this.counterOrder()) return { areaId: null, packed: true };
+    if (this.counterOrder()) return { areaId: null, packed: true, orderType: this.delivery() ? 'delivery' : 'takeaway' };
     const areaId = this.store.ticket()?.areaId ?? this.table()?.areaId;
     return areaId ? { areaId, packed: false } : null;
-  }, { equal: (a, b) => a?.areaId === b?.areaId && a?.packed === b?.packed });
+  }, { equal: (a, b) => a?.areaId === b?.areaId && a?.packed === b?.packed && a?.orderType === b?.orderType });
   /** The menu at this order's prices. */
-  readonly dishes = computed(() => menuAt(this.menu().items, this.place() ?? { areaId: null, packed: false }, this.menu().areaPrices));
+  readonly dishes = computed(() => menuAt(this.menu().items, this.place() ?? { areaId: null, packed: false }, this.menu().areaPrices, this.menu().orderPrices));
   readonly menuError = signal('');
   readonly menuLoading = signal(false);
   readonly category = signal('');
@@ -537,7 +538,7 @@ export class TicketComponent {
       next: r => {
         try {
           const menu = browseWaiterMenu(r.categories, r.items, scope, r.prices);
-          this.menu.set({ items: menu.items, areaPrices: r.prices.areaPrices ?? [] });
+          this.menu.set({ items: menu.items, areaPrices: r.prices.areaPrices ?? [], orderPrices: r.prices.orderPrices ?? [] });
           this.categories.set(menu.categories.map(c => ({ id: c.id, name: c.name })));
         } catch { this.menuError.set('Menu prices could not be checked. Reload to try again.'); }
         const tableId = this.tableId();

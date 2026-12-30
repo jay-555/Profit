@@ -44,7 +44,7 @@ describe('BulkEditComponent', () => {
     expect(request.checkOnly).toBeTrue();
     expect(request.priceChange).toEqual({ kind: 'percent', value: 10, roundTo: 1 });
     expect(request.dishes[0]).toEqual({ id: 'Dal', expectedUpdatedAt: 'Dal-version' });
-    // The base price of a dish with variants is never charged, so it is left out.
+    // The base price of a dish with sizes is never charged, so it is left out.
     expect(page.shownPrices().map((price) => price.name)).toEqual(['Dal', 'Biryani (Half)']);
     expect(text()).toContain('Update 2 dishes');
     expect(saved).toEqual([]);
@@ -83,7 +83,7 @@ describe('BulkEditComponent', () => {
     expect(saved).toEqual([]);
   });
 
-  it('marks dishes 86 at the outlet on screen', async () => {
+  it('marks dishes sold out at the outlet on screen', async () => {
     const { api, page, saved } = open();
     TestBed.inject(MenuStore).selectedOutletId.set('outlet-1');
     api.bulkEditDishes.and.resolveTo({ savedCount: 2, prices: [], problems: [] });
@@ -114,9 +114,33 @@ describe('BulkEditComponent', () => {
     expect(api.bulkEditDishes.calls.mostRecent().args[0]).toEqual(jasmine.objectContaining({ packingCharge: 0, checkOnly: false }));
   });
 
+  it('changes the takeaway or delivery price, the tax category and the diet', async () => {
+    const { api, page } = open();
+    api.bulkEditDishes.and.resolveTo({ savedCount: 2, prices: [], problems: [] });
+    const sent = () => api.bulkEditDishes.calls.mostRecent().args[0];
+    page.edit(page.priceOf, 'delivery');
+    page.edit(page.priceStep, 10);
+    await page.submit();
+    expect(sent().priceChange).toEqual({ kind: 'percent', value: 10, roundTo: 1, orderType: 'delivery' });
+
+    page.edit(page.change, 'tax');
+    await page.submit();
+    expect(page.error()).toBe('Choose a tax category.');
+    page.edit(page.taxCategory, 'alcohol');
+    await page.submit();
+    expect(sent().taxCategory).toBe('alcohol');
+
+    page.edit(page.change, 'diet');
+    await page.submit();
+    expect(page.error()).toContain('Choose Veg');
+    page.edit(page.diet, 'egg');
+    await page.submit();
+    expect(sent()).toEqual(jasmine.objectContaining({ dietaryType: 'egg', checkOnly: false }));
+  });
+
   it('labels and explains every input for each kind of change', () => {
     const { page, root, text } = open();
-    for (const change of ['price', 'category', 'station', 'hsn', 'packing', 'soldOut', 'restore'] as const) {
+    for (const change of ['price', 'category', 'station', 'tax', 'diet', 'hsn', 'packing', 'soldOut', 'restore'] as const) {
       page.edit(page.change, change);
       text();
       expect(inputsWithoutHelp(root)).withContext(change).toEqual([]);

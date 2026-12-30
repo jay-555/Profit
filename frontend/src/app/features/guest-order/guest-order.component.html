@@ -59,6 +59,7 @@
           <ul>
             @for (item of category.items; track item.id) {
               <li>
+                @if (item.imageUrl && !brokenPhotos().has(item.id)) { <img class="guest-photo" [src]="item.imageUrl" [alt]="item.name" loading="lazy" width="72" height="72" (error)="hidePhoto(item.id)" /> }
                 <div>
                   <h3><i class="guest-diet" [attr.data-diet]="item.dietaryType" role="img" [attr.aria-label]="dietLabel(item.dietaryType)"></i>{{ item.name }}</h3>
                   @if (item.isBestseller) { <p class="guest-best">Bestseller</p> }

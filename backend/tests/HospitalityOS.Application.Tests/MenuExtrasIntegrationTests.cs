@@ -9,7 +9,7 @@ using Xunit;
 
 /// <summary>Shared add-ons, HSN codes, packing charges, area prices, timed menus and combos, from the menu to the kitchen and the bill.</summary>
 [Collection(TenantBillSettings.Collection)]
-public sealed class MenuExtrasIntegrationTests
+public sealed partial class MenuExtrasIntegrationTests
 {
     [OrderDisposableFact]
     public async Task ASharedAddOnGroupIsEditedOnceForEveryDish()
@@ -147,7 +147,7 @@ public sealed class MenuExtrasIntegrationTests
         var naan = await shop.AddDishAsync("Naan", 40);
         var curry = await shop.AddDishAsync("Curry", 0, dish => dish with { Variants = [new("Half", 120), new("Full", 220)] });
         var half = curry.Variants.Single(variant => variant.Name == "Half").Id;
-        Assert.Equal("Choose a variant of Curry for the combo.", (await shop.TryAddDishAsync("Bad", 1, dish => dish with { ComboItems = [new(curry.Id)] })).ErrorMessage);
+        Assert.Equal("Choose a size of Curry for the combo.", (await shop.TryAddDishAsync("Bad", 1, dish => dish with { ComboItems = [new(curry.Id)] })).ErrorMessage);
         var meal = await shop.AddDishAsync("Meal", 180, dish => dish with { ComboItems = [new(curry.Id, half), new(naan.Id, null, 2)] });
         Assert.Equal([("Curry", "Half", 1), ("Naan", null, 2)], meal.ComboItems!.Select(item => (item.ItemName, item.VariantName, item.Quantity)));
 
@@ -169,7 +169,7 @@ public sealed class MenuExtrasIntegrationTests
         Assert.Contains("'Meal'", (await shop.Menu.SetMenuItemArchivedAsync(shop.Tenant, naan.Id, true)).ErrorMessage);
         var withoutHalf = Shop.RequestFor(await shop.ReadAsync(curry.Id));
         withoutHalf = withoutHalf with { Variants = withoutHalf.Variants!.Where(variant => variant.Id != half).ToArray(), DeleteChildIds = [half] };
-        Assert.Equal("A combo uses a variant you removed. Take it out of the combo first.",
+        Assert.Equal("A combo uses a size you removed. Take it out of the combo first.",
             (await shop.Menu.UpdateMenuItemAsync(shop.Tenant, curry.Id, withoutHalf)).ErrorMessage);
         Assert.Contains("'Meal'", (await shop.Menu.UpdateMenuItemAsync(shop.Tenant, naan.Id, Shop.RequestFor(await shop.ReadAsync(naan.Id)) with { ComboItems = [new(curry.Id, half)] })).ErrorMessage);
 
@@ -221,6 +221,7 @@ public sealed class MenuExtrasIntegrationTests
         public string CategoryName => Named("Extras");
         public MenuService Menu { get; }
         public MenuExtrasService Extras { get; }
+        public MenuUpkeepRepository Upkeep { get; }
         public LiveDiningRepository Dining { get; }
         public OrderRepository Orders { get; }
         public IDiningTicketRepository Tickets => Orders;
@@ -231,6 +232,7 @@ public sealed class MenuExtrasIntegrationTests
             factory = new NpgsqlDbConnectionFactory(config);
             var menu = new MenuRepository(factory);
             Menu = new MenuService(menu);
+            Upkeep = new MenuUpkeepRepository(factory);
             Extras = new MenuExtrasService(new MenuExtrasRepository(factory), menu);
             Dining = new LiveDiningRepository(config);
             Orders = new OrderRepository(config);
@@ -241,12 +243,12 @@ public sealed class MenuExtrasIntegrationTests
         /// <summary>Unique for this run, so repeated runs on one database do not share names.</summary>
         public string Named(string name) => $"{name} {Outlet:N}";
 
-        public static async Task<Shop> OpenAsync()
+        public static async Task<Shop> OpenAsync(bool outletPricing = false)
         {
             var connection = Environment.GetEnvironmentVariable("HOS_ORDER_TEST_CONNECTION")
                 ?? throw new InvalidOperationException("Set disposable test connection.");
             var config = new ConfigurationBuilder().AddInMemoryCollection(
-                new Dictionary<string, string?> { ["ConnectionStrings:DefaultConnection"] = AppLogin.For(connection) }).Build();
+                new Dictionary<string, string?> { ["ConnectionStrings:DefaultConnection"] = AppLogin.For(connection), ["OutletPricing:Enabled"] = outletPricing ? "true" : null }).Build();
             var db = new NpgsqlConnection(connection);
             await db.OpenAsync();
             var shop = new Shop(db, config)

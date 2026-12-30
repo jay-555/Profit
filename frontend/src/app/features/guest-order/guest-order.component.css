@@ -28,11 +28,12 @@ h2 { font-size: 1.1rem; }
 .guest-category ul { margin-top: 8px; border: 1px solid var(--border-hairline); border-radius: var(--radius-lg); background: var(--bg-surface); }
 .guest-category li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px; }
 .guest-category li + li { border-top: 1px solid var(--border-hairline); }
-.guest-category li > div { min-width: 0; display: grid; gap: 4px; }
+.guest-category li > div { flex: 1; min-width: 0; display: grid; gap: 4px; }
 .guest-category h3 { font-size: 1rem; font-weight: 650; overflow-wrap: anywhere; }
 .guest-category p { color: var(--ink-muted); font-size: .875rem; overflow-wrap: anywhere; }
 .guest-category p.guest-price { color: var(--ink-primary); font-size: .95rem; font-weight: 600; }
 .guest-category p.guest-best { color: var(--status-warning-ink); font-weight: 600; }
+.guest-photo { flex: none; width: 72px; height: 72px; object-fit: cover; border-radius: 8px; }
 .guest-category .ui-button { flex: none; color: var(--accent-ink); }
 .guest-category .ui-button b { margin-left: 4px; padding: 1px 7px; border-radius: var(--radius-pill); background: var(--accent-primary); color: #fff; font-size: .8rem; }
 .guest-diet { display: inline-block; width: 13px; height: 13px; margin-right: 6px; border: 1.5px solid currentColor; border-radius: 2px; vertical-align: -1px; background: radial-gradient(currentColor 38%, transparent 42%); color: var(--status-warning-dot); }

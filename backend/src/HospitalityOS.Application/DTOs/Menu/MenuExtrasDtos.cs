@@ -46,6 +46,11 @@ public sealed record SaveAreaPricesRequest(IReadOnlyList<AreaPriceDto>? Prices);
 /// <summary>Raised when these features are used before their database update is applied.</summary>
 public sealed class MenuExtrasUnavailableException : Exception { }
 
+/// <summary>Raised when takeaway and delivery prices, category defaults, return times or photos are used before their database update.</summary>
+public sealed class MenuOrderPricesUnavailableException : Exception { }
+
+public sealed record MenuPhoto(string ContentType, byte[] Content);
+
 /// <summary>Raised when a dish names a shared add-on group that no longer exists.</summary>
 public sealed class SharedAddonGroupMissingException : Exception { }
 

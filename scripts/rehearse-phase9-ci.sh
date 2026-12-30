@@ -51,6 +51,7 @@ p -f supabase/tests/audit_log_gate.sql
 p -f supabase/tests/audit_settings_gate.sql
 p -f supabase/tests/audit_seal_gate.sql
 p -f supabase/tests/menu_extras_gate.sql
+p -f supabase/tests/menu_order_prices_gate.sql
 bash scripts/rehearse-populated-dining-ci.sh
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

@@ -669,6 +669,15 @@ describe('Table ticket screen', () => {
       expect(http.expectOne(r => r.url.endsWith('/dining/sessions/s1/rounds')).request.body.expectedSubtotal).toBe(150);
     });
 
+    it('charges the takeaway price on a takeaway, and not what the dish costs at a table', async () => {
+      await open('', [], 0, { ...menu, prices: { ...menu.prices, orderPrices: [{ orderType: 'takeaway', menuItemId: 'i1', variantId: null, price: 125 }, { orderType: 'delivery', menuItemId: 'i1', variantId: null, price: 145 }] } });
+      dish('Dal Tadka').click(); fixture.detectChanges();
+      expect(fixture.componentInstance.store.total()).toBe(150);
+      fixture.componentInstance.takeaway.set({ sessionId: 's1', tokenNumber: 4, serviceDate: '', openedAt: '', customerName: null });
+      fixture.detectChanges();
+      expect(fixture.componentInstance.store.total()).toBe(135);
+    });
+
     it('adds packing to items already waiting once the order turns out to be a takeaway', async () => {
       await open('', [], 0, menu);
       dish('Dal Tadka').click(); fixture.detectChanges();

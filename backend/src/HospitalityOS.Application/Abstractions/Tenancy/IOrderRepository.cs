@@ -37,6 +37,8 @@ public static class OrderItemRules
 public sealed record EffectiveSelectionPrice(Guid Id,decimal Price,bool IsAvailable);
 /// <summary>What a dish, or one of its sizes, costs at the tables of one area.</summary>
 public sealed record AreaDishPrice(Guid AreaId,Guid MenuItemId,Guid? VariantId,decimal Price);
+/// <summary>What a dish, or one size of it, costs at this outlet as takeaway or delivery.</summary>
+public sealed record OrderTypeDishPrice(string OrderType,Guid MenuItemId,Guid? VariantId,decimal Price);
 /// <summary>A dish that cannot be ordered now. ServedAt names its timed menus; null when part of a combo is sold out.</summary>
 public sealed record DishNotOnSale(Guid MenuItemId,string? ServedAt);
 public sealed record SessionOrderSummary(Guid SessionId,string Currency,long DraftCount,long ConfirmedCount,long CancelledCount,long CompletedCount,decimal DraftSubtotal,decimal ConfirmedSubtotal,long FoodReadyCount=0,bool BillIssued=false,DateTimeOffset? OpenedAt=null,bool PartiallyPaid=false, long SentCount=0, long ServedCount=0, bool MissingTicket=false, decimal? BalanceDue=null, bool PaymentPending=false);

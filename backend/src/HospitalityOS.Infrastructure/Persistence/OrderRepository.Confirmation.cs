@@ -76,7 +76,9 @@ public sealed partial class OrderRepository
                         OR k.archived_at IS NOT NULL OR NOT k.is_active
                         OR NOT coalesce(o.is_enabled,true) OR NOT coalesce(o.is_available,true)
                         OR {IsOpenPriceSql} OR NOT {extras.OnSale}
-                        OR i.unit_price IS DISTINCT FROM coalesce({extras.AreaPrice(MenuExtrasSql.AreaOfOrder,"i.variant_id")},CASE WHEN i.variant_id IS NOT NULL THEN v.price ELSE coalesce(o.price_override,m.base_price) END)
+                        OR i.unit_price IS DISTINCT FROM coalesce({extras.AreaPrice(MenuExtrasSql.AreaOfOrder,"i.variant_id")},{extras.OrderPrice(MenuExtrasSql.OrderTypeOfOrder,"i.variant_id",
+                            "(CASE WHEN i.variant_id IS NOT NULL THEN v.price ELSE coalesce(o.price_override,m.base_price) END)",
+                            $"(CASE WHEN i.variant_id IS NOT NULL THEN {MenuExtrasSql.ListedSizePrice("i.variant_id")} ELSE m.base_price END)")})
                         OR i.tax_category IS DISTINCT FROM m.tax_category
                         OR i.item_name IS DISTINCT FROM m.name
                         OR (i.variant_id IS NOT NULL AND i.variant_name IS DISTINCT FROM v.name)

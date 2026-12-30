@@ -20,7 +20,7 @@ public sealed partial class MenuService
     {
         if (dish.ComboItems is not { Count: > 0 } contents) return null;
         if (contents.Count > MaxComboItems) return $"A combo can hold up to {MaxComboItems} different dishes.";
-        if (dish.Variants!.Count > 0) return "A combo cannot have variants. Make one combo for each size.";
+        if (dish.Variants!.Count > 0) return "A combo cannot have sizes. Make one combo for each size.";
         if (dish.IsOpenPrice == true) return "A combo cannot be an open price dish. Set its price.";
         if (contents.Any(item => item.Quantity is < 1 or > 20)) return "Each dish in a combo needs a quantity from 1 to 20.";
         return contents.DistinctBy(item => (item.MenuItemId, item.VariantId)).Count() == contents.Count
@@ -40,19 +40,29 @@ public sealed partial class MenuService
         }
         if (!isCombo) return null;
 
-        var menu = (await _repository.GetMenuItemsAsync(tenantId, cancellationToken: cancellationToken)).ToDictionary(item => item.Id);
-        return dish.ComboItems!.Select(ItemProblem).FirstOrDefault(problem => problem is not null);
+        var menu = (await _repository.GetMenuItemsAsync(tenantId, cancellationToken: cancellationToken)).ToDictionary(item => item.Id, ComboPart.From);
+        return ComboPartsProblem(dish, existing?.Id, menu);
+    }
+
+    /// <summary>What a combo needs to know of a dish it holds. VariantIds are empty for a dish sold in one size.</summary>
+    private sealed record ComboPart(string Name, bool IsOpenPrice, bool IsCombo, IReadOnlyList<Guid> VariantIds)
+    {
+        public static ComboPart From(MenuItemDto dish) =>
+            new(dish.Name, dish.IsOpenPrice, dish.ComboItems is { Count: > 0 }, dish.Variants.Select(variant => variant.Id).ToArray());
+    }
+
+    private static string? ComboPartsProblem(UpsertMenuItemRequest dish, Guid? ownId, IReadOnlyDictionary<Guid, ComboPart> menu)
+    {
+        return (dish.ComboItems ?? []).Select(ItemProblem).FirstOrDefault(problem => problem is not null);
 
         string? ItemProblem(ComboItemRequest item)
         {
-            if (item.MenuItemId == existing?.Id) return "A combo cannot hold itself.";
+            if (item.MenuItemId == ownId) return "A combo cannot hold itself.";
             if (!menu.TryGetValue(item.MenuItemId, out var part)) return "A dish in the combo was archived or deleted. Take it out of the combo.";
             if (part.IsOpenPrice) return $"{part.Name} is an open price dish, so it cannot go in a combo.";
-            if (part.ComboItems is { Count: > 0 }) return $"{part.Name} is a combo, so it cannot go in another combo.";
-            if (item.VariantId is null) return part.Variants.Count > 0 ? $"Choose a variant of {part.Name} for the combo." : null;
-            return part.Variants.Any(variant => variant.Id == item.VariantId)
-                ? null
-                : $"The chosen variant of {part.Name} no longer exists. Choose another.";
+            if (part.IsCombo) return $"{part.Name} is a combo, so it cannot go in another combo.";
+            if (item.VariantId is not Guid variantId) return part.VariantIds.Count > 0 ? $"Choose a size of {part.Name} for the combo." : null;
+            return part.VariantIds.Contains(variantId) ? null : $"The chosen size of {part.Name} no longer exists. Choose another.";
         }
     }
 
