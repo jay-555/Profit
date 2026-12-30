@@ -52,7 +52,7 @@ public sealed class PaymentPreferencesController(PaymentPreferencesService servi
             return Problem(statusCode: 400, title: "Tenant context missing", detail: "An active tenant context is required.");
         if (request.Cash is null || request.Upi is null || request.DebitCard is null || request.CreditCard is null)
             return Problem(statusCode: 400, detail: "Provide all four payment preferences.");
-        var preferences = new PaymentPreferences(request.Cash.Value, request.Upi.Value, request.DebitCard.Value, request.CreditCard.Value);
+        var preferences = new PaymentPreferences(request.Cash.Value, request.Upi.Value, request.DebitCard.Value, request.CreditCard.Value, request.Other);
         if (!preferences.HasEnabledMethod)
             return Problem(statusCode: 400, detail: "At least one payment method must be enabled.");
         var result = await service.SaveAsync(tenantId, preferences, cancellationToken);
@@ -60,4 +60,4 @@ public sealed class PaymentPreferencesController(PaymentPreferencesService servi
     }
 }
 
-public sealed record PaymentPreferencesRequest(bool? Cash, bool? Upi, bool? DebitCard, bool? CreditCard);
+public sealed record PaymentPreferencesRequest(bool? Cash, bool? Upi, bool? DebitCard, bool? CreditCard, bool? Other = null);

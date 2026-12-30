@@ -56,14 +56,14 @@ public sealed partial class OrderRepository
                 order=rd.GetGuid(0);sessionId=rd.GetGuid(1);orderStatus=rd.GetString(2);quantity=rd.GetInt32(3);voided=rd.GetBoolean(4);
                 ticketId=rd.IsDBNull(5)?null:rd.GetGuid(5);kitchen=rd.GetString(6);ticketVersion=rd.GetInt64(7);charged=rd.GetInt32(8);
             }
-            if(orderStatus=="completed") return new(409,Error:"The bill is already issued. Ask a cashier to reopen the table first.",Code:"bill_issued");
+            if(orderStatus=="completed") return new(409,Error:"The bill is already printed, so dishes cannot be cancelled. A cashier can make a bill correction or a sales return.",Code:"bill_issued");
             if(orderStatus!="confirmed") return new(409,Error:"This item can no longer be cancelled.",Code:"not_cancellable");
             await using(var open=Sql("SELECT 1 FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet AND closed_at IS NULL FOR UPDATE")){
                 open.Parameters.AddWithValue("session",sessionId);
                 if(await open.ExecuteScalarAsync(ct) is null) return new(409,Error:"This table is closed.",Code:"session_closed");
             }
             if(await BillIssued(c,tx,tenant,outlet,sessionId,ct))
-                return new(409,Error:"The bill is already issued. Ask a cashier to reopen the table first.",Code:"bill_issued");
+                return new(409,Error:"The bill is already printed, so dishes cannot be cancelled. A cashier can make a bill correction or a sales return.",Code:"bill_issued");
             var available=quantity-charged;
             if(voided || available<1) return new(409,Error:"This item is already cancelled.",Code:"already_cancelled");
             if(request.Quantity>available) return new(400,Error:$"Only {available} left to cancel.",Code:"invalid_cancel");
@@ -121,6 +121,21 @@ public sealed partial class OrderRepository
                         await evt.ExecuteNonQueryAsync(ct);
                     }
                 }
+            }
+            // A round with every dish cancelled and nothing charged is cancelled too. Left confirmed, it blocks the whole table:
+            // the bill refuses a round with no dishes, and a table with nothing to bill could not be freed.
+            await using(var empty=Sql("""
+                WITH gone AS (
+                  UPDATE public.restaurant_orders o SET status='cancelled',version=o.version+1,updated_at=now()
+                  WHERE o.session_id=@session AND o.tenant_id=@tenant AND o.outlet_id=@outlet AND o.status='confirmed'
+                    AND NOT EXISTS(SELECT 1 FROM public.restaurant_order_items i WHERE i.order_id=o.id AND i.voided_at IS NULL)
+                  RETURNING o.id,o.version
+                )
+                INSERT INTO public.restaurant_order_events(order_id,tenant_id,outlet_id,version,event_type,actor_id,reason)
+                SELECT id,@tenant,@outlet,version,'cancelled',@actor,'Every item was cancelled' FROM gone
+                """)){
+                empty.Parameters.AddWithValue("session",sessionId);
+                await empty.ExecuteNonQueryAsync(ct);
             }
             var view=await ReadTicket(c,tx,tenant,outlet,sessionId,ct);
             await tx.CommitAsync(ct);

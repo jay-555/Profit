@@ -3,8 +3,8 @@ import { playAlertTone } from '../../shared/alert-tone';
 import { Component, computed, effect, inject, Injector, input, NgZone, OnDestroy, signal, untracked } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
-import { catchError, Subject, auditTime, EMPTY, expand, firstValueFrom, map, of, reduce, take, startWith, switchMap, timer } from 'rxjs';
-import { ActiveBill, ActiveBillPage, OrderDetails, OrderHeader, OrderScope } from '../../core/models/order.models';
+import { catchError, Subject, auditTime, EMPTY, expand, firstValueFrom, map, of, reduce, take, startWith, switchMap, timeout, timer } from 'rxjs';
+import { ActiveBill, ActiveBillPage, OrderDetails, OrderHeader, OrderQuote, OrderScope } from '../../core/models/order.models';
 import { KitchenTicket } from '../orders/kot-dispatch.component';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { ChannelOrder, ChannelOrdersService } from '../../core/tenant/channel-orders.service';
@@ -15,6 +15,7 @@ import { QuickBillComponent, QuickBillOrder } from '../ticket/quick-bill.compone
 
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { kitchenProgress } from '../live-tables/session-summary';
+import { oneRowPerTable } from './older-table-rows';
 
 const statuses: Record<string,string> = {
   empty: 'No active items', draft: 'Draft', 'awaiting-kitchen': 'Awaiting kitchen', 'in-kitchen': 'In kitchen',
@@ -81,7 +82,9 @@ export class ActiveBillsComponent implements OnDestroy {
   readonly selectedId = signal<string | null>(null);
   readonly panelError = signal('');
   readonly panelBusy = signal(false);
-  readonly rounds = signal<{order: OrderHeader; details: OrderDetails | null}[]>([]);
+  readonly rounds = signal<{order: OrderHeader; details: OrderDetails | null; kot: number}[]>([]);
+  /** What the selected order owes with tax. Null when it cannot be worked out, so the total before tax is shown and named as such. */
+  readonly quote = signal<OrderQuote | null>(null);
   readonly tables = signal<LiveTable[]>([]);
   readonly coupon = signal('');
   readonly couponNotice = signal('');
@@ -137,7 +140,7 @@ export class ActiveBillsComponent implements OnDestroy {
   private readonly response = toSignal(toObservable(this.request).pipe(switchMap(request => timer(request.query ? 200 : 0).pipe(
     switchMap(() => this.changes.pipe(
       auditTime(100), startWith(undefined),
-      switchMap(() => this.allOpen(request.scope, request.query).pipe(
+      switchMap(() => this.wholeTables(request.scope, request.query).pipe(
         catchError(() => of(null))
       ))
     )),
@@ -168,8 +171,16 @@ export class ActiveBillsComponent implements OnDestroy {
         { rows: [], nextCursor: null } as ActiveBillPage)
     );
   }
+  /** A search by order number finds one KOT of an older table. Its other KOTs are read too, or the table would look cheaper than it is. */
+  private wholeTables(scope: OrderScope, query: string) {
+    return this.allOpen(scope, query).pipe(switchMap(found => {
+      if (!query || !found.rows.some(row => !row.consolidated)) return of(found);
+      const visits = new Set(found.rows.map(row => row.sessionId));
+      return this.allOpen(scope, '').pipe(map(all => ({ ...found, rows: all.rows.filter(row => visits.has(row.sessionId)) })));
+    }));
+  }
   private readonly typedRows = computed(() => {
-    const bills = this.current()?.page?.rows ?? [];
+    const bills = oneRowPerTable(this.current()?.page?.rows ?? []);
     const channels = this.channelOrders();
     const bySession = new Map(channels.filter(order => order.sessionId).map(order => [order.sessionId!, order]));
     const pending = channels.filter(order => order.status === 'received').map(order => this.pendingRow(order));
@@ -333,11 +344,19 @@ export class ActiveBillsComponent implements OnDestroy {
     if (status === 'payment-due' || status === 'partially-paid' || status === 'billing') return 'bill';
     return 'prep';
   }
-  roundLabel(round: {order: OrderHeader}, index: number) {
-    if (round.order.status === 'draft') return 'Not sent';
-    const kot = this.rounds().slice(0, index + 1).filter(item => item.order.status !== 'draft').length;
-    return `KOT ${kot}`;
+  /** The number printed on the KOT and shown on the order screen. */
+  roundLabel(round: {order: OrderHeader; kot: number}) {
+    return round.order.status === 'draft' ? 'Not sent' : `KOT ${round.kot}`;
   }
+  /** An issued bill already has its amount. Before that, the amount with tax, or without it when the server cannot say. */
+  readonly panelTotal = computed(() => {
+    const row = this.selected(), quote = this.quote();
+    if (!row || row.amount === null) return null;
+    if (row.amountKind === 'due') return { amount: row.amount, label: row.paymentPending ? 'Balance due' : 'To collect' };
+    if (quote) return { amount: quote.totalMinor / 100, label: 'Total' };
+    // Some KOTs of an older table already have a bill with tax and some do not, so the sum is neither.
+    return { amount: row.amount, label: this.billed(row) ? 'Estimate' : 'Total before tax' };
+  });
   roundStatus(round: {order: OrderHeader; details: OrderDetails | null}) {
     if (round.order.status === 'draft') return 'Not sent';
     if (round.details && !round.details.items.length) return 'No active items';
@@ -364,10 +383,10 @@ export class ActiveBillsComponent implements OnDestroy {
   async loadPanel(row = this.selected(), background = false) {
     if (!row) {
       this.panelGeneration++; this.panelBusy.set(false); this.rounds.set([]); this.customerPhone.set('');
-      this.tickets.set([]); this.roundTickets.set({}); this.panelTool.set(null); return;
+      this.tickets.set([]); this.roundTickets.set({}); this.panelTool.set(null); this.quote.set(null); return;
     }
     if (row.status === 'awaiting-accept') {
-      this.panelGeneration++; this.rounds.set([]); this.customerPhone.set(this.selectedChannel()?.customerPhone ?? '');
+      this.panelGeneration++; this.rounds.set([]); this.quote.set(null); this.customerPhone.set(this.selectedChannel()?.customerPhone ?? '');
       await this.loadMenuChoices();
       return;
     }
@@ -375,17 +394,23 @@ export class ActiveBillsComponent implements OnDestroy {
     this.panelError.set('');
     if (!background) {
       this.panelBusy.set(true); this.audit.set([]); this.customerPhone.set('');
-      this.panelTool.set(null); this.rounds.set([]); this.tickets.set([]); this.roundTickets.set({});
+      this.panelTool.set(null); this.rounds.set([]); this.tickets.set([]); this.roundTickets.set({}); this.quote.set(null);
     }
     try {
       const page = await firstValueFrom(this.orders.list(this.scope(), row.sessionId, 0, 50));
       const rounds = [];
-      for (const order of page.orders.filter(item => item.status !== 'cancelled')) {
+      let sent = 0;
+      // The server lists the newest first. KOTs are numbered from the first one sent, and a cancelled KOT keeps its number.
+      for (const order of [...page.orders].reverse()) {
+        const kot = order.status === 'draft' ? 0 : ++sent;
+        if (order.status === 'cancelled') continue;
         const details = await firstValueFrom(this.orders.details(this.scope(), order.id)).catch(() => null);
-        rounds.push({ order, details });
+        rounds.push({ order, details, kot });
       }
+      const quote = await this.askTotal(row);
       if (generation !== this.panelGeneration) return;
       this.rounds.set(rounds);
+      this.quote.set(quote);
       const ticketsByOrder: Record<string, KitchenTicket[]> = {};
       if (this.permissions.hasPermission('kot:read')) {
         for (const round of rounds.filter(item => item.order.status === 'confirmed')) {
@@ -396,7 +421,7 @@ export class ActiveBillsComponent implements OnDestroy {
       if (generation !== this.panelGeneration) return;
       this.roundTickets.set(ticketsByOrder);
       this.tickets.set(Object.values(ticketsByOrder).flat());
-      const latest = rounds.find(round => round.order.status === 'confirmed' || round.order.status === 'draft');
+      const latest = [...rounds].reverse().find(round => round.order.status === 'confirmed' || round.order.status === 'draft');
       if (latest) {
         const events = await firstValueFrom(this.orders.events(this.scope(), latest.order.id)).catch(() => null);
         if (generation !== this.panelGeneration) return;
@@ -416,11 +441,19 @@ export class ActiveBillsComponent implements OnDestroy {
       if (generation !== this.panelGeneration) return;
       this.panelError.set('Bill details could not be loaded. Refresh bills and retry.');
       this.rounds.set([]);
+      this.quote.set(null);
       this.tickets.set([]);
       this.roundTickets.set({});
     } finally {
       if (generation === this.panelGeneration) this.panelBusy.set(false);
     }
+  }
+  private billed(row: ActiveBill) { return row.status === 'partially-paid' || row.status === 'payment-due' || row.status === 'billing'; }
+  /** Only before a bill is made: a quote knows nothing of discounts or payments. */
+  private async askTotal(row: ActiveBill) {
+    if (row.amountKind !== 'estimate' || this.billed(row) || !this.canReadBilling() || !this.canCheckoutBill()) return null;
+    const quote = await firstValueFrom(this.orders.quote(this.scope(), row.sessionId).pipe(timeout(10000))).catch(() => null);
+    return quote && [quote.subtotalMinor, quote.taxMinor, quote.roundingMinor, quote.totalMinor].every(Number.isSafeInteger) ? quote : null;
   }
   async cancelLine(round: {order: OrderHeader}) {
     if (!this.canCancelLine(round)) return;
@@ -534,7 +567,7 @@ export class ActiveBillsComponent implements OnDestroy {
   }
   mergeTargets() {
     const row = this.selected();
-    return (this.current()?.page?.rows ?? []).filter(item => item.sessionId !== row?.sessionId && item.type === row?.type);
+    return oneRowPerTable(this.current()?.page?.rows ?? []).filter(item => item.sessionId !== row?.sessionId && item.type === row?.type);
   }
   freeTables() {
     return this.tables().filter(table => table.status === 'available');

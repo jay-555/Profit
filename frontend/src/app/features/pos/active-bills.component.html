@@ -51,6 +51,7 @@
                 @if(row.customerName){ · {{row.customerName}} }
                 @if(row.unmappedCount){ · Unmapped items }
               </small>
+              @if(row.separateKots){<small>{{row.separateKots}} KOTs, billed separately</small>}
               @if(row.invoiceNumber){<small>Invoice {{row.invoiceNumber}}</small>}
               @if(progress(row); as note){<small>{{note}}</small>}
             </button>
@@ -130,10 +131,10 @@
       </p>
       @if(panelBusy()){<p role="status">Loading bill details…</p>}
       @if(panelError()){<p role="alert">{{panelError()}}</p>}
-      @for(round of rounds(); track round.order.id; let i = $index){
+      @for(round of rounds(); track round.order.id){
         <section class="kot-round">
           @let progressLabel = roundStatus(round);
-          <h3>{{roundLabel(round, i)}}
+          <h3>{{roundLabel(round)}}
             <span class="bill-pill" [attr.data-tone]="tone(progressLabel.toLowerCase())">{{progressLabel}}</span>
           </h3>
           @for(line of round.details?.items ?? []; track line.id){
@@ -153,10 +154,15 @@
       }
       <div class="bill-totals">
         <div><span>Subtotal</span><span>{{panelSubtotal() | currency:'INR'}}</span></div>
-        @if(row.amount!==null){
-          <div class="bill-total"><span>{{row.amountKind==='due'?(row.paymentPending?'Balance due':'To collect'):'Estimate'}}</span><span>{{row.amount | currency:'INR'}}</span></div>
+        @if(quote(); as q){
+          <div><span>Tax</span><span>{{q.taxMinor/100 | currency:'INR'}}</span></div>
+          @if(q.roundingMinor){<div><span>Round-off</span><span>{{q.roundingMinor/100 | currency:'INR'}}</span></div>}
+        }
+        @if(panelTotal(); as total){
+          <div class="bill-total"><span>{{total.label}}</span><span>{{total.amount | currency:'INR'}}</span></div>
         }
       </div>
+      @if(row.separateKots){<p class="book-note">This table was opened before one-bill checkout. Settle its {{row.separateKots}} KOTs one after the other. Each is rounded on its own, so together they can differ slightly from this total.</p>}
       <div class="bill-links">
         @if(canEditCustomer()){
           <button type="button" class="bill-link" (click)="openCustomer()">{{row.customerName || customerPhone() ? 'Edit customer' : 'Add customer'}}</button>
@@ -213,7 +219,7 @@
       <button type="button" class="bill-action bill-action-primary" (click)="openSection('cart')">Add items to this bill</button>
       <button type="button" class="bill-action" (click)="canPrint(row) ? openPrint(row) : openSection('billing')">{{row.invoiceNumber?'Reprint bill':'Print bill'}}</button>
       <button type="button" class="bill-action" [disabled]="hasDraft()" (click)="canSettle(row) ? openPrint(row, true) : openSection('billing')">
-        Settle@if(row.amount!==null){ · {{row.amount | currency:'INR'}}}
+        Settle@if(panelTotal(); as total){ · {{total.amount | currency:'INR'}}@if(total.label==='Total before tax'){ + tax}}
       </button>
       @if(audit().length){
         <section class="bill-activity" aria-label="Bill activity">

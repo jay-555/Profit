@@ -10,6 +10,7 @@ import { TakeawayPanelComponent } from './takeaway-panel.component';
 import { DeliveryPanelComponent } from './delivery-panel.component';
 import { ActiveBillsComponent } from './active-bills.component';
 import { TicketComponent } from '../ticket/ticket.component';
+import { HeaderSlot } from '../../shared/ui/header-slot';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 /**
@@ -19,6 +20,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 @Component({ selector: 'app-pos', standalone: true, imports: [TakeawayPanelComponent, DeliveryPanelComponent, ActiveBillsComponent, TicketComponent], templateUrl: './pos.component.html', styleUrl: './pos.component.css', changeDetection: ChangeDetectionStrategy.OnPush })
 export class PosComponent {
   readonly outlets = inject(OutletSelectionService);
+  /** A new order puts its own header in the desk header, so this page's header would only repeat it. */
+  readonly headerSlot = inject(HeaderSlot);
   private readonly tenant = inject(TenantService);
   private readonly auth = inject(AuthService);
   private readonly permissions = inject(PermissionService);
@@ -53,7 +56,7 @@ export class PosComponent {
 
   show(mode: Mode): void {
     this.serviceMode.set(mode);
-    void this.router.navigate([], { relativeTo: this.route, queryParams: { mode: mode === 'new' ? null : mode }, queryParamsHandling: 'merge' });
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { mode: mode === 'new' ? null : mode, table: null }, queryParamsHandling: 'merge' });
   }
 
   /** Dine-in is the Live tables floor: tap a table to land on its ticket. */

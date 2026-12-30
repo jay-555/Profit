@@ -8,7 +8,7 @@ export const REFUSALS: Record<string, string> = {
   not_on_sale: 'A dish is not on sale right now. Remove it and send again.',
   no_station: 'A dish has no kitchen station set up, so it cannot be sent.',
   session_closed: 'This table is closed. Items cannot be added.',
-  bill_issued: 'The bill is already printed. Ask a cashier to reopen the table to add items.',
+  bill_issued: 'The bill is already printed, so dishes cannot be added. After it is paid, start a new order on this table.',
   invalid_round: 'These items could not be sent. Check the list and try again.',
   table_unavailable: 'This table is not free. If it is being cleaned, mark it ready from the floor first.',
   table_not_found: 'This table was not found. Go back to the floor and pick it again.',

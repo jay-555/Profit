@@ -26,7 +26,7 @@
             <span class="waiter-status">{{ table.status }}</span>
             <span>{{ table.seats }} seats</span>
             @if (table.status === 'occupied' && table.sessionId) {
-              @if (table.guestCount !== null) { <span>{{ table.guestCount }} guests</span> }
+              @if (table.guestCount !== null) { <span>{{ table.guestCount }} {{ table.guestCount === 1 ? 'guest' : 'guests' }}</span> }
               @if (summaryMap().get(table.sessionId); as summary) {
                 <span>{{ summary.draftCount }} draft · {{ summary.confirmedCount }} confirmed</span>
                 <strong>{{ summary.confirmedSubtotal | currency:'INR':'symbol':'1.2-2' }}</strong>
@@ -57,7 +57,7 @@
         <label>Number of guests <input class="desk-input" type="number" min="1" [max]="table.seats < 99 ? table.seats : 99" step="1" [value]="guests()" (input)="guests.set($any($event.target).valueAsNumber)" /></label>
         <button type="button" class="book-primary" [disabled]="!canContinue()" (click)="continueToCustomer()">Continue to customer details</button>
       } @else {
-        <p>{{ guests() }} guests</p>
+        <p>{{ guests() }} {{ guests() === 1 ? 'guest' : 'guests' }}</p>
         <p>Customer mobile number is required. Name is optional.</p>
         @if (customerScope(); as ctx) {
           @if(lookupAllowed() && openingReady) {

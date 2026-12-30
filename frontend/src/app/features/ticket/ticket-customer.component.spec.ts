@@ -154,11 +154,14 @@ describe('Ticket customer button', () => {
     expect(chip()?.textContent).toContain('+ Customer');
   }));
 
-  it('shows the linked customer with a masked phone', fakeAsync(() => {
+  it('shows only the linked customer\'s name, or a masked phone when there is none', fakeAsync(() => {
     api.current = { phone: '+919876543210', name: 'Ravi' };
     show();
-    expect(chip()?.textContent).toContain('Ravi');
-    expect(chip()?.textContent).toContain('••••3210');
+    expect(chip()?.textContent?.trim()).toBe('Ravi');
+    TestBed.resetTestingModule();
+    api.current = { phone: '+919876543210', name: null };
+    show();
+    expect(chip()?.textContent?.trim()).toBe('••••3210');
     expect(chip()?.textContent).not.toContain('98765');
   }));
 
@@ -188,7 +191,7 @@ describe('Ticket customer button', () => {
     expect(api.lookups).toEqual(['+919876543210']);
     expect(text()).toContain('Ravi');
     expect(text()).toContain('3 visits');
-    button('Link')!.click(); flushMicrotasks(); fixture.detectChanges();
+    button('Save')!.click(); flushMicrotasks(); fixture.detectChanges();
     expect(api.attached).toEqual([{ phone: '+919876543210', name: null }]);
     expect(chip()?.textContent).toContain('Ravi');
   }));
@@ -198,8 +201,20 @@ describe('Ticket customer button', () => {
     chip()!.click(); fixture.detectChanges();
     type('input[type=tel]', '9876543210'); tick(400); flushMicrotasks(); fixture.detectChanges();
     expect(text()).toContain('New customer');
-    type('input[autocomplete=off]:not([type])', 'Asha'); fixture.detectChanges();
-    button('Add and link')!.click(); flushMicrotasks(); fixture.detectChanges();
+    type('input[name=customerName]', 'Asha'); fixture.detectChanges();
+    button('Save')!.click(); flushMicrotasks(); fixture.detectChanges();
+    expect(api.attached).toEqual([{ phone: '+919876543210', name: 'Asha' }]);
+    expect(chip()?.textContent).toContain('Asha');
+  }));
+
+  it('keeps a name typed before the number, and names a known customer who has none', fakeAsync(() => {
+    api.match = { name: null, visits: 2, lastVisitAt: null };
+    show();
+    chip()!.click(); fixture.detectChanges();
+    expect(button('Save')!.disabled).toBeTrue();
+    type('input[name=customerName]', 'Asha');
+    type('input[type=tel]', '9876543210'); tick(400); flushMicrotasks(); fixture.detectChanges();
+    button('Save')!.click(); flushMicrotasks(); fixture.detectChanges();
     expect(api.attached).toEqual([{ phone: '+919876543210', name: 'Asha' }]);
     expect(chip()?.textContent).toContain('Asha');
   }));
@@ -227,7 +242,7 @@ describe('Ticket customer button', () => {
     show();
     chip()!.click(); fixture.detectChanges();
     type('input[type=tel]', '9876543210'); tick(400); flushMicrotasks(); fixture.detectChanges();
-    button('Add and link')!.click(); flushMicrotasks(); fixture.detectChanges();
+    button('Save')!.click(); flushMicrotasks(); fixture.detectChanges();
     expect(text()).toContain('The bill is already issued');
   }));
 });

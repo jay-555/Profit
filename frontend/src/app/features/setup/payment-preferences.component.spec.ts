@@ -42,6 +42,22 @@ describe('PaymentPreferencesComponent', () => {
     expect(component.draft()).toEqual(updated);
     expect(component.dirty()).toBeFalse();
   });
+  it('offers Other only when the server can keep it, and never as the only type left', async () => {
+    const { api, component } = setup();
+    api.get.and.resolveTo({ ...initial, other: null });
+    await component.load();
+    expect(component.shown().map(m => m.key)).toEqual(['cash', 'upi', 'debitCard', 'creditCard']);
+    api.get.and.resolveTo({ ...initial, other: true });
+    await component.load();
+    expect(component.shown().at(-1)?.key).toBe('other');
+    component.toggle('cash', false); component.toggle('upi', false);
+    expect(component.valid()).toBeFalse();
+    component.cancel(); component.toggle('other', false);
+    expect(component.dirty()).toBeTrue();
+    api.save.and.resolveTo({ ...initial, other: false });
+    await component.save();
+    expect(api.save).toHaveBeenCalledWith({ ...initial, other: false });
+  });
   it('blocks disabling all methods and supports cancel', async () => {
     const { api, component } = setup();
     await component.load();

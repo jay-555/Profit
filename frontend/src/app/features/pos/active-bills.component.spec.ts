@@ -36,12 +36,13 @@ describe('Active bills', () => {
   afterEach(() => fixture?.destroy());
 
   beforeEach(async () => {
-    api = jasmine.createSpyObj('OrdersService', ['activeBills', 'list', 'details', 'events', 'coupon', 'mergeTakeaway', 'kitchenTickets', 'serveTicket']);
+    api = jasmine.createSpyObj('OrdersService', ['activeBills', 'list', 'details', 'events', 'coupon', 'mergeTakeaway', 'kitchenTickets', 'serveTicket', 'quote']);
     api.activeBills.and.returnValue(of(page));
     api.list.and.returnValue(of({ orders: [{ id: 'order-1', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 }], offset: 0, limit: 50, hasMore: false }));
     api.details.and.returnValue(of({ order: { id: 'order-1', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 }, items: [{ id: 'line-1', menuItemId: 'dish', variantId: null, itemName: 'Paneer', variantName: null, taxCategory: 'standard', unitPrice: 125, quantity: 1, notes: null, modifiers: [], lineTotal: 125 }], subtotal: 125 }));
     api.events.and.returnValue(of({ events: [], offset: 0, limit: 50, hasMore: false }));
     api.kitchenTickets.and.returnValue(of([]));
+    api.quote.and.returnValue(throwError(() => new Error('no quote')));
     await TestBed.configureTestingModule({
       imports: [ActiveBillsComponent],
       providers: [
@@ -217,7 +218,7 @@ describe('Active bills', () => {
 
   it('hides manager controls when table access is missing', async () => {
     TestBed.resetTestingModule();
-    api = jasmine.createSpyObj('OrdersService', ['activeBills', 'list', 'details', 'events', 'coupon', 'mergeTakeaway', 'kitchenTickets', 'serveTicket']);
+    api = jasmine.createSpyObj('OrdersService', ['activeBills', 'list', 'details', 'events', 'coupon', 'mergeTakeaway', 'kitchenTickets', 'serveTicket', 'quote']);
     api.activeBills.and.returnValue(of(page));
     api.list.and.returnValue(of({ orders: [{ id: 'order-1', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 }], offset: 0, limit: 50, hasMore: false }));
     api.details.and.returnValue(of({ order: { id: 'order-1', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 }, items: [], subtotal: 0 }));
@@ -291,7 +292,7 @@ describe('Active bills', () => {
 
   it('shows a draft line as not sent and hides cancel without permission', async () => {
     TestBed.resetTestingModule();
-    api = jasmine.createSpyObj('OrdersService', ['activeBills', 'list', 'details', 'events', 'coupon', 'mergeTakeaway', 'kitchenTickets', 'serveTicket']);
+    api = jasmine.createSpyObj('OrdersService', ['activeBills', 'list', 'details', 'events', 'coupon', 'mergeTakeaway', 'kitchenTickets', 'serveTicket', 'quote']);
     api.activeBills.and.returnValue(of(page));
     api.list.and.returnValue(of({ orders: [{ id: 'order-1', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 }], offset: 0, limit: 50, hasMore: false }));
     api.details.and.returnValue(of({ order: { id: 'order-1', sessionId: 'session-1', status: 'draft', currency: 'INR', version: 1 }, items: [{ id: 'line-1', menuItemId: 'dish', variantId: null, itemName: 'Paneer', variantName: null, taxCategory: 'standard', unitPrice: 125, quantity: 1, notes: null, modifiers: [], lineTotal: 125 }], subtotal: 125 }));
@@ -322,7 +323,7 @@ describe('Active bills', () => {
 
   it('shows a waiting Swiggy order with channel, alert and unmapped flag', async () => {
     TestBed.resetTestingModule();
-    api = jasmine.createSpyObj('OrdersService', ['activeBills', 'list', 'details', 'events', 'coupon', 'mergeTakeaway', 'kitchenTickets', 'serveTicket']);
+    api = jasmine.createSpyObj('OrdersService', ['activeBills', 'list', 'details', 'events', 'coupon', 'mergeTakeaway', 'kitchenTickets', 'serveTicket', 'quote']);
     api.activeBills.and.returnValue(of({ rows: [], nextCursor: null }));
     const incoming = {
       id: 'channel-1', channel: 'swiggy' as const, externalOrderId: 'SW-1001', status: 'received' as const, adapter: 'simulated',
@@ -447,5 +448,71 @@ describe('Active bills', () => {
     expect(fixture.componentInstance.visibleRows().map(r => r.tables)).toEqual(['T09']);
     expect(api.activeBills).not.toHaveBeenCalled();
     expect(fixture.nativeElement.querySelector('.bill-panel')).toBeNull();
+  });
+
+  describe('a table with two KOTs billed separately', () => {
+    const kot = (id: string, amount: number, orderNumber: string) => ({ ...page.rows[0], id, orderId: id, sessionId: 'table-15', orderNumber,
+      tables: '15', customerName: null, status: 'served', amount, consolidated: false, readyCount: 0, sentCount: 1, servedCount: 1 });
+    const both = [kot('second', 110, '2468'), kot('first', 410, '5F45')];
+    const line = (id: string, itemName: string, lineTotal: number) => ({ id, menuItemId: id, variantId: null, itemName, variantName: null,
+      taxCategory: 'food', unitPrice: lineTotal, quantity: 1, notes: null, modifiers: [], lineTotal });
+    const header = (id: string, status: 'confirmed' | 'cancelled' = 'confirmed') => ({ id, sessionId: 'table-15', status, currency: 'INR', version: 2 });
+    const panel = () => fixture.nativeElement.querySelector('.bill-panel') as HTMLElement;
+
+    beforeEach(() => {
+      api.activeBills.and.returnValue(of({ rows: both, nextCursor: null }));
+      // Newest first, as the server sends them.
+      api.list.and.returnValue(of({ orders: [header('second'), header('gone', 'cancelled'), header('first')], offset: 0, limit: 50, hasMore: false }));
+      api.details.and.callFake((_scope, id) => of({ order: header(id), subtotal: id === 'first' ? 410 : 110,
+        items: id === 'first' ? [line('paneer', 'Matar Paneer', 300), line('fries', 'french fries', 110)] : [line('more', 'french fries', 110)] }));
+    });
+    const open = async () => {
+      fixture.componentInstance.refresh();
+      await render();
+      await fixture.componentInstance.select(fixture.componentInstance.visibleRows()[0]);
+      await render();
+    };
+
+    it('settles for the whole table with tax, not for one KOT', async () => {
+      api.quote.and.returnValue(of({ subtotalMinor: 52000, taxMinor: 2600, roundingMinor: 0, totalMinor: 54600 }));
+      await open();
+      expect(fixture.componentInstance.visibleRows().length).toBe(1);
+      expect(fixture.componentInstance.visibleRows()[0].amount).toBe(520);
+      expect(api.quote).toHaveBeenCalledWith(scope, 'table-15');
+      expect(panel().textContent).toMatch(/Settle · ₹546\.00/);
+      expect(panel().textContent).toMatch(/Tax\s*₹26\.00/);
+      expect(panel().textContent).toContain('Settle its 2 KOTs one after the other');
+    });
+
+    it('says tax is still to come when the total cannot be worked out', async () => {
+      await open();
+      expect(panel().textContent).toMatch(/Total before tax\s*₹520\.00/);
+      expect(panel().textContent).toMatch(/Settle · ₹520\.00 \+ tax/);
+    });
+
+    it('numbers KOTs from the first one sent, and a cancelled KOT keeps its number', async () => {
+      await open();
+      const rounds = [...panel().querySelectorAll('.kot-round')].map(r => r.textContent ?? '');
+      expect(rounds.length).toBe(2);
+      expect(rounds[0]).toContain('KOT 1'); expect(rounds[0]).toContain('Matar Paneer');
+      expect(rounds[1]).toContain('KOT 3');
+    });
+
+    it('shows the whole table when a search finds only one of its KOTs', async () => {
+      const other = { ...page.rows[0], id: 'other', sessionId: 'other' };
+      api.activeBills.and.callFake((_scope, query) => of({ rows: query ? [both[0]] : [...both, other], nextCursor: null }));
+      fixture.componentInstance.search('2468');
+      await render();
+      await new Promise(resolve => setTimeout(resolve, 220));
+      await render();
+      expect(fixture.componentInstance.visibleRows().map(r => r.amount)).toEqual([520]);
+    });
+
+    it('does not ask for a new total once a bill has been made', async () => {
+      api.activeBills.and.returnValue(of({ rows: [{ ...page.rows[0], status: 'payment-due', amount: 781, amountKind: 'due', invoiceNumber: 'INV-1' }], nextCursor: null }));
+      await open();
+      expect(api.quote).not.toHaveBeenCalled();
+      expect(panel().textContent).toMatch(/Settle · ₹781\.00/);
+    });
   });
 });

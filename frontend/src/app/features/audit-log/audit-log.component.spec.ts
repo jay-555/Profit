@@ -315,6 +315,9 @@ describe('money and order entries', () => {
     expect(firstChange(money('bill.discounted', { discountMinor: 5000, subtotalMinor: 50000, totalMinor: 45000 }))).toBe('₹50 off ₹500');
     expect(firstChange(money('refund.approved', { amountMinor: 9050, requestedBy: 'Chitra' }))).toBe('₹90.50, asked for by Chitra');
     expect(firstChange(money('item.cancelled', { quantity: 1, quantityBefore: 3, valueMinor: 18000, approvedBy: 'Mira' }))).toBe('1 of 3, worth ₹180, approved by Mira');
+    const free = money('bill.complimentary', { valueMinor: 12000, approvedBy: 'Mira', replacedBill: 'POS/7' });
+    expect([whatHappened(free), firstChange(free)]).toEqual(['Bill given free', 'Worth ₹120, approved by Mira']);
+    expect(lines(free)).toContain('In place of bill: POS/7');
   });
 
   it('writes amounts, rates and codes in plain words', () => {

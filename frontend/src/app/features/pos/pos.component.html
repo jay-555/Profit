@@ -1,4 +1,5 @@
 <section class="pos-page" [class.ordering]="ordering()">
+ @if(!(ordering() && headerSlot.active())){
  <header class="pos-header">
   <div class="pos-title"><h1 class="book-title">{{serviceMode()==='bills' ? 'Orders' : 'Point of Sale'}}</h1>@if(scope()){<small>{{outlets.selected()?.name}}</small>}</div>
   @if(scope()){
@@ -8,6 +9,7 @@
   </div>
   }
  </header>
+ }
  @if(!allowed()){<p role="alert">POS access is unavailable.</p>}
  @else if(!scope()){<section class="book-card"><h2>{{outlets.loading()?'Loading outlet…':'Select an outlet'}}</h2><p>Choose an accessible outlet using the restaurant header.</p>@if(outlets.error()){<p role="alert">{{outlets.error()}}</p>}</section>}
  @else if(ordering()){<app-ticket />}

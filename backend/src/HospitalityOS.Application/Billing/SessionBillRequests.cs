@@ -7,7 +7,11 @@ public sealed record BillQueueItem(BillRequestReceipt Request, Guid[] TableIds, 
     string[] TableLabels, Guid? BillId, bool Settled);
 public sealed record SplitBillStatus(Guid BillId, string BillNumber, int Index, long TotalMinor, string Status, bool Settled);
 public sealed record WaiterBillStatus(Guid SessionId, string Status, string? Revision, Guid? BillId = null,
-    IReadOnlyList<SplitBillStatus>? SplitBills = null, bool CanUndoSplit = false, string? SplitKind = null);
+    IReadOnlyList<SplitBillStatus>? SplitBills = null, bool CanUndoSplit = false, string? SplitKind = null,
+    // A dine-in table whose food is not all served: the bill can be printed, but not settled yet.
+    bool ServeFirst = false,
+    // True once the free bill update is in the database.
+    bool FreeBills = false);
 public sealed record BillQueuePage(IReadOnlyList<BillQueueItem> Items, int Offset, int Limit);
 
 public interface ISessionBillRequests

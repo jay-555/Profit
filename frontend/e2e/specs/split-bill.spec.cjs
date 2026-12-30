@@ -39,7 +39,7 @@ async function installSplit(context){
    {billId:billA,billNumber:'TBL/000000301',index:1,totalMinor:state.kind==='item'?105000:136500,status:state.paidA?'paid':'issued',settled:state.paidA},
    {billId:billB,billNumber:'TBL/000000302',index:2,totalMinor:state.kind==='item'?168000:136500,status:state.paidB?'paid':'issued',settled:state.paidB}
   ];
-  if(method==='GET'&&path==='/api/tenants/current/live-tables')return send([{...table,status:state.paidA&&state.paidB?'cleaning':'occupied'}]);
+  if(method==='GET'&&path==='/api/tenants/current/live-tables')return send([{...table,status:state.paidA&&state.paidB?'available':'occupied'}]);
   if(method==='POST'&&path==='/api/tenants/current/orders/session-summaries')
    return send([{sessionId:session,currency:'INR',draftCount:0,confirmedCount:state.paidA&&state.paidB?0:1,cancelledCount:0,completedCount:state.paidA&&state.paidB?1:0,draftSubtotal:0,confirmedSubtotal:2600,foodReadyCount:0,billIssued:true,partiallyPaid:false,openedAt:'2026-12-24T09:00:00Z'}]);
   if(method==='GET'&&path==='/api/tenants/current/dining/sessions/'+session+'/ticket')

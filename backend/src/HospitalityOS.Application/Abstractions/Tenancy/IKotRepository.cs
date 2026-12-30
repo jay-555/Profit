@@ -1,7 +1,8 @@
 namespace HospitalityOS.Application.Abstractions.Tenancy;
 public sealed record KotTicket(Guid Id,Guid StationId,string StationName,string Status,long Version);
 public sealed record KotDispatchResult(int StatusCode,IReadOnlyList<KotTicket>? Tickets=null,string? Error=null);
-public sealed record KotLine(Guid Id,string ItemName,string? VariantName,int Quantity,string? Notes,System.Text.Json.JsonElement Modifiers);
+/// <summary>Quantity is what is still to be cooked; CancelledQuantity was sent and then cancelled.</summary>
+public sealed record KotLine(Guid Id,string ItemName,string? VariantName,int Quantity,string? Notes,System.Text.Json.JsonElement Modifiers,int CancelledQuantity=0);
 public sealed record KotDetail(KotTicket Ticket,Guid OrderId,Guid SessionId,IReadOnlyList<KotLine> Lines,string? PlaceLabel=null,int KotNumber=0,DateTimeOffset? SentAt=null,bool GuestQr=false);
 public sealed record KotPage(IReadOnlyList<KotTicket> Tickets,int Offset,int Limit,bool HasMore);
 public sealed record KotEvent(long Version,string EventType,Guid ActorId,DateTimeOffset OccurredAt);

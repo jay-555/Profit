@@ -23,6 +23,13 @@ public sealed partial class BillingRepository : ISessionSettlementRepository
         }, ct);
     }
 
+    /// <summary>True for a table (not a takeaway or delivery) with food not yet served. Its bill waits to be settled.</summary>
+    private const string DineInUnservedSql = """
+        (COALESCE(to_jsonb(s)->>'service_mode','dine_in') NOT IN ('takeaway','delivery') AND EXISTS(
+          SELECT FROM public.restaurant_kot_tickets k JOIN public.restaurant_orders o ON o.id=k.order_id
+          WHERE o.session_id=s.id AND o.status='confirmed' AND k.status<>'served'))
+        """;
+
     private static async Task<BillingResult<SessionSettlement>> SettleInAsync(Npgsql.NpgsqlTransaction tx, BillingScope scope,
         Guid sessionId, SessionSettlementRequest input, CancellationToken ct)
     {
@@ -38,17 +45,62 @@ public sealed partial class BillingRepository : ISessionSettlementRepository
         cmd.Parameters.AddWithValue("operation", input.OperationId);
         DateTimeOffset settledAt;
         CoveredOrder[]? orders;
+        var refused = false;
         await using (var reader = await cmd.ExecuteReaderAsync(ct))
         {
-            if (!await reader.ReadAsync(ct))
-                return new(BillingOutcome.Conflict, ErrorCode: "settlement_not_verified");
-            settledAt = reader.GetFieldValue<DateTimeOffset>(0);
-            orders = JsonSerializer.Deserialize<CoveredOrder[]>(reader.GetString(1));
+            if (!await reader.ReadAsync(ct)) { refused = true; settledAt = default; orders = null; }
+            else
+            {
+                settledAt = reader.GetFieldValue<DateTimeOffset>(0);
+                orders = JsonSerializer.Deserialize<CoveredOrder[]>(reader.GetString(1));
+            }
+        }
+        if (refused)
+        {
+            await using var why = ScopedCommand(tx, scope, $"""
+                SELECT {DineInUnservedSql} FROM public.dining_sessions s
+                WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet
+                """);
+            why.Parameters.AddWithValue("session", sessionId);
+            return new(BillingOutcome.Conflict, ErrorCode: await why.ExecuteScalarAsync(ct) is true ? "unserved" : "settlement_not_verified");
         }
         if (orders is not { Length: > 0 }) return new(BillingOutcome.Unavailable);
         await LoyaltyLedger.EarnAsync(tx, scope, input.BillId, ct);
+        await FreeSettledTablesAsync(tx, scope, sessionId, ct);
         return new(BillingOutcome.Success, new(sessionId, input.BillId, input.ExpectedBillVersion,
             input.OperationId, scope.ActorId, settledAt, orders));
+    }
+
+    /// <summary>
+    /// Closes a dine-in visit and frees its tables once its last bill is settled, whoever took the payment.
+    /// A table with a split bill still to pay, or with dishes never sent, stays occupied.
+    /// </summary>
+    private static async Task FreeSettledTablesAsync(Npgsql.NpgsqlTransaction tx, BillingScope scope, Guid sessionId, CancellationToken ct)
+    {
+        const string scoped = "tenant_id=@tenant AND outlet_id=@outlet";
+        await using (var close = ScopedCommand(tx, scope, $"""
+            UPDATE public.dining_sessions s SET closed_at=now(),closed_by=@actor
+            WHERE s.id=@session AND s.{scoped.Replace("AND ", "AND s.")} AND s.closed_at IS NULL
+              AND COALESCE(to_jsonb(s)->>'service_mode','dine_in') NOT IN ('takeaway','delivery')
+              AND NOT EXISTS(SELECT FROM public.restaurant_orders o WHERE o.session_id=s.id AND o.status NOT IN ('cancelled','completed'))
+              AND public.session_ready_to_close(s.id)
+            """))
+        {
+            close.Parameters.AddWithValue("session", sessionId);
+            close.Parameters.AddWithValue("actor", scope.ActorId);
+            if (await close.ExecuteNonQueryAsync(ct) != 1) return;
+        }
+        await using var free = ScopedCommand(tx, scope, $"""
+            WITH released AS (
+              UPDATE public.dining_session_table_assignments SET released_at=now(),released_by=@actor
+              WHERE session_id=@session AND {scoped} AND released_at IS NULL RETURNING table_id
+            )
+            UPDATE public.live_dining_tables SET status='available',version=version+1,updated_at=now()
+            WHERE {scoped} AND table_id IN (SELECT table_id FROM released)
+            """);
+        free.Parameters.AddWithValue("session", sessionId);
+        free.Parameters.AddWithValue("actor", scope.ActorId);
+        await free.ExecuteNonQueryAsync(ct);
     }
 
     public Task<BillingResult<SessionCashSettlement>> SettleCashAsync(BillingScope scope, Guid sessionId,
@@ -68,8 +120,8 @@ public sealed partial class BillingRepository : ISessionSettlementRepository
             if (input.AmountMinor > 0)
             {
                 var request = new RecordPaymentRequest(input.BillId, input.PaymentOperationId, version,
-                    PaymentMethod.Cash, input.AmountMinor, input.CashTenderedMinor);
-                var payment = await RecordInAsync(c, tx, scope, request, PaymentHash(scope, request, input.TipMinor), ct, input.TipMinor);
+                    PaymentMethod.Cash, input.AmountMinor, input.CashTenderedMinor, input.TipMinor);
+                var payment = await RecordInAsync(c, tx, scope, request, PaymentHash(scope, request), ct);
                 if (payment.Data is not { } recorded)
                     return new(payment.Outcome, ErrorCode: payment.ErrorCode);
                 cash = recorded; version = recorded.ResultingBillVersion;
@@ -86,7 +138,7 @@ public sealed partial class BillingRepository : ISessionSettlementRepository
                     return new(BillingOutcome.Conflict, ErrorCode: "customer_required_for_due");
                 var request = new RecordPaymentRequest(input.BillId, cash is null ? input.PaymentOperationId : input.DueOperationId!.Value,
                     version, PaymentMethod.Due, input.DueMinor, null);
-                var payment = await RecordInAsync(c, tx, scope, request, PaymentHash(scope, request), ct, 0, customer);
+                var payment = await RecordInAsync(c, tx, scope, request, PaymentHash(scope, request), ct, customer);
                 if (payment.Data is not { } recorded)
                     return new(payment.Outcome, ErrorCode: payment.ErrorCode);
                 due = recorded;

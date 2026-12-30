@@ -51,6 +51,8 @@ export interface DiningTicket {
   waiterName?: string | null;
   /** The dining area whose prices this visit pays. Null for takeaway and delivery. */
   areaId?: string | null;
+  /** What the printed bill (or its split bills) comes to, with tax and discounts. Null until a bill is made. */
+  billTotalMinor?: number | null;
 }
 export interface SendRoundResponse { replayed: boolean; ticket: DiningTicket; }
 

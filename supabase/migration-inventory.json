@@ -212,6 +212,30 @@
       "files": ["customer_loyalty.sql"],
       "requires": ["customer-tag-discounts"],
       "runner": "scripts/rehearse-customer-loyalty-ci.sh"
+    },
+    {
+      "id": "pay-before-serving",
+      "files": ["pay_before_serving.sql"],
+      "requires": ["split-bills", "customer-loyalty"],
+      "runner": "scripts/rehearse-pay-before-serving-ci.sh"
+    },
+    {
+      "id": "other-payment",
+      "files": ["other_payment_and_tips.sql"],
+      "requires": ["bill-tips-dues", "pay-before-serving"],
+      "runner": "scripts/rehearse-other-payment-ci.sh"
+    },
+    {
+      "id": "complimentary-bills",
+      "files": ["complimentary_bills.sql"],
+      "requires": ["pay-before-serving", "other-payment"],
+      "runner": "scripts/rehearse-complimentary-ci.sh"
+    },
+    {
+      "id": "sales-returns",
+      "files": ["sales_returns.sql"],
+      "requires": ["service-corrections", "complimentary-bills"],
+      "runner": "scripts/rehearse-sales-returns-ci.sh"
     }
   ],
   "excluded": [

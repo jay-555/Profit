@@ -16,7 +16,9 @@ import { OutletSelectionService } from '../../core/tenant/outlet-selection.servi
 import { environment } from '../../../environments/environment';
 import { SessionDeskComponent } from './session-desk.component';
 
-export interface HistoricalBill {id:string;orderId:string|null;sessionId?:string|null;billNumber:string;currency:string;status:string;totalMinor:number;issuedAt:string;orderStatus:string;sessionClosed:boolean;customerName?:string|null;customerPhone?:string|null}
+export interface HistoricalBill {id:string;orderId:string|null;sessionId?:string|null;billNumber:string;currency:string;status:string;totalMinor:number;issuedAt:string;orderStatus:string;sessionClosed:boolean;customerName?:string|null;customerPhone?:string|null;complimentary?:boolean;replaced?:boolean}
+/** Replaced: a printed bill set aside when a free one took its place. Nothing is owed on it. */
+export function billLabel(b:HistoricalBill){return b.replaced?'Replaced':b.complimentary?'Complimentary':b.status==='partially_paid'?'Partially paid':b.status==='paid'?'Paid':'Issued';}
 export interface HistoricalPage {bills:HistoricalBill[];offset:number;limit:number;hasMore:boolean}
 /** phone is the customer's mobile number; the server matches the bill's copy of it exactly. */
 export interface HistoryFilter {number:string;from:string;to:string;status:string;phone?:string}
@@ -85,6 +87,7 @@ export class InvoiceHistoryComponent{
  });
  effect(()=>{this.scope();untracked(()=>{this.generation++;this.state.set(null);this.draft.set(empty());this.applied.set(empty());this.filterError.set('');void this.load(0);});});inject(DestroyRef).onDestroy(()=>{this.destroyed=true;this.generation++;});}
  edit(field:keyof HistoryFilter,value:string){this.draft.update(f=>({...f,[field]:value}));}
+ readonly billLabel=billLabel;
  search(){const f=this.draft();if(!historyParams(f,0,this.limit)){this.filterError.set('Enter a valid invoice number, mobile number, status and date range.');return;}this.filterError.set('');this.applied.set({...f});void this.load(0);}
  quickDate(days: number) {
    const today = Date.now() + 19800000;

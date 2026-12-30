@@ -1,12 +1,12 @@
 const {test,expect}=require('@playwright/test');
-const {installOrders,openOrderWorkspace,openTicketBill}=require('../fixtures/orders.cjs');
+const {installOrders,openOrderWorkspace,openTicketBill,openFullBill}=require('../fixtures/orders.cjs');
 async function setup(context,page,options={}){
  const f=await installOrders(context,options);
  await openOrderWorkspace(page);
  await page.getByRole('button',{name:'Paneer'}).click();
  await page.getByRole('button',{name:'KOT',exact:true}).click();
  await expect(page.getByText('KOT #1')).toBeVisible();
- await page.getByRole('button',{name:'Bill',exact:true}).click();
+ await openFullBill(page);
  const checkout=page.getByRole('dialog',{name:/Bill/});
  await expect(checkout).toContainText('every KOT as served');
  const orderUrl=page.url();
@@ -17,7 +17,7 @@ async function setup(context,page,options={}){
  await page.getByRole('button',{name:'Show served history'}).click();
  await expect(page.getByRole('region',{name:'Served',exact:true})).toContainText('Paneer');
  await page.goto(orderUrl);
- await page.getByRole('button',{name:'Bill',exact:true}).click();
+ await openFullBill(page);
  await expect(checkout.getByRole('region',{name:'Bill'})).toContainText('CGST');
  await expect(checkout).toContainText('SGST');
  await expect(checkout).toContainText('₹131.26');
@@ -46,7 +46,7 @@ test('lost bill response recovers identical issuance after reload',async({contex
  expect(f.billAttempts).toHaveLength(2);
  expect(f.billAttempts[1].operationId).toEqual(f.billAttempts[0].operationId);
  await page.reload();
- await page.getByRole('button',{name:'Bill',exact:true}).click();
+ await openFullBill(page);
  await expect(page.getByRole('dialog',{name:/Bill/})).toContainText('TEST/000000001');
  expect(f.billAttempts).toHaveLength(2);
 });

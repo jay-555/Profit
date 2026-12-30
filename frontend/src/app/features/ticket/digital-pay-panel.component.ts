@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, ElementRef, inject, input, output } from '@angular/core';
 import { CurrencyPipe } from '@angular/common';
-import { DigitalDesk } from './digital-pay';
+import { DigitalDesk, NOTE_MAX } from './digital-pay';
 
 /**
- * UPI or card collection on the ticket bill dialog: amount (full or part), optional reference, and one Record payment.
+ * UPI, card or Other collection on the ticket bill dialog: amount (full or part), optional tip and reference, and one Record payment.
  * The payment itself is confirmed outside this app.
  */
 @Component({
@@ -30,6 +30,12 @@ import { DigitalDesk } from './digital-pay';
             }
           </div>
         }
+        @if (noteNeeded()) {
+          <label class="dp-ref">What is it?
+            <input data-other-note autocomplete="off" [attr.maxlength]="noteMax" placeholder="Paytm wallet, meal card, voucher" [value]="desk().noteText()" [disabled]="locked()"
+              (input)="desk().note.set($any($event.target).value)" (keydown.enter)="$event.preventDefault(); record.emit()" />
+          </label>
+        }
         <label class="dp-amount">Amount (₹)
           <input data-amount inputmode="decimal" autocomplete="off" [value]="desk().amountText()" [disabled]="locked()"
             (input)="amountTyped($any($event.target).value)" (keydown.enter)="$event.preventDefault(); record.emit()" />
@@ -39,17 +45,25 @@ import { DigitalDesk } from './digital-pay';
         } @else if (desk().balanceAfter(); as left) {
           @if (left > 0) { <p class="dp-left" role="status">Balance after this payment <strong>{{ left / 100 | currency:'INR' }}</strong></p> }
         }
+        @if (tips()) {
+          <label class="dp-ref">Tip (₹, optional)
+            <input data-tip inputmode="decimal" autocomplete="off" maxlength="9" placeholder="No tip" [value]="desk().tipText()" [disabled]="locked()"
+              (input)="desk().tip.set($any($event.target).value)" (keydown.enter)="$event.preventDefault(); record.emit()" />
+          </label>
+          @if (desk().tipMinor() === null) { <p class="dp-short" role="alert">Enter the tip as an amount, such as 50.</p> }
+          @else if (desk().tipMinor() && desk().chargeMinor(); as charge) { <p class="dp-left" role="status">To take with the tip <strong>{{ charge / 100 | currency:'INR' }}</strong></p> }
+        }
         <label class="dp-ref">Reference (optional)
           <input data-reference autocomplete="off" maxlength="200" placeholder="UTR or approval code" [value]="desk().reference()" [disabled]="locked()"
             (input)="desk().reference.set($any($event.target).value)" (keydown.enter)="$event.preventDefault(); record.emit()" />
         </label>
-        <p class="dp-muted">{{ label() }} is confirmed outside this app. Record the amount only after that payment is verified.</p>
+        <p class="dp-muted">{{ noteNeeded() ? 'This payment' : label() }} is confirmed outside this app. Record the amount only after that payment is verified.</p>
       }
       @if (message()) { <p class="dp-note" role="alert">{{ message() }}</p> }
       @if (!canCollect()) { <p class="dp-note">Your role can view this bill but cannot take payment.</p> }
       <label class="dp-check"><input type="checkbox" [checked]="printOnSettle()" (change)="printChange.emit($any($event.target).checked)" /> Print receipt</label>
       <button type="button" class="dp-primary" data-action="record-payment" [disabled]="!ready()" (click)="record.emit()">
-        @if (busy()) { Recording… } @else if (desk().remainingMinor()) { Record payment {{ (desk().amountMinor() ?? desk().remainingMinor()) / 100 | currency:'INR' }} } @else { {{ closeLabel() }} }
+        @if (busy()) { Recording… } @else if (desk().remainingMinor()) { Record payment {{ (desk().chargeMinor() ?? desk().remainingMinor()) / 100 | currency:'INR' }} } @else { {{ closeLabel() }} }
         <kbd>F8</kbd>
       </button>
     } @else { <p class="dp-muted" role="status">Checking payments…</p> }
@@ -86,6 +100,10 @@ export class DigitalPayPanelComponent {
   readonly debit = input(false);
   readonly credit = input(false);
   readonly cardKind = input<'debit_card' | 'credit_card' | null>(null);
+  /** An Other payment has to say what it was. */
+  readonly noteNeeded = input(false);
+  readonly tips = input(false);
+  readonly noteMax = NOTE_MAX;
   readonly record = output<void>();
   readonly pickCard = output<'debit_card' | 'credit_card'>();
   readonly printChange = output<boolean>();

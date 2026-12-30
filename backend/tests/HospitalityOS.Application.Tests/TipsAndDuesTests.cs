@@ -1,4 +1,7 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using HospitalityOS.Application.Billing;
+using HospitalityOS.Infrastructure.Persistence;
 using Xunit;
 
 /// <summary>Billing phase 6: a tip kept from the change, and part of a bill left due against the customer.</summary>
@@ -19,11 +22,58 @@ public sealed class TipsAndDuesTests
     [Theory]
     [InlineData(PaymentMethod.Cash, 70000L, 9000L)]   // tip larger than the change
     [InlineData(PaymentMethod.Cash, 70000L, -1L)]     // negative tip
-    [InlineData(PaymentMethod.Upi, null, 100L)]       // tips are cash only for now
+    [InlineData(PaymentMethod.Upi, null, -1L)]
+    [InlineData(PaymentMethod.Due, null, 100L)]       // nothing is paid now, so nothing can be tipped
     public void ImpossibleTipsAreRefused(PaymentMethod method, long? tender, long tip)
     {
-        var prefs = new PaymentPreferences(true, true, false, false);
+        var prefs = new PaymentPreferences(true, true, false, false, Due: true);
         Assert.Throws<ArgumentException>(() => PaymentCalculator.CalculateSession(62000, 0, method, 62000, tender, prefs, tip));
+    }
+
+    [Theory]
+    [InlineData(PaymentMethod.Upi)]
+    [InlineData(PaymentMethod.DebitCard)]
+    [InlineData(PaymentMethod.CreditCard)]
+    [InlineData(PaymentMethod.Other)]
+    public void ATipOnTopNeverPaysTheBill(PaymentMethod method)
+    {
+        var prefs = new PaymentPreferences(true, true, true, true, Other: true);
+        var paid = PaymentCalculator.CalculateSession(62000, 0, method, 60000, null, prefs, tipMinor: 5000);
+        Assert.Equal((60000L, (long?)null, 0L, 2000L), (paid.AmountMinor, paid.CashTenderedMinor, paid.ChangeMinor, paid.RemainingMinor));
+    }
+
+    [Fact]
+    public void OtherNeedsTheOwnerSwitchAndAShortNote()
+    {
+        Assert.Throws<ArgumentException>(() => PaymentCalculator.CalculateSession(62000, 0, PaymentMethod.Other, 62000, null, CashOnly));
+        RecordPaymentRequest Pay(PaymentMethod method, string? note) => new(Guid.NewGuid(), Guid.NewGuid(), 0, method, 62000, null, Note: note);
+        Assert.True(Pay(PaymentMethod.Other, "Paytm wallet").ValidNote);
+        foreach (var note in new[] { null, "", " ", " Wallet", "a\nb", new string('x', 41) }) Assert.False(Pay(PaymentMethod.Other, note).ValidNote);
+        Assert.True(Pay(PaymentMethod.Upi, null).ValidNote);
+        Assert.False(Pay(PaymentMethod.Upi, "Wallet").ValidNote);
+    }
+
+    /// <summary>A payment sent before an update and repeated after it must still be recognised as the same one.</summary>
+    [Fact]
+    public void PaymentFingerprintsFromBeforeThisUpdateStillMatch()
+    {
+        static string Hash(object value) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value))).ToLowerInvariant();
+        var scope = new BillingScope(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var r = new RecordPaymentRequest(Guid.NewGuid(), Guid.NewGuid(), 3, PaymentMethod.Cash, 62000, 70000);
+        var request = new { r.BillId, r.OperationId, r.ExpectedVersion, r.Method, r.AmountMinor, r.CashTenderedMinor };
+        Assert.Equal(Hash(new { scope, request }), BillingRepository.PaymentHash(scope, r));
+        Assert.Equal(Hash(new { scope, request, tipMinor = 3000L }), BillingRepository.PaymentHash(scope, r with { TipMinor = 3000 }));
+        Assert.NotEqual(BillingRepository.PaymentHash(scope, r with { Note = "Wallet" }), BillingRepository.PaymentHash(scope, r with { Note = "Voucher" }));
+    }
+
+    [Fact]
+    public void ShiftCloseKeepsChargedTipsOutOfTheCashDrawer()
+    {
+        var shift = ShiftCloseCalculator.Calculate([("cash", 50000L), ("credit_card", 30000L), ("other: Voucher", 10000L)], 52000, [], 0, [], true,
+            tips: 2000, chargedTips: new Dictionary<string, long> { ["credit_card"] = 1500 });
+        Assert.Equal((90000L, 52000L, 0L, 2000L), (shift.TenderTotalMinor, shift.CashExpectedMinor, shift.CashVarianceMinor, shift.TipMinor));
+        Assert.Equal(1500L, shift.Tenders.Single(t => t.Method == "credit_card").TipMinor);
+        Assert.Equal(0L, shift.Tenders.Single(t => t.Method == "other: Voucher").TipMinor);
     }
 
     [Fact]

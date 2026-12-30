@@ -117,6 +117,9 @@ public sealed class ItemCancellationIntegrationTests
             Assert.Equal(120m,partial.Ticket.Subtotal);
             Assert.Equal("queued",partial.Ticket.Rounds.Single().KitchenTickets.Single(k=>k.StationName=="Tandoor").Status);
             Assert.Equal(400,(await Cancel(waiter,naanLine.ItemId,3)).StatusCode);
+            // The kitchen screen shows what is left to cook and what was cancelled.
+            var onScreen=Assert.IsType<KotDetail>((await kot.DetailAsync(tenant,outlet,owner,partial.Ticket.Rounds.Single().KitchenTickets.Single(k=>k.StationName=="Tandoor").Id,ct)).Data);
+            Assert.Equal((2,1),(onScreen.Lines.Single().Quantity,onScreen.Lines.Single().CancelledQuantity));
 
             // Once the kitchen starts cooking, the waiter alone cannot cancel; a waiter without the right cannot approve either.
             var hotTicket=partial.Ticket.Rounds.Single().KitchenTickets.Single(k=>k.StationName=="Tandoor");

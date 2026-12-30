@@ -30,11 +30,14 @@ public sealed class BillPaymentsController(IBillPaymentRepository repository,ITe
     {
         if(Scope() is not {} scope)return Forbid();
         if(!Enabled())return Problem(statusCode:503,detail:"Payment recording is disabled.");
-        PaymentMethod? method=input.Method switch {"cash"=>PaymentMethod.Cash,"upi"=>PaymentMethod.Upi,"debit_card"=>PaymentMethod.DebitCard,"credit_card"=>PaymentMethod.CreditCard,_=>null};
+        PaymentMethod? method=input.Method switch {"cash"=>PaymentMethod.Cash,"upi"=>PaymentMethod.Upi,"debit_card"=>PaymentMethod.DebitCard,"credit_card"=>PaymentMethod.CreditCard,"other"=>PaymentMethod.Other,_=>null};
         if(billId==Guid.Empty||input.OperationId==Guid.Empty||input.ExpectedVersion is not long version||version<0||method is null||input.AmountMinor is not long amount||amount<=0||amount>BillingCalculator.MaximumMinor||
            (method==PaymentMethod.Cash?(input.CashTenderedMinor is not long tender||tender<amount||tender>BillingCalculator.MaximumMinor):input.CashTenderedMinor is not null))
             return Problem(statusCode:400,detail:"Provide a valid operation, bill version, payment method, amount and applicable cash tender.");
-        var result=await repository.RecordAsync(scope,new(billId,input.OperationId,version,method.Value,amount,input.CashTenderedMinor),ct);
+        var request=new RecordPaymentRequest(billId,input.OperationId,version,method.Value,amount,input.CashTenderedMinor,input.TipMinor??0,input.Note?.Trim());
+        if(request.TipMinor is <0 or >BillingCalculator.MaximumMinor||!request.ValidNote)
+            return Problem(statusCode:400,detail:"Provide a valid tip, and say in up to 40 characters what an Other payment was.");
+        var result=await repository.RecordAsync(scope,request,ct);
         if(result.Outcome==BillingOutcome.Created) await notifier.BillingAfterCommitAsync(scope.TenantId,scope.OutletId);
         return Result(result);
     }
@@ -50,4 +53,4 @@ public sealed class BillPaymentsController(IBillPaymentRepository repository,ITe
         return StatusCode(status,problem);
     }
 }
-public sealed record PaymentInput(Guid OperationId,long? ExpectedVersion,string? Method,long? AmountMinor,long? CashTenderedMinor);
+public sealed record PaymentInput(Guid OperationId,long? ExpectedVersion,string? Method,long? AmountMinor,long? CashTenderedMinor,long? TipMinor=null,string? Note=null);

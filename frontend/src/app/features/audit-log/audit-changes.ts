@@ -14,7 +14,7 @@ const FIELDS: Record<string, string> = {
   cashier_discount_cap_minor: 'Largest cashier discount amount', bill_dues_enabled: 'Pay later allowed',
   loyalty_enabled: 'Loyalty points', loyalty_spend_per_point_minor: 'Spend for one point', loyalty_point_value_minor: 'Value of one point',
   loyalty_min_redeem_points: 'Fewest points to use', loyalty_max_redeem_bps: 'Most of a bill paid with points',
-  payment_cash: 'Cash', payment_upi: 'UPI', payment_debit_card: 'Debit card', payment_credit_card: 'Credit card', Upi: 'UPI',
+  payment_cash: 'Cash', payment_upi: 'UPI', payment_debit_card: 'Debit card', payment_credit_card: 'Credit card', payment_other: 'Other payments', Upi: 'UPI',
   Online: 'Online payments', Inherit: 'Same as the restaurant', Payee: 'Pays to', merchant: 'Account ID',
   receipt_paper_width: 'Paper width (mm)', receipt_show_gstin: 'Show GST number', receipt_show_fssai: 'Show FSSAI number'
 };

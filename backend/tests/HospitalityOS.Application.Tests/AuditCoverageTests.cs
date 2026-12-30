@@ -47,7 +47,7 @@ public sealed class AuditCoverageTests
         "DiningSetup.DeleteTable", "DiningSetup.AddTables", "TableQr.SetEnabled", "TableQr.ReplaceCode",
         // Money: a discount, a due or a correction, not an ordinary bill or payment
         "CheckoutBilling.Issue", "SessionCheckout.Issue", "SessionCheckout.Split", "SessionCheckout.UndoSplit", "BillPayments.Record",
-        "SessionCashSettle.Settle", "Dues.Collect", "FinancialCorrection.Submit", "FinancialCorrection.Approve", "PaymentActivity.Execute", "PaymentAttempts.Reject",
+        "SessionCashSettle.Settle", "SessionComplimentary.Make", "SalesReturn.Make", "Dues.Collect", "FinancialCorrection.Submit", "FinancialCorrection.Approve", "PaymentActivity.Execute", "PaymentAttempts.Reject",
         "BillReceipt.Reprinted",
         // Orders
         "Orders.Cancel", "DiningTicket.CancelItem", "DiningTicket.Reprint", "KotPrint.Print", "LiveTables.Merge", "LiveTables.Transfer",
@@ -67,7 +67,7 @@ public sealed class AuditCoverageTests
     /// <summary>Everyday steps that would only bury the entries that matter.</summary>
     private static readonly string[] Routine =
     [
-        "BillingPreview.Preview", "CheckoutBilling.Preview", "SessionCheckout.Preview", "CashfreeOAuth.Connect",
+        "BillingPreview.Preview", "BillQuote.Quote", "CheckoutBilling.Preview", "SessionCheckout.Preview", "CashfreeOAuth.Connect",
         "CashfreeOnboarding.CreateLink", "ChannelOrders.Accept", "ChannelOrders.Map", "ChannelOrders.Ready",
         "ChannelOrders.Simulate", "DiningTicket.OpenAndSend", "DiningTicket.SendDraft", "DiningTicket.SendRound",
         "DiningTicket.SetGuests", "DiningTicket.SetWaiter", "GuestOrders.Accept", "Kot.Dispatch", "Kot.Start", "Kot.Ready",

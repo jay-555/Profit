@@ -11,13 +11,14 @@ public sealed record SessionPreviewRequest(Guid RequestId, string ExpectedRevisi
 public sealed record SessionIssueRequest(Guid RequestId, Guid OperationId, string PreviewFingerprint, SessionDiscount? Discount = null, string? CouponCode = null,
     Guid? CustomerTagId = null, long? RedeemPoints = null);
 public sealed record SessionBillLine(Guid OrderId, BillLineSnapshot Line);
-/// <summary>PointsUsed is kept on the bill. PointsOffer is only on a preview: what this customer could use on it.</summary>
+/// <summary>PointsUsed is kept on the bill. PointsOffer is only on a preview: what this customer could use on it. Complimentary is the reason code of a free bill.</summary>
 public sealed record SessionInvoice(Guid SessionId, Guid RequestId, string Revision, string Currency,
     string CalculationVersion, IReadOnlyList<CoveredOrder> Coverage, IReadOnlyList<SessionBillLine> Lines,
     BillTotals Totals, string PreviewFingerprint, Guid? BillId = null, string? BillNumber = null,
     Guid? IssuedBy = null, DateTimeOffset? IssuedAt = null, SessionDiscount? Discount = null, string? CouponCode = null,
     Guid? CustomerTagId = null, string? CustomerTagName = null, long? PointsUsed = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] PointsOffer? PointsOffer = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] PointsOffer? PointsOffer = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Complimentary = null);
 
 public sealed record SessionSplitRequest(Guid OperationId, string Kind, int Count,
     Guid? RequestId = null, string? ExpectedRevision = null, Guid? BillId = null,

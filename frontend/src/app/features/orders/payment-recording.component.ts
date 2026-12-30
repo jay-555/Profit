@@ -22,6 +22,7 @@ interface Attempt {
   cashTenderedMinor: number | null;
 }
 export interface Payment {
+  note?: string | null;
   tipMinor?: number;
   id: string;
   billId: string;
@@ -135,6 +136,8 @@ export function validLedger(l: Ledger, id: string, total: number): boolean {
     new Set(l.payments.map(p => p.id)).size === l.payments.length && consistentPayments(l) &&
     ((l.status === 'issued' && l.paidMinor === 0 && !l.payments.length) ||
       (l.status === 'paid' && l.remainingMinor === 0 && l.paidMinor > 0) ||
+      // A free bill is paid without a payment.
+      (l.status === 'paid' && l.totalMinor === 0 && l.version === 1 && !l.payments.length) ||
       (l.status === 'partially_paid' && l.paidMinor > 0 && l.remainingMinor > 0));
 }
 

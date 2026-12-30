@@ -1,0 +1,71 @@
+/* One row of order details: table, customer, guests and the order note, in equal cells. */
+.tk-details { display: flex; align-items: stretch; gap: 0; border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden; }
+.tk-details:empty { display: none; }
+.tk-details > * , .tk-details ::ng-deep .tc-chip { flex: 1 1 0; min-width: 0; min-height: 52px; }
+.tk-details > * + * { border-left: 1px solid var(--border-hairline, #E3E5EE); }
+.tk-details .tk-cust { flex-grow: 1.6; display: flex; }
+/* Staff without customer access get no button, and no empty cell. */
+:host ::ng-deep .tk-details .tk-cust:not(:has(.tc-chip)) { display: none; }
+.tk-tool { position: relative; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 6px; background: #fff; color: var(--ink-primary); font-size: .8rem; font-weight: 600; text-align: center; text-decoration: none; overflow-wrap: anywhere; cursor: pointer; }
+.tk-tool.on { background: var(--accent-tint, #ECECFA); color: var(--accent-ink, #2C2E80); }
+/* The real list sits invisibly over its cell, so a tap anywhere on it opens the tables. */
+.tk-pick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font: inherit; cursor: pointer; }
+.tk-pick:focus-within { outline: 2px solid var(--accent-primary, #3B3FB0); outline-offset: -2px; }
+.tk-details ::ng-deep .tc-chip { width: 100%; max-width: none; justify-content: center; flex-wrap: wrap; gap: 2px 6px; padding: 2px 6px; border: 0; border-radius: 0; font-size: .8rem; font-weight: 600; }
+.tk-details .tk-guests { flex-grow: 1.4; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 4px; padding: 2px; font-size: .8rem; font-weight: 600; }
+.tk-details .tk-guests > span { flex: 1 0 100%; text-align: center; line-height: 1.1; }
+.tk-details .tk-guests button { min-width: 28px; min-height: 30px; padding: 0; }
+.tk-details ::ng-deep .tc-chip.on { flex-wrap: nowrap; white-space: nowrap; }
+.tk-details ::ng-deep .tc-chip.on > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The note for the whole order is the same pen the dishes have, so the customer's name fits beside it. */
+.tk-details .tk-order-note-btn { flex: 0 0 44px; width: 44px; height: auto; padding: 0; border: 0; border-radius: 0; font-size: 1rem; }
+.tk-details > * + .tk-order-note-btn { border-left: 1px solid var(--border-hairline, #E3E5EE); }
+.tk-details .tk-order-note-btn.on { background: var(--accent-tint, #ECECFA); }
+.tk-details .tk-order-note-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* The same header row, whether it sits in the page or up in the desk header. */
+.tk-head.in-desk { flex-wrap: nowrap; min-width: 0; gap: 8px; }
+.tk-head.in-desk .tk-title { flex: 1 1 auto; min-width: 7.5rem; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+.tk-head.in-desk .tk-title span { overflow: hidden; text-overflow: ellipsis; }
+.tk-head.in-desk > * { white-space: nowrap; }
+/* Room for every button beside the outlet and the bell: "No waiter" says enough on its own, and Refresh is an icon. */
+.tk-head.in-desk .tk-waiter-word { display: none; }
+.tk-head.in-desk .tk-waiter-select { max-width: 7.5rem; }
+.tk-head.in-desk .tk-held, .tk-head.in-desk .tk-new { padding-inline: 10px; }
+.tk-head.in-desk .tk-refresh { min-width: 40px; padding: 0 8px; font-size: 1.2rem; }
+@media (max-width: 1200px) {
+  .tk-head.in-desk { gap: 4px; }
+  .tk-head.in-desk .tk-held, .tk-head.in-desk .tk-new { padding-inline: 7px; }
+  .tk-head.in-desk .tk-waiter-select { max-width: 6.5rem; }
+}
+a.tk-held, .tk-new { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; text-decoration: none; }
+.tk-new { padding: 0 14px; border: 1px solid var(--accent-primary, #3B3FB0); border-radius: 10px; background: var(--accent-primary, #3B3FB0); color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+.tk-new:disabled { opacity: .5; cursor: not-allowed; }
+
+.tk-waiting { margin: -2px 0 0; font-size: .85rem; }
+.tk-actions .tk-settle-main { flex: 2; min-height: 52px; font-size: 1.05rem; }
+
+/* Beside the dishes, the whole panel fits the screen: only the dishes scroll, and nothing else may be squeezed. */
+.tk-scroll { display: flex; flex-direction: column; gap: 10px; }
+.tk-ticket > * { flex: none; }
+@media (min-width: 900px) {
+  .tk-ticket { max-height: calc(100dvh - 104px); overflow-y: auto; gap: 6px; padding: 8px 10px; }
+  .tk-ticket > app-send-queue-list:empty { display: none; }
+  .tk-ticket > .tk-scroll { flex: 0 1 auto; min-height: 110px; overflow-y: auto; }
+  .tk-type { padding: 2px; }
+  .tk-type button { min-height: 32px; font-size: .9rem; }
+  .tk-details > *, .tk-details ::ng-deep .tc-chip { min-height: 38px; }
+  .tk-section-head .tk-quiet { min-height: 28px; }
+  .tk-lines { gap: 4px; }
+  .tk-lines .tk-line { padding: 3px 0 5px; }
+  .tk-lines .tk-note-icon.tk-name { min-height: 32px; }
+  .tk-lines .tk-stepper button, .tk-lines .tk-qty { height: 32px; }
+  .tk-foot { gap: 6px; padding-top: 6px; }
+  .tk-foot .tk-actions button, .tk-foot .tk-bill { min-height: 42px; }
+  @container (min-width: 400px) {
+    .tk-details .tk-cust { flex-grow: 2.2; }
+    .tk-details .tk-guests { flex: none; flex-wrap: nowrap; padding: 2px 8px; }
+    .tk-details .tk-guests > span { flex: none; margin-right: 2px; }
+    .tk-details .tk-guests button { min-width: 26px; min-height: 28px; }
+  }
+}

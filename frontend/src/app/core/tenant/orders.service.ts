@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { environment } from '../../../environments/environment';
-import { ActiveBillPage, CouponOffer, OpenBillMatch, TakeawayOpenReceipt, VisitContext } from '../models/order.models';
+import { ActiveBillPage, CouponOffer, OpenBillMatch, OrderQuote, TakeawayOpenReceipt, VisitContext } from '../models/order.models';
 import { OrderAuditPage, SessionOrderSummary, CustomizeOrderItem, AddOrderItem, OrderDetails, OrderHeader, OrderPage, OrderScope, UpdateOrderItem, FirstOrderItem, FirstOrderItemReceipt, OrderRoundReceipt, SendOrderRound } from '../models/order.models';
 import { DiningCustomer } from './live-tables.service';
 
@@ -22,6 +22,9 @@ export class OrdersService {
       ...this.options(scope),
       params: {query,paymentDue,...(cursor ? {cursor} : {})}
     });
+  }
+  quote(scope: OrderScope, sessionId: string) {
+    return this.http.post<OrderQuote>(environment.apiBaseUrl+'/tenants/current/billing/quote',{sessionId,lines:[]},this.options(scope));
   }
   openBillByPhone(scope: OrderScope, phone: string) {
     return this.http.get<{match: OpenBillMatch | null}>(this.url+'/active-bills/open-by-phone',{

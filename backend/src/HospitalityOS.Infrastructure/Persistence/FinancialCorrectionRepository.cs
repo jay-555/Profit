@@ -76,6 +76,12 @@ public sealed class FinancialCorrectionRepository(IConfiguration configuration) 
                 if (!await reader.ReadAsync(ct)) return new CorrectionResult(404, Error: "item_not_found");
                 source = reader.GetInt64(0);
                 used = reader.GetInt64(1);
+                await reader.CloseAsync();
+                if (await ReturnedAsync(c, tx, tenant, outlet, """
+                    EXISTS(SELECT FROM public.restaurant_sales_return_lines x JOIN public.restaurant_bill_lines l ON l.id=x.bill_line_id
+                      WHERE l.bill_id=@bill AND l.order_item_id=@item AND l.tenant_id=@tenant AND l.outlet_id=@outlet)
+                    """, ct, ("bill", billId), ("item", orderItemId!.Value)))
+                    return new CorrectionResult(409, Error: "item_returned");
             }
             if (!CorrectionPolicy.WithinSource(source, used, amountMinor)) return new CorrectionResult(409, Error: "amount_exceeds_source");
             var id = Guid.NewGuid();
@@ -131,6 +137,15 @@ public sealed class FinancialCorrectionRepository(IConfiguration configuration) 
         catch (LiveDiningAccessException) { return new(403, Error: "You do not have permission for this correction."); }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable) { return new(503, Error: "Billing schema unavailable."); }
         catch (NpgsqlException) { return new(503, Error: "Billing schema unavailable."); }
+    }
+
+    /// <summary>Asks a question about sales returns. False on a database without sales_returns.sql.</summary>
+    internal static async Task<bool> ReturnedAsync(NpgsqlConnection c, NpgsqlTransaction tx, Guid tenant, Guid outlet, string question, CancellationToken ct, params (string Name, object Value)[] extra)
+    {
+        await using (var ready = Sql(c, tx, tenant, outlet, "SELECT to_regclass('public.restaurant_sales_return_refunds') IS NOT NULL"))
+            if (await ready.ExecuteScalarAsync(ct) is not true) return false;
+        await using var cmd = Sql(c, tx, tenant, outlet, "SELECT " + question, extra);
+        return await cmd.ExecuteScalarAsync(ct) is true;
     }
 
     private static NpgsqlCommand Sql(NpgsqlConnection c, NpgsqlTransaction tx, Guid tenant, Guid outlet, string sql, params (string Name, object Value)[] extra)

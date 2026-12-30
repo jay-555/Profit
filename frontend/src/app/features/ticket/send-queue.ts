@@ -71,6 +71,8 @@ export class SendQueue {
   readonly sendingId = signal<string | null>(null);
   /** Goes up by one each time a queued send reaches the kitchen, so open screens know to refresh. */
   readonly delivered = signal(0);
+  /** Where the last queued send landed. The first KOT on a free table opens it, so the screen can follow. */
+  readonly landed = signal<{ table: string; session: string } | null>(null);
   /** Set when the server said the login has ended, so staff know why nothing is going out. */
   readonly signInNeeded = signal(false);
   /** What the browser says about the connection, as a signal so screens redraw when it changes. */
@@ -143,9 +145,10 @@ export class SendQueue {
         this.sendingId.set(entry.id);
         try {
           const body = sendBody(entry.cart, entry.id, entry.print);
-          await firstValueFrom(entry.session ? this.api.sendRound(scope, entry.session, body) : this.api.sendRoundToTable(scope, entry.table, body));
+          const res = await firstValueFrom(entry.session ? this.api.sendRound(scope, entry.session, body) : this.api.sendRoundToTable(scope, entry.table, body));
           this.save(this.entries().filter(e => e.id !== entry.id));
           this.signInNeeded.set(false);
+          this.landed.set({ table: entry.table, session: res.body?.ticket?.sessionId ?? entry.session });
           this.delivered.update(n => n + 1);
         } catch (e) {
           if (e instanceof HttpErrorResponse && e.status === 401) { this.signInNeeded.set(true); break; }

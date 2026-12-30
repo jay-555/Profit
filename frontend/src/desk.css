@@ -1654,6 +1654,17 @@ html {
 
 /* Restaurant desk only: keep the platform admin shell unchanged. */
 .restaurant-shell .desk-header-side { flex: 1 1 0; }
+/* A page may put its title and buttons here (appInDeskHeader), in place of the restaurant name. */
+.restaurant-shell .desk-page-slot { display: flex; flex: 1 1 0; min-width: 0; align-items: center; }
+.restaurant-shell .desk-page-slot > * { flex: 1 1 auto; }
+.restaurant-shell .desk-page-slot:empty { display: none; }
+.restaurant-shell .desk-header:has(.desk-page-slot:not(:empty)) .desk-header-side { flex: 0 0 auto; }
+.restaurant-shell .desk-header:has(.desk-page-slot:not(:empty)) .desk-header-side strong { display: none; }
+/* With a page's buttons up there, a smaller screen keeps the account to its initial. */
+@media (max-width: 1365px) {
+  .restaurant-shell .desk-header:has(.desk-page-slot:not(:empty)) .desk-role-copy { display: none; }
+  .restaurant-shell .desk-header:has(.desk-page-slot:not(:empty)) app-outlet-context-selector select { max-width: 150px; min-width: 0; }
+}
 .restaurant-shell .desk-account { flex: 0 0 auto; min-width: 0; max-width: 45%; }
 .restaurant-shell .desk-control { max-width: 100%; }
 .restaurant-shell .desk-role-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

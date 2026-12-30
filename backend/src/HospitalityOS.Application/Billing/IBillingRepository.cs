@@ -27,14 +27,14 @@ public sealed record IssuedBill(Guid Id, Guid? OrderId, long? OrderVersion, stri
     string Currency, string Status, long Version, string CalculationVersion,
     BillTotals Totals, IReadOnlyList<BillLineSnapshot> Lines, Guid IssuedBy, DateTimeOffset IssuedAt,
     Guid? SessionId = null, IReadOnlyList<CoveredOrder>? Coverage = null, string? CouponCode = null,
-    string? CustomerTagName = null, long? PointsUsed = null);
+    string? CustomerTagName = null, long? PointsUsed = null, string? Complimentary = null);
 public sealed record BillAuditEvent(long Version, string EventType, Guid ActorId, DateTimeOffset OccurredAt);
 public sealed record BillAuditPage(IReadOnlyList<BillAuditEvent> Events, int Offset, int Limit, bool HasMore);
 public enum BillingOutcome { Success, Created, Invalid, Forbidden, NotFound, Conflict, Unavailable }
 public sealed record BillingResult<T>(BillingOutcome Outcome, T? Data = default, string? ErrorCode = null) where T : class;
 
 /// <summary>A bill in invoice history. CustomerPhone is masked to its last four digits.</summary>
-public sealed record HistoricalBill(Guid Id,Guid? OrderId,string BillNumber,string Currency,string Status,long TotalMinor,DateTimeOffset IssuedAt,string OrderStatus,bool SessionClosed,Guid? SessionId=null,string? CustomerName=null,string? CustomerPhone=null);
+public sealed record HistoricalBill(Guid Id,Guid? OrderId,string BillNumber,string Currency,string Status,long TotalMinor,DateTimeOffset IssuedAt,string OrderStatus,bool SessionClosed,Guid? SessionId=null,string? CustomerName=null,string? CustomerPhone=null,bool Complimentary=false,bool Replaced=false);
 public sealed record HistoricalBillPage(IReadOnlyList<HistoricalBill> Bills,int Offset,int Limit,bool HasMore);
 
 public interface IBillingRepository

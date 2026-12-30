@@ -263,7 +263,7 @@ public sealed class OrderTransactionIntegrationTests
             await Assert.ThrowsAsync<LiveDiningAccessException>(()=>orders.CancelAsync(tenant,outlet,Guid.NewGuid(),emptyDraft,0,"Unauthorized",ct));
             Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,emptyDraft,0,"  Closure test  ",ct)).StatusCode);
             Assert.Equal(204,(await Close(cancellationTable,cancellationRow.Version)).StatusCode);
-            Assert.Equal("cleaning",(await Row(cancellationTable)).Status);
+            Assert.Equal("available",(await Row(cancellationTable)).Status);
             var audit=Assert.IsType<OrderAuditPage>((await orders.EventsAsync(tenant,outlet,actor,emptyDraft,0,1,ct)).Data);
             Assert.True(audit.HasMore);
             Assert.Equal("created",Assert.Single(audit.Events).EventType);

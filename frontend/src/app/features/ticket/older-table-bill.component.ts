@@ -31,7 +31,7 @@ const LABEL: Record<string, string> = { draft: 'Not sent', confirmed: 'To bill',
       <div class="ot-list" role="group" aria-label="KOTs on this table">
         @for (o of orders(); track o.id) {
           <button type="button" class="ot-btn" [attr.data-order]="o.id" [attr.aria-pressed]="o.id === selectedId()" (click)="select(o.id)">
-            {{ $index + 1 }} · {{ label(o.status) }}
+            {{ name(o) }} · {{ label(o.status) }}
           </button>
         }
       </div>
@@ -106,6 +106,9 @@ export class OlderTableBillComponent implements OnInit {
   readonly canComplete = computed(() => this.permissions.hasAllPermissions(['billing:checkout', 'payments:collect', 'orders:update']));
 
   can(permission: Parameters<PermissionService['hasPermission']>[0]) { return this.permissions.hasPermission(permission); }
+  /** The numbers printed on the KOTs. Filled when the table is read. */
+  private readonly numbers = new Map<string, number>();
+  name(order: OrderHeader) { return order.status === 'draft' ? 'New items' : `KOT ${this.numbers.get(order.id)}`; }
   label(status: string) { return LABEL[status] ?? status; }
 
   /** Resolves when the first read of the table's KOTs has finished. */
@@ -122,6 +125,10 @@ export class OlderTableBillComponent implements OnInit {
         all.push(...page.orders);
         more = page.hasMore && page.orders.length > 0;
       }
+      // The server lists the newest first. Staff bill from the first KOT, and a cancelled one keeps its number.
+      all.reverse();
+      this.numbers.clear();
+      for (const o of all) if (o.status !== 'draft') this.numbers.set(o.id, this.numbers.size + 1);
       this.orders.set(all.filter(o => o.status !== 'cancelled'));
       this.pickNext();
     } catch {

@@ -33,12 +33,12 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
             var settledBillCount = 0;
             long settledBillTotal = 0, settledRounding = 0, discountMinor = 0;
             var discountedBillCount = 0;
-            await using (var cmd = Sql(c, tx, tenant, outlet, """
+            await using (var cmd = Sql(c, tx, tenant, outlet, $"""
                 SELECT COUNT(*)::int,
                        COALESCE(SUM(total_minor), 0)::bigint,
                        COALESCE(SUM(rounding_minor), 0)::bigint,
-                       COALESCE(SUM(discount_minor), 0)::bigint,
-                       COUNT(*) FILTER (WHERE discount_minor > 0)::int
+                       COALESCE(SUM(discount_minor) FILTER (WHERE NOT {BillingRepository.ComplimentarySql}), 0)::bigint,
+                       COUNT(*) FILTER (WHERE discount_minor > 0 AND NOT {BillingRepository.ComplimentarySql})::int
                 FROM public.restaurant_bills
                 WHERE tenant_id=@tenant AND outlet_id=@outlet AND status='paid'
                   AND superseded_at IS NULL
@@ -197,16 +197,50 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
                 duesReady = false;
             }
 
+            SalesReturnSummary? returns = null;
+            await using (var ready = Sql(c, tx, tenant, outlet, "SELECT to_regclass('public.restaurant_sales_return_refunds') IS NOT NULL"))
+                if (await ready.ExecuteScalarAsync(ct) is true) returns = new(0, 0, 0, 0, 0, []);
+            if (returns is not null)
+            {
+                await using (var cmd = Sql(c, tx, tenant, outlet, """
+                    SELECT COUNT(*)::int, COALESCE(SUM(taxable_minor), 0)::bigint, COALESCE(SUM(tax_minor), 0)::bigint,
+                           COALESCE(SUM(rounding_minor), 0)::bigint, COALESCE(SUM(total_minor), 0)::bigint
+                    FROM public.restaurant_sales_returns
+                    WHERE tenant_id=@tenant AND outlet_id=@outlet AND created_at>=@start AND created_at<@end
+                    """, ("start", start), ("end", end)))
+                await using (var reader = await cmd.ExecuteReaderAsync(ct))
+                    if (await reader.ReadAsync(ct))
+                        returns = new(reader.GetInt32(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4), []);
+                var byRate = new List<GstRateRow>();
+                await using (var cmd = Sql(c, tx, tenant, outlet, """
+                    SELECT t.rate, SUM(l.taxable_minor)::bigint, SUM(t.cgst)::bigint, SUM(t.sgst)::bigint, SUM(t.igst)::bigint, SUM(l.tax_minor)::bigint
+                    FROM public.restaurant_sales_return_lines l JOIN public.restaurant_sales_returns r ON r.id=l.return_id
+                    CROSS JOIN LATERAL (
+                      SELECT COALESCE(SUM((x->>'RateBps')::int), 0)::int AS rate,
+                             COALESCE(SUM((x->>'AmountMinor')::bigint) FILTER (WHERE x->>'Code'='CGST'), 0) AS cgst,
+                             COALESCE(SUM((x->>'AmountMinor')::bigint) FILTER (WHERE x->>'Code'='SGST'), 0) AS sgst,
+                             COALESCE(SUM((x->>'AmountMinor')::bigint) FILTER (WHERE x->>'Code'='IGST'), 0) AS igst
+                      FROM jsonb_array_elements(l.tax_components) x) t
+                    WHERE r.tenant_id=@tenant AND r.outlet_id=@outlet AND r.created_at>=@start AND r.created_at<@end
+                    GROUP BY 1 ORDER BY 1
+                    """, ("start", start), ("end", end)))
+                await using (var reader = await cmd.ExecuteReaderAsync(ct))
+                    while (await reader.ReadAsync(ct))
+                        byRate.Add(new(reader.GetInt32(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4), reader.GetInt64(5)));
+                returns = returns with { Gst = byRate };
+            }
+
             var corrections = new List<CorrectionKindRow>();
             var correctionsReady = true;
             await tx.SaveAsync("sales_corrections", ct);
             try
             {
-                await using (var cmd = Sql(c, tx, tenant, outlet, """
+                await using (var cmd = Sql(c, tx, tenant, outlet, $"""
                     SELECT kind, COUNT(*)::int, COALESCE(SUM(amount_minor), 0)::bigint
                     FROM public.restaurant_financial_corrections
                     WHERE tenant_id=@tenant AND outlet_id=@outlet AND status='approved'
                       AND approved_at>=@start AND approved_at<@end
+                      {(returns is null ? "" : BillingRepository.NotASalesReturnSql)}
                     GROUP BY kind
                     """, ("start", start), ("end", end)))
                 await using (var reader = await cmd.ExecuteReaderAsync(ct))
@@ -300,6 +334,18 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
             await using (var reader = await cmd.ExecuteReaderAsync(ct))
                 if (await reader.ReadAsync(ct)) (pointsCount, pointsMinor) = (reader.GetInt32(0), reader.GetInt64(1));
 
+            var freeBills = new List<FreeBillRow>();
+            await using (var cmd = Sql(c, tx, tenant, outlet, $"""
+                SELECT policy_snapshot->'SessionInvoice'->>'Complimentary', COUNT(*)::int, COALESCE(SUM(subtotal_minor), 0)::bigint
+                FROM public.restaurant_bills
+                WHERE tenant_id=@tenant AND outlet_id=@outlet AND status='paid'
+                  AND superseded_at IS NULL AND {BillingRepository.ComplimentarySql}
+                  AND issued_at>=@start AND issued_at<@end
+                GROUP BY 1
+                """, ("start", start), ("end", end)))
+            await using (var reader = await cmd.ExecuteReaderAsync(ct))
+                while (await reader.ReadAsync(ct)) freeBills.Add(new(reader.GetString(0), reader.GetInt32(1), reader.GetInt64(2)));
+
             await tx.CommitAsync(ct);
             var report = SalesReportCalculator.Assemble(
                 from, to, outlet,
@@ -307,7 +353,7 @@ public sealed class SalesReportsRepository(IConfiguration configuration) : ISale
                 issuedBillCount, issuedTaxable, issuedTax, issuedRounding, issuedTotal,
                 discountMinor, discountedBillCount,
                 items, categories, gst, payments,
-                dueCollectedMinor, dueCollectedCount, corrections, correctionsReady, duesReady, waiters, channels, tagDiscounts, pointsCount, pointsMinor);
+                dueCollectedMinor, dueCollectedCount, corrections, correctionsReady, duesReady, waiters, channels, tagDiscounts, pointsCount, pointsMinor, freeBills, returns);
             return new(200, report);
         }
         catch (LiveDiningAccessException)

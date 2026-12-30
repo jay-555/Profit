@@ -3,7 +3,7 @@
 BEGIN;
 ALTER TABLE public.restaurant_bill_payments DROP CONSTRAINT bill_payment_method_check,
  ADD CONSTRAINT bill_payment_method_check CHECK(method IN
- ('cash','upi','debit_card','credit_card','due','bank_transfer','card','netbanking','wallet','other_gateway'));
+ ('cash','upi','debit_card','credit_card','due','bank_transfer','card','netbanking','wallet','other_gateway','other'));
 
 CREATE TABLE public.outlet_payment_preferences (
  tenant_id uuid NOT NULL REFERENCES public.tenants, outlet_id uuid NOT NULL REFERENCES public.outlets,

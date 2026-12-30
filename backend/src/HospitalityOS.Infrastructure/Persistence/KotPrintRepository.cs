@@ -24,7 +24,7 @@ public sealed class KotPrintRepository(IConfiguration configuration) : IKotPrint
                   (SELECT count(*) FROM public.restaurant_orders x WHERE x.session_id=o.session_id AND x.tenant_id=o.tenant_id AND x.outlet_id=o.outlet_id
                      AND x.status<>'draft' AND (x.created_at,x.id)<=(o.created_at,o.id))::int,
                   coalesce(
-                    (SELECT string_agg(DISTINCT d.label,', ') FROM public.dining_session_table_assignments a JOIN public.dining_tables d ON d.id=a.table_id WHERE a.session_id=o.session_id),
+                    (SELECT string_agg(DISTINCT d.label,', ') FROM public.dining_session_table_assignments a JOIN public.dining_tables d ON d.id=a.table_id WHERE a.session_id=o.session_id AND (a.released_at IS NULL OR a.released_at=s.closed_at)),
                     CASE WHEN to_jsonb(s)->>'service_mode'='delivery' THEN
                       'Delivery '||COALESCE(to_jsonb(s)->>'token_number','')
                       || CASE WHEN COALESCE((to_jsonb(tn)->>'receipt_show_customer')::boolean,true) AND rc.display_name IS NOT NULL THEN ' · '||rc.display_name ELSE '' END
@@ -57,18 +57,21 @@ public sealed class KotPrintRepository(IConfiguration configuration) : IKotPrint
             foreach (var h in heads)
             {
                 var lines = new List<SlipLine>();
-                // A cancelled slip lists what was cancelled by that very action; a kitchen slip lists what is on the ticket.
+                // A cancelled slip lists what was cancelled by that very action; a kitchen slip lists what was still
+                // to be cooked when it was asked for. Later cancels have their own slip, so counting them here too would take them off twice.
                 var sql = h.Kind == "cancelled"
                     ? """
                       SELECT x.quantity,i.item_name,i.variant_name,x.note,'[]'::text
                       FROM public.restaurant_order_item_cancellations x JOIN public.restaurant_order_items i ON i.id=x.order_item_id
                       WHERE x.tenant_id=@tenant AND x.outlet_id=@outlet AND x.operation_id=@operation ORDER BY x.created_at,x.id
                       """
-                    : """
-                      SELECT quantity,item_name,variant_name,notes,modifiers::text
-                      FROM public.restaurant_kot_lines WHERE tenant_id=@tenant AND outlet_id=@outlet AND ticket_id=@ticket ORDER BY item_name,id
+                    : $"""
+                      SELECT q.quantity,q.item_name,q.variant_name,q.notes,q.modifiers::text
+                      FROM (SELECT l.id,l.quantity-{KotRepository.CancelledBefore("x.created_at<=@at")} AS quantity,l.item_name,l.variant_name,l.notes,l.modifiers
+                            FROM public.restaurant_kot_lines l WHERE l.tenant_id=@tenant AND l.outlet_id=@outlet AND l.ticket_id=@ticket) q
+                      WHERE q.quantity>0 ORDER BY q.item_name,q.id
                       """;
-                await using var cmd = Sql(c, tx, tenant, outlet, sql, ("ticket", h.Ticket), ("operation", h.Operation));
+                await using var cmd = Sql(c, tx, tenant, outlet, sql, ("ticket", h.Ticket), ("operation", h.Operation), ("at", h.At));
                 await using var rd = await cmd.ExecuteReaderAsync(ct);
                 while (await rd.ReadAsync(ct))
                     lines.Add(new(rd.GetInt32(0), rd.GetString(1), rd.IsDBNull(2) ? null : rd.GetString(2), rd.IsDBNull(3) ? null : rd.GetString(3), Modifiers(rd.GetString(4))));

@@ -48,7 +48,7 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
       <button type="button" class="tc-chip" [class.on]="!!customer()" [class.needed]="needed()" [disabled]="locked() && !customer()"
         (click)="openSheet()" [attr.aria-label]="chipLabel()">
         @if (customer(); as c) {
-          <span class="tc-name">{{ c.name || 'Customer' }}</span><span class="tc-phone">{{ masked(c.phone) }}</span>
+          <span class="tc-name">{{ c.name || masked(c.phone) }}</span>
           @if (flags().allergyNote || hasAllergyTag()) { <span class="tc-tag" data-kind="allergy">Allergy</span> }
           @for (t of chipTags(); track t.name) { <span class="tc-tag" [attr.data-kind]="t.kind">{{ t.name }}</span> }
         } @else {
@@ -104,33 +104,29 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
               </div>
               @if (foundFlags().allergyNote) { <p class="tc-allergy" role="note">Allergy: {{ foundFlags().allergyNote }}</p> }
             }
-            @case ('new') {
-              <p class="tc-muted">New customer.</p>
-              <label class="tc-field">Name (optional)
-                <input autocomplete="off" maxlength="120" [value]="name()" [disabled]="busy()" (input)="name.set($any($event.target).value)" />
-              </label>
-            }
+            @case ('new') { <p class="tc-muted">New customer. Save adds them to your customer list.</p> }
+          }
+          @if (!foundMatch()?.name) {
+            <label class="tc-field">Name (optional)
+              <input name="customerName" autocomplete="off" maxlength="120" [value]="name()" [disabled]="busy()" (input)="name.set($any($event.target).value)" />
+            </label>
           }
         }
         @if (error()) { <p class="tc-error" role="alert">{{ error() }}</p> }
       </div>
-      <div modal-actions class="tc-actions">
+      <div modal-actions>
         @if (customer() && !changing()) {
           @if (editingBusiness()) {
             <!-- The GST form has its own Save and Cancel. -->
           } @else if (!locked() && canManage()) {
-            <button type="button" [disabled]="busy()" (click)="remove()">Remove</button>
-            <button type="button" class="tc-primary" [disabled]="busy()" (click)="startChange()">Change</button>
+            <button type="button" class="ui-button" [disabled]="busy()" (click)="remove()">Remove</button>
+            <button type="button" class="book-primary" [disabled]="busy()" (click)="startChange()">Change</button>
           } @else {
-            <button type="button" (click)="closeSheet()">Close</button>
+            <button type="button" class="ui-button" (click)="closeSheet()">Close</button>
           }
         } @else {
-          <button type="button" [disabled]="busy()" (click)="closeSheet()">Cancel</button>
-          @if (lookup().state === 'found' || lookup().state === 'new') {
-            <button type="button" class="tc-primary" [disabled]="busy() || !normalized()" (click)="save()">
-              {{ busy() ? 'Saving…' : lookup().state === 'found' ? 'Link' : 'Add and link' }}
-            </button>
-          }
+          <button type="button" class="ui-button" [disabled]="busy()" (click)="closeSheet()">Cancel</button>
+          <button type="button" class="book-primary" [disabled]="busy() || !normalized() || (lookup().state !== 'found' && lookup().state !== 'new')" (click)="save()">{{ busy() ? 'Saving…' : 'Save' }}</button>
         }
       </div>
     </app-modal>
@@ -159,15 +155,14 @@ type Lookup = { state: 'idle' } | { state: 'finding' } | { state: 'found'; match
     .tc-consent input { width: 20px; height: 20px; }
     .tc-gst { align-self: flex-start; min-height: 44px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; cursor: pointer; }
     .tc-error { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--status-danger-bg); color: var(--status-danger-ink); }
-    .tc-actions { display: flex; gap: 8px; justify-content: flex-end; }
-    .tc-actions button { min-height: 44px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font: inherit; cursor: pointer; }
-    .tc-actions .tc-primary { background: var(--accent-primary, #3B3FB0); border-color: var(--accent-primary, #3B3FB0); color: #fff; }
   `],
 })
 export class TicketCustomerComponent {
   private readonly api = inject(LiveTablesService);
   readonly scope = input.required<DiningCustomerScope>();
+  /** Empty on a new order: the customer is then only chosen here, and the order screen saves it after the first KOT. */
   readonly sessionId = input.required<string>();
+  readonly draft = input<DiningCustomer | null>(null);
   /** True once the bill is issued or the session is closed. */
   readonly locked = input(false);
   readonly canManage = input(false);
@@ -190,7 +185,7 @@ export class TicketCustomerComponent {
   readonly businessError = signal('');
 
   readonly validPhone = computed(() => normalizeDiningCustomer(this.phone(), '')?.phone ?? null);
-  readonly normalized = computed(() => normalizeDiningCustomer(this.phone(), this.lookup().state === 'new' ? this.name() : ''));
+  readonly normalized = computed(() => normalizeDiningCustomer(this.phone(), this.foundMatch()?.name ? '' : this.name()));
   readonly foundMatch = computed(() => { const l = this.lookup(); return l.state === 'found' ? l.match : null; });
   readonly foundFlags = computed(() => customerFlags(this.foundMatch()));
   readonly hasAllergyTag = computed(() => this.flags().tags.some(t => t.kind === 'allergy'));
@@ -212,6 +207,11 @@ export class TicketCustomerComponent {
       const scope = this.scope(), session = this.sessionId();
       untracked(() => void this.load(scope, session));
     });
+    // A held order that is resumed, or cleared, changes who is on the new order.
+    effect(() => {
+      const draft = this.draft();
+      untracked(() => { if (!this.sessionId() && this.customer()?.phone !== draft?.phone) { this.customer.set(draft); this.flags.set(customerFlags(null)); } });
+    });
     inject(DestroyRef).onDestroy(() => { this.alive = false; this.cancelLookup(); });
   }
 
@@ -220,10 +220,11 @@ export class TicketCustomerComponent {
     try {
       const [capture, current] = await Promise.all([
         firstValueFrom(this.api.customerCapture(scope).pipe(timeout(15000))),
-        firstValueFrom(this.api.readSessionCustomer(scope, session).pipe(timeout(15000))),
+        session ? firstValueFrom(this.api.readSessionCustomer(scope, session).pipe(timeout(15000))) : Promise.resolve(null),
       ]);
       if (!this.alive || scope !== this.scope() || session !== this.sessionId()) return;
       this.mode.set(capture?.mode ?? 'optional');
+      if (!session) { this.customer.set(this.draft()); return; }
       this.customer.set(current?.customer ?? null);
       this.setFlags(current?.customer ? customerFlags(current) : customerFlags(null));
     } catch (e) {
@@ -250,7 +251,6 @@ export class TicketCustomerComponent {
   changePhone(value: string) {
     this.cancelLookup();
     this.phone.set(value);
-    this.name.set('');
     this.error.set('');
     this.lookup.set({ state: 'idle' });
     const phone = this.validPhone();
@@ -276,6 +276,14 @@ export class TicketCustomerComponent {
   async save() {
     const customer = this.normalized();
     if (!customer || this.busy()) return;
+    if (!this.sessionId()) {
+      const chosen = { phone: customer.phone, name: customer.name ?? this.foundMatch()?.name ?? null };
+      this.setFlags({ ...this.foundFlags(), consent: null, business: null });
+      this.customer.set(chosen);
+      this.changed.emit(chosen);
+      this.closeSheet();
+      return;
+    }
     this.busy.set(true); this.error.set('');
     try {
       await firstValueFrom(this.api.attachCustomer(this.scope(), this.sessionId(), customer).pipe(timeout(15000)));
@@ -296,6 +304,13 @@ export class TicketCustomerComponent {
 
   async remove() {
     if (this.busy()) return;
+    if (!this.sessionId()) {
+      this.customer.set(null);
+      this.setFlags(customerFlags(null));
+      this.changed.emit(null);
+      this.closeSheet();
+      return;
+    }
     this.busy.set(true); this.error.set('');
     try {
       await firstValueFrom(this.api.detachCustomer(this.scope(), this.sessionId()).pipe(timeout(15000)));

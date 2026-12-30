@@ -78,6 +78,7 @@ const WHAT: Record<string, string> = {
   'log.checked': 'Activity log checked, nothing altered',
   'log.check_failed': 'Activity log checked, problems found',
   'bill.discounted': 'Bill discounted',
+  'bill.complimentary': 'Bill given free',
   'bill.reprinted': 'Bill reprinted',
   'bill.split': 'Bill split',
   'bill.split_undone': 'Bill split undone',
@@ -123,13 +124,13 @@ const METHODS = new Map([
 const CODES: Record<string, Record<string, string>> = {
   kitchen: { queued: 'Not started', preparing: 'Being cooked', ready: 'Ready to serve', served: 'Served' },
   splitBy: { equal: 'Into equal parts', item: 'By item' },
-  paymentMethod: { cash: 'Cash', upi: 'UPI', debit_card: 'Debit card', credit_card: 'Credit card', bank_transfer: 'Bank transfer', gateway: 'Online payment' }
+  paymentMethod: { cash: 'Cash', upi: 'UPI', debit_card: 'Debit card', credit_card: 'Credit card', other: 'Other', bank_transfer: 'Bank transfer', gateway: 'Online payment' }
 };
 
 const NAMES: Record<string, string> = {
   outletCount: 'Outlets', roleOverridesCount: 'Outlets with their own role', idleMinutes: 'Locks after (minutes)', expiresAt: 'Until',
   discountMinor: 'Discount', discountBps: 'Discount rate', subtotalMinor: 'Before the discount', totalMinor: 'Bill total', amountMinor: 'Amount',
-  valueMinor: 'Worth', stillCharged: 'Guest still pays', place: 'Where', requestedBy: 'Asked by', paymentMethod: 'Paid by',
+  valueMinor: 'Worth', stillCharged: 'Guest still pays', place: 'Where', replacedBill: 'In place of bill', requestedBy: 'Asked by', paymentMethod: 'Paid by',
   firstDay: 'From', lastDay: 'To', entriesChecked: 'Entries checked',
   splitBy: 'Split', count: 'How many', stillSeatedAt: 'Guests are still at'
 };
@@ -165,6 +166,7 @@ export function firstChange(entry: AuditEntry): string {
   const second = approvedBy ? `, approved by ${approvedBy}` : requestedBy ? `, asked for by ${requestedBy}` : '';
   if (typeof discountMinor === 'number' && typeof subtotalMinor === 'number') return `${rupees(discountMinor / 100)} off ${rupees(subtotalMinor / 100)}`;
   if (quantity && typeof valueMinor === 'number') return `${quantity} of ${quantityBefore}, worth ${rupees(valueMinor / 100)}${second}`;
+  if (typeof valueMinor === 'number') return `Worth ${rupees(valueMinor / 100)}${second}`;
   if (typeof amountMinor === 'number') return rupees(amountMinor / 100) + second;
   if (/\.(added|removed)$/.test(entry.action)) return '';
   const [first, ...others] = changesOf(entry.action, entry.details);

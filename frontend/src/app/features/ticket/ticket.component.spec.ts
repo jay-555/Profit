@@ -1,23 +1,36 @@
 import { provideHttpClient } from '@angular/common/http';
 import { GuestOrdersService } from '../../core/tenant/guest-orders.service';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { signal } from '@angular/core';
+import { Component, input, signal } from '@angular/core';
+import { BillSummaryComponent } from './bill-summary.component';
+import { SettleNextStore } from './settle-next';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
-import { LiveTablesService } from '../../core/tenant/live-tables.service';
+import { LiveTable, LiveTablesService } from '../../core/tenant/live-tables.service';
+import { ToastService } from '../../shared/ui/toast.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { TicketComponent } from './ticket.component';
 import { CART_STORAGE } from './ticket.store';
+import { lineFor } from './ticket-cart';
 
 const category = { id: 'c1', tenantId: 't', name: 'Mains', isActive: true, archivedAt: null, sortOrder: 1 };
 const item = (id: string, name: string, extra = {}) => ({ id, tenantId: 't', categoryId: 'c1', name, description: null, dietaryType: 'veg', basePrice: 120,
   isAvailable: true, archivedAt: null, variants: [], modifierGroups: [], outletOverrides: [], ...extra });
+
+/** The billing section asks the server by itself and has its own tests, so it stands still here. */
+@Component({ selector: 'app-bill-summary', standalone: true, template: '{{ lines().length }} to quote' })
+class SummaryStub {
+  readonly tenantId = input(''); readonly outletId = input(''); readonly sessionId = input(''); readonly lines = input<readonly unknown[]>([]);
+  readonly beforeTaxMinor = input(0); readonly revision = input('');
+  quote() { return { totalMinor: 12000 }; }
+}
+const stubSummary = () => TestBed.overrideComponent(TicketComponent, { remove: { imports: [BillSummaryComponent] }, add: { imports: [SummaryStub] } });
 
 describe('Table ticket screen', () => {
   let fixture: ComponentFixture<TicketComponent>;
@@ -46,6 +59,7 @@ describe('Table ticket screen', () => {
         { provide: CART_STORAGE, useValue: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }],
     });
     TestBed.overrideProvider(LiveTablesRealtimeService, { useValue: { connect: () => () => {} } });
+    stubSummary();
     http = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(TicketComponent);
     fixture.detectChanges();
@@ -70,6 +84,63 @@ describe('Table ticket screen', () => {
   const button = (label: string) => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button, a')).find(b => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
 
   afterEach(() => { floorFails = false; takeawayReads = 0; query = {}; grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read']); });
+
+  it('keeps the new order layout on a running table, and picking another table goes to that one', async () => {
+    await open('queued');
+    const el = fixture.nativeElement as HTMLElement, component = fixture.componentInstance;
+    expect([...el.querySelectorAll<HTMLButtonElement>('.tk-type button')].map(b => b.textContent + (b.disabled ? ' (grey)' : ''))).toEqual(['Dine-in', 'Takeaway (grey)', 'Delivery (grey)']);
+    expect(el.querySelector('.tk-pick span')?.textContent).toBe('Table T4');
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.openTableFromPicker('x');
+    expect(go).not.toHaveBeenCalled();
+    component.floorTables.update(all => [...all, { ...all[0], tableId: 'free', label: 'T5', status: 'available', sessionId: null }, { ...all[0], tableId: 'busy', label: 'T6', sessionId: 's6' }]);
+    component.openTableFromPicker('free');
+    expect(go).toHaveBeenCalledWith(['/pos'], { queryParams: { table: 'free' } });
+    component.openTableFromPicker('busy');
+    expect(go).toHaveBeenCalledWith(['/ticket/session', 's6'], { queryParams: { outlet: 'o' } });
+  });
+
+  it('offers to free a table when every dish was cancelled, in place of Settle', async () => {
+    grants.update(g => [...g, 'tables:manage', 'billing:checkout', 'payments:record']);
+    await open('queued');
+    const component = fixture.componentInstance, t = component.store.ticket()!;
+    expect(component.canFreeTable()).toBeFalse();
+    component.store.ticket.set({ ...t, rounds: t.rounds.map(r => ({ ...r, status: 'cancelled', lines: [] })) });
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(component.canPrintNow()).toBeFalse();
+    expect(el.querySelector('[data-action="free-table"]')?.textContent).toContain('Free table');
+    expect(el.querySelector('[data-action="quick-settle"]')).toBeNull();
+    expect(text()).toContain('Every dish was cancelled. Nothing to bill.');
+    // Staff who may not free tables do not get the button.
+    grants.update(g => g.filter(x => x !== 'tables:manage')); fixture.detectChanges();
+    expect(el.querySelector('[data-action="free-table"]')).toBeNull();
+  });
+
+  it('says the table is free when its bill was paid on another device, and starts the next order there', async () => {
+    await open('served');
+    const component = fixture.componentInstance, el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[data-note="visit-closed"]')).toBeNull();
+    component.store.ticket.set({ ...component.store.ticket()!, sessionOpen: false, billIssued: true });
+    fixture.detectChanges();
+    expect(el.querySelector('[data-note="visit-closed"]')?.textContent).toContain('This order is closed and Table T4 is free');
+    component.store.add(lineFor(component.dishes()[0], null, [])); fixture.detectChanges();
+    expect(component.readyToSend()).toBeFalse();
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    el.querySelector<HTMLButtonElement>('[data-action="new-order-here"]')!.click();
+    expect(go).toHaveBeenCalledWith(['/pos'], { queryParams: { table: 'x' } });
+  });
+
+  it('marks the waiting dish that sold out', async () => {
+    await open();
+    const component = fixture.componentInstance;
+    const [fresh, gone] = ['i1', 'i2'].map(id => component.dishes().find(d => d.id === id)!);
+    component.store.add(lineFor(fresh, null, [])); fixture.detectChanges();
+    expect(text()).not.toContain('Sold out. Remove it');
+    component.store.add(lineFor(gone, null, [])); fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('.tk-gone').length).toBe(1);
+    expect((fixture.nativeElement as HTMLElement).querySelector('.tk-line .tk-gone')?.textContent).toContain('Sold out. Remove it to send the rest.');
+  });
 
   it('lists the categories with dish counts and filters by the one picked', async () => {
     await open();
@@ -441,7 +512,7 @@ describe('Table ticket screen', () => {
   it('lets a waiter cancel before cooking with just a reason and no manager approval', async () => {
     grants.set([...grants(), 'orders:update']);
     await open('queued');
-    button('Cancel')!.click();
+    ((fixture.nativeElement as HTMLElement).querySelector('.tk-cancel') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(text()).toContain('Why?');
     expect(text()).not.toContain('Manager approval');
@@ -450,7 +521,7 @@ describe('Table ticket screen', () => {
   it('asks for a manager approval and the charge choice once cooking has started', async () => {
     grants.set([...grants(), 'orders:update']);
     await open('preparing');
-    button('Cancel')!.click();
+    ((fixture.nativeElement as HTMLElement).querySelector('.tk-cancel') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(text()).toContain('Manager approval');
     expect(text()).toContain('Charge the guest');
@@ -458,14 +529,14 @@ describe('Table ticket screen', () => {
   it('does not ask a manager who holds the cancel right to approve their own cancel', async () => {
     grants.set([...grants(), 'orders:update', 'orders:cancel']);
     await open('preparing');
-    button('Cancel')!.click();
+    ((fixture.nativeElement as HTMLElement).querySelector('.tk-cancel') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(text()).not.toContain('Manager approval');
   });
   it('sends the cancel with the reason and the approver, then closes', async () => {
     grants.set([...grants(), 'orders:update']);
     await open('preparing');
-    button('Cancel')!.click();
+    ((fixture.nativeElement as HTMLElement).querySelector('.tk-cancel') as HTMLButtonElement).click();
     fixture.detectChanges();
     const root = fixture.nativeElement as HTMLElement;
     (root.querySelector('input[name="cancel-reason"]') as HTMLInputElement).dispatchEvent(new Event('change'));
@@ -627,21 +698,253 @@ describe('Table ticket screen', () => {
     expect(button('Print bill')).toBeUndefined();
   });
 
-  it('offers Settle & Save in the order panel to staff who may take payment and close the bill', async () => {
+  it('opens the payment dialog in one tap for staff who may take payment and close the bill', async () => {
     grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
     await open('served');
-    expect(fixture.nativeElement.querySelector('.tk-settle')).toBeNull();
-    button('Settle & Save')!.click(); fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(Array.from(el.querySelectorAll('.tk-foot button')).map(b => b.textContent!.trim().split(' ')[0])).toEqual(['Print', 'Settle']);
+    el.querySelector<HTMLButtonElement>('[data-action="quick-settle"]')!.click(); fixture.detectChanges();
     http.expectOne(r => r.url.endsWith('/billing/sessions/s1/bill-request'));
-    expect(fixture.nativeElement.querySelector('.tk-settle app-table-bill')).not.toBeNull();
-    fixture.componentInstance.closeSettle(); fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.tk-settle')).toBeNull();
+    expect(el.querySelector('app-quick-bill app-table-bill')).not.toBeNull();
+    expect(fixture.componentInstance.printOrder()?.settle).toBeTrue();
+    fixture.componentInstance.closePrint(); fixture.detectChanges();
+    expect(el.querySelector('app-quick-bill')).toBeNull();
+  });
+
+  it('shows the KOT buttons while there is something to send, and the bill buttons after it', async () => {
+    grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
+    await open('served');
+    expect(button('KOT')).toBeUndefined();
+    fixture.componentInstance.tapDish(fixture.componentInstance.dishes()[0]); fixture.detectChanges();
+    expect(button('KOT')).toBeTruthy(); expect(button('KOT & Print')).toBeTruthy();
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-action="quick-settle"]')).toBeNull();
+    expect(button('Print bill')).toBeUndefined();
+  });
+
+  it('says once when every dish of a KOT has the same status', async () => {
+    await open('served');
+    expect((fixture.nativeElement as HTMLElement).querySelectorAll('.tk-status').length).toBe(1);
+    const c = fixture.componentInstance, t = c.store.ticket()!, r = t.rounds[0];
+    c.store.ticket.set({ ...t, rounds: [{ ...r, lines: [r.lines[0], { ...r.lines[0], itemId: 'it2', kitchenStatus: 'ready' }] }] }); fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelectorAll('.tk-sent-lines .tk-status').length).toBe(2);
+  });
+
+  it('offers printing but no way to settle until a dine-in table has been served', async () => {
+    grants.set([...grants(), 'billing:checkout', 'payments:collect', 'billing:settle']);
+    await open('queued');
+    expect(button('Print bill')).toBeTruthy();
+    expect((fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-action="quick-settle"]')!.disabled).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('You can settle after the food is served.');
+  });
+
+  it('keeps the plain total for staff who do not take payment', async () => {
+    await open('served');
+    expect(fixture.nativeElement.querySelector('app-bill-summary')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.tk-total')).not.toBeNull();
   });
 
   it('hides Settle from staff who can print but not close bills', async () => {
     grants.set([...grants(), 'billing:checkout', 'payments:collect']);
     await open('served');
     expect(button('Print bill')).toBeTruthy();
-    expect(button('Settle & Save')).toBeUndefined();
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-action="quick-settle"]')).toBeNull();
+  });
+});
+
+describe('Order details chosen before the first KOT', () => {
+  const tables = [{ tableId: 'x', areaId: 'a', areaName: 'Patio', label: 'T4', seats: 4, status: 'available', version: 1, sessionId: null, guestCount: null }];
+  let attached: unknown[] = [];
+  const token = '00000000-0000-0000-0000-000000000009';
+  const wait = () => new Promise(done => setTimeout(done));
+
+  let floor = tables as unknown as LiveTable[];
+  afterEach(() => { floor = tables as unknown as LiveTable[]; });
+  async function openNew(query: Record<string, string> = {}) {
+    attached = [];
+    TestBed.configureTestingModule({
+      imports: [TicketComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+        { provide: GuestOrdersService, useValue: { enabled: () => false, canDecide: () => false, orders: () => [] } },
+        { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({}), queryParamMap: convertToParamMap(query) }, paramMap: of(convertToParamMap({})), queryParamMap: of(convertToParamMap(query)) } },
+        { provide: PermissionService, useValue: { hasAllPermissions: () => true, hasPermission: () => true, permissions: () => [] } },
+        { provide: TenantService, useValue: { activeTenant: () => ({ tenantId: 't' }) } },
+        { provide: OutletSelectionService, useValue: { selected: () => ({ id: 'o', tenantId: 't', isActive: true }) } },
+        { provide: AuthService, useValue: { user: () => ({ id: 'u' }) } },
+        { provide: LiveTablesService, useValue: { get: () => of(floor), readTakeaways: () => of([]), readDeliveries: () => of([]),
+          openTakeaway: () => of({ sessionId: '00000000-0000-0000-0000-000000000009', tokenNumber: 3, serviceDate: '2026-12-29', openedAt: '2026-12-29T10:00:00Z', customerName: null }),
+          customerCapture: () => of({ mode: 'optional' }), attachCustomer: (...args: unknown[]) => { attached = args; return of(undefined); } } },
+        { provide: CART_STORAGE, useValue: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }],
+    });
+    TestBed.overrideProvider(LiveTablesRealtimeService, { useValue: { connect: () => () => {} } });
+    stubSummary();
+    const http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(TicketComponent);
+    fixture.detectChanges(); await Promise.resolve();
+    http.expectOne(r => r.url.endsWith('/menu/categories')).flush([category]);
+    http.expectOne(r => r.url.endsWith('/menu/items')).flush([item('i1', 'Dal Tadka')]);
+    http.expectOne(r => r.url.endsWith('/orders/effective-prices')).flush({ variants: [], options: [] });
+    fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    return { http, fixture, el, component: fixture.componentInstance };
+  }
+
+  it('offers table, customer, guests and order note in one row, and counts guests up to the seats', async () => {
+    const { el, fixture, component } = await openNew();
+    const row = el.querySelector('.tk-details')!;
+    expect(row.querySelector('select[aria-label="Table"]')).not.toBeNull();
+    expect(row.querySelector('app-ticket-customer')).not.toBeNull();
+    expect(row.querySelector('.tk-guests output')?.textContent?.trim()).toBe('1');
+    expect(row.querySelector('button[aria-label="Note for the whole order"]')).not.toBeNull();
+    component.pickedTable.set('x');
+    for (let i = 0; i < 9; i++) component.changePendingGuests(1);
+    fixture.detectChanges();
+    expect(row.querySelector('.tk-guests output')?.textContent?.trim()).toBe('4');
+    expect(row.querySelector('.tk-pick span')?.textContent).toContain('Table T4');
+  });
+
+  const running = () => tables.map(t => ({ ...t, status: 'occupied', sessionId: 's6', guestCount: 2 })) as unknown as LiveTable[];
+  const choose = (el: HTMLElement, id: string) => {
+    const box = el.querySelector<HTMLSelectElement>('select[aria-label="Table"]')!;
+    box.value = id; box.dispatchEvent(new Event('change'));
+  };
+
+  it('opens the running order when its table is chosen, and takes the dishes typed along', async () => {
+    floor = running();
+    const { el, component } = await openNew();
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    const moved = spyOn(component.store, 'assign').and.callThrough();
+    component.tapDish(component.dishes()[0]);
+    choose(el, 'x');
+    expect(moved).toHaveBeenCalledOnceWith({ session: 's6' });
+    expect(component.store.cart().lines.length).toBe(1);
+    expect(go).toHaveBeenCalledOnceWith(['/ticket/session', 's6'], { queryParams: { outlet: 'o' } });
+  });
+
+  it('opens the running order of a table a waiter opened after this screen loaded', async () => {
+    const { el } = await openNew();
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    choose(el, 'x');
+    expect(go).not.toHaveBeenCalled();
+    floor = running();
+    choose(el, 'x');
+    expect(go).toHaveBeenCalledOnceWith(['/ticket/session', 's6'], { queryParams: { outlet: 'o' } });
+  });
+
+  it('says when a customer chosen on the new order is not added to a running table', async () => {
+    floor = running();
+    const { el, component } = await openNew();
+    spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    const said = spyOn(TestBed.inject(ToastService), 'info');
+    component.pendingCustomer.set({ phone: '9876543210', name: 'Asha' });
+    choose(el, 'x');
+    expect(said).toHaveBeenCalledOnceWith('Table T4 is already running. The customer you chose was not added to it.');
+    expect(attached).toEqual([]);
+  });
+
+  it('looks the same when opened from a table, with only that table chosen', async () => {
+    const plain = await openNew();
+    plain.component.pickedTable.set('x'); plain.fixture.detectChanges();
+    const expected = plain.el.textContent;
+    TestBed.resetTestingModule();
+    const { el, component } = await openNew({ table: 'x' });
+    expect(component.pickedTable()).toBe('x');
+    expect(el.querySelector('.tk-pick span')?.textContent).toBe('Table T4');
+    expect(el.querySelectorAll('.tk-type button').length).toBe(3);
+    expect(el.textContent).toBe(expected);
+  });
+
+  it('sends an order opened from a table to that table, and saves the waiter picked for it', async () => {
+    const { http, fixture, component } = await openNew({ table: 'x' });
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.tapDish(component.dishes()[0]);
+    await component.changeWaiter('w1');
+    fixture.detectChanges();
+    const sending = component.send(false);
+    await wait();
+    const ticket = { sessionId: 's9', sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 120, unsentDraftCount: 0, rounds: [] };
+    http.expectOne(r => r.method === 'POST' && r.url.endsWith('/dining/tables/x/rounds')).flush({ replayed: false, ticket }, { status: 201, statusText: 'Created' });
+    await wait();
+    const waiter = http.expectOne(r => r.url.includes('/s9/') && r.url.endsWith('/waiter'));
+    expect(JSON.stringify(waiter.request.body)).toContain('w1');
+    waiter.flush(ticket);
+    await sending;
+    expect(go).toHaveBeenCalledWith(['/ticket/session', 's9'], { queryParams: { outlet: 'o' } });
+  });
+
+  it('can still be changed to takeaway after opening from a table', async () => {
+    const { el, fixture, component } = await openNew({ table: 'x' });
+    component.tapDish(component.dishes()[0]);
+    [...el.querySelectorAll<HTMLButtonElement>('.tk-type button')].find(b => b.textContent === 'Takeaway')!.click(); fixture.detectChanges();
+    expect(component.orderType()).toBe('takeaway');
+    expect(component.readyToSend()).toBeTrue();
+  });
+
+  it('saves the guests and customer on the table once the first KOT has opened it', async () => {
+    const { http, fixture, component } = await openNew();
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.tapDish(component.dishes()[0]);
+    component.pickedTable.set('x');
+    component.changePendingGuests(1);
+    component.pendingCustomer.set({ phone: '9876543210', name: 'Asha' });
+    fixture.detectChanges();
+    const sending = component.send(false);
+    await new Promise(done => setTimeout(done));
+    http.expectOne(r => r.method === 'POST' && r.url.endsWith('/dining/tables/x/rounds'))
+      .flush({ replayed: false, ticket: { sessionId: 's9', sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 120, unsentDraftCount: 0, rounds: [] } }, { status: 201, statusText: 'Created' });
+    await new Promise(done => setTimeout(done)); fixture.detectChanges();
+    expect(go).not.toHaveBeenCalled();
+    const guests = http.expectOne(r => r.url.includes('/s9/') && r.url.endsWith('/guests'));
+    expect(guests.request.body).toEqual({ guests: 2 });
+    guests.flush({ sessionId: 's9', sessionOpen: true, billIssued: false, ticketVersion: 2, subtotal: 120, unsentDraftCount: 0, rounds: [] });
+    await sending;
+    expect(attached.slice(1)).toEqual(['s9', { phone: '9876543210', name: 'Asha' }]);
+    expect(go).toHaveBeenCalledWith(['/ticket/session', 's9'], { queryParams: { outlet: 'o' } });
+  });
+
+  it('offers to send and settle in one tap on a takeaway, not on a dine-in order', async () => {
+    const { el, fixture, component } = await openNew();
+    component.tapDish(component.dishes()[0]);
+    component.pickedTable.set('x'); fixture.detectChanges();
+    const shown = () => [...el.querySelectorAll<HTMLButtonElement>('.tk-foot button')].map(b => b.textContent!.trim());
+    expect(shown()).toEqual(['Hold', 'KOT', 'KOT & Print']);
+    component.orderType.set('takeaway'); fixture.detectChanges();
+    expect(shown()).toEqual(['Hold', 'KOT', 'KOT & Print', 'Send KOT and settle']);
+  });
+
+  it('sends the KOT of a takeaway and opens the payment on its order screen, once', async () => {
+    const { http, fixture, component } = await openNew();
+    const go = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.orderType.set('takeaway');
+    component.tapDish(component.dishes()[0]);
+    fixture.detectChanges();
+    const paying = component.payNow();
+    await wait();
+    http.expectOne(r => r.method === 'POST' && r.url.endsWith(`/dining/sessions/${token}/rounds`))
+      .flush({ replayed: false, ticket: { sessionId: token, sessionOpen: true, billIssued: false, ticketVersion: 1, subtotal: 120, unsentDraftCount: 0, rounds: [] } }, { status: 201, statusText: 'Created' });
+    await paying;
+    expect(go).toHaveBeenCalledWith(['/ticket/session', token], { queryParams: { outlet: 'o' } });
+    const store = TestBed.inject(SettleNextStore);
+    expect(store.take('another')).toBeFalse();
+    expect(store.take(token)).toBeTrue();
+    expect(store.take(token)).toBeFalse();
+  });
+
+  it('opens no payment when the KOT is refused', async () => {
+    const { http, fixture, component } = await openNew();
+    spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+    component.orderType.set('takeaway');
+    component.tapDish(component.dishes()[0]);
+    fixture.detectChanges();
+    const paying = component.payNow();
+    await wait();
+    http.expectOne(r => r.method === 'POST' && r.url.endsWith(`/dining/sessions/${token}/rounds`)).flush({ code: 'item_unavailable' }, { status: 409, statusText: 'Conflict' });
+    // Whatever the refusal asks to be read again is answered with nothing.
+    for (let i = 0; i < 3; i++) {
+      await wait();
+      // Answering one read can cancel another, so each is checked just before it is answered.
+      for (const request of http.match(() => true)) if (!request.cancelled) request.flush(null, { status: 500, statusText: 'x' });
+    }
+    await paying;
+    expect(TestBed.inject(SettleNextStore).take(token)).toBeFalse();
   });
 });

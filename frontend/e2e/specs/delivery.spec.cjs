@@ -1,5 +1,5 @@
 const {test,expect}=require('@playwright/test');
-const {installOrders}=require('../fixtures/orders.cjs');
+const {installOrders,openFullBill}=require('../fixtures/orders.cjs');
 
 test('delivery: customer, address, kitchen, bill, payment and close',async({context,page})=>{
  test.setTimeout(90000);
@@ -30,7 +30,7 @@ test('delivery: customer, address, kitchen, bill, payment and close',async({cont
  await page.getByRole('region',{name:'Cooking',exact:true}).getByRole('button',{name:'Mark ready'}).click();
  await page.getByRole('region',{name:'Ready',exact:true}).getByRole('button',{name:'Mark served'}).click();
  await page.goto(url);
- await page.getByRole('button',{name:'Bill',exact:true}).click();
+ await openFullBill(page);
  const bill=page.getByRole('dialog',{name:/Bill/});
  await expect(bill).toContainText('₹131.26');
  await bill.getByRole('button',{name:'Issue without printing'}).click();
@@ -67,4 +67,32 @@ test('delivery explains when it needs a database update',async({context,page})=>
  await installOrders(context);
  await page.goto('/pos?mode=delivery');
  await expect(page.getByRole('region',{name:'Delivery orders'})).toContainText('database update');
+});
+
+test('a new delivery takes its customer and address in a dialog',async({context,page})=>{
+ const f=await installOrders(context,{delivery:true});
+ await page.setViewportSize({width:1366,height:633});
+ await page.goto('/pos');
+ // Dine-in and takeaway add the customer in a dialog too.
+ await page.getByRole('button',{name:'Add customer'}).click();
+ const customer=page.getByRole('dialog',{name:'Customer'});
+ await expect(customer.getByLabel('Mobile number')).toBeVisible();
+ await customer.getByRole('button',{name:'Cancel'}).click();
+ await page.getByRole('button',{name:'Paneer'}).click();
+ await page.getByRole('group',{name:'Order type'}).getByRole('button',{name:'Delivery'}).click();
+ const dialog=page.getByRole('dialog',{name:'Delivery customer'});
+ await dialog.getByRole('button',{name:'Cancel'}).click();
+ await expect(page.getByText('Add the customer and address to send this delivery.')).toBeVisible();
+ await expect(page.getByRole('button',{name:'KOT',exact:true})).toBeDisabled();
+ await page.getByRole('button',{name:'Add customer and address'}).click();
+ await dialog.getByLabel('Customer phone').fill('9876543210');
+ await dialog.getByLabel('Customer name').fill('Asha Verma');
+ await dialog.getByLabel('Delivery address').fill('12 MG Road, Jaipur');
+ await dialog.getByRole('button',{name:'Save'}).click();
+ await expect(page.getByRole('button',{name:/^Change customer and address: Asha Verma/})).toBeVisible();
+ await expect(page.locator('.tk-line').filter({hasText:'Paneer'})).toBeInViewport({ratio:1});
+ await page.getByRole('button',{name:'KOT',exact:true}).click();
+ await expect(page).toHaveURL(/\/ticket\/session\//);
+ expect(f.deliveryOpenings[0].customer.name).toBe('Asha Verma');
+ expect(f.deliveryOpenings[0].address).toBe('12 MG Road, Jaipur');
 });

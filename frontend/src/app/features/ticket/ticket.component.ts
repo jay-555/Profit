@@ -1,4 +1,4 @@
-import { CurrencyPipe, DatePipe } from '@angular/common';
+import { CurrencyPipe, DatePipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -16,6 +16,10 @@ import { TenantService } from '../../core/tenant/tenant.service';
 import { SendQueueListComponent } from './send-queue-banner.component';
 import { QuickBillComponent, QuickBillOrder } from './quick-bill.component';
 import { TableBillComponent } from './table-bill.component';
+import { ReturnFinderComponent } from '../billing/return-finder.component';
+import { BillSummaryComponent, QuoteLine } from './bill-summary.component';
+import { SettleNextStore } from './settle-next';
+import { DeliveryCustomer, DeliveryCustomerComponent } from './delivery-customer.component';
 import { TicketCustomerComponent } from './ticket-customer.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
@@ -48,20 +52,22 @@ interface Choice { dish: CustomDish; variantId: string | null; optionIds: string
 
 /** One screen for a table: pick dishes, see what was already sent, send, then go to the bill. */
 import { HeldOrder, MAX_HELD, heldCount, heldKey, heldPlace, heldTotal, loadHeld, saveHeld } from './held-orders';
-import { pendingOnDevice } from './pending-items';
 import { SendQueue } from './send-queue';
 import { deviceOrderOwner } from '../../core/auth/till.service';
 import { CART_STORAGE } from './ticket-cart';
+import { describe as describeError } from './ticket-errors';
 import { ConfirmService } from '../../shared/ui/confirm.service';
+import { HeaderSlot, InDeskHeaderDirective } from '../../shared/ui/header-slot';
+import { OrdersService } from '../../core/tenant/orders.service';
 
 @Component({
   selector: 'app-ticket',
   standalone: true,
-  imports: [ModalComponent, RouterLink, CurrencyPipe, DatePipe, QuickBillComponent, TableBillComponent, SendQueueListComponent, TicketCustomerComponent],
+  imports: [NgTemplateOutlet, ModalComponent, RouterLink, CurrencyPipe, DatePipe, QuickBillComponent, TableBillComponent, SendQueueListComponent, DeliveryCustomerComponent, TicketCustomerComponent, InDeskHeaderDirective, BillSummaryComponent, ReturnFinderComponent],
   providers: [TicketStore, LiveTablesRealtimeService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './ticket.component.html',
-  styleUrls: ['./ticket.component.css', './ticket-menu.css'],
+  styleUrls: ['./ticket.component.css', './ticket-menu.css', './ticket-head.css'],
 })
 export class TicketComponent {
   readonly store = inject(TicketStore);
@@ -77,14 +83,17 @@ export class TicketComponent {
   private readonly outlets = inject(OutletSelectionService);
   private readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly orders = inject(OrdersService);
+  readonly headerSlot = inject(HeaderSlot);
 
   private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
   readonly session = computed(() => this.params().get('sessionId') ?? '');
-  /** Set when this screen was opened from a table that may still be free. */
-  readonly tableId = computed(() => this.params().get('tableId') ?? '');
+  private readonly query = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
+  /** The free table a new order was opened from on Live tables. It starts out chosen; staff can still pick another. */
+  readonly tableId = computed(() => this.session() ? '' : this.query().get('table') ?? '');
   readonly tableNotice = signal('');
-  /** Opened from "Take order": no table or token yet. It is chosen on the ticket, before the first KOT. */
-  readonly newOrder = computed(() => !this.session() && !this.tableId());
+  /** Nothing has gone to the kitchen yet. The table or token is chosen on the ticket, before the first KOT. */
+  readonly newOrder = computed(() => !this.session());
   readonly orderType = signal<'dine-in' | 'takeaway' | 'delivery'>('dine-in');
   readonly deliveryPhone = signal('');
   readonly deliveryName = signal('');
@@ -93,6 +102,7 @@ export class TicketComponent {
     const customer = normalizeDiningCustomer(this.deliveryPhone(), this.deliveryName());
     return !!customer?.name && !!normalizeDeliveryAddress(this.deliveryAddress());
   });
+  setDelivery(to: DeliveryCustomer) { this.deliveryPhone.set(to.phone); this.deliveryName.set(to.name); this.deliveryAddress.set(to.address); }
   readonly pickedTable = signal('');
   readonly floorTables = signal<LiveTable[]>([]);
   readonly openTables = computed(() => this.floorTables().filter(t => t.status === 'available' || (t.status === 'occupied' && !!t.sessionId)));
@@ -102,10 +112,17 @@ export class TicketComponent {
   readonly starting = signal(false);
   /** Phones and small tablets show the ticket as a sheet over the menu. */
   readonly sheetOpen = signal(false);
-  readonly readyToSend = computed(() => this.store.canSend() && !this.tableNotice() && !this.starting() &&
+  /** The table the first KOT goes to. When the floor could not be read, the table this order was opened from still works. */
+  private readonly targetTable = computed<Pick<LiveTable, 'tableId' | 'label' | 'status' | 'sessionId'> | null>(() => {
+    const id = this.pickedTable();
+    if (!id) return null;
+    return this.openTables().find(t => t.tableId === id)
+      ?? (id === this.tableId() && !this.floorTables().length ? { tableId: id, label: '', status: 'available', sessionId: null } : null);
+  });
+  readonly readyToSend = computed(() => this.store.canSend() && !this.starting() && !this.visitClosed() &&
     (!this.newOrder() || (this.orderType() === 'takeaway' ? this.canTakeaway()
       : this.orderType() === 'delivery' ? this.canDeliver() && this.deliveryReady()
-      : this.openTables().some(t => t.tableId === this.pickedTable()))));
+      : !!this.targetTable())));
   readonly noteOptions = NOTE_OPTIONS;
   /** The Notes dialog: `lineId` null means the note for the whole order. */
   readonly noteDraft = signal<{ lineId: string | null; heading: string; text: string } | null>(null);
@@ -129,6 +146,9 @@ export class TicketComponent {
   readonly canCancelAlone = computed(() => this.permissions.hasPermission('orders:cancel'));
   readonly canBill = computed(() => this.permissions.hasPermission('billing:read'));
   readonly canSeeCustomer = computed(() => this.permissions.hasAllPermissions(['guests:read', 'tables:read']));
+  /** Dishes given back on a paid bill, in a window over the order. */
+  readonly canReturn = computed(() => this.canBill() && this.permissions.hasPermission('billing:checkout') && this.permissions.hasPermission('payments:collect'));
+  readonly returning = signal(false);
   readonly canManageCustomer = computed(() => this.permissions.hasPermission('guests:manage'));
   /** The linked customer's allergy note, from the Customer button. */
   readonly customerAllergy = signal<string | null>(null);
@@ -195,6 +215,17 @@ export class TicketComponent {
     for (const d of this.dishes()) counts.set(d.categoryId, (counts.get(d.categoryId) ?? 0) + 1);
     return counts;
   });
+  /** True when a waiting dish, or its size, has sold out or left the menu since it was added. */
+  lineGone(l: CartLine): boolean {
+    if (l.openItem || !this.dishes().length) return false;
+    const dish = this.dishes().find(d => d.id === l.menuItemId);
+    return !dish || !dish.available || (!!l.variantId && !dish.variants.some(v => v.id === l.variantId && v.isAvailable));
+  }
+  /** What the dish card shows. A dish sold in sizes has no price of its own, so its lowest size price shows. */
+  tilePrice(d: CustomDish): number {
+    const sizes = d.variants.filter(v => v.isAvailable);
+    return sizes.length ? Math.min(...sizes.map(v => v.price)) : d.price;
+  }
   readonly visible = computed(() => {
     const q = this.search().trim().toLowerCase(), c = this.category();
     // A search looks through the whole menu, so a dish is found whichever category is picked.
@@ -218,22 +249,37 @@ export class TicketComponent {
     const dish = c.dish.openPrice ? { ...c.dish, price: parseOpenPrice(c.price) ?? 0 } : c.dish;
     return estimatedTotal(dish, c.variantId, c.optionIds, c.quantity);
   });
+  /** A running table keeps the Point of Sale heading and layout; its table shows in the row, like on a new order. */
+  readonly posLayout = computed(() => this.newOrder() || !!this.table());
   readonly title = computed(() => {
     const t = this.table(), k = this.takeaway(), d = this.delivery();
     return t ? t.label : k ? `Takeaway token ${k.tokenNumber}` : d ? `Delivery ${d.tokenNumber}` : this.newOrder() ? 'New order' : 'Table';
   });
   readonly subtitle = computed(() => {
     const t = this.table(), k = this.takeaway(), d = this.delivery();
-    if (t) return `${t.areaName}${t.guestCount ? ` · ${t.guestCount} guests` : ''}`;
+    if (t) return `${t.areaName}${t.guestCount ? ` · ${t.guestCount} ${t.guestCount === 1 ? 'guest' : 'guests'}` : ''}`;
     if (d) return [d.customerName, d.address].filter(Boolean).join(' · ');
     return k?.customerName ?? '';
   });
   readonly billOpen = signal(false);
-  /** Settle & Save, inside the order panel. It is only made when staff ask, because reading a bill records that it was asked for. */
-  readonly settleOpen = signal(false);
-  readonly settlePending = signal(0);
-  /** The panel shows the payment in place of the send and bill buttons. Dishes added since take it away again. */
-  readonly settling = computed(() => this.settleOpen() && !this.store.cart().lines.length);
+  /** The total with tax is for staff who can take payment, until the bill is made. */
+  readonly showBilling = computed(() => this.canSettleBill() && !this.store.ticket()?.billIssued);
+  /** The printed bill's own total for staff who take payment. Waiters keep seeing the order's total. */
+  readonly printedTotalMinor = computed(() => this.canSettleBill() && this.store.ticket()?.billIssued ? this.store.ticket()?.billTotalMinor ?? null : null);
+  private readonly settleNext = inject(SettleNextStore);
+  private readonly summary = viewChild(BillSummaryComponent);
+  /** What the payment button will collect, once it is known. */
+  readonly settleMinor = computed(() => this.printedTotalMinor() ?? this.summary()?.quote()?.totalMinor ?? null);
+  /** A dine-in table with food still to be served: the bill can be printed, but no money is taken yet. */
+  readonly serveFirst = computed(() => !this.newOrder() && !this.counterOrder()
+    && !!this.store.ticket()?.rounds.some(r => r.status === 'confirmed' && r.lines.some(l => l.kitchenStatus !== 'served')));
+  /** Takeaway and delivery can be paid before the food is served, so one tap sends the KOT and opens the payment. */
+  readonly canPayAtOnce = computed(() => this.showBilling() && !!this.scope()
+    && (this.newOrder() ? this.canSend() && this.orderType() !== 'dine-in' : !this.table() && (!!this.takeaway() || !!this.delivery())));
+  readonly quoteLines = computed<QuoteLine[]>(() => this.store.cart().lines.map(l =>
+    ({ menuItemId: l.openItem ? null : l.menuItemId, unitMinor: Math.round(l.unitPrice * 100), quantity: l.quantity })));
+  readonly beforeTaxMinor = computed(() => Math.round(this.grandTotal() * 100));
+  readonly quoteRevision = computed(() => { const t = this.store.ticket(); return `${t?.ticketVersion ?? 0}:${t?.subtotal ?? 0}:${this.billRevision()}`; });
   /** New orders set aside on this device. */
   readonly held = signal<readonly HeldOrder[]>([]);
   readonly heldListOpen = signal(false);
@@ -245,8 +291,29 @@ export class TicketComponent {
   readonly printOrder = signal<QuickBillOrder | null>(null);
   readonly canPrintBill = computed(() => this.permissions.hasAllPermissions(['billing:read', 'billing:checkout']));
   readonly canSettleBill = computed(() => this.permissions.hasAllPermissions(['billing:read', 'billing:checkout', 'payments:collect', 'billing:settle']));
+  /** Something was sent and not cancelled. Without it there is no bill to make. */
+  readonly hasBill = computed(() => this.sentRounds().some(r => r.lines.length > 0));
+  readonly canPrintNow = computed(() => !this.newOrder() && !this.store.locked() && !!this.store.ticket()?.sessionOpen && this.hasBill());
+  /** A running table with every dish cancelled, or none sent. It owes nothing, so it can be freed from here. */
+  readonly canFreeTable = computed(() => !this.newOrder() && !!this.table() && !!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued && !this.hasBill()
+    && !this.olderRounds().length && !this.store.cart().lines.length && !this.store.locked() && this.permissions.hasPermission('tables:manage'));
+  readonly freeingTable = signal(false);
+  /** The visit was paid or closed while this screen was open. */
+  readonly visitClosed = computed(() => !this.newOrder() && !!this.store.ticket() && !this.store.ticket()!.sessionOpen && !this.billOpen() && !this.printOrder());
+  private lastTable: { session: string; table: LiveTable } | null = null;
+  readonly closedTableLabel = computed(() => { this.store.ticket(); this.floorTables(); return this.lastTable?.session === this.session() ? this.lastTable.table.label : ''; });
+  /** One tap sends the dishes and opens the payment. */
+  readonly paysWithDishes = computed(() => this.canPayAtOnce() && !!this.store.cart().lines.length);
+  readonly canSettleNow = computed(() => this.paysWithDishes() ? this.readyToSend() : this.canPrintNow() && !this.serveFirst());
+  /** New dishes, or an order with nothing in the kitchen yet: the next step is the KOT. After that it is the bill. */
+  readonly sending = computed(() => !!this.store.cart().lines.length || !this.hasBill());
+  /** Why the next step cannot be taken yet, in one line under the buttons. */
+  readonly waitingFor = computed(() => {
+    if (this.canFreeTable()) return 'Every dish was cancelled. Nothing to bill.';
+    if (this.newOrder() && this.orderType() === 'delivery' && !this.deliveryReady()) return 'Add the customer and address to send this delivery.';
+    return !this.sending() && this.canSettleBill() && this.serveFirst() ? 'You can settle after the food is served.' : '';
+  });
   /** Opened from a "Bill printed" table on the floor: go straight to the cash panel, once. */
-  private readonly query = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
   private billAsked = false;
   readonly guestCount = computed(() => this.table()?.guestCount ?? null);
   readonly canEditGuests = computed(() => this.permissions.hasPermission('orders:create') && !!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued);
@@ -257,6 +324,80 @@ export class TicketComponent {
   readonly canAssignWaiter = computed(() => this.permissions.hasPermission('orders:create') && !this.takeaway() && !this.delivery()
     && (!this.newOrder() || this.orderType() === 'dine-in')
     && (!this.store.ticket() || (!!this.store.ticket()?.sessionOpen && !this.store.ticket()?.billIssued)));
+  /** Guests and customer picked before the first KOT. They are saved as soon as the order has its table or token. */
+  readonly pendingGuests = signal<number | null>(null);
+  readonly pendingCustomer = signal<DiningCustomer | null>(null);
+  readonly pickedTableRow = computed(() => this.floorTables().find(t => t.tableId === this.pickedTable()) ?? null);
+  /** A running table already has its guests, so a new round cannot change them from here. */
+  readonly newGuests = computed(() => {
+    const table = this.pickedTableRow();
+    return table?.status === 'occupied' ? table.guestCount ?? 1 : this.pendingGuests() ?? 1;
+  });
+  changePendingGuests(delta: number) {
+    const next = this.newGuests() + delta;
+    if (next >= 1 && next <= (this.pickedTableRow()?.seats ?? 99)) this.pendingGuests.set(next);
+  }
+  /** What the first KOT could not carry. Anything that does not save is said, so staff can add it on the running order. */
+  private async saveDetails(scope: { tenantId: string; outletId: string }, session: string, guests: number | null, customer: DiningCustomer | null, waiter: string | null) {
+    const failed: string[] = [];
+    if (waiter && !(await this.store.setWaiter(waiter))) failed.push('waiter');
+    if (guests !== null && !(await this.store.setGuests(guests))) failed.push('guests');
+    if (customer) {
+      try { await firstValueFrom(this.floor.attachCustomer(scope, session, customer)); }
+      catch { failed.push('customer'); }
+    }
+    if (failed.length) this.toast.error(`Sent, but the ${failed.join(', ')} could not be saved. Add ${failed.length > 1 ? 'them' : 'it'} on the order.`);
+  }
+  /** Open orders, shown on the header's Orders button. Only read when that header is in use. */
+  readonly openOrders = signal<string | null>(null);
+  private async loadOpenOrders(scope: { tenantId: string; outletId: string }) {
+    try {
+      const page = await firstValueFrom(this.orders.activeBills(scope, '', false, null));
+      if (this.scope()?.outletId === scope.outletId && Array.isArray(page?.rows)) this.openOrders.set(page.rows.length + (page.nextCursor ? '+' : ''));
+    } catch { this.openOrders.set(null); }
+  }
+  /** "+ New order" while one is being typed keeps it: it is held, and a blank one takes its place. */
+  startNewOrder() {
+    if (!this.newOrder()) { void this.router.navigate(['/pos']); return; }
+    this.hold();
+  }
+  /**
+   * Picking a table on a new order. A running table opens its own order, so staff see what was sent and what is owed.
+   * The floor is read again for a free one, because a waiter may have opened it since this screen loaded.
+   */
+  pickTable(tableId: string) {
+    this.pickedTable.set(tableId);
+    const scope = this.scope();
+    if (!tableId || !scope || this.openRunningTable()) return;
+    this.floor.get(scope.tenantId, scope.outletId).pipe(catchError(() => of(null))).subscribe(floor => {
+      if (!floor || this.scope() !== scope || !this.newOrder()) return;
+      this.floorTables.set(floor);
+      if (this.pickedTable() === tableId) this.openRunningTable();
+    });
+  }
+  /** Moves a new order, with any dishes typed, to the running order of its chosen table. */
+  private openRunningTable(): boolean {
+    const table = this.pickedTableRow(), outlet = this.scope()?.outletId;
+    if (!this.newOrder() || this.orderType() !== 'dine-in' || table?.status !== 'occupied' || !table.sessionId || this.store.locked() || this.starting()) return false;
+    const dishes = this.store.cart().lines.length, left = [...(this.pendingCustomer() ? ['customer'] : []), ...(this.pendingWaiter() ? ['waiter'] : [])];
+    if (!this.store.assign({ session: table.sessionId }) && dishes) this.toast.info(`Table ${table.label} has a KOT to check first. Your new dishes are kept under New order.`);
+    // The table already has its own customer and waiter, so opening it never replaces them.
+    if (left.length) this.toast.info(`Table ${table.label} is already running. The ${left.join(' and ')} you chose ${left.length > 1 ? 'were' : 'was'} not added to it.`);
+    void this.router.navigate(['/ticket/session', table.sessionId], { queryParams: { outlet } });
+    return true;
+  }
+  /** Picking another table on a running order goes to that table. Dishes not sent yet stay with the table they were added on. */
+  openTableFromPicker(tableId: string) {
+    const next = this.openTables().find(t => t.tableId === tableId), here = this.table(), outlet = this.scope()?.outletId;
+    if (!next || next.tableId === here?.tableId || this.store.locked()) return;
+    if (this.store.cart().lines.length) this.toast.info(`The dishes not sent yet are kept on table ${here?.label ?? ''}.`);
+    void (next.sessionId ? this.router.navigate(['/ticket/session', next.sessionId], { queryParams: { outlet } })
+      : this.router.navigate(['/pos'], { queryParams: { table: next.tableId } }));
+  }
+  showHeld() {
+    if (this.newOrder()) this.heldListOpen.set(true);
+    else void this.router.navigate(['/pos'], { queryParams: { held: 1 } });
+  }
   async changeGuests(delta: number) {
     const next = (this.guestCount() ?? 1) + delta;
     const seats = this.table()?.seats ?? 99;
@@ -288,6 +429,11 @@ export class TicketComponent {
 
   readonly lineTotal = lineTotal;
   reasonLabel = (code: string) => CANCEL_REASONS.find(r => r.code === code)?.label ?? code;
+  /** One status for a whole KOT. Dishes that differ each show their own. */
+  sharedStatus(round: TicketRound): TicketLine['kitchenStatus'] | null {
+    const first = round.lines[0]?.kitchenStatus;
+    return first && round.lines.every(l => l.kitchenStatus === first) ? first : null;
+  }
   kitchenLabel = (status: string) => KITCHEN_LABEL[status] ?? status;
 
   private readonly priceInput = viewChild<ElementRef<HTMLInputElement>>('priceInput');
@@ -295,7 +441,6 @@ export class TicketComponent {
   private readonly storage = inject(CART_STORAGE);
   private readonly confirm = inject(ConfirmService);
   private readonly billDialog = viewChild<TableBillComponent>('dialogBill');
-  private readonly settleBill = viewChild<TableBillComponent>('settleBill');
   private returningAfterSettle = false;
   /** Captured at settle time so a later floor refresh cannot send takeaway back to Live tables. */
   private settleReturn: 'dine-in' | 'takeaway' | 'delivery' | null = null;
@@ -303,30 +448,45 @@ export class TicketComponent {
   constructor() {
     // Staff can type the price as soon as its dialog opens; a suggested price is selected so typing replaces it.
     afterRenderEffect(() => this.priceInput()?.nativeElement.select());
-    // A split or an old-style bill needs the room of the full bill window.
-    effect(() => {
-      const stage = this.settleBill()?.stage();
-      if (stage === 'split' || stage === 'old') untracked(() => { if (this.settleOpen()) this.moreFromSettle(); });
-    });
     effect(() => {
       const scope = this.scope(), session = this.session(), tableId = this.tableId();
       if (!scope || !this.canSee()) return;
       untracked(() => {
+        this.pickedTable.set(tableId); this.pendingWaiter.set(null);
+        if (tableId) this.orderType.set('dine-in');
         if (session) void this.store.open(scope, session); else if (tableId) void this.store.openTable(scope, tableId); else void this.store.openNew(scope);
         this.favouritesAvailable.set(false); this.favouriteIds.set(new Set()); this.editingFavourites.set(false);
         this.category.set(''); this.categoryChosen = false;
-        this.settleOpen.set(false); this.heldListOpen.set(false);
+        this.heldListOpen.set(false);
+        this.pendingGuests.set(null); this.pendingCustomer.set(null); this.openOrders.set(null);
         this.held.set(loadHeld(this.storage, this.heldStoreKey(scope)));
         this.loadMenu(scope, session);
         void this.loadWaiters();
         const refresh = () => {
           if (this.scope() !== scope) return;
           void this.store.refresh();
-          if (this.billOpen() || this.settleOpen()) this.billRevision.update(n => n + 1);
+          if (this.headerSlot.active()) void this.loadOpenOrders(scope);
+          if (this.billOpen() || this.printOrder()) this.billRevision.update(n => n + 1);
         };
         const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, refresh, refresh, refresh, refresh);
         this.destroyRef.onDestroy(stop);
       });
+    });
+    effect(() => {
+      const scope = this.scope();
+      if (scope && this.canSee() && this.headerSlot.active()) untracked(() => void this.loadOpenOrders(scope));
+    });
+    // "Held" pressed on a running order opens the list on the new order.
+    effect(() => {
+      if (this.query().get('held') === '1' && this.newOrder() && this.held().length) untracked(() => this.heldListOpen.set(true));
+    });
+    // Open the payment asked for on the new order screen, once this order's ticket is here.
+    effect(() => {
+      const session = this.session(), ticket = this.store.ticket();
+      if (!session || !ticket?.sessionOpen || ticket.sessionId !== session || !this.scope()) return;
+      // The place decides how the order is closed after payment, so wait for it.
+      if (!this.table() && !this.takeaway() && !this.delivery()) return;
+      untracked(() => { if (this.settleNext.take(session)) this.openPrint(true); });
     });
     effect(() => {
       const wanted = this.query().get('bill') === '1', ticket = this.store.ticket();
@@ -354,9 +514,11 @@ export class TicketComponent {
     effect(() => {
       const started = this.store.startedSession(), outlet = this.scope()?.outletId;
       if (started) untracked(() => {
-        const pending = this.pendingWaiter();
-        if (pending) void this.store.setWaiter(pending).then(() => this.pendingWaiter.set(null));
-        void this.router.navigate(['/ticket/session', started], { replaceUrl: true, queryParams: { outlet } });
+        // A new order saves its details first, then moves itself.
+        if (this.newOrder() && this.starting()) return;
+        const go = () => void this.router.navigate(['/ticket/session', started], { replaceUrl: true, queryParams: { outlet } });
+        const scope = this.scope(), guests = this.pendingGuests(), customer = this.pendingCustomer(), waiter = this.pendingWaiter();
+        if (scope && (guests !== null || customer || waiter)) void this.saveDetails(scope, started, guests, customer, waiter).then(go); else go();
       });
     });
   }
@@ -384,19 +546,23 @@ export class TicketComponent {
         if (this.newOrder()) {
           this.floor.readTakeaways(scope).pipe(catchError(() => of(null))).subscribe(list => this.openTakeaways.set(Array.isArray(list) ? list.length : null));
         }
-        this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? (this.billOpen() || this.settleOpen() || this.printOrder() ? this.table() : null)
-          : floor.find(t => t.tableId === tableId) ?? null);
-        const here = this.table();
+        // Until its first KOT an order only has a table picked, so nothing about the screen changes with it.
+        this.table.set(session ? floor.find(t => t.sessionId === session && t.status === 'occupied') ?? (this.billOpen() || this.printOrder() ? this.table() : null)
+          : null);
+        const here = session ? this.table() : tableId && this.pickedTable() === tableId ? floor.find(t => t.tableId === tableId) : undefined;
         this.store.setLabel(here?.label ?? '');
         // Another device may have opened this table already, or it may be waiting to be cleaned.
+        if (session && here) this.lastTable = { session, table: here };
+        // Dishes already typed for the table go to the order that is now running on it.
+        if (!session && here?.status === 'occupied' && here.sessionId) this.store.assign({ session: here.sessionId });
         if (!session && here?.status === 'occupied' && here.sessionId) void this.router.navigate(['/ticket/session', here.sessionId], { replaceUrl: true, queryParams: { outlet: scope.outletId } });
         else if (!session && here && here.status !== 'available') this.tableNotice.set('This table is being cleaned. Mark it ready from the floor before taking an order.');
         else this.tableNotice.set('');
         // A session that is not on a table may be a takeaway. Only then ask for takeaways, so outlets without takeaway never see a 404.
-        const keepTakeaway = this.billOpen() || this.settleOpen() || this.printOrder() ? this.takeaway() : null;
-        this.takeaway.set(null);
-        const keepDelivery = this.billOpen() || this.settleOpen() || this.printOrder() ? this.delivery() : null;
-        this.delivery.set(null);
+        const keepTakeaway = this.billOpen() || this.printOrder() ? this.takeaway() : null;
+        this.takeaway.set(keepTakeaway);
+        const keepDelivery = this.billOpen() || this.printOrder() ? this.delivery() : null;
+        this.delivery.set(keepDelivery);
         if (session && !this.table()) {
           this.floor.readTakeaways(scope).pipe(catchError(() => of([] as TakeawaySession[]))).subscribe(list => {
             if (this.session() !== session) return;
@@ -660,22 +826,23 @@ export class TicketComponent {
     if (await this.store.sendOlder(round.orderId, print)) this.toast.success(print ? 'Sent to kitchen. Print queued.' : 'Sent to kitchen.');
   }
 
-  // ---- settle on the order screen ----
-  openSettle() {
-    const scope = this.scope();
-    if (!scope) return;
-    this.settlePending.set(pendingOnDevice(this.storage, this.queue, scope, this.session()));
-    this.settleOpen.set(true);
+  // ---- settle ----
+  /** Sends the KOT for anything not sent yet, then opens the payment dialog. */
+  async payNow() {
+    if (!this.canPayAtOnce() || this.starting() || this.store.sendState() === 'sending') return;
+    if (this.store.cart().lines.length) {
+      if (!this.readyToSend()) return;
+      if (this.newOrder()) { await this.sendNew(true, true); return; }
+      const outcome = await this.store.send(true);
+      this.afterSend(outcome, true);
+      if (outcome !== 'sent') { this.notPaid(outcome); return; }
+    }
+    this.openPrint(true);
   }
-  /** Stays while the bill is being made or paid, and finishes the way Done does once it is paid. */
-  closeSettle() {
-    const bill = this.settleBill();
-    if (bill?.printing() || bill?.paying()) return;
-    if (bill?.justSettled()) { bill.leaveNow(); return; }
-    this.settleOpen.set(false);
-    void this.store.refresh();
+  private notPaid(outcome: string) {
+    this.toast.error(outcome === 'queued' ? 'Not paid yet. Take the payment once the order has reached the kitchen.'
+      : 'The KOT was not sent, so nothing was billed or charged. Tap Settle to try again.');
   }
-  moreFromSettle() { this.settleOpen.set(false); this.billOpen.set(true); }
 
   // ---- hold ----
   private heldStoreKey(scope: { tenantId: string; outletId: string; userId: string }) {
@@ -691,7 +858,8 @@ export class TicketComponent {
   private snapshot(): HeldOrder {
     const table = this.orderType() === 'dine-in' ? this.floorTables().find(t => t.tableId === this.pickedTable()) : undefined;
     return { id: newId(), at: new Date().toISOString(), orderType: this.orderType(), tableId: table?.tableId ?? '', tableLabel: table?.label ?? '',
-      delivery: { phone: this.deliveryPhone(), name: this.deliveryName(), address: this.deliveryAddress() }, cart: this.store.cart() };
+      delivery: { phone: this.deliveryPhone(), name: this.deliveryName(), address: this.deliveryAddress() }, cart: this.store.cart(),
+      guests: this.pendingGuests(), customer: this.pendingCustomer(), waiter: this.pendingWaiter() };
   }
   hold() {
     if (!this.newOrder() || this.store.locked() || !this.store.cart().lines.length) return;
@@ -700,6 +868,7 @@ export class TicketComponent {
     this.store.takeNew();
     this.pickedTable.set(''); this.deliveryPhone.set(''); this.deliveryName.set(''); this.deliveryAddress.set('');
     this.orderType.set('dine-in'); this.sheetOpen.set(false);
+    this.pendingGuests.set(null); this.pendingCustomer.set(null); this.pendingWaiter.set(null); this.customerAllergy.set(null);
     this.toast.success('Order held on this device.');
   }
   /** Brings a held order back. Whatever is on screen is held in its place, so nothing typed is lost. */
@@ -709,10 +878,12 @@ export class TicketComponent {
     const next = this.store.cart().lines.length ? [...rest, this.snapshot()] : rest;
     if (!this.keepHeld(next)) { this.toast.error('This device could not swap the orders. Nothing changed.'); return; }
     this.orderType.set(entry.orderType);
+    this.pendingGuests.set(entry.guests ?? null); this.pendingCustomer.set(entry.customer ?? null); this.pendingWaiter.set(entry.waiter ?? null); this.customerAllergy.set(null);
     this.deliveryPhone.set(entry.delivery.phone); this.deliveryName.set(entry.delivery.name); this.deliveryAddress.set(entry.delivery.address);
     this.pickedTable.set(this.openTables().some(t => t.tableId === entry.tableId) ? entry.tableId : '');
     this.store.putNew(entry.cart);
     this.heldListOpen.set(false); this.sheetOpen.set(true);
+    this.openRunningTable();
   }
   async discardHeld(entry: HeldOrder) {
     const ok = await this.confirm.ask({ title: 'Discard this held order?', message: `${heldPlace(entry)}, ${heldCount(entry)} ${heldCount(entry) === 1 ? 'item' : 'items'}. This cannot be undone.`, confirmLabel: 'Discard', cancelLabel: 'Keep it' });
@@ -728,13 +899,16 @@ export class TicketComponent {
     this.afterSend(outcome, print);
   }
   /** First KOT of a new order: start the token or take the table, send, then carry on from that order's own ticket. */
-  private async sendNew(print: boolean) {
+  private async sendNew(print: boolean, pay = false) {
     const scope = this.scope();
     if (!scope) return;
     this.starting.set(true); this.store.error.set('');
     try {
       let session = '';
-      const table = this.orderType() === 'dine-in' ? this.openTables().find(t => t.tableId === this.pickedTable()) : undefined;
+      const table = this.orderType() === 'dine-in' ? this.targetTable() : null;
+      const waiter = table ? this.pendingWaiter() : null;
+      const guests = table && table.status !== 'occupied' ? this.pendingGuests() : null;
+      const customer = this.orderType() === 'delivery' ? null : this.pendingCustomer();
       let label = table?.label ?? '';
       if (this.orderType() === 'takeaway') {
         const token = await this.startTakeaway(scope);
@@ -754,7 +928,14 @@ export class TicketComponent {
       this.afterSend(outcome, print);
       if (outcome === 'refused') this.toast.error(this.store.error());
       session ||= this.store.startedSession();
-      await this.router.navigate(session ? ['/ticket/session', session] : ['/ticket/table', table!.tableId], { queryParams: { outlet: scope.outletId } });
+      if (outcome === 'sent' && session) await this.saveDetails(scope, session, guests, customer, waiter);
+      else if (outcome === 'queued' && (guests !== null || customer || waiter)) this.toast.error('Guests, customer and waiter are not saved yet. Add them on the order once it has gone.');
+      if (pay) {
+        if (outcome === 'sent' && session) this.settleNext.keep(session);
+        else this.notPaid(outcome);
+      }
+      if (session) await this.router.navigate(['/ticket/session', session], { queryParams: { outlet: scope.outletId } });
+      else await this.router.navigate(['/pos'], { queryParams: { table: table!.tableId } });
     } finally { this.starting.set(false); }
   }
   /** Uses the same saved retry key as the takeaway list, so a lost reply gives back the same token, never a second one. */
@@ -805,6 +986,24 @@ export class TicketComponent {
       const scope = this.scope();
       if (scope) this.loadMenu(scope, this.session());
     }
+  }
+  /** Frees a table that owes nothing. */
+  async freeEmptyTable() {
+    const scope = this.scope(), table = this.table();
+    if (!scope || !table || !this.canFreeTable() || this.freeingTable()) return;
+    this.freeingTable.set(true);
+    try {
+      const now = await firstValueFrom(this.floor.getOne(scope.tenantId, scope.outletId, table.tableId));
+      if (now.sessionId === this.session()) await firstValueFrom(this.floor.change(scope.tenantId, scope.outletId, table.tableId, 'close', now.version));
+      this.toast.success(`Table ${table.label} is free.`);
+      void this.router.navigateByUrl('/live-tables');
+    } catch (e) { this.store.error.set(describeError(e)); }
+    finally { this.freeingTable.set(false); }
+  }
+  /** Starts the next order on a table whose visit has closed, with any dishes typed since. */
+  newOrderHere() {
+    const table = this.lastTable?.session === this.session() ? this.lastTable.table : null;
+    if (table && this.store.carryTo(table.tableId)) void this.router.navigate(['/pos'], { queryParams: { table: table.tableId } });
   }
   putBack(id: string) { if (this.store.putBack(id)) this.toast.success('Items are back in the cart.'); }
   reload() { void this.store.refresh(); const s = this.scope(); if (s) this.loadMenu(s, this.session()); }

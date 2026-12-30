@@ -38,7 +38,7 @@ export function readDiscount(kind: 0 | 1, amount: string, reason: string): Table
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <details class="bd" [open]="open() || !!current()" (toggle)="open.set($any($event.target).open)">
+    <details class="bd" [open]="open() || expanded() || !!current()" (toggle)="open.set($any($event.target).open)">
       <summary>{{ current() ? 'Discount applied' : 'Add discount' }}</summary>
       <div class="bd-body" role="group" aria-label="Discount">
         <div class="bd-kind" role="radiogroup" aria-label="Discount type">
@@ -77,6 +77,8 @@ export function readDiscount(kind: 0 | 1, amount: string, reason: string): Table
   `],
 })
 export class BillDiscountComponent {
+  /** Opened from its own Discount button: show the box at once, without a second tap. */
+  readonly expanded = input(false);
   readonly current = input<TableDiscount | null>(null);
   readonly rules = input<BillRules | null>(null);
   /** Owners and roles with discount rights have no limit. */

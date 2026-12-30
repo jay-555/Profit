@@ -30,6 +30,8 @@ required = {
     "SentItemsAreCancelledBillCorrectlyWithApproval",
     "OneBillCoversEveryKotOnTheTableThenIsPaidAndSettled",
     "TableBillUsesTheTaxRulesSavedForTheOutlet",
+    "AnApprovedFreeBillHasNoTaxClosesTheVisitAndIsReportedOnItsOwn",
+    "AReturnedDishIsRefundedOnceWithItsOwnCreditNote",
     "AWholeMenuIsSavedTogetherAndOnlyOnce",
     "ManyDishesChangeTogetherAndAPriceRiseAppliesOnlyOnce",
     "ASharedAddOnGroupIsEditedOnceForEveryDish",

@@ -27,6 +27,6 @@ test('unsaved notes block navigation and outlet switch until discarded',async({c
  await page.getByLabel('Note for the kitchen').fill('Unsaved note');
  await page.getByRole('button',{name:'Cancel',exact:true}).click();
  await expect(page.locator('.tk-line').filter({hasText:'Paneer'})).not.toContainText('Unsaved note');
- await page.getByRole('link',{name:'Back to tables'}).click();
+ await page.getByRole('link',{name:'Floor and tables'}).click();
  await expect(page).toHaveURL(/\/live-tables/);
 });

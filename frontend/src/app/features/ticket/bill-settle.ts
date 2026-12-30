@@ -1,7 +1,8 @@
-import { paymentLabels } from '../orders/payment-labels';
+import { paymentCodeLabel, paymentName } from '../orders/payment-labels';
 import { Injectable, computed, signal } from '@angular/core';
 import type { Receipt } from '../orders/bill-receipt.component';
-import { discountLabel, writeReceipt } from '../orders/receipt-print';
+import { discountLabel, writeCreditNote, writeReceipt } from '../orders/receipt-print';
+import type { CreditNote } from '../billing/credit-note';
 
 /** One line of the bill as the Bill & Settle screen shows it, from either the preview or the issued receipt. */
 export interface BillViewLine { id: string; name: string; quantity: number; unitMinor: number; totalMinor: number; extras: string[]; }
@@ -13,6 +14,8 @@ export interface BillView {
   billNumber: string | null; issuedAt: string | null; couponCode: string | null;
   /** "Coupon SAVE10", "VIP discount", "Loyalty points (120 used)" or "Discount". */
   discountLabel: string;
+  /** The bill was given free. */
+  complimentary?: boolean;
 }
 
 interface SourceLine {
@@ -25,7 +28,7 @@ const TAX_CODES = ['CGST', 'SGST', 'IGST'];
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 /** Builds what the bill screen shows. Tax is split by code and rate (CGST 2.5%, SGST 2.5%) when the lines carry it. */
-export function billView(lines: SourceLine[], totals: SourceTotals, billNumber: string | null = null, issuedAt: string | null = null, couponCode: string | null = null, tagName: string | null = null, pointsUsed: number | null = null): BillView {
+export function billView(lines: SourceLine[], totals: SourceTotals, billNumber: string | null = null, issuedAt: string | null = null, couponCode: string | null = null, tagName: string | null = null, pointsUsed: number | null = null, complimentary = false): BillView {
   const taxes = new Map<string, number>();
   for (const l of lines) for (const t of l.taxComponents ?? []) {
     const code = typeof t.code === 'number' ? TAX_CODES[t.code] ?? 'GST' : t.code;
@@ -45,7 +48,8 @@ export function billView(lines: SourceLine[], totals: SourceTotals, billNumber: 
     // Only trust the split when it adds up to the bill's tax; otherwise show one GST line.
     taxes: split.length && split.reduce((s, t) => s + t.amountMinor, 0) === taxMinor ? split : [{ label: 'GST', amountMinor: taxMinor }],
     taxMinor, roundingMinor: n(totals.roundingMinor), totalMinor: n(totals.totalMinor), billNumber, issuedAt,
-    couponCode: couponCode?.trim() || null, discountLabel: discountLabel(couponCode?.trim(), tagName?.trim(), pointsUsed),
+    couponCode: couponCode?.trim() || null, discountLabel: discountLabel(couponCode?.trim(), tagName?.trim(), pointsUsed, complimentary),
+    ...(complimentary ? { complimentary } : {}),
   };
 }
 
@@ -92,6 +96,14 @@ export class ReceiptPrinter {
   }
   print(target: PrintTarget, receipt: Receipt, sample = false): void {
     writeReceipt(target.window, receipt, receipt.paperWidth, undefined, sample);
+    this.send(target);
+  }
+  /** The slip for dishes given back, with the seller's details from the bill's receipt. */
+  printCreditNote(target: PrintTarget, receipt: Receipt, note: CreditNote): void {
+    writeCreditNote(target.window, receipt, note, receipt.paperWidth);
+    this.send(target);
+  }
+  private send(target: PrintTarget): void {
     const frame = target.frame;
     if (frame) {
       // Chrome blocks on print(); the frame goes once printing is done (or after a minute if the event never comes).
@@ -128,20 +140,18 @@ export interface CashPaymentLine {
   remainingMinor?: number;
   cashTenderedMinor?: number | null;
   changeMinor?: number;
+  tipMinor?: number;
+  note?: string | null;
   recordedAt?: string;
 }
 /** What the cash desk needs from a bill's payment ledger. */
 export interface CashLedger { reservedMinor?: number; cashEnabled?: boolean; billId: string; status: string; version: number; totalMinor: number; paidMinor: number; remainingMinor: number; payments: CashPaymentLine[]; }
 
 /** Staff-facing name for a ledger payment method. */
-export function paymentMethodLabel(method: number | string | undefined): string {
-  if (typeof method === 'number' && paymentLabels[method]) return paymentLabels[method];
-  if (method === 0 || method === 'cash') return 'Cash';
-  if (method === 1 || method === 'upi') return 'UPI';
-  if (method === 2 || method === 'debit_card') return 'Debit card';
-  if (method === 3 || method === 'credit_card') return 'Credit card';
-  if (method === 4 || method === 'due') return 'Due Amount';
-  return 'Payment';
+export function paymentMethodLabel(method: number | string | undefined, note?: string | null): string {
+  if (typeof method === 'number') return paymentName(method, note);
+  const label = method ? paymentCodeLabel(method) : 'Payment';
+  return label === method ? 'Payment' : note?.trim() ? `${label}: ${note.trim()}` : label;
 }
 export type CashOutcome =
   | { kind: 'recorded'; ledger: CashLedger; changeMinor: number | null; tipMinor?: number; dueMinor?: number }
