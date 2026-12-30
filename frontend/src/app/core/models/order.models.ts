@@ -25,7 +25,11 @@ export interface ActiveBill {
   channelStatus?: string | null;
   channelOrderId?: string | null;
   unmappedCount?: number;
+  /** How many KOTs of an older table this row adds up. Each is still billed on its own. */
+  separateKots?: number;
 }
+/** What the running order owes with tax. Asking saves nothing. */
+export interface OrderQuote { subtotalMinor: number; taxMinor: number; roundingMinor: number; totalMinor: number; }
 export interface ActiveBillPage { rows: ActiveBill[]; nextCursor: string | null; }
 export interface OpenBillMatch {
   sessionId: string; orderId: string; orderNumber: string;

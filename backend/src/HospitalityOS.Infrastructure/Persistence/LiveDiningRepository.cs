@@ -69,9 +69,10 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
         return (session,null,null);
     }
 
-    /// <summary>True when new tables for this outlet open in one-bill (session) billing mode.</summary>
-    internal bool TableBillOpening(Guid tenant,Guid outlet) =>
-        string.Equals(configuration[$"Billing:Policies:{tenant:D}:{outlet:D}:TableBillEnabled"],"true",StringComparison.OrdinalIgnoreCase);
+    /// <summary>True when new orders for this outlet open in one-bill (session) billing mode.</summary>
+    internal static bool TableBillOpening(IConfiguration configuration,Guid tenant,Guid outlet) =>
+        HospitalityOS.Application.Billing.TableBillPolicy.OneBill(key => configuration[key],tenant,outlet);
+    private bool TableBillOpening(Guid tenant,Guid outlet) => TableBillOpening(configuration,tenant,outlet);
 
     private static NpgsqlCommand Command(NpgsqlConnection c, NpgsqlTransaction tx, string sql, Guid tenant, Guid outlet, Guid actor, Guid table = default)
     {
@@ -308,7 +309,7 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
                 // opening enabled. A table's mode never changes later.
                 var consolidated = deskOpening
                     || (scopedOpen && IsEnabled($"Billing:Policies:{tenant:D}:{outlet:D}:SessionOpeningEnabled"))
-                    || IsEnabled($"Billing:Policies:{tenant:D}:{outlet:D}:TableBillEnabled");
+                    || TableBillOpening(tenant, outlet);
                 await using var insert=Sql(consolidated
                     ? "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by,billing_mode) VALUES(@tenant,@outlet,@table,@guests,@actor,'session') RETURNING id"
                     : "INSERT INTO public.dining_sessions(tenant_id,outlet_id,table_id,guest_count,opened_by) VALUES(@tenant,@outlet,@table,@guests,@actor) RETURNING id");

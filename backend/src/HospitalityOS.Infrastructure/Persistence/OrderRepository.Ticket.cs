@@ -60,7 +60,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
         }
         if(table is { } tableId && session==Guid.Empty){
             await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.TablesRead,ct);
-            var consolidated=string.Equals(configuration[$"Billing:Policies:{tenant:D}:{outlet:D}:TableBillEnabled"],"true",StringComparison.OrdinalIgnoreCase);
+            var consolidated=LiveDiningRepository.TableBillOpening(configuration,tenant,outlet);
             var ensured=await LiveDiningRepository.EnsureTableSessionAsync(c,tx,tenant,outlet,actor,tableId,consolidated,ct);
             if(ensured.Code is not null) return new(ensured.Code=="table_not_found"?404:409,Error:ensured.Error,Code:ensured.Code);
             session=ensured.Session;

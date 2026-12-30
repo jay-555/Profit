@@ -48,6 +48,12 @@ describe('Billing a table opened before one-bill checkout', () => {
     expect(element().querySelector('app-order-bill')).not.toBeNull();
   });
 
+  it('starts on the first KOT sent and names each by its printed number', async () => {
+    await open([order(4, 'draft'), order(3, 'confirmed'), order(2, 'cancelled'), order(1, 'confirmed')]);
+    expect(fixture.componentInstance.selectedId()).toBe(uuid(1));
+    expect([...element().querySelectorAll('[data-order]')].map(b => b.textContent!.trim())).toEqual(['KOT 1 · To bill', 'KOT 3 · To bill', 'New items · Not sent']);
+  });
+
   it('reads every page, so no KOT is left unbilled', async () => {
     perms = [];
     await open([order(1, 'completed')]);
@@ -56,7 +62,7 @@ describe('Billing a table opened before one-bill checkout', () => {
     await settle();
     http.expectOne(r => isList(r)).flush({ orders: [order(2, 'confirmed')], offset: 1, limit: 50, hasMore: false });
     await done; await settle();
-    expect(fixture.componentInstance.orders().map(o => o.id)).toEqual([uuid(1), uuid(2)]);
+    expect(fixture.componentInstance.orders().map(o => o.id)).toEqual([uuid(2), uuid(1)]);
   });
 
   it('removes items that were never sent to the kitchen, after asking', async () => {
