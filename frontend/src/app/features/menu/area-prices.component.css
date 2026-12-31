@@ -10,3 +10,10 @@
 .area-save { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border-hairline); background: var(--bg-surface); }
 .area-save .desk-alert { flex-basis: 100%; margin: 0; }
 .area-save button { min-height: 44px; }
+@media (max-width: 520px) {
+  .area-prices, .area-prices thead, .area-prices tbody, .area-prices tr, .area-prices td { display: block; width: 100%; }
+  .area-prices thead { display: none; }
+  .area-prices tbody tr { padding: 10px 0; }
+  .area-prices td { padding: 4px 0; }
+  .area-prices td:last-child { width: 100%; margin-top: 4px; }
+}
