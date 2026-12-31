@@ -60,6 +60,8 @@ import { ConfirmService } from '../../shared/ui/confirm.service';
 import { HeaderSlot, InDeskHeaderDirective } from '../../shared/ui/header-slot';
 import { OrdersService } from '../../core/tenant/orders.service';
 
+interface PastOpenItem { name: string; price: number; }
+
 @Component({
   selector: 'app-ticket',
   standalone: true,
@@ -129,9 +131,15 @@ export class TicketComponent {
 
   /** The price dialog for an open price line already in the cart. */
   readonly priceDraft = signal<{ lineId: string; name: string; text: string } | null>(null);
-  /** The Open item dialog: custom name, price, quantity and kitchen station. */
+  /** The Open item dialog: custom name, price and quantity. The kitchen station is filled in behind the scenes. */
   readonly openItemDraft = signal<{ name: string; price: string; quantity: number; stationId: string } | null>(null);
-  readonly kitchenStations = signal<KitchenStation[]>([]);
+  /** Open items used before at this outlet, offered for one-tap adding. */
+  readonly pastOpenItems = signal<PastOpenItem[]>([]);
+  readonly openItemSearch = signal('');
+  readonly matchingOpenItems = computed(() => {
+    const text = this.openItemSearch().trim().toLowerCase();
+    return this.pastOpenItems().filter(p => p.name.toLowerCase().includes(text));
+  });
   readonly openItemError = signal('');
 
   readonly scope = computed(() => {
@@ -279,6 +287,8 @@ export class TicketComponent {
     && (this.newOrder() ? this.canSend() && this.orderType() !== 'dine-in' : !this.table() && (!!this.takeaway() || !!this.delivery())));
   readonly quoteLines = computed<QuoteLine[]>(() => this.store.cart().lines.map(l =>
     ({ menuItemId: l.openItem ? null : l.menuItemId, unitMinor: Math.round(l.unitPrice * 100), quantity: l.quantity })));
+  /** "Table total" only when the amount is a table's own: everything sent on it plus what is not sent yet. */
+  readonly totalName = computed(() => this.table() || (this.newOrder() && this.orderType() === 'dine-in' && this.pickedTableRow()) ? 'Table total' : 'Total');
   readonly beforeTaxMinor = computed(() => Math.round(this.grandTotal() * 100));
   readonly quoteRevision = computed(() => { const t = this.store.ticket(); return `${t?.ticketVersion ?? 0}:${t?.subtotal ?? 0}:${this.billRevision()}`; });
   /** New orders set aside on this device. */
@@ -715,21 +725,32 @@ export class TicketComponent {
   async openOpenItem() {
     if (!this.canAddOpenItem()) return;
     this.openItemError.set('');
+    this.openItemSearch.set('');
+    this.pastOpenItems.set([]);
     this.openItemDraft.set({ name: '', price: '', quantity: 1, stationId: '' });
     const scope = this.scope();
     if (!scope) return;
+    const headers = { 'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId };
+    // The list is a shortcut only: if it cannot be read, a new item can still be typed.
+    void firstValueFrom(this.http.get<PastOpenItem[]>(environment.apiBaseUrl + '/tenants/current/dining/open-items', { headers }))
+      .then(items => { if (this.scope() === scope) this.pastOpenItems.set(items); })
+      .catch(() => undefined);
     try {
       const stations = await firstValueFrom(this.http.get<KitchenStation[]>(
-        environment.apiBaseUrl + '/tenants/current/kitchen-stations',
-        { headers: { 'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId }, params: { outletId: scope.outletId } }));
-      this.kitchenStations.set(stations.filter(s => s.isActive && (!s.outletId || s.outletId === scope.outletId)));
-      if (!this.openItemDraft()?.stationId && this.kitchenStations()[0]) {
-        this.openItemDraft.update(d => d && { ...d, stationId: this.kitchenStations()[0].id });
-      }
+        environment.apiBaseUrl + '/tenants/current/kitchen-stations', { headers, params: { outletId: scope.outletId } }));
+      const usable = stations.filter(s => s.isActive && (!s.outletId || s.outletId === scope.outletId)).sort((a, b) => a.sortOrder - b.sortOrder);
+      const station = usable.find(s => s.name.trim().toLowerCase() === 'main kitchen') ?? usable[0];
+      if (station) this.openItemDraft.update(d => d && { ...d, stationId: station.id });
+      else this.openItemError.set('There is no active kitchen station. Add one in Setup first.');
     } catch {
-      this.kitchenStations.set([]);
       this.openItemError.set('Kitchen stations could not be loaded.');
     }
+  }
+  addPastOpenItem(item: PastOpenItem) {
+    const stationId = this.openItemDraft()?.stationId;
+    if (!stationId) return;
+    this.store.add(openItemLine(item.name, item.price, 1, stationId));
+    this.openItemDraft.set(null);
   }
   patchOpenItem(part: Partial<{ name: string; price: string; quantity: number; stationId: string }>) {
     this.openItemDraft.update(d => d && { ...d, ...part });

@@ -23,7 +23,7 @@ interface Quote { subtotalMinor: number; taxMinor: number; roundingMinor: number
           Items {{ q.subtotalMinor / 100 | currency:'INR' }} · Tax {{ q.taxMinor / 100 | currency:'INR' }}@if (q.roundingMinor) { · Round off {{ q.roundingMinor / 100 | currency:'INR' }} }
         } @else if (failed()) { Before tax. Tax is added on the bill. } @else { Working out tax… }
       </small>
-      <div class="bs-total tk-total"><span>Total</span><strong>{{ totalMinor() / 100 | currency:'INR' }}</strong></div>
+      <div class="bs-total tk-total"><span>{{ label() }}</span><strong>{{ totalMinor() / 100 | currency:'INR' }}</strong></div>
     </div>
   `,
   styles: [`
@@ -37,6 +37,8 @@ interface Quote { subtotalMinor: number; taxMinor: number; roundingMinor: number
 export class BillSummaryComponent {
   private readonly http = inject(HttpClient);
 
+  /** What the amount is, such as "Table total". The label also says whether tax is in it. */
+  readonly name = input('Total');
   readonly outletId = input.required<string>();
   readonly tenantId = input.required<string>();
   /** The running order, or '' before the first KOT. */
@@ -55,6 +57,7 @@ export class BillSummaryComponent {
   readonly quote = computed<Quote | null>(() => this.empty() ? { subtotalMinor: 0, taxMinor: 0, roundingMinor: 0, totalMinor: 0 }
     : this.answer()?.key === this.key() ? this.answer()!.quote : null);
   readonly failed = computed(() => !this.empty() && this.answer()?.key === this.key() && !this.answer()!.quote);
+  readonly label = computed(() => `${this.name()}, ${this.quote() ? 'with' : 'before'} tax`);
   readonly totalMinor = computed(() => this.quote()?.totalMinor ?? this.beforeTaxMinor());
 
   constructor() {

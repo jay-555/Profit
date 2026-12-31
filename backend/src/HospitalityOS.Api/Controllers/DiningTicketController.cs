@@ -76,6 +76,16 @@ public sealed class DiningTicketController(IDiningTicketRepository repository,IT
         catch(LiveDiningAccessException){return Forbid();}
     }
 
+    /// <summary>Open items used before at this outlet, so staff can add one again with one tap.</summary>
+    [HttpGet("~/api/tenants/current/dining/open-items")] [RequirePermission(Permissions.OrdersOpenItem)]
+    public async Task<IActionResult> OpenItems(CancellationToken ct)
+    {
+        if(Scope() is not var (t,o,u)) return Forbid();
+        if(!OrdersEnabled()) return Problem(statusCode:503,detail:"Orders are not enabled.");
+        try{ return Ok(await repository.ListOpenItemsAsync(t,o,u,ct)); }
+        catch(LiveDiningAccessException){return Forbid();}
+    }
+
     /// <summary>Changes how many guests are on the table.</summary>
     [HttpPut("guests")] [RequirePermission(Permissions.OrdersCreate)]
     public async Task<IActionResult> SetGuests(Guid sessionId,GuestsBody body,CancellationToken ct)

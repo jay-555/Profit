@@ -137,7 +137,7 @@ body {
   font-size: 0.875rem;
 }
 
-/* Dropdown arrows, table picker arrow and ticket total */
+/* One arrow for every dropdown. !important beats component styles that set background as a shorthand. */
 select:not([multiple]):not([size]) {
   -webkit-appearance: none !important; appearance: none !important;
   padding-right: 32px !important;
@@ -149,22 +149,3 @@ select:not([multiple]):not([size]) {
 }
 select.tk-waiter-select { width: 140px !important; max-width: none !important; }
 .desk-outlet select, header select.desk-input { width: 180px !important; max-width: none !important; }
-
-/* Table picker */
-label.tk-pick { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: center !important; justify-content: center !important; gap: 6px !important; white-space: nowrap !important; }
-label.tk-pick > small {
-  font-size: 0 !important; width: 7px !important; height: 7px !important; flex: none !important;
-  border: solid currentColor !important; border-width: 0 2px 2px 0 !important;
-  transform: translateY(-2px) rotate(45deg) !important; margin: 0 !important; padding: 0 !important;
-}
-
-/* Ticket total */
-footer.tk-foot app-bill-summary { display: block !important; background: transparent !important; padding: 0 !important; border: 0 !important; box-shadow: none !important; }
-footer.tk-foot .bs-top > small { display: none !important; }
-footer.tk-foot .tk-total {
-  display: flex !important; flex-direction: row !important; align-items: center !important; justify-content: space-between !important;
-  background: #fff !important; color: #475569 !important; border: 0 !important; border-top: 1px solid #c9cfdd !important; border-radius: 0 !important;
-  padding: 16px 8px 10px !important;
-}
-footer.tk-foot .tk-total span { color: #475569 !important; font-size: 15px !important; }
-footer.tk-foot .tk-total strong { color: #171a33 !important; font-size: 26px !important; font-weight: 800 !important; }
