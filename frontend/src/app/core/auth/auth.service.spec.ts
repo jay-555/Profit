@@ -49,6 +49,7 @@ describe('AuthService session', () => {
   afterEach(() => {
     localStorage.removeItem('profit.staff.session');
     localStorage.removeItem('profit.staff.last-employee');
+    localStorage.removeItem('profit.staff.pin-digits');
     localStorage.removeItem('profit.staff.device.EMP0123456789');
     localStorage.removeItem('profit.staff.devices');
   });
