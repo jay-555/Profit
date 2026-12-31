@@ -43,6 +43,20 @@ describe('Print station', () => {
   const settle = () => new Promise(r => setTimeout(r, 0));
   const text = () => (fixture.nativeElement as HTMLElement).textContent ?? '';
 
+  it('does not overlap queue reads while the printer is waiting for a slow response', async () => {
+    const view = fixture.componentInstance;
+    const first = view.tick();
+    const pending = queue();
+    await view.tick();
+    http.expectNone(r => r.url.endsWith('/kot/print-queue'));
+    pending.flush([]);
+    await first;
+    const next = view.tick();
+    queue().flush([]);
+    await next;
+    expect(printed).toEqual([]);
+  });
+
   it('prints each waiting slip in order and reports it printed', async () => {
     const run = fixture.componentInstance.tick();
     queue().flush([slip('a'), slip('b', { kotNumber: 2 })]);

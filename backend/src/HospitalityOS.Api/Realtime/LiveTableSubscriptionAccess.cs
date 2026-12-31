@@ -8,7 +8,7 @@ using Npgsql;
 
 namespace HospitalityOS.Api.Realtime;
 
-public sealed class LiveTableSubscriptionAccess(ITenantMembershipService membership, IMenuService menu, IStaffOutletAssignments assignments, IStaffOutletRoleService roles, IDbConnectionFactory db, IConfiguration configuration)
+public sealed class LiveTableSubscriptionAccess(ITenantMembershipService membership, IMenuService menu, IStaffOutletRoleService roles, IDbConnectionFactory db, IConfiguration configuration)
 {
     public async Task<bool> CanSubscribeAsync(Guid user, Guid tenant, Guid outlet, CancellationToken ct, string? requiredPermission = null, string? pinSession = null)
         => Allows(await GrantsAsync(user, tenant, outlet, ct, pinSession), requiredPermission);
@@ -43,20 +43,15 @@ public sealed class LiveTableSubscriptionAccess(ITenantMembershipService members
             cmd.Parameters.AddWithValue("session",Convert.FromHexString(pinSession));
             if (await cmd.ExecuteScalarAsync(ct) is null) return null;
         }
-        IReadOnlyCollection<string> grants;
-        if (member.Role == AppRoles.Owner)
-            grants=member.Permissions ?? RolePermissions.GetPermissionsForRole(member.Role);
-        else
+        if (member.Role != AppRoles.Owner)
         {
-            if (!(await assignments.AccessibleIdsAsync(tenant,user,ct)).Contains(outlet)) return null;
-            var scoped=await roles.GetOutletScopedAccessAsync(tenant,user,outlet,ct);
-            if (scoped is null) return null;
-            grants=scoped.Permissions;
+            // Re-evaluate the active assignment and outlet permissions together on every delivery.
+            var permissions = (await roles.GetOutletScopedAccessAsync(tenant, user, outlet, ct))?.Permissions;
+            return Allows(permissions, null) ? permissions : null;
         }
-        // Without any live read permission there is nothing to follow; skip the outlet lookup.
-        if (!Allows(grants, null)) return null;
 
-        var outlets=await menu.GetOutletsAsync(tenant,ct);
-        return outlets.Any(o=>o.Id==outlet && o.TenantId==tenant && o.IsActive) ? grants : null;
+        var grants = member.Permissions ?? RolePermissions.GetPermissionsForRole(member.Role);
+        if (!Allows(grants, null)) return null;
+        return await menu.GetActiveOutletAsync(tenant, outlet, ct) is null ? null : grants;
     }
 }

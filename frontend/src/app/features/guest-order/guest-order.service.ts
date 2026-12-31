@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { GuestMenu, GuestOrder, GuestOrderSubmission } from './guest-order.models';
 
@@ -13,7 +13,7 @@ export class GuestOrderService {
     return firstValueFrom(this.http.get<GuestMenu>(this.url(token, 'menu')));
   }
   orders(token: string, guestKey: string) {
-    return firstValueFrom(this.http.get<GuestOrder[]>(this.url(token, 'orders'), this.options(guestKey)));
+    return firstValueFrom(this.http.get<GuestOrder[]>(this.url(token, 'orders'), this.options(guestKey)).pipe(timeout(15_000)));
   }
   place(token: string, guestKey: string, submission: GuestOrderSubmission) {
     return firstValueFrom(this.http.post<GuestOrder>(this.url(token, 'orders'), submission, this.options(guestKey)));

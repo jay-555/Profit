@@ -17,9 +17,9 @@ describe('Kitchen access and tickets', () => {
     id: '00000000-1234-4321-8000-000000000001', stationId: '00000000-1234-4321-8000-000000000002',
     stationName: 'Grill', version: 1, status: 'queued'
   };
-  const sentAt = new Date(Date.now() - 5 * 60000).toISOString();
+  function fiveMinutesAgo() { return new Date(Date.now() - 5 * 60000).toISOString(); }
   const detail = { ticket, orderId: 'aaaaaaaa-1234-4321-8000-0000000000aa', sessionId: 'bbbbbbbb-1234-4321-8000-0000000000bb',
-    kotNumber: 3, placeLabel: 'T4', sentAt,
+    kotNumber: 3, placeLabel: 'T4', sentAt: fiveMinutesAgo(),
     lines: [{ id: 'line', itemName: 'Paneer', quantity: 2, modifiers: [] }] };
   let fixture: ComponentFixture<KitchenComponent>;
   let kitchen: KitchenComponent;
@@ -34,6 +34,7 @@ describe('Kitchen access and tickets', () => {
   }
 
   beforeEach(async () => {
+    detail.sentAt = fiveMinutesAgo();
     selected.set(outlet);
     grants.set(['kot:read']);
     get = jasmine.createSpy('get').and.callFake((url, options) => of(url.endsWith(ticket.id) ? detail : {

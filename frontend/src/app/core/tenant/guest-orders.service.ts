@@ -1,3 +1,4 @@
+import { ScopedRefresh } from './scoped-refresh';
 import { HttpClient, HttpContext } from '@angular/common/http';
 import { Injectable, NgZone, computed, effect, inject, signal, untracked } from '@angular/core';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -72,12 +73,16 @@ export class GuestOrdersService {
   readonly canDecide = computed(() => GUEST_ORDER_ACCESS.every(permission => this.permissions.hasPermission(permission)));
 
   private known: Set<string> | null = null;
-  private generation = 0;
+  private readonly reads = new ScopedRefresh();
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
-    effect(() => {
+    effect(cleanup => {
       this.scope();
+      cleanup(() => {
+        this.reads.reset();
+        clearTimeout(this.timer);
+      });
       untracked(() => {
         this.known = null;
         this.enabled.set(false); this.orders.set([]); this.checkedAt.set(null); this.failed.set(false);
@@ -91,8 +96,11 @@ export class GuestOrdersService {
   }
 
   /** Reads the list again now. The next background check is counted from here. */
-  async refresh(): Promise<void> {
-    const seq = ++this.generation;
+  refresh(): Promise<void> {
+    return this.reads.run(current => this.read(current));
+  }
+
+  private async read(current: () => boolean): Promise<void> {
     clearTimeout(this.timer);
     const scope = this.scope();
     if (!scope) return;
@@ -100,7 +108,7 @@ export class GuestOrdersService {
       const desk = await firstValueFrom(this.http.get<{ enabled: boolean; orders: WaitingGuestOrder[] }>(this.url(), {
         headers: this.headers(scope), context: new HttpContext().set(SKIP_UNAUTHORIZED_REDIRECT, true)
       }).pipe(timeout(15_000)));
-      if (seq !== this.generation) return;
+      if (!current() || this.scope() !== scope) return;
       const orders = Array.isArray(desk?.orders) ? desk.orders : [];
       this.enabled.set(desk?.enabled === true || orders.length > 0);
       this.orders.set(orders);
@@ -108,7 +116,7 @@ export class GuestOrdersService {
       this.failed.set(false);
       this.soundForNew(orders);
     } catch {
-      if (seq !== this.generation) return;
+      if (!current() || this.scope() !== scope) return;
       // Keep the last list: it is better than telling staff that nobody is waiting.
       this.failed.set(true);
     }
@@ -131,6 +139,13 @@ export class GuestOrdersService {
     await firstValueFrom(this.http.post(`${this.url()}/${encodeURIComponent(orderId)}/${action}`, body, {
       headers: this.headers(scope), context: new HttpContext().set(SKIP_UNAUTHORIZED_REDIRECT, true)
     }).pipe(timeout(20_000)));
+    if (this.scope() !== scope) return;
+    // An older list could otherwise restore an order the operator just handled.
+    this.reads.reset();
+    clearTimeout(this.timer);
+    this.zone.runOutsideAngular(() => {
+      this.timer = setTimeout(() => this.zone.run(() => void this.refresh()), POLL_MS);
+    });
     this.orders.update(orders => orders.filter(order => order.id !== orderId));
   }
 

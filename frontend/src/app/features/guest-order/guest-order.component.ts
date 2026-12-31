@@ -1,3 +1,4 @@
+import { ScopedRefresh } from '../../core/tenant/scoped-refresh';
 import { CurrencyPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, NgZone, OnInit, computed, inject, signal } from '@angular/core';
@@ -78,10 +79,18 @@ export class GuestOrderComponent implements OnInit {
 
   constructor() {
     // Outside Angular's zone, so a tick with nothing to check redraws nothing.
-    const timer = inject(NgZone).runOutsideAngular(() => setInterval(() => {
-      if (!document.hidden && this.orders().some(order => order.status === 'waiting')) void this.refreshOrders();
-    }, REFRESH_MS));
-    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+    const check = () => {
+      if (!document.hidden && (this.retryOrders || this.orders().some(order => order.status === 'waiting'))) {
+        void this.refreshOrders();
+      }
+    };
+    const timer = inject(NgZone).runOutsideAngular(() => setInterval(check, REFRESH_MS));
+    document.addEventListener('visibilitychange', check);
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+      this.reads.reset();
+    });
   }
 
   async ngOnInit(): Promise<void> {
@@ -181,16 +190,30 @@ export class GuestOrderComponent implements OnInit {
   }
 
   private sent(order: GuestOrder): void {
+    // A history request started before submission cannot include this new order.
+    this.reads.reset();
+    this.retryOrders = false;
     this.orders.update(orders => [order, ...orders.filter(row => row.id !== order.id)]);
     this.setCart(emptyCart());
     this.cartOpen.set(false);
     window.scrollTo({ top: 0 });
   }
 
-  private async refreshOrders(): Promise<void> {
-    try {
-      this.orders.set(await this.api.orders(this.token, this.guestKey));
-    } catch { /* The next check tries again. The menu shows its own connection error. */ }
+  private readonly reads = new ScopedRefresh();
+  private retryOrders = false;
+
+  private refreshOrders(): Promise<void> {
+    return this.reads.run(async current => {
+      try {
+        const orders = await this.api.orders(this.token, this.guestKey);
+        if (current()) {
+          this.orders.set(orders);
+          this.retryOrders = false;
+        }
+      } catch {
+        if (current()) this.retryOrders = true;
+      }
+    });
   }
 
   private setCart(cart: GuestCart): void {

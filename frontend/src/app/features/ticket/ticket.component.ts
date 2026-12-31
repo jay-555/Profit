@@ -3,7 +3,8 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { catchError, firstValueFrom, forkJoin, of } from 'rxjs';
+import { ScopedRefresh } from '../../core/tenant/scoped-refresh';
+import { catchError, firstValueFrom, forkJoin, of, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { PermissionService } from '../../core/auth/permission.service';
 import { AuthService } from '../../core/auth/auth.service';
@@ -361,11 +362,18 @@ export class TicketComponent {
   }
   /** Open orders, shown on the header's Orders button. Only read when that header is in use. */
   readonly openOrders = signal<string | null>(null);
-  private async loadOpenOrders(scope: { tenantId: string; outletId: string }) {
-    try {
-      const page = await firstValueFrom(this.orders.activeBills(scope, '', false, null));
-      if (this.scope()?.outletId === scope.outletId && Array.isArray(page?.rows)) this.openOrders.set(page.rows.length + (page.nextCursor ? '+' : ''));
-    } catch { this.openOrders.set(null); }
+  private readonly openOrderReads = new ScopedRefresh();
+  private loadOpenOrders(scope: { tenantId: string; outletId: string }) {
+    return this.openOrderReads.run(async current => {
+      try {
+        const page = await firstValueFrom(this.orders.activeBills(scope, '', false, null).pipe(timeout(15_000)));
+        if (current() && this.scope() === scope && Array.isArray(page?.rows)) {
+          this.openOrders.set(page.rows.length + (page.nextCursor ? '+' : ''));
+        }
+      } catch {
+        if (current() && this.scope() === scope) this.openOrders.set(null);
+      }
+    });
   }
   /** "+ New order" while one is being typed keeps it: it is held, and a blank one takes its place. */
   startNewOrder() {
@@ -459,7 +467,7 @@ export class TicketComponent {
   constructor() {
     // Staff can type the price as soon as its dialog opens; a suggested price is selected so typing replaces it.
     afterRenderEffect(() => this.priceInput()?.nativeElement.select());
-    effect(() => {
+    effect(cleanup => {
       const scope = this.scope(), session = this.session(), tableId = this.tableId();
       if (!scope || !this.canSee()) return;
       untracked(() => {
@@ -480,7 +488,7 @@ export class TicketComponent {
           if (this.billOpen() || this.printOrder()) this.billRevision.update(n => n + 1);
         };
         const stop = this.realtime.connect(scope.tenantId, scope.outletId, scope.userId, refresh, refresh, refresh, refresh);
-        this.destroyRef.onDestroy(stop);
+        cleanup(() => { stop(); this.openOrderReads.reset(); });
       });
     });
     effect(() => {
@@ -546,6 +554,7 @@ export class TicketComponent {
       floor: this.floor.get(scope.tenantId, scope.outletId).pipe(catchError(() => of(null as LiveTable[] | null))),
     }).subscribe({
       next: r => {
+        if (this.scope() !== scope || this.session() !== session) return;
         try {
           const menu = browseWaiterMenu(r.categories, r.items, scope, r.prices);
           this.menu.set({ items: menu.items, areaPrices: r.prices.areaPrices ?? [], orderPrices: r.prices.orderPrices ?? [] });
@@ -576,13 +585,13 @@ export class TicketComponent {
         this.delivery.set(keepDelivery);
         if (session && !this.table()) {
           this.floor.readTakeaways(scope).pipe(catchError(() => of([] as TakeawaySession[]))).subscribe(list => {
-            if (this.session() !== session) return;
+            if (this.scope() !== scope || this.session() !== session) return;
             const found = (Array.isArray(list) ? list : []).find(t => validTakeaway(t) && t.sessionId === session) ?? null;
             // Keep the token on screen while the paid confirmation is still open.
             this.takeaway.set(found ?? keepTakeaway);
           });
           this.floor.readDeliveries(scope).pipe(catchError(() => of([] as DeliverySession[]))).subscribe(list => {
-            if (this.session() !== session) return;
+            if (this.scope() !== scope || this.session() !== session) return;
             const found = (Array.isArray(list) ? list : []).find(t => validDelivery(t) && t.sessionId === session) ?? null;
             this.delivery.set(found ?? keepDelivery);
           });
@@ -590,6 +599,7 @@ export class TicketComponent {
         this.menuLoading.set(false);
       },
       error: (e: { status?: number; url?: string | null }) => {
+        if (this.scope() !== scope || this.session() !== session) return;
         this.menuLoading.set(false);
         // Say which call failed so a permission gap on one role can be found without guessing.
         const path = (e?.url ?? '').split('?')[0].replace(/^.*\/tenants\/current\//, '');

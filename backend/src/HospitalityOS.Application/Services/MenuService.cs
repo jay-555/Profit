@@ -14,6 +14,12 @@ public sealed partial class MenuService : IMenuService
         _repository = repository;
     }
 
+    public async Task<OutletDto?> GetActiveOutletAsync(Guid tenantId, Guid outletId, CancellationToken cancellationToken = default)
+    {
+        var outlet = await _repository.GetOutletByIdAsync(tenantId, outletId, cancellationToken);
+        return outlet is { IsActive: true } && outlet.TenantId == tenantId && outlet.Id == outletId ? outlet : null;
+    }
+
     public Task<IReadOnlyList<OutletDto>> GetOutletsAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
         _repository.GetOutletsAsync(tenantId, cancellationToken);
 

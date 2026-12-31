@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, InjectionToken, NgZone, computed, effect, inject, signal } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { ChangeDetectionStrategy, Component, DestroyRef, InjectionToken, NgZone, computed, effect, inject, signal, untracked } from '@angular/core';
+import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth/auth.service';
 import { PermissionService } from '../../core/auth/permission.service';
@@ -88,6 +88,7 @@ export class PrintStationComponent {
   private readonly outlets = inject(OutletSelectionService);
   private readonly auth = inject(AuthService);
   private readonly permissions = inject(PermissionService);
+  private reading?: object;
   private readonly printer = inject(SLIP_PRINTER);
   private readonly pollMs = inject(PRINT_POLL_MS);
   private readonly zone = inject(NgZone);
@@ -109,12 +110,14 @@ export class PrintStationComponent {
   constructor() {
     effect(onCleanup => {
       const scope = this.scope();
+      this.reading = undefined;
+      this.waiting.set([]);
       if (!scope || this.pollMs <= 0) return;
-      void this.tick();
+      untracked(() => void this.tick());
       const timer = this.zone.runOutsideAngular(() => setInterval(() => { if (this.auto()) void this.tick(); }, this.pollMs));
       onCleanup(() => clearInterval(timer));
     });
-    inject(DestroyRef).onDestroy(() => this.persistPrinted());
+    inject(DestroyRef).onDestroy(() => { this.reading = undefined; this.persistPrinted(); });
   }
 
   setAuto(on: boolean) { this.auto.set(on); try { localStorage.setItem(AUTO_STORAGE, on ? '1' : '0'); } catch { /* optional */ } if (on) void this.tick(); }
@@ -122,14 +125,19 @@ export class PrintStationComponent {
   /** Looks for waiting slips. With automatic printing on, prints them one at a time, oldest first. */
   async tick(): Promise<void> {
     const scope = this.scope();
-    if (!scope || this.busy()) return;
+    if (!scope || this.busy() || this.reading) return;
+    this.reading = scope;
     try {
-      const slips = validSlips(await firstValueFrom(this.http.get<unknown>(this.url('print-queue'), this.options(scope))));
+      const slips = validSlips(await firstValueFrom(this.http.get<unknown>(this.url('print-queue'), this.options(scope)).pipe(timeout(15_000))));
+      if (this.scope() !== scope || this.reading !== scope) return;
       this.error.set('');
       this.waiting.set(slips);
       if (this.auto()) await this.printAll();
     } catch (e) {
+      if (this.scope() !== scope || this.reading !== scope) return;
       this.error.set(e instanceof HttpErrorResponse && e.status === 403 ? 'You do not have permission to print.' : 'Cannot reach the server. Waiting slips stay safe and will print when it is back.');
+    } finally {
+      if (this.reading === scope) this.reading = undefined;
     }
   }
 

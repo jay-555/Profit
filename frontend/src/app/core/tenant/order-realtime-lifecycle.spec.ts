@@ -2,7 +2,7 @@ import { signal } from '@angular/core';
 import { TestBed, fakeAsync, flushMicrotasks, tick } from '@angular/core/testing';
 import { HubConnectionBuilder } from '@microsoft/signalr';
 import { AuthService } from '../auth/auth.service';
-import { LIVE_TABLES_HUB_BUILDER, LiveTablesRealtimeService, ORDER_COALESCE_MS } from './live-tables-realtime.service';
+import { LIVE_TABLES_HUB_BUILDER, LiveTablesRealtimeService, ORDER_COALESCE_MS, OutletRealtime, RealtimeAccess } from './live-tables-realtime.service';
 
 class FakeHub {
   handlers = new Map<string, () => void>();
@@ -42,6 +42,139 @@ describe('Orders realtime subscription lifecycle', () => {
     ] });
     service = TestBed.inject(LiveTablesRealtimeService);
   });
+
+  it('ignores a rejected old subscription after reconnecting to the same outlet', fakeAsync(() => {
+    const read = jasmine.createSpy('read');
+    const stop = service.connect('tenant', 'outlet', 'user', read);
+    const hub = hubs[0];
+    let reject!: (reason: Error) => void;
+    hub.invoke.and.callFake(() => new Promise<boolean>((_, fail) => { reject = fail; }));
+    flushMicrotasks();
+    hub.reconnecting();
+    hub.invoke.and.resolveTo(true);
+    hub.reconnected();
+    flushMicrotasks();
+    reject(new Error('old transport closed'));
+    tick(30_000);
+    expect(service.state()).toBe('subscribed');
+    expect(hub.stop).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(1);
+    stop();
+  }));
+
+  it('times out a stalled join, retries once and discards its late success', fakeAsync(() => {
+    const read = jasmine.createSpy('read');
+    const stop = service.connect('tenant', 'outlet', 'user', read);
+    const hub = hubs[0];
+    let resolve!: (enabled: boolean) => void;
+    hub.invoke.and.callFake(() => new Promise<boolean>(done => { resolve = done; }));
+    tick(20_000);
+    expect(service.state()).toBe('offline');
+    expect(hub.stop).toHaveBeenCalledTimes(1);
+    hub.invoke.and.resolveTo(true);
+    tick(2000);
+    resolve(true);
+    tick(30_000);
+    expect(hub.start).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(1);
+    stop();
+  }));
+
+  it('expedites backoff on network restoration and reconciles a restored page without another socket', fakeAsync(() => {
+    const read = jasmine.createSpy('read');
+    const stop = service.connect('tenant', 'outlet', 'user', read, read, read, read);
+    const hub = hubs[0];
+    flushMicrotasks();
+    hub.closed();
+    window.dispatchEvent(new Event('online'));
+    flushMicrotasks();
+    tick(3000);
+    expect(hub.start).toHaveBeenCalledTimes(2);
+    expect(service.state()).toBe('subscribed');
+    read.calls.reset();
+    window.dispatchEvent(new PageTransitionEvent('pageshow'));
+    expect(read).not.toHaveBeenCalled();
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    expect(read).toHaveBeenCalledTimes(1);
+    user.set(null);
+    window.dispatchEvent(new Event('online'));
+    expect(read).toHaveBeenCalledTimes(1);
+    stop();
+    user.set({ id: 'user' });
+    window.dispatchEvent(new Event('online'));
+    expect(read).toHaveBeenCalledTimes(1);
+  }));
+
+  it('shares one socket with alerts and detaches individual consumers', fakeAsync(() => {
+    const hub = TestBed.inject(OutletRealtime);
+    const alerts = jasmine.createSpy('alerts'), page = jasmine.createSpy('page');
+    const leaveAlerts = hub.listen('tenant', 'outlet', 'user', { notifications: alerts });
+    const stop = service.connect('tenant', 'outlet', 'user', page, page, page, page);
+    flushMicrotasks();
+    tick(ORDER_COALESCE_MS);
+    expect(hubs.length).toBe(1);
+    expect(hubs[0].invoke).toHaveBeenCalledTimes(1);
+    expect(alerts).toHaveBeenCalledTimes(1);
+    expect(page).toHaveBeenCalledTimes(1);
+    const live = TestBed.inject(RealtimeAccess);
+    const baseline = live.kitchenEvents();
+    for (let i = 0; i < 5; i++) {
+      hubs[0].emit('KitchenChanged');
+      hubs[0].emit('OrdersChanged');
+      hubs[0].emit('BillingChanged');
+    }
+    tick(ORDER_COALESCE_MS);
+    expect(live.kitchenEvents()).toBe(baseline + 1);
+    expect(page).toHaveBeenCalledTimes(2);
+    hubs[0].emit('NotificationsChanged');
+    hubs[0].emit('OrdersChanged');
+    stop();
+    tick(ORDER_COALESCE_MS);
+    expect(page).toHaveBeenCalledTimes(2);
+    expect(alerts).toHaveBeenCalledTimes(2);
+    expect(hubs[0].stop).not.toHaveBeenCalled();
+    leaveAlerts();
+    flushMicrotasks();
+    expect(hubs[0].stop).toHaveBeenCalledTimes(1);
+    expect(live.online()).toBeFalse();
+  }));
+
+  it('does not let a late close or release from the old outlet disable the new outlet', fakeAsync(() => {
+    const hub = TestBed.inject(OutletRealtime);
+    const leave = hub.listen('tenant', 'old', 'user', { notifications: () => {} });
+    flushMicrotasks();
+    const stop = service.connect('tenant', 'new', 'user', () => {});
+    flushMicrotasks();
+    hubs[0].closed();
+    leave();
+    tick(30000);
+    expect(TestBed.inject(RealtimeAccess).online()).toBeTrue();
+    expect(hubs[1].stop).not.toHaveBeenCalled();
+    expect(hubs[0].start).toHaveBeenCalledTimes(1);
+    stop();
+    flushMicrotasks();
+  }));
+
+  it('skips hidden fallback ticks and reconciles once when visible', fakeAsync(() => {
+    const hidden = spyOnProperty(document, 'hidden', 'get').and.returnValue(false);
+    const read = jasmine.createSpy('read');
+    const stop = service.connect('tenant', 'outlet', 'user', read, read, read, read);
+    flushMicrotasks();
+    hidden.and.returnValue(true);
+    hubs[0].reconnecting();
+    tick(60000);
+    expect(read).toHaveBeenCalledTimes(1);
+    hidden.and.returnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(read).toHaveBeenCalledTimes(2);
+    hubs[0].reconnected();
+    flushMicrotasks();
+    tick(60000);
+    expect(read).toHaveBeenCalledTimes(3);
+    stop();
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(read).toHaveBeenCalledTimes(3);
+  }));
 
   it('subscribes to explicit scope and coalesces order invalidations', fakeAsync(() => {
     const floor = jasmine.createSpy('floor'), orders = jasmine.createSpy('orders');

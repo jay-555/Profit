@@ -42,6 +42,19 @@ describe('GuestOrdersService', () => {
     TestBed.tick();
   }
 
+  it('does one follow-up for a burst while a guest list is in flight', async () => {
+    start();
+    const first = list();
+    const done = service.refresh();
+    void service.refresh();
+    http.expectNone(r => r.url.endsWith('/guest-orders'));
+    first.flush({ enabled: true, orders: [] });
+    await settle();
+    list().flush({ enabled: true, orders: [order('latest')] });
+    await done;
+    expect(service.orders()[0].id).toBe('latest');
+  });
+
   it('checks every 15 seconds and sounds only for orders that arrive while staff are working', async () => {
     start();
     const first = list();

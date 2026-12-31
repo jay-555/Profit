@@ -39,6 +39,20 @@ describe('GuestOrderComponent', () => {
   const page = () => fixture.nativeElement as HTMLElement;
   const add = (name: string) => page().querySelector<HTMLButtonElement>(`[aria-label="Add ${name}"]`)!;
 
+  it('retries failed initial history on foreground, then stops when no order is waiting', async () => {
+    const hidden = spyOnProperty(document, 'hidden', 'get').and.returnValue(true);
+    api.orders.and.rejectWith(failure(503, 'Try again'));
+    await open();
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(api.orders).toHaveBeenCalledTimes(1);
+    api.orders.and.resolveTo([]);
+    hidden.and.returnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(api.orders).toHaveBeenCalledTimes(2);
+  });
+
   it('shows the table and menu, and filters to veg dishes', async () => {
     await open();
     expect(page().textContent).toContain('Table 7');

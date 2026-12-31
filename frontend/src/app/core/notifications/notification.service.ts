@@ -4,7 +4,7 @@ import { firstValueFrom, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../auth/auth.service';
 import { SKIP_UNAUTHORIZED_REDIRECT } from '../http/error.interceptor';
-import { LIVE_TABLES_HUB_BUILDER, retryDelay } from '../tenant/live-tables-realtime.service';
+import { OutletRealtime } from '../tenant/live-tables-realtime.service';
 import { OutletSelectionService } from '../tenant/outlet-selection.service';
 import { TenantService } from '../tenant/tenant.service';
 import { NotificationSounds, SoundName } from './notification-sounds';
@@ -78,7 +78,7 @@ export class NotificationService {
   private readonly tenant = inject(TenantService);
   private readonly outlets = inject(OutletSelectionService);
   private readonly zone = inject(NgZone);
-  private readonly buildHub = inject(LIVE_TABLES_HUB_BUILDER);
+  private readonly hub = inject(OutletRealtime);
   readonly sounds = inject(NotificationSounds);
 
   /** False until the server says alerts are set up. The older alerts stay on until then. */
@@ -100,7 +100,6 @@ export class NotificationService {
 
   private known: Set<number> | null = null;
   private generation = 0;
-  private live = false;
   private loading = false;
   private again = false;
   private poll: ReturnType<typeof setTimeout> | undefined;
@@ -240,46 +239,13 @@ export class NotificationService {
   }
 
   private connect(scope: Scope): () => void {
-    let stopped = false;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let failures = 0;
-    const connection = this.buildHub()
-      .withUrl(environment.apiBaseUrl.replace(/\/api\/?$/, '') + '/hubs/live-tables', {
-        accessTokenFactory: async () => (await this.auth.getAccessToken()) ?? ''
-      })
-      .withAutomaticReconnect()
-      .configureLogging(6 /* none */)
-      .build();
-    const subscribe = async () => {
-      // False means the server has live updates switched off, so the timer does the work.
-      this.live = await connection.invoke<boolean>('Subscribe', scope.tenantId, scope.outletId) === true;
-      failures = 0;
-      void this.refresh();
-    };
-    const start = async () => {
-      if (stopped) return;
-      try { await connection.start(); await subscribe(); }
-      catch {
-        this.live = false;
-        await connection.stop().catch(() => undefined);
-        if (!stopped) retry = setTimeout(() => void start(), Math.max(retryDelay(failures++), failures > 5 ? UNAVAILABLE_POLL_MS : 0));
-      }
-    };
-    connection.on('NotificationsChanged', () => void this.refresh());
-    connection.onreconnecting(() => { this.live = false; });
-    connection.onreconnected(() => void subscribe().catch(() => undefined));
-    connection.onclose(() => { this.live = false; if (!stopped) retry = setTimeout(() => void start(), retryDelay(failures++)); });
-    this.zone.runOutsideAngular(() => void start());
-    return () => {
-      stopped = true;
-      clearTimeout(retry);
-      this.live = false;
-      void connection.stop().catch(() => undefined);
-    };
+    return this.hub.listen(scope.tenantId, scope.outletId, scope.userId, {
+      notifications: () => { if (this.scope()?.key === scope.key) void this.refresh(); }
+    });
   }
 
   private schedule(): void {
-    const wait = !this.available() && this.known === null ? UNAVAILABLE_POLL_MS : this.live ? POLL_MS : OFFLINE_POLL_MS;
+    const wait = !this.available() && this.known === null ? UNAVAILABLE_POLL_MS : this.hub.state() === 'subscribed' ? POLL_MS : OFFLINE_POLL_MS;
     this.zone.runOutsideAngular(() => { this.poll = setTimeout(() => this.zone.run(() => void this.refresh()), wait); });
   }
 

@@ -151,6 +151,7 @@ public class MenuControllersAndAuthorizationTests
         public Guid? LastActorUserId { get; private set; }
         public ToggleMenuAvailabilityRequest? LastToggleRequest { get; private set; }
 
+        public Task<OutletDto?> GetActiveOutletAsync(Guid tenantId, Guid outletId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<IReadOnlyList<OutletDto>> GetOutletsAsync(Guid tenantId, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<OutletDto>>([]);
         public Task<MenuResult<OutletDto>> CreateOutletAsync(Guid tenantId, UpsertOutletRequest req, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<MenuResult<OutletDto>> UpdateOutletAsync(Guid tenantId, Guid outletId, UpsertOutletRequest req, CancellationToken ct = default) => throw new NotImplementedException();

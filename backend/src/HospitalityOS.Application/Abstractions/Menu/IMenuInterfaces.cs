@@ -81,6 +81,7 @@ public interface IMenuRepository
 
 public interface IMenuService
 {
+    Task<OutletDto?> GetActiveOutletAsync(Guid tenantId, Guid outletId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<OutletDto>> GetOutletsAsync(Guid tenantId, CancellationToken cancellationToken = default);
     Task<MenuResult<OutletDto>> CreateOutletAsync(Guid tenantId, UpsertOutletRequest request, CancellationToken cancellationToken = default);
     Task<MenuResult<OutletDto>> UpdateOutletAsync(Guid tenantId, Guid outletId, UpsertOutletRequest request, CancellationToken cancellationToken = default);

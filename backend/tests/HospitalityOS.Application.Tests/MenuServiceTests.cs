@@ -17,6 +17,20 @@ public class MenuServiceTests
     }
 
     [Fact]
+    public async Task ActiveOutletLookupChecksTenantAndCurrentStatus()
+    {
+        var request = new UpsertOutletRequest("Airport", "AIR");
+        var outlet = (await _service.CreateOutletAsync(_tenantId, request)).Data!;
+        Assert.Equal(outlet.Id, (await _service.GetActiveOutletAsync(_tenantId, outlet.Id))?.Id);
+        Assert.Null(await _service.GetActiveOutletAsync(Guid.NewGuid(), outlet.Id));
+        Assert.Null(await _service.GetActiveOutletAsync(_tenantId, Guid.NewGuid()));
+        await _service.UpdateOutletAsync(_tenantId, outlet.Id, request with { IsActive = false });
+        Assert.Null(await _service.GetActiveOutletAsync(_tenantId, outlet.Id));
+        await _service.UpdateOutletAsync(_tenantId, outlet.Id, request);
+        Assert.NotNull(await _service.GetActiveOutletAsync(_tenantId, outlet.Id));
+    }
+
+    [Fact]
     public async Task CreateCategory_AutoGeneratesSlug_AndRejectsDuplicateSlug()
     {
         var first = await _service.CreateCategoryAsync(

@@ -45,18 +45,19 @@ public sealed class OutletResolutionMiddleware(RequestDelegate next)
             return;
         }
 
-        var available = OutletSelection.Accessible(tenant.TenantId!.Value,
-            await menu.GetOutletsAsync(tenant.TenantId.Value, http.RequestAborted));
-        if (!available.Any(o => o.Id == id))
+        if (isOwner)
         {
-            await Reject(http, 403, "Outlet access denied.");
-            return;
+            if (await menu.GetActiveOutletAsync(tenant.TenantId!.Value, id, http.RequestAborted) is null)
+            {
+                await Reject(http, 403, "Outlet access denied.");
+                return;
+            }
         }
-
-        if (!isOwner)
+        else
         {
+            // The scoped grant query joins the active outlet and assignment in the same statement.
             var access = await roles.GetOutletScopedAccessAsync(
-                tenant.TenantId.Value, user.UserId!.Value, id, http.RequestAborted);
+                tenant.TenantId!.Value, user.UserId!.Value, id, http.RequestAborted);
             if (access is null)
             {
                 await Reject(http, 403, "Outlet access denied.");
