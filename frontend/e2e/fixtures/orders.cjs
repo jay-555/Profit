@@ -314,7 +314,6 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
      Object.assign(table,{status:'occupied',sessionId:session,guestCount:body.guestCount});
     else if(action==='close'&&table.status==='occupied'&&(!order||order.status==='completed'))
      Object.assign(table,{status:'available',sessionId:null,guestCount:null});
-    else if(action==='ready'&&table.status==='cleaning')table.status='available';
     else return send({detail:'Resolve open orders first'},409);
     table.version++;
     return send(null);
@@ -431,7 +430,7 @@ async function installOrders(context,{custom=false, conflict=false, loseCreate=f
  };
  const fixture=await installOwner(context,{...staff,scopedHandler});
  const attach=async(other,staff={})=>{const peer=await installOwner(other,{...staff,scopedHandler});return peer;};
- return {...fixture,returnAttempts,creditNotes,attach,table,takeawayOpenings,takeawayCloses,deliveryOpenings,deliveryCloses,payments,closeSessionFixture:()=>{if(order?.status!=='completed')throw Error('Unresolved fixture order');Object.assign(table,{sessionId:null,status:'cleaning',guestCount:null});},session,dish,mutations,variant,option,alternate,createAttempts,freeAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
+ return {...fixture,returnAttempts,creditNotes,attach,table,takeawayOpenings,takeawayCloses,deliveryOpenings,deliveryCloses,payments,closeSessionFixture:()=>{if(order?.status!=='completed')throw Error('Unresolved fixture order');Object.assign(table,{sessionId:null,status:'available',guestCount:null});},session,dish,mutations,variant,option,alternate,createAttempts,freeAttempts,dispatchAttempts,kitchenActions,billAttempts,billPreviews,paymentAttempts,settlementAttempts};
 }
 async function openOrderWorkspace(page){
  const {expect}=require('@playwright/test');

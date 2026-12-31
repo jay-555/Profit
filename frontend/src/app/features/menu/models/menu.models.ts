@@ -1,4 +1,25 @@
 export type DietaryType = 'veg' | 'non_veg' | 'egg' | 'vegan';
+export type OrderType = 'takeaway' | 'delivery';
+
+/** A takeaway or delivery price at one outlet or, without an outlet, at all of them. */
+export interface OrderPrice {
+  outletId: string | null;
+  orderType: OrderType;
+  price: number;
+}
+
+/** The station that cooks a category at one outlet, for dishes whose own station is not there. */
+export interface CategoryKitchen {
+  outletId: string;
+  stationId: string;
+}
+
+/** What a new dish in a category starts with. */
+export interface CategoryDefaults {
+  taxCategory: string | null;
+  prepMinutes: number | null;
+  kitchens: CategoryKitchen[];
+}
 
 export interface Outlet {
   id: string;
@@ -34,16 +55,37 @@ export interface UpsertKitchenStationRequest {
   isActive: boolean;
 }
 
+/** Whether a dish is sold at an outlet and what it costs there. A null price is the usual one. */
+export interface BulkOutletSetting {
+  outletId: string;
+  isEnabled: boolean;
+  priceOverride: number | null;
+}
+
+/** With dish.expectedUpdatedAt set, changes the dish with this id. Otherwise adds one, with this id when given. */
 export interface BulkAddDish {
   row: number;
   categoryName: string;
   dish: UpsertMenuItemRequest;
+  id?: string;
+  outlets?: BulkOutletSetting[];
+}
+
+/** Takes a list back: the added dishes and empty categories go, and the changed dishes return to what they were. */
+export interface UndoBulkRequest {
+  added: { id: string; expectedUpdatedAt: string }[];
+  categoryIds: string[];
+  changed: BulkAddDish[];
 }
 
 export interface BulkAddDishesResult {
   savedCount: number;
   newCategories: string[];
+  /** One dish can have several. */
   problems: { row: number; message: string }[];
+  /** Set when saved: one id for each dish sent, in the same order. */
+  dishIds?: string[] | null;
+  newCategoryIds?: string[] | null;
 }
 
 export interface BulkEditDishesRequest {
@@ -51,7 +93,8 @@ export interface BulkEditDishesRequest {
   dishes: { id: string; expectedUpdatedAt: string }[];
   categoryId?: string;
   stationId?: string;
-  priceChange?: { kind: 'percent' | 'amount'; value: number; roundTo: number };
+  /** With an order type, changes that price for every outlet; without one, the usual price. */
+  priceChange?: { kind: 'percent' | 'amount'; value: number; roundTo: number; orderType?: OrderType };
   isAvailable?: boolean;
   /** Limits isAvailable to one outlet. */
   outletId?: string | null;
@@ -59,6 +102,8 @@ export interface BulkEditDishesRequest {
   /** An empty code clears it. */
   hsnCode?: string;
   packingCharge?: number;
+  taxCategory?: string;
+  dietaryType?: DietaryType;
   checkOnly?: boolean;
 }
 
@@ -94,6 +139,9 @@ export interface MenuCategory {
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  defaultTaxCategory?: string | null;
+  defaultPrepMinutes?: number | null;
+  kitchens?: CategoryKitchen[] | null;
 }
 
 export interface UpsertMenuCategoryRequest {
@@ -102,6 +150,8 @@ export interface UpsertMenuCategoryRequest {
   description?: string | null;
   sortOrder: number;
   isActive: boolean;
+  /** Left out, the saved defaults stay. */
+  defaults?: CategoryDefaults;
 }
 
 export interface CategorySortOrderItem {
@@ -123,6 +173,7 @@ export interface MenuItemVariant {
   sku: string | null;
   sortOrder: number;
   isAvailable: boolean;
+  orderPrices?: OrderPrice[] | null;
 }
 
 export interface UpsertMenuItemVariantRequest {
@@ -133,6 +184,8 @@ export interface UpsertMenuItemVariantRequest {
   sku?: string | null;
   sortOrder: number;
   isAvailable: boolean;
+  /** Left out, the saved prices stay. */
+  orderPrices?: OrderPrice[];
 }
 
 export interface ModifierOption {
@@ -230,6 +283,11 @@ export interface MenuItem {
   packingCharge?: number;
   /** What a combo holds. Empty for an ordinary dish. */
   comboItems?: ComboItem[] | null;
+  /** Empty for a dish sold in sizes, which have their own. */
+  orderPrices?: OrderPrice[] | null;
+  timedMenuIds?: string[] | null;
+  /** When a sold out dish comes back by itself. */
+  backInStockAt?: string | null;
 }
 
 export interface ComboItem {
@@ -305,10 +363,12 @@ export interface UpsertMenuItemRequest {
   taxCategory: string;
   variants: UpsertMenuItemVariantRequest[];
   modifierGroups: UpsertModifierGroupRequest[];
-  /** Left out, these three stay as saved. */
+  /** Left out, these five stay as saved. */
   hsnCode?: string;
   packingCharge?: number;
   comboItems?: { menuItemId: string; variantId: string | null; quantity: number }[];
+  orderPrices?: OrderPrice[];
+  timedMenuIds?: string[];
 }
 
 export interface MenuItemFilter {
@@ -320,16 +380,21 @@ export interface MenuItemFilter {
   includeArchived?: boolean;
 }
 
+/** When a dish marked sold out comes back by itself. Null waits for someone to restore it. */
+export type SoldOutUntil = 'hour' | 'tomorrow' | null;
+
 export interface ToggleMenuAvailabilityRequest {
   isAvailable: boolean;
   outletId?: string | null;
   variantId?: string | null;
   reason?: string | null;
+  until?: SoldOutUntil;
 }
 
 export interface ToggleOutletAvailabilityRequest {
   isAvailable: boolean;
   reason?: string | null;
+  until?: SoldOutUntil;
 }
 
 export interface MenuAvailabilityLog {

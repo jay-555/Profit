@@ -98,10 +98,23 @@ public sealed class MenuItemsController : MenuControllerBase
             return errorResult!;
         }
 
-        return ToActionResult(await _menuService.BulkAddDishesAsync(tenantId, request, cancellationToken));
+        return ToActionResult(await _menuService.BulkAddDishesAsync(tenantId, request, cancellationToken, _currentUserService.UserId));
     }
 
     /// <summary>Changes the price, category, station or availability of many dishes: all of them or none.</summary>
+    /// <summary>Takes a bulk list back while none of its dishes was ordered or changed.</summary>
+    [HttpPost("bulk/undo")]
+    [RequirePermission(Permissions.MenuManage)]
+    public async Task<IActionResult> UndoBulk([FromBody] UndoBulkRequest request, CancellationToken cancellationToken)
+    {
+        if (!TryGetTenantId(out var tenantId, out var errorResult))
+        {
+            return errorResult!;
+        }
+
+        return ToActionResult(await _menuService.UndoBulkAsync(tenantId, request, _currentUserService.UserId, cancellationToken));
+    }
+
     [HttpPatch("bulk")]
     [RequirePermission(Permissions.MenuManage)]
     public async Task<IActionResult> BulkEditDishes(
@@ -212,7 +225,8 @@ public sealed class MenuItemsController : MenuControllerBase
             new ToggleMenuAvailabilityRequest(
                 IsAvailable: request.IsAvailable,
                 OutletId: outletId,
-                Reason: request.Reason),
+                Reason: request.Reason,
+                Until: request.Until),
             _currentUserService.UserId,
             cancellationToken);
         return ToActionResult(result);

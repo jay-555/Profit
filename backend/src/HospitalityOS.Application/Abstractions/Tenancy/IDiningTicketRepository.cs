@@ -50,8 +50,13 @@ public sealed record CancelItemResult(int StatusCode,DiningTicket? Ticket=null,s
 
 public sealed record ReprintResult(int StatusCode,DiningTicket? Ticket=null,string? Error=null,string? Code=null,bool Replayed=false);
 
+public sealed record PastOpenItem(string Name,decimal Price);
+
 public interface IDiningTicketRepository
 {
+    /// <summary>Open items used before at this outlet, newest first, one per name with the price last charged.</summary>
+    Task<IReadOnlyList<PastOpenItem>> ListOpenItemsAsync(Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<PastOpenItem>>([]);
     /// <summary>Queues another slip for a kitchen ticket. A retry with the same operation id queues nothing more.</summary>
     Task<ReprintResult> ReprintAsync(Guid tenant,Guid outlet,Guid actor,Guid ticket,Guid operationId,CancellationToken ct);
     Task<CancelItemResult> CancelItemAsync(Guid tenant,Guid outlet,Guid actor,Guid item,CancelItemRequest request,CancellationToken ct);

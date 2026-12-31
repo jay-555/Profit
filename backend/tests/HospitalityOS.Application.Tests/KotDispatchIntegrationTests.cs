@@ -167,7 +167,7 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,originalTable,transferTarget,original.Version,0,ct)).StatusCode);
             var transferredFloor=await dining.ReadAsync(tenant,outlet,actor,ct);
             var oldTable=transferredFloor.Single(x=>x.TableId==originalTable);
-            Assert.Equal("cleaning",oldTable.Status);Assert.Null(oldTable.SessionId);Assert.Equal(original.Version+1,oldTable.Version);
+            Assert.Equal("available",oldTable.Status);Assert.Null(oldTable.SessionId);Assert.Equal(original.Version+1,oldTable.Version);
             var newTable=transferredFloor.Single(x=>x.TableId==transferTarget);
             Assert.Equal("occupied",newTable.Status);Assert.Equal(session,newTable.SessionId);Assert.Equal(original.GuestCount,newTable.GuestCount);Assert.Equal(1L,newTable.Version);
             Assert.Single(transferredFloor.Where(x=>x.SessionId==session));
@@ -205,7 +205,6 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,mergeTarget,mergeSource.Version+1,mergeDestination.Version,ct)).StatusCode);
             Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,mergeTarget,mergeSource.Version,mergeDestination.Version+1,ct)).StatusCode);
             Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,independentTable,mergeSource.Version,independent.Version,ct)).StatusCode);
-            Assert.Equal(409,(await dining.MergeAsync(tenant,outlet,actor,table,originalTable,mergeSource.Version,oldTable.Version,ct)).StatusCode);
             Assert.Equal(404,(await dining.MergeAsync(tenant,outlet,actor,table,foreignTarget,mergeSource.Version,0,ct)).StatusCode);
             await Assert.ThrowsAsync<LiveDiningAccessException>(()=>dining.MergeAsync(tenant,outlet,foreignActor,table,mergeTarget,mergeSource.Version,mergeDestination.Version,ct));
             var rejectedMergeFloor=await dining.ReadAsync(tenant,outlet,actor,ct);
@@ -280,7 +279,7 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal("occupied",remainingMember.Status);
             Assert.Equal(original.GuestCount,remainingMember.GuestCount);
             Assert.Equal(mergedSource.Version+1,remainingMember.Version);
-            Assert.Equal("cleaning",releasedMember.Status);
+            Assert.Equal("available",releasedMember.Status);
             Assert.Null(releasedMember.SessionId);Assert.Null(releasedMember.GuestCount);
             Assert.Equal(mergedDestination.Version+1,releasedMember.Version);
             Assert.Equal(1L,await Sql("SELECT count(*) FROM public.dining_session_table_assignments WHERE session_id=@s AND released_at IS NULL",("s",session)));
@@ -293,11 +292,9 @@ public sealed class KotDispatchIntegrationTests
             Assert.Equal(409,(await dining.ReleaseAsync(tenant,outlet,actor,mergeTarget,releasedMember.Version,ct)).StatusCode);
             Assert.Equal(409,(await dining.ReleaseAsync(tenant,outlet,actor,table,mergedSource.Version,ct)).StatusCode);
             Assert.Equal(409,(await dining.ReleaseAsync(tenant,outlet,actor,table,remainingMember.Version,ct)).StatusCode);
-            Assert.Equal(409,(await dining.ChangeAsync(tenant,outlet,actor,mergeTarget,LiveTableAction.Open,releasedMember.Version,1,ct)).StatusCode);
 
-            // A released table becomes reusable only after cleaning. Its next
+            // A released table is reusable straight away. Its next
             // visit must be isolated from the previous visit's customer/orders/KOT.
-            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,mergeTarget,LiveTableAction.Ready,releasedMember.Version,null,ct)).StatusCode);
             var readyMember=(await dining.ReadAsync(tenant,outlet,actor,ct)).Single(x=>x.TableId==mergeTarget);
             Assert.Equal("available",readyMember.Status);Assert.Null(readyMember.SessionId);
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,mergeTarget,LiveTableAction.Open,readyMember.Version,1,ct)).StatusCode);
@@ -370,8 +367,6 @@ public sealed class KotDispatchIntegrationTests
             await AddJourneyRound(journeyC,3);await VerifyJourney();
             Assert.Equal(204,(await dining.ReleaseAsync(tenant,outlet,actor,journeyB,(await JourneyTable(journeyB)).Version,ct)).StatusCode);
             await AddJourneyRound(journeyC,4);await VerifyJourney();
-            var releasedJourney=await JourneyTable(journeyB);
-            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyB,LiveTableAction.Ready,releasedJourney.Version,null,ct)).StatusCode);
             Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,journeyB,LiveTableAction.Open,(await JourneyTable(journeyB)).Version,1,ct)).StatusCode);
             var nextJourney=await JourneyTable(journeyB);var nextJourneySession=nextJourney.SessionId!.Value;
             Assert.NotEqual(journeySession,nextJourneySession);

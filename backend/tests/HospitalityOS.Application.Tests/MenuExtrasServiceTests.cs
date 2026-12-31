@@ -41,11 +41,11 @@ public sealed class MenuExtrasServiceTests
         Assert.Null(await Problem(dish => dish with { ComboItems = [new(naan.Id, null, 2)] }));
         Assert.Equal("Each dish in a combo needs a quantity from 1 to 20.", await Problem(dish => dish with { ComboItems = [new(naan.Id, null, 0)] }));
         Assert.Equal("A dish is in the combo twice. Raise its quantity instead.", await Problem(dish => dish with { ComboItems = [new(naan.Id), new(naan.Id)] }));
-        Assert.Equal("A combo cannot have variants. Make one combo for each size.",
+        Assert.Equal("A combo cannot have sizes. Make one combo for each size.",
             await Problem(dish => dish with { Variants = [new("Full", 10)], ComboItems = [new(naan.Id)] }));
         Assert.Equal("A dish in the combo was archived or deleted. Take it out of the combo.",
             await Problem(dish => dish with { ComboItems = [new(Guid.NewGuid())] }));
-        Assert.StartsWith("The chosen variant of Naan", await Problem(dish => dish with { ComboItems = [new(naan.Id, Guid.NewGuid())] }));
+        Assert.StartsWith("The chosen size of Naan", await Problem(dish => dish with { ComboItems = [new(naan.Id, Guid.NewGuid())] }));
     }
 
     [Fact]

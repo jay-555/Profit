@@ -29,7 +29,7 @@ public sealed class AuditCoverageTests
         // Customer data
         "Customers.SetConsent", "Customers.Erase", "LiveTables.SetCustomerConsent",
         // Menu
-        "MenuItems.CreateMenuItem", "MenuItems.BulkAddDishes", "MenuItems.BulkEditDishes", "MenuItems.UpdateMenuItem", "MenuItems.SetMenuItemArchived", "MenuItems.UpsertOutletMenuItem",
+        "MenuItems.CreateMenuItem", "MenuItems.BulkAddDishes", "MenuItems.UndoBulk", "MenuItems.BulkEditDishes", "MenuItems.UpdateMenuItem", "MenuItems.SetMenuItemArchived", "MenuItems.UpsertOutletMenuItem",
         "MenuExtras.CreateSharedAddonGroup", "MenuExtras.UpdateSharedAddonGroup", "MenuExtras.DeleteSharedAddonGroup",
         "MenuExtras.CreateTimedMenu", "MenuExtras.UpdateTimedMenu", "MenuExtras.DeleteTimedMenu", "MenuExtras.SaveAreaPrices",
         "MenuItems.ToggleAvailability", "MenuItems.ToggleOutletAvailability", "MenuItems.DeleteMenuItem",
@@ -67,6 +67,8 @@ public sealed class AuditCoverageTests
     /// <summary>Everyday steps that would only bury the entries that matter.</summary>
     private static readonly string[] Routine =
     [
+        // A photo changes no dish until the dish is saved with it, which is logged.
+        "MenuPhotos.Upload",
         "BillingPreview.Preview", "BillQuote.Quote", "CheckoutBilling.Preview", "SessionCheckout.Preview", "CashfreeOAuth.Connect",
         "CashfreeOnboarding.CreateLink", "ChannelOrders.Accept", "ChannelOrders.Map", "ChannelOrders.Ready",
         "ChannelOrders.Simulate", "DiningTicket.OpenAndSend", "DiningTicket.SendDraft", "DiningTicket.SendRound",

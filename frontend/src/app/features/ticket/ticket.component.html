@@ -182,11 +182,6 @@
       <section aria-labelledby="tk-new">
         <div class="tk-section-head">
           <h2 id="tk-new">New</h2>
-          <div class="tk-section-actions">
-            @if (canAddOpenItem()) {
-              <button type="button" class="tk-quiet" (click)="openOpenItem()" [disabled]="store.locked()">Open item</button>
-            }
-          </div>
         </div>
         @if (!store.cart().lines.length) { <p class="tk-muted">Tap a dish to add it.</p> }
         @if (hasNote(store.cart().orderNote)) { <p class="tk-order-note"><span class="tk-muted">Whole order:</span> <span class="tk-note-text">{{ store.cart().orderNote }}</span></p> }
@@ -222,6 +217,9 @@
             </li>
           }
         </ul>
+        @if (canAddOpenItem()) {
+          <button type="button" class="tk-add-open" (click)="openOpenItem()" [disabled]="store.locked()">+ Add open item</button>
+        }
       </section>
 
       @if (olderRounds().length) {
@@ -288,7 +286,7 @@
       <footer class="tk-foot">
         @if (showBilling() && scope(); as sc) {
           <app-bill-summary [tenantId]="sc.tenantId" [outletId]="sc.outletId" [sessionId]="store.ticket()?.sessionId ?? ''" [lines]="quoteLines()"
-            [beforeTaxMinor]="beforeTaxMinor()" [revision]="quoteRevision()" />
+            [beforeTaxMinor]="beforeTaxMinor()" [revision]="quoteRevision()" [name]="totalName()" />
         } @else if (printedTotalMinor(); as minor) { <div class="tk-total"><span>Bill total</span><strong>{{ minor / 100 | currency:'INR':'symbol':'1.2-2' }}</strong></div> }
         @else { <div class="tk-total"><span>Total</span><strong>{{ grandTotal() | currency:'INR':'symbol':'1.2-2' }}</strong></div> }
         @if (canFreeTable()) {
@@ -411,6 +409,19 @@
 
 <app-modal [open]="!!openItemDraft()" heading="Open item" (closed)="openItemDraft.set(null)">
   @if (openItemDraft(); as d) {
+    @if (pastOpenItems().length) {
+      @if (pastOpenItems().length > 6) {
+        <label class="tk-group">Search open items
+          <input type="text" autocomplete="off" [value]="openItemSearch()" (input)="openItemSearch.set($any($event.target).value)" />
+        </label>
+      }
+      <ul class="tk-past" aria-label="Open items used before">
+        @for (p of matchingOpenItems(); track p.name) {
+          <li><button type="button" [disabled]="!d.stationId" (click)="addPastOpenItem(p)"><span>{{ p.name }}</span><strong>{{ p.price | currency:'INR':'symbol':'1.0-2' }}</strong></button></li>
+        } @empty { <li class="tk-muted">No open item matches.</li> }
+      </ul>
+      <p class="tk-muted">Or enter a new one</p>
+    }
     <label class="tk-group">Name
       <input type="text" maxlength="200" autocomplete="off" [value]="d.name" (input)="patchOpenItem({ name: $any($event.target).value })" />
     </label>
@@ -419,14 +430,6 @@
         (input)="patchOpenItem({ price: $any($event.target).value })" (keydown.enter)="$event.preventDefault(); saveOpenItem()" />
     </label>
     @if (d.price.trim() && !validPrice(d.price)) { <p class="tk-notice" role="alert">Enter a price above zero, with at most two decimals.</p> }
-    <label class="tk-group">Kitchen station
-      <select [value]="d.stationId" (change)="patchOpenItem({ stationId: $any($event.target).value })" aria-label="Kitchen station">
-        <option value="">Choose a station…</option>
-        @for (s of kitchenStations(); track s.id) {
-          <option [value]="s.id" [selected]="d.stationId === s.id">{{ s.name }}</option>
-        }
-      </select>
-    </label>
     <div class="tk-stepper" role="group" aria-label="Quantity">
       <button type="button" (click)="openItemQuantity(-1)" aria-label="One less">−</button>
       <output>{{ d.quantity }}</output>

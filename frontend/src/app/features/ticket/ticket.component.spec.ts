@@ -27,7 +27,7 @@ const item = (id: string, name: string, extra = {}) => ({ id, tenantId: 't', cat
 @Component({ selector: 'app-bill-summary', standalone: true, template: '{{ lines().length }} to quote' })
 class SummaryStub {
   readonly tenantId = input(''); readonly outletId = input(''); readonly sessionId = input(''); readonly lines = input<readonly unknown[]>([]);
-  readonly beforeTaxMinor = input(0); readonly revision = input('');
+  readonly beforeTaxMinor = input(0); readonly revision = input(''); readonly name = input('Total');
   quote() { return { totalMinor: 12000 }; }
 }
 const stubSummary = () => TestBed.overrideComponent(TicketComponent, { remove: { imports: [BillSummaryComponent] }, add: { imports: [SummaryStub] } });
@@ -622,13 +622,15 @@ describe('Table ticket screen', () => {
   it('adds an open item with a custom name, price, quantity and station', async () => {
     grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read', 'orders:open_item']);
     await open();
-    expect(button('Open item')).toBeTruthy();
-    button('Open item')!.click();
+    expect(button('+ Add open item')).toBeTruthy();
+    button('+ Add open item')!.click();
     fixture.detectChanges();
     await Promise.resolve();
     http.expectOne(r => r.url.endsWith('/kitchen-stations')).flush([
-      { id: 'st1', tenantId: 't', outletId: 'o', name: 'Tandoor', sortOrder: 0, isActive: true, createdAt: '', updatedAt: '' }
+      { id: 'st0', tenantId: 't', outletId: 'o', name: 'Tandoor', sortOrder: 0, isActive: true, createdAt: '', updatedAt: '' },
+      { id: 'st1', tenantId: 't', outletId: 'o', name: 'Main kitchen', sortOrder: 1, isActive: true, createdAt: '', updatedAt: '' }
     ]);
+    http.expectOne(r => r.url.endsWith('/dining/open-items')).flush([]);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -646,9 +648,28 @@ describe('Table ticket screen', () => {
     expect(req.request.body.lines[0]).toEqual(jasmine.objectContaining({ openItemName: 'Chef special', stationId: 'st1', unitPrice: 180, quantity: 1 }));
   });
 
+  it('adds an open item used before with one tap', async () => {
+    grants.set(['orders:read', 'menu:read', 'tables:read', 'orders:create', 'kot:create', 'billing:read', 'orders:open_item']);
+    await open();
+    button('+ Add open item')!.click();
+    fixture.detectChanges();
+    await Promise.resolve();
+    http.expectOne(r => r.url.endsWith('/kitchen-stations')).flush([
+      { id: 'st1', tenantId: 't', outletId: 'o', name: 'Main kitchen', sortOrder: 0, isActive: true, createdAt: '', updatedAt: '' }
+    ]);
+    http.expectOne(r => r.url.endsWith('/dining/open-items')).flush([{ name: 'Birthday cake', price: 450 }]);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    q<HTMLButtonElement>('.tk-past button').click();
+    fixture.detectChanges();
+    button('KOT')!.click();
+    const req = http.expectOne(r => r.url.endsWith('/dining/sessions/s1/rounds'));
+    expect(req.request.body.lines[0]).toEqual(jasmine.objectContaining({ openItemName: 'Birthday cake', stationId: 'st1', unitPrice: 450, quantity: 1 }));
+  });
+
   it('hides Open item when the role cannot add one', async () => {
     await open();
-    expect(button('Open item')).toBeUndefined();
+    expect(button('+ Add open item')).toBeUndefined();
   });
 
   describe('prices for the place', () => {
@@ -667,6 +688,15 @@ describe('Table ticket screen', () => {
       dish('Dal Tadka').click(); fixture.detectChanges();
       button('KOT')!.click();
       expect(http.expectOne(r => r.url.endsWith('/dining/sessions/s1/rounds')).request.body.expectedSubtotal).toBe(150);
+    });
+
+    it('charges the takeaway price on a takeaway, and not what the dish costs at a table', async () => {
+      await open('', [], 0, { ...menu, prices: { ...menu.prices, orderPrices: [{ orderType: 'takeaway', menuItemId: 'i1', variantId: null, price: 125 }, { orderType: 'delivery', menuItemId: 'i1', variantId: null, price: 145 }] } });
+      dish('Dal Tadka').click(); fixture.detectChanges();
+      expect(fixture.componentInstance.store.total()).toBe(150);
+      fixture.componentInstance.takeaway.set({ sessionId: 's1', tokenNumber: 4, serviceDate: '', openedAt: '', customerName: null });
+      fixture.detectChanges();
+      expect(fixture.componentInstance.store.total()).toBe(135);
     });
 
     it('adds packing to items already waiting once the order turns out to be a takeaway', async () => {

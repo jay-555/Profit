@@ -4,7 +4,7 @@ const base='/api/tenants/current/live-tables';
 const ids=['40000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000002','40000000-0000-0000-0000-000000000003'];
 const session='50000000-0000-0000-0000-000000000001';
 async function installDining(context,options={}){
- const rows=ids.map((tableId,i)=>({tableId,areaId:'main',areaName:'Main',label:'T'+(i+1),seats:4,status:i===2?'cleaning':i===1||options.available?'available':'occupied',version:1,sessionId:i===0&&!options.available?session:null,guestCount:i===0&&!options.available?2:null}));
+ const rows=ids.map((tableId,i)=>({tableId,areaId:'main',areaName:'Main',label:'T'+(i+1),seats:4,status:i===2||i===1||options.available?'available':'occupied',version:1,sessionId:i===0&&!options.available?session:null,guestCount:i===0&&!options.available?2:null}));
  if(!options.available){rows[1].status='occupied';rows[1].sessionId='50000000-0000-0000-0000-000000000002';rows[1].guestCount=2;}
  const mutations=[];
  let linkedCustomer=null;
@@ -903,7 +903,7 @@ test('dialogs on the order screen end with two matching buttons',async({context,
  await installOrders(context);
  await page.goto('/pos');
  await page.getByRole('button',{name:'Paneer'}).click();
- for(const [open,cancel,main] of [['Note for Paneer','Cancel','Done'],['Open item','Cancel','Add to order']]){
+ for(const [open,cancel,main] of [['Note for Paneer','Cancel','Done'],['+ Add open item','Cancel','Add to order']]){
   await page.getByRole('button',{name:open,exact:true}).click();
   const dialog=page.getByRole('dialog');
   const [a,b]=await Promise.all([cancel,main].map(name=>dialog.getByRole('button',{name,exact:true}).evaluate(e=>{const s=getComputedStyle(e);return {height:e.offsetHeight,radius:s.borderRadius,font:s.fontSize};})));

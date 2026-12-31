@@ -268,6 +268,32 @@ public sealed partial class OrderRepository : IDiningTicketRepository
         return rows;
     }
 
+    public async Task<IReadOnlyList<PastOpenItem>> ListOpenItemsAsync(Guid tenant,Guid outlet,Guid actor,CancellationToken ct)
+    {
+        await using var c=new NpgsqlConnection(configuration.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Missing database connection"));
+        await c.OpenAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        await LiveDiningRepository.Authorize(c,tx,tenant,outlet,actor,Permissions.OrdersOpenItem,ct);
+        var rows=new List<PastOpenItem>();
+        // to_jsonb reads the column by name, so a database without the open items update answers with an empty list.
+        await using(var cmd=new NpgsqlCommand("""
+            SELECT name,unit_price FROM (
+                SELECT DISTINCT ON (lower(btrim(i.item_name))) btrim(i.item_name) AS name,i.unit_price,r.created_at
+                FROM public.restaurant_order_items i
+                JOIN public.restaurant_orders r ON r.id=i.order_id AND r.tenant_id=i.tenant_id AND r.outlet_id=i.outlet_id
+                WHERE i.tenant_id=@tenant AND i.outlet_id=@outlet AND i.voided_at IS NULL AND r.status<>'cancelled'
+                  AND coalesce((to_jsonb(i)->>'is_open_item')::boolean,false)
+                ORDER BY lower(btrim(i.item_name)),r.created_at DESC
+            ) latest ORDER BY created_at DESC LIMIT 100
+            """,c,tx)){
+            cmd.Parameters.AddWithValue("tenant",tenant);cmd.Parameters.AddWithValue("outlet",outlet);
+            await using var rd=await cmd.ExecuteReaderAsync(ct);
+            while(await rd.ReadAsync(ct)) rows.Add(new(rd.GetString(0),rd.GetDecimal(1)));
+        }
+        await tx.CommitAsync(ct);
+        return rows;
+    }
+
     public async Task<TicketResult> TicketAsync(Guid tenant,Guid outlet,Guid actor,Guid session,CancellationToken ct)
     {
         if(session==Guid.Empty) return new(400,Error:"A table or takeaway visit is required.");

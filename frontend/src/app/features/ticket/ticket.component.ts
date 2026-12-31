@@ -24,7 +24,7 @@ import { TicketCustomerComponent } from './ticket-customer.component';
 import { ModalComponent } from '../../shared/ui/modal.component';
 import { ToastService } from '../../shared/ui/toast.service';
 import { CustomDish, estimatedTotal, validCustomization } from '../orders/order-customization';
-import { AreaDishPrice, EffectivePrices, OrderPlace, browseWaiterMenu, menuAt } from '../orders/order-menu';
+import { AreaDishPrice, EffectivePrices, OrderPlace, OrderTypeDishPrice, browseWaiterMenu, menuAt } from '../orders/order-menu';
 import { CartLine, MAX_NOTE, MAX_ORDER_NOTE, MAX_QUANTITY, NOTE_OPTIONS, allergyOrderNote, lineFor, lineTotal, needsChoice, newId, openItemLine, parseOpenPrice } from './ticket-cart';
 import { dishForEnter, rankSearchMatches } from './ticket-search';
 import { CANCEL_REASONS, CancelReason, TicketLine, TicketRound } from './ticket.models';
@@ -59,6 +59,8 @@ import { describe as describeError } from './ticket-errors';
 import { ConfirmService } from '../../shared/ui/confirm.service';
 import { HeaderSlot, InDeskHeaderDirective } from '../../shared/ui/header-slot';
 import { OrdersService } from '../../core/tenant/orders.service';
+
+interface PastOpenItem { name: string; price: number; }
 
 @Component({
   selector: 'app-ticket',
@@ -129,9 +131,15 @@ export class TicketComponent {
 
   /** The price dialog for an open price line already in the cart. */
   readonly priceDraft = signal<{ lineId: string; name: string; text: string } | null>(null);
-  /** The Open item dialog: custom name, price, quantity and kitchen station. */
+  /** The Open item dialog: custom name, price and quantity. The kitchen station is filled in behind the scenes. */
   readonly openItemDraft = signal<{ name: string; price: string; quantity: number; stationId: string } | null>(null);
-  readonly kitchenStations = signal<KitchenStation[]>([]);
+  /** Open items used before at this outlet, offered for one-tap adding. */
+  readonly pastOpenItems = signal<PastOpenItem[]>([]);
+  readonly openItemSearch = signal('');
+  readonly matchingOpenItems = computed(() => {
+    const text = this.openItemSearch().trim().toLowerCase();
+    return this.pastOpenItems().filter(p => p.name.toLowerCase().includes(text));
+  });
   readonly openItemError = signal('');
 
   readonly scope = computed(() => {
@@ -170,7 +178,7 @@ export class TicketComponent {
     this.delivery.update(d => d && { ...d, customerName: customer?.name ?? null, customerPhone: customer?.phone ?? null });
   }
 
-  private readonly menu = signal<{ items: CustomDish[]; areaPrices: AreaDishPrice[] }>({ items: [], areaPrices: [] });
+  private readonly menu = signal<{ items: CustomDish[]; areaPrices: AreaDishPrice[]; orderPrices: OrderTypeDishPrice[] }>({ items: [], areaPrices: [], orderPrices: [] });
   readonly categories = signal<{ id: string; name: string }[]>([]);
   readonly table = signal<LiveTable | null>(null);
   readonly takeaway = signal<TakeawaySession | null>(null);
@@ -180,15 +188,16 @@ export class TicketComponent {
   /** Where this order is served, which decides its prices. Null until the floor and takeaway lists have loaded. */
   private readonly place = computed<OrderPlace | null>(() => {
     if (this.newOrder()) {
-      if (this.orderType() !== 'dine-in') return { areaId: null, packed: true };
+      const orderType = this.orderType();
+      if (orderType !== 'dine-in') return { areaId: null, packed: true, orderType };
       return { areaId: this.floorTables().find(t => t.tableId === this.pickedTable())?.areaId ?? null, packed: false };
     }
-    if (this.counterOrder()) return { areaId: null, packed: true };
+    if (this.counterOrder()) return { areaId: null, packed: true, orderType: this.delivery() ? 'delivery' : 'takeaway' };
     const areaId = this.store.ticket()?.areaId ?? this.table()?.areaId;
     return areaId ? { areaId, packed: false } : null;
-  }, { equal: (a, b) => a?.areaId === b?.areaId && a?.packed === b?.packed });
+  }, { equal: (a, b) => a?.areaId === b?.areaId && a?.packed === b?.packed && a?.orderType === b?.orderType });
   /** The menu at this order's prices. */
-  readonly dishes = computed(() => menuAt(this.menu().items, this.place() ?? { areaId: null, packed: false }, this.menu().areaPrices));
+  readonly dishes = computed(() => menuAt(this.menu().items, this.place() ?? { areaId: null, packed: false }, this.menu().areaPrices, this.menu().orderPrices));
   readonly menuError = signal('');
   readonly menuLoading = signal(false);
   readonly category = signal('');
@@ -278,6 +287,8 @@ export class TicketComponent {
     && (this.newOrder() ? this.canSend() && this.orderType() !== 'dine-in' : !this.table() && (!!this.takeaway() || !!this.delivery())));
   readonly quoteLines = computed<QuoteLine[]>(() => this.store.cart().lines.map(l =>
     ({ menuItemId: l.openItem ? null : l.menuItemId, unitMinor: Math.round(l.unitPrice * 100), quantity: l.quantity })));
+  /** "Table total" only when the amount is a table's own: everything sent on it plus what is not sent yet. */
+  readonly totalName = computed(() => this.table() || (this.newOrder() && this.orderType() === 'dine-in' && this.pickedTableRow()) ? 'Table total' : 'Total');
   readonly beforeTaxMinor = computed(() => Math.round(this.grandTotal() * 100));
   readonly quoteRevision = computed(() => { const t = this.store.ticket(); return `${t?.ticketVersion ?? 0}:${t?.subtotal ?? 0}:${this.billRevision()}`; });
   /** New orders set aside on this device. */
@@ -537,7 +548,7 @@ export class TicketComponent {
       next: r => {
         try {
           const menu = browseWaiterMenu(r.categories, r.items, scope, r.prices);
-          this.menu.set({ items: menu.items, areaPrices: r.prices.areaPrices ?? [] });
+          this.menu.set({ items: menu.items, areaPrices: r.prices.areaPrices ?? [], orderPrices: r.prices.orderPrices ?? [] });
           this.categories.set(menu.categories.map(c => ({ id: c.id, name: c.name })));
         } catch { this.menuError.set('Menu prices could not be checked. Reload to try again.'); }
         const tableId = this.tableId();
@@ -714,21 +725,32 @@ export class TicketComponent {
   async openOpenItem() {
     if (!this.canAddOpenItem()) return;
     this.openItemError.set('');
+    this.openItemSearch.set('');
+    this.pastOpenItems.set([]);
     this.openItemDraft.set({ name: '', price: '', quantity: 1, stationId: '' });
     const scope = this.scope();
     if (!scope) return;
+    const headers = { 'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId };
+    // The list is a shortcut only: if it cannot be read, a new item can still be typed.
+    void firstValueFrom(this.http.get<PastOpenItem[]>(environment.apiBaseUrl + '/tenants/current/dining/open-items', { headers }))
+      .then(items => { if (this.scope() === scope) this.pastOpenItems.set(items); })
+      .catch(() => undefined);
     try {
       const stations = await firstValueFrom(this.http.get<KitchenStation[]>(
-        environment.apiBaseUrl + '/tenants/current/kitchen-stations',
-        { headers: { 'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId }, params: { outletId: scope.outletId } }));
-      this.kitchenStations.set(stations.filter(s => s.isActive && (!s.outletId || s.outletId === scope.outletId)));
-      if (!this.openItemDraft()?.stationId && this.kitchenStations()[0]) {
-        this.openItemDraft.update(d => d && { ...d, stationId: this.kitchenStations()[0].id });
-      }
+        environment.apiBaseUrl + '/tenants/current/kitchen-stations', { headers, params: { outletId: scope.outletId } }));
+      const usable = stations.filter(s => s.isActive && (!s.outletId || s.outletId === scope.outletId)).sort((a, b) => a.sortOrder - b.sortOrder);
+      const station = usable.find(s => s.name.trim().toLowerCase() === 'main kitchen') ?? usable[0];
+      if (station) this.openItemDraft.update(d => d && { ...d, stationId: station.id });
+      else this.openItemError.set('There is no active kitchen station. Add one in Setup first.');
     } catch {
-      this.kitchenStations.set([]);
       this.openItemError.set('Kitchen stations could not be loaded.');
     }
+  }
+  addPastOpenItem(item: PastOpenItem) {
+    const stationId = this.openItemDraft()?.stationId;
+    if (!stationId) return;
+    this.store.add(openItemLine(item.name, item.price, 1, stationId));
+    this.openItemDraft.set(null);
   }
   patchOpenItem(part: Partial<{ name: string; price: string; quantity: number; stationId: string }>) {
     this.openItemDraft.update(d => d && { ...d, ...part });

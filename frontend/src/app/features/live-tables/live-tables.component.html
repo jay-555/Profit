@@ -1,7 +1,7 @@
 <section class="ops-page">
  <app-operations-header heading="Live tables" [compact]="true" [outlet]="scope()?.name || 'Select an outlet'"
    detail="Select a table to view guests, orders and seating options."
-   [status]="!scope() ? '' : realtime.state()==='subscribed' ? 'Live updates on' : realtime.state()==='connecting' ? 'Connecting…' : realtime.state()==='reconnecting' ? 'Reconnecting…' : 'Refreshing periodically'"
+   [status]="!scope() ? '' : realtime.state()==='subscribed' ? 'Live updates on' : realtime.state()==='connecting' ? 'Connecting…' : realtime.state()==='reconnecting' ? 'Reconnecting…' : current()?.error ? 'Not updating' : 'Refreshing periodically'"
    [action]="scope() ? 'Refresh floor' : ''"
    [disabled]="!!(busy() || waiterOpening() || waiterRetrieving() || !current() || current()?.loading)"
    (refresh)="refresh()" />
@@ -19,7 +19,10 @@
  @if (!scope()) {
    <app-page-state kind="empty" heading="Select an outlet" detail="Choose an accessible outlet in the restaurant header." />
  } @else if (!current() || (current()?.loading && !rows().length)) {
-   <app-page-state kind="loading" heading="Loading restaurant floor…" />
+   <div class="floor-skeleton" aria-busy="true">
+     <p role="status">Loading restaurant floor…</p>
+     <div class="live-grid" aria-hidden="true">@for (card of [1,2,3,4,5,6,7,8]; track card) { <span></span> }</div>
+   </div>
  } @else if (loadError) {
    <app-page-state kind="error" heading="Unable to load live tables" [detail]="loadError" actionLabel="Try again" (action)="refresh()" />
  } @else if (!rows().length) {
@@ -77,7 +80,22 @@
 
    <div class="floor-split" [class.has-bill]="!!billTable()">
    <div class="floor-tables">
-   <div class="floor-bar">
+   <div class="floor-summary" role="group" aria-label="Filter tables by status">
+     <div class="summary-main">
+       @for (item of summaryItems; track item.view) {
+         <button type="button" class="summary-card" [attr.data-view]="item.view" [attr.aria-pressed]="status()===item.view" [disabled]="!!(busy() || current()?.loading)" (click)="show(item.view)">
+           <app-floor-icon [name]="item.icon" /><strong>{{ legend()[item.view] }}</strong><span>{{ item.label }}</span>
+         </button>
+       }
+     </div>
+     <ul class="floor-legend" aria-label="Table colours">
+       @for (key of orderStates; track key) {
+         @if (showState(key)) {
+           <li [attr.data-key]="key"><button type="button" [attr.aria-pressed]="status()===key" [disabled]="!!(busy() || current()?.loading)" (click)="show(key)">
+             <app-floor-icon [name]="key" /><span>{{ stateLabel[key] }}</span> <strong>{{ legend()[key] }}</strong></button></li>
+         }
+       }
+     </ul>
    @if(permissions.hasPermission('orders:read')) {
    <p class="floor-stats" role="status" title="All areas. Excludes tax, discounts and payments.">
      <span><strong>{{ occupiedTableCount() }}</strong> open {{ occupiedTableCount() === 1 ? 'table' : 'tables' }}</span>
@@ -89,81 +107,74 @@
      @else {<span>Loading order totals…</span>}
    </p>
    }
-   <ul class="floor-legend" aria-label="Table colours">
-     <li data-key="available"><i></i>Available <strong>{{ legend().available }}</strong></li>
-     <li data-key="running"><i></i>Running <strong>{{ legend().running }}</strong></li>
-     @if (legend().not_sent) { <li data-key="not_sent"><i></i>Not sent <strong>{{ legend().not_sent }}</strong></li> }
-     <li data-key="food_ready"><i></i>Food ready <strong>{{ legend().food_ready }}</strong></li>
-     <li data-key="served"><i></i>Served <strong>{{ legend().served }}</strong></li>
-     <li data-key="bill_printed"><i></i>Bill printed <strong>{{ legend().bill_printed }}</strong></li>
-     <li data-key="cleaning"><i></i>Cleaning <strong>{{ legend().cleaning }}</strong></li>
-   </ul>
    </div>
-   <app-floor-filter [tables]="areaRows()" [disabled]="!!(busy() || current()?.loading)"
-     [status]="status()" (statusChange)="status.set($event); select(null)"
-     [query]="query()" (queryChange)="query.set($event); select(null)">
-     <label class="area-filter">Area
-       <select aria-label="Area" [disabled]="busy() || current()?.loading" class="desk-input" [value]="area()"
-         (change)="area.set($any($event.target).value); select(null)">
-         <option value="">All areas</option>
-         @for (a of areas(); track a.id) { <option [value]="a.id">{{ a.name }}</option> }
-       </select>
-     </label>
-   </app-floor-filter>
+   <div class="floor-nav">
+     <div class="area-tabs" role="group" aria-label="Area">
+       <button type="button" [attr.aria-pressed]="!area()" [disabled]="!!(busy() || current()?.loading)" (click)="showArea('')">All areas <span>{{ rows().length }}</span></button>
+       @for (a of areas(); track a.id) {
+         <button type="button" [attr.aria-pressed]="area()===a.id" [disabled]="!!(busy() || current()?.loading)" (click)="showArea(a.id)">{{ a.name }} <span>{{ a.total }}</span></button>
+       }
+     </div>
+     <input class="desk-input floor-search" type="search" aria-label="Find a table" placeholder="Find a table" [value]="query()"
+       [disabled]="!!(busy() || current()?.loading)" (input)="query.set($any($event.target).value); select(null)" />
+   </div>
    <app-send-queue-floor />
    @for (group of groups(); track group.id) {
-     <section class="floor-area"><h2 class="ops-panel-title">{{ group.name }}</h2><div class="live-grid">
+     <section class="floor-area">
+       <header class="area-head">
+         <h2>{{ group.name }}</h2>
+         <span>{{ group.total }} {{ group.total === 1 ? 'table' : 'tables' }} · {{ group.available }} available</span>
+         <meter min="0" [max]="group.total" [value]="group.total - group.available" [attr.aria-label]="group.name + ' occupancy'"></meter>
+       </header>
+     <div class="live-grid" [attr.aria-busy]="busy()">
        @for (t of group.tables; track t.tableId) {
          @let quick = t.status==='occupied' && !!t.sessionId && permissions.hasAllPermissions(['orders:read','menu:read']);
          @let sum = t.sessionId ? summaryMap().get(t.sessionId) : undefined;
-         <div class="live-tile" [class.has-settle]="quick && canSettle() && !!sum && tileState(sum)==='bill_printed'" [attr.data-state]="t.status==='occupied' ? (sum ? tileState(sum) : 'empty') : t.status">
+         @let shared = linkedCount(t);
+         <div class="live-tile" [class.is-selected]="selectedId()===t.tableId || (!!t.sessionId && billTable()?.sessionId===t.sessionId)" [attr.data-state]="t.status==='occupied' ? (sum ? tileState(sum) : 'empty') : t.status">
          @let quickFree = t.status==='available' && !t.sessionId && permissions.hasAllPermissions(['orders:create','kot:create','menu:read','tables:read']);
          @if (quickFree) {
            <a class="live-table live-open" [attr.data-status]="t.status" routerLink="/pos" [queryParams]="{table: t.tableId}" [attr.aria-label]="'Start order on table ' + t.label">
-             <strong>{{ t.label }}</strong>
-             <span class="tile-state" data-state="available">Available</span>
-             <span class="tile-meta">{{ t.seats }} seats</span>
+             <app-table-card [label]="t.label" [seats]="t.seats" state="available" stateLabel="Available" />
            </a>
            @if (permissions.hasPermission('tables:manage')) { <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label" title="Manage">⋮</button> }
          } @else if (quick) {
            @let billed = !!sum && tileState(sum)==='bill_printed' && canCollect();
            <a class="live-table live-open" [attr.data-status]="t.status" [routerLink]="['/ticket/session', t.sessionId]" [queryParams]="billed ? {outlet: scope()?.outlet, bill: 1} : {outlet: scope()?.outlet}" [attr.aria-label]="(billed ? 'Collect payment for table ' : 'Open table ') + t.label">
-             <strong>{{ t.label }}</strong>
-             @if (sum) {
-               <span class="tile-state" [attr.data-state]="tileState(sum)">{{ tileLabel(sum) }}</span>
-               @if (progress(sum); as note) { <span class="tile-meta">{{ note }}</span> }
-               <strong class="tile-amount">{{ (showDue(sum) ? sum.balanceDue : sum.draftSubtotal + sum.confirmedSubtotal) | currency:'INR':'symbol':'1.0-2' }}{{ showDue(sum) ? ' due' : sum.billIssued ? ' subtotal' : '' }}</strong>
-               <span class="tile-meta">{{ elapsed(sum) }}@if (t.guestCount !== null) { · {{ t.guestCount }} {{ t.guestCount === 1 ? 'guest' : 'guests' }} }@if (t.waiterName) { · {{ t.waiterName }} }</span>
-             } @else { <span class="tile-meta">{{ summaries()?.state==='unavailable'?'Orders unavailable':'Loading orders…' }}</span> }
-             @if (linkedCount(t)>1) {<span class="tile-meta">Linked · {{ linkedCount(t) }} tables</span>}
+             <app-table-card [label]="t.label" [seats]="t.seats" [state]="stateOf(t)"
+               [stateLabel]="sum ? tileLabel(sum) : summaries()?.state==='unavailable' ? 'Orders unavailable' : 'Loading orders…'"
+               [amount]="sum ? (((showDue(sum) ? sum.balanceDue : sum.draftSubtotal + sum.confirmedSubtotal) | currency:'INR':'symbol':'1.0-2') + (showDue(sum) ? ' due' : sum.billIssued ? ' subtotal' : '')) : ''"
+               [note]="sum ? progress(sum) : ''"
+               [meta]="sum ? elapsed(sum) + (t.guestCount !== null ? ' · ' + t.guestCount + (t.guestCount === 1 ? ' guest' : ' guests') : '') + (t.waiterName ? ' · ' + t.waiterName : '') : ''"
+               [linked]="shared" />
            </a>
            <button type="button" class="tile-manage" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)" [attr.aria-label]="'Manage table ' + t.label" title="Manage">⋮</button>
-           @if (billed) { <button type="button" class="tile-icon tile-reprint" data-action="reprint" [disabled]="!!reprinting()" (click)="reprint(t)" [attr.aria-label]="'Reprint bill for table ' + t.label" title="Reprint bill">
-             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 18H4v-7h16v7h-3M7 15h10v6H7z"/></svg></button> }
-           @if (billed && canSettle()) { <button type="button" class="tile-settle" data-action="quick-settle" (click)="openPrint(t, true)" [attr.aria-label]="'Settle bill for table ' + t.label">Settle</button> }
-           @if (canPrint(sum)) { <button type="button" class="tile-icon tile-reprint" data-action="print-bill" (click)="openPrint(t)" [attr.aria-label]="'Print bill for table ' + t.label" title="Print bill">
-             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 18H4v-7h16v7h-3M7 15h10v6H7z"/></svg></button> }
-           <button type="button" class="tile-icon tile-view" data-action="view-bill" (click)="viewBill(t)" [attr.aria-pressed]="billTable()?.sessionId===t.sessionId" [attr.aria-label]="'View bill for table ' + t.label" title="View bill">
-             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
+           <div class="tile-actions">
+             @if (billed && canSettle()) { <button type="button" class="tile-settle" data-action="quick-settle" (click)="openPrint(t, true)" [attr.aria-label]="'Settle bill for table ' + t.label">Settle</button> }
+             @if (billed) { <button type="button" class="tile-icon" data-action="reprint" [disabled]="!!reprinting()" (click)="reprint(t)" [attr.aria-label]="'Reprint bill for table ' + t.label" title="Reprint bill">
+               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 18H4v-7h16v7h-3M7 15h10v6H7z"/></svg></button> }
+             @if (canPrint(sum)) { <button type="button" class="tile-icon" data-action="print-bill" (click)="openPrint(t)" [attr.aria-label]="'Print bill for table ' + t.label" title="Print bill">
+               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 18H4v-7h16v7h-3M7 15h10v6H7z"/></svg></button> }
+             <button type="button" class="tile-icon" data-action="view-bill" (click)="viewBill(t)" [attr.aria-pressed]="billTable()?.sessionId===t.sessionId" [attr.aria-label]="'View bill for table ' + t.label" title="View bill">
+               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
+           </div>
          } @else {
+         @let orders = t.status==='occupied' && !!t.sessionId && permissions.hasPermission('orders:read');
          <button type="button" class="live-table" [attr.data-status]="t.status" aria-haspopup="dialog" [disabled]="busy() || current()?.loading" (click)="select(t.tableId)">
-           <strong>{{ t.label }}</strong><span>{{ t.seats }} seats</span><span class="live-status">{{ t.status }}</span>
-           @if (t.guestCount !== null) {<span>{{ t.guestCount }} {{ t.guestCount === 1 ? 'guest' : 'guests' }}</span>}
-           @if (t.waiterName) {<span>{{ t.waiterName }}</span>}
-           @if(t.status==='occupied' && t.sessionId && permissions.hasPermission('orders:read')){
-             @if(sum; as summary){
-               <span class="tile-state" [attr.data-state]="tileState(summary)">{{ tileLabel(summary) }}</span>
-               @if (progress(summary); as note) { <span class="tile-meta">{{ note }}</span> }
-               <strong>{{ (showDue(summary) ? summary.balanceDue : summary.draftSubtotal + summary.confirmedSubtotal) | currency:'INR':'symbol':'1.2-2' }}</strong>
-               <span>{{ showDue(summary) ? 'Balance due' : summary.billIssued ? 'Subtotal' : linkedCount(t)>1?'Shared total':'Total' }}</span>
-             } @else {<span>{{ summaries()?.state==='unavailable'?'Orders unavailable':'Loading orders…' }}</span>}
-           }
-           @if (linkedCount(t)>1) {<span>Linked · {{ linkedCount(t) }} tables</span>}
+           <app-table-card [label]="t.label" [seats]="t.seats" [state]="stateOf(t)"
+             [stateLabel]="t.status==='available' ? 'Available' : !orders ? 'Occupied' : sum ? tileLabel(sum) : summaries()?.state==='unavailable' ? 'Orders unavailable' : 'Loading orders…'"
+             [amount]="orders && sum ? ((showDue(sum) ? sum.balanceDue : sum.draftSubtotal + sum.confirmedSubtotal) | currency:'INR':'symbol':'1.2-2') ?? '' : ''"
+             [caption]="orders && sum ? (showDue(sum) ? 'Balance due' : sum.billIssued ? 'Subtotal' : shared>1?'Shared total':'Total') : ''"
+             [note]="orders && sum ? progress(sum) : ''"
+             [meta]="(t.guestCount !== null ? t.guestCount + (t.guestCount === 1 ? ' guest' : ' guests') : '') + (t.waiterName ? ' · ' + t.waiterName : '')"
+             [linked]="shared" />
          </button>
-        @if (t.status==='occupied' && t.sessionId && permissions.hasPermission('orders:read')) {
-          <button type="button" class="tile-icon tile-view" data-action="view-bill" (click)="viewBill(t)" [attr.aria-pressed]="billTable()?.sessionId===t.sessionId" [attr.aria-label]="'View bill for table ' + t.label" title="View bill">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
-        }
+         @if (orders) {
+           <div class="tile-actions">
+           <button type="button" class="tile-icon" data-action="view-bill" (click)="viewBill(t)" [attr.aria-pressed]="billTable()?.sessionId===t.sessionId" [attr.aria-label]="'View bill for table ' + t.label" title="View bill">
+             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
+           </div>
+         }
          }
          </div>
        }
@@ -210,18 +221,14 @@
              <label>Destination <select class="desk-input" [disabled]="busy() || current()?.loading" [value]="destinationId()" (change)="destinationId.set($any($event.target).value)"><option value="">Select available table</option>@for(d of destinations();track d.tableId){<option [value]="d.tableId">{{ d.areaName }} · {{ d.label }} · {{ d.seats }} seats</option>}</select></label>
              @if(!destinations().length){<p>No eligible destination tables.</p>}
            }
-           @if(a==='release'){<p>Release {{ t.label }} for cleaning while keeping the visit open.</p>}
-           @if(a==='transfer'){<p>Move this assignment to the destination and mark {{ t.label }} for cleaning.</p>}
+           @if(a==='release'){<p>Release {{ t.label }} and make it available, keeping the visit open.</p>}
+           @if(a==='transfer'){<p>Move this assignment to the destination and make {{ t.label }} available.</p>}
            @if(a==='merge'){<p>Attach the destination to this visit.</p>}
            <div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="resetGroup()">Cancel</button><button type="button" class="book-primary" [disabled]="busy() || !groupAllowed()" (click)="submitGroup()">Confirm {{ a }}</button></div>
          } @else if(confirming()){
            <p>Confirm closing this visit and freeing all {{ members().length }} assigned table(s). Unresolved orders may prevent the visit from closing.</p>
            <div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="confirming.set(false)">Cancel</button><button type="button" class="book-primary" [disabled]="busy() || current()?.loading" (click)="change('close')">Confirm close</button></div>
          } @else {<div class="book-actions"><button type="button" [disabled]="busy() || current()?.loading" (click)="beginGroup('transfer')">Transfer table</button><button type="button" [disabled]="busy() || current()?.loading" (click)="beginGroup('merge')">Merge table</button><button type="button" [disabled]="busy() || !canRelease()" (click)="beginGroup('release')">Release table</button><button type="button" [disabled]="busy() || current()?.loading" (click)="confirming.set(true)">Close table</button></div>}
-         }
-       } @else if(t.status==='cleaning' && !t.sessionId){
-         @if(permissions.hasPermission('tables:manage')) {
-         <div class="book-actions"><button type="button" class="book-primary" [disabled]="busy() || !canChange(t,'ready',guests())" (click)="change('ready')">Mark table ready</button></div>
          }
        } @else {<p role="alert">Table status is inconsistent. Refresh and contact your administrator if this persists.</p>}
        </div>

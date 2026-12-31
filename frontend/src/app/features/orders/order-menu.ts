@@ -3,11 +3,13 @@ import { OrderScope } from '../../core/models/order.models';
 export interface EffectiveSelectionPrice {id:string;price:number;isAvailable:boolean}
 /** What one dish, or one size of it, costs in one dining area. */
 export interface AreaDishPrice {areaId:string;menuItemId:string;variantId:string|null;price:number}
+/** What one dish, or one size of it, costs as takeaway or delivery at this outlet. The server has already picked the price that applies. */
+export interface OrderTypeDishPrice {orderType:'takeaway'|'delivery';menuItemId:string;variantId:string|null;price:number}
 /** A dish that cannot be ordered now: outside its timed menu (`servedAt` says when), or a combo with a sold-out part. */
 export interface DishNotOnSale {menuItemId:string;servedAt:string|null}
-export interface EffectivePrices {variants:EffectiveSelectionPrice[];options:EffectiveSelectionPrice[];areaPrices?:AreaDishPrice[];notOnSale?:DishNotOnSale[]}
+export interface EffectivePrices {variants:EffectiveSelectionPrice[];options:EffectiveSelectionPrice[];areaPrices?:AreaDishPrice[];orderPrices?:OrderTypeDishPrice[];notOnSale?:DishNotOnSale[]}
 /** Where an order is served: the dining area of its table, or packed for takeaway or delivery. */
-export interface OrderPlace {areaId:string|null;packed:boolean}
+export interface OrderPlace {areaId:string|null;packed:boolean;orderType?:'takeaway'|'delivery'}
 export function browseMenu(categories:MenuCategory[],items:MenuItem[],scope:OrderScope,effective?:EffectivePrices){
   const variants=new Map(effective?.variants.map(v=>[v.id,v]));
   const options=new Map(effective?.options.map(v=>[v.id,v]));
@@ -34,9 +36,10 @@ export function browseMenu(categories:MenuCategory[],items:MenuItem[],scope:Orde
   })};
 }
 
-/** The menu as one place pays for it: its area's own prices, and packing charges only on packed orders. */
-export function menuAt<T extends {id:string;price:number;packingCharge:number;variants:{id:string;price:number}[]}>(items:T[],place:OrderPlace,areaPrices:AreaDishPrice[]):T[]{
-  const prices=new Map(areaPrices.filter(p=>p.areaId===place.areaId).map(p=>[`${p.menuItemId}/${p.variantId??''}`,p.price]));
+/** The menu as one place pays for it: its area's own prices, or those for takeaway or delivery, and packing charges only on packed orders. */
+export function menuAt<T extends {id:string;price:number;packingCharge:number;variants:{id:string;price:number}[]}>(items:T[],place:OrderPlace,areaPrices:AreaDishPrice[],orderPrices:OrderTypeDishPrice[]=[]):T[]{
+  const own=place.packed?orderPrices.filter(p=>p.orderType===place.orderType):areaPrices.filter(p=>p.areaId===place.areaId);
+  const prices=new Map(own.map(p=>[`${p.menuItemId}/${p.variantId??''}`,p.price]));
   return items.map(i=>({...i,price:prices.get(i.id+'/')??i.price,packingCharge:place.packed?i.packingCharge:0,
     variants:i.variants.map(v=>({...v,price:prices.get(`${i.id}/${v.id}`)??v.price}))}));
 }
@@ -47,7 +50,7 @@ export function browseWaiterMenu(categories:MenuCategory[],items:MenuItem[],scop
   const unique=(rows:readonly {id:string}[])=>new Set(rows.map(x=>x.id)).size===rows.length;
   if(!Array.isArray(categories)||!Array.isArray(items)||!effective||!Array.isArray(effective.variants)||!Array.isArray(effective.options)||
     ![effective.variants,effective.options].every(rows=>rows.every(x=>!!x&&typeof x.id==='string'&&money(x.price)&&typeof x.isAvailable==='boolean')&&unique(rows))||
-    !(effective.areaPrices??[]).every(p=>money(p.price)))
+    ![...(effective.areaPrices??[]),...(effective.orderPrices??[])].every(p=>money(p.price)))
     throw new Error('Invalid effective menu pricing.');
   const scopedCategories=categories.filter(c=>c?.tenantId===scope.tenantId);
   const scopedItems=items.filter(i=>i?.tenantId===scope.tenantId);

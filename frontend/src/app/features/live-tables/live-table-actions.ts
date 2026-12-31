@@ -4,7 +4,6 @@ export function canChange(t:LiveTable,action:LiveTableAction,guests:number):bool
  switch(action){
  case 'open': return t.status==='available' && !t.sessionId && Number.isInteger(guests) && guests>=1 && guests<=Math.min(t.seats,99);
  case 'close': return t.status==='occupied' && !!t.sessionId;
- case 'ready': return t.status==='cleaning' && !t.sessionId;
  }
 }
 

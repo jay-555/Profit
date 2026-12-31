@@ -521,7 +521,7 @@ public class MenuServiceTests
         var result = (await _service.BulkEditDishesAsync(_tenantId, Edit(soldOut, gone) with { IsAvailable = true, OutletId = outlet.Id }, null)).Data!;
 
         Assert.Equal(0, result.SavedCount);
-        Assert.Contains("86'd for all outlets", result.Problems[0].Message);
+        Assert.Contains("sold out at every outlet", result.Problems[0].Message);
         Assert.Contains("archived or deleted", result.Problems[1].Message);
     }
 

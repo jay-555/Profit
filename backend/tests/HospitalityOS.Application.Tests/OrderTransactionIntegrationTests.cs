@@ -120,7 +120,7 @@ public sealed class OrderTransactionIntegrationTests
             }
             var sourceVersion=(await Row(table)).Version;
             Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,table,destination,sourceVersion,(await Row(destination)).Version,ct)).StatusCode);
-            Assert.Equal("cleaning",(await Row(table)).Status);
+            Assert.Equal("available",(await Row(table)).Status);
             Assert.Equal(session,(await Row(destination)).SessionId);
             await AssertPreserved();
             var destinationVersion=(await Row(destination)).Version;
@@ -129,13 +129,12 @@ public sealed class OrderTransactionIntegrationTests
             Assert.Equal(409,(await dining.ReleaseAsync(tenant,outlet,actor,destination,destinationVersion,ct)).StatusCode);
             await AssertPreserved();
             Assert.Equal(204,(await dining.ReleaseAsync(tenant,outlet,actor,linked,(await Row(linked)).Version,ct)).StatusCode);
-            Assert.Equal("cleaning",(await Row(linked)).Status);
+            Assert.Equal("available",(await Row(linked)).Status);
             Assert.Equal(session,(await Row(destination)).SessionId);
             Assert.Equal(409,(await Close(destination,(await Row(destination)).Version)).StatusCode);
             await AssertPreserved();
             Assert.Equal(200,(await orders.CancelAsync(tenant,outlet,actor,extra,0,"Assignment test cleanup",ct)).StatusCode);
             // Restore the original table for the remainder of the existing fixture.
-            Assert.Equal(204,(await dining.ChangeAsync(tenant,outlet,actor,table,LiveTableAction.Ready,(await Row(table)).Version,null,ct)).StatusCode);
             Assert.Equal(204,(await dining.TransferAsync(tenant,outlet,actor,destination,table,(await Row(destination)).Version,(await Row(table)).Version,ct)).StatusCode);
             Assert.Equal(session,(await Row(table)).SessionId);
             var variant=Guid.NewGuid();

@@ -1,15 +1,15 @@
-import { BULK_TEMPLATE, decodeMenuFile, readBulkMenu, readCells } from './bulk-menu-file';
-import { SharedAddonGroup } from './models/menu.models';
+import { BULK_TEMPLATE, MenuOnFile, decodeMenuFile, menuToSheets, readBulkMenu, readCells, writeCells } from './bulk-menu-file';
+import { MenuItem, SharedAddonGroup } from './models/menu.models';
 
 const HEADER = 'Category,Name,Type,Price,Variant,Variant price,Add-on group,Add-on,Add-on price,Add-on min,Add-on max';
 const read = (...rows: string[]) => readBulkMenu([HEADER, ...rows].join('\n'));
 
 describe('readBulkMenu', () => {
-  it('reads our own template, joining the rows of one dish into variants and add-ons', () => {
+  it('reads our own template, joining the rows of one dish into sizes and add-ons', () => {
     const list = readBulkMenu(BULK_TEMPLATE);
     expect(list.error).toBeNull();
     expect(list.dishes.map((d) => [d.row, d.dish.name, d.problems.length])).toEqual([
-      [2, 'Paneer Tikka', 0], [3, 'Butter Chicken', 0], [5, 'Masala Chai', 0]
+      [2, 'Paneer Tikka', 0], [3, 'Butter Chicken', 0], [5, 'Dal Fry', 0], [6, 'Dal Thali', 0], [7, 'Masala Chai', 0]
     ]);
     const chicken = list.dishes[1].dish;
     expect(chicken.dietaryType).toBe('non_veg');
@@ -18,6 +18,12 @@ describe('readBulkMenu', () => {
     expect(chicken.modifierGroups.length).toBe(1);
     expect(chicken.modifierGroups[0]).toEqual(jasmine.objectContaining({ name: 'Extras', minSelections: 0, maxSelections: 2 }));
     expect(chicken.modifierGroups[0].options.map((o) => [o.name, o.price])).toEqual([['Extra gravy', 40], ['Butter', 20]]);
+    expect(list.dishes[0].dish.orderPrices).toEqual([{ orderType: 'delivery', outletId: null, price: 350 }]);
+    expect(chicken.variants[1].orderPrices).toEqual([{ orderType: 'delivery', outletId: null, price: 495 }]);
+    // The combo holds dishes that the same list adds, one of them further down.
+    expect(list.dishes[3].dish.comboItems).toEqual([
+      { menuItemId: list.dishes[2].id, variantId: null, quantity: 1 }, { menuItemId: list.dishes[4].id, variantId: null, quantity: 1 }
+    ]);
   });
 
   it('reads Petpooja columns and says which filled-in ones are not added', () => {
@@ -80,7 +86,7 @@ describe('readBulkMenu', () => {
     expect(problems['Odd type']).toContain("Type 'fish'");
     expect(problems['No category']).toBe('Category is missing.');
     expect(problems['Dal']).toContain('Row 8 repeats this dish');
-    expect(problems['Thali']).toContain("variant 'Half' needs a price");
+    expect(problems['Thali']).toContain("size 'Half' needs a price");
     expect(problems['Wrap']).toContain("name an add-on for the group 'Dips'");
     expect(problems['Roll']).toContain('needs an add-on group');
   });
@@ -94,5 +100,70 @@ describe('readBulkMenu', () => {
   it('reads files saved by Excel in the older Windows encoding', () => {
     expect(decodeMenuFile(new Uint8Array([0x43, 0x61, 0x66, 0xe9]).buffer)).toBe('Café');
     expect(decodeMenuFile(new TextEncoder().encode('मिठाई').buffer as ArrayBuffer)).toBe('मिठाई');
+  });
+});
+
+describe('a menu file for dishes that exist', () => {
+  const base = {
+    tenantId: 't', categoryId: 'c1', categoryName: 'Starters', shortCode: null, description: null, imageUrl: null, dietaryType: 'veg', isBestseller: false,
+    isAvailable: true, costPrice: 0, prepTimeMinutes: 15, taxCategory: 'food', stationId: 's1', stationName: 'Tandoor', sortOrder: 0, archivedAt: null,
+    updatedAt: 'v1', variants: [], modifierGroups: [], outletOverrides: [], comboItems: [], timedMenuIds: [], orderPrices: []
+  };
+  const make = (changes: Partial<MenuItem>) => ({ ...base, ...changes }) as unknown as MenuItem;
+  const size = (id: string, name: string, price: number, more = {}) => ({ id, tenantId: 't', menuItemId: 'i2', name, price, costPrice: 0, sku: null, sortOrder: 0, isAvailable: true, ...more });
+  const items = [
+    make({ id: 'i1', name: 'Paneer Tikka', basePrice: 320, shortCode: 'PTK', costPrice: 110, isBestseller: true, description: 'Smoky, "hot"', hsnCode: '996331', packingCharge: 10,
+      timedMenuIds: ['m1'], orderPrices: [{ orderType: 'delivery', outletId: null, price: 350 }, { orderType: 'takeaway', outletId: 'o2', price: 330 }],
+      outletOverrides: [{ outletId: 'o2', isEnabled: true, isAvailable: true, priceOverride: 340 }] as MenuItem['outletOverrides'] }),
+    make({ id: 'i2', name: 'Butter Chicken', dietaryType: 'non_veg', basePrice: 280,
+      variants: [size('v1', 'Half', 280), size('v2', 'Full', 450, { orderPrices: [{ orderType: 'delivery', outletId: 'o1', price: 495 }] })],
+      modifierGroups: [{ id: 'g', tenantId: 't', menuItemId: 'i2', name: 'Extras', minSelections: 0, maxSelections: 2, sortOrder: 0, options: [
+        { id: 'a', tenantId: 't', modifierGroupId: 'g', name: 'Butter', price: 20, dietaryType: 'veg', isAvailable: true, sortOrder: 0 },
+        { id: 'b', tenantId: 't', modifierGroupId: 'g', name: 'Cheese', price: 0, dietaryType: 'veg', isAvailable: true, sortOrder: 1 }] }] }),
+    make({ id: 'i3', name: 'Feast', basePrice: 600, dietaryType: 'non_veg', comboItems: [
+      { menuItemId: 'i1', itemName: 'Paneer Tikka', variantId: null, variantName: null, quantity: 1 }, { menuItemId: 'i2', itemName: 'Butter Chicken', variantId: 'v2', variantName: 'Full', quantity: 2 }] })
+  ];
+  const menu = {
+    items, sharedGroups: [], timedMenus: [{ id: 'm1', name: 'Dinner' }], outlets: [{ id: 'o1', name: 'Vaishali' }, { id: 'o2', name: 'Jothwara' }],
+    categories: [{ id: 'c1', name: 'Starters', archivedAt: null }]
+  } as unknown as MenuOnFile;
+  const text = (rows: (string | number | null)[][]) => readCells(writeCells(rows));
+  const upload = (rows: string) => readBulkMenu(rows, [], menu);
+
+  it('changes nothing when a downloaded menu is chosen again as it is', () => {
+    const { dishes, outlets } = menuToSheets(menu);
+    const list = readBulkMenu(text(dishes), [], menu, text(outlets));
+    expect(list.error).toBeNull();
+    expect(list.dishes.map((d) => [d.id, d.problems, d.changes])).toEqual([['i1', [], []], ['i2', [], []], ['i3', [], []]]);
+  });
+
+  it('changes only the cells that are filled in, and CLEAR takes a value off', () => {
+    const [dish] = upload('Category,Name,Type,Price,Short code,Delivery price,Description\nStarters,paneer tikka,,340,CLEAR,CLEAR,').dishes;
+    expect(dish.problems).toEqual([]);
+    expect(dish.id).toBe('i1');
+    expect(dish.changes).toEqual(['Price ₹320 to ₹340', 'Short code PTK to none', 'Delivery price ₹350 to none']);
+    expect(dish.dish).toEqual(jasmine.objectContaining({ description: 'Smoky, "hot"', costPrice: 110, stationId: 's1', expectedUpdatedAt: 'v1' }));
+    expect(dish.dish.orderPrices).toEqual([{ orderType: 'takeaway', outletId: 'o2', price: 330 }]);
+  });
+
+  it('renames by Dish ID, keeps sizes that are not named and warns about a big change of price', () => {
+    const [dish] = upload('Category,Name,Type,Price,Size,Size price,Dish ID\nStarters,Murgh Makhani,non-veg,,Full,900,i2').dishes;
+    expect(dish.changes).toEqual(['Name Butter Chicken to Murgh Makhani', 'Full ₹450 to ₹900']);
+    expect(dish.warnings[0]).toContain('Check for a typing mistake');
+    expect(dish.dish.variants.map((v) => [v.id, v.price])).toEqual([['v1', 280], ['v2', 900]]);
+  });
+
+  it('never renames a dish because of its short code, and suggests the category a new name is close to', () => {
+    const [taken, near] = upload('Category,Name,Type,Price,Short code\nStarters,Paneer 65,veg,300,PTK\nStarter,Hara Kebab,veg,200,').dishes;
+    expect(taken.problems[0]).toContain("Short code 'PTK' belongs to Paneer Tikka");
+    expect(near.warnings).toEqual(["'Starter' is a new category. Did you mean Starters?"]);
+  });
+
+  it('reads settings of one outlet and names the row that is wrong', () => {
+    const outlets = [['Name', 'Size', 'Outlet', 'Sold here', 'Dine-in price', 'Delivery price'], ['Naan', '', 'Jothwara', 'no', '', ''], ['Naan', '', 'Vaishali', '', '55', '60'], ['Naan', '', 'Delhi', 'yes', '', '']];
+    const list = readBulkMenu('Category,Name,Type,Price\nBreads,Naan,veg,50', [], menu, outlets);
+    expect(list.dishes[0].outlets).toEqual([{ outletId: 'o2', isEnabled: false, priceOverride: null }, { outletId: 'o1', isEnabled: true, priceOverride: 55 }]);
+    expect(list.dishes[0].dish.orderPrices).toEqual([{ orderType: 'delivery', outletId: 'o1', price: 60 }]);
+    expect(list.dishes[0].problems).toEqual(["Outlet prices row 4: there is no outlet named 'Delhi'."]);
   });
 });

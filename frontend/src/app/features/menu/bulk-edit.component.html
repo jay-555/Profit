@@ -6,10 +6,12 @@
         <option value="price">Price</option>
         <option value="category">Category</option>
         <option value="station">Kitchen station</option>
+        <option value="tax">Tax category</option>
+        <option value="diet">Diet</option>
         <option value="hsn">HSN code</option>
         <option value="packing">Packing charge</option>
-        <option value="soldOut">Mark 86 (sold out)</option>
-        <option value="restore">Restore to stock</option>
+        <option value="soldOut">Sold out</option>
+        <option value="restore">Back in stock</option>
       </select>
       <small class="field-hint">The same change is made to every dish you selected.</small>
     </label>
@@ -17,6 +19,14 @@
     @switch (change()) {
       @case ('price') {
         <div class="price-fields">
+          <label>
+            Which price
+            <select class="desk-input" name="bulkPriceOf" [ngModel]="priceOf()" (ngModelChange)="edit(priceOf, $event)" [disabled]="busy()">
+              <option value="usual">Usual price</option>
+              <option value="takeaway">Takeaway price</option>
+              <option value="delivery">Delivery price</option>
+            </select>
+          </label>
           <label>
             Direction
             <select class="desk-input" name="bulkDirection" [ngModel]="direction()" (ngModelChange)="edit(direction, $event)" [disabled]="busy()">
@@ -45,7 +55,7 @@
             </select>
           </label>
         </div>
-        <small class="field-hint">Changes the base price and every variant's price. Add-on prices stay the same.</small>
+        <small class="field-hint">{{ priceOf() === 'usual' ? "Changes the dish's price and the price of every size." : "Changes the " + priceOf() + " price at every outlet. Dishes without one start from their usual price." }} Add-on prices stay the same.</small>
         @for (note of samePriceNotes(); track note) { <small class="field-hint">{{ note }}</small> }
       }
       @case ('category') {
@@ -67,6 +77,25 @@
           <small class="field-hint">Order slips for these dishes will go here.</small>
         </label>
       }
+      @case ('tax') {
+        <label>
+          Tax category
+          <select class="desk-input" name="bulkTax" [ngModel]="taxCategory()" (ngModelChange)="edit(taxCategory, $event)" [disabled]="busy()">
+            <option value="">Choose a tax category</option>
+            @for (name of taxCategories(); track name) { <option [value]="name">{{ name }}</option> }
+          </select>
+          <small class="field-hint">Decides the GST rate on the bill.</small>
+        </label>
+      }
+      @case ('diet') {
+        <label>
+          Diet
+          <select class="desk-input" name="bulkDiet" [ngModel]="diet()" (ngModelChange)="edit(diet, $event)" [disabled]="busy()">
+            <option value="">Choose a diet</option>
+            <option value="veg">Veg</option><option value="non_veg">Non-veg</option><option value="egg">Egg</option><option value="vegan">Vegan</option>
+          </select>
+        </label>
+      }
       @case ('hsn') {
         <label>
           HSN / SAC code
@@ -86,7 +115,7 @@
         <label>
           Reason
           <input class="desk-input" name="bulkReason" maxlength="200" [placeholder]="change() === 'restore' ? 'e.g. Restocked' : 'e.g. Gas finished'" [ngModel]="reason()" (ngModelChange)="edit(reason, $event)" [disabled]="busy()" />
-          <small class="field-hint">Optional. Shown in the 86 log for each dish.</small>
+          <small class="field-hint">Optional. Shown in the stock history of each dish.</small>
         </label>
       }
     }

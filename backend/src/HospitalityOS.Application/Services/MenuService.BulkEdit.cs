@@ -1,4 +1,5 @@
 using HospitalityOS.Application.DTOs.Menu;
+using HospitalityOS.Domain.Constants;
 
 namespace HospitalityOS.Application.Services;
 
@@ -38,7 +39,7 @@ public sealed partial class MenuService
             }
             if (request is { IsAvailable: true, OutletId: not null } && !dish.IsAvailable)
             {
-                problems.Add(new BulkEditProblem(dish.Id, $"{dish.Name} is 86'd for all outlets. Restore it from All Outlets."));
+                problems.Add(new BulkEditProblem(dish.Id, $"{dish.Name} is sold out at every outlet. Restore it from All outlets."));
             }
 
             var newPrices = request.PriceChange is { } change ? NewPrices(dish, change) : [];
@@ -53,7 +54,13 @@ public sealed partial class MenuService
             return Ok(200, new BulkEditDishesResult(0, prices, problems));
         }
 
-        var edit = request with { Reason = NormalizeOptional(request.Reason), HsnCode = NormalizeHsnCode(request.HsnCode) };
+        var edit = request with
+        {
+            Reason = NormalizeOptional(request.Reason),
+            HsnCode = NormalizeHsnCode(request.HsnCode),
+            TaxCategory = NormalizeOptional(request.TaxCategory)?.ToLowerInvariant(),
+            DietaryType = MenuDietaryTypes.Normalize(request.DietaryType)
+        };
         try
         {
             return await _repository.TryEditDishesAsync(tenantId, edit, prices, actorUserId, cancellationToken)
@@ -64,12 +71,16 @@ public sealed partial class MenuService
         {
             return Fail<BulkEditDishesResult>(503, MenuExtrasService.UpdateNeeded);
         }
+        catch (MenuOrderPricesUnavailableException)
+        {
+            return Fail<BulkEditDishesResult>(503, OrderPricesUpdateNeeded);
+        }
     }
 
     private async Task<MenuResult<BulkEditDishesResult>?> BulkEditRequestProblemAsync(
         Guid tenantId, BulkEditDishesRequest request, CancellationToken cancellationToken)
     {
-        if (request is { CategoryId: null, StationId: null, PriceChange: null, IsAvailable: null, HsnCode: null, PackingCharge: null })
+        if (request is { CategoryId: null, StationId: null, PriceChange: null, IsAvailable: null, HsnCode: null, PackingCharge: null, TaxCategory: null, DietaryType: null })
         {
             return Fail<BulkEditDishesResult>(400, "Choose what to change.");
         }
@@ -80,6 +91,18 @@ public sealed partial class MenuService
             {
                 return Fail<BulkEditDishesResult>(400, "Enter how much to change prices by, such as 10 or -10.");
             }
+            if (change.OrderType is not null && !OrderTypes.Contains(change.OrderType))
+            {
+                return Fail<BulkEditDishesResult>(400, "An order type must be takeaway or delivery.");
+            }
+        }
+        if (request.TaxCategory is not null && string.IsNullOrWhiteSpace(request.TaxCategory))
+        {
+            return Fail<BulkEditDishesResult>(400, "Choose a tax category.");
+        }
+        if (request.DietaryType is not null && MenuDietaryTypes.Normalize(request.DietaryType) is null)
+        {
+            return Fail<BulkEditDishesResult>(400, "Dietary type must be veg, non_veg, egg, or vegan.");
         }
         if ((HsnCodeProblem(NormalizeHsnCode(request.HsnCode)) ?? PackingProblem(request.PackingCharge)) is { } problem)
         {
@@ -112,9 +135,16 @@ public sealed partial class MenuService
     {
         if (dish.IsOpenPrice) return [];
 
+        // Guests pay a size's own price, so a takeaway or delivery price is only for what is sold.
+        decimal Current(IReadOnlyList<OrderPriceDto>? prices, decimal usual) => change.OrderType is null
+            ? usual
+            : prices?.FirstOrDefault(price => price.OutletId is null && price.OrderType == change.OrderType)?.Price ?? usual;
         var current = dish.Variants
-            .Select(variant => (Id: (Guid?)variant.Id, Name: $"{dish.Name} ({variant.Name})", variant.Price))
-            .Prepend((Id: null, dish.Name, Price: dish.BasePrice));
+            .Select(variant => (Id: (Guid?)variant.Id, Name: $"{dish.Name} ({variant.Name})", Price: Current(variant.OrderPrices, variant.Price)));
+        if (change.OrderType is null || dish.Variants.Count == 0)
+        {
+            current = current.Prepend((Id: null, dish.Name, Price: Current(dish.OrderPrices, dish.BasePrice)));
+        }
         return current
             .Where(price => price.Price > 0)
             .Select(price => new BulkNewPrice(dish.Id, price.Id, price.Name, price.Price, NewPrice(price.Price, change)))

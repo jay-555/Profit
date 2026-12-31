@@ -5,9 +5,9 @@ import { extractApiErrorMessage } from '../../core/http/error.interceptor';
 import { MenuApiService } from '../../core/menu/menu-api.service';
 import { ModalComponent } from '../../shared/ui/modal.component';
 import { MenuStore } from './menu.store';
-import { BulkEditDishesRequest, BulkEditDishesResult, KitchenStation, MenuItem } from './models/menu.models';
+import { BulkEditDishesRequest, BulkEditDishesResult, DietaryType, KitchenStation, MenuItem, OrderType } from './models/menu.models';
 
-type Change = 'price' | 'category' | 'station' | 'hsn' | 'packing' | 'soldOut' | 'restore';
+type Change = 'price' | 'category' | 'station' | 'tax' | 'diet' | 'hsn' | 'packing' | 'soldOut' | 'restore';
 
 /** Changes one thing on many dishes. Prices are shown before and after, and nothing is saved until then. */
 @Component({
@@ -27,6 +27,11 @@ export class BulkEditComponent {
   readonly saved = output<string>();
 
   readonly change = signal<Change>('price');
+  /** Which price changes: the usual one, or the takeaway or delivery price. */
+  readonly priceOf = signal<'usual' | OrderType>('usual');
+  readonly taxCategory = signal('');
+  readonly diet = signal<DietaryType | ''>('');
+  readonly taxCategories = computed(() => [...new Set(['food', ...(this.store.taxCategories() ?? []).map((tax) => tax.name)])].sort());
   readonly direction = signal<'increase' | 'decrease'>('increase');
   readonly unit = signal<'percent' | 'amount'>('percent');
   readonly priceStep = signal<number | null>(null);
@@ -109,6 +114,8 @@ export class BulkEditComponent {
   private missing(): string | null {
     if (this.change() === 'price' && !((this.priceStep() ?? 0) > 0)) return 'Enter how much to change prices by, such as 10.';
     if (this.change() === 'category' && !this.categoryId()) return 'Choose a category.';
+    if (this.change() === 'tax' && !this.taxCategory()) return 'Choose a tax category.';
+    if (this.change() === 'diet' && !this.diet()) return 'Choose Veg, Non-veg, Egg or Vegan.';
     if (this.change() === 'station' && !this.stationId()) return 'Choose a kitchen station.';
     if (this.change() === 'hsn' && !/^(\d{4}|\d{6}|\d{8})?$/.test(this.plainHsn())) return 'An HSN code has 4, 6 or 8 digits, such as 996331.';
     if (this.change() === 'packing' && !((this.packingCharge() ?? -1) >= 0)) return 'Enter the packing charge, or 0 for none.';
@@ -120,10 +127,15 @@ export class BulkEditComponent {
     switch (this.change()) {
       case 'price': {
         const value = this.direction() === 'increase' ? this.priceStep()! : -this.priceStep()!;
-        return { dishes, priceChange: { kind: this.unit(), value, roundTo: this.roundTo() } };
+        const orderType = this.priceOf();
+        return { dishes, priceChange: { kind: this.unit(), value, roundTo: this.roundTo(), ...(orderType === 'usual' ? {} : { orderType }) } };
       }
       case 'category':
         return { dishes, categoryId: this.categoryId() };
+      case 'tax':
+        return { dishes, taxCategory: this.taxCategory() };
+      case 'diet':
+        return { dishes, dietaryType: this.diet() as DietaryType };
       case 'station':
         return { dishes, stationId: this.stationId() };
       case 'hsn':

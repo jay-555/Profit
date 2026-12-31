@@ -51,6 +51,8 @@ export class GuestOrderComponent implements OnInit {
   readonly sending = signal(false);
   readonly cartOpen = signal(false);
   readonly choosing = signal<GuestMenuItem | null>(null);
+  /** Photos that did not load, such as one behind a link that no longer works. */
+  readonly brokenPhotos = signal<ReadonlySet<string>>(new Set());
   readonly search = signal('');
   readonly vegOnly = signal(false);
 
@@ -101,6 +103,10 @@ export class GuestOrderComponent implements OnInit {
     } catch (error) {
       this.loadError.set(extractApiErrorMessage(error));
     }
+  }
+
+  hidePhoto(id: string): void {
+    this.brokenPhotos.update((ids) => new Set([...ids, id]));
   }
 
   dietLabel(type: string): string {

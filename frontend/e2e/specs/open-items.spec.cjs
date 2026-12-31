@@ -37,6 +37,7 @@ test('staff add an open item that appears on the KOT, bill and reports',async({c
     if(method==='GET'&&path==='/api/tenants/current/menu/favourites')return send({available:false,itemIds:[]});
     if(method==='GET'&&path==='/api/tenants/current/kitchen-stations')return send([{id:stationId,tenantId,outletId:outlet,name:'Tandoor',sortOrder:0,isActive:true,createdAt:'2026-12-24T00:00:00Z',updatedAt:'2026-12-24T00:00:00Z'}]);
     if(method==='GET'&&path==='/api/tenants/current/dining/waiters')return send([]);
+    if(method==='GET'&&path==='/api/tenants/current/dining/open-items')return send([]);
     if(method==='GET'&&path==='/api/tenants/current/live-tables/customer-capture')return send({mode:'off'});
     if(method==='GET'&&path==='/api/tenants/current/live-tables/sessions/'+session+'/customer')return send({customer:null});
     if(method==='POST'&&path==='/api/tenants/current/orders/session-summaries')
@@ -81,14 +82,12 @@ test('staff add an open item that appears on the KOT, bill and reports',async({c
   }});
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/ticket/session/'+session+'?outlet='+outlet);
-  await expect(page.getByRole('button',{name:'Open item'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'+ Add open item'})).toBeVisible();
   await page.screenshot({path:'/opt/cursor/artifacts/open-item-ticket-action.png',fullPage:true});
-  await page.getByRole('button',{name:'Open item'}).click();
+  await page.getByRole('button',{name:'+ Add open item'}).click();
   await expect(page.getByRole('heading',{name:'Open item'})).toBeVisible();
   await page.getByRole('textbox',{name:'Name',exact:true}).fill('Chef special');
   await page.getByLabel('Price for one (₹)').fill('180');
-  await page.getByLabel('Kitchen station').selectOption(stationId);
-  await expect(page.getByLabel('Kitchen station')).toHaveValue(stationId);
   await page.screenshot({path:'/opt/cursor/artifacts/open-item-dialog.png',fullPage:true});
   await page.getByRole('button',{name:'Add to order'}).click();
   await expect(page.locator('.tk-line').filter({hasText:'Chef special'})).toBeVisible();
@@ -130,5 +129,5 @@ test('a waiter without the open item grant cannot see the action',async({context
     }});
   await page.goto('/ticket/session/'+session+'?outlet='+outlet);
   await expect(page.getByRole('button',{name:'KOT',exact:true})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Open item'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'+ Add open item'})).toHaveCount(0);
 });

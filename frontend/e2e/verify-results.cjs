@@ -7,7 +7,7 @@ const baseline={
  'kitchen.spec.cjs':['confirmed dispatch and kitchen lifecycle with conflict recovery','lost kitchen dispatch response retries identical request after reload','kitchen terminals synchronize and recover missed events after reconnect'],
  'auth-smoke.spec.cjs':['anonymous protected routes redirect to login','login form requires valid email and password'],
  'authenticated-context.spec.cjs':['owner restores outlet selection across reload','multiple memberships require organization selection','viewer cannot navigate to order workspace','platform admin with no restaurant lands on the Super Admin dashboard'],
- 'live-dining.spec.cjs':['floor filters and dining lifecycle','transfer, merge and release preserve session link'],
+ 'live-dining.spec.cjs':['floor filters and dining lifecycle','transfer, merge and release preserve session link','floor fits a phone without sideways scrolling and works from the keyboard'],
  'order-customization.spec.cjs':['required selections, effective pricing and editing customization'],
  'order-items.spec.cjs':['create draft, edit items, reopen and remove'],
  'order-lifecycle.spec.cjs':['confirm draft after review and retain read-only audit','cancel requires reason and acknowledgement and preserves history'],

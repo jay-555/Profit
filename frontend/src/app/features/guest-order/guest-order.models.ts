@@ -7,6 +7,7 @@ export interface GuestMenuItem {
   description: string | null;
   dietaryType: string;
   isBestseller: boolean;
+  imageUrl?: string | null;
   price: number;
   variants: GuestMenuVariant[];
   groups: GuestMenuGroup[];
