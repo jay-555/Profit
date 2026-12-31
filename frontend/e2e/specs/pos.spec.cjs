@@ -903,7 +903,7 @@ test('dialogs on the order screen end with two matching buttons',async({context,
  await installOrders(context);
  await page.goto('/pos');
  await page.getByRole('button',{name:'Paneer'}).click();
- for(const [open,cancel,main] of [['Note for Paneer','Cancel','Done'],['Open item','Cancel','Add to order']]){
+ for(const [open,cancel,main] of [['Note for Paneer','Cancel','Done'],['+ Add open item','Cancel','Add to order']]){
   await page.getByRole('button',{name:open,exact:true}).click();
   const dialog=page.getByRole('dialog');
   const [a,b]=await Promise.all([cancel,main].map(name=>dialog.getByRole('button',{name,exact:true}).evaluate(e=>{const s=getComputedStyle(e);return {height:e.offsetHeight,radius:s.borderRadius,font:s.fontSize};})));
