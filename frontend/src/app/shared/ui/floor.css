@@ -1,53 +1,43 @@
+/* Table cards on the Live Tables floor. The card frame carries the status colour; the face is app-table-card. */
 .ops-page { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.live-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 165px), 1fr));
-  gap: .75rem;
-}
-.live-tile { display: flex; flex-direction: column; gap: .35rem; min-width: 0; }
-.live-tile > a { font-size: .82rem; font-weight: 600; color: var(--accent-ink); padding-left: .25rem; }
-.live-table {
-  --tone: var(--status-success-dot); --tone-bg: var(--status-success-bg); --tone-ink: var(--status-success-ink);
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: .3rem;
-  text-align: left;
-  min-height: 124px;
-  padding: 1rem 1rem .9rem;
-  border: 1px solid var(--border-hairline);
-  border-top: 4px solid var(--tone);
-  border-radius: 14px;
-  color: var(--ink-primary);
-  background: linear-gradient(180deg, var(--tone-bg) 0, var(--bg-surface) 70%);
-  overflow-wrap: anywhere;
-  font: inherit;
-  font-size: .85rem;
-  cursor: pointer;
+.live-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 156px), 1fr)); gap: 12px; }
+.live-tile {
+  --tone-bg: #F0FDF4; --tone-line: #BBF7D0; --tone-ink: #15803D;
+  position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 116px;
+  border: 1px solid var(--tone-line); border-radius: 12px; background: var(--tone-bg);
   transition: box-shadow .15s, transform .15s;
 }
-.live-table[data-status=occupied] { --tone: var(--status-warning-dot); --tone-bg: var(--status-warning-bg); --tone-ink: var(--status-warning-ink); background: var(--status-warning-bg); border-color: var(--status-warning-border); }
-.live-table[data-status=cleaning] { --tone: var(--ink-muted); --tone-bg: var(--bg-muted); --tone-ink: var(--ink-secondary); }
-.live-table > strong:first-child { font-family: var(--font-display, inherit); font-size: 1.35rem; line-height: 1.1; }
-.live-table > span { color: var(--ink-secondary); }
-.live-table > strong:not(:first-child) { font-size: 1.05rem; color: var(--ink-primary); }
-.live-table:hover:not(:disabled) { box-shadow: 0 6px 18px rgba(16, 24, 40, .1); transform: translateY(-1px); }
-.live-table:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
-.live-table[aria-pressed=true] { box-shadow: 0 0 0 2px var(--tone); }
-.live-table:disabled { cursor: default; }
-.live-status {
-  display: inline-flex; align-items: center; gap: .35rem;
-  padding: .2rem .55rem;
-  border-radius: 1rem;
-  text-transform: capitalize;
-  font-weight: 600;
-  font-size: .75rem;
+.live-tile[data-state=running], .live-tile[data-state=empty] { --tone-bg: #FFF7ED; --tone-line: #FED7AA; --tone-ink: #C2410C; }
+.live-tile[data-state=not_sent] { --tone-bg: var(--status-danger-bg); --tone-line: var(--status-danger-border); --tone-ink: var(--status-danger-ink); }
+.live-tile[data-state=food_ready] { --tone-bg: #EFF6FF; --tone-line: #BFDBFE; --tone-ink: #1D4ED8; }
+.live-tile[data-state=served] { --tone-bg: var(--accent-tint); --tone-line: #C7C9F0; --tone-ink: var(--accent-ink); }
+.live-tile[data-state=bill_printed] { --tone-bg: #FAF5FF; --tone-line: #E9D5FF; --tone-ink: #7E22CE; }
+.live-tile:hover { box-shadow: 0 6px 16px rgb(16 24 40 / .09); transform: translateY(-1px); }
+.live-tile:active { transform: none; box-shadow: none; }
+.live-tile.is-selected { box-shadow: 0 0 0 2px var(--tone-ink); }
+.live-table {
+  flex: 1; display: flex; width: 100%; min-width: 0; padding: 10px 10px 8px; margin: 0;
+  border: 0; border-radius: inherit; background: transparent; color: var(--ink-primary);
+  font: inherit; text-align: left; text-decoration: none; cursor: pointer;
 }
-.live-table > span.live-status { color: var(--tone-ink); background: var(--bg-surface); border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent); }
-.live-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
+.live-table:focus-visible { outline: 3px solid var(--accent-primary); outline-offset: 2px; }
+.live-table:disabled { cursor: progress; opacity: .6; }
+.live-grid[aria-busy=true] { pointer-events: none; opacity: .7; }
+.tile-manage {
+  position: absolute; top: 0; right: 0; width: 44px; height: 44px; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 12px; background: transparent; color: var(--ink-secondary); font: inherit; font-size: 1.25rem; font-weight: 700; cursor: pointer;
+}
+.tile-actions { display: flex; gap: 6px; justify-content: flex-end; padding: 0 6px 6px; }
+.tile-icon, .tile-settle { min-height: 44px; border-radius: 10px; cursor: pointer; font: inherit; }
+.tile-icon { display: grid; place-items: center; width: 44px; flex: none; padding: 0; border: 1px solid var(--tone-line); background: var(--bg-surface); color: var(--accent-ink); }
+.tile-icon svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tile-icon[aria-pressed=true] { background: var(--accent-primary); border-color: var(--accent-primary); color: #fff; }
+.tile-icon:disabled { opacity: .6; cursor: progress; }
+.tile-settle { flex: 1; min-width: 0; padding: 0; border: 0; background: var(--accent-primary); color: #fff; font-size: .85rem; font-weight: 700; }
+.tile-manage:focus-visible, .tile-icon:focus-visible, .tile-settle:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
 @media (max-width: 600px) {
   .ops-page { gap: 1rem; }
-  .live-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
-  .live-table { padding: .75rem; }
+  .live-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 }
+@media (max-width: 339px) { .live-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .live-tile { transition: none; } .live-tile:hover { transform: none; } }

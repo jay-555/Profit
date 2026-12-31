@@ -456,7 +456,8 @@ public sealed partial class LiveDiningRepository(IConfiguration configuration) :
             }
             // Increment every group member version so stale group views cannot mutate membership.
             foreach(var id in ids){
-                var next=action=="close"?"available":id==source && action is "release" or "transfer"?"cleaning":"occupied";
+                // There is no cleaning stage: a table that leaves the visit is free straight away.
+                var next=action=="close" || id==source && action is "release" or "transfer"?"available":"occupied";
                 await using var update=Sql("UPDATE public.live_dining_tables SET status=@next,version=version+1,updated_at=now() WHERE tenant_id=@tenant AND outlet_id=@outlet AND table_id=@id AND version=@expected");
                 update.Parameters.AddWithValue("next",next);update.Parameters.AddWithValue("id",id);update.Parameters.AddWithValue("expected",states[id].Version);
                 if(await update.ExecuteNonQueryAsync(ct)!=1) return new(409,"Version conflict.");

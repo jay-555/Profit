@@ -3,8 +3,8 @@ import { Injectable, inject } from '@angular/core';
 import { environment } from '../../../environments/environment';
 import { firstValueFrom } from 'rxjs';
 import { CustomerBusiness } from './customer-business';
-export type LiveTableStatus = 'available' | 'occupied' | 'cleaning';
-export type LiveTableAction = 'open' | 'close' | 'ready';
+export type LiveTableStatus = 'available' | 'occupied';
+export type LiveTableAction = 'open' | 'close';
 export type GroupAction = 'merge' | 'transfer' | 'release';
 export interface DiningCustomer { phone: string; name: string | null; }
 export interface DiningCustomerScope { tenantId: string; outletId: string; }

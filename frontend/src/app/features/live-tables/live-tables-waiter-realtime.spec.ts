@@ -53,7 +53,7 @@ describe('Waiter floor realtime integration',()=>{
    t.changeOrders();expect(c.waiterSession()).toBeNull();settle(fixture);
    expect(c.waiterSession()?.page.orders.length).toBe(2);expect(c.waiterActiveSummary()?.confirmedSubtotal).toBe(200);
    t.changeKitchen();expect(c.waiterSession()).toBeNull();settle(fixture);expect(c.waiterSession()).not.toBeNull();
-   t.setRow({...table,status:'cleaning',sessionId:null,guestCount:null,version:2});
+   t.setRow({...table,status:'available',sessionId:null,guestCount:null,version:2});
    t.changeFloor();expect(c.waiterSession()).toBeNull();settle(fixture);expect(c.waiterSession()).toBeNull();
    fixture.destroy();expect(t.stop).toHaveBeenCalled();discardPeriodicTasks();
  }));

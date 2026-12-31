@@ -1,0 +1,28 @@
+/* Status summary: three large counts, then what the occupied tables are doing. Every item filters the floor. */
+.floor-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.summary-main { display: flex; flex-wrap: wrap; gap: 8px; }
+.summary-card, .floor-legend button, .area-tabs button { font: inherit; cursor: pointer; border: 1px solid var(--border-hairline); background: var(--bg-surface); color: var(--ink-secondary); }
+.summary-card { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: center; column-gap: 10px; min-width: 116px; min-height: 48px; padding: 4px 12px; border-radius: 12px; text-align: left; }
+.summary-card app-floor-icon { grid-row: span 2; font-size: 1.4rem; }
+.summary-card strong { font-size: 1.35rem; line-height: 1.1; color: var(--ink-primary); }
+.summary-card span { font-size: .75rem; }
+.summary-card[data-view=available] app-floor-icon { color: #15803D; }
+.summary-card[data-view=occupied] app-floor-icon { color: #C2410C; }
+.floor-legend { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; font-size: .8125rem; }
+.floor-legend button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border-radius: 999px; }
+.floor-legend strong { color: var(--ink-primary); }
+.floor-legend [data-key=running] app-floor-icon { color: #C2410C; }
+.floor-legend [data-key=not_sent] app-floor-icon { color: var(--status-danger-ink); }
+.floor-legend [data-key=food_ready] app-floor-icon { color: #1D4ED8; }
+.floor-legend [data-key=served] app-floor-icon { color: var(--accent-ink); }
+.floor-legend [data-key=bill_printed] app-floor-icon { color: #7E22CE; }
+.summary-card[aria-pressed=true], .floor-legend button[aria-pressed=true], .area-tabs button[aria-pressed=true] { border-color: var(--accent-primary); background: var(--accent-tint); color: var(--accent-ink); }
+.floor-summary button:focus-visible, .area-tabs button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .summary-main { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .summary-card { min-width: 0; grid-template-columns: minmax(0, 1fr); padding: 6px 8px; }
+  .summary-card app-floor-icon { display: none; }
+  .floor-summary { min-width: 0; }
+  .floor-legend { flex-wrap: nowrap; overflow-x: auto; width: 100%; padding: 3px; }
+  .floor-legend li { flex: none; }
+}

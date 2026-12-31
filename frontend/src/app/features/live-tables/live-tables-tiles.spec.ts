@@ -192,6 +192,26 @@ describe('Floor tiles open the ticket', () => {
     discardPeriodicTasks();
   }));
 
+  it('filters the floor from the status summary and the area tabs', fakeAsync(() => {
+    const root = mount([
+      row({}),
+      row({ tableId: 't-run', label: 'T2', areaId: 'a2', areaName: 'Roof', status: 'occupied', sessionId: 's-run', guestCount: 2 }),
+    ], all);
+    const press = (selector: string) => { (root.querySelector(selector) as HTMLButtonElement).click(); mounted.detectChanges(); };
+    const labels = () => [...root.querySelectorAll('.live-table .name')].map(e => e.textContent);
+    expect(root.querySelector('[data-view="all"] strong')?.textContent).toBe('2');
+    press('[data-view="occupied"]');
+    expect(labels()).toEqual(['T2']);
+    press('[data-view="occupied"]');
+    expect(labels()).toEqual(['T1', 'T2']);
+    press('.area-tabs button:nth-child(3)');
+    expect(labels()).toEqual(['T2']);
+    expect(root.querySelector('[data-view="available"] strong')?.textContent).toBe('0');
+    press('[data-view="available"]');
+    expect(root.textContent).toContain('No matching tables');
+    discardPeriodicTasks();
+  }));
+
   it('offers Print bill once every KOT is served', fakeAsync(() => {
     mount([running], cashier);
     const served = { sessionId: 's-2', currency: 'INR', draftCount: 0, confirmedCount: 1, cancelledCount: 0, completedCount: 0, draftSubtotal: 0, confirmedSubtotal: 100, sentCount: 1, servedCount: 1 };

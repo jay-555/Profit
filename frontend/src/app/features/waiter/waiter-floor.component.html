@@ -4,7 +4,6 @@
     <div class="book-card"><span>Total</span><strong>{{ counts().total }}</strong></div>
     <div class="book-card"><span>Available</span><strong>{{ counts().available }}</strong></div>
     <div class="book-card"><span>Occupied</span><strong>{{ counts().occupied }}</strong></div>
-    <div class="book-card"><span>Cleaning</span><strong>{{ counts().cleaning }}</strong></div>
   </div>
   <div class="waiter-filters book-card">
     <label>Area <select class="desk-input" aria-label="Waiter area" [value]="area()" [disabled]="loading()" (change)="area.set($any($event.target).value)">
@@ -38,8 +37,6 @@
               @if (canReadSession()) { <button type="button" class="waiter-select" [disabled]="!canSelectOccupied(table)" [attr.aria-label]="'Review table '+table.label" (click)="selectOccupied(table.tableId)">Review table</button> }
             } @else if (table.status === 'available' && !table.sessionId) {
               <button type="button" class="waiter-select" [disabled]="opening() || retrieving() || !isSelectable(table)" [attr.aria-pressed]="selected()?.tableId === table.tableId" [attr.aria-label]="'Select table '+table.label" (click)="selectTable(table.tableId)">Select table</button>
-            } @else if (table.status === 'cleaning' && !table.sessionId) {
-              <small>Not ready for seating</small>
             } @else { <small>Refresh to verify table status</small> }
           </article>
         }

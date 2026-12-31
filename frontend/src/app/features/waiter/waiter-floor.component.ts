@@ -100,14 +100,13 @@ export class WaiterFloorComponent {
   readonly counts = computed(() => ({
     total: this.tables().length,
     available: this.tables().filter(t => t.status === 'available').length,
-    occupied: this.tables().filter(t => t.status === 'occupied').length,
-    cleaning: this.tables().filter(t => t.status === 'cleaning').length
+    occupied: this.tables().filter(t => t.status === 'occupied').length
   }));
   readonly groups = computed(() => this.areas()
     .filter(a => !this.area() || a.id === this.area())
     .map(a => ({...a,tables:this.tables().filter(t => t.areaId === a.id && (this.status() === 'all' || t.status === this.status()))}))
     .filter(a => a.tables.length > 0));
   readonly summaryMap = computed(() => new Map(this.summaries().filter(validSessionSummary).filter(s=>this.summaries().filter(other=>other?.sessionId===s.sessionId).length===1).map(s => [s.sessionId,s])));
-  readonly statuses = ['all','available','occupied','cleaning'] as const;
+  readonly statuses = ['all','available','occupied'] as const;
   clearFilters() { this.area.set(''); this.status.set('all'); }
 }

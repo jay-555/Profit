@@ -22,11 +22,10 @@ async function floor(context){
     }
     const change=(r,status,sessionId=null,guestCount=null)=>Object.assign(r,{status,sessionId,guestCount,version:r.version+1});
     if(action==='open'&&row.status==='available'&&body.guestCount>=1&&body.guestCount<=row.seats)change(row,'occupied',session,body.guestCount);
-    else if(action==='ready'&&row.status==='cleaning')change(row,'available');
     else if(action==='close'&&row.status==='occupied')rows.filter(r=>r.sessionId===row.sessionId).forEach(r=>change(r,'available'));
     else if(action==='merge'&&row.status==='occupied'){change(destination,'occupied',row.sessionId,row.guestCount);row.version++;}
-    else if(action==='transfer'&&row.status==='occupied'){change(destination,'occupied',row.sessionId,row.guestCount);change(row,'cleaning');}
-    else if(action==='release'&&row.status==='occupied'&&rows.filter(r=>r.sessionId===row.sessionId).length>1)change(row,'cleaning');
+    else if(action==='transfer'&&row.status==='occupied'){change(destination,'occupied',row.sessionId,row.guestCount);change(row,'available');}
+    else if(action==='release'&&row.status==='occupied'&&rows.filter(r=>r.sessionId===row.sessionId).length>1)change(row,'available');
     else {await respond({detail:'Invalid fixture transition'},409);return true;}
     await route.fulfill({status:204});return true;
   }});
@@ -55,10 +54,11 @@ test('floor filters and dining lifecycle',async({context,page})=>{
   const f=await floor(context);
   await open(page);
   await page.getByRole('dialog').getByRole('button',{name:'Close details'}).click();
-  await page.getByLabel('Area',{exact:true}).selectOption('roof');
+  const areas=page.getByRole('group',{name:'Area',exact:true});
+  await areas.getByRole('button',{name:/^Roof/}).click();
   await expect(tile(page,'T1')).toHaveCount(0);
   await expect(tile(page,'T3')).toBeVisible();
-  await page.getByLabel('Area',{exact:true}).selectOption('');
+  await areas.getByRole('button',{name:/^All areas/}).click();
   await select(page,'T1','occupied');
   await expect(page.getByRole('link',{name:'Open ticket'})).toHaveAttribute('href',new RegExp('/ticket/session/'+session));
   await page.getByRole('button',{name:'Close table'}).click();
@@ -74,7 +74,7 @@ test('transfer, merge and release preserve session link',async({context,page})=>
   await page.getByRole('button',{name:'Transfer table'}).click();
   await page.getByLabel('Destination').selectOption(f.rows[1].tableId);
   await page.getByRole('button',{name:'Confirm transfer'}).click();
-  await expect(tile(page,'T1')).toHaveAttribute('data-status','cleaning');
+  await expect(tile(page,'T1')).toHaveAttribute('data-status','available');
   await select(page,'T2','occupied');
   await page.getByRole('button',{name:'Merge table'}).click();
   await page.getByLabel('Destination').selectOption(f.rows[2].tableId);
@@ -84,11 +84,25 @@ test('transfer, merge and release preserve session link',async({context,page})=>
   await select(page,'T3','occupied');
   await page.getByRole('button',{name:'Release table'}).click();
   await page.getByRole('button',{name:'Confirm release'}).click();
-  await expect(tile(page,'T3')).toHaveAttribute('data-status','cleaning');
+  await expect(tile(page,'T3')).toHaveAttribute('data-status','available');
   await select(page,'T2','occupied');
   await expect(page.getByRole('link',{name:'Open ticket'})).toHaveAttribute('href',new RegExp('/ticket/session/'+session));
   expect(f.mutations.map(m=>m.action)).toEqual(['open','transfer','merge','release']);
   expect(f.mutations[1].body).toEqual({sourceVersion:1,destinationTableId:f.rows[1].tableId,destinationVersion:0});
   expect(f.mutations[2].body).toEqual({sourceVersion:1,destinationTableId:f.rows[2].tableId,destinationVersion:0});
   expect(f.mutations[3].body).toEqual({version:1});
+});
+test('floor fits a phone without sideways scrolling and works from the keyboard',async({context,page})=>{
+  await floor(context);
+  await page.setViewportSize({width:360,height:740});
+  await page.goto('/live-tables');
+  await expect(tile(page,'T3')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBeTruthy();
+  const [first,second]=[await tile(page,'T1').boundingBox(),await tile(page,'T2').boundingBox()];
+  expect(second.y).toBeCloseTo(first.y,0);
+  const roof=page.getByRole('group',{name:'Area',exact:true}).getByRole('button',{name:/^Roof/});
+  await roof.focus();
+  await page.keyboard.press('Enter');
+  await expect(roof).toHaveAttribute('aria-pressed','true');
+  await expect(tile(page,'T1')).toHaveCount(0);
 });

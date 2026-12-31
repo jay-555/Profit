@@ -52,7 +52,7 @@ describe('Dining session business workflow', () => {
     expect(canGroupChange([a, b, c], a, 'transfer', b)).toBeTrue();
     tables.groupChange(scope.tenantId, scope.outletId, a, 'transfer', b).subscribe();
     post('/live-tables/a/transfer', { sourceVersion: 1, destinationTableId: 'b', destinationVersion: 2 }).flush(null, { status: 204, statusText: 'No Content' });
-    const releasedA: LiveTable = { ...a, status: 'cleaning', version: 2, sessionId: null, guestCount: null };
+    const releasedA: LiveTable = { ...a, status: 'available', version: 2, sessionId: null, guestCount: null };
     const movedB: LiveTable = { ...b, status: 'occupied', version: 3, sessionId: 'session', guestCount: 3 };
     checkTotals([releasedA, movedB, c]);
     expect(canGroupChange([releasedA, movedB, c], movedB, 'merge', c)).toBeTrue();
@@ -64,7 +64,7 @@ describe('Dining session business workflow', () => {
     expect(canGroupChange([releasedA, linkedB, linkedC], linkedC, 'release')).toBeTrue();
     tables.groupChange(scope.tenantId, scope.outletId, linkedC, 'release').subscribe();
     post('/live-tables/c/release', { version: 1 }).flush(null, { status: 204, statusText: 'No Content' });
-    const releasedC: LiveTable = { ...linkedC, status: 'cleaning', version: 2, sessionId: null, guestCount: null };
+    const releasedC: LiveTable = { ...linkedC, status: 'available', version: 2, sessionId: null, guestCount: null };
     checkTotals([releasedA, linkedB, releasedC]);
     expect(canGroupChange([releasedA, linkedB, releasedC], linkedB, 'release')).toBeFalse();
   });
@@ -81,7 +81,7 @@ describe('Dining session business workflow', () => {
     const refreshed: LiveTable = { ...a, version: 2 };
     tables.change(scope.tenantId, scope.outletId, refreshed.tableId, 'close', refreshed.version).subscribe();
     post('/live-tables/a/close', { version: 2 }).flush(null, { status: 204, statusText: 'No Content' });
-    const closed: LiveTable = { ...refreshed, status: 'cleaning', sessionId: null, guestCount: null };
+    const closed: LiveTable = { ...refreshed, status: 'available', sessionId: null, guestCount: null };
     expect(aggregateSummaries(uniqueSessions([closed, b]), [])).toEqual({ orders: 0, subtotal: 0 });
   });
 });

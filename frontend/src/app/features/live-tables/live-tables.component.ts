@@ -1,6 +1,8 @@
 import { SendQueueFloorComponent } from '../ticket/send-queue-banner.component';
 import { OperationsHeaderComponent } from '../../shared/ui/operations-header.component';
-import { FloorFilterComponent, matchesTable } from '../../shared/ui/floor-filter.component';
+import { CardState, FloorView, STATE_LABEL, cardState, matchesTable, matchesView } from './floor-view';
+import { FloorIconComponent } from './floor-icon.component';
+import { TableCardComponent } from './table-card.component';
 import { PermissionService } from '../../core/auth/permission.service';
 import { POS_ACCESS } from '../../core/auth/desk-access';
 import { extractApiErrorInfo, extractApiErrorMessage } from '../../core/http/error.interceptor';
@@ -19,7 +21,7 @@ import { WaiterFloorComponent } from '../waiter/waiter-floor.component';
 import { AuthService } from '../../core/auth/auth.service';
 import { TenantService } from '../../core/tenant/tenant.service';
 import { OutletSelectionService } from '../../core/tenant/outlet-selection.service';
-import { DiningCustomer, FloorWaiter, LiveTable, GroupAction, LiveTableAction, LiveTableStatus, LiveTablesService } from '../../core/tenant/live-tables.service';
+import { DiningCustomer, FloorWaiter, LiveTable, GroupAction, LiveTableAction, LiveTablesService } from '../../core/tenant/live-tables.service';
 import { PageStateComponent } from '../../shared/ui/page-state.component';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { firstValueFrom, forkJoin } from 'rxjs';
@@ -32,9 +34,9 @@ import { BillViewTable, TableBillViewComponent } from './table-bill-view.compone
 import { uniqueSessions, aggregateSummaries, tileState, kitchenProgress, TILE_LABEL, elapsedLabel } from './session-summary';
 import { canChange, canGroupChange, sessionMembers, groupCapacity } from './live-table-actions';
 @Component({
- selector:'app-live-tables', standalone:true, imports:[QuickBillComponent,TableBillViewComponent,OperationsHeaderComponent,FloorFilterComponent,RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent,WaiterSessionSummaryComponent,SendQueueFloorComponent],
+ selector:'app-live-tables', standalone:true, imports:[QuickBillComponent,TableBillViewComponent,OperationsHeaderComponent,FloorIconComponent,TableCardComponent,RouterLink,PageStateComponent,CurrencyPipe,DiningCustomerComponent,WaiterFloorComponent,WaiterSessionSummaryComponent,SendQueueFloorComponent],
  providers:[LiveTablesRealtimeService,WaiterSessionOpening,WaiterSessionRetrieval],
- templateUrl:'./live-tables.component.html', changeDetection: ChangeDetectionStrategy.Eager, styleUrls:['../../shared/ui/floor.css','./live-tables.component.css']
+ templateUrl:'./live-tables.component.html', changeDetection: ChangeDetectionStrategy.Eager, styleUrls:['../../shared/ui/floor.css','./floor-summary.css','./live-tables.component.css']
 })
 export class LiveTablesComponent {
  private readonly route=inject(ActivatedRoute,{optional:true});
@@ -72,16 +74,25 @@ export class LiveTablesComponent {
  private readonly clock=signal(Date.now());
  private readonly clockTimer=setInterval(()=>this.clock.set(Date.now()),30000);
  readonly elapsed=(row:SessionOrderSummary)=>elapsedLabel(row.openedAt,this.clock());
- /** Counts for the colour key above the floor, over every table in the outlet (not just the filtered view). */
+ /** Counts for the status summary, over the chosen area (all areas by default). */
  readonly legend=computed(()=>{
-  const counts={available:0,running:0,not_sent:0,food_ready:0,served:0,bill_printed:0,cleaning:0};
-  for(const t of this.rows()){
-   if(t.status==='available')counts.available++;
-   else if(t.status==='cleaning')counts.cleaning++;
-   else if(t.status==='occupied'){const s=t.sessionId?this.summaryMap().get(t.sessionId):undefined;const st=s?tileState(s):'empty';counts[st==='empty'?'running':st]++;}
+  const counts={all:0,occupied:0,available:0,running:0,not_sent:0,food_ready:0,served:0,bill_printed:0};
+  for(const t of this.areaRows()){
+   counts.all++;
+   if(t.status==='occupied')counts.occupied++;
+   counts[this.stateOf(t)]++;
   }
   return counts;
  });
+ readonly stateOf=(t:LiveTable):CardState=>cardState(t,this.summaryOf(t));
+ readonly summaryOf=(t:LiveTable)=>t.sessionId?this.summaryMap().get(t.sessionId):undefined;
+ readonly stateLabel=STATE_LABEL;
+ readonly summaryItems=[{view:'all',icon:'table',label:'Total tables'},{view:'available',icon:'available',label:'Available'},{view:'occupied',icon:'occupied',label:'Occupied'}] as const;
+ /** The statuses inside "Occupied". "Not sent" appears only when there is one to act on. */
+ readonly orderStates:CardState[]=['running','not_sent','food_ready','served','bill_printed'];
+ showState(key:CardState){return key!=='not_sent'||!!this.legend().not_sent||this.status()===key;}
+ show(view:FloorView){this.status.set(this.status()===view?'all':view);this.select(null);}
+ showArea(id:string){this.area.set(id);this.select(null);}
  readonly progress = (row:SessionOrderSummary) => {
    const parts = [];
    if (row.draftCount && row.confirmedCount && tileState(row)!=='not_sent') parts.push('Not sent');
@@ -94,13 +105,16 @@ export class LiveTablesComponent {
  readonly summaryMap=computed(()=>new Map((this.summaries()?.state==='ready'?this.summaries()?.rows??[]:[]).map(r=>[r.sessionId,r])));
  readonly orderTotals=computed(()=>this.summaries()?.state==='ready'?aggregateSummaries(this.sessionIds(),this.summaries()!.rows):null);
  readonly area=signal('');
- readonly status=signal<LiveTableStatus|'all'>('all');
+ readonly status=signal<FloorView>('all');
  readonly selectedId=signal<string|null>(null);
  readonly selected=computed(()=>this.rows().find(t=>t.tableId===this.selectedId()) ?? null);
- readonly areas=computed(()=>Array.from(new Map(this.rows().map(t=>[t.areaId,t.areaName])).entries()).map(([id,name])=>({id,name})));
+ readonly areas=computed(()=>Array.from(new Map(this.rows().map(t=>[t.areaId,t.areaName])).entries()).map(([id,name])=>{
+   const tables=this.rows().filter(t=>t.areaId===id);
+   return {id,name,total:tables.length,available:tables.filter(t=>t.status==='available').length};
+ }));
  readonly query=signal('');
  readonly areaRows=computed(()=>this.rows().filter(t=>!this.area()||t.areaId===this.area()));
- readonly groups=computed(()=>this.areas().filter(a=>!this.area()||a.id===this.area()).map(a=>({...a,tables:this.rows().filter(t=>t.areaId===a.id&&matchesTable(t,this.query())&&(this.status()==='all'||t.status===this.status()))})).filter(a=>a.tables.length));
+ readonly groups=computed(()=>this.areas().filter(a=>!this.area()||a.id===this.area()).map(a=>({...a,tables:this.rows().filter(t=>t.areaId===a.id&&matchesTable(t,this.query())&&matchesView(this.status(),t,this.summaryOf(t)))})).filter(a=>a.tables.length));
  readonly busy=signal(false);
  private readonly scopedOpening=inject(WaiterSessionOpening);
  // Reserved customer-read permission is not active; keep lookup dark until activation review.

@@ -125,7 +125,7 @@ describe('Waiter occupied session retrieval',()=>{
     expect(await pending).toEqual({outcome:'obsolete'});
   });
   it('rejects lifecycle changes across the retrieval window',async()=>{
-    for(const changed of [{...table,status:'cleaning' as const,sessionId:null,guestCount:null,version:4},{...table,version:4},{...table,sessionId:'50000000-0000-0000-0000-000000000009'}]){
+    for(const changed of [{...table,status:'available' as const,sessionId:null,guestCount:null,version:4},{...table,version:4},{...table,sessionId:'50000000-0000-0000-0000-000000000009'}]){
       floor.getOne.and.returnValues(of(table),of(changed));
       expect(await service.retrieve({...request,reverifyOrders:true},()=>key)).toEqual({outcome:'review'});
     }
