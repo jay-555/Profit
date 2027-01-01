@@ -43,6 +43,7 @@ export interface DiningTicket {
   sessionId: string;
   sessionOpen: boolean;
   billIssued: boolean;
+  billingMode?: 'legacy' | 'session' | null;
   ticketVersion: number;
   subtotal: number;
   unsentDraftCount: number;

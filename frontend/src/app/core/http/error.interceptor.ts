@@ -1,7 +1,7 @@
 import { HttpContextToken, HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { catchError, finalize, throwError } from 'rxjs';
+import { catchError, finalize, throwError, TimeoutError } from 'rxjs';
 import { isStaffApiUrl } from './public-api';
 import { LoadingService } from './loading.service';
 import { SecondStepService } from '../auth/second-step.service';
@@ -44,6 +44,22 @@ function extractFieldErrors(errorsObj: unknown): { flat: string[]; map: Record<s
 
   return { flat, map };
 }
+
+const ERROR_CODE_MESSAGES: Record<string, string> = {
+  schema_unavailable: 'This feature needs a database update before it can be used. Contact your administrator.',
+  menu_order_prices_unavailable: 'Takeaway and delivery pricing needs a database update before it can be used. Contact your administrator.',
+  pin_secret_mismatch: 'Staff PIN sign-in is temporarily unavailable on the server. Ask your administrator to check PIN settings.',
+  concurrent_conflict: 'Another change happened at the same time. Refresh and try again.',
+  duplicate_record: 'A record with these details already exists.',
+  immutable_record: 'This completed record cannot be modified or deleted.',
+  outlet_access_denied: 'You do not have access to this outlet.',
+  outlet_scope_denied: 'Choose an assigned restaurant and outlet to continue.',
+  tenant_access_denied: 'You do not have active access to this restaurant.',
+  platform_admin_required: 'Platform administrator access is required for this action.',
+  rate_limited: 'Too many requests. Please wait a moment and try again.',
+  validation_failed: 'One or more fields are invalid. Check your input and try again.',
+  database_unavailable: 'Unable to reach the database right now. Please try again shortly.'
+};
 
 function defaultStatusMessage(status: number): string {
   switch (status) {
@@ -136,6 +152,16 @@ export function extractApiErrorInfo(error: unknown): ApiErrorInfo {
       }
     }
 
+    if (code && ERROR_CODE_MESSAGES[code]) {
+      return {
+        status: error.status,
+        message: ERROR_CODE_MESSAGES[code],
+        code,
+        fieldErrors,
+        traceId
+      };
+    }
+
     return {
       status: error.status,
       message: defaultStatusMessage(error.status),
@@ -145,11 +171,20 @@ export function extractApiErrorInfo(error: unknown): ApiErrorInfo {
     };
   }
 
+  if (error instanceof TimeoutError || (error instanceof Error && error.name === 'TimeoutError')) {
+    return { status: 504, message: defaultStatusMessage(504), code: 'request_timeout', fieldErrors: {}, traceId: null };
+  }
   if (error instanceof Error && /failed to fetch|networkerror|load failed/i.test(error.message)) {
     return {status: 0, message: defaultStatusMessage(0), code: null, fieldErrors: {}, traceId: null};
   }
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return { status: -1, message: error.message, code: null, fieldErrors: {}, traceId: null };
+  if (error instanceof Error) {
+    return {
+      status: -1,
+      message: 'Something went wrong while processing this request. Refresh the page and try again.',
+      code: null,
+      fieldErrors: {},
+      traceId: null
+    };
   }
 
   return {
@@ -191,16 +226,14 @@ export const errorInterceptor: HttpInterceptorFn = (req, next) => {
 
   return next(req).pipe(
     catchError((error: unknown) => {
-      if (error instanceof HttpErrorResponse && error.status === 403 && error.error?.errorCode === 'second_step_required') {
-        secondStep.asking.set(true);
-      }
-      if (
-        error instanceof HttpErrorResponse &&
-        error.status === 403 &&
-        !req.context.get(SKIP_UNAUTHORIZED_REDIRECT) &&
-        req.method === 'GET'
-      ) {
-        void router.navigateByUrl('/unauthorized');
+      if (error instanceof HttpErrorResponse && error.status === 403) {
+        if (error.error?.errorCode === 'second_step_required') {
+          secondStep.asking.set(true);
+          return throwError(() => error);
+        }
+        if (!req.context.get(SKIP_UNAUTHORIZED_REDIRECT) && req.method === 'GET') {
+          void router.navigateByUrl('/unauthorized');
+        }
       }
       return throwError(() => error);
     }),

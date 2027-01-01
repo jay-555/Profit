@@ -1,4 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
+import { TimeoutError } from 'rxjs';
 import { apiFailureReason, extractApiErrorInfo, extractApiErrorMessage } from './error.interceptor';
 
 describe('API error messages', () => {
@@ -78,5 +79,19 @@ describe('API error messages', () => {
     const http = new HttpErrorResponse({status:403,error:{detail:'Choose an assigned outlet'}});
     expect(apiFailureReason(http)).toBe('Choose an assigned outlet. ');
     expect(apiFailureReason(new Error('Invalid invoice'))).toBe('');
+  });
+
+  it('maps RxJS TimeoutError and backend errorCodes to friendly user messages', () => {
+    const timeoutInfo = extractApiErrorInfo(new TimeoutError());
+    expect(timeoutInfo.status).toBe(504);
+    expect(timeoutInfo.code).toBe('request_timeout');
+    expect(timeoutInfo.message).toContain('timed out');
+
+    const coded = new HttpErrorResponse({ status: 503, error: { errorCode: 'menu_order_prices_unavailable' } });
+    expect(extractApiErrorMessage(coded)).toContain('Takeaway and delivery pricing needs a database update');
+
+    const jsError = new TypeError("Cannot read properties of undefined (reading 'id')");
+    expect(extractApiErrorMessage(jsError)).not.toContain('Cannot read properties');
+    expect(extractApiErrorMessage(jsError)).toContain('Something went wrong');
   });
 });

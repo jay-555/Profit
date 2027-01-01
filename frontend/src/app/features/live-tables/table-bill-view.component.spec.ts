@@ -35,6 +35,18 @@ describe('Bill view beside the floor', () => {
     fixture.detectChanges();
   }
 
+  it('shows a served legacy table without probing session billing', fakeAsync(() => {
+    const fixture = mount(billing);
+    http.expectOne(r => r.url.endsWith('/dining/sessions/s1/ticket')).flush({ ...ticket(), billingMode: 'legacy' });
+    flushMicrotasks();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Dal Makhani');
+    expect(fixture.nativeElement.textContent).toContain('240.00');
+    expect(fixture.nativeElement.querySelector('[data-action="start-billing"]')).not.toBeNull();
+    http.verify();
+    discardPeriodicTasks();
+  }));
+
   it('shows items by KOT and the total while only reading', fakeAsync(() => {
     const fixture = mount(billing);
     answer(fixture);
