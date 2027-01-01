@@ -1,0 +1,7 @@
+.price-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.price-list { max-height: 260px; overflow: auto; border: 1px solid var(--border-hairline); border-radius: var(--radius-md); }
+.price-list table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.price-list :is(th, td) { padding: 8px 12px; text-align: right; }
+.price-list :is(th, td):first-child { text-align: left; overflow-wrap: anywhere; }
+.price-list thead th { position: sticky; top: 0; background: var(--bg-canvas); font-size: 12px; }
+.price-list tbody tr { border-top: 1px solid var(--border-hairline); }

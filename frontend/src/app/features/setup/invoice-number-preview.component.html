@@ -1,0 +1,18 @@
+<section class="book-card desk-form" aria-labelledby="invoice-numbering">
+  <h2 id="invoice-numbering">Invoice numbering</h2>
+  <p class="book-note">Indian financial year: 1 April to 31 March. Sample format: PREFIX/YYYY/000001 (maximum 16 characters).</p>
+  <p>Saved prefix: <strong>{{ prefix() || 'Not configured' }}</strong> · <a routerLink="/setup/general">Edit in General Setup</a></p>
+  @if (!validPrefix()) { <p class="book-note" role="status">This format requires a prefix of one to four letters or digits. Existing settings are not changed automatically.</p> }
+  <div class="desk-grid">
+    <label>Sample invoice date (optional)<input class="desk-input" type="text" placeholder="DD/MM/YYYY" [attr.aria-invalid]="!validDate() ? true : null" [(ngModel)]="date" (ngModelChange)="clear()" [disabled]="busy()" /></label>
+    <label>Sample sequence<input class="desk-input" type="number" min="1" max="999999" step="1" [(ngModel)]="sequence" (ngModelChange)="clear()" [disabled]="busy()" /></label>
+  </div>
+  @if (!validDate()) { <p class="desk-alert is-error" role="alert">Enter a valid date in DD/MM/YYYY format.</p> }
+  <p class="book-note">Leave date blank to use today's date in India.</p>
+  <div class="book-actions"><button class="book-primary" type="button" (click)="preview()" [disabled]="busy() || !validPrefix() || !validDate() || !sequence || sequence < 1 || sequence > 999999">{{ busy() ? 'Generating…' : 'Preview number' }}</button></div>
+  @if (error()) { <p class="desk-alert is-error" role="alert">{{ error() }}</p> }
+  @if (result(); as sample) {
+    <div role="status"><p class="book-note">Financial year {{ sample.financialYearStart }}–{{ sample.financialYearEnd }}</p><strong>{{ sample.number }}</strong></div>
+  }
+  <p class="book-note">Sample only. No invoice is issued or sequence reserved. Actual numbering and uniqueness will be enforced during checkout integration.</p>
+</section>

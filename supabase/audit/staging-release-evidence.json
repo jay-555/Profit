@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "decision": "BLOCKED",
+  "target": "unverified",
+  "candidate_commit": null,
+  "gates": {
+    "green_ci": {
+      "verified": false,
+      "evidence": null
+    },
+    "isolated_staging": {
+      "verified": false,
+      "evidence": null
+    },
+    "verified_restore": {
+      "verified": false,
+      "evidence": null
+    },
+    "migration_provenance": {
+      "verified": false,
+      "evidence": null
+    },
+    "legacy_preservation": {
+      "verified": false,
+      "evidence": null
+    },
+    "security_review": {
+      "verified": false,
+      "evidence": null
+    },
+    "writer_freeze_plan": {
+      "verified": false,
+      "evidence": null
+    },
+    "reviewed_versioned_package": {
+      "verified": false,
+      "evidence": null
+    },
+    "explicit_execution_approval": {
+      "verified": false,
+      "evidence": null
+    }
+  }
+}

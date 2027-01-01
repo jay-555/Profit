@@ -1,0 +1,9 @@
+# Phase 11.2b — GST component calculation
+
+Proposed arithmetic policy gst-components-v1; not a legal GST determination. Existing exclusive calculator retained for compatibility and reused for discount/service allocation with zero aggregate tax. New pure GstCalculator supports explicit intra-state CGST/SGST, inter-state IGST, exempt and zero-rated policies, inclusive/exclusive per line. No automatic jurisdiction, registration, rate, exemption or place-of-supply resolution. UTGST, cess and non-GST classification not supported. Rates are test/configuration inputs, not statutory defaults.
+
+Exclusive: independently half-up round each component on discounted amount plus allocated service. Inclusive: extract total embedded tax using amount * combined rate / (10000 + combined rate), round once half-up and allocate residual paise by largest remainder, CGST before SGST on ties. Taxable = inclusive amount minus embedded tax. Mixed-mode header subtotal is entered-price gross, not pre-tax subtotal; taxable + tax = total. Future schema must snapshot price mode, treatment, component rates, calculation version and distinguish gross from taxable. Do not use old exclusive-only header formula for mixed mode.
+
+Service charge is an explicit arithmetic input, not permission to impose one; future API defaults to zero and requires approved lawful policy. Discount allocation uses entered-price gross across mixed modes; business approval required. Server must resolve policy from trusted effective configuration and reject unsupported treatments. No client-controlled rates, no API or database wiring, no hosted changes. Component rounding, invoice rules and actual GST applicability require qualified review before release.
+
+11 test cases added; CI not yet verified. Phase 11.2c advanced discounts/rounding, 11.2d candidate schema and 11.2e regression remain pending. Phase 9.15/9.16 deferred and mandatory before activation.

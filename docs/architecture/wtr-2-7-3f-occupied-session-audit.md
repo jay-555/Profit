@@ -1,0 +1,5 @@
+# WTR-2.7.3f — Occupied-session regression and completion audit
+
+Added disposable repository lifecycle assertions for transfer, merge, release and close of the same customer-linked session, and permission override revocation. Client coordinator tests cover changes from another actor during reads, stale customer responses and final floor failure. Waiter-only realtime disconnect invalidates previews/summary and floor refresh failure clears pending review. Existing POS route, active permission catalog and hosted schema unchanged.
+
+Implemented 2.7.3a–e: exact scope/table/version validation, gated customer read, first-page read-only order/item/KOT preview, server session subtotal and optimistic revision/realtime revalidation. This is not an atomic multi-order snapshot. Component-level simulated multi-device notification tests and positive scoped session-customer HTTP contract, full activated browser/API/DB rehearsal, pagination beyond first 50, production permission preflight and hosted deployment remain release gates. Final CI must pass; do not enable waiter workspace. Next phase 2.7.4 group lifecycle compatibility.

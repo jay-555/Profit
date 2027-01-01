@@ -1,0 +1,88 @@
+<div class="book-page">
+  <header class="book-bar">
+    <div>
+      <p class="book-kicker">Menu Settings</p>
+      <h1 class="book-title">Shared add-ons</h1>
+    </div>
+    <div class="book-actions">
+      <a routerLink="/menu/settings">Back to Menu Settings</a>
+      <button type="button" class="book-primary" [disabled]="loading() || !!loadError()" (click)="open(null)">+ New Group</button>
+    </div>
+  </header>
+  <p class="book-note">Make a group such as Extra toppings once and offer it on many dishes. A change here updates all of them.</p>
+
+  @if (error() && !draft()) { <div class="desk-alert is-error" role="alert">{{ error() }}</div> }
+  @if (message()) { <div class="desk-alert is-info" role="status">{{ message() }}</div> }
+
+  @if (loading()) {
+    <app-page-state kind="loading" heading="Loading shared add-ons…" />
+  } @else if (loadError()) {
+    <app-page-state kind="error" heading="Unable to load shared add-ons" [detail]="loadError()!" actionLabel="Try again" (action)="load()" />
+  } @else {
+    @for (group of groups(); track group.id) {
+      <section class="book-card">
+        <h2>{{ group.name }}</h2>
+        <p class="book-note">{{ choiceRule(group) }}. {{ dishNames(group) }}</p>
+        <p class="extras-line">
+          @for (option of group.options; track option.id) {
+            <span class="sa-pill" [class.is-suspended]="!option.isAvailable">{{ option.name }} {{ option.price > 0 ? '+₹' + (option.price | number: '1.0-2') : 'free' }}{{ option.isAvailable ? '' : ' (sold out)' }}</span>
+          }
+        </p>
+        <div class="book-actions">
+          <button type="button" [disabled]="saving()" (click)="open(group)">Edit</button>
+          <button type="button" class="btn-danger-outline" [disabled]="saving()" (click)="remove(group)">Delete</button>
+        </div>
+      </section>
+    } @empty {
+      <app-page-state kind="empty" heading="No shared add-ons yet" detail="Start with add-ons that many dishes offer, such as Extra cheese and Butter." actionLabel="Make the first group" (action)="open(null)" />
+    }
+  }
+</div>
+
+@if (draft(); as group) {
+  <app-modal [open]="true" size="wide" [heading]="group.id ? 'Edit shared add-ons' : 'New shared add-ons'" (closed)="close()">
+    <form id="shared-addons-form" class="desk-form" (ngSubmit)="save()">
+      <label>
+        Group Name *
+        <input class="desk-input" name="groupName" maxlength="200" placeholder="e.g. Extra toppings" [(ngModel)]="group.name" [disabled]="saving()" />
+        <small class="field-hint">Staff and guests see this above the choices.</small>
+      </label>
+      <div class="extras-pair">
+        <label>
+          Must Choose at Least
+          <input class="desk-input" type="number" min="0" name="groupMin" placeholder="0 if optional" [(ngModel)]="group.minSelections" [disabled]="saving()" />
+          <small class="field-hint">Enter 0 if guests may skip it.</small>
+        </label>
+        <label>
+          Can Choose up to
+          <input class="desk-input" type="number" min="1" name="groupMax" placeholder="e.g. 3" [(ngModel)]="group.maxSelections" [disabled]="saving()" />
+          <small class="field-hint">The most add-ons on one dish.</small>
+        </label>
+      </div>
+      @for (option of group.options; track $index; let i = $index) {
+        <fieldset class="extras-option">
+          <legend>Add-on {{ i + 1 }}</legend>
+          <label>Name *<input class="desk-input" [name]="'optionName' + i" placeholder="e.g. Extra cheese" [(ngModel)]="option.name" [disabled]="saving()" /></label>
+          <label>Extra Price (₹)<input class="desk-input" type="number" min="0" step="0.01" [name]="'optionPrice' + i" placeholder="Blank if free" [(ngModel)]="option.price" [disabled]="saving()" /></label>
+          <label>
+            Dietary Type
+            <select class="desk-input" [name]="'optionDiet' + i" [(ngModel)]="option.dietaryType" [disabled]="saving()">
+              <option value="veg">Veg</option>
+              <option value="non_veg">Non-Veg</option>
+              <option value="egg">Egg</option>
+              <option value="vegan">Vegan</option>
+            </select>
+          </label>
+          <label class="desk-checkbox"><input type="checkbox" [name]="'optionStock' + i" [(ngModel)]="option.isAvailable" [disabled]="saving()" /> In stock</label>
+          <button type="button" class="ui-button" [attr.aria-label]="'Remove ' + (option.name || 'add-on ' + (i + 1))" [disabled]="saving()" (click)="removeOption(i)">Remove</button>
+        </fieldset>
+      }
+      <div><button type="button" class="ui-button" [disabled]="saving()" (click)="addOption()">+ Add-on</button></div>
+      <app-dish-picker heading="Dishes that offer this group" hint="Tick every dish that should have these add-ons." [dishes]="dishes()"
+        [chosen]="group.dishIds" [disabled]="saving()" (chosenChange)="group.dishIds = $event" />
+      @if (error()) { <div class="desk-alert is-error" role="alert">{{ error() }}</div> }
+    </form>
+    <button modal-actions type="button" class="ui-button" [disabled]="saving()" (click)="close()">Cancel</button>
+    <button modal-actions type="submit" form="shared-addons-form" class="book-primary" [disabled]="saving()">{{ saving() ? 'Saving…' : 'Save group' }}</button>
+  </app-modal>
+}

@@ -1,0 +1,16 @@
+*
+!backend
+!frontend
+**/bin
+**/obj
+**/node_modules
+**/dist
+**/.angular
+**/TestResults
+frontend/e2e
+backend/tests
+**/appsettings.Development.json
+**/appsettings.*.local.json
+**/secrets.json
+**/environment.development.ts
+**/.env*

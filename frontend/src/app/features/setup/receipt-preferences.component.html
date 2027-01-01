@@ -1,0 +1,48 @@
+<section class="book-card desk-form" aria-labelledby="billing-receipts">
+  <h2 id="billing-receipts">Receipt &amp; invoice preferences</h2>
+  <p class="book-note">Receipt layout applies to all outlets. Bills print exactly as the preview shows.</p>
+  @if (error()) { <p class="desk-alert is-error" role="alert">{{ error() }}</p> }
+  @if (success()) { <p role="status">Receipt preferences saved.</p> }
+  @if (draft(); as value) {
+    <div class="desk-grid">
+      <div class="desk-form">
+        <label>Paper width<select class="desk-input" [ngModel]="value.paperWidth" (ngModelChange)="edit({paperWidth: $event})" [disabled]="busy()"><option [ngValue]="58">58 mm</option><option [ngValue]="80">80 mm</option></select></label>
+        @if (layoutReady()) {
+          <label>Text size<select class="desk-input" [ngModel]="value.textSize" (ngModelChange)="edit({textSize: $event})" [disabled]="busy()"><option value="small">Small</option><option value="normal">Normal</option><option value="large">Large</option></select></label>
+          <label>Header position<select class="desk-input" [ngModel]="value.headerAlign" (ngModelChange)="edit({headerAlign: $event})" [disabled]="busy()"><option value="center">Centre</option><option value="left">Left</option></select></label>
+          <label>Header line<input class="desk-input" maxlength="200" placeholder="Shown under the restaurant name" [ngModel]="value.header" (ngModelChange)="edit({header: $event})" [disabled]="busy()" /></label>
+        } @else { <p class="book-note">Text size, header and item options appear here after the bill layout database update.</p> }
+        <label>Receipt footer<input class="desk-input" maxlength="200" [ngModel]="value.footer" (ngModelChange)="edit({footer: $event})" [disabled]="busy()" /></label>
+        <fieldset class="receipt-fields desk-form">
+          <legend>Show on receipt</legend>
+          @for (field of optionalFields; track field.key) {
+            <label class="desk-checkbox">
+              <input type="checkbox" [ngModel]="value[field.key] ?? field.defaultVisible" (ngModelChange)="toggleField(field.key, $event)" [disabled]="busy()" />
+              <span>{{ field.label }}</span>
+            </label>
+          }
+          <label class="desk-checkbox">
+            <input type="checkbox" [ngModel]="value.showPayment" (ngModelChange)="edit({showPayment: $event})" [disabled]="busy()" />
+            <span>Payment method</span>
+          </label>
+          @if (layoutReady()) {
+            @for (field of layoutFields; track field.key) {
+              <label class="desk-checkbox">
+                <input type="checkbox" [ngModel]="value[field.key]" (ngModelChange)="toggleField(field.key, $event)" [disabled]="busy()" />
+                <span>{{ field.label }}</span>
+              </label>
+            }
+          }
+        </fieldset>
+        @if (gstMissing(); as missing) { <p class="book-note" role="note">You have a GSTIN, so your bills are GST invoices. These details will not print: {{ missing }}. Check with your accountant before leaving them off.</p> }
+        <div class="book-actions"><button type="button" (click)="cancel()" [disabled]="busy() || !dirty()">Cancel</button><button type="button" class="book-primary" (click)="save()" [disabled]="busy() || !dirty() || !valid()">Save changes</button></div>
+      </div>
+      <div class="receipt-sample" aria-label="Bill preview" role="group">
+        @if (sample(); as bill) { <app-bill-paper [receipt]="bill" [width]="value.paperWidth" [sample]="true" /> }
+        <div class="book-actions"><button type="button" (click)="testPrint()" [disabled]="busy() || !valid()">Print this sample</button></div>
+      </div>
+    </div>
+  } @else if (busy()) { <p role="status">Loading receipt preferences…</p> }
+  @else { <div class="book-actions"><button type="button" (click)="load()">Retry</button></div> }
+  <p class="book-note">Saved changes apply to bills issued from then on. Reprints of earlier bills keep the details they were issued with. The sample uses no invoice number and records no payment.</p>
+</section>

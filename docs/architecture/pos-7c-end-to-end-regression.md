@@ -1,0 +1,2 @@
+# POS-7C.4 — Financial security regression
+Extends disposable repository integration with a fourth served order; actual assigned custom cashier previews, issues, collects, replays and completes it, then explicit deny rejects identical issuance/payment/settlement replay. Existing owner races, isolation and table closure retained. Cashier actor retained until audit cleanup. This is repository integration, not authenticated HTTP/browser revocation coverage. Fresh CI, deterministic concurrent revocation, custom HTTP and browser tests remain mandatory. No hosted changes.

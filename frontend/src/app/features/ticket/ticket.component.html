@@ -1,0 +1,514 @@
+@if (!canSee()) {
+  <section class="tk-page"><p class="tk-notice" role="alert">You do not have access to orders for this outlet.</p></section>
+} @else {
+<section class="tk-page">
+  <header class="tk-head" appInDeskHeader [class.in-desk]="headerSlot.active()">
+    @if (delivery()) {
+      <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'delivery' }" aria-label="Back to delivery orders">‹ Delivery</a>
+    } @else if (takeaway()) {
+      <a class="tk-back" routerLink="/pos" [queryParams]="{ mode: 'takeaway' }" aria-label="Back to takeaway orders">‹ Takeaway</a>
+    } @else if (!headerSlot.active() || !posLayout()) {
+      <a class="tk-back" routerLink="/live-tables" aria-label="Back to tables">‹ Tables</a>
+    }
+    <div class="tk-title">
+      @if (posLayout() && headerSlot.active()) { <h1>Point of Sale</h1> }
+      @else if (newOrder()) { <h2>{{ title() }}</h2> } @else { <h1>{{ title() }}</h1> }
+      @if (subtitle() && !(posLayout() && headerSlot.active())) { <span>{{ subtitle() }}</span> }
+    </div>
+    @if (canAssignWaiter()) {
+      <label class="tk-waiter"><span class="tk-waiter-word">Waiter</span>
+        <select class="tk-waiter-select" [value]="waiterMemberId() ?? ''" (change)="changeWaiter($any($event.target).value)" aria-label="Waiter or captain">
+          <option value="">No waiter</option>
+          @for (w of waiters(); track w.memberId) {
+            <option [value]="w.memberId">{{ w.name }}</option>
+          }
+        </select>
+      </label>
+    } @else if (waiterName()) {
+      <span class="tk-waiter-name">Waiter {{ waiterName() }}</span>
+    }
+    @if (headerSlot.active()) {
+      <a class="tk-held" routerLink="/pos" [queryParams]="{ mode: 'bills' }">Orders@if (openOrders() !== null) { <b>{{ openOrders() }}</b> }</a>
+    }
+    @if (held().length && (newOrder() || headerSlot.active())) {
+      <button type="button" class="tk-held" (click)="showHeld()">Held {{ held().length }}</button>
+    }
+    @if (headerSlot.active() && canReturn()) {
+      <button type="button" class="tk-held" data-action="sales-return" (click)="returning.set(true)">Sales return</button>
+    }
+    @if (headerSlot.active() && canSend()) {
+      <button type="button" class="tk-new" (click)="startNewOrder()" [disabled]="newOrder() && (!store.cart().lines.length || store.locked() || starting())"
+        [title]="newOrder() && store.cart().lines.length ? 'Holds this order and starts a blank one' : ''">+ New order</button>
+    }
+    <button type="button" class="tk-quiet tk-refresh" aria-label="Refresh" title="Refresh" (click)="reload()" [disabled]="store.loading() || menuLoading()">{{ headerSlot.active() ? '↻' : 'Refresh' }}</button>
+  </header>
+
+  @if (tableNotice() && orderType() === 'dine-in' && pickedTable() === tableId()) { <p class="tk-notice" role="alert">{{ tableNotice() }}</p> }
+
+  <div class="tk-body">
+    <nav class="tk-cats" aria-label="Categories">
+      @if (favouritesAvailable()) {
+        <button type="button" class="tk-fav" [class.on]="category() === 'favourites' && !search().trim()" [attr.aria-pressed]="category() === 'favourites' && !search().trim()" (click)="pickCategory('favourites')">
+          <span>★ Favourites</span><small>{{ favouriteCount() }}</small>
+        </button>
+      }
+      <button type="button" [class.on]="!category() && !search().trim()" [attr.aria-pressed]="!category() && !search().trim()" (click)="pickCategory('')">
+        <span>All dishes</span><small>{{ dishes().length }}</small>
+      </button>
+      @for (c of categories(); track c.id) {
+        <button type="button" [class.on]="category() === c.id && !search().trim()" [attr.aria-pressed]="category() === c.id && !search().trim()" (click)="pickCategory(c.id)">
+          <span>{{ c.name }}</span><small>{{ categoryCounts().get(c.id) ?? 0 }}</small>
+        </button>
+      }
+      @if (favouritesAvailable() && canEditFavourites()) {
+        <button type="button" class="tk-fav-edit" [attr.aria-pressed]="editingFavourites()" (click)="toggleEditFavourites()">
+          <span>{{ editingFavourites() ? 'Done' : 'Edit favourites' }}</span>
+        </button>
+      }
+    </nav>
+    <div class="tk-menu">
+      <div class="tk-phone-note"><ng-container [ngTemplateOutlet]="closedNote" /></div>
+      <input class="tk-search" type="search" placeholder="Search name or short code" aria-label="Search dishes by name or short code"
+        #searchInput [value]="search()" (input)="search.set($any($event.target).value)" (keydown.enter)="addFromSearch($event)" />
+      @if (menuError()) { <p class="tk-notice" role="alert">{{ menuError() }}</p> }
+      @if (menuLoading() && !dishes().length) { <p class="tk-muted">Loading menu…</p> }
+      @if (editingFavourites()) { <p class="tk-muted" role="status">Tap a dish to add it to Favourites or take it out. Nothing is added to the order.</p> }
+      <ul class="tk-dishes">
+        @for (d of visible(); track d.id) {
+          <li>
+            <button type="button" class="tk-dish" [disabled]="!editingFavourites() && (!d.available || !canSend() || store.locked())" (click)="tapDish(d)"
+              [class.starred]="editingFavourites() && favouriteIds().has(d.id)" [attr.aria-pressed]="editingFavourites() ? favouriteIds().has(d.id) : null">
+              <span class="tk-dish-name">@if (editingFavourites()) { <span class="tk-star" aria-hidden="true">{{ favouriteIds().has(d.id) ? '★' : '☆' }}</span> }{{ d.name }}@if (d.shortCode) { <small class="tk-code">{{ d.shortCode }}</small> }</span>
+              <span class="tk-dish-meta">
+                <i class="tk-diet" [attr.data-diet]="d.dietaryType" aria-hidden="true"></i>
+                @if (d.servedAt) { {{ d.servedAt }} } @else if (!d.available) { Sold out } @else { @if (d.openPrice) { Open price } @else { {{ tilePrice(d) | currency:'INR':'symbol':'1.0-2' }} }@if (d.requiresSelection) { · options } }
+              </span>
+            </button>
+          </li>
+        }
+      </ul>
+      @if (!menuLoading() && !visible().length && !menuError()) {
+        <p class="tk-muted">{{ category() === 'favourites' && !search().trim() ? (canEditFavourites() ? 'No favourites yet. Press Edit favourites to add some.' : 'No favourites have been set for this outlet yet.') : 'No dishes match.' }}</p>
+      }
+    </div>
+
+    @if (sheetOpen()) { <button type="button" class="tk-backdrop" aria-label="Close order" (click)="sheetOpen.set(false)"></button> }
+    <aside class="tk-ticket" [class.open]="sheetOpen()" aria-label="Table ticket">
+      <div class="tk-sheet-head">
+        <strong>{{ title() }}</strong>
+        <button type="button" class="tk-quiet" (click)="sheetOpen.set(false)">Close ✕</button>
+      </div>
+      @if (newOrder() && canSend()) {
+        <div class="tk-type" role="group" aria-label="Order type">
+          <button type="button" [attr.aria-pressed]="orderType() === 'dine-in'" (click)="orderType.set('dine-in')">Dine-in</button>
+          <button type="button" [attr.aria-pressed]="orderType() === 'takeaway'" [disabled]="!canTakeaway()" (click)="orderType.set('takeaway')">Takeaway</button>
+          <button type="button" [attr.aria-pressed]="orderType() === 'delivery'" [disabled]="!canDeliver()" (click)="orderType.set('delivery')">Delivery</button>
+        </div>
+      } @else if (table() && canSend()) {
+        <div class="tk-type" role="group" aria-label="Order type" title="This table's order is running, so its type cannot change">
+          <button type="button" aria-pressed="true">Dine-in</button>
+          <button type="button" aria-pressed="false" disabled>Takeaway</button>
+          <button type="button" aria-pressed="false" disabled>Delivery</button>
+        </div>
+      }
+      <div class="tk-details">
+        @if (newOrder() && canSend() && orderType() === 'dine-in') {
+          <label class="tk-tool tk-pick" [class.on]="!!pickedTableRow()">
+            <span>{{ pickedTableRow() ? 'Table ' + pickedTableRow()!.label : 'Table' }}</span><small aria-hidden="true">▾</small>
+            <select class="tk-table" aria-label="Table" (change)="pickTable($any($event.target).value)">
+              <option value="" [selected]="!pickedTable()">Choose a table…</option>
+              @for (t of openTables(); track t.tableId) {
+                <option [value]="t.tableId" [selected]="pickedTable() === t.tableId">{{ t.label }} · {{ t.areaName }}{{ t.status === 'occupied' ? ' (running)' : '' }}</option>
+              }
+            </select>
+          </label>
+        } @else if (table() && canSend()) {
+          <label class="tk-tool tk-pick on">
+            <span>Table {{ table()!.label }}</span><small aria-hidden="true">▾</small>
+            <select class="tk-table" aria-label="Table" [disabled]="store.locked()" (change)="openTableFromPicker($any($event.target).value)">
+              @for (t of openTables(); track t.tableId) {
+                <option [value]="t.tableId" [selected]="table()!.tableId === t.tableId">{{ t.label }} · {{ t.areaName }}{{ t.status === 'occupied' ? ' (running)' : '' }}</option>
+              }
+            </select>
+          </label>
+        } @else if (table()) {
+          <a class="tk-tool on" routerLink="/live-tables" title="Open Live tables">Table {{ table()!.label }}</a>
+        }
+        @if (newOrder() && canSend() && orderType() === 'delivery') {
+          <app-delivery-customer class="tk-cust" [value]="{ phone: deliveryPhone(), name: deliveryName(), address: deliveryAddress() }" (saved)="setDelivery($event)" />
+        }
+        @if (canSeeCustomer() && scope(); as s) {
+          @if (store.ticket()?.sessionId) {
+            <app-ticket-customer class="tk-cust" [scope]="s" [sessionId]="store.ticket()!.sessionId" [locked]="!store.ticket()!.sessionOpen || store.ticket()!.billIssued"
+              [canManage]="canManageCustomer()" (changed)="customerChanged($event)" (allergy)="customerAllergy.set($event)" />
+          } @else if (newOrder() && canSend() && canManageCustomer() && orderType() !== 'delivery') {
+            <app-ticket-customer class="tk-cust" [scope]="s" sessionId="" [draft]="pendingCustomer()" [canManage]="true"
+              (changed)="pendingCustomer.set($event)" (allergy)="customerAllergy.set($event)" />
+          }
+        }
+        @if (canEditGuests() && guestCount() !== null) {
+          <div class="tk-guests" role="group" aria-label="Guests">
+            <span>Guests</span>
+            <button type="button" class="tk-quiet" (click)="changeGuests(-1)" [disabled]="guestCount()! <= 1" aria-label="One fewer guest">−</button>
+            <output>{{ guestCount() }}</output>
+            <button type="button" class="tk-quiet" (click)="changeGuests(1)" [disabled]="guestCount()! >= (table()?.seats ?? 99)" aria-label="One more guest">+</button>
+          </div>
+        } @else if (newOrder() && canSend() && orderType() === 'dine-in') {
+          <div class="tk-guests" role="group" aria-label="Guests">
+            <span>Guests</span>
+            <button type="button" class="tk-quiet" (click)="changePendingGuests(-1)" [disabled]="pickedTableRow()?.status === 'occupied' || newGuests() <= 1" aria-label="One fewer guest">−</button>
+            <output>{{ newGuests() }}</output>
+            <button type="button" class="tk-quiet" (click)="changePendingGuests(1)" [disabled]="pickedTableRow()?.status === 'occupied' || newGuests() >= (pickedTableRow()?.seats ?? 99)" aria-label="One more guest">+</button>
+          </div>
+        }
+        @if (canSend()) {
+          <button type="button" class="tk-quiet tk-note-icon tk-order-note-btn" [class.on]="hasNote(store.cart().orderNote)" [disabled]="store.locked() || !store.cart().lines.length"
+            (click)="openNote(null)" aria-label="Note for the whole order" [title]="store.cart().lines.length ? 'Note for the whole order' : 'Add a dish first, then a note for the whole order'"><span aria-hidden="true">✎</span></button>
+        }
+      </div>
+      @if (store.error()) { <p class="tk-notice" role="alert">{{ store.error() }}</p> }
+      <ng-container [ngTemplateOutlet]="closedNote" />
+      @if (store.notice()) { <p class="tk-notice" role="status">{{ store.notice() }}</p> }
+      <app-send-queue-list [entries]="store.queued()" [sendingId]="queue.sendingId()" [online]="queue.connected()"
+        [signInNeeded]="queue.signInNeeded()" [canPutBack]="true" (sendNow)="queue.flush()"
+        (retry)="queue.retryNow($event)" (putBack)="putBack($event)" (discard)="queue.discard($event)" />
+      @if (store.sendState() === 'unknown') {
+        <div class="tk-notice" role="alert">
+          <button type="button" class="tk-primary" (click)="retry()">Check and retry</button>
+        </div>
+      }
+
+      <div class="tk-scroll">
+      <section aria-labelledby="tk-new">
+        <div class="tk-section-head">
+          <h2 id="tk-new">New</h2>
+        </div>
+        @if (!store.cart().lines.length) { <p class="tk-muted">Tap a dish to add it.</p> }
+        @if (hasNote(store.cart().orderNote)) { <p class="tk-order-note"><span class="tk-muted">Whole order:</span> <span class="tk-note-text">{{ store.cart().orderNote }}</span></p> }
+        @if (allergyOffer(); as note) {
+          <p class="tk-allergy-offer" role="note"><span>Customer allergy: {{ note }}</span>
+            <button type="button" class="tk-quiet" [disabled]="store.locked()" (click)="addAllergyNote(note)">Add to kitchen note</button></p>
+        }
+        @if (store.cart().lines.length) { <div class="tk-cols" aria-hidden="true"><span></span><span>Item</span><span>Qty</span><span>Price</span></div> }
+        <ul class="tk-lines">
+          @for (l of store.cart().lines; track l.lineId) {
+            <li class="tk-line">
+              <button type="button" class="tk-x" [disabled]="store.locked()" (click)="store.remove(l.lineId)" [attr.aria-label]="'Remove ' + l.name">✕</button>
+              <div class="tk-line-main">
+                <button type="button" class="tk-note-icon tk-name" [class.on]="hasNote(l.notes)" [disabled]="store.locked()" (click)="openNote(l.lineId, l.name)" [attr.aria-label]="'Note for ' + l.name" title="Add or change the note">
+                  <strong>{{ l.name }}@if (l.variantName) { · {{ l.variantName }} }</strong><span class="tk-name-mark" aria-hidden="true">✎</span>
+                </button>
+                @if (l.openItem) { <span class="tk-muted">Open item</span> }
+                @if (l.optionNames.length) { <span class="tk-muted">{{ l.optionNames.join(', ') }}</span> }
+                @if (hasNote(l.notes)) { <span class="tk-note-text">{{ l.notes }}</span> }
+                @if (lineGone(l)) { <span class="tk-gone">Sold out. Remove it to send the rest.</span> }
+              </div>
+              <div class="tk-stepper" role="group" [attr.aria-label]="'Quantity of ' + l.name">
+                <button type="button" [disabled]="store.locked() || l.quantity === 1" (click)="step(l.lineId, l.quantity - 1)" [attr.aria-label]="'One less ' + l.name">−</button>
+                <input class="tk-qty" type="text" inputmode="numeric" maxlength="2" [value]="l.quantity" [disabled]="store.locked()"
+                  [attr.aria-label]="'Quantity of ' + l.name" (change)="typeQuantity(l.lineId, $any($event.target), l.quantity)" (focus)="$any($event.target).select()" />
+                <button type="button" [disabled]="store.locked() || l.quantity >= 99" (click)="step(l.lineId, l.quantity + 1)" [attr.aria-label]="'One more ' + l.name">+</button>
+              </div>
+              @if (openPriceLine(l)) {
+                <button type="button" class="tk-money tk-price-edit" [disabled]="store.locked()" (click)="editPrice(l)" [attr.aria-label]="'Change price of ' + l.name" title="Change price">{{ lineTotal(l) | currency:'INR':'symbol':'1.0-2' }}</button>
+              } @else {
+                <span class="tk-money">{{ lineTotal(l) | currency:'INR':'symbol':'1.0-2' }}</span>
+              }
+            </li>
+          }
+        </ul>
+        @if (canAddOpenItem()) {
+          <button type="button" class="tk-add-open" (click)="openOpenItem()" [disabled]="store.locked()">+ Add open item</button>
+        }
+      </section>
+
+      @if (olderRounds().length) {
+        <section aria-labelledby="tk-older" class="tk-older">
+          <h2 id="tk-older">Not sent yet</h2>
+          <p class="tk-muted">Added earlier on this table and never sent to the kitchen.</p>
+          @for (r of olderRounds(); track r.orderId) {
+            <div class="tk-round">
+              <ul class="tk-sent-lines">
+                @for (l of r.lines; track l.itemId) {
+                  <li><span>{{ l.quantity }} × {{ l.itemName }}@if (l.variantName) { · {{ l.variantName }} }@if (l.modifiers.length) { <em> ({{ l.modifiers.join(', ') }})</em> }@if (l.notes) { <em> — {{ l.notes }}</em> }</span>
+                    <span class="tk-status" data-status="queued">Not sent</span></li>
+                }
+              </ul>
+              @if (canSend()) {
+                <div class="tk-actions">
+                  <button type="button" [disabled]="!!store.sendingOlder() || store.locked()" (click)="sendOlder(r, false)">KOT</button>
+                  <button type="button" class="tk-primary" [disabled]="!!store.sendingOlder() || store.locked()" (click)="sendOlder(r, true)">
+                    {{ store.sendingOlder() === r.orderId ? 'Sending…' : 'KOT & Print' }}
+                  </button>
+                </div>
+              }
+            </div>
+          }
+        </section>
+      }
+
+      @if (store.ticket(); as ticket) {
+        <section aria-labelledby="tk-sent">
+          <h2 id="tk-sent">Sent</h2>
+          @if (!sentRounds().length) { <p class="tk-muted">Nothing sent yet.</p> }
+          @for (r of sentRounds(); track r.orderId) {
+            <div class="tk-round">
+              <p class="tk-round-head">KOT #{{ r.kotNumber }} <span class="tk-muted">· {{ r.sentAt | date:'shortTime' }}</span>
+                @if (sharedStatus(r); as status) { <span class="tk-status" [attr.data-status]="status">{{ kitchenLabel(status) }}</span> }
+                <span class="tk-print" [attr.data-print]="printState(r)">{{ printLabel(r) }}</span>
+                @if (canSend() && r.lines.length && r.prints.length && !store.locked()) { <button type="button" class="tk-quiet tk-reprint" (click)="reprint(r)" [attr.aria-label]="'Reprint KOT ' + r.kotNumber">Reprint</button> }
+              </p>
+              <ul class="tk-sent-lines">
+                @for (l of r.lines; track l.itemId) {
+                  <li>
+                    <span>{{ l.quantity }} × {{ l.itemName }}@if (l.variantName) { · {{ l.variantName }} }@if (l.modifiers.length) { <em> ({{ l.modifiers.join(', ') }})</em> }@if (l.notes) { <em> — {{ l.notes }}</em> }</span>
+                    @if (!sharedStatus(r)) { <span class="tk-status" [attr.data-status]="l.kitchenStatus">{{ kitchenLabel(l.kitchenStatus) }}</span> }
+                    @if (canCancel() && !store.locked()) {
+                      <button type="button" class="tk-quiet tk-cancel" (click)="openCancel(l)" [attr.aria-label]="'Cancel ' + l.itemName" [title]="'Cancel ' + l.itemName">✕</button>
+                    }
+                  </li>
+                }
+              </ul>
+              @if (r.cancellations.length) {
+                <ul class="tk-cancelled" aria-label="Cancelled items">
+                  @for (c of r.cancellations; track $index) {
+                    <li><s>{{ c.quantity }} × {{ c.itemName }}</s> <span class="tk-muted">· {{ reasonLabel(c.reasonCode) }} · {{ c.outcome === 'charge' ? 'charged' : 'not charged' }}</span></li>
+                  }
+                </ul>
+              }
+            </div>
+          }
+        </section>
+      }
+
+      </div>
+
+      <footer class="tk-foot">
+        @if (showBilling() && scope(); as sc) {
+          <app-bill-summary [tenantId]="sc.tenantId" [outletId]="sc.outletId" [sessionId]="store.ticket()?.sessionId ?? ''" [lines]="quoteLines()"
+            [beforeTaxMinor]="beforeTaxMinor()" [revision]="quoteRevision()" [name]="totalName()" />
+        } @else if (printedTotalMinor(); as minor) { <div class="tk-total"><span>Bill total</span><strong>{{ minor / 100 | currency:'INR':'symbol':'1.2-2' }}</strong></div> }
+        @else { <div class="tk-total"><span>Total</span><strong>{{ grandTotal() | currency:'INR':'symbol':'1.2-2' }}</strong></div> }
+        @if (canFreeTable()) {
+          <div class="tk-actions"><button type="button" class="tk-bill tk-primary" data-action="free-table" [disabled]="freeingTable()" (click)="freeEmptyTable()">Free table</button></div>
+        } @else if (sending()) {
+          @if (canSend()) {
+            <div class="tk-actions">
+              @if (newOrder()) { <button type="button" class="tk-hold" data-action="hold" [disabled]="!store.cart().lines.length || store.locked() || starting()" (click)="hold()">Hold</button> }
+              <button type="button" [disabled]="!readyToSend()" (click)="send(false)">KOT</button>
+              <button type="button" class="tk-primary" [disabled]="!readyToSend()" (click)="send(true)">
+                {{ starting() || store.sendState() === 'sending' ? 'Sending…' : 'KOT &amp; Print' }}
+              </button>
+            </div>
+            @if (paysWithDishes()) {
+              <div class="tk-actions"><button type="button" class="tk-bill" data-action="pay-now" [disabled]="!canSettleNow()" (click)="payNow()">Send KOT and settle</button></div>
+            }
+          }
+        } @else if (canBill()) {
+          <div class="tk-actions">
+            @if (canPrintBill()) { <button type="button" class="tk-bill" [class.tk-primary]="!canSettleBill()" data-action="print-bill" [disabled]="!canPrintNow()" (click)="openPrint()">Print bill</button> }
+            @else { <button type="button" class="tk-bill" [disabled]="!canPrintNow()" (click)="billOpen.set(true)">Bill</button> }
+            @if (canSettleBill()) { <button type="button" class="tk-bill tk-primary tk-settle-main" data-action="quick-settle" [disabled]="!canSettleNow()" (click)="openPrint(true)">Settle@if (settleMinor(); as minor) { {{ ' ' }}{{ minor / 100 | currency:'INR' }} }</button> }
+          </div>
+        }
+        @if (waitingFor()) { <p class="tk-muted tk-waiting" data-note="waiting-for">{{ waitingFor() }}</p> }
+      </footer>
+    </aside>
+  </div>
+  @if (!newOrder() || store.cart().lines.length) {
+    <button type="button" class="tk-bar" (click)="sheetOpen.set(true)">
+      <span>{{ store.cart().lines.length ? store.count() + ' new · ' : '' }}{{ grandTotal() | currency:'INR':'symbol':'1.0-2' }}</span>
+      <strong>View order ›</strong>
+    </button>
+  }
+</section>
+
+<app-modal [open]="heldListOpen()" heading="Held orders" (closed)="heldListOpen.set(false)">
+  <ul class="tk-held-list">
+    @for (h of held(); track h.id) {
+      <li>
+        <div><strong>{{ heldPlace(h) }}</strong><small>{{ h.at | date:'shortTime' }} · {{ heldCount(h) }} {{ heldCount(h) === 1 ? 'item' : 'items' }} · {{ heldTotal(h) | currency:'INR':'symbol':'1.0-2' }}</small></div>
+        <button type="button" class="ui-button" (click)="discardHeld(h)">Discard</button>
+        <button type="button" class="book-primary" (click)="resume(h)">Resume</button>
+      </li>
+    }
+  </ul>
+  <p class="tk-muted">Held orders stay on this device. Nothing reaches the kitchen until you resume one and send it.</p>
+</app-modal>
+
+<app-modal [open]="billOpen()" [heading]="'Bill · ' + title() + (subtitle() ? ' · ' + subtitle() : '')" size="wide" (closed)="closeBillDialog()">
+  @if (billOpen() && scope(); as sc) {
+    <app-table-bill #dialogBill [scope]="sc" [liveRevision]="billRevision()" [session]="session()" [pendingItems]="store.cart().lines.length"
+      [tableId]="table()?.tableId ?? null" [takeaway]="!table() && !!takeaway()" [delivery]="!table() && !!delivery()" [startCoupon]="pendingCoupon()"
+      (settled)="onBillSettled()" (leave)="returnAfterSettle()" />
+  }
+</app-modal>
+
+@if (printOrder(); as order) {
+  @if (scope(); as sc) {
+    <app-quick-bill [scope]="sc" [order]="order" [orderLink]="false" [liveRevision]="billRevision()" (closed)="closePrint()" (printed)="billPrinted()" (settled)="onBillSettled()" (left)="returnAfterSettle()" />
+  }
+}
+
+<app-modal [open]="!!cancelDraft()" [heading]="'Cancel ' + (cancelDraft()?.line?.itemName ?? '')" (closed)="cancelDraft()?.busy ? null : cancelDraft.set(null)">
+  @if (cancelDraft(); as d) {
+    @if (d.line.quantity > 1) {
+      <div class="tk-stepper" role="group" aria-label="How many to cancel">
+        <button type="button" (click)="cancelQuantity(-1)" aria-label="Cancel one fewer">−</button>
+        <output>{{ d.quantity }} of {{ d.line.quantity }}</output>
+        <button type="button" (click)="cancelQuantity(1)" aria-label="Cancel one more">+</button>
+      </div>
+    }
+    <fieldset class="tk-group"><legend>Why?</legend>
+      @for (r of cancelReasons; track r.code) {
+        <label><input type="radio" name="cancel-reason" [checked]="d.reason === r.code" (change)="patchCancel({ reason: r.code })" /> {{ r.label }}</label>
+      }
+    </fieldset>
+    <label class="tk-group">Note{{ d.reason === 'other' ? ' (required)' : '' }}
+      <input type="text" maxlength="500" [value]="d.note" (input)="patchCancel({ note: $any($event.target).value })" />
+    </label>
+    @if (cooking(d.line)) {
+      <fieldset class="tk-group"><legend>The kitchen already started this</legend>
+        <label><input type="radio" name="cancel-outcome" [checked]="d.outcome === 'no_charge'" (change)="patchCancel({ outcome: 'no_charge' })" /> Do not charge the guest</label>
+        <label><input type="radio" name="cancel-outcome" [checked]="d.outcome === 'charge'" (change)="patchCancel({ outcome: 'charge' })" /> Charge the guest (food was made)</label>
+      </fieldset>
+    }
+    @if (needsApproval(d)) {
+      <fieldset class="tk-group"><legend>Manager approval</legend>
+        <label>Mobile number or employee ID <input type="text" autocomplete="off" maxlength="64" [value]="d.employeeId" (input)="patchCancel({ employeeId: $any($event.target).value })" /></label>
+        <label>PIN <input class="pin-text" type="text" inputmode="numeric" autocomplete="off" data-1p-ignore data-lpignore="true" maxlength="6" [value]="d.pin" (input)="patchCancel({ pin: $any($event.target).value })" /></label>
+      </fieldset>
+    }
+    @if (d.error) { <p class="tk-notice" role="alert">{{ d.error }}</p> }
+  }
+  <div modal-actions>
+    <button type="button" class="ui-button" [disabled]="cancelDraft()?.busy" (click)="cancelDraft.set(null)">Keep item</button>
+    <button type="button" class="book-primary" [disabled]="!cancelDraft() || cancelDraft()!.busy || !cancelValid(cancelDraft()!)" (click)="submitCancel()">
+      {{ cancelDraft()?.unknown ? 'Check and retry' : cancelDraft()?.busy ? 'Cancelling…' : 'Cancel item' }}
+    </button>
+  </div>
+</app-modal>
+
+<app-modal [open]="!!noteDraft()" [heading]="noteDraft()?.heading ?? ''" (closed)="noteDraft.set(null)">
+  @if (noteDraft(); as d) {
+    <label class="tk-group">Quick notes
+      <select (change)="pickNote($any($event.target).value); $any($event.target).value = ''">
+        <option value="">Choose a quick note…</option>
+        @for (o of noteOptions; track o) { <option [value]="o">{{ o }}</option> }
+      </select>
+    </label>
+    <label class="tk-group">{{ d.lineId === null ? 'Note for the kitchen (printed on every slip)' : 'Note for the kitchen' }}
+      <textarea rows="3" [attr.maxlength]="noteLimit()" [value]="d.text" (input)="noteText($any($event.target).value)"></textarea>
+    </label>
+  }
+  <div modal-actions>
+    <button type="button" class="ui-button" (click)="noteDraft.set(null)">Cancel</button>
+    <button type="button" class="book-primary" (click)="saveNote()">Done</button>
+  </div>
+</app-modal>
+
+<app-modal [open]="!!openItemDraft()" heading="Open item" (closed)="openItemDraft.set(null)">
+  @if (openItemDraft(); as d) {
+    @if (pastOpenItems().length) {
+      @if (pastOpenItems().length > 6) {
+        <label class="tk-group">Search open items
+          <input type="text" autocomplete="off" [value]="openItemSearch()" (input)="openItemSearch.set($any($event.target).value)" />
+        </label>
+      }
+      <ul class="tk-past" aria-label="Open items used before">
+        @for (p of matchingOpenItems(); track p.name) {
+          <li><button type="button" [disabled]="!d.stationId" (click)="addPastOpenItem(p)"><span>{{ p.name }}</span><strong>{{ p.price | currency:'INR':'symbol':'1.0-2' }}</strong></button></li>
+        } @empty { <li class="tk-muted">No open item matches.</li> }
+      </ul>
+      <p class="tk-muted">Or enter a new one</p>
+    }
+    <label class="tk-group">Name
+      <input type="text" maxlength="200" autocomplete="off" [value]="d.name" (input)="patchOpenItem({ name: $any($event.target).value })" />
+    </label>
+    <label class="tk-group">Price for one (₹)
+      <input type="text" inputmode="decimal" autocomplete="off" maxlength="10" [value]="d.price"
+        (input)="patchOpenItem({ price: $any($event.target).value })" (keydown.enter)="$event.preventDefault(); saveOpenItem()" />
+    </label>
+    @if (d.price.trim() && !validPrice(d.price)) { <p class="tk-notice" role="alert">Enter a price above zero, with at most two decimals.</p> }
+    <div class="tk-stepper" role="group" aria-label="Quantity">
+      <button type="button" (click)="openItemQuantity(-1)" aria-label="One less">−</button>
+      <output>{{ d.quantity }}</output>
+      <button type="button" (click)="openItemQuantity(1)" aria-label="One more">+</button>
+    </div>
+    @if (openItemError()) { <p class="tk-notice" role="alert">{{ openItemError() }}</p> }
+  }
+  <div modal-actions>
+    <button type="button" class="ui-button" (click)="openItemDraft.set(null)">Cancel</button>
+    <button type="button" class="book-primary" [disabled]="!openItemValid()" (click)="saveOpenItem()">Add to order</button>
+  </div>
+</app-modal>
+
+<app-modal [open]="!!priceDraft()" [heading]="'Price · ' + (priceDraft()?.name ?? '')" (closed)="priceDraft.set(null)">
+  @if (priceDraft(); as d) {
+    <label class="tk-group">Price for one (₹)
+      <input type="text" inputmode="decimal" autocomplete="off" maxlength="10" #priceInput [value]="d.text"
+        (input)="priceText($any($event.target).value)" (keydown.enter)="$event.preventDefault(); savePrice()" />
+    </label>
+    @if (d.text.trim() && !priceValid()) { <p class="tk-notice" role="alert">Enter a price above zero, with at most two decimals.</p> }
+  }
+  <div modal-actions>
+    <button type="button" class="ui-button" (click)="priceDraft.set(null)">Cancel</button>
+    <button type="button" class="book-primary" [disabled]="!priceValid()" (click)="savePrice()">Set price</button>
+  </div>
+</app-modal>
+
+<app-modal [open]="!!choice()" [heading]="choice()?.dish?.name ?? ''" (closed)="closeChoice()">
+  @if (choice(); as c) {
+    @if (c.dish.openPrice) {
+      <label class="tk-group">Price for one (₹)
+        <input type="text" inputmode="decimal" autocomplete="off" maxlength="10" #priceInput [value]="c.price"
+          (input)="choicePrice($any($event.target).value)" (keydown.enter)="$event.preventDefault(); confirmChoice()" />
+      </label>
+      @if (c.price.trim() && !validPrice(c.price)) { <p class="tk-notice" role="alert">Enter a price above zero, with at most two decimals.</p> }
+    }
+    @if (c.dish.variants.length) {
+      <fieldset class="tk-group"><legend>Size</legend>
+        @for (v of c.dish.variants; track v.id) {
+          <label><input type="radio" name="variant" [checked]="c.variantId === v.id" [disabled]="!v.isAvailable" (change)="pickVariant(v.id)" />
+            {{ v.name }} · {{ v.price | currency:'INR':'symbol':'1.0-2' }}</label>
+        }
+      </fieldset>
+    }
+    @for (g of c.dish.groups; track g.id) {
+      <fieldset class="tk-group"><legend>{{ g.name }}@if (g.minSelections) { <span class="tk-muted"> (required)</span> }</legend>
+        @for (o of g.options; track o.id) {
+          <label>
+            <input [type]="g.maxSelections === 1 && g.minSelections ? 'radio' : 'checkbox'" [name]="'g' + g.id" [checked]="chosen(o.id)" [disabled]="!o.isAvailable"
+              (change)="toggleOption(g.id, o.id, g.maxSelections === 1)" />
+            {{ o.name }}@if (o.price) { · +{{ o.price | currency:'INR':'symbol':'1.0-2' }} }
+          </label>
+        }
+      </fieldset>
+    }
+    @if (c.dish.packingCharge) { <p class="tk-muted">Includes {{ c.dish.packingCharge | currency:'INR':'symbol':'1.0-2' }} packing for one.</p> }
+    <label class="tk-group">Note for kitchen
+      <input type="text" maxlength="500" [value]="c.notes" (input)="choiceNotes($any($event.target).value)" />
+    </label>
+    <div class="tk-stepper" role="group" aria-label="Quantity">
+      <button type="button" (click)="choiceQuantity(-1)" aria-label="One less">−</button>
+      <output>{{ c.quantity }}</output>
+      <button type="button" (click)="choiceQuantity(1)" aria-label="One more">+</button>
+    </div>
+  }
+  <div modal-actions>
+    <button type="button" class="ui-button" (click)="closeChoice()">Cancel</button>
+    <button type="button" class="book-primary" [disabled]="!choiceValid()" (click)="confirmChoice()">Add · {{ choiceTotal() | currency:'INR':'symbol':'1.0-2' }}</button>
+  </div>
+</app-modal>
+}
+
+@if (returning() && scope(); as ctx) {
+  @defer { <app-return-finder [scope]="ctx" (closed)="returning.set(false)" /> }
+}
+
+<ng-template #closedNote>
+  @if (visitClosed()) {
+    <p class="tk-notice tk-info" role="status" data-note="visit-closed">This order is closed{{ closedTableLabel() ? ' and Table ' + closedTableLabel() + ' is free' : '' }}. Nothing more can be added to it.
+      @if (closedTableLabel() && canSend()) { <button type="button" class="tk-quiet" data-action="new-order-here" (click)="newOrderHere()">New order on {{ closedTableLabel() }}</button> }</p>
+  }
+</ng-template>

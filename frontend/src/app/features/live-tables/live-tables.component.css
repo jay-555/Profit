@@ -1,0 +1,49 @@
+.floor-stats { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin: 0 0 0 auto; font-size: .85rem; color: var(--ink-secondary); }
+.floor-stats strong { color: var(--ink-primary); }
+
+.floor-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.area-tabs { display: flex; gap: 6px; overflow-x: auto; max-width: 100%; min-width: 0; padding: 3px; scrollbar-width: thin; }
+.area-tabs button { flex: none; min-height: 44px; padding: 0 14px; border-radius: 10px; font-weight: 600; font-size: .875rem; white-space: nowrap; }
+.area-tabs button span { margin-left: 4px; font-weight: 400; }
+.floor-search { min-height: 44px; width: 14rem; max-width: 100%; font-size: 1rem; }
+
+.area-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 8px; }
+.area-head h2 { margin: 0; font-size: 1.0625rem; }
+.area-head span { font-size: .8rem; color: var(--ink-secondary); }
+.area-head meter { align-self: center; width: 72px; height: 8px; }
+
+.floor-skeleton .live-grid span { min-height: 116px; border-radius: 12px; background: var(--bg-muted); animation: pulse 1.2s ease-in-out infinite alternate; }
+@keyframes pulse { to { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .floor-skeleton .live-grid span { animation: none; } }
+@media (max-width: 600px) {
+  .floor-nav, .area-tabs { flex-wrap: nowrap; }
+  .floor-nav { flex-direction: column; align-items: stretch; }
+  .floor-search { width: 100%; }
+  .floor-stats { margin: 0; }
+}
+
+.live-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(100%, 29rem);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow-y: auto;
+  padding: clamp(16px, 4vw, 28px);
+  border-radius: 0;
+  color: var(--ink-primary);
+  background: var(--bg-surface);
+}
+
+.live-drawer::backdrop { background: rgb(0 0 0 / 35%); }
+.live-drawer .desk-form { margin-top: 16px; }
+.live-drawer .book-bar { align-items: flex-start; }
+/* The bill sits beside the tables, or slides over them on a narrower screen. */
+.floor-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.floor-tables { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; min-width: 0; }
+.floor-bill { position: sticky; top: 76px; max-height: calc(100dvh - 160px); }
+@media (min-width: 1100px) { .floor-split.has-bill { grid-template-columns: minmax(0, 1fr) 384px; } }
+@media (max-width: 1099px) { .floor-bill { position: fixed; z-index: 60; inset: 0 0 0 auto; width: min(400px, 100%); height: 100dvh; max-height: 100dvh; box-shadow: -12px 0 30px rgb(23 25 51 / .2); } }

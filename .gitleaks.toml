@@ -1,0 +1,31 @@
+title = "Profit credential checks"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "supabase-project-key"
+description = "Keep Supabase keys in local configuration"
+regex = '''\bsb_(?:secret|publishable)_[a-zA-Z0-9_-]{16,}'''
+
+[[rules]]
+id = "database-uri"
+description = "Database URL with embedded password"
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?)://[^:/\s]+:([^@\s/]+)@'''
+secretGroup = 1
+
+[[rules]]
+id = "credential-literal"
+description = "Hardcoded password or API credential"
+regex = '''(?i)(?:\b|_)(?:password|pwd|service[_-]?role[_-]?key|api[_-]?key|jwt[_-]?secret|client[_-]?secret)["']?\s*[:=]\s*["']([^"'\r\n$<>]{6,})["']'''
+secretGroup = 1
+
+[[rules]]
+id = "database-password"
+description = "Database or environment password"
+regex = '''(?im)(?:;[ \t]*|^[ \t]*(?:export[ \t]+)?(?:\w+_)?)(?:password|pwd|service[_-]?role[_-]?key|api[_-]?key)[ \t]*=[ \t]*([^;"'\s$<>{}]+)'''
+secretGroup = 1
+
+[[rules.allowlists]]
+regexes = ['''(?i)^YOUR_PASSWORD$''']
+

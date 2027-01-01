@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Hospitality OS",
+  "short_name": "Hospitality OS",
+  "description": "Take orders and run the floor.",
+  "start_url": "/open",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#3B3FB0",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -1,0 +1,26 @@
+:host { display: grid; gap: 16px; }
+ul { list-style: none; margin: 0; padding: 0; }
+h2, p { margin: 0; }
+.go-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
+.go-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; border: 1px solid var(--border-hairline); border-radius: var(--radius-lg); background: var(--bg-surface); }
+.go-card header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
+.go-card h2 { font-size: 1.25rem; overflow-wrap: anywhere; }
+.go-card header p { grid-column: 1; color: var(--ink-muted); font-size: .875rem; }
+.go-card header .go-wait { grid-column: 2; grid-row: 1; align-self: center; }
+.go-card header .is-late { color: var(--status-warning-ink); font-weight: 650; }
+.go-lines { display: grid; gap: 8px; padding-block: 12px; border-block: 1px solid var(--border-hairline); }
+.go-lines li, .go-total { display: flex; justify-content: space-between; gap: 12px; }
+.go-lines li > span { overflow-wrap: anywhere; }
+.go-lines li > span:last-child { flex: none; color: var(--ink-secondary); }
+.go-lines small { display: block; color: var(--ink-muted); font-size: .85rem; }
+.go-lines .go-note { color: var(--status-warning-ink); font-weight: 600; }
+.is-warning { border-color: var(--status-warning-border); background: var(--status-warning-bg); color: var(--status-warning-ink); }
+.go-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.go-actions button { flex: 1 1 auto; min-height: 44px; }
+.go-decline { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.go-decline legend { padding: 0; margin-bottom: 8px; font-weight: 650; }
+.go-reasons { display: flex; flex-wrap: wrap; gap: 8px; }
+.go-reasons button { min-height: 40px; }
+.go-reasons [aria-pressed="true"] { border-color: var(--accent-primary); background: var(--accent-tint); color: var(--accent-ink); }
+.go-decline label { display: grid; gap: 4px; font-size: .875rem; }
+.go-decline input { min-height: 44px; padding: 0 12px; border: 1px solid var(--border-control); border-radius: var(--radius-md); font: inherit; }

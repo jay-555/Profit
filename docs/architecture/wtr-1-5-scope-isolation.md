@@ -1,0 +1,7 @@
+# WTR-1.5 — Workspace scope isolation
+
+Existing repository authorization already checks active tenant, membership, outlet assignment and effective permission in the transaction; order IDs and session IDs are scoped by tenant and outlet. Preserve these controls and shared POS routes.
+
+Shared order store now includes role and sorted effective-grant fingerprint in its scope identity, requires active read/menu/table grants, rejects mismatched expected session on order retrieval, preserves expected session on refresh, and rejects draft creation or mutations without the corresponding current grant. Component supplies expected route session for explicit opens. Context-bound cache and realtime effects use the changed scope identity; stale responses cannot be accepted when identity differs. Explicit 401/403 during outlet revalidation clears selected outlet and available choices; transient network errors retain existing behavior. No new reserved grants or hosted changes.
+
+Tests cover mismatched session, delayed read after read revocation, same-outlet role change and mutation denial. Existing outlet/logout tests retained. Scope checks remain defense in depth; backend is authoritative. Dedicated waiter routes remain disabled. Full disposable PostgreSQL assigned-role opening and cross-scope positive lifecycle tests are still required before activation. A complete ABA transition/realtime audit and outlet revalidation regression remain follow-up gates.
