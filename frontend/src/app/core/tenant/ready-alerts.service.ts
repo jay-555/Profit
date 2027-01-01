@@ -1,3 +1,4 @@
+import { ScopedRefresh } from './scoped-refresh';
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
@@ -45,28 +46,36 @@ export class ReadyAlertsService {
     if (!tenantId || !outlet?.isActive || outlet.tenantId !== tenantId || !userId ||
         !this.permissions.hasPermission('kot:read')) return null;
     return { tenantId, outletId: outlet.id, key: [userId, tenantId, outlet.id].join(':') };
-  });
+  }, { equal: (a, b) => a?.key === b?.key });
   private known: { key: string; ids: Set<string> } | null = null;
-  private generation = 0;
+  private readonly reads = new ScopedRefresh();
 
   constructor() {
+    effect(cleanup => {
+      const key = this.scope()?.key;
+      cleanup(() => this.reads.reset());
+      if (this.known?.key !== key) {
+        this.known = null;
+        this.readyCount.set(null);
+        this.readyMore.set(false);
+      }
+    });
     effect(() => {
       const scope = this.scope();
       this.realtime.kitchenEvents();
       untracked(() => {
         if (!scope) { this.known = null; this.readyCount.set(null); this.readyMore.set(false); return; }
-        void this.check(scope);
+        void this.reads.run(current => this.check(scope, current));
       });
     });
   }
 
-  private async check(scope: { tenantId: string; outletId: string; key: string }): Promise<void> {
-    const seq = ++this.generation;
+  private async check(scope: { tenantId: string; outletId: string; key: string }, current: () => boolean): Promise<void> {
     const headers = { 'X-Tenant-Id': scope.tenantId, 'X-Outlet-Id': scope.outletId };
     const base = environment.apiBaseUrl + '/tenants/current/kot/tickets';
     try {
       const page = await firstValueFrom(this.http.get<ReadyPage>(base, { headers, params: { status: 'ready', offset: 0, limit: LIMIT } }).pipe(timeout(15000)));
-      if (seq !== this.generation || this.scope()?.key !== scope.key) return;
+      if (!current() || this.scope()?.key !== scope.key) return;
       if (!page || !Array.isArray(page.tickets)) return;
       const tickets = page.tickets.filter(t => t && typeof t.id === 'string' && t.status === 'ready');
       this.readyCount.set(tickets.length);
@@ -78,7 +87,7 @@ export class ReadyAlertsService {
       // The alert centre announces these when the database has it.
       if (!fresh.length || this.notifications.available() || this.router.url.startsWith('/kitchen')) return;
       const details = await firstValueFrom(forkJoin(fresh.slice(0, 3).map(t => this.http.get<ReadyDetail>(base + '/' + t.id, { headers }))).pipe(timeout(15000))).catch(() => null);
-      if (seq !== this.generation || this.scope()?.key !== scope.key) return;
+      if (!current() || this.scope()?.key !== scope.key) return;
       fresh.slice(0, 3).forEach((ticket, i) => this.toast.info(readyMessage(ticket, details?.[i] ?? null), 10000));
       if (fresh.length > 3) this.toast.info(`${fresh.length - 3} more orders are ready to serve.`);
     } catch {

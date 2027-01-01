@@ -1,4 +1,4 @@
-import { Injectable, InjectionToken, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, InjectionToken, inject, signal } from '@angular/core';
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import { AuthService } from '../auth/auth.service';
 import { environment } from '../../../environments/environment';
@@ -16,131 +16,291 @@ export class RealtimeAccess {
  readonly billingEvents=signal<{tenant:string;outlet:string;user:string}|null>(null);
 }
 
+type Refresh = () => void;
+interface Listener {
+  floor?: Refresh;
+  orders?: Refresh;
+  kitchen?: Refresh;
+  billing?: Refresh;
+  notifications?: Refresh;
+}
+type Topic = keyof Listener;
+
+interface Subscription {
+  key: string;
+  listeners: Set<Listener>;
+  stop: () => void;
+}
+
+/** One authenticated transport per tab. Pages own listeners, never the underlying socket. */
+@Injectable({ providedIn: 'root' })
+export class OutletRealtime {
+  private readonly access = inject(RealtimeAccess);
+  private readonly auth = inject(AuthService);
+  private readonly buildHub = inject(LIVE_TABLES_HUB_BUILDER);
+  private current?: Subscription;
+  readonly state = signal<'offline' | 'connecting' | 'subscribed' | 'reconnecting'>('offline');
+  readonly lastError = signal<string | null>(null);
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => this.current?.stop());
+  }
+
+  listen(tenant: string, outlet: string, user: string, listener: Listener): () => void {
+    const key = JSON.stringify([tenant, outlet, user]);
+    if (this.current?.key !== key) {
+      this.current?.stop();
+      const listeners = new Set<Listener>();
+      this.current = { key, listeners, stop: this.open(tenant, outlet, user, listeners) };
+    }
+    const subscription = this.current;
+    subscription.listeners.add(listener);
+    return () => {
+      if (!subscription.listeners.delete(listener)) return;
+      if (!subscription.listeners.size && subscription === this.current) {
+        this.current = undefined;
+        subscription.stop();
+      }
+    };
+  }
+
+  private open(tenant: string, outlet: string, user: string, listeners: Set<Listener>): () => void {
+    let active = true;
+    let subscribed = false;
+    let starting = false;
+    let failures = 0;
+    let serverOff = false;
+    let generation = 0;
+    let subscriptionTimeout: ReturnType<typeof setTimeout> | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    let batch: ReturnType<typeof setTimeout> | undefined;
+    const pending = new Set<Refresh>();
+    const valid = () => active && this.auth.user()?.id === user;
+    const connection = this.buildHub()
+      .withUrl(environment.apiBaseUrl.replace(/\/api\/?$/, '') + '/hubs/live-tables', {
+        accessTokenFactory: async () => {
+          if (!valid()) throw new Error('Visit changed');
+          const token = await this.auth.getAccessToken();
+          if (!valid() || !token) throw new Error('Live updates unavailable');
+          return token;
+        }
+      })
+      .configureLogging(LogLevel.None)
+      .withAutomaticReconnect()
+      .build();
+
+    const callbacks = (...topics: Topic[]) => {
+      const result = new Set<Refresh>();
+      for (const listener of listeners) {
+        for (const topic of topics) {
+          const fn = listener[topic];
+          if (fn) result.add(fn);
+        }
+      }
+      return result;
+    };
+    const pageReads = () => callbacks('floor', 'orders', 'kitchen', 'billing');
+    const kitchenChanged = () => this.access.kitchenEvents.update(n => n + 1);
+    const billingChanged = () => this.access.billingEvents.set({ tenant, outlet, user });
+    const cancelBatch = () => {
+      clearTimeout(batch);
+      batch = undefined;
+      pending.clear();
+    };
+    const enqueue = (reads: Set<Refresh>) => {
+      if (!valid() || !subscribed) return;
+      for (const read of reads) pending.add(read);
+      if (batch !== undefined || !pending.size) return;
+      batch = setTimeout(() => {
+        batch = undefined;
+        const current = callbacks('orders', 'kitchen', 'billing', 'notifications');
+        const queued = [...pending];
+        pending.clear();
+        for (const read of queued) {
+          if (!valid() || !subscribed) break;
+          if (current.has(read) || read === kitchenChanged || read === billingChanged) read();
+        }
+      }, ORDER_COALESCE_MS);
+    };
+    const reconcile = () => {
+      if (!valid() || document.hidden) return;
+      kitchenChanged();
+      for (const read of pageReads()) read();
+    };
+    const resume = () => {
+      if (!valid() || document.hidden) return;
+      cancelBatch();
+      billingChanged();
+      reconcile();
+      for (const read of callbacks('notifications')) read();
+      this.access.revision.update(n => n + 1);
+    };
+    const disconnected = () => {
+      if (!active) return;
+      clearTimeout(subscriptionTimeout);
+      generation++;
+      const wasLive = subscribed;
+      subscribed = false;
+      this.access.online.set(false);
+      cancelBatch();
+      if (wasLive && valid() && !document.hidden) {
+        for (const read of pageReads()) read();
+      }
+      if (valid() && poll === undefined) poll = setInterval(reconcile, 30_000);
+    };
+    const subscribe = async () => {
+      const attempt = ++generation;
+      clearTimeout(subscriptionTimeout);
+      // A healthy transport can still have a stalled authorization call.
+      subscriptionTimeout = setTimeout(() => {
+        if (valid() && attempt === generation) void failed(new Error('Live sync timed out. Retrying...'));
+      }, 20_000);
+      let enabled: boolean;
+      try {
+        enabled = await connection.invoke<boolean>('Subscribe', tenant, outlet);
+      } catch (error) {
+        // A closed transport may reject its invocation after the replacement has joined.
+        if (valid() && attempt === generation) await failed(error);
+        return;
+      } finally {
+        if (attempt === generation) clearTimeout(subscriptionTimeout);
+      }
+      if (!valid() || attempt !== generation) return;
+      serverOff = enabled !== true;
+      if (serverOff) return failed(new Error('Live updates are switched off on the server. Pages refresh every 30 seconds instead.'));
+      clearInterval(poll);
+      poll = undefined;
+      subscribed = true;
+      this.access.online.set(true);
+      if (failures || this.state() === 'reconnecting') {
+        this.access.revision.update(n => n + 1);
+        billingChanged();
+      }
+      failures = 0;
+      this.lastError.set(null);
+      this.state.set('subscribed');
+      // Close the gap between the first REST snapshot and joining the authorized outlet.
+      kitchenChanged();
+      const immediate = callbacks('floor', 'notifications');
+      const later = callbacks('orders', 'kitchen', 'billing');
+      for (const read of immediate) {
+        later.delete(read);
+        read();
+      }
+      enqueue(later);
+    };
+    const schedule = () => {
+      if (!valid() || retry !== undefined) return;
+      disconnected();
+      this.state.set('offline');
+      retry = setTimeout(() => {
+        retry = undefined;
+        void start();
+      }, serverOff ? SERVER_OFF_RETRY_MS : retryDelay(failures++));
+    };
+    const failed = async (error: unknown) => {
+      if (!valid()) return;
+      disconnected();
+      this.lastError.set(error instanceof Error ? error.message : 'Live sync subscription failed.');
+      await connection.stop().catch(() => undefined);
+      schedule();
+    };
+    const start = async () => {
+      if (!valid() || starting) return;
+      starting = true;
+      serverOff = false;
+      this.state.set('connecting');
+      try {
+        await connection.start();
+      } catch (error) {
+        await failed(error);
+        return;
+      } finally {
+        starting = false;
+      }
+      if (valid()) await subscribe();
+      else await connection.stop().catch(() => undefined);
+    };
+
+    const networkRestored = () => {
+      if (!valid() || document.hidden) return;
+      // SignalR owns automatic reconnect. Only expedite our own backoff timer.
+      if (retry !== undefined && !serverOff && !starting) {
+        clearTimeout(retry);
+        retry = undefined;
+        void start();
+      }
+      resume();
+    };
+    const restoredPage = (event: PageTransitionEvent) => {
+      if (event.persisted) networkRestored();
+    };
+
+    connection.on('AccessChanged', () => {
+      if (valid()) this.access.revision.update(n => n + 1);
+    });
+    connection.on('FloorChanged', () => {
+      if (valid() && subscribed) for (const read of callbacks('floor')) read();
+    });
+    connection.on('OrdersChanged', () => enqueue(callbacks('orders')));
+    connection.on('KitchenChanged', () => enqueue(callbacks('kitchen').add(kitchenChanged)));
+    connection.on('BillingChanged', () => enqueue(callbacks('billing').add(billingChanged)));
+    connection.on('NotificationsChanged', () => enqueue(callbacks('notifications')));
+    connection.onreconnecting(() => {
+      disconnected();
+      if (valid()) {
+        this.lastError.set('Live sync interrupted. Reconnecting...');
+        this.state.set('reconnecting');
+      }
+    });
+    connection.onreconnected(async () => {
+      if (!valid()) return;
+      await subscribe();
+    });
+    connection.onclose(error => {
+      if (!valid()) return;
+      if (error) this.lastError.set(error.message);
+      schedule();
+    });
+    window.addEventListener('online', networkRestored);
+    window.addEventListener('pageshow', restoredPage);
+    document.addEventListener('visibilitychange', resume);
+    void start();
+    return () => {
+      active = false;
+      listeners.clear();
+      cancelBatch();
+      clearInterval(poll);
+      clearTimeout(retry);
+      clearTimeout(subscriptionTimeout);
+      window.removeEventListener('online', networkRestored);
+      window.removeEventListener('pageshow', restoredPage);
+      document.removeEventListener('visibilitychange', resume);
+      for (const event of ['AccessChanged', 'FloorChanged', 'OrdersChanged', 'KitchenChanged', 'BillingChanged', 'NotificationsChanged']) {
+        connection.off?.(event);
+      }
+      this.access.online.set(false);
+      this.access.billingEvents.set(null);
+      this.state.set('offline');
+      this.lastError.set(null);
+      void connection.stop().catch(() => undefined);
+    };
+  }
+}
+
 @Injectable()
 export class LiveTablesRealtimeService {
- private readonly access=inject(RealtimeAccess);
- private readonly auth=inject(AuthService);
- private readonly buildHub=inject(LIVE_TABLES_HUB_BUILDER);
- private stopCurrent?:()=>void;
- readonly state=signal<'offline'|'connecting'|'subscribed'|'reconnecting'>('offline');
- readonly lastError=signal<string|null>(null);
+  private readonly hub = inject(OutletRealtime);
+  private stopCurrent?: () => void;
+  readonly state = this.hub.state;
+  readonly lastError = this.hub.lastError;
 
- connect(tenant:string,outlet:string,user:string,changed:()=>void,ordersChanged?:()=>void,kitchenChanged?:()=>void,billingChanged?:()=>void):()=>void {
-   this.stopCurrent?.();
-   let active=true;
-   let retry:ReturnType<typeof setTimeout>|undefined;
-   let failures=0;
-   let starting=false;
-   let subscribed=false;
-   // Pages only need a catch-up reload after live updates actually dropped, not after a failed first connect.
-   let everSubscribed=false;
-   // The server answered that live updates are switched off; retrying fast cannot change that.
-   let serverOff=false;
-   let kitchenTimer:ReturnType<typeof setTimeout>|undefined;
-   let orderTimer:ReturnType<typeof setTimeout>|undefined;
-   const valid=()=>active&&this.auth.user()?.id===user;
-   const connection=this.buildHub()
-     .withUrl(environment.apiBaseUrl.replace(/\/api\/?$/,'')+'/hubs/live-tables',{
-       accessTokenFactory:async()=>{
-         if(!valid())throw new Error('Visit changed');
-         const token=await this.auth.getAccessToken();
-         if(!valid()||!token)throw new Error('Live updates unavailable');
-         return token;
-       }
-     })
-     .configureLogging(LogLevel.None)
-     .withAutomaticReconnect()
-     .build();
-   const clearOrders=()=>{if(orderTimer!==undefined){clearTimeout(orderTimer);orderTimer=undefined;}};
-   const queueOrders=()=>{
-     if(!valid()||!subscribed||!ordersChanged||orderTimer!==undefined)return;
-     orderTimer=setTimeout(()=>{orderTimer=undefined;if(valid()&&subscribed)ordersChanged();},ORDER_COALESCE_MS);
-   };
-   const clearKitchen=()=>{if(kitchenTimer!==undefined){clearTimeout(kitchenTimer);kitchenTimer=undefined;}};
-   const queueKitchen=()=>{if(!valid()||!subscribed||!kitchenChanged||kitchenTimer!==undefined)return;
-     kitchenTimer=setTimeout(()=>{kitchenTimer=undefined;if(valid()&&subscribed)kitchenChanged();},ORDER_COALESCE_MS);};
-   let billingTimer:ReturnType<typeof setTimeout>|undefined;
-   const queueBilling=()=>{
-     if(!valid() || !subscribed || !billingChanged || billingTimer!==undefined)return;
-     billingTimer=setTimeout(()=>{
-       billingTimer=undefined;
-       if(valid() && subscribed)billingChanged();
-     },ORDER_COALESCE_MS);
-   };
-   const clearBilling=()=>{if(billingTimer!==undefined){clearTimeout(billingTimer);billingTimer=undefined;}};
-   let poll:ReturnType<typeof setInterval>|undefined;
-   const invalidate=()=>{if(valid()){changed();ordersChanged?.();kitchenChanged?.();billingChanged?.();}};
-   const disconnected=()=>{
-     this.access.online.set(false);
-     subscribed=false;
-     clearOrders();clearKitchen();clearBilling();
-     if(everSubscribed){everSubscribed=false;invalidate();}
-     if(valid() && poll===undefined)poll=setInterval(()=>{
-       if(!valid() || subscribed)return;
-       this.access.kitchenEvents.update(n=>n+1);
-       for(const refresh of new Set([changed,ordersChanged,kitchenChanged,billingChanged]))refresh?.();
-     },30000);
-   };
-   const stopPolling=()=>{clearInterval(poll);poll=undefined;};
-   const subscribe=async()=>{
-     subscribed=false;clearOrders();clearKitchen();
-     const enabled=await connection.invoke<boolean>('Subscribe',tenant,outlet);
-     if(enabled!==true){serverOff=true;throw new Error('Live updates are switched off on the server. Pages refresh every 30 seconds instead.');}
-     serverOff=false;
-     if(valid()){
-       stopPolling();
-       this.access.online.set(true);
-       if(failures || this.state()==='reconnecting')this.access.revision.update(n=>n+1);
-     }
-     if(valid()){subscribed=true;everSubscribed=true;failures=0;this.lastError.set(null);this.state.set('subscribed');this.access.kitchenEvents.update(n=>n+1);changed();queueOrders();queueKitchen();queueBilling();}
-   };
-   connection.on('AccessChanged',()=>{
-     if(valid() && subscribed)this.access.revision.update(n=>n+1);
-   });
-   connection.on('FloorChanged',()=>{if(valid()&&subscribed)changed();});
-   connection.on('OrdersChanged',queueOrders);
-   connection.on('KitchenChanged',()=>{if(valid()&&subscribed)this.access.kitchenEvents.update(n=>n+1);queueKitchen();});
-   connection.on('BillingChanged',()=>{
-     if(valid() && subscribed)this.access.billingEvents.set({tenant,outlet,user});
-     queueBilling();
-   });
-   connection.onreconnecting(()=>{disconnected();if(valid()){this.lastError.set('Live sync interrupted. Reconnecting...');this.state.set('reconnecting');}});
-   connection.onreconnected(async()=>{
-     if(!valid())return;
-     try{await subscribe();}catch(err){if(valid()){this.lastError.set(err instanceof Error?err.message:'Live sync subscription failed.');this.state.set('offline');}await connection.stop().catch(()=>{});schedule();}
-   });
-   const schedule=()=>{
-     if(!valid()||retry!==undefined)return;
-     // An initial negotiation failure need not trigger SignalR's onclose callback.
-     disconnected();
-     this.state.set('offline');
-     retry=setTimeout(()=>{retry=undefined;void start();},serverOff?SERVER_OFF_RETRY_MS:retryDelay(failures++));
-   };
-   const start=async()=>{
-     if(!valid()||starting)return;
-     starting=true;
-     this.state.set('connecting');
-     try{await connection.start();if(valid())await subscribe();else await connection.stop();}
-     catch(err){if(valid()){this.lastError.set(err instanceof Error?err.message:'Unable to connect to live updates.');this.state.set('offline');}await connection.stop().catch(()=>{});schedule();}
-     finally{starting=false;}
-   };
-   connection.onclose((err)=>{disconnected();if(valid()){if(err)this.lastError.set(err.message);this.state.set('offline');schedule();}});
-   void start();
-   const stop=()=>{
-     if(!active)return;
-     active=false;disconnected();stopPolling();
-     if(retry!==undefined)clearTimeout(retry);
-     connection.off('AccessChanged');
-     connection.off('FloorChanged');
-     connection.off('OrdersChanged');
-     connection.off('KitchenChanged');
-     connection.off('BillingChanged');
-     this.state.set('offline');
-     void connection.stop().catch(()=>{});
-   };
-   this.stopCurrent=stop;
-   return stop;
- }
+  connect(tenant: string, outlet: string, user: string, floor: Refresh, orders?: Refresh, kitchen?: Refresh, billing?: Refresh) {
+    this.stopCurrent?.();
+    this.stopCurrent = this.hub.listen(tenant, outlet, user, { floor, orders, kitchen, billing });
+    return this.stopCurrent;
+  }
 }
 
 /** How often to re-check live updates after the server said they are switched off. */

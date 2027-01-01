@@ -346,6 +346,7 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
   }
   readonly accessReady = signal(true);
   private checking = false;
+  private accessCheckPending = false;
   private destroyed = false;
   private liveWasOnline = false;
   private readonly liveAccess=inject(RealtimeAccess);
@@ -368,11 +369,20 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
     effect(cleanup=>{
       if(this.liveAccess.online()){this.liveWasOnline=true;return;}
       if(!this.liveWasOnline)return;
-      const timer=setInterval(()=>void this.refreshAccess(),60000);
-      cleanup(()=>clearInterval(timer));
+      const refreshVisible = () => { if (!document.hidden) void this.refreshAccess(); };
+      const timer = setInterval(refreshVisible, 60_000);
+      document.addEventListener('visibilitychange', refreshVisible);
+      cleanup(() => {
+        clearInterval(timer);
+        document.removeEventListener('visibilitychange', refreshVisible);
+      });
     });
     effect(()=>{
-      if(this.liveAccess.revision())untracked(()=>void this.refreshAccess());
+      if (this.liveAccess.revision()) untracked(() => {
+        // A role change may arrive after an in-flight request took its snapshot.
+        if (this.checking) this.accessCheckPending = true;
+        else void this.refreshAccess();
+      });
     });
     effect(() => {
       const outlet=this.outlets.selected();
@@ -531,7 +541,14 @@ export class RestaurantShellComponent implements OnInit, OnDestroy {
       }
     } catch {
       // A transient network failure is not proof of revocation. API remains authoritative.
-    } finally { this.checking = false; }
+    } finally {
+      this.checking = false;
+      if (this.accessCheckPending) {
+        this.accessCheckPending = false;
+        if (!this.destroyed && this.authService.user()?.id === user &&
+            this.tenantService.activeTenant()?.tenantId === before.tenantId) void this.refreshAccess();
+      }
+    }
   }
 
   @HostListener('window:resize')

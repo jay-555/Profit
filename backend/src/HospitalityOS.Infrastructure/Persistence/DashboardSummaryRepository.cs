@@ -45,7 +45,9 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
         }
 
         const string scopeFilter = "tenant_id = @tenant AND (@outlet IS NULL OR outlet_id = @outlet) AND (@allowed IS NULL OR outlet_id = ANY(@allowed))";
-        const string istTodayBills = "(issued_at AT TIME ZONE 'Asia/Kolkata')::date = (now() AT TIME ZONE 'Asia/Kolkata')::date AND superseded_at IS NULL";
+        // Keep the indexed timestamp columns bare. Both boundaries are midnight in the restaurant's time zone.
+        const string todayStart = "((now() AT TIME ZONE 'Asia/Kolkata')::date::timestamp AT TIME ZONE 'Asia/Kolkata')";
+        const string tomorrowStart = "(((now() AT TIME ZONE 'Asia/Kolkata')::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')";
 
         long grossRevenueMinor = 0;
         var ticketCount = 0;
@@ -55,26 +57,14 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
 
         try
         {
-            await using (var cmd = Cmd($"""
-                SELECT COALESCE(SUM(total_minor), 0)::bigint, COUNT(*)::int
-                FROM public.restaurant_bills
-                WHERE {scopeFilter} AND {istTodayBills}
-                """))
-            await using (var rd = await cmd.ExecuteReaderAsync(ct))
-            {
-                if (await rd.ReadAsync(ct))
-                {
-                    grossRevenueMinor = rd.GetInt64(0);
-                    ticketCount = rd.GetInt32(1);
-                }
-            }
-
+            // The hourly buckets cover exactly the same bills as the daily totals.
             await using (var cmd = Cmd($"""
                 SELECT EXTRACT(HOUR FROM (issued_at AT TIME ZONE 'Asia/Kolkata'))::int AS hr,
                        COALESCE(SUM(total_minor), 0)::bigint,
                        COUNT(*)::int
                 FROM public.restaurant_bills
-                WHERE {scopeFilter} AND {istTodayBills}
+                WHERE {scopeFilter} AND superseded_at IS NULL
+                  AND issued_at >= {todayStart} AND issued_at < {tomorrowStart}
                 GROUP BY hr
                 ORDER BY hr
                 """))
@@ -82,7 +72,11 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
             {
                 while (await rd.ReadAsync(ct))
                 {
-                    hourlyPace.Add(new DashboardHourlyPointDto(rd.GetInt32(0), rd.GetInt64(1), rd.GetInt32(2)));
+                    var revenue = rd.GetInt64(1);
+                    var count = rd.GetInt32(2);
+                    grossRevenueMinor = checked(grossRevenueMinor + revenue);
+                    ticketCount = checked(ticketCount + count);
+                    hourlyPace.Add(new DashboardHourlyPointDto(rd.GetInt32(0), revenue, count));
                 }
             }
 
@@ -92,7 +86,7 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
                 WHERE p.tenant_id = @tenant
                   AND (@outlet IS NULL OR p.outlet_id = @outlet)
                   AND (@allowed IS NULL OR p.outlet_id = ANY(@allowed))
-                  AND (p.recorded_at AT TIME ZONE 'Asia/Kolkata')::date = (now() AT TIME ZONE 'Asia/Kolkata')::date
+                  AND p.recorded_at >= {todayStart} AND p.recorded_at < {tomorrowStart}
                 GROUP BY p.method
                 ORDER BY 2 DESC
                 """))
@@ -111,88 +105,55 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
 
         var avgTicketMinor = ticketCount > 0 ? grossRevenueMinor / ticketCount : 0;
 
-        var totalTables = 0;
-        var occupiedTables = 0;
-        var openSessions = 0;
-        {
-            await using (var cmd = Cmd($"""
-                SELECT COUNT(*)::int,
-                       COUNT(*) FILTER (WHERE status = 'occupied')::int
-                FROM public.live_dining_tables
+        // Independent aggregates share one snapshot and one round trip. Joining the source rows
+        // directly would multiply table, visit and stock counts.
+        int totalTables, occupiedTables, openSessions, totalGuests, repeatGuests, lowStockCount, pendingKotCount;
+        bool takeawayReady;
+        await using (var cmd = Cmd($"""
+            WITH visits AS (
+                SELECT customer_id, COUNT(*) AS visit_count
+                FROM public.dining_session_customers
                 WHERE {scopeFilter}
-                """))
-            await using (var rd = await cmd.ExecuteReaderAsync(ct))
-            {
-                if (await rd.ReadAsync(ct))
-                {
-                    totalTables = rd.GetInt32(0);
-                    occupiedTables = rd.GetInt32(1);
-                }
-            }
-
-            await using (var cmd = Cmd($"""
-                SELECT COUNT(*)::int
-                FROM public.dining_sessions
-                WHERE {scopeFilter} AND closed_at IS NULL
-                """))
-            {
-                openSessions = (int)(await cmd.ExecuteScalarAsync(ct) ?? 0);
-            }
-        }
-
-        var totalGuests = 0;
-        var repeatGuests = 0;
+                GROUP BY customer_id
+            ), guests AS (
+                SELECT COUNT(customer_id)::int AS total, COUNT(*) FILTER (WHERE visit_count > 1)::int AS repeat_count
+                FROM visits
+            ), tables AS (
+                SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE status = 'occupied')::int AS occupied
+                FROM public.live_dining_tables WHERE {scopeFilter}
+            )
+            SELECT tables.total, tables.occupied,
+                (SELECT COUNT(*)::int FROM public.dining_sessions WHERE {scopeFilter} AND closed_at IS NULL),
+                guests.total, guests.repeat_count,
+                (SELECT COUNT(*)::int
+                 FROM public.outlet_inventory_balances b
+                 JOIN public.inventory_items i ON i.id = b.inventory_item_id AND i.tenant_id = b.tenant_id
+                 WHERE b.tenant_id = @tenant
+                   AND (@outlet IS NULL OR b.outlet_id = @outlet)
+                   AND (@allowed IS NULL OR b.outlet_id = ANY(@allowed))
+                   AND i.is_active
+                   AND (b.quantity_on_hand <= b.reorder_point OR (b.reorder_point = 0 AND b.par_level > 0 AND b.quantity_on_hand <= 0))),
+                (SELECT COUNT(*)::int FROM public.restaurant_kot_tickets
+                 WHERE {scopeFilter} AND status IN ('queued', 'preparing', 'ready')),
+                EXISTS(SELECT 1 FROM information_schema.columns
+                       WHERE table_schema = 'public' AND table_name = 'dining_sessions' AND column_name = 'service_mode')
+            FROM tables CROSS JOIN guests
+            """))
+        await using (var rd = await cmd.ExecuteReaderAsync(ct))
         {
-            await using var cmd = new NpgsqlCommand("""
-                SELECT COUNT(DISTINCT sc.customer_id)::int,
-                       COUNT(*) FILTER (WHERE c_visits > 1)::int
-                FROM (
-                    SELECT customer_id, COUNT(*)::int AS c_visits
-                    FROM public.dining_session_customers
-                    WHERE tenant_id = @tenant
-                      AND (@outlet IS NULL OR outlet_id = @outlet)
-                      AND (@allowed IS NULL OR outlet_id = ANY(@allowed))
-                    GROUP BY customer_id
-                ) sc
-                """, db);
-            cmd.Parameters.AddWithValue("tenant", tenantId);
-            cmd.Parameters.Add(new NpgsqlParameter("outlet", NpgsqlDbType.Uuid) { Value = (object?)outletId ?? DBNull.Value });
-            cmd.Parameters.Add(new NpgsqlParameter("allowed", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = (object?)allowedArr ?? DBNull.Value });
-            await using var rd = await cmd.ExecuteReaderAsync(ct);
-            if (await rd.ReadAsync(ct))
-            {
-                totalGuests = rd.GetInt32(0);
-                repeatGuests = rd.GetInt32(1);
-            }
+            await rd.ReadAsync(ct);
+            totalTables = rd.GetInt32(0);
+            occupiedTables = rd.GetInt32(1);
+            openSessions = rd.GetInt32(2);
+            totalGuests = rd.GetInt32(3);
+            repeatGuests = rd.GetInt32(4);
+            lowStockCount = rd.GetInt32(5);
+            pendingKotCount = rd.GetInt32(6);
+            takeawayReady = rd.GetBoolean(7);
         }
 
-        var lowStockCount = 0;
-        {
-            await using var cmd = Cmd($"""
-                SELECT COUNT(*)::int
-                FROM public.outlet_inventory_balances b
-                JOIN public.inventory_items i ON i.id = b.inventory_item_id AND i.tenant_id = b.tenant_id
-                WHERE b.tenant_id = @tenant
-                  AND (@outlet IS NULL OR b.outlet_id = @outlet)
-                  AND (@allowed IS NULL OR b.outlet_id = ANY(@allowed))
-                  AND i.is_active
-                  AND (b.quantity_on_hand <= b.reorder_point OR (b.reorder_point = 0 AND b.par_level > 0 AND b.quantity_on_hand <= 0))
-                """);
-            lowStockCount = (int)(await cmd.ExecuteScalarAsync(ct) ?? 0);
-        }
-
-        var pendingKotCount = 0;
         var liveTickets = new List<DashboardLiveTicketDto>();
         {
-            await using (var cmd = Cmd($"""
-                SELECT COUNT(*)::int
-                FROM public.restaurant_kot_tickets
-                WHERE {scopeFilter} AND status IN ('queued', 'preparing', 'ready')
-                """))
-            {
-                pendingKotCount = (int)(await cmd.ExecuteScalarAsync(ct) ?? 0);
-            }
-
             var estimatedTotal = """
                 (
                     SELECT COALESCE(SUM((oi.unit_price * oi.quantity * 100)::bigint), 0)::bigint
@@ -200,9 +161,6 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
                     WHERE oi.order_id = o.id AND oi.voided_at IS NULL
                 )
                 """;
-            bool takeawayReady;
-            await using (var probe = Cmd("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='dining_sessions' AND column_name='service_mode')"))
-                takeawayReady = await probe.ExecuteScalarAsync(ct) is true;
             // Takeaway orders have no table; show their token instead so they still appear in open orders.
             var placeLabel = takeawayReady ? "COALESCE(dt.label, CASE WHEN ds.service_mode='delivery' THEN 'Delivery ' ELSE 'Token ' END || ds.token_number::text)" : "dt.label";
             var tableJoin = takeawayReady ? "LEFT JOIN" : "JOIN";
@@ -212,15 +170,13 @@ public sealed class DashboardSummaryRepository(IConfiguration configuration) : I
                 : "";
             await using (var cmd = Cmd($"""
                 SELECT o.id, o.session_id, o.outlet_id, outl.name, {placeLabel}, o.status,
-                       COALESCE((
-                           SELECT CASE
-                               WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'preparing') THEN 'preparing'
-                               WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'queued') THEN 'queued'
-                               WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'ready') THEN 'ready'
-                               WHEN EXISTS (SELECT 1 FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id AND k.status = 'served') THEN 'served'
-                               ELSE 'none'
-                           END
-                       ), 'none') AS kot_status,
+                       (SELECT CASE
+                            WHEN bool_or(k.status = 'preparing') THEN 'preparing'
+                            WHEN bool_or(k.status = 'queued') THEN 'queued'
+                            WHEN bool_or(k.status = 'ready') THEN 'ready'
+                            WHEN bool_or(k.status = 'served') THEN 'served'
+                            ELSE 'none'
+                        END FROM public.restaurant_kot_tickets k WHERE k.order_id = o.id) AS kot_status,
                        {ticketTotal} AS est_total_minor,
                        (SELECT COALESCE(SUM(oi.quantity), 0)::int FROM public.restaurant_order_items oi WHERE oi.order_id = o.id AND oi.voided_at IS NULL) AS item_count,
                        o.created_at

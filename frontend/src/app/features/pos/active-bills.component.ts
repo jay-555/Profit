@@ -13,7 +13,8 @@ import { PermissionService } from '../../core/auth/permission.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { QuickBillComponent, QuickBillOrder } from '../ticket/quick-bill.component';
 
-import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
+import { ScopedRefresh } from '../../core/tenant/scoped-refresh';
+import { LiveTablesRealtimeService, RealtimeAccess } from '../../core/tenant/live-tables-realtime.service';
 import { kitchenProgress } from '../live-tables/session-summary';
 import { oneRowPerTable } from './older-table-rows';
 
@@ -78,7 +79,16 @@ export class ActiveBillsComponent implements OnDestroy {
   readonly simulatedFeed = signal(false);
   private seenReceived = new Set<string>();
   private channelsReady = false;
-  private poll: ReturnType<typeof setInterval> | null = null;
+  private readonly access = inject(RealtimeAccess);
+  private readonly channelReads = new ScopedRefresh();
+  private readonly channelScope = computed(() => ({
+    user: this.userId(), tenant: this.scope().tenantId, outlet: this.scope().outletId
+  }), { equal: (a, b) => a.user === b.user && a.tenant === b.tenant && a.outlet === b.outlet });
+  readonly channelWarning = signal('');
+  private destroyed = false;
+  private readonly onVisible = () => {
+    if (!document.hidden && !this.userId()) void this.loadChannels();
+  };
   readonly selectedId = signal<string | null>(null);
   readonly panelError = signal('');
   readonly panelBusy = signal(false);
@@ -108,8 +118,13 @@ export class ActiveBillsComponent implements OnDestroy {
         if (this.scope() === scope && this.userId() === user) this.pendingChange.set(true);
       };
       const live = this.injector.get(LiveTablesRealtimeService);
+      const refreshChannels = () => {
+        if (this.scope() !== scope || this.userId() !== user) return;
+        invalidate();
+        if (!document.hidden) void this.loadChannels();
+      };
       const stop = untracked(() => live.connect(scope.tenantId, scope.outletId, user,
-        invalidate, invalidate, invalidate, invalidate));
+        refreshChannels, refreshChannels, invalidate, invalidate));
       cleanup(() => { stop(); this.pendingChange.set(false); });
     });
     effect(() => {
@@ -126,14 +141,38 @@ export class ActiveBillsComponent implements OnDestroy {
       if (!unchanged) untracked(() => void this.loadPanel(row, same));
     });
     effect(() => {
-      this.scope();
-      untracked(() => { void this.loadChannels(); });
+      this.channelScope();
+      untracked(() => {
+        this.channelReads.reset();
+        this.seenReceived.clear();
+        this.channelsReady = false;
+        this.channelBusy.set(false);
+        this.channelOrders.set([]);
+        this.simulatedFeed.set(false);
+        this.channelAlert.set('');
+        this.channelWarning.set('');
+        this.channelError.set('');
+        this.menuChoices.set([]);
+        void this.loadChannels();
+      });
     });
-    this.zone.runOutsideAngular(() => {
-      this.poll = setInterval(() => this.zone.run(() => { void this.loadChannels(); }), 4000);
+    document.addEventListener('visibilitychange', this.onVisible);
+    effect(cleanup => {
+      // External feeds can change without a local order event.
+      const delay = this.access.online() ? 30_000 : 4_000;
+      const poll = this.zone.runOutsideAngular(() => setInterval(() => {
+        if (!document.hidden) this.zone.run(() => void this.loadChannels());
+      }, delay));
+      cleanup(() => clearInterval(poll));
     });
   }
-  ngOnDestroy() { this.panelGeneration++; this.changes.complete(); if (this.poll) clearInterval(this.poll); }
+  ngOnDestroy() {
+    this.panelGeneration++;
+    this.changes.complete();
+    this.destroyed = true;
+    this.channelReads.reset();
+    document.removeEventListener('visibilitychange', this.onVisible);
+  }
   private readonly request = computed(() => ({
     scope: this.scope(), query: this.query().trim(), revision: this.revision()
   }));
@@ -229,10 +268,18 @@ export class ActiveBillsComponent implements OnDestroy {
     const row = this.selected();
     return this.channelOrders().find(order => order.id === row?.channelOrderId || order.id === row?.id) ?? null;
   }
-  async loadChannels() {
+  loadChannels(): Promise<void> {
+    if (this.destroyed) return Promise.resolve();
+    const key = this.channelScope();
+    return this.channelReads.run(current => this.readChannels(() => current() && key === this.channelScope()));
+  }
+
+  private async readChannels(current: () => boolean) {
     try {
-      const list = await firstValueFrom(this.channelsApi.list(this.scope()));
-      const orders = Array.isArray(list?.orders) ? list.orders : [];
+      const list = await firstValueFrom(this.channelsApi.list(this.scope()).pipe(timeout(15_000)));
+      if (!current()) return;
+      if (!Array.isArray(list?.orders)) throw new Error('Invalid channel response');
+      const orders = list.orders;
       const incoming = orders.filter(order => order.status === 'received');
       const fresh = incoming.filter(order => !this.seenReceived.has(order.id));
       if (this.channelsReady && fresh.length) {
@@ -244,76 +291,79 @@ export class ActiveBillsComponent implements OnDestroy {
       this.channelsReady = true;
       this.channelOrders.set(orders);
       this.simulatedFeed.set(!!list?.simulatedFeed);
-      this.channelError.set('');
-    } catch {
-      this.channelOrders.set([]);
+      this.channelWarning.set('');
+    } catch (error) {
+      if (!current()) return;
+      const status = (error as { status?: number })?.status;
+      if (status === 401 || status === 403) {
+        this.channelOrders.set([]);
+        this.channelAlert.set('');
+        this.simulatedFeed.set(false);
+        this.channelWarning.set('Channel access changed. Check your outlet and permissions.');
+        return;
+      }
+      this.channelWarning.set(this.channelsReady
+        ? 'Channel orders may be out of date. Retrying automatically.'
+        : 'Could not load channel orders. Retrying automatically.');
     }
   }
   playAlert() { playAlertTone(); }
-  async simulate(channel: 'swiggy' | 'zomato') {
-    if (!this.canHandleChannel()) return;
-    this.channelBusy.set(true); this.channelError.set('');
+  private async channelAction(
+    send: () => Promise<unknown>, message: string, decision?: 'accept' | 'reject'
+  ): Promise<void> {
+    if (!this.canHandleChannel() || this.channelBusy() || this.channelWarning()) return;
+    const scope = this.channelScope();
+    const current = () => !this.destroyed && this.channelScope() === scope;
+    this.channelBusy.set(true);
+    this.channelError.set('');
     try {
-      await firstValueFrom(this.channelsApi.simulate(this.scope(), channel, true));
+      await send();
+      if (!current()) return;
+      if (decision) this.channelAlert.set('');
       await this.loadChannels();
-    } catch {
-      this.channelError.set('The sample aggregator order could not be received.');
-    } finally { this.channelBusy.set(false); }
+      if (current() && decision === 'accept') this.revision.update(value => value + 1);
+    } catch (error) {
+      if (!current()) return;
+      const detail = decision === 'accept' ? (error as { error?: { detail?: string } })?.error?.detail : null;
+      this.channelError.set(detail || message);
+    } finally {
+      if (current()) this.channelBusy.set(false);
+    }
+  }
+
+  async simulate(channel: 'swiggy' | 'zomato') {
+    await this.channelAction(() => firstValueFrom(this.channelsApi.simulate(this.scope(), channel, true)),
+      'The sample aggregator order could not be received.');
   }
   async acceptChannel() {
     const order = this.selectedChannel();
-    if (!order || !this.canHandleChannel()) return;
-    this.channelBusy.set(true); this.channelError.set('');
-    try {
-      await firstValueFrom(this.channelsApi.accept(this.scope(), order.id));
-      this.channelAlert.set('');
-      await this.loadChannels();
-      this.refresh();
-    } catch (error) {
-      const detail = error && typeof error === 'object' && 'error' in error ? (error as { error?: { detail?: string } }).error?.detail : null;
-      this.channelError.set(detail || 'The aggregator order could not be accepted.');
-    } finally { this.channelBusy.set(false); }
+    if (order) await this.channelAction(() => firstValueFrom(this.channelsApi.accept(this.scope(), order.id)),
+      'The aggregator order could not be accepted.', 'accept');
   }
   async rejectChannel() {
     const order = this.selectedChannel();
-    if (!order || !this.canHandleChannel()) return;
-    this.channelBusy.set(true); this.channelError.set('');
-    try {
-      await firstValueFrom(this.channelsApi.reject(this.scope(), order.id));
-      this.channelAlert.set('');
-      await this.loadChannels();
-    } catch {
-      this.channelError.set('The aggregator order could not be rejected.');
-    } finally { this.channelBusy.set(false); }
+    if (order) await this.channelAction(() => firstValueFrom(this.channelsApi.reject(this.scope(), order.id)),
+      'The aggregator order could not be rejected.', 'reject');
   }
   async readyChannel() {
     const order = this.selectedChannel();
-    if (!order || !this.canHandleChannel()) return;
-    this.channelBusy.set(true); this.channelError.set('');
-    try {
-      await firstValueFrom(this.channelsApi.ready(this.scope(), order.id));
-      await this.loadChannels();
-    } catch {
-      this.channelError.set('The aggregator order could not be marked ready for pickup.');
-    } finally { this.channelBusy.set(false); }
+    if (order) await this.channelAction(() => firstValueFrom(this.channelsApi.ready(this.scope(), order.id)),
+      'The aggregator order could not be marked ready for pickup.');
   }
   async mapChannelItem(itemId: string, menuItemId: string) {
     const order = this.selectedChannel();
-    if (!order || !menuItemId || !this.canHandleChannel()) return;
-    this.channelBusy.set(true); this.channelError.set('');
-    try {
-      await firstValueFrom(this.channelsApi.mapItem(this.scope(), order.id, itemId, menuItemId));
-      await this.loadChannels();
-    } catch {
-      this.channelError.set('The item could not be mapped to a menu dish.');
-    } finally { this.channelBusy.set(false); }
+    if (order && menuItemId) await this.channelAction(
+      () => firstValueFrom(this.channelsApi.mapItem(this.scope(), order.id, itemId, menuItemId)),
+      'The item could not be mapped to a menu dish.');
   }
   async loadMenuChoices() {
     if (this.menuChoices().length) return;
+    const key = this.channelScope();
     try {
       const items = await firstValueFrom(this.channelsApi.menuItems(this.scope()));
+      if (this.destroyed || key !== this.channelScope()) return;
       this.menuChoices.set((Array.isArray(items) ? items : []).filter(item => !item.archivedAt && item.isAvailable !== false).map(item => ({ id: item.id, name: item.name })));
-    } catch { this.menuChoices.set([]); }
+    } catch { if (key === this.channelScope()) this.menuChoices.set([]); }
   }
   progress(row: ActiveBill) {
     // Older APIs combined ready and served. Only an explicitly served row is unambiguous.

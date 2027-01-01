@@ -28,6 +28,7 @@
       </div>
       <p class="book-note">Sample orders use the local simulated channel. This is not a live Swiggy or Zomato connection.</p>
     }
+    @if(channelWarning()){<p role="alert">{{channelWarning()}} <button type="button" (click)="loadChannels()">Retry</button></p>}
     @if(channelError()){<p role="alert">{{channelError()}}</p>}
     <div class="bill-filters" role="group" aria-label="Order status">
       @for(item of stages(); track item.id){
@@ -100,7 +101,7 @@
             </div>
             @if(!item.mapped && canHandleChannel()){
               <label class="bill-link-field">Map to a menu dish
-                <select class="desk-input" (change)="mapChannelItem(item.id, $any($event.target).value)">
+                <select class="desk-input" [disabled]="channelBusy() || !!channelWarning()" (change)="mapChannelItem(item.id, $any($event.target).value)">
                   <option value="">Choose a dish</option>
                   @for(dish of menuChoices(); track dish.id){<option [value]="dish.id">{{dish.name}}</option>}
                 </select>
@@ -108,8 +109,8 @@
             }
           }
           @if(canHandleChannel()){
-            <button type="button" class="bill-action bill-action-primary" [disabled]="channelBusy() || channelOrder.unmappedCount>0" (click)="acceptChannel()">Accept</button>
-            <button type="button" class="bill-action" [disabled]="channelBusy()" (click)="rejectChannel()">Reject</button>
+            <button type="button" class="bill-action bill-action-primary" [disabled]="channelBusy() || !!channelWarning() || channelOrder.unmappedCount>0" (click)="acceptChannel()">Accept</button>
+            <button type="button" class="bill-action" [disabled]="channelBusy() || !!channelWarning()" (click)="rejectChannel()">Reject</button>
           }
           @if(channelOrder.unmappedCount){<p class="book-note">Unmapped items stay on the order until they are mapped to a menu dish.</p>}
         } @else {
@@ -117,7 +118,7 @@
             <span class="bill-pill">{{channelLabel(channelOrder.channel)}} {{channelOrder.externalOrderId}}</span>
           </p>
           @if(channelOrder.status==='accepted' && canHandleChannel()){
-            <button type="button" class="bill-action bill-action-primary" [disabled]="channelBusy()" (click)="readyChannel()">Ready for pickup</button>
+            <button type="button" class="bill-action bill-action-primary" [disabled]="channelBusy() || !!channelWarning()" (click)="readyChannel()">Ready for pickup</button>
           }
         }
       }

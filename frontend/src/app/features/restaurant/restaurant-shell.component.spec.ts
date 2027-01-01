@@ -1,3 +1,4 @@
+import { RealtimeAccess } from '../../core/tenant/live-tables-realtime.service';
 import { PasskeyService } from '../../core/auth/passkey.service';
 import { TillService } from '../../core/auth/till.service';
 import { TillLockService } from '../../core/auth/till-lock.service';
@@ -76,6 +77,7 @@ describe('RestaurantShellComponent', () => {
           provide: TenantService,
           useValue: {
             activeTenant: membership,
+            loadUserTenants: jasmine.createSpy('loadUserTenants').and.resolveTo(undefined),
             tenants: restaurants
           }
         },
@@ -84,7 +86,7 @@ describe('RestaurantShellComponent', () => {
           useValue: {
             isAuthenticated: () => true,
             isStaffSession: () => staffSession,
-            user: () => ({ email: 'owner@restaurant.com', user_metadata: { full_name: 'Asha' } }),
+            user: () => ({ id: 'owner', email: 'owner@restaurant.com', user_metadata: { full_name: 'Asha' } }),
             logout: jasmine.createSpy('logout').and.resolveTo(undefined)
           }
         }
@@ -105,6 +107,21 @@ describe('RestaurantShellComponent', () => {
   afterEach(() => {
     sessionStorage.removeItem(choiceKey);
     TestBed.resetTestingModule();
+  });
+
+  it('rechecks once when multiple access changes arrive during a pending permission read', async () => {
+    const fixture = render('owner', 1440, {id:'main', name:'YatriDeskMain'});
+    const load = TestBed.inject(TenantService).loadUserTenants as jasmine.Spy;
+    const revision = TestBed.inject(RealtimeAccess).revision;
+    const pending = fixture.componentInstance.refreshAccess();
+    revision.set(1);
+    fixture.detectChanges();
+    revision.set(2);
+    fixture.detectChanges();
+    expect(load).toHaveBeenCalledTimes(1);
+    await pending;
+    await fixture.whenStable();
+    expect(load).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the workspace mounted once an outlet is selected', () => {

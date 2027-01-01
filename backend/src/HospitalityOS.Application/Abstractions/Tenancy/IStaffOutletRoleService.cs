@@ -6,6 +6,8 @@ public sealed record OutletScopedAccess(string RoleKey, IReadOnlyCollection<stri
 
 public interface IStaffOutletRoleService
 {
+    /// <summary>Reads current grants only for an active tenant, active staff member and active assigned outlet.
+    /// Returns null when any of those checks fails. Callers rely on this check for outlet authorization.</summary>
     Task<OutletScopedAccess?> GetOutletScopedAccessAsync(
         Guid tenantId,
         Guid userId,

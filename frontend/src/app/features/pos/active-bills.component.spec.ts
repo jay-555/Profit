@@ -1,11 +1,11 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { ActiveBillPage } from '../../core/models/order.models';
 import { OrdersService } from '../../core/tenant/orders.service';
 import { LiveTablesService } from '../../core/tenant/live-tables.service';
 import { PermissionService } from '../../core/auth/permission.service';
-import { ChannelOrdersService } from '../../core/tenant/channel-orders.service';
+import { ChannelOrderList, ChannelOrdersService } from '../../core/tenant/channel-orders.service';
 import { LiveTablesRealtimeService } from '../../core/tenant/live-tables-realtime.service';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -67,6 +67,49 @@ describe('Active bills', () => {
     fixture.componentRef.setInput('canReadBilling', true);
     fixture.componentRef.setInput('canFindCustomers', true);
     await render();
+  });
+
+  it('serializes slow channel reads and folds a burst into one follow-up', async () => {
+    const first = new Subject<ChannelOrderList>();
+    const list = spyOn(TestBed.inject(ChannelOrdersService), 'list').and.returnValues(
+      first, of({ orders: [], simulatedFeed: false }));
+    const view = fixture.componentInstance;
+    const done = view.loadChannels();
+    void view.loadChannels();
+    void view.loadChannels();
+    expect(list).toHaveBeenCalledTimes(1);
+    first.next({ orders: [], simulatedFeed: true });
+    await done;
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(view.simulatedFeed()).toBeFalse();
+  });
+
+  it('keeps the previous feed on outage, clears the warning on recovery and drops data on denial', async () => {
+    const view = fixture.componentInstance;
+    const before = view.channelOrders();
+    const list = spyOn(TestBed.inject(ChannelOrdersService), 'list').and.returnValue(throwError(() => ({status: 503})));
+    await view.loadChannels();
+    expect(view.channelOrders()).toBe(before);
+    expect(view.channelWarning()).toContain('out of date');
+    list.and.returnValue(of({ orders: [], simulatedFeed: true }));
+    await view.loadChannels();
+    expect(view.channelWarning()).toBe('');
+    list.and.returnValue(throwError(() => ({status: 403})));
+    await view.loadChannels();
+    expect(view.channelOrders()).toEqual([]);
+    expect(view.simulatedFeed()).toBeFalse();
+  });
+
+  it('ignores a late response after switching outlets', async () => {
+    const late = new Subject<ChannelOrderList>();
+    spyOn(TestBed.inject(ChannelOrdersService), 'list').and.returnValues(late, of({ orders: [], simulatedFeed: false }));
+    const view = fixture.componentInstance;
+    const prior = view.loadChannels();
+    fixture.componentRef.setInput('scope', { ...scope, outletId: 'south' });
+    await render();
+    late.next({ orders: [], simulatedFeed: true });
+    await prior;
+    expect(view.simulatedFeed()).toBeFalse();
   });
 
   it('coalesces kitchen and payment changes, preserves filters and drops old outlet events', async () => {

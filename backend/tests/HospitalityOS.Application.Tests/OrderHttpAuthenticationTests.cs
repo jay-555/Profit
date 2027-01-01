@@ -107,16 +107,20 @@ public sealed class OrderHttpAuthenticationTests
                 services.RemoveAll<IMenuService>();
                 services.AddSingleton(Stub<IMenuService>((method, args) =>
                 {
-                    if (method.Name != "GetOutletsAsync" || (Guid)args![0]! != Tenant)
+                    if ((Guid)args![0]! != Tenant)
                         throw new InvalidOperationException(method.Name);
                     var now = DateTimeOffset.UtcNow;
-                    return Task.FromResult<IReadOnlyList<OutletDto>>(new OutletDto[]
+                    var outlets = new OutletDto[]
                     {
                         new(Outlet, Tenant, "Active", null, true, now, now),
                         new(InactiveOutlet, Tenant, "Inactive", null, false, now, now),
                         new(SecondOutlet, Tenant, "Second", null, true, now, now),
                         new(ForeignOutlet, ForeignTenant, "Foreign", null, true, now, now)
-                    });
+                    };
+                    if (method.Name == nameof(IMenuService.GetActiveOutletAsync))
+                        return Task.FromResult(outlets.SingleOrDefault(o => o.Id == (Guid)args[1]! && o.IsActive && o.TenantId == Tenant));
+                    Assert.Equal(nameof(IMenuService.GetOutletsAsync), method.Name);
+                    return Task.FromResult<IReadOnlyList<OutletDto>>(outlets);
                 }));
             });
             builder.UseEnvironment("Testing");
@@ -313,6 +317,31 @@ public sealed class OrderHttpAuthenticationTests
         Assert.Equal((HttpStatusCode)collect, preview.StatusCode);
         using var team = await client.GetAsync("/api/tenants/current/members/assignable-roles");
         Assert.Equal(HttpStatusCode.Forbidden, team.StatusCode);
+    }
+
+    [Fact]
+    public async Task LiveAccessRechecksGrantsAssignmentAndMembershipWithinTheSameScope()
+    {
+        Guid[] outlets = [Outlet];
+        IReadOnlyCollection<string> grants = ["tables:read"];
+        var active = true;
+        using var factory = new Factory("waiter", assignedOutlets: () => outlets,
+            effectiveGrants: () => grants, accessAllowed: () => active);
+        using var scope = factory.Services.CreateScope();
+        var access = scope.ServiceProvider.GetRequiredService<HospitalityOS.Api.Realtime.LiveTableSubscriptionAccess>();
+        Task<bool> Allowed(string permission) =>
+            access.CanSubscribeAsync(Actor, Tenant, Outlet, CancellationToken.None, permission);
+
+        Assert.True(await Allowed("tables:read"));
+        grants = ["orders:read"];
+        Assert.False(await Allowed("tables:read"));
+        Assert.True(await Allowed("orders:read"));
+        outlets = [];
+        Assert.False(await Allowed("orders:read"));
+        outlets = [Outlet];
+        Assert.True(await Allowed("orders:read"));
+        active = false;
+        Assert.False(await Allowed("orders:read"));
     }
 
     [Fact]

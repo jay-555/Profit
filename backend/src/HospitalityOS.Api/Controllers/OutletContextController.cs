@@ -39,7 +39,7 @@ public sealed class OutletContextController(
             return Problem(statusCode: 400, detail: "Select a valid outlet.");
 
         var tenantId = tenant.TenantId!.Value;
-        var selected = OutletSelection.Accessible(tenantId, await menu.GetOutletsAsync(tenantId, ct)).FirstOrDefault(o => o.Id == id);
+        var selected = await menu.GetActiveOutletAsync(tenantId, id, ct);
         if (selected is null) return Forbid();
 
         var isOwner = string.Equals(tenant.MembershipRole, AppRoles.Owner, StringComparison.OrdinalIgnoreCase);

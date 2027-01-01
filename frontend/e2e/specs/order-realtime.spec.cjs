@@ -36,7 +36,8 @@ test('floor and Active bills follow mixed rounds, served, new items and payment 
  await page.route('**/orders/session-summaries',route=>route.fulfill({json:[floor]}));
  await desk.route('**/orders/active-bills**',route=>route.fulfill({json:{rows:[bill],nextCursor:null}}));
  await Promise.all([page.goto('/live-tables'),desk.goto('/pos?mode=bills')]);
- await expect.poll(()=>subscriptions.length).toBeGreaterThanOrEqual(2);
+ await expect.poll(()=>subscriptions.length).toBe(2);
+ await expect.poll(()=>peers.size).toBe(2); // One shared notification and page socket per tab.
  const tile=page.locator('.live-tile').first(), row=desk.locator('.active-bill').first();
  const notify=target=>{
   for(const p of peers.values())if(p.subscribed)p.ws.send(JSON.stringify({type:1,target,arguments:[]})+sep);
