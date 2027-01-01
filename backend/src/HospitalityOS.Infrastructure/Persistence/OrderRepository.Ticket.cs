@@ -44,7 +44,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             return result;
         }catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UndefinedTable){return new(503,Error:"Order schema unavailable.");}
          catch(PostgresException e) when(e.SqlState is PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.NotNullViolation){return new(503,Error:"Open items need a database update.");}
-         catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:$"Another send happened at the same moment. Send again. (database {e.SqlState} {e.ConstraintName ?? e.TableName})",Code:"round_conflict");}
+         catch(PostgresException e) when(e.SqlState==PostgresErrorCodes.UniqueViolation || e.SqlState==PostgresErrorCodes.DeadlockDetected || e.SqlState==PostgresErrorCodes.SerializationFailure){return new(409,Error:"Another send happened at the same moment. Please refresh and send again.",Code:"round_conflict");}
     }
 
     /// <summary>Opens the table if needed and sends the round. The caller holds the catalog and outlet locks and commits.</summary>
