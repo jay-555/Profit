@@ -55,3 +55,9 @@ h2 { font-size: 1.1rem; }
 .guest-stepper span { min-width: 20px; text-align: center; }
 .guest-sum { display: flex; justify-content: space-between; margin: 12px 0 4px; }
 .guest-error { padding: 10px 12px; border: 1px solid var(--status-danger-border); border-radius: var(--radius-sm); background: var(--status-danger-bg); color: var(--status-danger-ink); }
+@media (max-width: 440px) {
+  .guest-tools { flex-wrap: wrap; }
+  .guest-tools input[type="search"] { flex: 1 1 100%; }
+  .guest-photo { width: 56px; height: 56px; }
+  .guest-cart-line { flex-wrap: wrap; }
+}

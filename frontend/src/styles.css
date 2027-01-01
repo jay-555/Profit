@@ -21,7 +21,7 @@ body {
 
 .auth-shell {
   max-width: 440px;
-  margin: 4rem auto;
+  margin: clamp(1rem, 6vh, 4rem) auto;
   padding: 0 1rem;
 }
 
@@ -147,5 +147,11 @@ select:not([multiple]):not([size]) {
   background-size: 12px 8px !important;
   text-overflow: ellipsis;
 }
-select.tk-waiter-select { width: 140px !important; max-width: none !important; }
-.desk-outlet select, header select.desk-input { width: 180px !important; max-width: none !important; }
+@media (min-width: 769px) {
+  select.tk-waiter-select { width: 140px !important; max-width: none !important; }
+  .desk-outlet select, header select.desk-input { width: 180px !important; max-width: none !important; }
+}
+@media (max-width: 768px) {
+  select.tk-waiter-select { width: min(100%, 140px) !important; max-width: 100% !important; }
+  .desk-outlet select, header select.desk-input { width: 100% !important; max-width: 100% !important; }
+}

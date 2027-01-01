@@ -1,6 +1,6 @@
 .bulk-inputs {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 12px;
 }
 
@@ -57,7 +57,7 @@ fieldset.bulk-question { border: 1px solid var(--border-hairline); display: flex
 .bulk-details { margin: 4px 0 0; font-size: 13px; color: var(--ink-secondary); }
 .bulk-save {
   position: sticky; bottom: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px;
-  padding: 12px 0; background: var(--bg-canvas); border-top: 1px solid var(--border-hairline);
+  padding: 12px 0 max(12px, env(safe-area-inset-bottom)); background: var(--bg-canvas); border-top: 1px solid var(--border-hairline);
 }
 summary { cursor: pointer; font-weight: 600; min-height: 44px; display: list-item; align-content: center; }
 .bulk-result .pill-btn, .bulk-save button, .bulk-question .inline-check, .bulk-question legend { font-size: 13px; }
