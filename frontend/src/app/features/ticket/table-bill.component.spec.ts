@@ -24,7 +24,7 @@ describe('Table bill step', () => {
   let rules: BillRules | null;
   const guestDesk = { enabled: signal(false), canDecide: signal(true), orders: signal<{ sessionId: string | null; tableId: string }[]>([]), refresh: jasmine.createSpy('refresh') };
 
-  async function open(pending = 0, inputs: { tableId?: string; takeaway?: boolean } = {}) {
+  async function open(pending = 0, inputs: { tableId?: string; takeaway?: boolean; billingMode?: string } = {}) {
     printer = { open: jasmine.createSpy('open').and.returnValue({ window: {} }), print: jasmine.createSpy('print'), close: jasmine.createSpy('close') };
     perms ??= ['payments:collect', 'billing:settle', 'tables:manage'];
     TestBed.configureTestingModule({
@@ -40,6 +40,7 @@ describe('Table bill step', () => {
     fixture.componentRef.setInput('scope', scope);
     fixture.componentRef.setInput('session', 's1');
     fixture.componentRef.setInput('pendingItems', pending);
+    if (inputs.billingMode) fixture.componentRef.setInput('billingMode', inputs.billingMode);
     if (inputs.tableId) fixture.componentRef.setInput('tableId', inputs.tableId);
     if (inputs.takeaway) fixture.componentRef.setInput('takeaway', true);
     fixture.detectChanges();
@@ -76,6 +77,15 @@ describe('Table bill step', () => {
       await settle();
     });
   }
+
+  it('opens per-order billing directly for a known legacy visit', async () => {
+    await open(0, { billingMode: 'legacy' });
+    await settle();
+    http.expectNone(url('/bill-request'));
+    expect(fixture.componentInstance.stage()).toBe('old');
+    http.expectOne(url('/orders/session/s1')).flush(orderPage('legacy'));
+    await settle();
+  });
 
   it('bills a table opened the old way inside the same dialog', async () => {
     const done = open();

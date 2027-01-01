@@ -235,11 +235,20 @@ export class OrderBillComponent {
     this.attempt.set(saved);
     if (saved && !saved.billId) { this.stage.set('recover'); return; }
     try {
-      const b = saved?.billId
-        ? await this.get<Bill>('/bills/' + encodeURIComponent(saved.billId))
-        : await this.get<Bill>('/orders/' + encodeURIComponent(this.orderId()) + '/bill');
+      let b: Bill | null;
+      if (saved?.billId) {
+        b = await this.get<Bill>('/bills/' + encodeURIComponent(saved.billId));
+      } else {
+        const response = await firstValueFrom(this.http.get<Bill>(
+          this.base + '/orders/' + encodeURIComponent(this.orderId()) + '/bill', {
+            headers: this.headers(), params: this.completed() ? {} : { optional: 'true' }, observe: 'response'
+          }).pipe(timeout(15000)));
+        if (seq !== this.generation) return;
+        if (response.status === 204 && !this.completed()) { await this.waitOrPreview(); return; }
+        b = response.body;
+      }
       if (seq !== this.generation) return;
-      if (!this.validBill(b)) throw new Error('Invalid bill');
+      if (!b || !this.validBill(b)) throw new Error('Invalid bill');
       await this.openBill(b, seq);
     } catch (e) {
       if (seq !== this.generation) return;

@@ -568,6 +568,7 @@ export const BILL_BLOCKERS: Record<string, string> = {
 export class TableBillComponent implements OnInit {
   readonly scope = input.required<TableBillScope>();
   readonly session = input.required<string>();
+  readonly billingMode = input<'legacy' | 'session' | null>();
   /** Items still waiting in the device cart, which the bill would not include. */
   readonly pendingItems = input(0);
   /** The table this session sits on, freed once the bill is settled. */
@@ -963,6 +964,10 @@ export class TableBillComponent implements OnInit {
 
   private async check() {
     if (this.busy()) return;
+    if (this.billingMode() === 'legacy') {
+      this.stage.set('old');
+      return;
+    }
     this.busy.set(true); this.message.set(''); this.preview.set(null); this.view.set(null);
     if (this.stage() !== 'blocked' && this.stage() !== 'error') this.stage.set('loading');
     try {

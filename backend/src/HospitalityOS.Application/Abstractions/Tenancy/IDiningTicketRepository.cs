@@ -26,7 +26,7 @@ public sealed record TicketPrint(Guid TicketId,int Jobs,string LastStatus,DateTi
 public sealed record TicketRound(Guid OrderId,int KotNumber,string Status,Guid SentBy,DateTimeOffset? SentAt,IReadOnlyList<TicketLine> Lines,IReadOnlyList<KotTicket> KitchenTickets,IReadOnlyList<TicketCancellation> Cancellations,IReadOnlyList<TicketPrint> Prints);
 
 /// <summary>The table ticket: every sent round on a session, newest last. Old-screen drafts are counted but not listed.</summary>
-public sealed record DiningTicket(Guid SessionId,bool SessionOpen,bool BillIssued,long TicketVersion,decimal Subtotal,int UnsentDraftCount,IReadOnlyList<TicketRound> Rounds,Guid? WaiterMemberId=null,string? WaiterName=null,Guid? AreaId=null,long? BillTotalMinor=null);
+public sealed record DiningTicket(Guid SessionId,bool SessionOpen,bool BillIssued,long TicketVersion,decimal Subtotal,int UnsentDraftCount,IReadOnlyList<TicketRound> Rounds,Guid? WaiterMemberId=null,string? WaiterName=null,Guid? AreaId=null,long? BillTotalMinor=null,string? BillingMode=null);
 
 public sealed record TicketResult(int StatusCode,DiningTicket? Ticket=null,string? Error=null);
 
