@@ -23,8 +23,11 @@ describe('LoginComponent', () => {
 
   let passkeys: jasmine.SpyObj<PasskeyService>;
 
+  // Other tests sign staff in too, and this browser remembers what they used.
+  const forgetSignIn = () => { for (const key of ['last-employee', 'pin-digits', 'shared']) localStorage.removeItem('profit.staff.' + key); };
+
   beforeEach(async () => {
-    localStorage.removeItem('profit.staff.last-employee');
+    forgetSignIn();
     auth = jasmine.createSpyObj('AuthService', ['login','loginStaff']);
     admin = jasmine.createSpyObj('AdminRestaurantsService', ['checkAccess']);
     tenants = jasmine.createSpyObj('TenantService', ['loadUserTenants', 'activeTenantId', 'activeTenant']);
@@ -59,7 +62,7 @@ describe('LoginComponent', () => {
     fixture.detectChanges();
   });
 
-  afterEach(() => { for (const key of ['last-employee', 'pin-digits', 'shared']) localStorage.removeItem('profit.staff.' + key); });
+  afterEach(forgetSignIn);
 
   it('opens on Staff PIN with the last employee ID used on this browser', async () => {
     expect(fixture.componentInstance.staff).toBeFalse();
