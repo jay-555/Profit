@@ -98,7 +98,12 @@ export class TableBillViewComponent {
       if (!stale()) this.error.set('The bill could not be loaded. Try again.');
       return;
     }
-    if (!this.canBill()) { this.checked.set(true); return; }
+    // Legacy visits bill each order separately and have no session bill endpoint.
+    if (!this.canBill() || this.ticket()?.billingMode === 'legacy') {
+      this.totalMinor.set(null);
+      this.checked.set(true);
+      return;
+    }
     const url = environment.apiBaseUrl + '/tenants/current/billing/sessions/' + encodeURIComponent(session) + '/';
     const options = { headers: { 'X-Tenant-Id': s.tenantId, 'X-Outlet-Id': s.outletId } };
     const get = <T>(path: string) => firstValueFrom(this.http.get<T>(url + path, options).pipe(timeout(15000)));

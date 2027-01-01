@@ -23,11 +23,16 @@ public sealed class CheckoutBillingController(IBillingRepository repository, ITe
     }
 
     [HttpGet("orders/{orderId:guid}/bill")]
-    public async Task<IActionResult> ByOrder(Guid orderId,CancellationToken ct)
+    [ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
+    public async Task<IActionResult> ByOrder(Guid orderId,CancellationToken ct, [FromQuery] bool optional = false)
     {
         if(tenant.TenantId is not Guid t || outlet.OutletId is not Guid o || user.UserId is not Guid u) return Forbid();
         if(!ReadsEnabled()) return Problem(statusCode:503,detail:"Billing is disabled.");
-        return ReadResult(await repository.ByOrderAsync(new(t,o,u),orderId,ct));
+        var result = await repository.ByOrderAsync(new(t,o,u),orderId,ct);
+        // Checkout checks for an existing invoice before previewing a new one.
+        if (optional && result is { Outcome: BillingOutcome.NotFound, ErrorCode: "bill_not_found" })
+            return NoContent();
+        return ReadResult(result);
     }
 
     [HttpGet("bills/{billId:guid}")]

@@ -391,7 +391,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             cmd.Parameters.AddWithValue("tenant",tenant);cmd.Parameters.AddWithValue("outlet",outlet);cmd.Parameters.AddWithValue("session",session);
             batch.BatchCommands.Add(cmd);
         }
-        Add("SELECT closed_at IS NULL FROM public.dining_sessions WHERE id=@session AND tenant_id=@tenant AND outlet_id=@outlet");
+        Add("SELECT s.closed_at IS NULL, to_jsonb(s)->>'billing_mode' FROM public.dining_sessions s WHERE s.id=@session AND s.tenant_id=@tenant AND s.outlet_id=@outlet");
         Add("SELECT id,status,created_by,version FROM public.restaurant_orders WHERE tenant_id=@tenant AND outlet_id=@outlet AND session_id=@session ORDER BY created_at,id");
         Add("""
             SELECT t.order_id,t.id,t.station_id,t.station_name,t.status,t.version,t.created_at
@@ -449,6 +449,7 @@ public sealed partial class OrderRepository : IDiningTicketRepository
         await using var rd=await batch.ExecuteReaderAsync(ct);
         if(!await rd.ReadAsync(ct) || rd.IsDBNull(0)) return null;
         var open=rd.GetBoolean(0);
+        var billingMode=rd.IsDBNull(1)?null:rd.GetString(1);
 
         await rd.NextResultAsync(ct);
         var rounds=new List<(Guid Id,string Status,Guid SentBy,long Version)>();
@@ -528,6 +529,6 @@ public sealed partial class OrderRepository : IDiningTicketRepository
             if(round.Status is "confirmed" or "completed") subtotal+=details.Subtotal;
             version+=round.Version+kitchen.Sum(k=>k.Ticket.Version+1)+(cancelled.TryGetValue(round.Id,out var cancels)?cancels.Count:0)+(prints.TryGetValue(round.Id,out var jobs)?jobs.Sum(p=>p.Jobs):0);
         }
-        return new(session,open,billIssued,version,subtotal,drafts,result,waiterMemberId,waiterName,areaId,billTotal);
+        return new(session,open,billIssued,version,subtotal,drafts,result,waiterMemberId,waiterName,areaId,billTotal,billingMode);
     }
 }

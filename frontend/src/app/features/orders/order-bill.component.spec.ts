@@ -47,7 +47,9 @@ describe('Order Bill & Settle (POS takeaway)', () => {
   it('goes from the itemised bill to Print bill, Settle and order completed', async () => {
     open();
     await settle();
-    http.expectOne(isGet(`/orders/${ORDER}/bill`)).flush(null, { status: 404, statusText: 'Not Found' });
+    const lookup = http.expectOne(isGet(`/orders/${ORDER}/bill`));
+    expect(lookup.request.params.get('optional')).toBe('true');
+    lookup.flush(null, { status: 204, statusText: 'No Content' });
     await settle();
     http.expectOne(isPost('/billing/preview')).flush(preview);
     await settle();

@@ -453,6 +453,22 @@ public sealed class OrderHttpAuthenticationTests
 
     private const string BillingRoute="/api/tenants/current/billing";
     private static object BillingPreviewBody()=>new {orderId=Order,expectedOrderVersion=3L,itemDiscounts=Array.Empty<object>()};
+    [Theory]
+    [InlineData("", HttpStatusCode.NotFound)]
+    [InlineData("?optional=true", HttpStatusCode.NoContent)]
+    public async Task UnissuedOrderBillIsEmptyOnlyForOptionalLookup(string query, HttpStatusCode expected)
+    {
+        var repo = Stub<IBillingRepository>((method, args) => {
+            Assert.Equal("ByOrderAsync", method.Name);
+            return Task.FromResult(new BillingResult<IssuedBill>(BillingOutcome.NotFound, ErrorCode: "bill_not_found"));
+        });
+        using var factory = new Factory(ordersEnabled:true, kotEnabled:true, billingEnabled:true, billing:repo);
+        using var client = ScopedClient(factory);
+        using var response = await client.GetAsync($"{BillingRoute}/orders/{Table}/bill{query}");
+        Assert.Equal(expected, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+    }
+
     private static Task<HttpResponseMessage> BillingRequest(HttpClient client,string action)=>action switch
     {
         "preview"=>client.PostAsJsonAsync(BillingRoute+"/preview",BillingPreviewBody()),
